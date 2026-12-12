@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import hashlib
-from contextlib import ExitStack
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -24,20 +24,43 @@ sys.modules[spec.name] = source_verify
 spec.loader.exec_module(source_verify)
 
 
+class FakeResponse:
+    def __init__(self, content: bytes):
+        self.content = content
+
+    def read(self) -> bytes:
+        return self.content
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        return False
+
+
 class VerifySourceArchiveReleaseTests(unittest.TestCase):
     def setUp(self):
         self.payload = b"synthetic source archive payload"
         self.sha256 = hashlib.sha256(self.payload).hexdigest()
+        self.api_token = "synthetic-read-only-actions-token"
         self.asset_url = download_release.expected_asset_url(
             source_verify.SOURCE_ARCHIVE_TAG,
             source_verify.SOURCE_ARCHIVE_NAME,
+        )
+        self.release_api_url = (
+            "https://api.github.com/repos/"
+            f"{download_release.REPOSITORY}/releases/tags/{source_verify.SOURCE_ARCHIVE_TAG}"
+        )
+        self.source_run_url = (
+            "https://api.github.com/repos/"
+            f"{download_release.REPOSITORY}/actions/runs/{source_verify.PINNED_SOURCE_RUN_ID}"
         )
         self.release = {
             "id": source_verify.SOURCE_RELEASE_ID,
             "tag_name": source_verify.SOURCE_ARCHIVE_TAG,
             "draft": False,
             "prerelease": True,
-            "published_at": source_verify.SOURCE_RELEASE_PUBLISHED_AT,
+            "published_at": "2026-12-07T02:08:24Z",
             "html_url": (
                 f"https://github.com/{download_release.REPOSITORY}/releases/tag/"
                 f"{source_verify.SOURCE_ARCHIVE_TAG}"
@@ -50,17 +73,41 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
                 "browser_download_url": self.asset_url,
             }],
         }
+        self.source_run = {
+            "id": source_verify.PINNED_SOURCE_RUN_ID,
+            "status": "completed",
+            "conclusion": "success",
+            "head_sha": source_verify.PINNED_SOURCE_HEAD_SHA,
+            "path": download_release.SOURCE_WORKFLOW_PATH,
+            "event": "push",
+            "head_branch": download_release.ALLOWED_SOURCE_BRANCH,
+        }
 
     def verification_pins(self):
         return (
             patch.object(source_verify, "SOURCE_ARCHIVE_BYTES", len(self.payload)),
-            patch.object(source_verify, "PINNED_SOURCE_SERVER_SHA256", self.sha256),
             patch.object(download_release, "PINNED_SOURCE_ARCHIVE_SHA256", self.sha256),
         )
+
+    def fake_request(self, calls, *, include_source_run=False):
+        responses = {
+            self.release_api_url: json.dumps(self.release).encode("utf-8"),
+            self.source_run_url: json.dumps(self.source_run).encode("utf-8"),
+        }
+
+        def request(url, *, bearer_token=None):
+            calls.append((url, bearer_token))
+            self.assertEqual(bearer_token, self.api_token,
+                             "only read-only API metadata requests should receive the token")
+            if url not in responses or (url == self.source_run_url and not include_source_run):
+                raise AssertionError("Unexpected metadata API URL: " + url)
+            return FakeResponse(responses[url])
+        return request
 
     def run_verifier(self, directory: Path, *, payload=None, returned_size=None, returned_sha=None):
         actual_payload = self.payload if payload is None else payload
         downloaded_paths = []
+        metadata_calls = []
 
         def fake_download(url: str, destination: Path):
             self.assertEqual(url, self.asset_url)
@@ -72,16 +119,17 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
             return size, digest
 
         receipt_path = directory / "receipt.json"
-        with ExitStack() as stack:
-            for pin_patch in self.verification_pins():
-                stack.enter_context(pin_patch)
-            request_mock = stack.enter_context(patch.object(download_release, "request"))
-            stack.enter_context(patch.object(download_release, "download", side_effect=fake_download))
+        with (
+            patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False),
+            *self.verification_pins(),
+            patch.object(download_release, "request", side_effect=self.fake_request(metadata_calls)),
+            patch.object(download_release, "download", side_effect=fake_download),
+        ):
             receipt = source_verify.verify_source_archive_release(receipt_path=receipt_path)
-        request_mock.assert_not_called()
+        self.assertEqual(metadata_calls, [(self.release_api_url, self.api_token)])
         return receipt, receipt_path, downloaded_paths
 
-    def test_downloads_exact_pinned_asset_and_emits_metadata_only_receipt(self):
+    def test_downloads_exact_pinned_asset_anonymously_and_emits_metadata_only_receipt(self):
         with tempfile.TemporaryDirectory() as directory:
             receipt, receipt_path, downloaded_paths = self.run_verifier(Path(directory))
             self.assertTrue(receipt_path.is_file())
@@ -94,7 +142,7 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
             self.assertEqual(receipt["asset"]["server_sha256"], self.sha256)
             self.assertEqual(receipt["asset"]["download_sha256"], self.sha256)
             self.assertTrue(receipt["verification"]["public_download_succeeded"])
-            self.assertEqual(receipt["verification"]["release_metadata_source"], "pinned_github_api_snapshot")
+            self.assertEqual(receipt["verification"]["release_metadata_authentication"], "read_only_bearer_token")
             self.assertFalse(receipt["verification"]["raw_archive_retained"])
             self.assertFalse(receipt["verification"]["raw_archive_uploaded"])
             self.assertEqual(len(downloaded_paths), 1)
@@ -105,12 +153,10 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
         for field, value in (("draft", True), ("prerelease", False), ("published_at", None)):
             release = json.loads(json.dumps(self.release))
             release[field] = value
-            with self.subTest(field=field):
-                with ExitStack() as stack:
-                    for pin_patch in self.verification_pins():
-                        stack.enter_context(pin_patch)
-                    with self.assertRaises(ValueError):
-                        source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
+            with self.subTest(field=field), patch.object(source_verify, "SOURCE_ARCHIVE_BYTES", len(self.payload)), \
+                    patch.object(download_release, "PINNED_SOURCE_ARCHIVE_SHA256", self.sha256):
+                with self.assertRaises(ValueError):
+                    source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
 
     def test_rejects_wrong_release_or_asset_identity_and_inventory(self):
         cases = []
@@ -127,36 +173,31 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
         wrong_asset_id["assets"][0]["id"] += 1
         cases.append(wrong_asset_id)
         for release in cases:
-            with self.subTest(release=release):
-                with ExitStack() as stack:
-                    for pin_patch in self.verification_pins():
-                        stack.enter_context(pin_patch)
-                    with self.assertRaises(ValueError):
-                        source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
+            with self.subTest(release=release), patch.object(source_verify, "SOURCE_ARCHIVE_BYTES", len(self.payload)), \
+                    patch.object(download_release, "PINNED_SOURCE_ARCHIVE_SHA256", self.sha256):
+                with self.assertRaises(ValueError):
+                    source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
 
     def test_rejects_asset_size_or_server_digest_that_disagrees_with_pins(self):
         wrong_size = json.loads(json.dumps(self.release))
         wrong_size["assets"][0]["size"] += 1
         wrong_digest = json.loads(json.dumps(self.release))
         wrong_digest["assets"][0]["digest"] = "sha256:" + ("0" * 64)
-        with ExitStack() as stack:
-            for pin_patch in self.verification_pins():
-                stack.enter_context(pin_patch)
+        with patch.object(source_verify, "SOURCE_ARCHIVE_BYTES", len(self.payload)), \
+                patch.object(download_release, "PINNED_SOURCE_ARCHIVE_SHA256", self.sha256):
             with self.assertRaisesRegex(ValueError, "byte size"):
                 source_verify.validate_source_release(wrong_size, source_verify.SOURCE_ARCHIVE_TAG)
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 source_verify.validate_source_release(wrong_digest, source_verify.SOURCE_ARCHIVE_TAG)
 
     def test_rejects_downloaded_size_and_digest_mismatches(self):
-        with tempfile.TemporaryDirectory() as directory:
-            with ExitStack() as stack:
-                for pin_patch in self.verification_pins():
-                    stack.enter_context(pin_patch)
-                stack.enter_context(patch.object(
-                    download_release, "download", return_value=(len(self.payload) - 1, self.sha256)
-                ))
-                with self.assertRaisesRegex(ValueError, "size"):
-                    source_verify.verify_source_archive_release(receipt_path=Path(directory) / "receipt.json")
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False), \
+                patch.object(source_verify, "SOURCE_ARCHIVE_BYTES", len(self.payload)), \
+                patch.object(download_release, "PINNED_SOURCE_ARCHIVE_SHA256", self.sha256), \
+                patch.object(download_release, "request", side_effect=self.fake_request([])), \
+                patch.object(download_release, "download", return_value=(len(self.payload) - 1, self.sha256)):
+            with self.assertRaisesRegex(ValueError, "size"):
+                source_verify.verify_source_archive_release(receipt_path=Path(directory) / "receipt.json")
 
         wrong_payload = b"X" * len(self.payload)
         with tempfile.TemporaryDirectory() as directory:
@@ -169,6 +210,7 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
             artifact_dir = root / "pinned-parquet"
             artifact_dir.mkdir()
             downloaded_archives = []
+            metadata_calls = []
             required_checks = {
                 "archive_sha256": True,
                 "member_inventory_and_crc32": True,
@@ -233,17 +275,21 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
                 return lineage_result
 
             receipt_path = root / "receipt.json"
-            with ExitStack() as stack:
-                for pin_patch in self.verification_pins():
-                    stack.enter_context(pin_patch)
-                request_mock = stack.enter_context(patch.object(download_release, "request"))
-                stack.enter_context(patch.object(download_release, "download", side_effect=fake_download))
-                stack.enter_context(patch.object(verify_lineage, "verify_lineage", side_effect=fake_lineage))
+            with (
+                patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False),
+                *self.verification_pins(),
+                patch.object(download_release, "request", side_effect=self.fake_request(metadata_calls, include_source_run=True)),
+                patch.object(download_release, "download", side_effect=fake_download),
+                patch.object(verify_lineage, "verify_lineage", side_effect=fake_lineage),
+            ):
                 receipt = source_verify.verify_source_archive_release(
                     receipt_path=receipt_path,
                     parquet_artifact_dir=artifact_dir,
                 )
-            request_mock.assert_not_called()
+            self.assertEqual(
+                metadata_calls,
+                [(self.release_api_url, self.api_token), (self.source_run_url, self.api_token)],
+            )
             self.assertEqual(receipt["parquet_lineage"]["status"], "verified_all_source_rows")
             self.assertEqual(receipt["parquet_lineage"]["matched_source_rows"], 4)
             self.assertEqual(receipt["parquet_lineage"]["source_workflow"]["run_id"],
