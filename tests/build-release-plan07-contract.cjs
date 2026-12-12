@@ -231,14 +231,9 @@ for (const [relativePath, blockerCode] of [
     `${blockerCode} must reflect whether ${relativePath} actually exists`);
 }
 
-const stalePlan06 = JSON.parse(fs.readFileSync(
-  path.join(repositoryRoot, 'qualification/production-release.json'), 'utf8'
-));
-assert.equal(stalePlan06.schema, 'veyra.plan06.production_release_manifest.v1');
-assert.equal(stalePlan06.qualification.gateQ, false);
-
-// A stale/optimistic Plan 06 qualification file is not an input to the Plan 07
-// release decision and cannot clear current acceptance or authorization blockers.
+// A legacy Plan 06 manifest is not an input to the Plan 07 release decision.
+// The temporary fixture below deliberately gives it optimistic/authorized
+// values and proves those values cannot clear current Plan 07 blockers.
 const output = [];
 assert.equal(main({
   root: repositoryRoot,

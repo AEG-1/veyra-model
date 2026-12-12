@@ -29,7 +29,8 @@ assert.ok(agentInstructions.includes('Use maintained generators for registries, 
 assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states'));
 assert.ok(agentInstructions.includes('run each alternative in a separate offline cloned world'));
 assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
-assert.ok(agentInstructions.includes('hypothesis-only result is not proof of game rules'));
+assert.ok(agentInstructions.includes('research-only hypothesis-analysis mode'));
+assert.ok(agentInstructions.includes('approval alone does not change an evidence class'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
