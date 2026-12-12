@@ -104,8 +104,10 @@ function selectRetentionSet(comments, {
     return rightTime - leftTime || Number(b.id) - Number(a.id);
   });
   const keep = new Set(ordered.slice(0, keepLatest).map(row => row.id));
-  const linkedIds = new Set(keepIds);
-  for (const id of linkedIds) keep.add(id);
+  const commentIds = new Set(ordered.map(row => row.id));
+  for (const id of keepIds) {
+    if (commentIds.has(id)) keep.add(id);
+  }
 
   const newestByAuthor = new Map();
   const recentAfter = now - recentHours * 60 * 60 * 1000;
