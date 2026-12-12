@@ -67,7 +67,6 @@ on:
       - tests/test_historical_pvp_viewer_permissions.py
       - tests/test_historical_pvp_raw_automation_controls.py
       - tests/test_historical_pvp_wpr_readiness.py
-  workflow_dispatch:
 
 permissions:
   actions: read

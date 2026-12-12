@@ -243,7 +243,7 @@ If the next task is not obvious, do a targeted gap check against §10 and the re
 
 Every substantial piece of work must end in a concrete result: merged code, reproducible analysis, tested fix, usable source/evidence artifact or a precisely documented external blocker with the next permitted action.
 
-Research must connect to implementation when implementation is the requested outcome: land the change, test, contract/mechanics update or evidence artifact, or state the exact unresolved dependency. Keep routine execution procedure in `AGENTS.md` and `CONTRIBUTING.md`; this Plan remains focused on product outcomes, required evidence, boundaries and acceptance.
+Research must connect to implementation when implementation is the requested outcome: land the change, test, contract/mechanics update or evidence artifact, or state the exact unresolved dependency. Keep routine execution procedure in `AGENTS.md`; this Plan remains focused on product outcomes, required evidence, boundaries and acceptance.
 
 ## 6. Repository and automation discipline — protect engineering time
 
@@ -347,7 +347,7 @@ No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker prefer
   6. **Repository cleanup:** one canonical source per behavior, traceable consumers, no unexplained active files or contradictory instructions, safe duplicate/dead-code handling, reproducible generated outputs and provenance-preserving archives are acceptance requirements.
   7. **Resilience/automation:** long analyses use the simplest correct run shape, with deterministic partitions when measured need and semantic boundaries justify them; successful work is reused, failures are isolated and only affected work is retried; privacy and actor/turn/permission boundaries remain intact; CI is change-aware and avoids repeat work.
   8. **Final convergence:** the exact release candidate must meet every §10 criterion, and production activation remains owner-authorized only.
-  9. **Document consistency:** PLAN.md, AGENTS.md, README.md, work status and #492 point to the same simple operating model; stale predecessor instructions are historical only.
+  9. **Document consistency:** PLAN.md governs product and evidence; AGENTS.md governs contributor procedure; work/CURRENT_ENGINE.json records the active build identity; and #492 is the only live work queue. Technical references add detail without restating those authorities.
   10. **Change authority:** after the lock, only an explicit owner-initiated, reviewed amendment can alter product outcomes, safety boundaries or acceptance criteria.
 - Reviewers must state that this checklist passes or identify the exact unmet item and location. Resolve any genuine contradiction in this same PR; do not create a chain of plan revisions. Once the checklist, independent review and required checks pass, merge and freeze the plan rather than continuing to polish process documents.
 - Once this PR passes that review, its required checks and protected-main merge, **freeze the operating plan in place**. No periodic rewrites, phase renumbering, goal softening, alternative roadmaps or process churn. Improve the product, tests, repository structure and automation under the plan; do not keep redesigning the plan as a way to avoid execution.
