@@ -196,7 +196,7 @@ assert.deepEqual(assessment, {
   assert.equal(analysis.status, 'conditional_live_analysis');
   assert.equal(analysis.candidateSetUnchangedAcrossWorlds, true);
   assert.equal(analysis.worldCount, 2);
-  assert.equal(analysis.hypothesisSet.complete, false);
+  assert.equal(analysis.hiddenStateSet.complete, false);
   assert.equal(analysis.probabilitiesAssigned, false);
   assert.equal(analysis.recommendation.status, 'conditional_live_candidate_in_incomplete_hypothesis_set');
   assert.equal(analysis.recommendation.candidateHandle, 'candidate:1',
