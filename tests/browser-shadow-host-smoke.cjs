@@ -278,7 +278,7 @@ async function main() {
     'browser decision bundle exposes the maintained R245 own-turn poller');
   assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider,'function',
     'browser decision bundle owns the canonical current-viewer seven-gate provider');
-  assert.equal(typeof engineApi.buildGameClientNativeEngineInputResearch244,'function',
+  assert.equal(typeof engineApi.buildGameClientNativeEngineInput,'function',
     'browser decision bundle exposes the canonical R244 roster bridge');
   assert.equal(typeof engineApi.createCurrentViewerNativeLegalActionProvider(),'function',
     'the browser kernel constructs the shared R244/R385/R423/R447 provider');
