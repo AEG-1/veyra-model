@@ -109,8 +109,10 @@ assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_LATEST:\s*'12'/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'3'/);
 assert.doesNotMatch(workflow, /VEYRA_COMMENT_RETENTION_RECENT_HOURS/,
   'the old 24-hour exception is removed');
-assert.doesNotMatch(workflow, /workflow_dispatch:/,
-  'retention is scheduled; it does not create another manual dispatch entry point');
+assert.match(workflow, /workflow_dispatch:/,
+  'the explicitly approved retention workflow keeps its bounded manual override');
+assert.equal((workflow.match(/workflow_dispatch:/g) || []).length, 1,
+  'the retention workflow declares exactly one manual trigger');
 assert.ok(source.includes("const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber"),
   'comment pagination is restricted to the fixed active-thread allowlist');
 assert.ok(source.includes("'/repos/' + REPOSITORY + '/issues/' + issueNumber"),
