@@ -3,7 +3,6 @@ name: VEYRA Engine validation
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -49,8 +48,7 @@ jobs:
       - name: Verify compact project home
         run: |
           test -s PLAN.md
-          test -s README.md
-          test -s CONTRIBUTING.md
+          test -s AGENTS.md
           test -s .github/SECURITY.md
           test -s docs/ENGINE_AND_SOURCE_CONTRACT.md
           test -s docs/MODULAR_BUILD_ARCHITECTURE.md
@@ -71,28 +69,14 @@ jobs:
         id: changed
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            changed="$(git ls-files)"
-          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
-            changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
-          elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
-            changed="$(git ls-files)"
-          else
-            changed="$(git diff --name-only "$BEFORE_SHA"...HEAD)"
-          fi
-
+          changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
           printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-paths.txt"
-
           node scripts/engine-validation-paths.js "$RUNNER_TEMP/changed-paths.txt"
 
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "Manual validation dispatch: full relevant Engine validation requested."
-          elif [[ "$(cat "$RUNNER_TEMP/changed-paths.txt")" == "" ]]; then
+          if [[ -z "$changed" ]]; then
             echo "No changed paths detected; expensive validation will be skipped."
           else
             echo "Changed paths detected; expensive validation runs only when Engine inputs changed."

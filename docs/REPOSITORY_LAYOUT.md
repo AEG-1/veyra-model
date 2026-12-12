@@ -1,6 +1,6 @@
 # Repository layout and naming convention
 
-This is the target taxonomy for new work and future consolidation. It describes responsibilities; it does not authorize mass renames. The current tracked paths remain stable until static and dynamic consumers have been considered together.
+This taxonomy defines where active responsibilities belong and how new code is named. Existing paths and compatibility identifiers remain until a complete, tested migration is ready; this is not permission for a regex-based rename.
 
 ## Current source and product areas
 
@@ -24,16 +24,18 @@ This is the target taxonomy for new work and future consolidation. It describes 
 | `work/` | Current Engine manifest and milestone status snapshot | Operational state; not a plan or dispatch queue |
 | `.github/` | CI workflows and collaboration templates | Repository automation |
 
-## Naming rules for future work
+## Naming rules for active code
 
-- Place canonical combat behavior in the existing domain owner (`src/core` or `src/actions`); put browser/game-client adaptation in `runtime/adapters`; keep research and model-training code under `research` and `training`.
-- Prefer descriptive domain/capability names. Keep an R-number suffix only where it carries real experiment, evidence or compatibility provenance; a suffix alone never means obsolete.
-- Preserve module-registry IDs and the three documented builder entrypoints unless a complete consumer migration is part of the same change.
-- Name tests by behavior/domain and, where needed, the source contract they protect. Keep distinct action tests separate when their state fixtures or failure attribution differ; use `scripts/test-groups.js` for suite organization.
-- Group new evidence under `docs/evidence/<topic>/` when it is a durable evidence artifact with a coherent topic. Do not bulk-move historical crosswalks until every Markdown, code, workflow, package and external path consumer has been checked.
-- Keep generated manifests/checksums in `build/`; regenerate them through the maintained scripts. Do not hand-edit generated bundles or source digests.
-- Keep operational status in `work/STATUS.md`, the product authority in `PLAN.md`, the contribution/recovery contract in `AGENTS.md`, and technical task state in its canonical GitHub issue. Do not create another plan or dispatch queue.
+- Put canonical combat behavior in `src/core/` or `src/actions/`; browser/game-client adaptation belongs in `runtime/adapters/`; research and training code stays under `research/` and `training/`.
+- Name active source files and exported functions for domain, responsibility and behavior. Do not add R-number/research-number prefixes or suffixes, issue/PR numbers, contributor names or dates to new production filenames, exported functions, classes or ordinary variables.
+- Keep experimental and source provenance in evidence IDs, schema/version metadata, immutable receipts and task history. A meaningful versioned wire/schema identifier or compatibility API may retain its version until consumers can be migrated safely; do not encode every implementation step in ordinary code names.
+- Prefer the repository's established snake_case module filenames and clear verb/noun function names. Keep one canonical implementation for each behavior; avoid parallel aliases/providers that merely wrap the same rule.
+- Preserve the three builder entrypoints and module-registry identities until their consumers can be migrated together. A source rename must update imports, tests, package/workflow references and generated build manifests in one coherent PR.
+- Name tests by behavior/domain. Include a source or evidence identifier only where it materially distinguishes the contract being tested; do not clone tests to reflect a renamed implementation.
+- Group new durable evidence under `docs/evidence/<topic>/`. Keep historical crosswalks and dated receipts where they are until all Markdown, code, workflow, package and external consumers have been checked.
+- Keep generated manifests/checksums in `build/`; regenerate them through maintained scripts. Never hand-edit generated bundles or source digests.
+- Keep product authority in `PLAN.md`, contributor operating instructions in `AGENTS.md`, operational status in `work/STATUS.md`, and task state in its canonical GitHub issue/PR. There is no separate README or CONTRIBUTING guide. Do not create another plan or dispatch queue.
 
 ## Safe consolidation procedure
 
-Before a rename, move or deletion, refresh `npm run audit:structure:json`, inspect the module registry and all direct/inbound static references, classify any shell/dynamic/external use as unknown until checked, update references and source manifests in the same PR, and run the exact build/test groups that consume the path. A path with no detected static reference is a review candidate, not a deletion decision.
+Before a rename, move or deletion, run `npm run audit:structure:json`, inspect the module registry and all direct/static references, review dynamic imports, shell invocations and external path use, update references and source manifests in the same PR, and run the exact build/test groups that consume the path. A path with no detected static reference is a review candidate, not a deletion decision. Migrate one coherent domain at a time; never infer that a version suffix is dead code.
