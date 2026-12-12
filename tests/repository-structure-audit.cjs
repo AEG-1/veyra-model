@@ -12,7 +12,7 @@ const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md')
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
 assert.ok(agentInstructions.startsWith('# VEYRA agent landing page'));
-assert.ok(agentInstructions.includes('PLAN.md is the product, evidence and release authority'));
+assert.ok(agentInstructions.includes('`PLAN.md` is the product, evidence and release authority'));
 assert.ok(agentInstructions.includes('Read the **body only** of [#492]'));
 assert.ok(agentInstructions.includes('live priority/ownership index'));
 assert.ok(agentInstructions.includes('Search first; open only the few files/ranges'));
@@ -23,7 +23,7 @@ assert.ok(agentInstructions.includes('Tech Lead is hands-on and coordinates **an
 assert.ok(agentInstructions.includes('Owner input is reserved for product-direction amendments'));
 assert.ok(agentInstructions.includes('A skipped job is not a pass'));
 assert.ok(agentInstructions.includes('Use the maintained generators for module registries'));
-assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false and malformed'));
+assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero and false as distinct observations'));
 assert.ok(agentInstructions.includes('same independently verified candidate set'));
 assert.ok(agentInstructions.includes('Hypotheses are a first-class live and offline analysis capability'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
