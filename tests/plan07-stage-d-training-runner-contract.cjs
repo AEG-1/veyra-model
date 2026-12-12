@@ -237,13 +237,13 @@ function coverageEvidence(domain) {
   let sourcePath = 'scripts/plan07_candidate_coverage_bridge_r550.js';
   let testPath = 'tests/offline-candidate-bridge-r550.cjs';
   if (domain.skillName === 'Aegis Intervention') {
-    sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
+    sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/independent-sibling-audit-aegis-intervention-r524.cjs';
   } else if (domain.descriptorKind === 'heal') {
     sourcePath = 'src/actions/current_viewer_action_envelope_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
   } else if (domain.descriptorKind === 'support') {
-    sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
+    sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
   } else if (domain.descriptorKind === 'revive') {
     sourcePath = 'runtime/adapters/game_client_state_adapter.js';

@@ -12,7 +12,7 @@
 
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const { normalizeGameClientBattleState, resolveGameClientMatchIdentity } = gameClientState;
-const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
+const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
 
 function fail(code, message, details = {}) {
   const error = new Error(message);

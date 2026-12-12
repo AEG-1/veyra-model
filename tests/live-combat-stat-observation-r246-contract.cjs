@@ -8,7 +8,7 @@ const {
   ACTOR_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
   EXCHANGE_FIELDS
-} = require('../runtime/adapters/live_combat_stat_observation_research246.js');
+} = require('../runtime/adapters/live_combat_stat_observation.js');
 
 // These are the exact 43 named historical formula leaves that overlap the
 // R246 actor-attack, target-defense and exchange observation maps. This test

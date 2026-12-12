@@ -8,7 +8,7 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
-const SelfPlay = require('../training/pipeline/engine_selfplay_runner_research273.js');
+const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const Pipeline = require('../training/pipeline/engine_learning_pipeline.js');
 const GameAI = require('../training/opponents/game_ai_behavior_policy_r376.js');
 const Hybrid = require('../training/opponents/engine_hybrid_policy_r377.js');
@@ -291,7 +291,7 @@ const trackedGameAiDescriptor = {
       };
     }
   };
-  const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner_research273.js');
+  const runnerPath = require.resolve('../training/pipeline/engine_selfplay_runner.js');
   const cachedRunner = require.cache[runnerPath];
   const originalLoader = global.__require;
   let fixtureRunner;
@@ -327,7 +327,7 @@ const trackedGameAiDescriptor = {
   const beforeFactoryCalls = gameAiFactoryCalls;
   try {
     delete require.cache[runnerPath];
-    global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner_research173.js'
+    global.__require = moduleId => moduleId === 'src/strategy/strategic_counterfactual_runner.js'
       ? fixtureCounterfactual : originalLoader(moduleId);
     fixtureRunner = require(runnerPath);
     generated = runFixture();
@@ -486,7 +486,7 @@ const trackedGameAiDescriptor = {
 // The primary terminal outcome mapper rejects unresolved/contradictory
 // terminal states. A confirmed draw is only accepted when explicitly marked.
 {
-  const PrimaryCounterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+  const PrimaryCounterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
   assert.deepEqual(PrimaryCounterfactual.resolveKnownTerminalOutcome({
     terminal: true, outcomeKnown: true, winnerSide: 'ally', draw: false, reason: 'elimination'
   }, { branchId: 'known-ally-win', actionCount: 3 }), {

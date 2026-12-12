@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr_research274.js');
+const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr.js');
 
 const VALID_BUDGET = Object.freeze({
   maxMatches: 24,

@@ -110,10 +110,10 @@ function providerReferences(domain, mode, binding) {
   if (domain.skillName === 'Aegis Intervention' || domain.descriptorKind === 'support') {
     references.push({
       ...lockedReference(binding, 'provider',
-        'src/actions/current_viewer_target_provider_r423.js', domain.domainId),
+        'src/actions/current_viewer_target_provider.js', domain.domainId),
       contractId: domain.skillName === 'Aegis Intervention'
         ? 'R423_AEGIS_TARGET_FAIL_CLOSED' : 'R423_SUPPORT_TARGET_FAIL_CLOSED',
-      sourceRef: lineReference('src/actions/current_viewer_target_provider_r423.js', "if (skill.name === 'Aegis Intervention') return unresolved"),
+      sourceRef: lineReference('src/actions/current_viewer_target_provider.js', "if (skill.name === 'Aegis Intervention') return unresolved"),
       evidenceClass: 'explicitly_unresolved_skill_target_semantics'
     });
   } else if (domain.descriptorKind === 'heal') {
@@ -127,18 +127,18 @@ function providerReferences(domain, mode, binding) {
   } else {
     references.push({
       ...lockedReference(binding, 'provider',
-        'src/actions/current_viewer_target_provider_r423.js', domain.domainId),
+        'src/actions/current_viewer_target_provider.js', domain.domainId),
       contractId: 'R423_SOURCE_TYPED_TARGET_ENUMERATION',
-      sourceRef: lineReference('src/actions/current_viewer_target_provider_r423.js', "if (skill.kind === 'atk') expectedTargetType = 'enemy';"),
+      sourceRef: lineReference('src/actions/current_viewer_target_provider.js', "if (skill.kind === 'atk') expectedTargetType = 'enemy';"),
       evidenceClass: domain.skillName === 'Revive'
         ? 'target_contract_exists_but_R489_recipient_acceptance_missing'
         : 'generic_target_rule_not_complete_per_skill_candidate_proof'
     });
     references.push({
       ...lockedReference(binding, 'provider',
-        'src/actions/native_availability_evidence_adapter_r385.js', domain.domainId),
+        'src/actions/native_availability_evidence_adapter.js', domain.domainId),
       contractId: 'R385_SEVEN_GATE_AVAILABILITY',
-      sourceRef: lineReference('src/actions/native_availability_evidence_adapter_r385.js', 'function assessSkillAvailabilityR385'),
+      sourceRef: lineReference('src/actions/native_availability_evidence_adapter.js', 'function assessSkillAvailabilityR385'),
       evidenceClass: 'readiness_gates_require_exact_skill_mode_scope'
     });
   }

@@ -9,7 +9,7 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const Pipeline = require('../training/pipeline/engine_learning_pipeline.js');
-const R419 = require('../training/wpr/engine_selfplay_wpr_population_r419.js');
+const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
 const POPULATIONS = [
   'engine_vs_defense_ai',
   'engine_plus_game_ai_teammates_vs_defense_ai',

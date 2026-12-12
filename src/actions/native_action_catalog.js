@@ -10,7 +10,7 @@ const { sha256Hex } = __require("src/core/sha256.js");
 const { getSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rules.js");
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
 const { validateAegisProtectionState } = __require("src/core/effects.js");
-const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
+const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { createCaptureBackedActionResolvers, createNativeStochasticSearchRuntime } = __require("src/core/native_transition.js");
 const NON_ULTIMATE_RESOURCE_RULE_SETS = Object.freeze([
   __require("data/nonultimate_advanced_resource_readiness_rules_research182.json"),
@@ -425,7 +425,7 @@ function validateStatus(result, skill, actorId, actor, context = {}, roster = []
   };
 }
 
-const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared_r448.js');
+const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared.js');
 
 function validateTargetSpec(spec, skill, actor, byId, evidence) {
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {

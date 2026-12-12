@@ -206,7 +206,7 @@ function validateRosterAegisProtectionOwnership(roster) {
   }
 }
 
-const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared_r448.js');
+const { aegisRecipientSetKey, listAegisRecipientSets } = __require('src/actions/aegis_recipient_sets_shared.js');
 
 function listCatalogAttackSkills(className) {
   const book = skillBook();

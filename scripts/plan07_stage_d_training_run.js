@@ -27,11 +27,11 @@ function trainingModules() {
   global.__nativeRequire = require;
   global.__require = moduleId => require(path.resolve(ROOT, moduleId));
   const Learning = require(path.join(ROOT, 'training/pipeline/engine_selfplay_learning.js'));
-  const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population_r419.js'));
+  const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population.js'));
   const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source_r557.js'));
-  const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner_research273.js'));
-  const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr_research274.js'));
-  const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner_research173.js'));
+  const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
+  const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr.js'));
+  const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
@@ -248,13 +248,13 @@ const CANDIDATE_COVERAGE_SCOPE = 'r557_v3_training_only';
 const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
   'src/entry/headless_automator_entry.js',
   'scripts/plan07_candidate_coverage_bridge_r550.js',
-  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/strategy/strategic_counterfactual_runner.js',
   'src/core/turn_scheduler.js',
   'src/core/skill_rules.js',
   'src/core/effects.js',
   'runtime/adapters/game_client_state_adapter.js',
-  'src/actions/current_viewer_target_provider_r423.js',
-  'src/actions/native_availability_evidence_adapter_r385.js',
+  'src/actions/current_viewer_target_provider.js',
+  'src/actions/native_availability_evidence_adapter.js',
   'src/actions/current_viewer_action_envelope_provider.js',
   'src/actions/current_viewer_native_legal_action_provider.js',
   'src/actions/native_action_catalog.js',
@@ -336,20 +336,20 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'tests/plan07-stage-d-one-cell-integration.cjs',
   'tests/plan07-stage-d-training-runner-contract.cjs',
   'src/entry/headless_automator_entry.js',
-  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/strategy/strategic_counterfactual_runner.js',
   'src/core/turn_scheduler.js',
   'src/core/skill_rules.js',
   'src/core/effects.js',
   'runtime/adapters/game_client_state_adapter.js',
-  'src/actions/current_viewer_target_provider_r423.js',
-  'src/actions/native_availability_evidence_adapter_r385.js',
+  'src/actions/current_viewer_target_provider.js',
+  'src/actions/native_availability_evidence_adapter.js',
   'src/actions/current_viewer_action_envelope_provider.js',
   'src/actions/current_viewer_native_legal_action_provider.js',
   'src/actions/native_action_catalog.js',
   'training/pipeline/engine_simulator_root_source_r557.js',
-  'training/pipeline/engine_selfplay_runner_research273.js',
+  'training/pipeline/engine_selfplay_runner.js',
   'training/pipeline/engine_selfplay_learning.js',
-  'training/wpr/engine_selfplay_wpr_population_r419.js',
+  'training/wpr/engine_selfplay_wpr_population.js',
   'training/wpr/policy_win_features.js',
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/opponents/engine_hybrid_policy_r377.js',

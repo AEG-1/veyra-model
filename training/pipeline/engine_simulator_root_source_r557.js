@@ -123,7 +123,7 @@ function nonempty(value,label) {
 }
 function getCounterfactual() {
   if (counterfactualModule) return counterfactualModule;
-  const loaded = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+  const loaded = __require("src/strategy/strategic_counterfactual_runner.js");
   const hasOwnVersion = !!loaded && Object.prototype.hasOwnProperty.call(loaded, 'SIMULATION_VERSION');
   const version = loaded?.SIMULATION_VERSION;
   if (typeof version !== 'string' || !version.trim()) {
@@ -285,7 +285,7 @@ function generateSourceRoot(seedId,{rootGeneratorVersion=ROOT_GENERATOR_VERSION_
 }
 function validatePopulationContract(descriptor) {
   // Resolve lazily: R419 loads the learning pipeline, which in turn loads R273 and this generator.
-  const R419 = __require('training/wpr/engine_selfplay_wpr_population_r419.js');
+  const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
   if (!descriptor || typeof descriptor!=='object' || !descriptor.contract) fail('R557 requires a validated R419 population contract');
   const contractSha256=sha(descriptor.sha256,'population contract digest');
   const verifiedContract=R419.validatePopulationDomain(descriptor.contract);

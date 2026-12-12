@@ -338,7 +338,7 @@ function normalizeSkill(skill, index) {
     isAdvanced: advanced,
     // Preserve the server-returned current-actor descriptor metadata exactly;
     // action target/envelope legality is derived separately from canonical rules.
-    descriptorMetadata: __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js").normalizeDescriptorMetadata(skill, index),
+    descriptorMetadata: __require("src/actions/current_viewer_skill_descriptor_metadata.js").normalizeDescriptorMetadata(skill, index),
     // These descriptors come from the server state response for the controlled
     // actor. They authoritatively identify that actor's current skill inventory;
     // the action endpoint remains the final request-acceptance authority.

@@ -9,11 +9,11 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
-require('../training/wpr/engine_selfplay_wpr_population_r419.js');
+require('../training/wpr/engine_selfplay_wpr_population.js');
 const RootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
 const SeedManifest = require('../data/plan07_simulator_root_seed_manifest_r557.json');
 const manifest = RootSource.getSeedManifest();
-const Counterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
 
 function readRepoFile(relativePath) {
   return fs.readFileSync(path.resolve(__dirname, '..', relativePath), 'utf8');
@@ -46,7 +46,7 @@ assert.equal(new Set(sourceRoots.map(root => root.clusterId)).size, 32,
 
 const pipelineSource = readRepoFile('training/pipeline/engine_learning_pipeline.js');
 const learnerSource = readRepoFile('training/pipeline/engine_selfplay_learning.js');
-const populationSource = readRepoFile('training/wpr/engine_selfplay_wpr_population_r419.js');
+const populationSource = readRepoFile('training/wpr/engine_selfplay_wpr_population.js');
 
 const minimumPipelineTrainingClusters = Number(capture(
   pipelineSource,

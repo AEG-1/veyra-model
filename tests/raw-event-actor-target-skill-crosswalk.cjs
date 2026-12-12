@@ -5,7 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const {
   extractLiveCombatStatObservationsResearch246
-} = require('../runtime/adapters/live_combat_stat_observation_research246.js');
+} = require('../runtime/adapters/live_combat_stat_observation.js');
 
 function makePayload(newLogs) {
   return {

@@ -26,33 +26,33 @@ const core = Object.freeze({
   strategicValueFeatures: __require("src/strategy/strategic_value_features.js"),
   strategicPublicHistoryBranch: __require("src/strategy/strategic_public_history_branch.js"),
   strategicMoveElo: __require("training/evaluation/strategic_move_elo.js"),
-  strategicDecisionBenchmark: __require("training/evaluation/strategic_decision_benchmark_research186.js"),
-  strategicCounterfactualRunnerResearch173: __require("src/strategy/strategic_counterfactual_runner_research173.js"),
-  strategicObservableCounterfactualResearch267: __require("src/strategy/strategic_observable_counterfactual_research267.js"),
+  strategicDecisionBenchmark: __require("training/evaluation/strategic_decision_benchmark.js"),
+  strategicCounterfactualRunnerResearch173: __require("src/strategy/strategic_counterfactual_runner.js"),
+  strategicObservableCounterfactualResearch267: __require("src/strategy/strategic_observable_counterfactual.js"),
   turnScheduler: __require("src/core/turn_scheduler.js"),
   rosterSlots: __require("src/core/roster_slots.js"),
   nativeTransition: __require("src/core/native_transition.js"),
   nativeActionCatalog: __require("src/actions/native_action_catalog.js"),
-  nativeAvailabilityAdapterR385: __require("src/actions/native_availability_evidence_adapter_r385.js"),
-  nativeAvailabilityInstrumentationR386: __require("src/actions/native_availability_evidence_instrumentation_r386.js"),
-  nativeCounterfactualAdapterResearch236: __require("research/counterfactual/native_counterfactual_adapter_research236.js"),
+  nativeAvailabilityAdapterR385: __require("src/actions/native_availability_evidence_adapter.js"),
+  nativeAvailabilityInstrumentationR386: __require("src/actions/native_availability_evidence_instrumentation.js"),
+  nativeCounterfactualAdapterResearch236: __require("research/counterfactual/native_counterfactual_adapter.js"),
   gameClientStateAdapter: __require("runtime/adapters/game_client_state_adapter.js"),
   gameClientActionTransport: __require("runtime/adapters/game_client_action_transport.js"),
-  gameClientLogObservationResearch246: __require("runtime/adapters/game_client_log_observation_research246.js"),
-  liveCombatStatObservationResearch246: __require("runtime/adapters/live_combat_stat_observation_research246.js"),
-  captureObservationAdapterResearch247: __require("research/capture/capture_observation_adapter_research247.js"),
-  captureTickReconcilerResearch430: __require("research/capture/capture_tick_reconciler_r430.js"),
-  turnCycleObservationResearch439: __require("research/capture/capture_turn_cycle_observer_r439.js"),
-  liveDecisionObservationResearch248: __require("runtime/adapters/live_decision_observation_research248.js"),
-  gameClientObservationTransportResearch249: __require("runtime/adapters/game_client_observation_transport_research249.js"),
+  gameClientLogObservationResearch246: __require("runtime/adapters/game_client_log_observation.js"),
+  liveCombatStatObservationResearch246: __require("runtime/adapters/live_combat_stat_observation.js"),
+  captureObservationAdapterResearch247: __require("research/capture/capture_observation_adapter.js"),
+  captureTickReconcilerResearch430: __require("research/capture/capture_tick_reconciler.js"),
+  turnCycleObservationResearch439: __require("research/capture/capture_turn_cycle_observer.js"),
+  liveDecisionObservationResearch248: __require("runtime/adapters/live_decision_observation.js"),
+  gameClientObservationTransportResearch249: __require("runtime/adapters/game_client_observation_transport.js"),
   nativeTurnPreparation: __require("src/core/native_turn_preparation.js"),
   policyWinFeatures: __require("training/wpr/policy_win_features.js"),
   terminalState: __require("src/core/terminal_state.js")
 });
 const gameClientActionTransport = __require("runtime/adapters/game_client_action_transport.js");
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
-const currentViewerDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
-const currentViewerTargetProviderR423 = __require("src/actions/current_viewer_target_provider_r423.js");
+const currentViewerDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
+const currentViewerTargetProviderR423 = __require("src/actions/current_viewer_target_provider.js");
 const currentViewerActionEnvelope = __require("src/actions/current_viewer_action_envelope_provider.js");
 const currentViewerNativeLegalActionProvider = __require("src/actions/current_viewer_native_legal_action_provider.js");
 
@@ -62,7 +62,7 @@ const currentViewerNativeLegalActionProvider = __require("src/actions/current_vi
 // or Tier-0 root admission.
 const offlineSelfPlayCryptoR500 = __nativeRequire('node:crypto');
 const offlineSelfPlaySkillRulesR500 = __require('src/core/skill_rules.js');
-const offlineSelfPlayAegisR500 = __require('src/actions/aegis_recipient_sets_shared_r448.js');
+const offlineSelfPlayAegisR500 = __require('src/actions/aegis_recipient_sets_shared.js');
 const offlineSelfPlaySkillBookR500 = offlineSelfPlaySkillRulesR500.skillBook();
 const OFFLINE_SELFPLAY_PROVIDER_ID_R500 = 'veyra-r504-offline-selfplay-native-inventory-provider-v1';
 const OFFLINE_SELFPLAY_CAPTURE_AUDITED_KIT_MEMBERSHIPS_R500 = Object.freeze([
@@ -234,8 +234,8 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
               ? 'Canonical living-enemy target plus enumerated one-or-two living ally recipient sets'
               : 'Canonical living enemy target from the complete native roster',
             sourcePath: skillName === 'Aegis Intervention'
-              ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider.js'
-              : 'src/actions/current_viewer_target_provider_r423.js'
+              ? 'src/actions/aegis_recipient_sets_shared.js + src/actions/current_viewer_action_envelope_provider.js'
+              : 'src/actions/current_viewer_target_provider.js'
           };
         } else if (skill.kind === 'heal') {
           targetDomain = {
@@ -248,7 +248,7 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
             status: 'conditional',
             targetType: 'ally_dead',
             rule: 'Defeated same-side recipient; complete HP/maxHP/shield state and canonical Revive expiry/recipient-turn handling are required',
-            sourcePath: 'src/actions/current_viewer_target_provider_r423.js + src/core/native_turn_preparation.js'
+            sourcePath: 'src/actions/current_viewer_target_provider.js + src/core/native_turn_preparation.js'
           };
         } else if (skill.kind === 'support' && skillName === 'Sanctified Breach' && mode === '5v5') {
           targetDomain = {

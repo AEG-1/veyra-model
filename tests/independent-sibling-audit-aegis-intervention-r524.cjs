@@ -7,7 +7,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 // The modular source helper uses the repository root-relative module resolver.
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const { makeCombatant, applyAegisProtection } = require('../src/core/effects.js');
-const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared_r448.js');
+const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
 const R182 = require('../data/nonultimate_advanced_resource_readiness_rules_research182.json');
 const skillBook = require('../data/skill_book.json');
 

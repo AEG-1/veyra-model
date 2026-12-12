@@ -8,7 +8,7 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const { evaluateTerminalState } = require('../src/core/terminal_state.js');
-const Counterfactual = require('../src/strategy/strategic_counterfactual_runner_research173.js');
+const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
 
 function knownOutcome(terminal) {
   return Counterfactual.resolveKnownTerminalOutcome(terminal, {

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const {
   extractGameClientLogObservationsResearch246
-} = require('../runtime/adapters/game_client_log_observation_research246.js');
+} = require('../runtime/adapters/game_client_log_observation.js');
 
 function makeLog(id, overrides = {}) {
   return {

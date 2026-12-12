@@ -9,10 +9,10 @@
  * legal-action provider rather than trusting a page adapter to inject one.
  */
 const NativeActionCatalogR508 = __require('src/actions/native_action_catalog.js');
-const AvailabilityR385 = __require('src/actions/native_availability_evidence_adapter_r385.js');
+const AvailabilityR385 = __require('src/actions/native_availability_evidence_adapter.js');
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
-const DescriptorMetadataR422 = __require('src/actions/current_viewer_skill_descriptor_metadata_r422.js');
-const TargetProviderR423 = __require('src/actions/current_viewer_target_provider_r423.js');
+const DescriptorMetadataR422 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
+const TargetProviderR423 = __require('src/actions/current_viewer_target_provider.js');
 const ActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 
 const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';

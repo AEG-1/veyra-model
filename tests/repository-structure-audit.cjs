@@ -68,8 +68,8 @@ const expectedRoles = [
   ['src/core/engine.js', 'canonical_engine_core', 'maintained_engine_source'],
   ['src/actions/current_viewer_native_legal_action_provider.js', 'maintained_action_domain', 'maintained_action_source'],
   ['runtime/adapters/game_client_state_adapter.js', 'runtime_adapter', 'runtime_integration'],
-  ['research/capture/capture_observation_adapter_research247.js', 'capture_research_adapter', 'research_only'],
-  ['training/pipeline/engine_selfplay_runner_research273.js', 'training_pipeline', 'training_only'],
+  ['research/capture/capture_observation_adapter.js', 'capture_research_adapter', 'research_only'],
+  ['training/pipeline/engine_selfplay_runner.js', 'training_pipeline', 'training_only'],
   ['tests/offline-candidate-bridge-r550.cjs', 'test_or_regression_contract', 'test_only'],
   ['.github/workflows/engine-validation.yml', 'workflow_configuration', 'automation_configuration'],
   ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
@@ -91,10 +91,10 @@ const currentViewerActionProvider = report.classifications.find(item =>
 assert.deepEqual(currentViewerActionProvider.directImportPaths, [
   'runtime/adapters/game_client_state_adapter.js',
   'src/actions/current_viewer_action_envelope_provider.js',
-  'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
-  'src/actions/current_viewer_target_provider_r423.js',
+  'src/actions/current_viewer_skill_descriptor_metadata.js',
+  'src/actions/current_viewer_target_provider.js',
   'src/actions/native_action_catalog.js',
-  'src/actions/native_availability_evidence_adapter_r385.js'
+  'src/actions/native_availability_evidence_adapter.js'
 ]);
 assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
   row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'path_literal'),

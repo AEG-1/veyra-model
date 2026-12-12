@@ -11,7 +11,7 @@ global.__require = id => require(path.join(repositoryRoot, id));
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
-const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
+const R459 = require('../runtime/safety/production_runtime_controls.js');
 
 const PAGE_USER_ID = 'synthetic-user-1';
 const MATCH_ID = 7001;

@@ -4,7 +4,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
-const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
+const R246 = require('../runtime/adapters/live_combat_stat_observation.js');
 const skillBook = require('../data/skill_book.json');
 const skillCostReference = require('../data/skill_cost_reference_2026-11-06.json');
 

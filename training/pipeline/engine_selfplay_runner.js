@@ -30,7 +30,7 @@ const sides = Object.freeze({ ally: 'enemy', enemy: 'ally' });
 
 function getCounterfactual() {
   if (counterfactualModule) return counterfactualModule;
-  const loaded = __require("src/strategy/strategic_counterfactual_runner_research173.js");
+  const loaded = __require("src/strategy/strategic_counterfactual_runner.js");
   const hasOwnVersion = !!loaded && Object.prototype.hasOwnProperty.call(loaded, 'SIMULATION_VERSION');
   const version = loaded?.SIMULATION_VERSION;
   if (typeof version !== 'string' || !version.trim()) {

@@ -8,7 +8,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Engine = require('../src/core/engine.js');
 const { getSkill } = require('../src/core/skill_rules.js');
-const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared_r448.js');
+const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
 
 const AEGIS = 'Aegis Intervention';
 const PROTECTOR = 'ally-1';
@@ -26,7 +26,7 @@ const sourceContext = Object.freeze({
     'src/core/effects.js::advanceAegisProtectionAction',
     'src/core/effects.js::applyAegisProtection',
     'src/core/effects.js::applyAegisInterventionRedirect',
-    'src/actions/aegis_recipient_sets_shared_r448.js::listAegisRecipientSets'
+    'src/actions/aegis_recipient_sets_shared.js::listAegisRecipientSets'
   ],
   syntheticRoot: 'R501 rootClusterReceiptFactory / R512 synthetic root cluster / R511 scheduler-bound decision-root receipts',
   candidateReceipt: 'R501 legal sibling for Aegis Intervention targeting enemy-1 and ally-2',
