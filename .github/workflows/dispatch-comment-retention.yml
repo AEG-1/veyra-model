@@ -2,7 +2,7 @@ name: VEYRA dispatch comment retention
 
 on:
   schedule:
-    - cron: '17 4 * * *'
+    - cron: '17 * * * *'
 
 permissions:
   contents: read
