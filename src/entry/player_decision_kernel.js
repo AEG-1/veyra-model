@@ -9,6 +9,11 @@ const gameClientTransport = __require('runtime/adapters/game_client_action_trans
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 const currentViewerNativeLegalActionProvider = __require('src/actions/current_viewer_native_legal_action_provider.js');
 const liveMechanicsHypotheses = __require('src/strategy/live_mechanics_hypothesis_provider.js');
+const liveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
+const buildLiveMechanicsHypothesisSet = options => liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+  ...options,
+  decisionModule: liveHypothesisDecision
+});
 const modelInfo = policyRuntime.getCompactPolicyInfo();
 
 function withLiveHypothesisProvider(options = {}) {
@@ -17,7 +22,7 @@ function withLiveHypothesisProvider(options = {}) {
   }
   const configured = { ...options };
   if (!Object.prototype.hasOwnProperty.call(configured, 'hypothesisAnalysisProvider')) {
-    configured.hypothesisAnalysisProvider = liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet;
+    configured.hypothesisAnalysisProvider = buildLiveMechanicsHypothesisSet;
   }
   return policyRuntime.withPolicySelector(configured);
 }
@@ -35,7 +40,7 @@ module.exports = Object.freeze({
   modelInference: __require('src/strategy/model_inference.js'),
   createGameClientActionTransport: gameClientTransport.createGameClientActionTransport,
   buildGameClientNativeEngineInput: gameClientState.buildGameClientNativeEngineInput,
-  buildLiveMechanicsHypothesisSet: liveMechanicsHypotheses.buildLiveMechanicsHypothesisSet,
+  buildLiveMechanicsHypothesisSet,
   createGameClientAutoPlayer,
   createCurrentViewerNativeLegalActionProvider: currentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider,
   runGameClientEngineTurn,
