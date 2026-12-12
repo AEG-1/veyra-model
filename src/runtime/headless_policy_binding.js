@@ -11,8 +11,8 @@ const api = Object.assign({}, baseApi);
 for (const name of creatorNames) {
   if (typeof baseApi[name] === 'function') api[name] = options => baseApi[name](policyRuntime.withPolicySelector(options));
 }
-if (typeof baseApi.runGameClientEngineTurnResearch245 === 'function') {
-  api.runGameClientEngineTurnResearch245 = options => baseApi.runGameClientEngineTurnResearch245(policyRuntime.withPolicySelector(options));
+if (typeof baseApi.runGameClientEngineTurn === 'function') {
+  api.runGameClientEngineTurn = options => baseApi.runGameClientEngineTurn(policyRuntime.withPolicySelector(options));
 }
 api.chooseStrategicMove = policyRuntime.chooseStrategicMove;
 api.assertActorFeatureKnownness = policyRuntime.assertActorFeatureKnownness;

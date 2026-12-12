@@ -37,7 +37,7 @@ const core = Object.freeze({
   nativeAvailabilityInstrumentationR386: __require("src/actions/native_availability_evidence_instrumentation_r386.js"),
   nativeCounterfactualAdapterResearch236: __require("research/counterfactual/native_counterfactual_adapter_research236.js"),
   gameClientStateAdapterResearch244: __require("runtime/adapters/game_client_state_adapter_research244.js"),
-  gameClientActionTransportResearch245: __require("runtime/adapters/game_client_action_transport_research245.js"),
+  gameClientActionTransport: __require("runtime/adapters/game_client_action_transport.js"),
   gameClientLogObservationResearch246: __require("runtime/adapters/game_client_log_observation_research246.js"),
   liveCombatStatObservationResearch246: __require("runtime/adapters/live_combat_stat_observation_research246.js"),
   captureObservationAdapterResearch247: __require("research/capture/capture_observation_adapter_research247.js"),
@@ -49,7 +49,7 @@ const core = Object.freeze({
   policyWinFeatures: __require("training/wpr/policy_win_features.js"),
   terminalState: __require("src/core/terminal_state.js")
 });
-const transport245 = __require("runtime/adapters/game_client_action_transport_research245.js");
+const gameClientActionTransport = __require("runtime/adapters/game_client_action_transport.js");
 const stateAdapter244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
 const currentViewerDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const currentViewerTargetProviderR423 = __require("src/actions/current_viewer_target_provider_r423.js");
@@ -1801,7 +1801,7 @@ function createVeyraHeadlessAutomator(options = {}) {
   }
 
   const matchKey = String(Number(matchId));
-  const baseTransport = suppliedTransport || transport245.createGameClientActionTransportResearch245({
+  const baseTransport = suppliedTransport || gameClientActionTransport.createGameClientActionTransport({
     fetchImpl,
     cryptoImpl,
     URLSearchParamsCtor,
@@ -1895,7 +1895,7 @@ function createVeyraHeadlessAutomator(options = {}) {
     }
   });
 
-  const player = transport245.createGameClientAutoPlayerResearch245({
+  const player = gameClientActionTransport.createGameClientAutoPlayer({
     matchId: Number(matchKey),
     pageUserId,
     myBattleSide,
@@ -2647,10 +2647,10 @@ module.exports = Object.freeze({
   createVeyraCurrentViewerRuntimeStateNativeLegalActionProvider,
   createVeyraCurrentViewerRuntimeHeadlessAutomator,
   createVeyraRuntimeSkillInventoryProvider,
-  createGameClientActionTransport: transport245.createGameClientActionTransportResearch245,
-  createGameClientAutoPlayer: transport245.createGameClientAutoPlayerResearch245,
-  runGameClientEngineTurnResearch245: transport245.runGameClientEngineTurnResearch245,
-  productionSubmissionStatus: transport245.PRODUCTION_SUBMISSION_RELEASE_LOCK,
+  createGameClientActionTransport: gameClientActionTransport.createGameClientActionTransport,
+  createGameClientAutoPlayer: gameClientActionTransport.createGameClientAutoPlayer,
+  runGameClientEngineTurn: gameClientActionTransport.runGameClientEngineTurn,
+  productionSubmissionStatus: gameClientActionTransport.PRODUCTION_SUBMISSION_RELEASE_LOCK,
   createGameClientRuntimeSkillInventoryProvider: stateAdapter244.createGameClientRuntimeSkillInventoryProvider,
   normalizeGameClientBattleState: stateAdapter244.normalizeGameClientBattleState,
   createVeyraCurrentViewerAvailabilityEvidenceProviderR385: core.nativeAvailabilityAdapterR385.createCurrentViewerAvailabilityEvidenceProviderR385,

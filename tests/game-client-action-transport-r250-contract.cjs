@@ -7,7 +7,7 @@ const path = require('node:path');
 const repositoryRoot = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(repositoryRoot, id));
 
-const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
+const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
 const R385 = require('../src/actions/native_availability_evidence_adapter_r385.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
@@ -134,7 +134,7 @@ class FakeAbortController {
 
 function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
   targetId = 'native-enemy', nativeIdToBattleKey = null) {
-  return R245.buildGameClientUseSkillRequestResearch245({
+  return actionTransport.buildGameClientUseSkillRequest({
     payload,
     action: { actorId: 'native-ally', skill: { name: 'Slash', cost: nativeCost }, targetId },
     pageUserId: 'u-1',
@@ -148,11 +148,11 @@ function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
 }
 
 async function main() {
-  const resolve = R245.resolveGameClientResponseMatchIdentityResearch250;
+  const resolve = actionTransport.resolveGameClientResponseMatchIdentity;
 
   // R244 builds a stable Engine-local ID bridge from the complete same-response
   // roster. Unknown class/max-token/profile fields remain unknown; role follows
-  // the exact class fallback already enforced by R245.
+  // the exact class fallback already enforced by actionTransport.
   const normalizedSourceContract = R244.normalizeGameClientBattleState(
     battlePayload(), { pageUserId: 'u-1', myBattleSide: 'ally' }
   ).sourceContract;
@@ -174,7 +174,7 @@ async function main() {
     idempotency: 'not_established'
   }, 'no unretained POST schema or server authority may be represented as observed');
   const r245Source = fs.readFileSync(
-    path.join(repositoryRoot, 'runtime/adapters/game_client_action_transport_research245.js'), 'utf8'
+    path.join(repositoryRoot, 'runtime/adapters/game_client_action_transport.js'), 'utf8'
   );
   assert.ok(
     r245Source.includes('implementation assumptions, not a corroborated')
@@ -1187,13 +1187,13 @@ async function main() {
   const opposingSideActorPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
   });
-  const opposingSideTurnAssessment = R245.currentManualTurn(opposingSideActorPayload, {
+  const opposingSideTurnAssessment = actionTransport.currentManualTurn(opposingSideActorPayload, {
     pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
   });
   assert.equal(opposingSideTurnAssessment.eligible, false);
   assert.ok(opposingSideTurnAssessment.reasons.includes('turn_key_side_mismatch'),
     'shared R245 eligibility must reject a turn key mapped to the opposing side');
-  identityError(() => R245.buildGameClientUseSkillRequestResearch245({
+  identityError(() => actionTransport.buildGameClientUseSkillRequest({
     payload: opposingSideActorPayload,
     action: { actorId: 'native-ally', skill: { name: 'Slash', cost: 0 }, targetId: 'native-enemy' },
     pageUserId: 'u-1',
@@ -1207,7 +1207,7 @@ async function main() {
   const missingTurnKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'missing:1' }
   });
-  const missingTurnKeyAssessment = R245.currentManualTurn(missingTurnKeyPayload, {
+  const missingTurnKeyAssessment = actionTransport.currentManualTurn(missingTurnKeyPayload, {
     pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
   });
   assert.equal(missingTurnKeyAssessment.eligible, false);
@@ -1221,10 +1221,10 @@ async function main() {
   const strictTurnValid = battlePayload({
     match: { match_id: 7001, turn_no: 5, ended: false }
   });
-  assert.equal(R245.currentManualTurn(strictTurnValid, {
+  assert.equal(actionTransport.currentManualTurn(strictTurnValid, {
     pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
   }).turnNo, 5);
-  assert.equal(R245.requireContiguousResponseLogCursorResearch245(
+  assert.equal(actionTransport.requireContiguousResponseLogCursor(
     strictTurnValid, { matchId: 7001, sinceLogId: 12 }
   ).turnNo, 5);
   for (const invalidTurnNo of [
@@ -1235,14 +1235,14 @@ async function main() {
       match: { match_id: 7001, turn_no: invalidTurnNo, ended: false }
     });
     assert.throws(
-      () => R245.currentManualTurn(malformedTurnPayload, {
+      () => actionTransport.currentManualTurn(malformedTurnPayload, {
         pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
       }),
       error => error?.code === 'GAME_CLIENT_ACTION_INTEGER_INVALID',
       `R245 current-turn assessment rejects: ${String(invalidTurnNo)}`
     );
     assert.throws(
-      () => R245.requireContiguousResponseLogCursorResearch245(
+      () => actionTransport.requireContiguousResponseLogCursor(
         malformedTurnPayload, { matchId: 7001, sinceLogId: 12 }
       ),
       error => error?.code === 'R246_INTEGER_INVALID',
@@ -1255,12 +1255,12 @@ async function main() {
     last_log_id: 14,
     new_logs: [{ id: 13 }, { id: 14 }]
   });
-  const cursorPair = R245.resolveSubmissionCursorPairResearch245({
+  const cursorPair = actionTransport.resolveSubmissionCursorPair({
     payload: responseWithNewLogs,
     sinceLogId: 12
   });
   assert.deepEqual(cursorPair, { sinceLogId: 12, lastLogId: 14 });
-  const responseBatchEvidence = R245.requireContiguousResponseLogCursorResearch245(
+  const responseBatchEvidence = actionTransport.requireContiguousResponseLogCursor(
     responseWithNewLogs, { matchId: 7001, sinceLogId: cursorPair.sinceLogId }
   );
   assert.equal(responseBatchEvidence.cursor.sinceLogId, 12);
@@ -1269,21 +1269,21 @@ async function main() {
   // cursor. Missing, blank, malformed, negative and fractional cursors fail
   // closed; zero is a valid explicit first-page cursor.
   for (const missingCursor of [undefined, null, '', ' ', '12x', -1, 1.5, NaN, Infinity]) {
-    assert.throws(() => R245.resolveSubmissionCursorPairResearch245({
+    assert.throws(() => actionTransport.resolveSubmissionCursorPair({
       payload: responseWithNewLogs,
       sinceLogId: missingCursor
     }), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED');
   }
   for (const invalidCursor of [undefined, null, '', ' ', '12x', -1, 1.5, NaN, Infinity]) {
-    assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
+    assert.throws(() => actionTransport.requireContiguousResponseLogCursor(
       responseWithNewLogs, { matchId: 7001, sinceLogId: invalidCursor }
     ), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_REQUIRED');
   }
-  assert.deepEqual(R245.resolveSubmissionCursorPairResearch245({
+  assert.deepEqual(actionTransport.resolveSubmissionCursorPair({
     payload: responseWithNewLogs,
     sinceLogId: 0
   }), { sinceLogId: 0, lastLogId: 14 });
-  assert.deepEqual(R245.resolveSubmissionCursorPairResearch245({
+  assert.deepEqual(actionTransport.resolveSubmissionCursorPair({
     payload: responseWithNewLogs,
     sinceLogId: '12',
     lastLogId: 15
@@ -1292,8 +1292,8 @@ async function main() {
   // Verify that the runner itself uses the cursor-pair helper and forwards both
   // values to submit. The production lock intentionally prevents executing
   // transport.submit in this test; do not bypass it just to capture arguments.
-  const runnerSource = R245.runGameClientEngineTurnResearch245.toString();
-  assert.ok(runnerSource.includes('resolveSubmissionCursorPairResearch245({'),
+  const runnerSource = actionTransport.runGameClientEngineTurn.toString();
+  assert.ok(runnerSource.includes('resolveSubmissionCursorPair({'),
     'the one-turn runner must use the tested cursor-pair resolver');
   assert.ok(runnerSource.includes('payload, sinceLogId, lastLogId'),
     'the runner must resolve the original GET cursor alongside the POST cursor');
@@ -1309,25 +1309,25 @@ async function main() {
   // Inspect the public direct-submit closure without opening the production
   // release lock or executing an action request. The request cursor must be
   // passed explicitly into the shared validator before the first POST.
-  const directTransport = R245.createGameClientActionTransportResearch245({
+  const directTransport = actionTransport.createGameClientActionTransport({
     fetchImpl: async () => { throw new Error('unexpected network request in contract test'); }
   });
   const directSubmitSource = directTransport.submit.toString();
   assert.ok(directSubmitSource.includes('sinceLogId = null'),
     'direct submit must expose the original GET cursor as an explicit argument');
   const directCursorResolverOffset = directSubmitSource.indexOf(
-    'resolveSubmissionCursorPairResearch245({ payload, sinceLogId, lastLogId })'
+    'resolveSubmissionCursorPair({ payload, sinceLogId, lastLogId })'
   );
-  const directActionRequestOffset = directSubmitSource.indexOf('fetchNoRedirectResearch245(api.action,');
+  const directActionRequestOffset = directSubmitSource.indexOf('fetchNoRedirect(api.action,');
   assert.ok(directCursorResolverOffset >= 0,
     'direct submit must pass its sinceLogId argument to the shared cursor-pair validator');
   assert.ok(directActionRequestOffset > directCursorResolverOffset,
     'direct submit must validate request-cursor provenance before any action POST');
   const actionDeadlineOffset = directSubmitSource.indexOf(
-    "runWithRequestDeadlineResearch245('action_post'"
+    "runWithRequestDeadline('action_post'"
   );
   const actionSentOffset = directSubmitSource.indexOf('sent = true;', actionDeadlineOffset);
-  const actionFetchOffset = directSubmitSource.indexOf('fetchNoRedirectResearch245(api.action,', actionDeadlineOffset);
+  const actionFetchOffset = directSubmitSource.indexOf('fetchNoRedirect(api.action,', actionDeadlineOffset);
   assert.ok(actionDeadlineOffset > directCursorResolverOffset,
     'the action POST must be wrapped by the request-deadline boundary');
   assert.ok(actionSentOffset > actionDeadlineOffset && actionFetchOffset > actionSentOffset,
@@ -1338,7 +1338,7 @@ async function main() {
     'a transport timeout after send must preserve the unknown-outcome ledger boundary');
   assert.ok(directSubmitSource.includes("error.code !== 'GAME_CLIENT_ACTION_RESPONSE_UNREADABLE'"),
     'the existing unreadable-response and timeout paths must not double-mark the ledger');
-  assert.equal((directSubmitSource.match(/projectActionResponseOutcomeResearch245\(/g) || []).length, 4,
+  assert.equal((directSubmitSource.match(/projectActionResponseOutcome\(/g) || []).length, 4,
     'rejected, generic ambiguous, identity-unverified and accepted submit outcomes must all use the bounded projector');
   assert.equal(/response\s*:\s*data|state\s*:\s*data|responseIdentityError\s*:/.test(directSubmitSource), false,
     'the direct submit closure must not return raw parsed response or identity-error fields');
@@ -1444,7 +1444,7 @@ async function main() {
   assert.equal(cursorBoundLedger.blockStatus('7001', 5, {
     matchId: '7001', turnNo: responseBatchEvidence.turnNo, cursor: responseBatchEvidence.cursor
   }), null, 'the original GET cursor plus its same-response advanced turn can reconcile the previously ambiguous outcome');
-  assert.throws(() => R245.requireContiguousResponseLogCursorResearch245(
+  assert.throws(() => actionTransport.requireContiguousResponseLogCursor(
     responseWithNewLogs, { matchId: 7001, sinceLogId: 14 }
   ), error => error && error.code === 'R246_LOG_ORDER_INVALID',
   'the response-end cursor cannot reclassify already-returned rows as a fresh batch');
@@ -1471,7 +1471,7 @@ async function main() {
   // Every actor-eligibility boolean is an exact state fact. String/numeric
   // lookalikes and missing values cannot pass R244 normalization or R245 gating.
   const actorOptions = { pageUserId: 'u-1', myBattleSide: 'ally' };
-  const assessActor = payload => R245.currentManualTurn(payload, actorOptions);
+  const assessActor = payload => actionTransport.currentManualTurn(payload, actorOptions);
   assert.equal(assessActor(battlePayload()).eligible, true);
 
   for (const invalid of [null, '', 0, 1, 'false', 'true']) {
@@ -1693,7 +1693,7 @@ async function main() {
     error && error.code === 'GAME_CLIENT_ACTION_SKILL_ID_DUPLICATE');
 
   const targetSideMismatch = battlePayload();
-  assert.throws(() => R245.buildGameClientUseSkillRequestResearch245({
+  assert.throws(() => actionTransport.buildGameClientUseSkillRequest({
     payload: targetSideMismatch,
     action: { actorId: 'native-ally', skill: { name: 'Slash', cost: 0 }, targetId: 'native-ally' },
     pageUserId: 'u-1', myBattleSide: 'ally', nativeActorId: 'native-ally', actorBattleKey: 'ally:1',
@@ -1712,7 +1712,7 @@ async function main() {
 
   // The match interlock runs before the engine-input callback or policy path.
   let engineInputProviderCalls = 0;
-  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+  await assert.rejects(() => actionTransport.runGameClientEngineTurn({
     payload: battlePayload({ season_match: { id: 7001 }, match_id: 7002 }),
     matchId: 7001,
     pageUserId: 'u-1',
@@ -1724,7 +1724,7 @@ async function main() {
   assert.equal(engineInputProviderCalls, 0);
 
   let changedTurnProviderCalls = 0;
-  const changedTurnResult = await R245.runGameClientEngineTurnResearch245({
+  const changedTurnResult = await actionTransport.runGameClientEngineTurn({
     payload: battlePayload({ last_log_id: 10, new_logs: [] }), matchId: 7001, sinceLogId: 10, expectedTurnNo: 3,
     pageUserId: 'u-1', myBattleSide: 'ally',
     engineInputProvider() { changedTurnProviderCalls += 1; return {}; },
@@ -1735,7 +1735,7 @@ async function main() {
   assert.equal(changedTurnProviderCalls, 0);
 
   let wrongSideEngineProviderCalls = 0;
-  const wrongSideTurnResult = await R245.runGameClientEngineTurnResearch245({
+  const wrongSideTurnResult = await actionTransport.runGameClientEngineTurn({
     payload: battlePayload({
       last_log_id: 12,
       new_logs: [],
@@ -1755,7 +1755,7 @@ async function main() {
     'the shared turn gate rejects an opposing-side turn key before custom Engine providers run');
 
   let gapEngineProviderCalls = 0;
-  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+  await assert.rejects(() => actionTransport.runGameClientEngineTurn({
     payload: battlePayload({ last_log_id: 13, new_logs: [{ id: 13 }] }),
     matchId: 7001, sinceLogId: 10,
     pageUserId: 'u-1', myBattleSide: 'ally',
@@ -1765,7 +1765,7 @@ async function main() {
   }), error => error && error.code === 'GAME_CLIENT_ACTION_LOG_CURSOR_GAP');
   assert.equal(gapEngineProviderCalls, 0);
 
-  assert.throws(() => R245.createGameClientAutoPlayerResearch245({
+  assert.throws(() => actionTransport.createGameClientAutoPlayer({
     matchId: 7001,
     transport: {
       async readBattleState() { return battlePayload(); },
@@ -1774,30 +1774,30 @@ async function main() {
   }), /reconcileFreshState/,
   'the polling shell must reject transports without a fresh-state reconciliation contract');
 
-  const autoPlayerSource = R245.createGameClientAutoPlayerResearch245.toString();
+  const autoPlayerSource = actionTransport.createGameClientAutoPlayer.toString();
 
-  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+  assert.equal(actionTransport.resolveGameClientAutoPlayerCursor({
     requestedSinceLogId: 10,
     currentLastLogId: 12,
     submissionLastLogId: 14,
     status: 'accepted'
   }), 10,
   'an accepted response may carry a later last_log_id, but reconciliation must poll from the originating GET cursor');
-  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+  assert.equal(actionTransport.resolveGameClientAutoPlayerCursor({
     requestedSinceLogId: 10,
     currentLastLogId: 12,
     submissionLastLogId: 14,
     status: 'ambiguous'
   }), 10,
   'an ambiguous response retains the original GET cursor for reconciliation');
-  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+  assert.equal(actionTransport.resolveGameClientAutoPlayerCursor({
     requestedSinceLogId: 10,
     currentLastLogId: 12,
     status: 'reconciliation_blocked',
     reconciliation: { expectedSinceLogId: 9 }
   }), 9,
   'ledger-bound cursor evidence takes precedence while reconciliation is blocked');
-  assert.equal(R245.resolveGameClientAutoPlayerCursorResearch245({
+  assert.equal(actionTransport.resolveGameClientAutoPlayerCursor({
     requestedSinceLogId: 10,
     currentLastLogId: 12,
     submissionLastLogId: 14,
@@ -1805,11 +1805,11 @@ async function main() {
   }), 14,
   'a shadow-only result without a submitted outcome can advance to the observed response cursor');
 
-  assert.ok(autoPlayerSource.includes('resolveGameClientAutoPlayerCursorResearch245'),
+  assert.ok(autoPlayerSource.includes('resolveGameClientAutoPlayerCursor'),
     'the polling shell must use the cursor policy helper for submitted outcomes and ledger reconciliation');
 
   const autoPlayerErrors = [];
-  const autoPlayer = R245.createGameClientAutoPlayerResearch245({
+  const autoPlayer = actionTransport.createGameClientAutoPlayer({
     matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 10,
     engineInputProvider() { throw new Error('must not run on a cursor gap'); },
     legalActionsProvider() { return []; },
@@ -1829,7 +1829,7 @@ async function main() {
 
   const reconciliationBlockedResults = [];
   let reconciliationBlockedEngineCalls = 0;
-  const unresolvedSameTurnPoller = R245.createGameClientAutoPlayerResearch245({
+  const unresolvedSameTurnPoller = actionTransport.createGameClientAutoPlayer({
     matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 12,
     engineInputProvider() { reconciliationBlockedEngineCalls += 1; return {}; },
     legalActionsProvider() { return []; },
@@ -1859,7 +1859,7 @@ async function main() {
 
   const advancedTurnBlockedResults = [];
   let advancedTurnEngineCalls = 0;
-  const advancedTurnBlockedPoller = R245.createGameClientAutoPlayerResearch245({
+  const advancedTurnBlockedPoller = actionTransport.createGameClientAutoPlayer({
     matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally', initialSinceLogId: 10,
     engineInputProvider() { advancedTurnEngineCalls += 1; return {}; },
     legalActionsProvider() { return []; },
@@ -1897,7 +1897,7 @@ async function main() {
     'an unresolved reconciliation must preserve the original request cursor for the next fresh poll');
 
   const mismatchFetchCalls = [];
-  const readTransport = R245.createGameClientActionTransportResearch245({
+  const readTransport = actionTransport.createGameClientActionTransport({
     fetchImpl: async (url, options) => {
       mismatchFetchCalls.push({ url, options });
       return { ok: true, status: 200, json: async () => battlePayload({ season_match: { id: 7001 }, match_id: 7002 }) };
@@ -1914,7 +1914,7 @@ async function main() {
   // status. Both can contain private response-body values.
   {
     const rawBodyMarker = 'PRIVATE_STATE_RESPONSE_BODY_SENTINEL_7f3b';
-    const malformedJsonTransport = R245.createGameClientActionTransportResearch245({
+    const malformedJsonTransport = actionTransport.createGameClientActionTransport({
       fetchImpl: async () => ({
         ok: true,
         status: 200,
@@ -1934,7 +1934,7 @@ async function main() {
     });
 
     const serverErrorMarker = 'PRIVATE_SERVER_ERROR_BODY_SENTINEL_91ac';
-    const notOkTransport = R245.createGameClientActionTransportResearch245({
+    const notOkTransport = actionTransport.createGameClientActionTransport({
       fetchImpl: async () => ({
         ok: true,
         status: 200,
@@ -1955,7 +1955,7 @@ async function main() {
   // Future action responses are untrusted too. Verify every public disposition
   // is a bounded projection and never returns the parsed body or server text.
   {
-    const project = R245.projectActionResponseOutcomeResearch245;
+    const project = actionTransport.projectActionResponseOutcome;
     assert.equal(typeof project, 'function');
     const privateRequestMarker = 'PRIVATE_ACTION_REQUEST_DETAIL_SENTINEL_0c61';
     const request = {
@@ -2193,7 +2193,7 @@ async function main() {
 
   // The production POST path remains fail-closed; its guard runs before fetch.
   let postFetchCalls = 0;
-  const lockedTransport = R245.createGameClientActionTransportResearch245({
+  const lockedTransport = actionTransport.createGameClientActionTransport({
     fetchImpl: async () => { postFetchCalls += 1; throw new Error('unexpected network access'); },
     URLSearchParamsCtor: URLSearchParams
   });
@@ -2243,11 +2243,11 @@ async function main() {
   assert.equal(ledger.blockStatus('7001', 4), 'outcome_unknown_requires_fresh_state');
   assert.equal(ledger.reconcileFreshState('7001', 4).clearedUnknownOutcome, false);
   const staleReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 4, ended: false }, last_log_id: 12, new_logs: [] });
-  const staleReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
+  const staleReconciliationEvidence = actionTransport.requireContiguousResponseLogCursor(
     staleReconciliationState, { matchId: 7001, sinceLogId: 12 }
   );
   const completeReconciliationState = battlePayload({ match: { match_id: 7001, turn_no: 5, ended: false }, last_log_id: 12, new_logs: [] });
-  const completeReconciliationEvidence = R245.requireContiguousResponseLogCursorResearch245(
+  const completeReconciliationEvidence = actionTransport.requireContiguousResponseLogCursor(
     completeReconciliationState, { matchId: 7001, sinceLogId: 12 }
   );
   assert.equal(completeReconciliationEvidence.cursor.status, 'contiguous_response_batch_only');
@@ -2305,7 +2305,7 @@ async function main() {
 
   ledger.markRejected('7001', 5, 13);
   assert.equal(ledger.blockStatus('7001', 5), 'server_rejected_this_turn');
-  const rejectedEvidence = R245.requireContiguousResponseLogCursorResearch245(
+  const rejectedEvidence = actionTransport.requireContiguousResponseLogCursor(
     battlePayload({ match: { match_id: 7001, turn_no: 6, ended: false }, last_log_id: 13, new_logs: [] }), { matchId: 7001, sinceLogId: 13 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 6).reconciliationBlocked, true);
@@ -2314,16 +2314,16 @@ async function main() {
 
   ledger.markAccepted('7001', 6, 14);
   assert.equal(ledger.blockStatus('7001', 6), 'already_accepted_this_turn');
-  const acceptedEvidence = R245.requireContiguousResponseLogCursorResearch245(
+  const acceptedEvidence = actionTransport.requireContiguousResponseLogCursor(
     battlePayload({ match: { match_id: 7001, turn_no: 7, ended: false }, last_log_id: 14, new_logs: [] }), { matchId: 7001, sinceLogId: 14 }
   );
   assert.equal(ledger.reconcileFreshState('7001', 7, acceptedEvidence).acceptedTurnNo, null);
   assert.equal(ledger.blockStatus('7001', 7), null);
 
   // Direct strict helpers also keep zero distinct from missing/fallback.
-  assert.equal(R245.strictObservedNonNegativeInteger(0, 'cost'), 0);
-  assert.equal(R245.strictObservedNonNegativeInteger('0', 'cost'), 0);
-  assert.throws(() => R245.strictObservedNonNegativeInteger(false, 'cost'),
+  assert.equal(actionTransport.strictObservedNonNegativeInteger(0, 'cost'), 0);
+  assert.equal(actionTransport.strictObservedNonNegativeInteger('0', 'cost'), 0);
+  assert.throws(() => actionTransport.strictObservedNonNegativeInteger(false, 'cost'),
     error => error && error.code === 'GAME_CLIENT_ACTION_SKILL_COST_UNVERIFIED');
 
   // The maintained R245 runner owns the current-viewer root and R420
@@ -2367,7 +2367,7 @@ async function main() {
     'the fixture accounts for each of the 21 observed viewer-skill members exactly once');
   const positiveContextState = battlePayload({ last_log_id: 12, new_logs: [] });
   positiveContextState.me.skills = [richViewerSkill];
-  await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+  await assert.rejects(() => actionTransport.runGameClientEngineTurn({
     payload: positiveContextState,
     pageUserId: 'u-1',
     myBattleSide: 'ally',
@@ -3238,7 +3238,7 @@ async function main() {
   const helperTimeouts = createManualTimerHarness();
   let helperTimeoutSignal = null;
   let helperRequestSent = false;
-  const timedOutActionPost = R245.runWithRequestDeadlineResearch245(
+  const timedOutActionPost = actionTransport.runWithRequestDeadline(
     'action_post',
     signal => {
       helperTimeoutSignal = signal;
@@ -3269,7 +3269,7 @@ async function main() {
 
   const successfulTimeouts = createManualTimerHarness();
   let successfulSignal = null;
-  const successfulOperation = await R245.runWithRequestDeadlineResearch245(
+  const successfulOperation = await actionTransport.runWithRequestDeadline(
     'battle_state_get',
     signal => {
       successfulSignal = signal;
@@ -3293,7 +3293,7 @@ async function main() {
   const callerController = new FakeAbortController();
   let composedAbortSignal = null;
   let callerAbortOperationCalls = 0;
-  const callerCancelledOperation = R245.runWithRequestDeadlineResearch245(
+  const callerCancelledOperation = actionTransport.runWithRequestDeadline(
     'battle_state_get',
     signal => {
       composedAbortSignal = signal;
@@ -3330,7 +3330,7 @@ async function main() {
     const bodyCaller = new FakeAbortController();
     let bodyRequestSignal = null;
     let bodyReadStarted = false;
-    const bodyTransport = R245.createGameClientActionTransportResearch245({
+    const bodyTransport = actionTransport.createGameClientActionTransport({
       fetchImpl(url, options) {
         assert.match(url, /pvp_battle_state\.php/);
         assert.equal(options.method, 'GET');
@@ -3373,7 +3373,7 @@ async function main() {
   const preAbortedTimers = createManualTimerHarness();
   let preAbortedOperationStarted = false;
   await assert.rejects(
-    R245.runWithRequestDeadlineResearch245(
+    actionTransport.runWithRequestDeadline(
       'battle_state_get',
       () => {
         preAbortedOperationStarted = true;
@@ -3394,7 +3394,7 @@ async function main() {
   assert.equal(preAbortedTimers.scheduled[0].cleared, true);
 
   await assert.rejects(
-    R245.runWithRequestDeadlineResearch245('action_post', () => Promise.resolve('must-not-run'), {
+    actionTransport.runWithRequestDeadline('action_post', () => Promise.resolve('must-not-run'), {
       callerSignal: new FakeAbortController().signal,
       timeoutMs: 500,
       setTimeoutImpl: () => 1,
@@ -3407,7 +3407,7 @@ async function main() {
 
   let operationStartedWithoutTimer = false;
   await assert.rejects(
-    R245.runWithRequestDeadlineResearch245('action_post', () => {
+    actionTransport.runWithRequestDeadline('action_post', () => {
       operationStartedWithoutTimer = true;
       return Promise.resolve('must-not-run');
     }, {
@@ -3423,7 +3423,7 @@ async function main() {
     'a missing request deadline must never allow the action operation to start');
 
   await assert.rejects(
-    R245.runWithRequestDeadlineResearch245('battle_state_get', () => Promise.resolve(null), {
+    actionTransport.runWithRequestDeadline('battle_state_get', () => Promise.resolve(null), {
       timeoutMs: 0,
       setTimeoutImpl: successfulTimeouts.setTimeout,
       clearTimeoutImpl: successfulTimeouts.clearTimeout,
@@ -3432,7 +3432,7 @@ async function main() {
     error => error?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT_INVALID',
     'invalid request deadlines must fail before invoking the request'
   );
-  assert.throws(() => R245.createGameClientActionTransportResearch245({
+  assert.throws(() => actionTransport.createGameClientActionTransport({
     fetchImpl: async () => { throw new Error('invalid configuration must fail before fetch'); },
     requestTimeoutMs: 120001
   }), error => error?.code === 'GAME_CLIENT_ACTION_REQUEST_TIMEOUT_INVALID');
@@ -3445,7 +3445,7 @@ async function main() {
   const stateTimeoutErrors = [];
   let stateTimeoutSignal = null;
   let stateTimeoutEngineCalls = 0;
-  const stateTimeoutTransport = R245.createGameClientActionTransportResearch245({
+  const stateTimeoutTransport = actionTransport.createGameClientActionTransport({
     fetchImpl: async (url, options) => {
       assert.match(url, /pvp_battle_state\.php/);
       assert.equal(options.method, 'GET');
@@ -3461,7 +3461,7 @@ async function main() {
     requestTimeoutClearTimeoutImpl: stateDeadlineTimers.clearTimeout,
     AbortControllerImpl: FakeAbortController
   });
-  const stateTimeoutPoller = R245.createGameClientAutoPlayerResearch245({
+  const stateTimeoutPoller = actionTransport.createGameClientAutoPlayer({
     matchId: 7001,
     pageUserId: 'u-1',
     myBattleSide: 'ally',
@@ -3509,7 +3509,7 @@ async function main() {
     let stopEngineCalls = 0;
     let stopResultCalls = 0;
     let stopErrorCalls = 0;
-    const stopTransport = R245.createGameClientActionTransportResearch245({
+    const stopTransport = actionTransport.createGameClientActionTransport({
       fetchImpl(url, options) {
         stopFetches.push({ url, options });
         return new Promise(() => {});
@@ -3519,7 +3519,7 @@ async function main() {
       requestTimeoutClearTimeoutImpl: stopDeadlineTimers.clearTimeout,
       AbortControllerImpl: FakeAbortController
     });
-    const stopPoller = R245.createGameClientAutoPlayerResearch245({
+    const stopPoller = actionTransport.createGameClientAutoPlayer({
       matchId: 7001,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -3571,7 +3571,7 @@ async function main() {
     const restartFetches = [];
     let restartResultCalls = 0;
     let restartErrorCalls = 0;
-    const restartTransport = R245.createGameClientActionTransportResearch245({
+    const restartTransport = actionTransport.createGameClientActionTransport({
       fetchImpl(url, options) {
         restartFetches.push({ url, options });
         return new Promise(() => {});
@@ -3581,7 +3581,7 @@ async function main() {
       requestTimeoutClearTimeoutImpl: restartDeadlineTimers.clearTimeout,
       AbortControllerImpl: FakeAbortController
     });
-    const restartPoller = R245.createGameClientAutoPlayerResearch245({
+    const restartPoller = actionTransport.createGameClientAutoPlayer({
       matchId: 7001,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -3645,7 +3645,7 @@ async function main() {
   try {
     const csrfDeadlineTimers = createManualTimerHarness();
     let csrfTimeoutSignal = null;
-    const csrfTimeoutTransport = R245.createGameClientActionTransportResearch245({
+    const csrfTimeoutTransport = actionTransport.createGameClientActionTransport({
       fetchImpl: async (url, options) => {
         assert.match(url, /pvp_battle\.php/);
         assert.equal(options.credentials, 'same-origin');
@@ -3690,7 +3690,7 @@ async function main() {
     let resultCalls = 0;
     let errorCalls = 0;
     const scheduledPolls = [];
-    const stoppedBeforeReadPoller = R245.createGameClientAutoPlayerResearch245({
+    const stoppedBeforeReadPoller = actionTransport.createGameClientAutoPlayer({
       matchId: 7001,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -3743,7 +3743,7 @@ async function main() {
     let resultCalls = 0;
     let errorCalls = 0;
     const scheduledPolls = [];
-    const stoppedDuringEnginePoller = R245.createGameClientAutoPlayerResearch245({
+    const stoppedDuringEnginePoller = actionTransport.createGameClientAutoPlayer({
       matchId: 7001,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -3796,7 +3796,7 @@ async function main() {
     let engineInputCalls = 0;
     let legalActionCalls = 0;
     let submitCalls = 0;
-    const handoffPoller = R245.createGameClientAutoPlayerResearch245({
+    const handoffPoller = actionTransport.createGameClientAutoPlayer({
       matchId: 7001,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -4471,7 +4471,7 @@ async function main() {
     const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     let capturedLegalActions = null;
     let submitCalls = 0;
-    const result = await R245.runGameClientEngineTurnResearch245({
+    const result = await actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -4840,7 +4840,7 @@ async function main() {
   assert.equal(multipleDeadDisposition.status, 'legal_candidates');
   assert.equal(multipleDeadDisposition.legalActionCount, 2);
 
-  const currentGetReviveRequest = R245.buildGameClientUseSkillRequestResearch245({
+  const currentGetReviveRequest = actionTransport.buildGameClientUseSkillRequest({
     payload: currentGetRevive.payload,
     action: currentGetReviveAction,
     pageUserId: 'u-1',
@@ -5054,7 +5054,7 @@ async function main() {
 
     let chooserCalls = 0;
     let submitCalls = 0;
-    await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
       payload: partialPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
