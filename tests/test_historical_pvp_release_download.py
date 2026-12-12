@@ -262,6 +262,79 @@ class DownloadReleaseTests(unittest.TestCase):
         self.assertIsNone(fake_opener.request.get_header("Authorization"))
         self.assertEqual(fake_opener.request.get_header("User-agent"), download_release.USER_AGENT)
 
+    def test_bearer_token_is_restricted_to_github_api_metadata(self):
+        api_url = "https://api.github.com/repos/example/repository"
+
+        class FakeOpener:
+            def __init__(self):
+                self.request = None
+
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                return FakeResponse(b"ok", request.full_url)
+
+        fake_opener = FakeOpener()
+        with patch.object(
+            download_release.urllib.request,
+            "build_opener",
+            return_value=fake_opener,
+        ):
+            with download_release.request(api_url, bearer_token="read-only-token") as response:
+                self.assertEqual(response.read(), b"ok")
+
+        self.assertEqual(fake_opener.request.get_header("Authorization"), "Bearer read-only-token")
+        self.assertEqual(fake_opener.timeout, 60)
+        with self.assertRaisesRegex(ValueError, "only be sent to api.github.com"):
+            download_release.request(
+                "https://github.com/example/repository/releases/download/tag/asset.zip",
+                bearer_token="read-only-token",
+            )
+
+    def test_cross_host_redirect_removes_api_bearer_authorization(self):
+        handler = download_release.AllowlistedRedirectHandler()
+        original = download_release.urllib.request.Request(
+            "https://api.github.com/repos/example/repository"
+        )
+        original.add_header("Authorization", "Bearer read-only-token")
+        response = FakeResponse(b"", "https://api.github.com/start")
+
+        redirected = handler.redirect_request(
+            original,
+            response,
+            302,
+            "Found",
+            {},
+            "https://release-assets.githubusercontent.com/asset",
+        )
+        self.assertIsNone(redirected.get_header("Authorization"))
+
+        same_host = handler.redirect_request(
+            original,
+            response,
+            302,
+            "Found",
+            {},
+            "https://api.github.com/repos/example/repository/metadata",
+        )
+        self.assertEqual(same_host.get_header("Authorization"), "Bearer read-only-token")
+
+    def test_streamed_asset_download_never_forwards_metadata_bearer_token(self):
+        url = "https://github.com/example/repository/releases/download/tag/asset.zip"
+        payload = b"anonymous asset payload"
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "asset.zip"
+            with patch.object(
+                download_release,
+                "request",
+                return_value=FakeResponse(payload, url),
+            ) as request_mock:
+                size, digest = download_release.download(url, destination)
+            request_mock.assert_called_once_with(url)
+            self.assertEqual(size, len(payload))
+            self.assertEqual(digest, sha256_bytes(payload))
+            self.assertEqual(destination.read_bytes(), payload)
+
     def test_request_rejects_untrusted_hosts_and_redirects_before_following(self):
         with self.assertRaisesRegex(ValueError, "allowed HTTPS host"):
             download_release.request("https://example.test/public-release")
