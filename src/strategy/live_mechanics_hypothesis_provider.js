@@ -196,6 +196,7 @@ function createLiveMechanicsHypothesisSession({
     const newAegisRows = evidence.supportObservations
       .filter(row => row?.skill?.name === 'Aegis Intervention'
         && Number.isSafeInteger(Number(row.logId))
+        && Number(row.logId) > cursor.sinceLogId
         && row.actor?.key && row.target?.key)
       .slice().sort((a, b) => Number(a.logId) - Number(b.logId));
 
