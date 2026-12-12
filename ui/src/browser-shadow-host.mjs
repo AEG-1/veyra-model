@@ -128,13 +128,18 @@ export function createSameOriginStateFetch({
         || response.redirected === true || response.type === 'opaqueredirect' || response.type === 'opaque') {
       throw responseFailure('VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE', 'state response was not a verifiable same-origin 2xx response');
     }
-    if (response.url) {
-      let finalUrl;
-      try { finalUrl = new URLCtor(response.url); }
-      catch { throw responseFailure('VEYRA_BROWSER_STATE_FINAL_URL_INVALID', 'state response final URL is invalid'); }
-      if (finalUrl.origin !== pageUrl.origin || finalUrl.pathname !== stateUrl.pathname) {
-        throw responseFailure('VEYRA_BROWSER_STATE_REDIRECT_BLOCKED', 'state response left the pinned same-origin endpoint');
-      }
+    if (typeof response.url !== 'string' || response.url.length === 0) {
+      throw responseFailure('VEYRA_BROWSER_STATE_FINAL_URL_INVALID',
+        'state response did not report a verifiable final URL');
+    }
+    let finalUrl;
+    try { finalUrl = new URLCtor(response.url); }
+    catch { throw responseFailure('VEYRA_BROWSER_STATE_FINAL_URL_INVALID', 'state response final URL is invalid'); }
+    if (finalUrl.origin !== pageUrl.origin || finalUrl.username || finalUrl.password
+        || finalUrl.pathname !== stateUrl.pathname || finalUrl.hash
+        || finalUrl.search !== requestUrl.search) {
+      throw responseFailure('VEYRA_BROWSER_STATE_REDIRECT_BLOCKED',
+        'state response did not preserve the exact pinned same-origin request URL');
     }
     return response;
   };
