@@ -571,7 +571,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
     && row.terminalUtilityRange
     && row.terminalUtilityRange.min >= 0
     && row.terminalUtilityRange.max <= 1));
-  assert.equal(result.recommendation.status, 'withheld_synthetic_evidence');
+  assert.equal(result.recommendation.status, 'withheld_synthetic_baseline');
   assert.equal(result.recommendation.candidateHandle, null);
   assert.equal(result.researchAssessment.probabilitiesAssigned, false);
   assert.equal(result.researchAssessment.qualification, 'not_qualified');
@@ -877,7 +877,7 @@ assert.equal(baseline.initialState[0].side, 'ally',
     && row.terminalUtilityRange
     && row.terminalUtilityRange.min >= 0
     && row.terminalUtilityRange.max <= 1));
-  assert.equal(result.recommendation.status, 'withheld_synthetic_evidence');
+  assert.equal(result.recommendation.status, 'withheld_synthetic_baseline');
   assert.equal(result.recommendation.candidateHandle, null);
   assert.equal(result.researchAssessment.probabilitiesAssigned, false);
   assert.equal(result.researchAssessment.qualification, 'not_qualified');
