@@ -63,6 +63,20 @@ assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id 
   [[], [{ protectorId: 'actor', actionsRemaining: 1, sacredOathExtended: false, source: 'Aegis Intervention' }],
     [{ protectorId: 'actor', actionsRemaining: 2, sacredOathExtended: false, source: 'Aegis Intervention' }]]);
 
+for (const explicitLedger of [[], null]) {
+  const sourceRoster = structuredClone(baselineState);
+  sourceRoster.find(unit => unit.id === 'recipient').aegisProtections = explicitLedger;
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: sourceRoster,
+    sourceCursor,
+    hypothesisGroups: groups
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  'even an explicit empty or null source ledger must never be overwritten by a hypothesis');
+}
+
 const legalActions = [
   { actionId: 'slash', actorId: 'actor', skill: { name: 'Slash' }, kind: 'atk', targetId: 'enemy' },
   { actionId: 'power-slash', actorId: 'actor', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'enemy' }
