@@ -258,6 +258,60 @@ class AuditRawPrivacyTests(unittest.TestCase):
             ):
                 self.assertNotIn(forbidden, receipt)
 
+    def test_blocks_high_signal_dob_government_id_and_private_key_aliases(self):
+        with tempfile.TemporaryDirectory() as directory:
+            raw = {
+                "type": "match_summary",
+                "d": {
+                    "dob": "1978-03-14",
+                    "dateOfBirth": "1978-03-14",
+                    "ssn": "123-45-6789",
+                    "passportNumber": "P-FAKE-90871",
+                    "driversLicenseNumber": "D-FAKE-44192",
+                    "bankAccountNumber": "000123456789",
+                    "privateKey": "FAKE-PRIVATE-KEY-MATERIAL-DO-NOT-EMIT",
+                    "ssh_key": "FAKE-SSH-KEY-MATERIAL-DO-NOT-EMIT",
+                    "signingKey": "FAKE-SIGNING-KEY-MATERIAL-DO-NOT-EMIT",
+                    "recoveryCode": "FAKE-RECOVERY-CODE-DO-NOT-EMIT",
+                    "note": "private_key=FAKE-ASSIGNED-KEY-DO-NOT-EMIT",
+                },
+            }
+            root = self.build_artifact(
+                Path(directory) / "artifact", logs_json=json.dumps(raw)
+            )
+            result = self.audit_fixture(root)
+            receipt = json.dumps(result, sort_keys=True)
+
+            self.assertEqual(
+                result["status"],
+                "BLOCKED_CREDENTIAL_LIKE_FIELDS_OR_VALUES_PRESENT",
+            )
+            self.assertGreaterEqual(result["personal_data_like_occurrences"], 6)
+            self.assertGreaterEqual(result["credential_like_occurrences"], 5)
+            categories = {finding["category"] for finding in result["field_key_findings"]}
+            self.assertIn("personal_data_field", categories)
+            self.assertIn("credential_like_field", categories)
+            self.assertIn("dynamic_identifier_key", categories)
+            for forbidden in (
+                "dob", "dateOfBirth", "ssn", "passportNumber",
+                "driversLicenseNumber", "bankAccountNumber",
+                "privateKey", "ssh_key", "signingKey", "recoveryCode",
+                "1978-03-14", "123-45-6789", "P-FAKE-90871",
+                "D-FAKE-44192", "000123456789",
+                "FAKE-PRIVATE-KEY-MATERIAL-DO-NOT-EMIT",
+                "FAKE-SSH-KEY-MATERIAL-DO-NOT-EMIT",
+                "FAKE-SIGNING-KEY-MATERIAL-DO-NOT-EMIT",
+                "FAKE-RECOVERY-CODE-DO-NOT-EMIT",
+                "FAKE-ASSIGNED-KEY-DO-NOT-EMIT",
+            ):
+                self.assertNotIn(forbidden, receipt)
+            self.assertIn("{redacted_key}", receipt)
+            self.assertFalse(result["raw_values_emitted"])
+            self.assertEqual(
+                result["public_release_decision"],
+                "NOT_AUTHORIZED_BY_AUTOMATED_SCAN",
+            )
+
     def test_detects_url_query_credential_without_other_credential_fields(self):
         with tempfile.TemporaryDirectory() as directory:
             raw = {
