@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -185,11 +186,15 @@ class DownloadReleaseTests(unittest.TestCase):
                 for name, payload in self.asset_bytes.items()
             },
         }
+        self.request_calls = []
 
     def install_responses(self, responses=None):
         response_map = self.responses if responses is None else responses
 
-        def fake_request(url):
+        def fake_request(url, *, bearer_token=None):
+            self.request_calls.append((url, bearer_token))
+            if bearer_token is not None and not url.startswith("https://api.github.com/"):
+                raise AssertionError("A bearer token must never be sent to a release asset URL")
             if url not in response_map:
                 raise AssertionError(f"Unexpected public GET URL: {url}")
             return FakeResponse(response_map[url], url)
@@ -261,6 +266,28 @@ class DownloadReleaseTests(unittest.TestCase):
         self.assertIsNotNone(fake_opener.request)
         self.assertIsNone(fake_opener.request.get_header("Authorization"))
         self.assertEqual(fake_opener.request.get_header("User-agent"), download_release.USER_AGENT)
+
+    def test_fetch_release_authenticates_api_metadata_but_not_asset_downloads(self):
+        token = "workflow-read-only-token"
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"GITHUB_TOKEN": token}):
+            with self.install_responses():
+                download_release.fetch_release(self.tag, Path(directory) / "dataset")
+
+        metadata_calls = [
+            (url, bearer) for url, bearer in self.request_calls
+            if url in {self.api_url, self.run_url}
+        ]
+        self.assertEqual(metadata_calls, [
+            (self.api_url, token),
+            (self.run_url, token),
+        ])
+        asset_calls = [
+            (url, bearer) for url, bearer in self.request_calls
+            if url not in {self.api_url, self.run_url}
+        ]
+        self.assertEqual(len(asset_calls), len(self.asset_bytes))
+        self.assertTrue(all(bearer is None for _, bearer in asset_calls),
+                        "release byte requests must remain anonymous")
 
     def test_bearer_token_is_restricted_to_github_api_metadata(self):
         api_url = "https://api.github.com/repos/example/repository"
