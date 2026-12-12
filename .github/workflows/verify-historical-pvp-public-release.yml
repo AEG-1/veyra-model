@@ -12,6 +12,7 @@ on:
     types: [opened, reopened, synchronize, ready_for_review]
     paths:
       - ".github/workflows/verify-historical-pvp-public-release.yml"
+      - "scripts/historical_pvp_corpus/download_release.py"
       - "scripts/historical_pvp_corpus/verify_source_archive_release.py"
       - "tests/test_historical_pvp_source_archive_release.py"
 
@@ -89,6 +90,7 @@ jobs:
       - name: Check out exact PR head without persisting credentials
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       - name: Set up Python
