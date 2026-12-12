@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import ExitStack
 import importlib.util
 import json
 import sys
@@ -71,11 +72,11 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
             return size, digest
 
         receipt_path = directory / "receipt.json"
-        with (
-            *self.verification_pins(),
-            patch.object(download_release, "request") as request_mock,
-            patch.object(download_release, "download", side_effect=fake_download),
-        ):
+        with ExitStack() as stack:
+            for pin_patch in self.verification_pins():
+                stack.enter_context(pin_patch)
+            request_mock = stack.enter_context(patch.object(download_release, "request"))
+            stack.enter_context(patch.object(download_release, "download", side_effect=fake_download))
             receipt = source_verify.verify_source_archive_release(receipt_path=receipt_path)
         request_mock.assert_not_called()
         return receipt, receipt_path, downloaded_paths
@@ -104,10 +105,12 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
         for field, value in (("draft", True), ("prerelease", False), ("published_at", None)):
             release = json.loads(json.dumps(self.release))
             release[field] = value
-            with self.subTest(field=field), self.verification_pins()[0], \
-                    self.verification_pins()[1], self.verification_pins()[2]:
-                with self.assertRaises(ValueError):
-                    source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
+            with self.subTest(field=field):
+                with ExitStack() as stack:
+                    for pin_patch in self.verification_pins():
+                        stack.enter_context(pin_patch)
+                    with self.assertRaises(ValueError):
+                        source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
 
     def test_rejects_wrong_release_or_asset_identity_and_inventory(self):
         cases = []
@@ -124,28 +127,36 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
         wrong_asset_id["assets"][0]["id"] += 1
         cases.append(wrong_asset_id)
         for release in cases:
-            with self.subTest(release=release), self.verification_pins()[0], \
-                    self.verification_pins()[1], self.verification_pins()[2]:
-                with self.assertRaises(ValueError):
-                    source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
+            with self.subTest(release=release):
+                with ExitStack() as stack:
+                    for pin_patch in self.verification_pins():
+                        stack.enter_context(pin_patch)
+                    with self.assertRaises(ValueError):
+                        source_verify.validate_source_release(release, source_verify.SOURCE_ARCHIVE_TAG)
 
     def test_rejects_asset_size_or_server_digest_that_disagrees_with_pins(self):
         wrong_size = json.loads(json.dumps(self.release))
         wrong_size["assets"][0]["size"] += 1
         wrong_digest = json.loads(json.dumps(self.release))
         wrong_digest["assets"][0]["digest"] = "sha256:" + ("0" * 64)
-        with self.verification_pins()[0], self.verification_pins()[1], self.verification_pins()[2]:
+        with ExitStack() as stack:
+            for pin_patch in self.verification_pins():
+                stack.enter_context(pin_patch)
             with self.assertRaisesRegex(ValueError, "byte size"):
                 source_verify.validate_source_release(wrong_size, source_verify.SOURCE_ARCHIVE_TAG)
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 source_verify.validate_source_release(wrong_digest, source_verify.SOURCE_ARCHIVE_TAG)
 
     def test_rejects_downloaded_size_and_digest_mismatches(self):
-        with tempfile.TemporaryDirectory() as directory, self.verification_pins()[0], \
-                self.verification_pins()[1], self.verification_pins()[2], \
-                patch.object(download_release, "download", return_value=(len(self.payload) - 1, self.sha256)):
-            with self.assertRaisesRegex(ValueError, "size"):
-                source_verify.verify_source_archive_release(receipt_path=Path(directory) / "receipt.json")
+        with tempfile.TemporaryDirectory() as directory:
+            with ExitStack() as stack:
+                for pin_patch in self.verification_pins():
+                    stack.enter_context(pin_patch)
+                stack.enter_context(patch.object(
+                    download_release, "download", return_value=(len(self.payload) - 1, self.sha256)
+                ))
+                with self.assertRaisesRegex(ValueError, "size"):
+                    source_verify.verify_source_archive_release(receipt_path=Path(directory) / "receipt.json")
 
         wrong_payload = b"X" * len(self.payload)
         with tempfile.TemporaryDirectory() as directory:
@@ -222,12 +233,12 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
                 return lineage_result
 
             receipt_path = root / "receipt.json"
-            with (
-                *self.verification_pins(),
-                patch.object(download_release, "request") as request_mock,
-                patch.object(download_release, "download", side_effect=fake_download),
-                patch.object(verify_lineage, "verify_lineage", side_effect=fake_lineage),
-            ):
+            with ExitStack() as stack:
+                for pin_patch in self.verification_pins():
+                    stack.enter_context(pin_patch)
+                request_mock = stack.enter_context(patch.object(download_release, "request"))
+                stack.enter_context(patch.object(download_release, "download", side_effect=fake_download))
+                stack.enter_context(patch.object(verify_lineage, "verify_lineage", side_effect=fake_lineage))
                 receipt = source_verify.verify_source_archive_release(
                     receipt_path=receipt_path,
                     parquet_artifact_dir=artifact_dir,
