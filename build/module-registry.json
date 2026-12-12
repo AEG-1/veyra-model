@@ -383,8 +383,8 @@
       "id": "src/entry/player_decision_kernel.js",
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
-      "bytes": 3037,
-      "sha256": "fc48cced61ad227c9be7b8617c0116d0a6562955fa9f6ecc50b01e8b276a661a",
+      "bytes": 3210,
+      "sha256": "42ae39983bfbf065e20a6c456424e06026bb509d4dc8b454f63dc3b18de4ca20",
       "added": true
     },
     {
@@ -414,8 +414,8 @@
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 5845,
-      "sha256": "907bb718ed3eba0d9fe58562b9ac2c5d22b8f8c218a66f8f3e3fcd87d3946f8e",
+      "bytes": 5967,
+      "sha256": "f2cf21b56652c2b1f6c02c2b1657f2f54b75ea958ca5eab3bf3d2e9ad0223cbd",
       "added": true
     },
     {
