@@ -81,12 +81,12 @@ jobs:
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/veyra-historical-pvp-v1
           LINEAGE_RECEIPT: ${{ runner.temp }}/parquet-lineage-review.json
-          GITHUB_TOKEN: ${{ github.token }}
+          VEYRA_GITHUB_API_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # GITHUB_TOKEN is used only for release/run metadata on api.github.com.
           # The source ZIP request is made by download() without a token.
-          unset GH_TOKEN
+          unset GH_TOKEN GITHUB_TOKEN
           python scripts/historical_pvp_corpus/verify_source_archive_release.py \
             --tag dataset \
             --parquet-artifact-dir "$ARTIFACT_DIR" \
