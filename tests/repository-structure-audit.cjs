@@ -12,20 +12,20 @@ const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md')
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
 assert.ok(agentInstructions.startsWith('# VEYRA agent landing page'));
-assert.ok(agentInstructions.includes('`PLAN.md` is the product, evidence and release authority'));
-assert.ok(agentInstructions.includes('Read the **body only** of [#492]'));
-assert.ok(agentInstructions.includes('live priority/ownership index'));
-assert.ok(agentInstructions.includes('Search first; open only the few files/ranges'));
-assert.ok(agentInstructions.includes('work/STATUS.md') && agentInstructions.includes('not a status source'));
-assert.ok(agentInstructions.includes('Prefer maintained-path implementation'));
-assert.ok(agentInstructions.includes('Do not substitute status updates'));
-assert.ok(agentInstructions.includes('Tech Lead is hands-on and coordinates **and implements**'));
-assert.ok(agentInstructions.includes('Owner input is reserved for product-direction amendments'));
-assert.ok(agentInstructions.includes('A skipped job is not a pass'));
-assert.ok(agentInstructions.includes('Use the maintained generators for module registries'));
-assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero and false as distinct observations'));
-assert.ok(agentInstructions.includes('same independently verified candidate set'));
-assert.ok(agentInstructions.includes('Hypotheses are a first-class live and offline analysis capability'));
+assert.ok(agentInstructions.includes('`PLAN.md` defines the product finish line and release authority'));
+assert.ok(agentInstructions.includes('the live priority/ownership index'));
+assert.ok(agentInstructions.includes('Every contributor researches and implements'));
+assert.ok(agentInstructions.includes('There are no exclusive silos or fixed role boundaries'));
+assert.ok(agentInstructions.includes('Do not wait for the Tech Lead, owner, reviewer, another agent or a new assignment'));
+assert.ok(agentInstructions.includes('An absent or inactive contributor is not a dependency'));
+assert.ok(agentInstructions.includes('Group related code, mechanics, data/contracts and tests into a capability-level change'));
+assert.ok(agentInstructions.includes('not a quota or a reason to make work artificially small'));
+assert.ok(agentInstructions.includes('The game has rules whether or not the client exposes every rule as a named field'));
+assert.ok(agentInstructions.includes('do not treat an inferred mechanic as inherently untrusted'));
+assert.ok(agentInstructions.includes('data-handling checks are not a generic reason to stop unrelated work'));
+assert.ok(agentInstructions.includes('The hourly retention job trims repetitive history on active work threads'));
+assert.ok(!agentInstructions.includes('raw player/account IDs'));
+assert.ok(!agentInstructions.includes('Do not bulk-load the full Plan'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
