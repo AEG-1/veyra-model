@@ -4199,6 +4199,136 @@ async function main() {
     currentGetHealActor.id,
     'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
 
+  // Exercise the maintained one-turn runner through the complete current-viewer
+  // stack on a synthetic 5v5 state. This proves implementation wiring and
+  // exhaustive target partitioning for one observed-in-fixture actor skill;
+  // it is not a historical receipt, class-kit authentication or training gate.
+  {
+    const payload = battlePayload();
+    payload.me = {
+      ...payload.me,
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      tokens: 10,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      skills: [{
+        id: 'live-slash-5v5',
+        name: 'Slash',
+        target: 'enemy',
+        cost: 0,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }]
+    };
+
+    const allies = {};
+    const enemies = {};
+    for (let slot = 1; slot <= 5; slot += 1) {
+      allies[String(slot)] = {
+        key: 'ally:' + slot,
+        user_id: slot === 1 ? 'u-1' : 'ally-user-' + slot,
+        alive: true,
+        hp: 100,
+        hp_max: 100,
+        shield: 0,
+        tokens: 10,
+        tokens_max: 40,
+        advanced_resource: 0,
+        advanced_resource_max: 100,
+        advanced_resource_name: 'Rage',
+        role: 'Warrior',
+        advanced_class_name: 'Warrior',
+        effects: []
+      };
+      enemies[String(slot)] = {
+        key: 'enemy:' + slot,
+        alive: true,
+        hp: 100,
+        hp_max: 100,
+        shield: 0,
+        role: 'Warrior',
+        advanced_class_name: 'Warrior',
+        effects: []
+      };
+    }
+    payload.turn = { user_id: 'u-1', side: 'ally', key: 'ally:1' };
+    payload.teams = {
+      ally: { players_by_num: allies },
+      enemy: { players_by_num: enemies }
+    };
+    payload.last_log_id = 12;
+    payload.new_logs = [];
+
+    const bridge = R244.buildGameClientNativeEngineInputResearch244({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    assert.equal(bridge.context.mode, 'team');
+    assert.equal(bridge.roster.length, 10);
+    assert.equal(bridge.actorBattleKey, 'ally:1');
+
+    const provider = CurrentViewerR553.createCurrentViewerNativeLegalActionProviderR553();
+    let capturedLegalActions = null;
+    let submitCalls = 0;
+    const result = await R245.runGameClientEngineTurnResearch245({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+        R244.buildGameClientNativeEngineInputResearch244({
+          payload: state, pageUserId, myBattleSide
+        }),
+      legalActionsProvider(roster, actorId, context) {
+        capturedLegalActions = provider(roster, actorId, context);
+        return capturedLegalActions;
+      },
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the development-shadow release lock must prevent submit()');
+        }
+      }
+    });
+
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.turnNo, 4);
+    assert.equal(result.actorBattleKey, 'ally:1');
+    assert.equal(result.legalActionCount, 5,
+      'the complete current-viewer 5v5 target domain yields one Slash candidate per living enemy');
+    assert.ok(capturedLegalActions);
+    assert.equal(capturedLegalActions._nativeDecisionMetadata.providerCallbackBindingEchoRequired, true);
+    assert.equal(capturedLegalActions._nativeDecisionMetadata.runtimeInventory.mode,
+      'decision_bound_runtime_inventory');
+    assert.deepEqual(
+      capturedLegalActions.map(action => bridge.nativeIdToBattleKey[action.targetId]).sort(),
+      ['enemy:1', 'enemy:2', 'enemy:3', 'enemy:4', 'enemy:5'],
+      'R423 target coverage must preserve the exact five living enemy battle keys through native-ID mapping'
+    );
+    const slashDisposition = capturedLegalActions._nativeDecisionMetadata.skillDispositionReport
+      .find(row => row.skillName === 'Slash');
+    assert.equal(slashDisposition?.status, 'legal_candidates');
+    assert.equal(slashDisposition?.legalActionCount, 5);
+    assert.equal(slashDisposition?.targetCoverage?.evaluatedUnitIds?.length, 10);
+    assert.equal(slashDisposition?.targetCoverage?.eligibleUnitIds?.length, 5);
+    assert.equal(slashDisposition?.targetCoverage?.excludedUnits?.length, 5);
+    assert.strictEqual(result.chosenAction, capturedLegalActions[0],
+      'Strategic Move output must remain a member of the exact decision-bound candidate set');
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(result.submission.status, 'disabled');
+    assert.equal(submitCalls, 0,
+      'the complete 5v5 shadow decision must never call the transport submit seam');
+  }
+
   // End-to-end current-viewer Revive composition. This is a synthetic same-response
   // fixture to exercise maintained wiring, not a historical candidate receipt:
   // R244 builds the complete same-response roster; R420 binds me.skills;
