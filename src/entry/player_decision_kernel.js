@@ -26,8 +26,15 @@ function withLiveHypothesisProvider(options = {}) {
   }
   return policyRuntime.withPolicySelector(configured);
 }
-const createGameClientAutoPlayer = options =>
-  gameClientTransport.createGameClientAutoPlayer(withLiveHypothesisProvider(options));
+function createGameClientAutoPlayer(options = {}) {
+  const configured = { ...options };
+  if (!Object.prototype.hasOwnProperty.call(configured, 'hypothesisAnalysisProvider')) {
+    configured.hypothesisAnalysisProvider = liveMechanicsHypotheses.createLiveMechanicsHypothesisSession({
+      decisionModule: liveHypothesisDecision
+    });
+  }
+  return gameClientTransport.createGameClientAutoPlayer(policyRuntime.withPolicySelector(configured));
+}
 const runGameClientEngineTurn = options =>
   gameClientTransport.runGameClientEngineTurn(withLiveHypothesisProvider(options));
 module.exports = Object.freeze({
