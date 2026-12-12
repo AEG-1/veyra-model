@@ -1,7 +1,7 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
   "status": "locked_plan07_execution_baseline",
-  "updatedAt": "2026-12-08",
+  "updatedAt": "2026-12-12",
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
@@ -343,7 +343,6 @@
   },
   "completion": {
     "state": "in_progress",
-    "governingChecklist": "PLAN.md §10",
-    "nextMilestone": "Execute the first reproducible R557 v2 Stage D development training run using the maintained R273/R369/R419 stack, while integrating supported legal-action coverage and completing the installable browser product; keep final-test access and production activation locked."
+    "governingChecklist": "PLAN.md §10"
   }
 }
