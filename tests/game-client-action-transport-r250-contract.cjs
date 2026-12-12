@@ -1953,17 +1953,25 @@ async function main() {
   {
     const project = R245.projectActionResponseOutcomeResearch245;
     assert.equal(typeof project, 'function');
+    const privateRequestMarker = 'PRIVATE_ACTION_REQUEST_DETAIL_SENTINEL_0c61';
     const request = {
       matchId: '7001',
       sinceLogId: 12,
-      matchIdentity: { matchId: 7001, matchIdString: '7001' }
+      matchIdentity: {
+        matchId: 7001,
+        matchIdString: '7001',
+        sources: [{ field: 'match_id', value: privateRequestMarker }]
+      },
+      actorNativeId: privateRequestMarker,
+      targetNativeId: privateRequestMarker,
+      costEvidence: { tokenCost: { rawValue: privateRequestMarker } }
     };
     const privateResponseMarker = 'PRIVATE_ACTION_RESPONSE_BODY_SENTINEL_a827';
     const privateErrorMarker = 'PRIVATE_ACTION_SERVER_ERROR_SENTINEL_b194';
 
     function assertNoRawActionResponse(result) {
       assert.equal(result.responseBodyExposed, false);
-      for (const field of ['response', 'state', 'error', 'responseIdentityError']) {
+      for (const field of ['request', 'matchIdentity', 'response', 'state', 'error', 'responseIdentityError']) {
         assert.equal(Object.prototype.hasOwnProperty.call(result, field), false,
           'public action result must not expose raw response field ' + field);
       }
