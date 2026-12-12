@@ -16,7 +16,7 @@ const REQUIRED_ACTOR_FEATURE_FIELDS = Object.freeze([
 ]);
 const POSITIVE_ACTOR_FEATURE_MAXIMA = new Set(['maxHP', 'resourceMax', 'tokensMax']);
 
-function actorFeatureProfileUnknownInputs(actor) {
+function collectUnknownActorFeatureInputs(actor) {
   const unknownInputs = [];
   if (!actor || typeof actor !== 'object' || Array.isArray(actor)) {
     return [{ field: 'actor', state: 'missing_actor_profile' }];
@@ -52,7 +52,7 @@ function actorFeatureProfileUnknownInputs(actor) {
   return unknownInputs;
 }
 
-function throwR455FeatureKnownnessError(unknownInputs) {
+function throwActorFeatureKnownnessError(unknownInputs) {
   if (!unknownInputs.length) return;
   const error = new TypeError('R455 action-value features require complete, supported actor inputs and model vocabulary');
   error.code = 'R455_RUNTIME_FEATURE_KNOWNNESS_INCOMPLETE';
@@ -60,7 +60,7 @@ function throwR455FeatureKnownnessError(unknownInputs) {
   throw error;
 }
 
-function r455RuntimeActionFeatures(observation, candidate) {
+function buildActionValueFeatures(observation, candidate) {
   const units = Array.isArray(observation?.units) ? observation.units : [];
   const actorRef = observation?.perspective?.actorRef;
   const hasActorRef = typeof actorRef === 'string' && actorRef.trim().length > 0;
@@ -69,7 +69,7 @@ function r455RuntimeActionFeatures(observation, candidate) {
     : [];
   const actor = actorMatches.length === 1 ? actorMatches[0] : null;
   const actorPublic = actor?.public;
-  const unknownInputs = actorFeatureProfileUnknownInputs(actorPublic);
+  const unknownInputs = collectUnknownActorFeatureInputs(actorPublic);
   if (actorMatches.length !== 1) {
     unknownInputs.push({ field: 'actorRef', state: actorMatches.length ? 'ambiguous_actor_reference' : 'missing_actor_reference' });
   }
@@ -103,7 +103,7 @@ function r455RuntimeActionFeatures(observation, candidate) {
   } else if (!skillFeatures.includes(skillFeature)) {
     unknownInputs.push({ field: 'skill', state: 'not_in_model_vocabulary' });
   }
-  throwR455FeatureKnownnessError(unknownInputs);
+  throwActorFeatureKnownnessError(unknownInputs);
 
   const target = String(candidate?.target || '');
   const targetCount = Array.isArray(candidate?.targets) && candidate.targets.length > 0
@@ -131,35 +131,42 @@ function r455RuntimeActionFeatures(observation, candidate) {
   for (const feature of skillFeatures) features[feature] = feature === skillFeature ? 1 : 0;
   return features;
 }
-function assertR455ActorFeatureKnownness(input) {
+function assertActorFeatureKnownness(input) {
   const roster = input.state?.combatants;
   const actorId = input.actorId == null ? '' : String(input.actorId);
   const matches = Array.isArray(roster) ? roster.filter(unit => unit && String(unit.id) === actorId) : [];
   const actor = matches.length === 1 ? matches[0] : null;
-  const unknownInputs = actorFeatureProfileUnknownInputs(actor);
+  const unknownInputs = collectUnknownActorFeatureInputs(actor);
   if (matches.length !== 1) {
     unknownInputs.push({ field: 'actor', state: matches.length ? 'ambiguous_actor_id' : 'missing_actor' });
   }
-  throwR455FeatureKnownnessError(unknownInputs);
+  throwActorFeatureKnownnessError(unknownInputs);
 }
-function chooseStrategicMoveR455Runtime(input = {}) {
-  assertR455ActorFeatureKnownness(input);
+function chooseStrategicMove(input = {}) {
+  assertActorFeatureKnownness(input);
   return strategicPolicy.chooseStrategicMove({
     ...input,
     actionValueModel: model,
     actionFeatureProvider: ({ observation, candidate } = {}) =>
-      r455RuntimeActionFeatures(observation, candidate)
+      buildActionValueFeatures(observation, candidate)
   });
 }
-function withR455Selector(options = {}) {
+function withPolicySelector(options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('runtime factory options must be an object');
-  return { ...options, chooseMove: typeof options.chooseMove === 'function' ? options.chooseMove : chooseStrategicMoveR455Runtime };
+  return { ...options, chooseMove: typeof options.chooseMove === 'function' ? options.chooseMove : chooseStrategicMove };
 }
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
     featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
     sourceDomainAuthenticated: false, productionSubmissionEligible: false, productionSubmissionEnabled: false, activationAuthorized: false });
 }
-module.exports = Object.freeze({ MODEL_ID, MODEL_SHA256, model, r455RuntimeActionFeatures,
-  assertR455ActorTokenKnownness: assertR455ActorFeatureKnownness, assertR455ActorFeatureKnownness,
-  chooseStrategicMoveR455Runtime, withR455Selector, getCompactPolicyInfo });
+module.exports = Object.freeze({
+  MODEL_ID,
+  MODEL_SHA256,
+  model,
+  buildActionValueFeatures,
+  assertActorFeatureKnownness,
+  chooseStrategicMove,
+  withPolicySelector,
+  getCompactPolicyInfo
+});

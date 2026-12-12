@@ -87,8 +87,12 @@ jobs:
           cache: npm
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Refresh registered candidate WPR source and deterministic targets
-        run: npm run build:refresh
+      - name: Migrate policy runtime source path and refresh generated targets
+        run: |
+          npm run build:refresh -- \
+            --add src/strategy/policy_runtime.js \
+            --old-id src/strategy/r455_policy_runtime.js \
+            --remove src/strategy/r455_policy_runtime.js
       - name: Verify generated source and build artifacts are committed
         run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Export generated outputs when the committed manifest is stale

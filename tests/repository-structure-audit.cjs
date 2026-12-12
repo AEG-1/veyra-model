@@ -148,6 +148,17 @@ assert.deepEqual(currentViewerActionProvider.bundleTargets, ['decision', 'headle
   'current-viewer provider is reachable from both maintained product build targets');
 assert.equal(currentViewerActionProvider.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
   'JavaScript provider source must not be classified as dynamically unused by a static scan');
+const policyRuntime = report.classifications.find(item =>
+  item.path === 'src/strategy/policy_runtime.js');
+assert.deepEqual(policyRuntime.bundleTargets, ['decision', 'headless'],
+  'the policy runtime is shared by the browser decision and headless builds');
+assert.ok(policyRuntime.consumerEvidence.some(row =>
+  row.from === 'src/entry/player_decision_kernel.js'),
+  'the browser decision entrypoint consumes the policy runtime');
+assert.ok(policyRuntime.consumerEvidence.some(row =>
+  row.from === 'src/runtime/headless_policy_binding.js'),
+  'the headless binding consumes the policy runtime');
+
 const actionEnvelopeProvider = report.classifications.find(item =>
   item.path === 'src/actions/current_viewer_action_envelope_provider.js');
 assert.deepEqual(actionEnvelopeProvider.bundleTargets, ['decision', 'headless'],
