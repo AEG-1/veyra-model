@@ -86,6 +86,6 @@ assert.ok(source.includes("+ '/comments?per_page=100&page=' + page;"),
 assert.ok(source.includes("const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;"),
   'the only DELETE target is an individual issue comment');
 assert.match(source, /RETENTION_ISSUE_NUMBERS/);
-assert.match(source, /issuecomment-\\(\\d+\\)/);
+assert.match(source, /issuecomment-\(\\d\+\)/);
 
 console.log('Active issue comment retention contract passed: preserve recent/latest/per-author/linked/pinned/unknown comments; prune only stale eligible comments on the canonical work threads.');
