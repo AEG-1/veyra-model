@@ -121,7 +121,7 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
 
         receipt_path = directory / "receipt.json"
         with ExitStack() as stack:
-            stack.enter_context(patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False))
+            stack.enter_context(patch.dict(os.environ, {"VEYRA_GITHUB_API_TOKEN": self.api_token}, clear=False))
             for pin_patch in self.verification_pins():
                 stack.enter_context(pin_patch)
             stack.enter_context(patch.object(download_release, "request", side_effect=self.fake_request(metadata_calls)))
@@ -192,7 +192,7 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
                 source_verify.validate_source_release(wrong_digest, source_verify.SOURCE_ARCHIVE_TAG)
 
     def test_rejects_downloaded_size_and_digest_mismatches(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False), \
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"VEYRA_GITHUB_API_TOKEN": self.api_token}, clear=False), \
                 patch.object(source_verify, "SOURCE_ARCHIVE_BYTES", len(self.payload)), \
                 patch.object(download_release, "PINNED_SOURCE_ARCHIVE_SHA256", self.sha256), \
                 patch.object(download_release, "request", side_effect=self.fake_request([])), \
@@ -277,7 +277,7 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
 
             receipt_path = root / "receipt.json"
             with ExitStack() as stack:
-                stack.enter_context(patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False))
+                stack.enter_context(patch.dict(os.environ, {"VEYRA_GITHUB_API_TOKEN": self.api_token}, clear=False))
                 for pin_patch in self.verification_pins():
                     stack.enter_context(pin_patch)
                 stack.enter_context(patch.object(
