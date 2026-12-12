@@ -1482,22 +1482,61 @@ async function runGameClientEngineTurn({
     if (typeof hypothesisAnalysisProvider !== 'function') {
       throw new TypeError('hypothesisAnalysisProvider must be a function when supplied');
     }
-    // The action-turn response has already passed exact match/turn/own-actor
-    // and contiguous-cursor checks above. Reuse its R246 projection rather
-    // than polling a second endpoint or importing historical identities.
-    const liveEventEvidence = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
-    const liveEventSummary = {
-      matchId: liveEventEvidence.matchId,
-      turnNo: liveEventEvidence.turnNo,
-      cursor: liveEventEvidence.cursor,
-      logRowCount: liveEventEvidence.logRows.length,
-      attackObservationCount: liveEventEvidence.attackObservations.length,
-      effectObservationCount: liveEventEvidence.effectObservations.length,
-      resourceObservationCount: liveEventEvidence.resourceObservations.length,
-      supportObservationCount: liveEventEvidence.supportObservations.length,
-      unmatchedLogRows: liveEventEvidence.logRows.filter(row => !row.hasDetails).length
-    };
+    let liveEventSummary = null;
     try {
+      // The action-turn response has already passed exact match/turn/own-actor
+      // and contiguous-cursor checks above. Reuse its R246 projection; do not
+      // poll again or retain raw detail/content/account fields in the scorer.
+      const observed = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+      const actorTarget = row => ({
+        actor: row.actor ? { key: row.actor.key ?? null, side: row.actor.side ?? null } : null,
+        target: row.target ? { key: row.target.key ?? null, side: row.target.side ?? null } : null,
+        skill: row.skill ? { name: row.skill.name ?? null } : null,
+        logId: row.logId,
+        temporalScope: row.temporalScope ?? null
+      });
+      const eventEvidence = {
+        schemaVersion: observed.schemaVersion,
+        matchId: observed.matchId,
+        turnNo: observed.turnNo,
+        cursor: observed.cursor,
+        logRows: observed.logRows.map(row => ({
+          logId: row.logId, kind: row.kind, hasDetails: row.hasDetails, hasFormula: row.hasFormula
+        })),
+        attackObservations: observed.attackObservations.map(row => ({
+          ...actorTarget(row),
+          formulaFieldsPresent: Object.keys(row.rawFormula || {}).sort(),
+          temporalScope: row.temporalScope
+        })),
+        effectObservations: observed.effectObservations.map(row => ({
+          ...actorTarget(row),
+          effect: typeof row.effect === 'string' ? row.effect : null,
+          durationFullTurns: Number.isFinite(row.durationFullTurns) ? row.durationFullTurns : null
+        })),
+        resourceObservations: observed.resourceObservations.map(row => ({
+          ...actorTarget(row),
+          resource: typeof row.resource === 'string' ? row.resource : null,
+          before: Number.isFinite(row.before) ? row.before : null,
+          after: Number.isFinite(row.after) ? row.after : null,
+          max: Number.isFinite(row.max) ? row.max : null,
+          consumedBeforeGain: row.consumedBeforeGain === true
+        })),
+        supportObservations: observed.supportObservations.map(row => ({
+          ...actorTarget(row),
+          formulaFieldsPresent: Object.keys(row.formula || {}).sort()
+        }))
+      };
+      liveEventSummary = {
+        matchId: observed.matchId,
+        turnNo: observed.turnNo,
+        cursor: observed.cursor,
+        logRowCount: observed.logRows.length,
+        attackObservationCount: observed.attackObservations.length,
+        effectObservationCount: observed.effectObservations.length,
+        resourceObservationCount: observed.resourceObservations.length,
+        supportObservationCount: observed.supportObservations.length,
+        unmatchedLogRows: observed.logRows.filter(row => !row.hasDetails).length
+      };
       const hypothesisSet = await hypothesisAnalysisProvider({
         matchId: matchIdentity.matchId,
         turnNo: turn.turnNo,
@@ -1505,11 +1544,11 @@ async function runGameClientEngineTurn({
         actorBattleKey,
         viewerSide: myBattleSide,
         currentRoster: structuredClone(engineInput.roster),
+        nativeIdToBattleKey: structuredClone(nativeIdToBattleKey),
         currentLegalActions: structuredClone(legalActions),
-        sourceCursor: Object.freeze({ sinceLogId: liveEventEvidence.cursor.sinceLogId,
-          lastLogId: liveEventEvidence.cursor.lastLogId,
-          status: liveEventEvidence.cursor.status }),
-        eventEvidence: liveEventEvidence
+        sourceCursor: Object.freeze({ sinceLogId: observed.cursor.sinceLogId,
+          lastLogId: observed.cursor.lastLogId, status: observed.cursor.status }),
+        eventEvidence
       });
       assertGameClientActionLifecycleActive(shouldContinue);
       if (hypothesisSet?.scenarios?.length >= 2) {
@@ -1566,7 +1605,7 @@ async function runGameClientEngineTurn({
         status: 'unavailable',
         code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED'
       };
-      decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
+      if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
     }
     decision = { ...decision, liveHypothesisAnalysisStatus };
   }
