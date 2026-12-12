@@ -1155,6 +1155,37 @@ async function main() {
     error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
     'an inherited target must not be treated as an observed client descriptor');
 
+  const selfTargetPayload = battlePayload();
+  selfTargetPayload.me.skills[0].target = 'self';
+  const selfTargetRequest = buildRequest(selfTargetPayload);
+  assert.equal(selfTargetRequest.targetType, 'self');
+  assert.equal(selfTargetRequest.targetKey, '',
+    'the supported self target retains the page empty-target-key representation');
+
+  const allyAliveTargetPayload = battlePayload();
+  allyAliveTargetPayload.me.skills[0].target = 'ally_alive';
+  allyAliveTargetPayload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2', alive: true, hp: 100
+  };
+  allyAliveTargetPayload.teams.enemy.players_by_num['2'] = {
+    key: 'enemy:2', alive: true, hp: 100
+  };
+  const allyAliveTargetRequest = buildRequest(
+    allyAliveTargetPayload,
+    7001,
+    0,
+    'native-ally-2',
+    { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1', 'native-ally-2': 'ally:2' }
+  );
+  assert.equal(allyAliveTargetRequest.targetType, 'ally_alive');
+  assert.equal(allyAliveTargetRequest.targetKey, 'ally:2');
+
+  const unsupportedTargetPayload = battlePayload();
+  unsupportedTargetPayload.me.skills[0].target = 'future_target';
+  assert.throws(() => buildRequest(unsupportedTargetPayload),
+    error => error && error.code === 'GAME_CLIENT_ACTION_TARGET_TYPE_UNSUPPORTED',
+    'a populated but unsupported target string must remain unsupported, not become enemy');
+
   const opposingSideActorPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
   });
