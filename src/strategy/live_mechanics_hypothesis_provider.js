@@ -1,15 +1,11 @@
 'use strict';
 
-const LiveHypothesisDecision = typeof __require === 'function'
-  ? __require('src/strategy/live_hypothesis_decision.js')
-  : require('./live_hypothesis_decision.js');
-
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
 
 function buildLiveMechanicsHypothesisSet({
-  matchId, turnNo, actorId, currentRoster, nativeIdToBattleKey, eventEvidence
+  matchId, turnNo, actorId, currentRoster, nativeIdToBattleKey, eventEvidence, decisionModule
 } = {}) {
   if (matchId == null || !Number.isSafeInteger(Number(matchId)) || Number(matchId) < 1) {
     throw new TypeError('live hypothesis provider requires the pinned positive match id');
@@ -112,7 +108,10 @@ function buildLiveMechanicsHypothesisSet({
     });
 
   if (hypothesisGroups.length === 0) return null;
-  return LiveHypothesisDecision.buildLiveHypothesisSet({
+  if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
+    throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
+  }
+  return decisionModule.buildLiveHypothesisSet({
     matchId,
     turnNo,
     actorId,
