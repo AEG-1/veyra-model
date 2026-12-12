@@ -60,7 +60,7 @@ jobs:
 
       - name: Verify corrected privacy-auditor source identity
         env:
-          EXPECTED_AUDITOR_BLOB_SHA1: cd6feb7d7a879d2eb16d96089e1ea5e66277b35c
+          EXPECTED_AUDITOR_BLOB_SHA1: 1725719ac88ce071c83f6ec81dd1a16a91c504ff
         run: |
           actual="$(git rev-parse HEAD:scripts/historical_pvp_corpus/audit_raw_privacy.py)"
           test "$actual" = "$EXPECTED_AUDITOR_BLOB_SHA1"
