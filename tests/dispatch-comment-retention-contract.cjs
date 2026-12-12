@@ -44,8 +44,12 @@ assert.match(workflow, /issues: write/);
 assert.match(workflow, /VEYRA_DISPATCH_CLEANUP: apply/);
 assert.doesNotMatch(workflow, /workflow_dispatch:/,
   'retention is scheduled; it does not recreate a general manual dispatch entry point');
-assert.match(source, /\/repos\/\' \+ REPOSITORY \+ \'\/issues\/\' \+ DISPATCH_ISSUE_NUMBER \+ \'\/comments/);
-assert.match(source, /\/issues\/comments\/' \+ comment\.id/,
+assert.ok(source.includes("const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + DISPATCH_ISSUE_NUMBER"),
+  'the only list scope is the fixed dispatch issue comments endpoint');
+assert.ok(source.includes("+ '/comments?per_page=100&page=' + page;"),
+  'the cleanup paginates issue comments rather than another resource');
+assert.ok(source.includes("const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;"),
+  'the only DELETE target is an individual issue comment');
   'the only DELETE target is an individual comment, never the issue or a PR');
 assert.match(source, /VEYRA_DISPATCH_CLEANUP === 'apply'/);
 
