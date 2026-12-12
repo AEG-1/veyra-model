@@ -242,7 +242,7 @@ If the next task is not obvious, do a targeted gap check against §10 and the re
 
 Every substantial piece of work must end in a concrete result: merged code, reproducible analysis, tested fix, usable source/evidence artifact or a precisely documented external blocker with the next permitted action.
 
-Research must connect to implementation when implementation is the requested outcome: land the change, test, contract/mechanics update or evidence artifact, or state the exact unresolved dependency. Keep routine execution procedure in `AGENTS.md` and `CONTRIBUTING.md`; this Plan remains focused on product outcomes, required evidence, boundaries and acceptance.
+Research must connect to implementation when implementation is the requested outcome: land the change, test, contract/mechanics update or evidence artifact, or state the exact unresolved dependency. Keep routine contributor execution in `AGENTS.md`; this Plan remains focused on product outcomes, required evidence, boundaries and acceptance.
 
 ## 6. Repository and automation discipline — protect engineering time
 
@@ -277,36 +277,32 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 
 ### Required CI policy
 
-1. **Always-on preflight is lightweight.** It checks repository structure and essential manifest/schema validity. It does not hash the Plan, recompute immutable data identities or build the Engine.
-2. **Engine tests are change-aware.** Run source-integrity verification, deterministic builds and relevant smoke/regression tests when Engine source, data, build registry, package configuration or relevant tests change. For documentation-only changes, keep only the lightweight required preflight; the heavy Engine job must be skipped successfully.
-3. **Legacy R508 tests are conditional.** Run only if the legacy R508 source or its own tests change. Do not run a 90-minute legacy suite when the source is absent or untouched.
-4. **Privacy/lineage synthetic tests are path-scoped.** Run when the auditor, verifier, their workflow or their tests change—not for ordinary Plan/README/status/Engine docs edits.
-5. **Full-data jobs run only for a new or changed data-processing implementation or a deliberately new data artifact.** Reuse existing verified artifacts and receipts when inputs and tools are unchanged.
-6. **Selective retries only.** Never rerun successful siblings to retry one failed job. Retry only the failed job/partition after correcting or understanding the cause.
-7. **No duplicate dispatch.** Before manual dispatch, check whether the same exact input/head already has a successful canonical run/receipt. If it does, use it; do not spend compute to create another identical receipt.
-8. **Exact-head evidence once.** Run the relevant suite after code changes settle. Do not rerun unchanged green checks just to refresh a timestamp or status.
-9. **Preserve the actual protection policy.** Keep the live `main` ruleset and its required status checks; do not bypass or weaken them to save time. The ruleset currently requires a PR and `Repository preflight` plus `R508 modular integrity, builds and smoke tests`, with **zero required approving reviews**. Do not impose a blanket approval or Tech Lead sign-off on every PR/commit. Obtain independent review only where a specific Plan acceptance criterion or material risk requires it (including the one-time Plan review in §9 and independent evidence/mechanics cross-review in §3). Keep irrelevant heavy jobs skipped rather than removing required integrity checks.
-10. **Real-data evidence.** A deliverable whose purpose is analysis of an existing artifact must include an actual artifact-backed result on its exact code head: a full run or a deterministic bounded real-data partition. Synthetic fixtures alone are not corpus validation. Run the full aggregate once after the implementation/partitions settle, then reuse it while inputs remain unchanged.
-11. **Skip semantics.** A skipped job is not a pass. State whether it is `NOT_APPLICABLE` because inputs were unchanged, `NOT_RUN`, or `BLOCKED`; never present a skipped Parquet/capture job as completed evidence.
+1. **Keep preflight lightweight.** Check repository structure and essential manifest/schema validity on every relevant change; do not make ordinary documentation edits trigger expensive data or build work.
+2. **Make validation change-aware.** Run the maintained integrity, build, syntax and regression suites affected by source, data, package, workflow or test changes. Skip unrelated legacy or domain-specific suites when their inputs are unchanged.
+3. **Reuse real-data evidence.** Run full-data jobs only when the analysis implementation or input artifact changes, or when a new evidence deliverable requires them. Reuse exact successful receipts for unchanged inputs.
+4. **Retry selectively.** Retry only a failed job/partition after correcting or understanding its cause; do not rerun successful siblings without a concrete reason.
+5. **Avoid duplicate dispatch.** Check for a successful canonical run on the exact same code/input identities before starting another run.
+6. **Validate the settled head once.** Run the relevant checks after a coherent change is complete; do not rerun unchanged green checks merely to refresh timestamps.
+7. **Preserve branch protection.** Keep the configured `main` protections and required checks intact. Do not add a universal Tech Lead approval or blanket review gate; request independent review where a specific acceptance criterion or material risk requires it.
+8. **Report skips honestly.** A skipped job is not a pass. State whether the check was not applicable, not run or blocked, and do not present a skipped data/training job as completed evidence.
 
 ### Push, PR and review flow
 
-- Push coherent commits to the canonical feature branch when the account has permission. Do not push directly to protected `main`; integrate through a PR.
-- The main ruleset inspected on 2026-12-07 requires a PR and the `Repository preflight` plus `R508 modular integrity, builds and smoke tests` checks. Its configured approving-review count is **zero**; it does not require one approval per commit, code-owner approval or last-push approval. The extra-approval rule is scoped to unattributed Copilot changes, not a general approval gate.
-- Do not wait for the Tech Lead to approve routine feature-branch commits. Request substantive peer review at a coherent deliverable boundary when risk or the Plan requires it. Any independent review explicitly required by acceptance criteria still applies.
-- New commits dismiss stale reviews under the current ruleset. Batch related work before requesting final review; avoid changing an already-reviewed diff unless fixing a real issue.
-- If a feature-branch push is rejected, inspect the exact error and distinguish account permission, branch protection and workflow approval. Do not retry blindly, push to `main`, or turn an unexplained rejection into a project-wide blocker.
+- Integrate through a pull request; do not push directly to protected `main`.
+- Use the repository's current branch-protection configuration rather than copying volatile check names or review counts into this Plan.
+- Do not wait for a Tech Lead to approve routine feature-branch commits. Request substantive peer review at a coherent deliverable boundary when risk or the Plan requires it; any explicitly required independent review still applies.
+- Batch related work before final review. Avoid changing an already-reviewed diff unless correcting a real issue.
+- If a feature-branch push is rejected, inspect the exact error and distinguish account permission, branch protection and workflow approval. Do not retry blindly or convert one unexplained rejection into a project-wide blocker.
 
 ### Hash and identity policy
 
 Hashes are required only where they establish meaningful identity: imported source/data, module registry integrity, reproducible build outputs, sanitized evidence artifacts and final release packages. Compute a digest when that content is first pinned or changes; reuse the existing digest for the same bytes. Never create a hash-only commit or make the Plan's text digest a prerequisite for every build. The Plan is controlled by review and owner change authority, not a rolling checksum.
 
-### Status and PR policy
+### Dispatch, task threads and PR descriptions
 
-- Keep `work/STATUS.md` short: current milestone, genuine blockers, next concrete actions. Update only after a substantive milestone.
-- Put technical details and evidence in the canonical task thread or a durable output file, not in repeated sync PRs.
-- One coherent PR per integrated deliverable where practical. No duplicate plan/status PRs and no serial hash-sync PRs.
-- A PR description states product outcome, changed behavior, exact validation run(s), remaining limitations and the next integration step. It does not reproduce the entire activity history.
+- Issue #492 owns live priorities and ownership. The canonical task issue/PR owns scope, acceptance, technical progress and evidence; do not maintain a parallel status board or duplicate the same changing status across files.
+- Keep one coherent PR per integrated deliverable where practical. Avoid duplicate plan/status PRs and serial hash-sync PRs.
+- A PR description states the product outcome, changed behavior, exact validation, remaining limitation and next integration step. It is a handoff summary, not an activity log or file-by-file diary.
 
 ## 7. Machine execution rules — never apply them to people
 
@@ -315,7 +311,7 @@ GitHub Actions timeouts, matrix partitions, concurrency settings and retry polic
 - Use independent jobs and `max-parallel: 5`, `fail-fast: false`, deterministic artifacts and selective retry where the work naturally benefits from parallel execution; do not build a matrix or framework when one job is simpler.
 - Prefer jobs of 15 minutes or less when a correct, natural partition makes that efficient. This is a tuning target, not a hard limit: keep a longer job—including a multi-hour job—when splitting adds overhead, duplicates scans or risks breaking semantic joins. Agent work continues while it runs.
 - Treat a running job as pending evidence, never as a team-wide hold. Start it once for a real code/input change, continue independent work, and inspect its result at completion or a concrete failure; reuse successful artifacts and retry only affected work.
-- Credentialed source capture remains a separate workflow and can run concurrently with Parquet analysis. Do not combine conversion, privacy scans, capture, lineage, analysis and publication into one monolithic workflow.
+- Keep independent analysis and test jobs separable when their inputs and semantic boundaries permit. Do not combine unrelated conversion, lineage, analysis and publication into one monolithic workflow.
 
 ## 8. Blocker and escalation policy
 
@@ -330,29 +326,15 @@ When blocked:
 
 No old Plan 06/Plan 07 phase language, stale comment, archived PR, worker preference or ticket assignment may be used to invent a new stop condition.
 
-## 9. Decision rights and plan lock
+## 9. Decision rights and plan control
 
-- The product decisions fixed by this Plan are: browser userscript, owner account/own turn, broad solo/team scope, autonomous own-turn decisions, WPR as essential, and modular Engine as the forward architecture. This Plan is the sole active product authority.
-- The team is delegated routine technical execution: architecture within the approved direction, implementation sequencing, tests, review requests, cross-agent work allocation, bug fixes, research methods and integration. Do not ask the owner to choose routine engineering details.
-- Only the owner changes the product objective, controlled actor/permission boundary, scope of live authorization, release activation or this locked plan's required outcomes.
-- The team may improve implementation details and propose a plan amendment, but may not silently change the finish line, remove a required product capability or add new owner-only task gates.
-- Any change to this locked plan must be an explicit owner-directed amendment in one reviewed PR. Comments, issue edits, worker branches, status files and stale docs do not amend it.
-- Before PR #255 is merged, the independent plan review must explicitly verify this **one-time freeze-readiness checklist**:
-  1. **Standing objective:** the installable autonomous own-turn product, WPR, measurable decision quality, safety and release requirements are concrete; no task/phase can dilute them.
-  2. **Parallel execution:** independent work proceeds without artificial phase waits, while available contributors use live ownership in #492 and shared engineering work is picked up according to evidence and capacity.
-  3. **Worker continuity:** #492 is the single dispatch point; any worker can claim when the Tech Lead is unavailable, and work continues from published state when any person is absent. Cross-team contribution remains open.
-  4. **Lead accountability:** AEG-1 coordinates, reviews, redirects and can implement directly, but is not a task-start gate or a single point of failure. Deliverables are judged by real outputs, tests and evidence.
-  5. **Evidence/mechanics:** all available data/source families are enumerated; observed paths/signatures require 100% accounting; supported mechanics require evidence-to-contract-to-code-to-test traceability; hidden/unobserved behavior remains unknown and fails closed.
-  6. **Repository cleanup:** one canonical source per behavior, traceable consumers, no unexplained active files or contradictory instructions, safe duplicate/dead-code handling, reproducible generated outputs and provenance-preserving archives are acceptance requirements.
-  7. **Resilience/automation:** long analyses use the simplest correct run shape, with deterministic partitions when measured need and semantic boundaries justify them; successful work is reused, failures are isolated and only affected work is retried; privacy and actor/turn/permission boundaries remain intact; CI is change-aware and avoids repeat work.
-  8. **Final convergence:** the exact release candidate must meet every §10 criterion, and production activation remains owner-authorized only.
-  9. **Document consistency:** PLAN.md, AGENTS.md, README.md, work status and #492 point to the same simple operating model; stale predecessor instructions are historical only.
-  10. **Change authority:** after the lock, only an explicit owner-initiated, reviewed amendment can alter product outcomes, safety boundaries or acceptance criteria.
-- Reviewers must state that this checklist passes or identify the exact unmet item and location. Resolve any genuine contradiction in this same PR; do not create a chain of plan revisions. Once the checklist, independent review and required checks pass, merge and freeze the plan rather than continuing to polish process documents.
-- Once this PR passes that review, its required checks and protected-main merge, **freeze the operating plan in place**. No periodic rewrites, phase renumbering, goal softening, alternative roadmaps or process churn. Improve the product, tests, repository structure and automation under the plan; do not keep redesigning the plan as a way to avoid execution.
-- The standing product objective has no artificial expiry. It remains active across workers, sessions and long periods until the full final acceptance checklist is met. A milestone, report, issue closure, PR merge, passing workflow or worker preference cannot reduce the finish line or be called product completion.
-- After the freeze, only an explicit owner-initiated amendment in one reviewed PR may change required product outcomes, safety boundaries or acceptance criteria. Every amendment must explain why it is necessary, which acceptance criteria change, and how it affects quality, safety and release. No worker may self-authorize a scope reduction.
-- Keep historical Plan 06 and predecessor Plan 07 text in the archive as history only. Do not resurrect their sequencing, thresholds or approvals unless the owner explicitly amends this plan.
+- The product decisions fixed by this Plan are the installable browser userscript, owner-account/own-turn operation, broad solo/team scope, autonomous own-turn decisions, WPR as an essential capability, and the maintained modular Engine as the forward architecture. This Plan is the sole active product authority.
+- The team is delegated routine technical execution: architecture within the approved direction, implementation sequencing, tests, review requests, cross-contributor work, bug fixes, research methods and integration. Do not ask the owner to choose ordinary engineering details.
+- Only the owner changes the product objective, controlled-actor/permission boundary, scope of live authorization, release activation or the required product outcomes in this locked Plan.
+- Contributors may improve implementation details and recommend changes, but may not silently change the finish line, remove required product capabilities or create new owner-only task gates.
+- An amendment to this Plan requires an explicit owner-directed, reviewed PR. It must identify the exact requirement being changed, the reason, affected acceptance criteria, and the implications for product quality, evidence, safety and release.
+- Comments, issue edits, status files, worker branches and historical plans do not amend this Plan. Plan 06 and predecessor Plan 07 documents are archive material only; do not revive their sequencing, thresholds or approval rules unless a future owner-directed amendment explicitly does so.
+- The product remains in progress until every applicable §10 acceptance item is met. A milestone, issue closure, PR merge, passing workflow or completed work package does not reduce the finish line or establish product completion.
 
 ## 10. Final acceptance checklist
 
@@ -377,7 +359,3 @@ The project is complete only when all of these are true:
 - [ ] Owner explicitly authorizes production activation; no synthetic/CI success is misrepresented as live acceptance.
 
 Until these conditions are met, the project remains in progress. Do not relabel an incomplete product as complete because a work package, report, PR or phase has closed.
-
-## 11. Initial execution focus (not permanent assignments or a stop condition)
-
-Current priorities and ownership live in #492 and each deliverable's canonical issue/PR; this section does not duplicate that changing queue. The starting threads in §3 are orientation only, not exclusive roles, limits or completion gates. Continue through §5 and the full §10 product finish line.
