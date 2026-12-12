@@ -14,6 +14,7 @@ MODULE_DIR = ROOT / "scripts" / "historical_pvp_corpus"
 sys.path.insert(0, str(MODULE_DIR))
 
 import download_release  # noqa: E402
+import verify_lineage  # noqa: E402
 
 SOURCE_MODULE = MODULE_DIR / "verify_source_archive_release.py"
 spec = importlib.util.spec_from_file_location("veyra_verify_source_archive_release", SOURCE_MODULE)
@@ -213,6 +214,122 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
             ):
                 with self.assertRaisesRegex(ValueError, "digest mismatch"):
                     source_verify.verify_source_archive_release(receipt_path=Path(directory) / "receipt.json")
+
+    def test_runs_full_pinned_parquet_lineage_while_source_archive_is_temporary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact_dir = root / "pinned-parquet"
+            artifact_dir.mkdir()
+            source_run_url = (
+                "https://api.github.com/repos/"
+                f"{download_release.REPOSITORY}/actions/runs/{source_verify.PINNED_SOURCE_RUN_ID}"
+            )
+            source_run = {
+                "id": source_verify.PINNED_SOURCE_RUN_ID,
+                "status": "completed",
+                "conclusion": "success",
+                "head_sha": source_verify.PINNED_SOURCE_HEAD_SHA,
+                "path": download_release.SOURCE_WORKFLOW_PATH,
+                "event": "push",
+                "head_branch": download_release.ALLOWED_SOURCE_BRANCH,
+            }
+            requested_urls = []
+            downloaded_archives = []
+
+            def fake_request(url):
+                requested_urls.append(url)
+                if url == self.release_api_url:
+                    return FakeResponse(json.dumps(self.release).encode("utf-8"))
+                if url == source_run_url:
+                    return FakeResponse(json.dumps(source_run).encode("utf-8"))
+                raise AssertionError(f"Unexpected API request: {url}")
+
+            def fake_download(url, destination):
+                self.assertEqual(url, self.asset_url)
+                destination = Path(destination)
+                destination.write_bytes(self.payload)
+                return len(self.payload), self.sha256
+
+            required_checks = {
+                "archive_sha256": True,
+                "member_inventory_and_crc32": True,
+                "parquet_sha256_and_size": True,
+                "zstd_all_row_groups": True,
+                "source_archive_sha_per_row": True,
+                "unique_shard_line_coordinates": True,
+                "byte_offsets_match_source": True,
+                "row_sha256_matches_source_line": True,
+                "every_source_line_mapped_once": True,
+            }
+            family_counts = {"logs": 1, "matches": 1, "turns": 1, "raw": 0, "misc": 1}
+            parquet = {
+                family: {
+                    "rows": family_counts[family],
+                    "bytes": 100,
+                    "sha256": self.sha256,
+                    "compression": "ZSTD",
+                    "row_groups": 1,
+                }
+                for family in family_counts
+            }
+            lineage_result = {
+                "schema": "veyra.historical_pvp_parquet_lineage_review.v1",
+                "status": "verified_all_source_rows",
+                "source_run_id": source_verify.PINNED_SOURCE_RUN_ID,
+                "source_head_sha": source_verify.PINNED_SOURCE_HEAD_SHA,
+                "archive": {
+                    "sha256": self.sha256,
+                    "compressed_bytes": len(self.payload),
+                    "expanded_bytes_streamed": 999,
+                    "members": 20,
+                    "crc_verified_members": 20,
+                    "ndjson_shards": 20,
+                },
+                "manifest_sha256": source_verify.PINNED_SOURCE_MANIFEST_SHA256,
+                "valid_rows": 4,
+                "matched_source_rows": 4,
+                "unique_source_coordinates": 4,
+                "blank_lines": 0,
+                "malformed_rows": 0,
+                "family_counts": family_counts,
+                "parquet": parquet,
+                "checks": required_checks,
+                "raw_row_values_emitted": False,
+            }
+
+            def fake_lineage(artifact, archive, **kwargs):
+                self.assertEqual(Path(artifact), artifact_dir)
+                archive = Path(archive)
+                self.assertTrue(archive.is_file(), "source bytes must exist during the lineage scan")
+                downloaded_archives.append(archive)
+                self.assertEqual(kwargs["expected_manifest_sha256"], source_verify.PINNED_SOURCE_MANIFEST_SHA256)
+                self.assertEqual(kwargs["source_run_id"], source_verify.PINNED_SOURCE_RUN_ID)
+                self.assertEqual(kwargs["source_head_sha"], source_verify.PINNED_SOURCE_HEAD_SHA)
+                return lineage_result
+
+            receipt_path = root / "receipt.json"
+            with (
+                patch.object(source_verify, "SOURCE_ARCHIVE_BYTES", len(self.payload)),
+                patch.object(download_release, "PINNED_SOURCE_ARCHIVE_SHA256", self.sha256),
+                patch.object(download_release, "request", side_effect=fake_request),
+                patch.object(download_release, "download", side_effect=fake_download),
+                patch.object(verify_lineage, "verify_lineage", side_effect=fake_lineage),
+            ):
+                receipt = source_verify.verify_source_archive_release(
+                    receipt_path=receipt_path,
+                    parquet_artifact_dir=artifact_dir,
+                )
+
+            self.assertEqual(requested_urls, [self.release_api_url, source_run_url])
+            self.assertEqual(receipt["parquet_lineage"]["status"], "verified_all_source_rows")
+            self.assertEqual(receipt["parquet_lineage"]["matched_source_rows"], 4)
+            self.assertEqual(receipt["parquet_lineage"]["source_workflow"]["run_id"],
+                             source_verify.PINNED_SOURCE_RUN_ID)
+            self.assertFalse(receipt["parquet_lineage"]["raw_row_values_emitted"])
+            self.assertTrue(receipt_path.is_file())
+            self.assertEqual(len(downloaded_archives), 1)
+            self.assertFalse(downloaded_archives[0].exists(),
+                             "the source ZIP must be removed after full Parquet lineage verification")
 
     def test_rejects_other_tags_before_network_access(self):
         with patch.object(download_release, "request") as request_mock:
