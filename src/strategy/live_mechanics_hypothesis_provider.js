@@ -109,7 +109,8 @@ function buildLiveMechanicsHypothesisSet({
         evidenceRefs: [evidenceRef],
         options
       };
-    });
+    })
+    .filter(Boolean);
 
   if (hypothesisGroups.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
@@ -227,6 +228,7 @@ function createLiveMechanicsHypothesisSession({
       }
       relation.observedProtectorActions += consumed;
       relation.lastProcessedLogId = cursor.lastLogId;
+      if (relation.observedProtectorActions >= 2) relations.delete(recipientId);
     }
 
     // A later observed Aegis cast supersedes the previous live relation for
@@ -263,6 +265,7 @@ function createLiveMechanicsHypothesisSession({
           }
         }
         relation.lastProcessedLogId = cursor.lastLogId;
+        if (relation.observedProtectorActions >= 2) relations.delete(relation.recipientId);
       }
     }
 
