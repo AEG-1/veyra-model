@@ -31,6 +31,7 @@ try {
   fs.writeFileSync(path.join(root, 'build/module-registry.json'), JSON.stringify({
     schema: 'test.module.registry.v1',
     engine: { version: 'R508', bytes: 123, sha256: 'a'.repeat(64) },
+    modularization: { browserDecisionEntry: 'src/legacy-runtime.js' },
     modules: [
       { id: 'data/rules.json', oldId: null, type: 'json', bytes: Buffer.byteLength(data), sha256: digest(data) },
       { id: 'src/old.js', oldId: 'src/legacy-old.js', type: 'js', bytes: Buffer.byteLength(oldSource), sha256: digest(oldSource) }
@@ -59,6 +60,7 @@ try {
 
   const registry = JSON.parse(fs.readFileSync(path.join(root, 'build/module-registry.json'), 'utf8'));
   assert.deepEqual(registry.engine, { version: 'R508', bytes: 123, sha256: 'a'.repeat(64) });
+  assert.deepEqual(registry.modularization, { browserDecisionEntry: 'runtime/new.js' });
   assert.deepEqual(registry.modules.map(row => row.id), ['data/rules.json', 'runtime/new.js']);
 
   const dataRow = registry.modules.find(row => row.id === 'data/rules.json');

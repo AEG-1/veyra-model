@@ -113,6 +113,16 @@ function refreshSourceManifests(repositoryRoot = DEFAULT_ROOT, options = {}) {
     });
   }
 
+  // Keep path-valued module-registry metadata in sync with explicit source moves.
+  // This is intentionally limited to the authoritative browser decision entry
+  // field rather than rewriting arbitrary evidence/provenance strings.
+  if (registry.modularization && typeof registry.modularization === 'object'
+      && typeof registry.modularization.browserDecisionEntry === 'string') {
+    const browserEntryMove = Object.entries(oldIds)
+      .find(([, oldId]) => oldId === registry.modularization.browserDecisionEntry);
+    if (browserEntryMove) registry.modularization.browserDecisionEntry = browserEntryMove[0];
+  }
+
   const refreshedModules = [...modulesById.values()]
     .sort((left, right) => comparePaths(left.id, right.id))
     .map(row => {

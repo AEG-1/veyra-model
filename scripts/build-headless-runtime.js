@@ -8,7 +8,7 @@ const arg = process.argv[2] || 'headless';
 const targets = {
   headless: { entry: 'src/runtime/r455_policy_binding_r508.js', output: 'veyra-headless-runtime-r508.cjs', format: 'node' },
   kernel: { entry: 'src/core/engine.js', output: 'veyra-engine-kernel-r508.cjs', format: 'node' },
-  decision: { entry: 'src/entry/player_decision_kernel_r508.js', output: 'veyra-player-decision-kernel-r508.js', format: 'browser', globalName: 'VEYRA_DECISION_KERNEL_R508' }
+  decision: { entry: 'src/entry/player_decision_kernel.js', output: 'veyra-player-decision-kernel-r508.js', format: 'browser', globalName: 'VEYRA_DECISION_KERNEL_R508' }
 };
 const target = targets[arg];
 if (!target) throw new Error('Usage: node scripts/build-headless-runtime.js [headless|kernel|decision]');

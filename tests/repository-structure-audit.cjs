@@ -120,7 +120,7 @@ assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
   row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'path_literal'),
   'the headless entrypoint has an explicit literal R553 provider reference');
 assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
-  row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'path_literal'),
+  row.from === 'src/entry/player_decision_kernel.js' && row.kind === 'path_literal'),
   'the browser decision entrypoint has an explicit literal R553 provider reference');
 
 // pathlib joins are static consumers too: the audited formula-type fixture is
