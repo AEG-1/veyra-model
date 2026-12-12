@@ -89,7 +89,7 @@ assert.equal(extraAudit.summary.extraCandidateCount, 1);
 assert.equal(extraAudit.summary.missingCandidateCount, 0);
 assert.equal(extraAudit.candidateComparison.status, 'mismatch');
 
-const rawEnvelopeProvider = api.createVeyraCurrentViewerActionEnvelopeProviderR447();
+const rawEnvelopeProvider = api.createVeyraCurrentViewerActionEnvelopeProvider();
 const tamperedBindingAudit = api.auditVeyraOfflineSelfPlayLegalActionSiblingsR514({
   receipt, roster, mode: '1v1', offlineActorLoadoutManifests: manifests,
   actionEnvelopeProvider: args => {
