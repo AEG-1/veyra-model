@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
-const RUNNER_PATH = path.join(ROOT, 'scripts', 'plan07_stage_d_training_run.js');
+const RUNNER_PATH = path.join(ROOT, 'scripts', 'run_stage_d_training.js');
 const ACCEPTED_RECEIPT_PATH = path.join(ROOT, 'data', 'plan07_stage_d_candidate_coverage_receipt_r489.json');
 const DRAFT_SCHEMA = 'veyra.plan07.stage_d.candidate_coverage_draft.r489.v1';
 const KNOWN_NO_ULTIMATE_SOLO_CLASSES = Object.freeze([
