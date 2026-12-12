@@ -10,7 +10,7 @@ const repositoryRoot = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(repositoryRoot, id));
 
 const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
-const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
+const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 
 const PAGE_USER_ID = 'synthetic-user-1';
@@ -76,7 +76,7 @@ function normalize(payload) {
 }
 
 function buildRequest(payload) {
-  return R245.buildGameClientUseSkillRequestResearch245({
+  return actionTransport.buildGameClientUseSkillRequest({
     payload,
     action: {
       actorId: NATIVE_ACTOR_ID,
@@ -97,7 +97,7 @@ function buildRequest(payload) {
 }
 
 function cursorEvidence(payload) {
-  return R245.requireContiguousResponseLogCursorResearch245(payload, {
+  return actionTransport.requireContiguousResponseLogCursor(payload, {
     matchId: MATCH_ID,
     sinceLogId: SINCE_LOG_ID
   });
@@ -135,7 +135,7 @@ async function main() {
 
   // Simulate server outcomes in memory. No HTTP client is constructed and no
   // action is sent. Accepted/rejected/ambiguous are classified by the same
-  // production response classifier used by R245.
+  // production response classifier used by actionTransport.
   const scenarios = [
     {
       name: 'accepted',
@@ -165,7 +165,7 @@ async function main() {
     assert.equal(classification, scenario.name, scenario.name + ' response classification');
 
     if (classification === 'accepted') {
-      const responseIdentity = R245.resolveGameClientResponseMatchIdentityResearch250(
+      const responseIdentity = actionTransport.resolveGameClientResponseMatchIdentity(
         scenario.data,
         MATCH_ID,
         'synthetic accepted action response',
@@ -245,7 +245,7 @@ async function main() {
     malformed.match.turn_no = invalidTurnNo;
     let resolvePollError;
     const pollError = new Promise(resolve => { resolvePollError = resolve; });
-    const poller = R245.createGameClientAutoPlayerResearch245({
+    const poller = actionTransport.createGameClientAutoPlayer({
       matchId: MATCH_ID,
       pageUserId: PAGE_USER_ID,
       myBattleSide: 'ally',
@@ -271,8 +271,8 @@ async function main() {
   }
 
   // The synthetic lifecycle does not relax either independent production lock.
-  assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, false);
-  assert.equal(R245.PRODUCTION_SUBMISSION_RELEASE_LOCK.modelQualification, false);
+  assert.equal(actionTransport.PRODUCTION_SUBMISSION_RELEASE_LOCK.enabled, false);
+  assert.equal(actionTransport.PRODUCTION_SUBMISSION_RELEASE_LOCK.modelQualification, false);
 
   console.log('Plan 07 Phase 1 synthetic action lifecycle passed: normalized current actor -> exact request -> accepted/rejected/ambiguous classification -> fresh contiguous-state reconciliation; no network or gameplay action');
 }

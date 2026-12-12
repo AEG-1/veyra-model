@@ -7,7 +7,7 @@ const { URL, URLSearchParams } = require('node:url');
 global.__require = id => require('../' + id);
 const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
   require('../ui/src/browser-shadow-host.mjs');
-const R245 = require('../runtime/adapters/game_client_action_transport_research245.js');
+const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 
 function deferred() {
   let resolve;
@@ -77,20 +77,20 @@ async function testTransportEndpointOverrideBoundary() {
     ['state', '/pvp_battle\\\\state.php']
   ];
   for (const [name, value] of invalidOverrides) {
-    assert.throws(() => R245.createGameClientActionTransportResearch245({
+    assert.throws(() => actionTransport.createGameClientActionTransport({
       fetchImpl,
       endpoints: { [name]: value }
     }), error => error?.code === 'GAME_CLIENT_ACTION_ENDPOINT_INVALID',
     name + ' endpoint override must reject non-relative or URL-normalizing input: ' + JSON.stringify(value));
   }
-  assert.throws(() => R245.createGameClientActionTransportResearch245({
+  assert.throws(() => actionTransport.createGameClientActionTransport({
     fetchImpl, endpoints: 'https://attacker.example'
   }), error => error?.code === 'GAME_CLIENT_ACTION_ENDPOINT_INVALID',
   'endpoint overrides must be a structured object');
   assert.equal(fetchCalls, 0, 'rejected endpoint configurations cannot start a request');
 
   const validRequests = [];
-  const valid = R245.createGameClientActionTransportResearch245({
+  const valid = actionTransport.createGameClientActionTransport({
     fetchImpl: async (url, options) => {
       validRequests.push({ url, options });
       return { ok: true, status: 200, json: async () => battlePayload() };
@@ -111,8 +111,8 @@ async function testTransportEndpointOverrideBoundary() {
   // All three transport paths (state GET, CSRF page GET, action POST) share
   // one no-redirect fetch wrapper. Assert all call sites use that wrapper so
   // no request class can accidentally inherit Fetch's default redirect mode.
-  const source = fs.readFileSync(require.resolve('../runtime/adapters/game_client_action_transport_research245.js'), 'utf8');
-  assert.equal((source.match(/await fetchNoRedirectResearch245\(/g) || []).length, 3,
+  const source = fs.readFileSync(require.resolve('../runtime/adapters/game_client_action_transport.js'), 'utf8');
+  assert.equal((source.match(/await fetchNoRedirect\(/g) || []).length, 3,
     'state, CSRF-page and action requests must all pass through the no-redirect wrapper');
   assert.match(source, /redirect: 'error'/);
 }
@@ -1290,7 +1290,7 @@ async function main() {
           readBattleState() { throw new Error('the async boundary fixture does not poll'); },
           reconcileFreshState() { return { reconciliationBlocked: false }; },
           submit() {
-            // Model the asynchronous boundary inside R245.submit() (for
+            // Model the asynchronous boundary inside actionTransport.submit() (for
             // example, its awaited CSRF lookup) after the host's early check.
             return Promise.resolve().then(() => fetchImpl(
               'https://game.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1',

@@ -123,11 +123,12 @@
       "sha256": "ef779adc06abf54491343f5427470f36106fb9fd39df235431ffb6303dd8f2cd"
     },
     {
-      "id": "runtime/adapters/game_client_action_transport_research245.js",
-      "oldId": "src/game_client_action_transport_research245.js",
+      "id": "runtime/adapters/game_client_action_transport.js",
+      "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 88236,
-      "sha256": "65ef0d6dbc8eb22859fb56a9fbb7decf667a2013535a286ceffb488c2dfa4949"
+      "bytes": 87235,
+      "sha256": "a58bd6a3c74f28cf9f138d92130c17ac7f4affdb4e6836299c3e868ab1be5a30",
+      "added": true
     },
     {
       "id": "runtime/adapters/game_client_log_observation_research246.js",
@@ -366,23 +367,23 @@
       "id": "src/entry/headless_automator_entry.js",
       "oldId": "src/headless_automator_entry.js",
       "type": "js",
-      "bytes": 142879,
-      "sha256": "6563030c3d4ef306081d422ba146daab1e8b04105913df1d0ec92c854567be89"
+      "bytes": 142869,
+      "sha256": "e4bd995dad36930de2fd563cba5750b416d81ae26e2e0b372c98776eb8bf10a1"
     },
     {
       "id": "src/entry/player_decision_kernel.js",
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
-      "bytes": 2493,
-      "sha256": "e869157031363acfbbba031e470266ba5c1bf31ef90e758f336d3c9ecb5534fb",
+      "bytes": 2426,
+      "sha256": "f053c652ec4ac5eb13dcdc693e456abf2e452f710620ab5c882ee5dd345a4b41",
       "added": true
     },
     {
       "id": "src/runtime/headless_policy_binding.js",
       "oldId": "src/runtime/r455_policy_binding_r508.js",
       "type": "js",
-      "bytes": 1404,
-      "sha256": "226486cebdd6bdb1e838f928d852d638cbf1da19ad36977c2bae9a608b8e5847",
+      "bytes": 1371,
+      "sha256": "8d2efb5350fd5497573d343ede35eadc2f99ec41cff7ba41eac07fc09b8e0d35",
       "added": true
     },
     {

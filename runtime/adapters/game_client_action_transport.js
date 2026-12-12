@@ -30,7 +30,7 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
-function requireRelativeEndpointResearch245(value, label) {
+function requireRelativeEndpoint(value, label) {
   const isString = typeof value === 'string';
   const containsUnsafeCharacter = isString && Array.from(value).some(character => {
     const code = character.charCodeAt(0);
@@ -61,25 +61,25 @@ const REQUEST_TIMEOUT_KINDS = new Set([
 const REQUEST_DEADLINE_ERRORS_BY_SIGNAL = new WeakMap();
 const REQUEST_ABORT_ERRORS_BY_SIGNAL = new WeakMap();
 
-function requestAbortErrorForSignalResearch245(signal) {
+function requestAbortErrorForSignal(signal) {
   return signal && (typeof signal === 'object' || typeof signal === 'function')
     ? REQUEST_ABORT_ERRORS_BY_SIGNAL.get(signal) || null
     : null;
 }
 
-function throwIfRequestAbortedResearch245(signal) {
-  const abortError = requestAbortErrorForSignalResearch245(signal);
+function throwIfRequestAborted(signal) {
+  const abortError = requestAbortErrorForSignal(signal);
   if (abortError) throw abortError;
 }
 
-function requestDeadlineTimeoutForSignalResearch245(signal) {
+function requestDeadlineTimeoutForSignal(signal) {
   return signal && (typeof signal === 'object' || typeof signal === 'function')
     ? REQUEST_DEADLINE_ERRORS_BY_SIGNAL.get(signal) || null
     : null;
 }
 
-function throwIfRequestDeadlineExpiredResearch245(signal) {
-  const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
+function throwIfRequestDeadlineExpired(signal) {
+  const timeoutError = requestDeadlineTimeoutForSignal(signal);
   if (timeoutError) throw timeoutError;
 }
 
@@ -89,7 +89,7 @@ function throwIfRequestDeadlineExpiredResearch245(signal) {
  * injected fetch/body reader ignores AbortSignal. These are network deadlines,
  * not game-turn timers or AI-defense detection.
  */
-async function runWithRequestDeadlineResearch245(requestKind, operation, {
+async function runWithRequestDeadline(requestKind, operation, {
   timeoutMs = REQUEST_TIMEOUT_DEFAULT_MS,
   setTimeoutImpl = globalThis.setTimeout,
   clearTimeoutImpl = globalThis.clearTimeout,
@@ -152,7 +152,7 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   // without the request bound that the caller configured.
   try {
     timerId = setTimeoutImpl(() => {
-      if (requestAbortErrorForSignalResearch245(controller.signal)) return;
+      if (requestAbortErrorForSignal(controller.signal)) return;
       const error = new Error(requestKind + ' exceeded its ' + timeoutMs + ' ms transport request deadline');
       error.name = 'TimeoutError';
       error.code = REQUEST_TIMEOUT_ERROR_CODE;
@@ -180,8 +180,8 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
     callerAbortListener = () => {
       // Preserve whichever terminal condition happened first. This keeps the
       // existing request-deadline classification authoritative at its edge.
-      if (requestDeadlineTimeoutForSignalResearch245(controller.signal)
-          || requestAbortErrorForSignalResearch245(controller.signal)) return;
+      if (requestDeadlineTimeoutForSignal(controller.signal)
+          || requestAbortErrorForSignal(controller.signal)) return;
       const error = new Error(requestKind + ' was cancelled by its caller');
       error.name = 'AbortError';
       error.code = 'GAME_CLIENT_ACTION_REQUEST_ABORTED';
@@ -215,8 +215,8 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
   // Synchronous adapter throws use the same race/cleanup path as async errors.
   let operationPromise;
   try {
-    const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
-    const abortError = requestAbortErrorForSignalResearch245(controller.signal);
+    const timeoutError = requestDeadlineTimeoutForSignal(controller.signal);
+    const abortError = requestAbortErrorForSignal(controller.signal);
     operationPromise = timeoutError || abortError
       ? Promise.reject(timeoutError || abortError)
       : Promise.resolve(operation(controller.signal));
@@ -224,9 +224,9 @@ async function runWithRequestDeadlineResearch245(requestKind, operation, {
     operationPromise = Promise.reject(error);
   }
   operationPromise = operationPromise.catch(error => {
-    const timeoutError = requestDeadlineTimeoutForSignalResearch245(controller.signal);
+    const timeoutError = requestDeadlineTimeoutForSignal(controller.signal);
     if (timeoutError) throw timeoutError;
-    const abortError = requestAbortErrorForSignalResearch245(controller.signal);
+    const abortError = requestAbortErrorForSignal(controller.signal);
     if (abortError) throw abortError;
     throw error;
   });
@@ -310,7 +310,7 @@ function exactTurnNumber(value, path, min = 0) {
   return value;
 }
 
-function explicitRequestLogCursorResearch245(value) {
+function explicitRequestLogCursor(value) {
   const valid = typeof value === 'number'
     ? Number.isSafeInteger(value) && value >= 0
     : typeof value === 'string' && value.length > 0
@@ -338,16 +338,16 @@ const AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES = new Set([
   'already_pending'
 ]);
 
-function resolveGameClientAutoPlayerCursorResearch245({
+function resolveGameClientAutoPlayerCursor({
   requestedSinceLogId,
   currentLastLogId,
   submissionLastLogId = null,
   status = null,
   reconciliation = null
 } = {}) {
-  const requestedCursor = explicitRequestLogCursorResearch245(requestedSinceLogId);
+  const requestedCursor = explicitRequestLogCursor(requestedSinceLogId);
   const currentCursor = currentLastLogId == null
-    ? requestedCursor : explicitRequestLogCursorResearch245(currentLastLogId);
+    ? requestedCursor : explicitRequestLogCursor(currentLastLogId);
   if (AUTO_PLAYER_LEDGER_RECONCILIATION_STATUSES.has(status)) {
     const expectedCursor = reconciliation?.expectedSinceLogId;
     return Number.isSafeInteger(expectedCursor) && expectedCursor >= 0
@@ -355,7 +355,7 @@ function resolveGameClientAutoPlayerCursorResearch245({
   }
   if (AUTO_PLAYER_SUBMISSION_OUTCOME_STATUSES.has(status)) return requestedCursor;
   if (submissionLastLogId == null) return currentCursor;
-  return Math.max(currentCursor, explicitRequestLogCursorResearch245(submissionLastLogId));
+  return Math.max(currentCursor, explicitRequestLogCursor(submissionLastLogId));
 }
 
 function strictObservedNonNegativeInteger(value, path) {
@@ -369,7 +369,7 @@ function strictObservedNonNegativeInteger(value, path) {
   }
   return number;
 }
-function mapMatchIdentityErrorResearch245(error) {
+function mapMatchIdentityError(error) {
   const codes = {
     GAME_CLIENT_MATCH_IDENTITY_INVALID: 'GAME_CLIENT_ACTION_MATCH_ID_INVALID',
     GAME_CLIENT_MATCH_IDENTITY_REQUIRED: 'GAME_CLIENT_ACTION_MATCH_ID_MISSING',
@@ -385,7 +385,7 @@ function mapMatchIdentityErrorResearch245(error) {
   return error;
 }
 
-function resolveGameClientResponseMatchIdentityResearch250(payload, expectedMatchId = null, context = 'battle-state response', options = {}) {
+function resolveGameClientResponseMatchIdentity(payload, expectedMatchId = null, context = 'battle-state response', options = {}) {
   try {
     const identity = GameClientStateR244.resolveGameClientMatchIdentityResearch244(payload, {
       expectedMatchId, allowMissing: options.allowMissing === true, context
@@ -399,11 +399,11 @@ function resolveGameClientResponseMatchIdentityResearch250(payload, expectedMatc
       })))
     });
   } catch (error) {
-    throw mapMatchIdentityErrorResearch245(error);
+    throw mapMatchIdentityError(error);
   }
 }
 
-function observedSkillCostEvidenceResearch245(skill, field, integer) {
+function observedSkillCostEvidence(skill, field, integer) {
   const raw = GameClientStateR244.captureGameClientCostFieldEvidenceResearch244(skill, field);
   // Preserve current modeled fallback behavior pending Issue #152 source proof.
   // Raw value/presence stays separate from the effective page-style value.
@@ -422,8 +422,8 @@ function observedSkillCostEvidenceResearch245(skill, field, integer) {
   });
 }
 
-function requireContiguousResponseLogCursorResearch245(payload, { matchId, sinceLogId } = {}) {
-  const requestSinceLogId = explicitRequestLogCursorResearch245(sinceLogId);
+function requireContiguousResponseLogCursor(payload, { matchId, sinceLogId } = {}) {
+  const requestSinceLogId = explicitRequestLogCursor(sinceLogId);
   const batch = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId: requestSinceLogId });
   if (batch.matchId != null && matchId != null && String(batch.matchId) !== String(matchId)) {
     fail('GAME_CLIENT_ACTION_LOG_MATCH_ID_MISMATCH', 'R246 log observation belongs to a different match', {
@@ -448,15 +448,15 @@ function requireContiguousResponseLogCursorResearch245(payload, { matchId, since
   });
 }
 function observedSkillTokenCost(skill) {
-  return observedSkillCostEvidenceResearch245(skill, 'cost', true);
+  return observedSkillCostEvidence(skill, 'cost', true);
 }
 
 function observedSkillResourceCost(skill) {
-  return observedSkillCostEvidenceResearch245(skill, 'resource_cost', false);
+  return observedSkillCostEvidence(skill, 'resource_cost', false);
 }
 function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo = null, expectedMatchId = null } = {}) {
   objectAt(payload, 'battleState');
-  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, expectedMatchId);
+  const matchIdentity = resolveGameClientResponseMatchIdentity(payload, expectedMatchId);
   const match = objectAt(payload.match, 'match');
   const me = objectAt(payload.me, 'me');
   const turn = objectAt(payload.turn, 'turn');
@@ -559,7 +559,7 @@ function targetLookupFromState(payload) {
  * `nativeIdToBattleKey` is explicit because native actor IDs and browser
  * `turn.key` values are different identity domains unless the caller maps them.
  */
-function buildGameClientUseSkillRequestResearch245({
+function buildGameClientUseSkillRequest({
   payload,
   action,
   pageUserId,
@@ -570,7 +570,7 @@ function buildGameClientUseSkillRequestResearch245({
   matchId,
   lastLogId
 } = {}) {
-  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
+  const matchIdentity = resolveGameClientResponseMatchIdentity(payload, matchId);
   const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedMatchId: matchId });
   if (!turn.eligible) {
     fail('GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN', 'the live state does not identify this account as the living current actor', {
@@ -735,7 +735,7 @@ function parseCsrfToken(html) {
  * string-only CSRF/token signal is consumed internally to preserve the
  * existing per-match token-cache invalidation behavior.
  */
-function projectActionResponseOutcomeResearch245({
+function projectActionResponseOutcome({
   classification,
   data = null,
   matchId,
@@ -811,7 +811,7 @@ function projectActionResponseOutcomeResearch245({
     'action response classification must be accepted, rejected or ambiguous');
 }
 
-function createGameClientActionTransportResearch245({
+function createGameClientActionTransport({
   fetchImpl = globalThis.fetch,
   cryptoImpl = globalThis.crypto,
   URLSearchParamsCtor = globalThis.URLSearchParams,
@@ -852,14 +852,14 @@ function createGameClientActionTransportResearch245({
   // also rejects page-context endpoint overrides; this is the lower transport
   // boundary so direct consumers cannot bypass that guard.
   const api = Object.freeze({
-    state: requireRelativeEndpointResearch245(endpointOverrides.state, 'state'),
-    page: requireRelativeEndpointResearch245(endpointOverrides.page, 'page'),
-    action: requireRelativeEndpointResearch245(endpointOverrides.action, 'action')
+    state: requireRelativeEndpoint(endpointOverrides.state, 'state'),
+    page: requireRelativeEndpoint(endpointOverrides.page, 'page'),
+    action: requireRelativeEndpoint(endpointOverrides.action, 'action')
   });
   // A relative initial URL is not sufficient: a same-origin server response
   // could redirect a GET or a 307/308 POST to another origin. Fail before
   // Fetch follows any redirect so action bodies/CSRF tokens stay on-origin.
-  async function fetchNoRedirectResearch245(url, options = {}) {
+  async function fetchNoRedirect(url, options = {}) {
     return fetchImpl(url, { ...options, redirect: 'error' });
   }
   const csrfByMatch = new Map();
@@ -871,15 +871,15 @@ function createGameClientActionTransportResearch245({
       fail('GAME_CLIENT_ACTION_ABORT_SIGNAL_INVALID', 'readBattleState options must be an object');
     }
     const callerSignal = options?.signal ?? null;
-    return runWithRequestDeadlineResearch245('battle_state_get', async signal => {
-      const response = await fetchNoRedirectResearch245(api.state + '?match_id=' + encodeURIComponent(matchId)
+    return runWithRequestDeadline('battle_state_get', async signal => {
+      const response = await fetchNoRedirect(api.state + '?match_id=' + encodeURIComponent(matchId)
         + '&since_log_id=' + encodeURIComponent(sinceLogId) + '&fresh=1', {
         method: 'GET', credentials: 'same-origin', cache: 'no-store',
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
         signal
       });
-      throwIfRequestDeadlineExpiredResearch245(signal);
-      throwIfRequestAbortedResearch245(signal);
+      throwIfRequestDeadlineExpired(signal);
+      throwIfRequestAborted(signal);
       if (!response || !response.ok) {
         fail('GAME_CLIENT_ACTION_STATE_FETCH_FAILED', 'battle-state poll failed', {
           matchId: String(matchId), sinceLogId, status: response ? response.status : null
@@ -888,12 +888,12 @@ function createGameClientActionTransportResearch245({
       let data;
       try {
         data = await response.json();
-        throwIfRequestDeadlineExpiredResearch245(signal);
-        throwIfRequestAbortedResearch245(signal);
+        throwIfRequestDeadlineExpired(signal);
+        throwIfRequestAborted(signal);
       } catch {
-        const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
+        const timeoutError = requestDeadlineTimeoutForSignal(signal);
         if (timeoutError) throw timeoutError;
-        const abortError = requestAbortErrorForSignalResearch245(signal);
+        const abortError = requestAbortErrorForSignal(signal);
         if (abortError) throw abortError;
         // Parser errors may embed a fragment of the untrusted response body.
         // Keep only the fixed code/message and safe request identity; never
@@ -910,18 +910,18 @@ function createGameClientActionTransportResearch245({
           matchId: String(matchId), sinceLogId
         });
       }
-      resolveGameClientResponseMatchIdentityResearch250(data, matchId);
+      resolveGameClientResponseMatchIdentity(data, matchId);
       return data;
     }, { ...requestDeadlineOptions, callerSignal });
   }
 
   async function readCsrf(matchId) {
-    return runWithRequestDeadlineResearch245('csrf_page_get', async signal => {
+    return runWithRequestDeadline('csrf_page_get', async signal => {
       const matchKey = String(matchId);
       if (csrfByMatch.has(matchKey)) return csrfByMatch.get(matchKey);
       if (typeof csrfProvider === 'function') {
         const supplied = await csrfProvider({ matchId: matchKey, signal });
-        throwIfRequestDeadlineExpiredResearch245(signal);
+        throwIfRequestDeadlineExpired(signal);
         if (supplied != null && String(supplied).trim()) {
           const token = String(supplied).trim();
           csrfByMatch.set(matchKey, token);
@@ -934,17 +934,17 @@ function createGameClientActionTransportResearch245({
         csrfByMatch.set(matchKey, globalThis.PVP_ACTION_CSRF);
         return globalThis.PVP_ACTION_CSRF;
       }
-      const response = await fetchNoRedirectResearch245(api.page + '?match_id=' + encodeURIComponent(matchId), {
+      const response = await fetchNoRedirect(api.page + '?match_id=' + encodeURIComponent(matchId), {
         credentials: 'same-origin', cache: 'no-store', signal
       });
-      throwIfRequestDeadlineExpiredResearch245(signal);
+      throwIfRequestDeadlineExpired(signal);
       if (!response || !response.ok) {
         fail('GAME_CLIENT_ACTION_CSRF_PAGE_FETCH_FAILED', 'could not fetch battle page to read its per-match CSRF token', {
           matchId: String(matchId), status: response ? response.status : null
         });
       }
       const html = await response.text();
-      throwIfRequestDeadlineExpiredResearch245(signal);
+      throwIfRequestDeadlineExpired(signal);
       const token = parseCsrfToken(html);
       csrfByMatch.set(matchKey, token);
       return token;
@@ -964,12 +964,12 @@ function createGameClientActionTransportResearch245({
     if (!turn.eligible) {
       return { status: 'not_ready', reasons: turn.reasons, turnNo: turn.turnNo };
     }
-    const submissionCursors = resolveSubmissionCursorPairResearch245({ payload, sinceLogId, lastLogId });
-    const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+    const submissionCursors = resolveSubmissionCursorPair({ payload, sinceLogId, lastLogId });
+    const cursorEvidence = requireContiguousResponseLogCursor(payload, {
       matchId: turn.matchIdentity.matchId,
       sinceLogId: submissionCursors.sinceLogId
     });
-    const request = buildGameClientUseSkillRequestResearch245({
+    const request = buildGameClientUseSkillRequest({
       payload, action, pageUserId, myBattleSide, nativeActorId, actorBattleKey,
       nativeIdToBattleKey, matchId, lastLogId: submissionCursors.lastLogId
     });
@@ -992,11 +992,11 @@ function createGameClientActionTransportResearch245({
         csrf_token: csrfToken,
         expected_turn: request.expectedTurn
       });
-      const actionResponse = await runWithRequestDeadlineResearch245('action_post', async signal => {
+      const actionResponse = await runWithRequestDeadline('action_post', async signal => {
         // From this point the request may have reached the server. A timeout is
         // therefore an unknown outcome, never permission to replay the POST.
         sent = true;
-        const response = await fetchNoRedirectResearch245(api.action, {
+        const response = await fetchNoRedirect(api.action, {
           method: 'POST',
           credentials: 'same-origin',
           cache: 'no-store',
@@ -1007,13 +1007,13 @@ function createGameClientActionTransportResearch245({
           body,
           signal
         });
-        throwIfRequestDeadlineExpiredResearch245(signal);
+        throwIfRequestDeadlineExpired(signal);
         let data;
         try {
           data = await response.json();
-          throwIfRequestDeadlineExpiredResearch245(signal);
+          throwIfRequestDeadlineExpired(signal);
         } catch {
-          const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
+          const timeoutError = requestDeadlineTimeoutForSignal(signal);
           if (timeoutError) throw timeoutError;
           submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
           // Parser errors may contain fragments of the raw response body.
@@ -1033,7 +1033,7 @@ function createGameClientActionTransportResearch245({
         submissionLedger.markRejected(matchKey, turn.turnNo, request.sinceLogId);
         // Preserve R67's CSRF/token recovery using only an internal boolean;
         // the server-provided text and response object never leave this layer.
-        const outcome = projectActionResponseOutcomeResearch245({
+        const outcome = projectActionResponseOutcome({
           classification: 'rejected', data, matchId: matchKey, turnNo: turn.turnNo,
           httpOk: Boolean(response && response.ok), requestId
         });
@@ -1045,26 +1045,26 @@ function createGameClientActionTransportResearch245({
         // `ok:false` rejection cannot prove the server did not apply the move.
         // Keep the ledger blocked and expose only a fixed reconciliation code.
         submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
-        return projectActionResponseOutcomeResearch245({
+        return projectActionResponseOutcome({
           classification: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
           httpOk: Boolean(response && response.ok), requestId
         }).result;
       }
       let responseMatchIdentity = null;
       try {
-        responseMatchIdentity = resolveGameClientResponseMatchIdentityResearch250(
+        responseMatchIdentity = resolveGameClientResponseMatchIdentity(
           data, matchKey, 'accepted action response', { allowMissing: true }
         );
       } catch (identityError) {
         submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
-        return projectActionResponseOutcomeResearch245({
+        return projectActionResponseOutcome({
           classification: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
           httpOk: Boolean(response && response.ok), requestId,
           identityUnverified: true
         }).result;
       }
       submissionLedger.markAccepted(matchKey, turn.turnNo, request.sinceLogId);
-      return projectActionResponseOutcomeResearch245({
+      return projectActionResponseOutcome({
         classification: 'accepted', matchId: matchKey, turnNo: turn.turnNo,
         httpOk: Boolean(response && response.ok), requestId,
         responseMatchIdentityVerified: Boolean(responseMatchIdentity)
@@ -1084,7 +1084,7 @@ function createGameClientActionTransportResearch245({
   function reconcileFreshState(payload, { pageUserId, myBattleSide, matchId, sinceLogId } = {}) {
     const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedMatchId: matchId });
     const matchKey = String(turn.matchIdentity.matchId);
-    const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+    const cursorEvidence = requireContiguousResponseLogCursor(payload, {
       matchId: turn.matchIdentity.matchId,
       sinceLogId
     });
@@ -1211,11 +1211,11 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
  * contain new_logs after sinceLogId, so payload.last_log_id (the action request
  * cursor) must not replace the original cursor used to assess this response.
  */
-function resolveSubmissionCursorPairResearch245({ payload, sinceLogId = null, lastLogId = null } = {}) {
+function resolveSubmissionCursorPair({ payload, sinceLogId = null, lastLogId = null } = {}) {
   // The response's last_log_id is an end/POST cursor, not evidence of the
   // since_log_id used to fetch this response. Require the original GET cursor
   // explicitly; never synthesize request provenance from the response body.
-  const requestSinceLogId = explicitRequestLogCursorResearch245(sinceLogId);
+  const requestSinceLogId = explicitRequestLogCursor(sinceLogId);
   const requestLastLogId = finiteInteger(lastLogId ?? payload?.last_log_id ?? 0, 'lastLogId', 0);
   return Object.freeze({
     sinceLogId: requestSinceLogId,
@@ -1230,7 +1230,7 @@ function resolveSubmissionCursorPairResearch245({ payload, sinceLogId = null, la
  * current Strategic Move policy, and submit only a candidate from that exact
  * legal set. No legacy 2.9.21 policy or game-side legality is imported here.
  */
-function assertGameClientActionLifecycleActiveResearch245(shouldContinue) {
+function assertGameClientActionLifecycleActive(shouldContinue) {
   if (typeof shouldContinue === 'function' && shouldContinue() !== true) {
     const error = new Error('the manual poller stopped before the next decision/submission boundary');
     error.code = 'GAME_CLIENT_ACTION_POLL_STOPPED';
@@ -1239,7 +1239,7 @@ function assertGameClientActionLifecycleActiveResearch245(shouldContinue) {
   }
 }
 
-async function runGameClientEngineTurnResearch245({
+async function runGameClientEngineTurn({
   payload,
   pageUserId,
   myBattleSide,
@@ -1261,9 +1261,9 @@ async function runGameClientEngineTurnResearch245({
   if (shouldContinue != null && typeof shouldContinue !== 'function') {
     throw new TypeError('shouldContinue must be a lifecycle predicate when supplied');
   }
-  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
-  const matchIdentity = resolveGameClientResponseMatchIdentityResearch250(payload, matchId);
-  const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, { matchId: matchIdentity.matchId, sinceLogId });
+  assertGameClientActionLifecycleActive(shouldContinue);
+  const matchIdentity = resolveGameClientResponseMatchIdentity(payload, matchId);
+  const cursorEvidence = requireContiguousResponseLogCursor(payload, { matchId: matchIdentity.matchId, sinceLogId });
   const turn = currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo, expectedMatchId: matchIdentity.matchId });
   if (!turn.eligible) return { status: 'not_ready', reasons: turn.reasons, message: turn.message, turnNo: turn.turnNo,
     partyLeadershipStatus: turn.partyLeadershipStatus };
@@ -1275,7 +1275,7 @@ async function runGameClientEngineTurnResearch245({
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
   const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
-  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
+  assertGameClientActionLifecycleActive(shouldContinue);
   objectAt(engineInput, 'engineInput');
   if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');
   const actorId = nonEmptyString(engineInput.actorId, 'engineInput.actorId');
@@ -1463,7 +1463,7 @@ async function runGameClientEngineTurnResearch245({
     ...(Array.isArray(pageLayout?.enemy) ? { gameClientEnemyLayout: pageLayout.enemy.slice() } : {}),
     ...(typeof isSoloBattle === 'boolean' ? { gameClientIsSoloBattle: isSoloBattle } : {})
   };
-  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
+  assertGameClientActionLifecycleActive(shouldContinue);
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
   const decision = chooseMove({
@@ -1506,10 +1506,10 @@ async function runGameClientEngineTurnResearch245({
       decision
     };
   }
-  const submissionCursors = resolveSubmissionCursorPairResearch245({
+  const submissionCursors = resolveSubmissionCursorPair({
     payload, sinceLogId, lastLogId
   });
-  assertGameClientActionLifecycleActiveResearch245(shouldContinue);
+  assertGameClientActionLifecycleActive(shouldContinue);
   const submission = await transport.submit({
     payload,
     action: candidateAction,
@@ -1545,7 +1545,7 @@ async function runGameClientEngineTurnResearch245({
  * transport's accepted/rejected/ambiguous guards to prevent duplicate actions.
  * No action is submitted until start() is called by the host integration.
  */
-function createGameClientAutoPlayerResearch245({
+function createGameClientAutoPlayer({
   matchId,
   pageUserId,
   myBattleSide,
@@ -1610,7 +1610,7 @@ function createGameClientAutoPlayerResearch245({
       // response is observation-only and must not continue into a decision.
       if (!isActive()) return;
       const turnNo = exactTurnNumber(payload.match.turn_no, 'match.turn_no', 0);
-      const cursorEvidence = requireContiguousResponseLogCursorResearch245(payload, {
+      const cursorEvidence = requireContiguousResponseLogCursor(payload, {
         matchId: resolvedMatchId, sinceLogId: requestedSinceLogId
       });
       const responseLastLogId = finiteInteger(payload.last_log_id ?? 0, 'last_log_id', 0);
@@ -1640,7 +1640,7 @@ function createGameClientAutoPlayerResearch245({
         // uncertain POST. Keep polling from that exact cursor until the ledger
         // can prove advancement; advancing to this response's end cursor here
         // would make the required reconciliation evidence impossible to match.
-        lastLogId = resolveGameClientAutoPlayerCursorResearch245({
+        lastLogId = resolveGameClientAutoPlayerCursor({
           requestedSinceLogId,
           currentLastLogId: lastLogId,
           status: reconciliationStatus,
@@ -1661,7 +1661,7 @@ function createGameClientAutoPlayerResearch245({
       if (blockedTurnNo === turnNo || !isActive()) {
         return;
       }
-      const result = await runGameClientEngineTurnResearch245({
+      const result = await runGameClientEngineTurn({
         payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
         matchId: resolvedMatchId, lastLogId: cursorEvidence.lastLogId, sinceLogId: requestedSinceLogId, expectedTurnNo: turnNo,
         engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove, transport,
@@ -1670,7 +1670,7 @@ function createGameClientAutoPlayerResearch245({
       if (!isActive()) return;
       lastResult = result;
       lastError = null;
-      lastLogId = resolveGameClientAutoPlayerCursorResearch245({
+      lastLogId = resolveGameClientAutoPlayerCursor({
         requestedSinceLogId,
         currentLastLogId: lastLogId,
         submissionLastLogId: result.submission?.state?.last_log_id,
@@ -1782,24 +1782,24 @@ module.exports = {
   REQUEST_TIMEOUT_DEFAULT_MS,
   REQUEST_TIMEOUT_MIN_MS,
   REQUEST_TIMEOUT_MAX_MS,
-  runWithRequestDeadlineResearch245,
+  runWithRequestDeadline,
   PRODUCTION_SUBMISSION_RELEASE_LOCK,
   currentManualTurn,
-  resolveGameClientResponseMatchIdentityResearch250,
-  requireContiguousResponseLogCursorResearch245,
-  resolveSubmissionCursorPairResearch245,
-  resolveGameClientAutoPlayerCursorResearch245,
+  resolveGameClientResponseMatchIdentity,
+  requireContiguousResponseLogCursor,
+  resolveSubmissionCursorPair,
+  resolveGameClientAutoPlayerCursor,
   observedSkillTokenCost,
   observedSkillResourceCost,
   strictObservedNonNegativeInteger,
   observedSkillTokenCost,
-  buildGameClientUseSkillRequestResearch245,
+  buildGameClientUseSkillRequest,
   parseCsrfToken,
-  projectActionResponseOutcomeResearch245,
-  createGameClientActionTransportResearch245,
+  projectActionResponseOutcome,
+  createGameClientActionTransport,
   actionFingerprint,
   assertCompleteNativeDecisionSet,
-  runGameClientEngineTurnResearch245,
-  createGameClientAutoPlayerResearch245
+  runGameClientEngineTurn,
+  createGameClientAutoPlayer
 };
 

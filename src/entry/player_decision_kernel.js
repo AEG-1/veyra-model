@@ -5,14 +5,14 @@ const availability = __require('src/actions/native_availability_evidence_adapter
 const targetProvider = __require('src/actions/current_viewer_target_provider_r423.js');
 const actionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const policyRuntime = __require('src/strategy/policy_runtime.js');
-const gameClientTransport = __require('runtime/adapters/game_client_action_transport_research245.js');
+const gameClientTransport = __require('runtime/adapters/game_client_action_transport.js');
 const gameClientStateAdapterR244 = __require('runtime/adapters/game_client_state_adapter_research244.js');
 const currentViewerNativeLegalActionProvider = __require('src/actions/current_viewer_native_legal_action_provider.js');
 const modelInfo = policyRuntime.getCompactPolicyInfo();
 const createGameClientAutoPlayer = options =>
-  gameClientTransport.createGameClientAutoPlayerResearch245(policyRuntime.withPolicySelector(options));
-const runGameClientEngineTurnResearch245 = options =>
-  gameClientTransport.runGameClientEngineTurnResearch245(policyRuntime.withPolicySelector(options));
+  gameClientTransport.createGameClientAutoPlayer(policyRuntime.withPolicySelector(options));
+const runGameClientEngineTurn = options =>
+  gameClientTransport.runGameClientEngineTurn(policyRuntime.withPolicySelector(options));
 module.exports = Object.freeze({
   buildInfo: Object.freeze({ engineVersion: 'R508', target: 'browser-decision-kernel', includesTrainingPipeline: false,
     includesTrainingReceipt: false, includesWprReceipt: false, browserPortableSha256: true }),
@@ -21,11 +21,11 @@ module.exports = Object.freeze({
     model: policyRuntime.model, modelInfo }),
   engine, nativeActions, availability, targetProvider, actionEnvelope, sha256: __require('src/core/sha256.js'),
   modelInference: __require('src/strategy/model_inference.js'),
-  createGameClientActionTransport: gameClientTransport.createGameClientActionTransportResearch245,
+  createGameClientActionTransport: gameClientTransport.createGameClientActionTransport,
   buildGameClientNativeEngineInputResearch244: gameClientStateAdapterR244.buildGameClientNativeEngineInputResearch244,
   createGameClientAutoPlayer,
   createCurrentViewerNativeLegalActionProvider: currentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider,
-  runGameClientEngineTurnResearch245,
+  runGameClientEngineTurn,
   productionSubmissionStatus: gameClientTransport.PRODUCTION_SUBMISSION_RELEASE_LOCK,
   production: Object.freeze({ submissionEnabled: false, activationAuthorized: false,
     qualificationStatus: 'NOT_QUALIFIED_PLAN07_LOCKED' })
