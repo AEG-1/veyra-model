@@ -728,6 +728,93 @@ function parseCsrfToken(html) {
   return match[1];
 }
 
+/**
+ * Project a parsed action response into the public transport outcome contract.
+ * The response schema is not corroborated by the accepted current-client
+ * receipt, so never return the parsed body or server error text. A narrow
+ * string-only CSRF/token signal is consumed internally to preserve the
+ * existing per-match token-cache invalidation behavior.
+ */
+function projectActionResponseOutcomeResearch245({
+  classification,
+  data = null,
+  matchId,
+  turnNo,
+  httpOk,
+  requestId,
+  request,
+  responseMatchIdentity = null,
+  identityUnverified = false
+} = {}) {
+  const shared = {
+    matchId,
+    turnNo,
+    httpOk: Boolean(httpOk),
+    requestId,
+    request
+  };
+
+  if (classification === 'rejected') {
+    const errorDescriptor = data && typeof data === 'object'
+      ? Object.getOwnPropertyDescriptor(data, 'error')
+      : null;
+    const serverErrorText = errorDescriptor
+      && Object.prototype.hasOwnProperty.call(errorDescriptor, 'value')
+      && typeof errorDescriptor.value === 'string'
+      ? errorDescriptor.value
+      : '';
+    const invalidateCsrfToken = /csrf|token/i.test(serverErrorText);
+    return Object.freeze({
+      invalidateCsrfToken,
+      result: Object.freeze({
+        status: 'rejected',
+        ...shared,
+        errorCode: invalidateCsrfToken
+          ? 'GAME_CLIENT_ACTION_CSRF_REJECTED'
+          : 'GAME_CLIENT_ACTION_SERVER_REJECTED',
+        reason: 'server_rejected_action',
+        responseBodyExposed: false
+      })
+    });
+  }
+
+  if (classification === 'ambiguous') {
+    return Object.freeze({
+      invalidateCsrfToken: false,
+      result: Object.freeze({
+        status: 'ambiguous',
+        ...shared,
+        errorCode: identityUnverified
+          ? 'GAME_CLIENT_ACTION_RESPONSE_IDENTITY_UNVERIFIED'
+          : 'GAME_CLIENT_ACTION_OUTCOME_UNKNOWN',
+        reason: identityUnverified
+          ? 'accepted_response_match_identity_unverified_requires_fresh_state'
+          : 'fresh_state_reconciliation_required',
+        responseBodyExposed: false
+      })
+    });
+  }
+
+  if (classification === 'accepted') {
+    return Object.freeze({
+      invalidateCsrfToken: false,
+      result: Object.freeze({
+        status: 'accepted',
+        ...shared,
+        matchIdentity: request && request.matchIdentity ? request.matchIdentity : null,
+        responseMatchIdentity,
+        responseMatchIdentityStatus: responseMatchIdentity
+          ? 'verified_against_request'
+          : 'not_emitted_request_identity_retained',
+        responseBodyExposed: false
+      })
+    });
+  }
+
+  fail('GAME_CLIENT_ACTION_RESPONSE_CLASSIFICATION_INVALID',
+    'action response classification must be accepted, rejected or ambiguous');
+}
+
 function createGameClientActionTransportResearch245({
   fetchImpl = globalThis.fetch,
   cryptoImpl = globalThis.crypto,
@@ -948,27 +1035,24 @@ function createGameClientActionTransportResearch245({
       });
       if (responseClassification === 'rejected') {
         submissionLedger.markRejected(matchKey, turn.turnNo, request.sinceLogId);
-        const errorText = data.error ? String(data.error) : '';
-        // Match R67's recovery behavior: if the server explicitly reports a
-        // CSRF/token problem, discard only the in-memory token cache so the
-        // next eligible turn can fetch the page's current token again.
-        if (/csrf|token/i.test(errorText)) csrfByMatch.delete(matchKey);
-        return {
-          status: 'rejected', matchId: matchKey, turnNo: turn.turnNo,
-          httpOk: Boolean(response && response.ok), error: errorText || null,
-          response: data, requestId, request
-        };
+        // Preserve R67's CSRF/token recovery using only an internal boolean;
+        // the server-provided text and response object never leave this layer.
+        const outcome = projectActionResponseOutcomeResearch245({
+          classification: 'rejected', data, matchId: matchKey, turnNo: turn.turnNo,
+          httpOk: Boolean(response && response.ok), requestId, request
+        });
+        if (outcome.invalidateCsrfToken) csrfByMatch.delete(matchKey);
+        return outcome.result;
       }
       if (responseClassification === 'ambiguous') {
         // A non-OK HTTP status or incomplete response without an explicit
         // `ok:false` rejection cannot prove the server did not apply the move.
-        // Classify it as ambiguous and require a fresh state/turn before retry.
+        // Keep the ledger blocked and expose only a fixed reconciliation code.
         submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
-        return {
-          status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
-          httpOk: Boolean(response && response.ok), error: data && data.error ? String(data.error) : null,
-          response: data ?? null, requestId, request
-        };
+        return projectActionResponseOutcomeResearch245({
+          classification: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
+          httpOk: Boolean(response && response.ok), requestId, request
+        }).result;
       }
       let responseMatchIdentity = null;
       try {
@@ -977,20 +1061,17 @@ function createGameClientActionTransportResearch245({
         );
       } catch (identityError) {
         submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
-        return {
-          status: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo, requestId, request,
-          response: data,
-          responseIdentityError: {
-            code: identityError.code || null,
-            message: String(identityError.message || identityError)
-          },
-          reason: 'accepted_response_match_identity_unverified_requires_fresh_state'
-        };
+        return projectActionResponseOutcomeResearch245({
+          classification: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
+          httpOk: Boolean(response && response.ok), requestId, request,
+          identityUnverified: true
+        }).result;
       }
       submissionLedger.markAccepted(matchKey, turn.turnNo, request.sinceLogId);
-      return { status: 'accepted', matchId: matchKey, matchIdentity: request.matchIdentity,
-        turnNo: turn.turnNo, requestId, request, state: data, responseMatchIdentity,
-        responseMatchIdentityStatus: responseMatchIdentity ? 'verified_against_request' : 'not_emitted_request_identity_retained' };
+      return projectActionResponseOutcomeResearch245({
+        classification: 'accepted', matchId: matchKey, turnNo: turn.turnNo,
+        httpOk: Boolean(response && response.ok), requestId, request, responseMatchIdentity
+      }).result;
     } catch (error) {
       // Once a POST was sent, a transport failure can mean the server acted but
       // the response was lost. Do not blindly replay the same turn.
@@ -1717,6 +1798,7 @@ module.exports = {
   observedSkillTokenCost,
   buildGameClientUseSkillRequestResearch245,
   parseCsrfToken,
+  projectActionResponseOutcomeResearch245,
   createGameClientActionTransportResearch245,
   actionFingerprint,
   assertCompleteNativeDecisionSet,
