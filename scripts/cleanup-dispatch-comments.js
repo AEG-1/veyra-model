@@ -58,10 +58,10 @@ async function getIssueBody(apiUrl, token, issueNumber) {
     apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber,
     token
   );
-  if (!issue || typeof issue.body !== 'string') {
-    throw new TypeError('issue body response is invalid for #' + issueNumber);
+  if (!issue || typeof issue !== 'object') {
+    throw new TypeError('issue response is invalid for #' + issueNumber);
   }
-  return issue.body;
+  return typeof issue.body === 'string' ? issue.body : '';
 }
 
 async function listIssueComments(apiUrl, token, issueNumber) {
@@ -140,9 +140,12 @@ async function main(environment = process.env) {
     };
     summaries.push(summary);
     if (!config.apply) continue;
-    for (const comment of retention.deleteCandidates) {
-      const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;
-      await githubRequest(url, config.token, { method: 'DELETE' });
+    for (let index = 0; index < retention.deleteCandidates.length; index += 5) {
+      const batch = retention.deleteCandidates.slice(index, index + 5);
+      await Promise.all(batch.map(comment => {
+        const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;
+        return githubRequest(url, config.token, { method: 'DELETE' });
+      }));
     }
     summary.deletedComments = retention.deleteCandidates.length;
   }
