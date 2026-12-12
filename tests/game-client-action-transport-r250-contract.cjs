@@ -10,7 +10,7 @@ const repositoryRoot = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(repositoryRoot, id));
 
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
-const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const R385 = require('../src/actions/native_availability_evidence_adapter_r385.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
@@ -155,7 +155,7 @@ async function main() {
   // R244 builds a stable Engine-local ID bridge from the complete same-response
   // roster. Unknown class/max-token/profile fields remain unknown; role follows
   // the exact class fallback already enforced by actionTransport.
-  const normalizedSourceContract = R244.normalizeGameClientBattleState(
+  const normalizedSourceContract = gameClientState.normalizeGameClientBattleState(
     battlePayload(), { pageUserId: 'u-1', myBattleSide: 'ally' }
   ).sourceContract;
   assert.deepEqual(normalizedSourceContract.actionEndpoint, {
@@ -184,7 +184,7 @@ async function main() {
     'R245 describes its action write path as an unverified implementation assumption'
   );
 
-  const bridged = R244.buildGameClientNativeEngineInputResearch244({
+  const bridged = gameClientState.buildGameClientNativeEngineInput({
     payload: battlePayload(), pageUserId: 'u-1', myBattleSide: 'ally'
   });
   assert.equal(bridged.roster.length, 2);
@@ -216,7 +216,7 @@ async function main() {
       } }
     }
   });
-  const normalizeParty = viewer => R244.normalizeGameClientBattleState(
+  const normalizeParty = viewer => gameClientState.normalizeGameClientBattleState(
     makePartyPayload(viewer), { pageUserId: 'u-1', myBattleSide: 'ally' }
   );
 
@@ -282,7 +282,7 @@ async function main() {
   assert.equal(malformedPartyPermissions.decision.canSubmitManualAction, true,
     'malformed team flags remain isolated from the owner personal-turn gate');
 
-  const soloWithoutPartyFlags = R244.normalizeGameClientBattleState(
+  const soloWithoutPartyFlags = gameClientState.normalizeGameClientBattleState(
     battlePayload({ match: { ...battlePayload().match, auto_play: false }, viewer: {} }),
     { pageUserId: 'u-1', myBattleSide: 'ally' }
   );
@@ -294,7 +294,7 @@ async function main() {
 
   const numericAliveZeroPayload = battlePayload();
   numericAliveZeroPayload.teams.enemy.players_by_num['1'].alive = 0;
-  const numericAliveZeroBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const numericAliveZeroBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: numericAliveZeroPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const numericAliveZeroEnemy = numericAliveZeroBridge.roster.find(unit => unit.side === 'enemy');
@@ -304,7 +304,7 @@ async function main() {
 
   const numericAliveOnePayload = battlePayload();
   numericAliveOnePayload.teams.enemy.players_by_num['1'].alive = 1;
-  const numericAliveOneBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const numericAliveOneBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: numericAliveOnePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const numericAliveOneEnemy = numericAliveOneBridge.roster.find(unit => unit.side === 'enemy');
@@ -314,7 +314,7 @@ async function main() {
 
   const stringAlivePayload = battlePayload();
   stringAlivePayload.teams.enemy.players_by_num['1'].alive = 'false';
-  const stringAliveBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const stringAliveBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: stringAlivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const stringAliveEnemy = stringAliveBridge.roster.find(unit => unit.side === 'enemy');
@@ -325,7 +325,7 @@ async function main() {
 
   const nonCanonicalNumericAlivePayload = battlePayload();
   nonCanonicalNumericAlivePayload.teams.enemy.players_by_num['1'].alive = 2;
-  const nonCanonicalNumericAliveBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const nonCanonicalNumericAliveBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: nonCanonicalNumericAlivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   assert.equal(nonCanonicalNumericAliveBridge.roster.find(unit => unit.side === 'enemy').sourceFieldStates.alive, 'number_other',
@@ -349,7 +349,7 @@ async function main() {
   typedResourcePayload.teams.ally.players_by_num['1'].advanced_resource_max = 100;
   typedResourcePayload.me.advanced_resource = 0;
   typedResourcePayload.me.advanced_resource_max = 100;
-  const typedResourceBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const typedResourceBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: typedResourcePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const typedResourceActor = typedResourceBridge.roster.find(unit => unit.id === typedResourceBridge.actorId);
@@ -362,7 +362,7 @@ async function main() {
   typedRevivePayload.teams.ally.players_by_num['2'] = {
     key: 'ally:2', alive: false, hp: 0, hp_max: '100', shield: false, role: 'Paladin'
   };
-  const typedReviveBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const typedReviveBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: typedRevivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const typedReviveRecipient = typedReviveBridge.roster.find(unit => unit.position === 2);
@@ -377,7 +377,7 @@ async function main() {
 
   const numericStringHpPayload = battlePayload();
   numericStringHpPayload.teams.enemy.players_by_num['1'].hp = '100';
-  const numericStringHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const numericStringHpBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: numericStringHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const numericStringHpEnemy = numericStringHpBridge.roster.find(unit => unit.side === 'enemy');
@@ -388,7 +388,7 @@ async function main() {
 
   const booleanHpPayload = battlePayload();
   booleanHpPayload.teams.enemy.players_by_num['1'].hp = true;
-  const booleanHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const booleanHpBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: booleanHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const booleanHpEnemy = booleanHpBridge.roster.find(unit => unit.side === 'enemy');
@@ -399,7 +399,7 @@ async function main() {
 
   const emptyStringHpPayload = battlePayload();
   emptyStringHpPayload.teams.enemy.players_by_num['1'].hp = '';
-  const emptyStringHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const emptyStringHpBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: emptyStringHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const emptyStringHpEnemy = emptyStringHpBridge.roster.find(unit => unit.side === 'enemy');
@@ -410,7 +410,7 @@ async function main() {
 
   const emptyArrayHpPayload = battlePayload();
   emptyArrayHpPayload.teams.enemy.players_by_num['1'].hp = [];
-  const emptyArrayHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const emptyArrayHpBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: emptyArrayHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const emptyArrayHpEnemy = emptyArrayHpBridge.roster.find(unit => unit.side === 'enemy');
@@ -421,7 +421,7 @@ async function main() {
 
   const arrayHpPayload = battlePayload();
   arrayHpPayload.teams.enemy.players_by_num['1'].hp = [100];
-  const arrayHpBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const arrayHpBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: arrayHpPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const arrayHpEnemy = arrayHpBridge.roster.find(unit => unit.side === 'enemy');
@@ -433,7 +433,7 @@ async function main() {
 
   // The R244 inventory receipt is scoped to the state GET and actor binding.
   // It must never claim that the later action POST was submitted or accepted.
-  const runtimeSkillInventoryProvider = R244.createGameClientRuntimeSkillInventoryProvider();
+  const runtimeSkillInventoryProvider = gameClientState.createGameClientRuntimeSkillInventoryProvider();
   const runtimeSkillInventory = runtimeSkillInventoryProvider({
     actorId: bridged.actorId,
     context: {
@@ -477,7 +477,7 @@ async function main() {
     mutateId(malformedDescriptor);
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -545,7 +545,7 @@ async function main() {
       return true;
     };
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -598,7 +598,7 @@ async function main() {
       return true;
     };
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -650,7 +650,7 @@ async function main() {
     Object.setPrototypeOf(malformedDescriptor, { [field]: inheritedValue });
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
     `${field}: inherited data must not influence Engine-input cost/readiness`);
@@ -686,7 +686,7 @@ async function main() {
     Object.setPrototypeOf(malformedDescriptor, prototype);
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
     `${field}: inherited getter must be rejected before Engine-input construction`);
@@ -723,7 +723,7 @@ async function main() {
     });
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     }), error => hasSafeSkillFieldSourceError(error, field, true, 'accessor'),
     `${field}: own accessor must be rejected during Engine-input construction`);
@@ -792,7 +792,7 @@ async function main() {
     attachGetter(malformedDescriptor);
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     }), error => {
       assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
@@ -844,7 +844,7 @@ async function main() {
     mutateName(malformedDescriptor);
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -880,7 +880,7 @@ async function main() {
     mutateTarget(malformedDescriptor);
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -913,7 +913,7 @@ async function main() {
     Object.setPrototypeOf(malformedDescriptor, { target: inheritedTarget });
     malformedPayload.me.skills = [malformedDescriptor];
 
-    assert.throws(() => R244.buildGameClientNativeEngineInputResearch244({
+    assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
       payload: malformedPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -944,7 +944,7 @@ async function main() {
     mutateTarget(fallbackDescriptor);
     fallbackPayload.me.skills = [fallbackDescriptor];
 
-    const normalized = R244.normalizeGameClientBattleState(fallbackPayload, {
+    const normalized = gameClientState.normalizeGameClientBattleState(fallbackPayload, {
       pageUserId: 'u-1',
       myBattleSide: 'ally'
     });
@@ -954,7 +954,7 @@ async function main() {
 
   const validStringTargetPayload = battlePayload();
   validStringTargetPayload.me.skills[0].target = 'ally_dead';
-  const validStringTarget = R244.normalizeGameClientBattleState(validStringTargetPayload, {
+  const validStringTarget = gameClientState.normalizeGameClientBattleState(validStringTargetPayload, {
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
@@ -973,7 +973,7 @@ async function main() {
   ]) {
     const rawSlotPayload = battlePayload();
     rawSlotPayload.teams.ally.players_by_num['1'].slot = rawSlot;
-    const rawSlotBridge = R244.buildGameClientNativeEngineInputResearch244({
+    const rawSlotBridge = gameClientState.buildGameClientNativeEngineInput({
       payload: rawSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const rawSlotActor = rawSlotBridge.roster.find(unit => unit.id === rawSlotBridge.actorId);
@@ -990,7 +990,7 @@ async function main() {
   const absentProfilePayload = battlePayload();
   delete absentProfilePayload.teams.ally.players_by_num['1'].hp_max;
   delete absentProfilePayload.teams.ally.players_by_num['1'].role;
-  const absentProfile = R244.buildGameClientNativeEngineInputResearch244({
+  const absentProfile = gameClientState.buildGameClientNativeEngineInput({
     payload: absentProfilePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const absentProfileActor = absentProfile.roster.find(unit => unit.id === absentProfile.actorId);
@@ -1012,7 +1012,7 @@ async function main() {
   provenancePayload.teams.ally.players_by_num['1'].tokens = 0;
   provenancePayload.teams.ally.players_by_num['1'].shield = null;
   delete provenancePayload.teams.ally.players_by_num['1'].advanced_resource;
-  const provenanceBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const provenanceBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: provenancePayload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const provenanceActor = provenanceBridge.roster.find(unit => unit.id === provenanceBridge.actorId);
@@ -1031,7 +1031,7 @@ async function main() {
       enemy: battlePayload().teams.enemy
     }
   });
-  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+  identityError(() => gameClientState.buildGameClientNativeEngineInput({
     payload: nonNumericSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID');
   const outOfRangeSlotPayload = battlePayload({
@@ -1041,16 +1041,16 @@ async function main() {
       enemy: battlePayload().teams.enemy
     }
   });
-  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+  identityError(() => gameClientState.buildGameClientNativeEngineInput({
     payload: outOfRangeSlotPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID');
-  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+  identityError(() => gameClientState.buildGameClientNativeEngineInput({
     payload: battlePayload(), pageUserId: 'other-user', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR');
   const opposingTurnKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
   });
-  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+  identityError(() => gameClientState.buildGameClientNativeEngineInput({
     payload: opposingTurnKeyPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   }), 'GAME_CLIENT_TURN_KEY_NOT_IN_TEAM_ROSTER',
   'R244 rejects an opposing-side key before constructing a native actor');
@@ -1061,7 +1061,7 @@ async function main() {
       enemy: { players_by_num: { '1': { key: 'shared:key', alive: true, hp: 100 } } }
     }
   });
-  identityError(() => R244.buildGameClientNativeEngineInputResearch244({
+  identityError(() => gameClientState.buildGameClientNativeEngineInput({
     payload: duplicatedBattleKeyPayload, pageUserId: 'u-1', myBattleSide: 'ally'
   }), 'GAME_CLIENT_NATIVE_ENGINE_INPUT_BATTLE_KEY_DUPLICATE');
 
@@ -1553,7 +1553,7 @@ async function main() {
   assert.equal(deadTeamActorAssessment.eligible, false);
   assert.ok(deadTeamActorAssessment.reasons.includes('viewer_not_alive'));
 
-  const normalizeState = payload => R244.normalizeGameClientBattleState(payload, actorOptions);
+  const normalizeState = payload => gameClientState.normalizeGameClientBattleState(payload, actorOptions);
   const normalizedActor = normalizeState(battlePayload());
   assert.equal(normalizedActor.decision.canSubmitServerRequest, true);
   assert.equal(normalizedActor.decision.isViewerTurn, true);
@@ -1606,7 +1606,7 @@ async function main() {
   assert.equal(normalizeState(teamPayload('absent')).decision.canSubmitServerRequest, true);
   assert.equal(normalizeState(teamPayload(true)).decision.canSubmitServerRequest, true);
 
-  const nonLeaderBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const nonLeaderBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: teamPayload(false), pageUserId: 'u-1', myBattleSide: 'ally'
   });
   assert.equal(nonLeaderBridge.actorBattleKey, 'ally:1',
@@ -2150,7 +2150,7 @@ async function main() {
     else skill.cost = tokenCost;
     if (omitResource) delete skill.resource_cost;
     else skill.resource_cost = resourceCost;
-    return R244.normalizeGameClientBattleState(payload, {
+    return gameClientState.normalizeGameClientBattleState(payload, {
       myBattleSide: 'ally',
       pageUserId: 'u-1'
     }).me.skills[0];
@@ -2378,7 +2378,7 @@ async function main() {
     sinceLogId: 12,
     expectedTurnNo: 4,
     engineInputProvider: ({ payload, pageUserId, myBattleSide }) => ({
-      ...R244.buildGameClientNativeEngineInputResearch244({ payload, pageUserId, myBattleSide }),
+      ...gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
       context: {
         rootConstruction: { matchId: 'stale-page-value' },
         currentViewerSkillDescriptorBinding: { schema: 'stale-page-value' },
@@ -2524,7 +2524,7 @@ async function main() {
   // Engine-local IDs for native candidates. A valid complete bridge is accepted;
   // a missing/incorrect mapping fails closed before returning any target set.
   const targetProvider = R423.createCurrentViewerR244TargetProviderR423({
-    normalizeGameClientBattleState: R244.normalizeGameClientBattleState,
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
     resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName) {
       assert.equal(actorId, observedProviderContext.gameClientActorId);
       assert.equal(skillName, 'Slash');
@@ -2981,7 +2981,7 @@ async function main() {
       rawActor.advanced_resource_max = resourceMax;
     }
 
-    const bridged = R244.buildGameClientNativeEngineInputResearch244({
+    const bridged = gameClientState.buildGameClientNativeEngineInput({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -3902,7 +3902,7 @@ async function main() {
         } } }
       }
     });
-    const bridged = R244.buildGameClientNativeEngineInputResearch244({
+    const bridged = gameClientState.buildGameClientNativeEngineInput({
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
     return bridged.roster.find(unit => unit.side === 'ally');
@@ -4187,7 +4187,7 @@ async function main() {
       })) }
     }
   });
-  const currentGetBreachNormalized = R244.normalizeGameClientBattleState(currentGetBreachPayload, {
+  const currentGetBreachNormalized = gameClientState.normalizeGameClientBattleState(currentGetBreachPayload, {
     pageUserId: 'u-1',
     myBattleSide: 'ally'
   });
@@ -4208,7 +4208,7 @@ async function main() {
     assert.equal(JSON.stringify(row).includes('partyArmorPen'), false,
       'the normalized display projection must not persist nested ledger-looking values');
   }
-  const currentGetBreachBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const currentGetBreachBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: currentGetBreachPayload,
     pageUserId: 'u-1',
     myBattleSide: 'ally'
@@ -4290,7 +4290,7 @@ async function main() {
   assert.deepEqual(currentGetHealDescriptor.sourceFieldsPresent,
     ['cost', 'id', 'name', 'requires_full_resource', 'resource_cost', 'target'],
     'R422 records current descriptor fields without inventing event-time Heal multiplier or stage metadata');
-  const currentGetHealBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const currentGetHealBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: currentGetHealPayload,
     pageUserId: 'u-1',
     myBattleSide: 'ally'
@@ -4345,7 +4345,7 @@ async function main() {
   // assesses availability, R423 enumerates the self-Heal target, and R445
   // remains the final action-envelope authority. No source multiplier is
   // injected at any point in this composition.
-  const currentGetHealState = R244.normalizeGameClientBattleState(
+  const currentGetHealState = gameClientState.normalizeGameClientBattleState(
     currentGetHealPayload, { pageUserId: 'u-1', myBattleSide: 'ally' }
   );
   const currentGetHealRoot = {
@@ -4461,7 +4461,7 @@ async function main() {
     payload.last_log_id = 12;
     payload.new_logs = [];
 
-    const bridge = R244.buildGameClientNativeEngineInputResearch244({
+    const bridge = gameClientState.buildGameClientNativeEngineInput({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -4482,7 +4482,7 @@ async function main() {
       sinceLogId: 12,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
-        R244.buildGameClientNativeEngineInputResearch244({
+        gameClientState.buildGameClientNativeEngineInput({
           payload: state, pageUserId, myBattleSide
         }),
       legalActionsProvider(roster, actorId, context) {
@@ -4599,7 +4599,7 @@ async function main() {
     };
     if (typeof mutatePayload === 'function') mutatePayload(payload);
 
-    const state = R244.normalizeGameClientBattleState(payload, {
+    const state = gameClientState.normalizeGameClientBattleState(payload, {
       pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const root = {
@@ -4610,7 +4610,7 @@ async function main() {
       viewerUserId: state.me.userId,
       viewerSide: state.turn.side
     };
-    const bridge = R244.buildGameClientNativeEngineInputResearch244({
+    const bridge = gameClientState.buildGameClientNativeEngineInput({
       payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
@@ -4989,7 +4989,7 @@ async function main() {
   // must stop before asking Strategic Move to rank a misleading subset.
   {
     const partialPayload = battlePayload();
-    const partialBridge = R244.buildGameClientNativeEngineInputResearch244({
+    const partialBridge = gameClientState.buildGameClientNativeEngineInput({
       payload: partialPayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally'
@@ -5065,7 +5065,7 @@ async function main() {
       sinceLogId: 12,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
-        R244.buildGameClientNativeEngineInputResearch244({
+        gameClientState.buildGameClientNativeEngineInput({
           payload, pageUserId, myBattleSide
         }),
       legalActionsProvider: () => partialActions,

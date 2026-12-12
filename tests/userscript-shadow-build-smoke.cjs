@@ -11,7 +11,7 @@ const { execFileSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(root, id));
-const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const builder = path.join(root, 'scripts/build-userscript.js');
 const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
 const manifestPath = outputPath + '.manifest.json';
@@ -436,12 +436,12 @@ async function runScenario({
     if (!seedSyntheticProfile) return canonicalEngineApi;
 
     const syntheticEngineApi = Object.create(canonicalEngineApi);
-    Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInputResearch244', {
+    Object.defineProperty(syntheticEngineApi, 'buildGameClientNativeEngineInput', {
       value: options => {
         // Count before delegating so a callback that throws immediately
         // cannot make engineModes.length appear untouched.
         engineInputBuildCalls.push(true);
-        const input = canonicalEngineApi.buildGameClientNativeEngineInputResearch244(options);
+        const input = canonicalEngineApi.buildGameClientNativeEngineInput(options);
         engineModes.push(input.context?.mode ?? null);
         enginePageUserIdTypes.push(typeof options.pageUserId);
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
@@ -1258,7 +1258,7 @@ async function main() {
     turnUserId: 'authenticated-user',
     turnSide: 'ally'
   });
-  const bridged = R244.buildGameClientNativeEngineInputResearch244({
+  const bridged = gameClientState.buildGameClientNativeEngineInput({
     payload: matchedPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
   });
   assert.equal(bridged.context.mode, 'solo');
@@ -1274,7 +1274,7 @@ async function main() {
 
   const absentMaximumPayload = structuredClone(matchedPayload);
   delete absentMaximumPayload.teams.ally.players_by_num['1'].tokens_max;
-  const absentMaximumBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const absentMaximumBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: absentMaximumPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
   });
   const absentMaximumActor = absentMaximumBridge.roster.find(unit => unit.id === absentMaximumBridge.actorId);
@@ -1288,7 +1288,7 @@ async function main() {
     turnSide: 'ally',
     teamMode: true
   });
-  const teamBridge = R244.buildGameClientNativeEngineInputResearch244({
+  const teamBridge = gameClientState.buildGameClientNativeEngineInput({
     payload: teamPayload, pageUserId: 'authenticated-user', myBattleSide: 'ally'
   });
   assert.equal(teamBridge.context.mode, 'team',

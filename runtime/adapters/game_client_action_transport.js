@@ -19,7 +19,7 @@
  */
 
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
-const GameClientStateR244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
@@ -387,7 +387,7 @@ function mapMatchIdentityError(error) {
 
 function resolveGameClientResponseMatchIdentity(payload, expectedMatchId = null, context = 'battle-state response', options = {}) {
   try {
-    const identity = GameClientStateR244.resolveGameClientMatchIdentityResearch244(payload, {
+    const identity = gameClientState.resolveGameClientMatchIdentity(payload, {
       expectedMatchId, allowMissing: options.allowMissing === true, context
     });
     if (!identity) return null;
@@ -404,7 +404,7 @@ function resolveGameClientResponseMatchIdentity(payload, expectedMatchId = null,
 }
 
 function observedSkillCostEvidence(skill, field, integer) {
-  const raw = GameClientStateR244.captureGameClientCostFieldEvidenceResearch244(skill, field);
+  const raw = gameClientState.captureGameClientCostFieldEvidence(skill, field);
   // Preserve current modeled fallback behavior pending Issue #152 source proof.
   // Raw value/presence stays separate from the effective page-style value.
   const parsedInput = raw.fallbackApplied ? 0 : raw.rawValue;
@@ -647,7 +647,7 @@ function buildGameClientUseSkillRequest({
     resourceCost: resourceCostEvidence,
     semantics: 'raw_presence_and_type_preserved; modeled_page_fallback_retained_pending_issue152_source_verification'
   });
-  const targetType = GameClientStateR244.resolveGameClientSkillTargetTypeResearch244(
+  const targetType = gameClientState.resolveGameClientSkillTargetType(
     liveSkill, `me.skills[${skillName}]`
   );
   if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(targetType)) {
@@ -1405,7 +1405,7 @@ async function runGameClientEngineTurn({
   // cursor/turn identity already validated by R245. The R385/R423/R447
   // providers require this same-response root so cached or page-supplied
   // descriptor data cannot cross account, match, turn or cursor boundaries.
-  const descriptorState = GameClientStateR244.normalizeGameClientBattleState(payload, {
+  const descriptorState = gameClientState.normalizeGameClientBattleState(payload, {
     myBattleSide, pageUserId,
     ...(Array.isArray(pageLayout?.ally) ? { allyLayout: pageLayout.ally } : {}),
     ...(Array.isArray(pageLayout?.enemy) ? { enemyLayout: pageLayout.enemy } : {}),

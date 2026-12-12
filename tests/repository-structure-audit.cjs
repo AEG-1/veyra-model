@@ -69,7 +69,7 @@ const expectedRoles = [
   ['data/skill_book.json', 'data_or_rule_input', 'maintained_data_input'],
   ['src/core/engine.js', 'canonical_engine_core', 'maintained_engine_source'],
   ['src/actions/current_viewer_native_legal_action_provider.js', 'maintained_action_domain', 'maintained_action_source'],
-  ['runtime/adapters/game_client_state_adapter_research244.js', 'runtime_adapter', 'runtime_integration'],
+  ['runtime/adapters/game_client_state_adapter.js', 'runtime_adapter', 'runtime_integration'],
   ['research/capture/capture_observation_adapter_research247.js', 'capture_research_adapter', 'research_only'],
   ['training/pipeline/engine_selfplay_runner_research273.js', 'training_pipeline', 'training_only'],
   ['tests/offline-candidate-bridge-r550.cjs', 'test_or_regression_contract', 'test_only'],
@@ -92,7 +92,7 @@ assert.ok(Array.isArray(report.externalImportReferences));
 const currentViewerActionProvider = report.classifications.find(item =>
   item.path === 'src/actions/current_viewer_native_legal_action_provider.js');
 assert.deepEqual(currentViewerActionProvider.directImportPaths, [
-  'runtime/adapters/game_client_state_adapter_research244.js',
+  'runtime/adapters/game_client_state_adapter.js',
   'src/actions/current_viewer_action_envelope_provider.js',
   'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
   'src/actions/current_viewer_target_provider_r423.js',

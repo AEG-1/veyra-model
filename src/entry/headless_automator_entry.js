@@ -36,7 +36,7 @@ const core = Object.freeze({
   nativeAvailabilityAdapterR385: __require("src/actions/native_availability_evidence_adapter_r385.js"),
   nativeAvailabilityInstrumentationR386: __require("src/actions/native_availability_evidence_instrumentation_r386.js"),
   nativeCounterfactualAdapterResearch236: __require("research/counterfactual/native_counterfactual_adapter_research236.js"),
-  gameClientStateAdapterResearch244: __require("runtime/adapters/game_client_state_adapter_research244.js"),
+  gameClientStateAdapter: __require("runtime/adapters/game_client_state_adapter.js"),
   gameClientActionTransport: __require("runtime/adapters/game_client_action_transport.js"),
   gameClientLogObservationResearch246: __require("runtime/adapters/game_client_log_observation_research246.js"),
   liveCombatStatObservationResearch246: __require("runtime/adapters/live_combat_stat_observation_research246.js"),
@@ -50,7 +50,7 @@ const core = Object.freeze({
   terminalState: __require("src/core/terminal_state.js")
 });
 const gameClientActionTransport = __require("runtime/adapters/game_client_action_transport.js");
-const stateAdapter244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const currentViewerDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const currentViewerTargetProviderR423 = __require("src/actions/current_viewer_target_provider_r423.js");
 const currentViewerActionEnvelope = __require("src/actions/current_viewer_action_envelope_provider.js");
@@ -2001,7 +2001,7 @@ function createVeyraCurrentViewerNativeLegalActionProvider(options = {}) {
 }
 
 function createVeyraRuntimeSkillInventoryProvider(options = {}) {
-  return stateAdapter244.createGameClientRuntimeSkillInventoryProvider(options);
+  return gameClientState.createGameClientRuntimeSkillInventoryProvider(options);
 }
 
 /**
@@ -2026,7 +2026,7 @@ function createVeyraCurrentViewerStatusNativeLegalActionProvider(options = {}) {
       });
     }
     const side = context.gameClientBattleSide;
-    const normalized = stateAdapter244.normalizeGameClientBattleState(context.gameClientState, {
+    const normalized = gameClientState.normalizeGameClientBattleState(context.gameClientState, {
       myBattleSide: side,
       pageUserId: context.gameClientPageUserId,
       allyLayout: context.gameClientAllyLayout,
@@ -2127,7 +2127,7 @@ function createVeyraCurrentViewerStateClockNativeLegalActionProvider(options = {
       fail('GAME_CLIENT_ACTOR_MAPPING_MISMATCH', 'explicit client actor ID mapping does not match native actorId during current-viewer clock binding');
     }
     const side = context.gameClientBattleSide;
-    const normalized = stateAdapter244.normalizeGameClientBattleState(context.gameClientState, {
+    const normalized = gameClientState.normalizeGameClientBattleState(context.gameClientState, {
       myBattleSide: side,
       pageUserId: context.gameClientPageUserId,
       allyLayout: context.gameClientAllyLayout,
@@ -2224,7 +2224,7 @@ function createVeyraCurrentViewerRuntimeStateNativeLegalActionProvider(options =
         || context.gameClientPageUserId == null) {
       fail('VEYRA_R350_CLIENT_CONTEXT_MISSING', 'the exact live state, account and side context are required; page layout is diagnostic only');
     }
-    const normalized = stateAdapter244.normalizeGameClientBattleState(context.gameClientState, {
+    const normalized = gameClientState.normalizeGameClientBattleState(context.gameClientState, {
       myBattleSide: context.gameClientBattleSide,
       pageUserId: context.gameClientPageUserId,
       allyLayout: context.gameClientAllyLayout,
@@ -2477,7 +2477,7 @@ function createVeyraCurrentViewerRuntimeStateNativeLegalActionProvider(options =
       fail('GAME_CLIENT_ACTOR_MAPPING_MISMATCH', 'explicit client actor mapping does not match native actorId during decision-state binding');
     }
     const side = context.gameClientBattleSide;
-    const normalized = stateAdapter244.normalizeGameClientBattleState(context.gameClientState, {
+    const normalized = gameClientState.normalizeGameClientBattleState(context.gameClientState, {
       myBattleSide: side,
       pageUserId: context.gameClientPageUserId,
       allyLayout: context.gameClientAllyLayout,
@@ -2651,8 +2651,8 @@ module.exports = Object.freeze({
   createGameClientAutoPlayer: gameClientActionTransport.createGameClientAutoPlayer,
   runGameClientEngineTurn: gameClientActionTransport.runGameClientEngineTurn,
   productionSubmissionStatus: gameClientActionTransport.PRODUCTION_SUBMISSION_RELEASE_LOCK,
-  createGameClientRuntimeSkillInventoryProvider: stateAdapter244.createGameClientRuntimeSkillInventoryProvider,
-  normalizeGameClientBattleState: stateAdapter244.normalizeGameClientBattleState,
+  createGameClientRuntimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider,
+  normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
   createVeyraCurrentViewerAvailabilityEvidenceProviderR385: core.nativeAvailabilityAdapterR385.createCurrentViewerAvailabilityEvidenceProviderR385,
   defaults: Object.freeze({ pollIntervalMs: 650, journalLimit: DEFAULT_JOURNAL_LIMIT })
 });

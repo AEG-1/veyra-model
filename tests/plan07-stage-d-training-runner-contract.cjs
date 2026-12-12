@@ -246,7 +246,7 @@ function coverageEvidence(domain) {
     sourcePath = 'src/actions/current_viewer_target_provider_r423.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
   } else if (domain.descriptorKind === 'revive') {
-    sourcePath = 'runtime/adapters/game_client_state_adapter_research244.js';
+    sourcePath = 'runtime/adapters/game_client_state_adapter.js';
     testPath = 'tests/independent-sibling-audit-revive-r517.cjs';
   }
   return {

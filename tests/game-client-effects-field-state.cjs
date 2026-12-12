@@ -7,9 +7,9 @@ const path = require('node:path');
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const {
-  buildGameClientNativeEngineInputResearch244,
+  buildGameClientNativeEngineInput,
   normalizeGameClientBattleState
-} = require('../runtime/adapters/game_client_state_adapter_research244.js');
+} = require('../runtime/adapters/game_client_state_adapter.js');
 
 const { classifySourceFieldState } = require('../runtime/adapters/source_field_state.js');
 
@@ -225,7 +225,7 @@ for (const entry of tokenFieldCases) {
 
 {
   const absentPayload = battlePayload([]);
-  const absentNative = buildGameClientNativeEngineInputResearch244({
+  const absentNative = buildGameClientNativeEngineInput({
     payload: absentPayload, pageUserId: 'viewer-1', myBattleSide: 'ally'
   });
   const absentActor = absentNative.roster.find(unit => unit.side === 'ally');
@@ -236,7 +236,7 @@ for (const entry of tokenFieldCases) {
 
   const zeroPayload = battlePayload([]);
   Object.assign(zeroPayload.teams.ally.players_by_num['1'], { tokens: 0, tokens_max: 0 });
-  const zeroNative = buildGameClientNativeEngineInputResearch244({
+  const zeroNative = buildGameClientNativeEngineInput({
     payload: zeroPayload, pageUserId: 'viewer-1', myBattleSide: 'ally'
   });
   const zeroActor = zeroNative.roster.find(unit => unit.side === 'ally');
@@ -371,7 +371,7 @@ assert.deepEqual(observedUnit.effects, [
   { key: 'damage_taken', kind: 'debuff', label: 'Observed Damage Taken', turns: 2, value: '0.75' },
   { key: 'outgoing_damage', kind: 'buff', label: 'Observed Outgoing Damage', turns: 3, value: '1.25' }
 ], 'normalized adapter keeps source effects available as display observations');
-const nativeInput = buildGameClientNativeEngineInputResearch244({
+const nativeInput = buildGameClientNativeEngineInput({
   payload: nativePayload,
   pageUserId: 'viewer-1',
   myBattleSide: 'ally'
@@ -429,7 +429,7 @@ assert.equal(simulatorUnit.effects.length, 2);
       field + ' remains outside the normalized R244 unit contract');
   }
 
-  const nativeInput = buildGameClientNativeEngineInputResearch244({
+  const nativeInput = buildGameClientNativeEngineInput({
     payload,
     pageUserId: 'viewer-1',
     myBattleSide: 'ally'

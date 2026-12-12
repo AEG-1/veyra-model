@@ -18,7 +18,7 @@
  */
 
 const { buildLiveDecisionObservationResearch248 } = __require("runtime/adapters/live_decision_observation_research248.js");
-const { resolveGameClientMatchIdentityResearch244 } = __require("runtime/adapters/game_client_state_adapter_research244.js");
+const { resolveGameClientMatchIdentity } = __require("runtime/adapters/game_client_state_adapter.js");
 const { createLiveCombatStatObservationLedgerResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 const { createLiveTurnCycleObservationLedgerResearch439 } = __require("research/capture/capture_turn_cycle_observer_r439.js");
 
@@ -121,7 +121,7 @@ function createGameClientObservationTransportResearch249({
     let responseMatchIdentity = null;
     let responseMatchIdentityError = null;
     try {
-      responseMatchIdentity = resolveGameClientMatchIdentityResearch244(payload, {
+      responseMatchIdentity = resolveGameClientMatchIdentity(payload, {
         expectedMatchId,
         allowMissing: true,
         context: 'R249 observed state response'

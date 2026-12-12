@@ -11,7 +11,7 @@
  * charges, or skill-specific availability from button state or action gaps.
  */
 
-const stateAdapter244 = __require('runtime/adapters/game_client_state_adapter_research244.js');
+const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 const { skillBook, riderBook } = __require('src/core/skill_rules.js');
 
 const AVAILABILITY_GATES = Object.freeze([
@@ -164,7 +164,7 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context }) {
       mappedBattleKey: mappedActorBattleKey || null
     });
   }
-  const normalized = stateAdapter244.normalizeGameClientBattleState(payload, {
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
     myBattleSide: side,
     pageUserId: context.gameClientPageUserId,
     allyLayout: context.gameClientAllyLayout,

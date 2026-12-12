@@ -10,8 +10,8 @@
  * never promotes exchange-scoped formula values into current combat stats.
  */
 
-const GameClientStateR244 = __require("runtime/adapters/game_client_state_adapter_research244.js");
-const { normalizeGameClientBattleState, resolveGameClientMatchIdentityResearch244 } = GameClientStateR244;
+const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const { normalizeGameClientBattleState, resolveGameClientMatchIdentity } = gameClientState;
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
 
 function fail(code, message, details = {}) {
@@ -27,7 +27,7 @@ function isRecord(value) {
 
 function requireMatchIdentity(payload, expectedMatchId = null) {
   try {
-    return resolveGameClientMatchIdentityResearch244(payload, { expectedMatchId });
+    return resolveGameClientMatchIdentity(payload, { expectedMatchId });
   } catch (error) {
     const codes = {
       GAME_CLIENT_MATCH_IDENTITY_INVALID: 'R248_MATCH_ID_INVALID',
