@@ -1,4 +1,4 @@
-# VEYRA contributor operating contract
+# VEYRA agent landing page
 
 This file defines how contributors work in this repository. `PLAN.md` is the product, evidence and release authority; issue [#492](https://github.com/AEG-1/veyra-model/issues/492) is the compact live priority/ownership index; the canonical task issue/PR contains implementation detail. Do not use private chat history as repository authority.
 
