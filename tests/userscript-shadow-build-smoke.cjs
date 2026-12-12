@@ -325,6 +325,7 @@ async function runScenario({
   const prompts = [];
   const engineModes = [];
   const engineInputBuildCalls = [];
+  const engineInputBuildErrors = [];
   const enginePageUserIdTypes = [];
   const engineActorClasses = [];
   const engineActorResources = [];
@@ -441,7 +442,17 @@ async function runScenario({
         // Count before delegating so a callback that throws immediately
         // cannot make engineModes.length appear untouched.
         engineInputBuildCalls.push(true);
-        const input = canonicalEngineApi.buildGameClientNativeEngineInput(options);
+        let input;
+        try {
+          input = canonicalEngineApi.buildGameClientNativeEngineInput(options);
+        } catch (error) {
+          engineInputBuildErrors.push({
+            name: error?.name || null,
+            message: error?.message || String(error),
+            stack: error?.stack || null
+          });
+          throw error;
+        }
         engineModes.push(input.context?.mode ?? null);
         enginePageUserIdTypes.push(typeof options.pageUserId);
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
@@ -866,7 +877,7 @@ async function runScenario({
       'the incomplete-set failure is the explicitly expected fixed diagnostic');
   } else {
     assert.equal(observedStatus.lastError, null,
-      'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
+      'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify({ observedStatus, engineInputBuildErrors }));
     assert.ok(observedStatus.lastResult,
       'the poller completes its fresh-state eligibility assessment before the smoke assertion');
   }
