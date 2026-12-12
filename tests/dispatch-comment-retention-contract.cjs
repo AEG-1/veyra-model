@@ -50,7 +50,6 @@ assert.ok(source.includes("+ '/comments?per_page=100&page=' + page;"),
   'the cleanup paginates issue comments rather than another resource');
 assert.ok(source.includes("const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;"),
   'the only DELETE target is an individual issue comment');
-  'the only DELETE target is an individual comment, never the issue or a PR');
 assert.match(source, /VEYRA_DISPATCH_CLEANUP === 'apply'/);
 
 console.log('Dispatch comment retention contract passed: keep latest/per-author/recent/pinned messages; delete only stale #492 comments.');
