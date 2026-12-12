@@ -30,7 +30,7 @@ assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false,
 assert.ok(agentInstructions.includes('run each alternative in a separate cloned world'));
 assert.ok(agentInstructions.includes('surface conditional scores/rankings/ranges'));
 assert.ok(agentInstructions.includes('same independently established candidate set in every world'));
-assert.ok(agentInstructions.includes('actual outcomes may train a separate outcome-value stream'));
+assert.ok(agentInstructions.includes('Actual outcomes may train a separate outcome-value stream'));
 assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
 assert.ok(agentInstructions.includes('hypotheses may inform strategic selection among those candidates immediately'));
 assert.ok(agentInstructions.includes('approval alone does not change an evidence class'));
