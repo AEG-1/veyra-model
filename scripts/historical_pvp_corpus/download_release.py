@@ -50,18 +50,36 @@ def validate_allowed_https_url(url: str, *, redirect: bool = False) -> None:
 
 
 class AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Reject untrusted redirect targets before urllib issues the follow-up GET."""
+    """Reject untrusted redirects and never forward API credentials to another host."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         target = urllib.parse.urljoin(req.full_url, newurl)
         validate_allowed_https_url(target, redirect=True)
-        return super().redirect_request(req, fp, code, msg, headers, target)
+        redirected = super().redirect_request(req, fp, code, msg, headers, target)
+        source_host = urllib.parse.urlparse(req.full_url).hostname
+        target_host = urllib.parse.urlparse(target).hostname
+        if source_host != target_host:
+            redirected.remove_header("Authorization")
+        return redirected
 
 
-def request(url: str):
-    """Make an unauthenticated HTTPS GET with pre-follow redirect validation."""
+def request(url: str, *, bearer_token: str | None = None):
+    """Make an allowlisted HTTPS GET; bearer tokens are restricted to api.github.com.
+
+    The streamed release-asset downloader calls this without a token, so the
+    archive byte request remains anonymous even when release metadata is fetched
+    with a workflow's read-only GitHub token to avoid anonymous API rate limits.
+    """
     validate_allowed_https_url(url)
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    headers = {"User-Agent": USER_AGENT}
+    if bearer_token is not None:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.hostname != "api.github.com":
+            raise ValueError("A GitHub bearer token may only be sent to api.github.com")
+        if not isinstance(bearer_token, str) or not bearer_token.strip():
+            raise ValueError("GitHub bearer token must be a non-empty string")
+        headers["Authorization"] = f"Bearer {bearer_token.strip()}"
+    req = urllib.request.Request(url, headers=headers)
     opener = urllib.request.build_opener(AllowlistedRedirectHandler())
     response = opener.open(req, timeout=60)
     # Defense in depth: the redirect handler enforces this before each hop.
