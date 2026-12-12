@@ -1,6 +1,6 @@
 'use strict';
 
-const R267 = __require('src/strategy/strategic_observable_counterfactual_research267.js');
+const LiveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
 
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
@@ -110,26 +110,12 @@ function buildLiveMechanicsHypothesisSet({
     });
 
   if (hypothesisGroups.length === 0) return null;
-  const initiativeOrder = currentRoster.slice()
-    .sort((a, b) => Number(a.position ?? a.slot ?? 0) - Number(b.position ?? b.slot ?? 0))
-    .map(unit => String(unit.id));
-  const lastLogId = eventEvidence.cursor.lastLogId;
-  return R267.buildHypothesisCompletionSetR267({
-    hypothesisSetId: `live-mechanics-${String(matchId)}-${String(turnNo)}-${String(lastLogId)}`,
-    baselineScenario: {
-      scenarioId: `live-decision-${String(matchId)}-${String(turnNo)}`,
-      sourceMatchId: `live-match-${String(matchId)}`,
-      sourceMatchStartedAtMs: 0,
-      sourceMatchFinalAtMs: 0,
-      scenarioStartedAtMs: 0,
-      randomSeed: 0,
-      initialActorId: actorId,
-      initiativeOrder,
-      syntheticOnly: false,
-      sourceEvidenceRef: `live-state:${String(matchId)}:${String(lastLogId)}`,
-      initialStateEvidenceRef: `live-state:${String(matchId)}:${String(lastLogId)}`,
-      initialState: currentRoster
-    },
+  return LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId,
+    turnNo,
+    actorId,
+    baselineState: currentRoster,
+    sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     maxScenarioCount: 64
   });
