@@ -57,7 +57,6 @@ jobs:
           OUTPUT_DIR: ${{ runner.temp }}/veyra-historical-pvp-public
           RECEIPT: ${{ runner.temp }}/public-release-access-receipt.json
           GITHUB_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           # GITHUB_TOKEN is used only for read-only api.github.com metadata.
