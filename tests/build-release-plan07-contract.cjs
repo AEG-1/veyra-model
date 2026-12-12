@@ -21,6 +21,22 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const liveManifest = JSON.parse(fs.readFileSync(path.join(repositoryRoot, 'work/CURRENT_ENGINE.json'), 'utf8'));
 assert.equal(Object.hasOwn(liveManifest.completion || {}, 'nextMilestone'), false,
   'live work priority belongs only in issue #492, not the machine provenance manifest');
+const registeredModules = JSON.parse(fs.readFileSync(
+  path.join(repositoryRoot, liveManifest.engine.moduleRegistry), 'utf8'
+));
+assert.equal(liveManifest.engine.registeredModules, registeredModules.modules.length,
+  'the live Engine manifest must reflect the current source registry count');
+const distChecksums = new Map(fs.readFileSync(
+  path.join(repositoryRoot, 'build/SHA256SUMS_DIST.txt'), 'utf8'
+).trim().split(/\\r?\\n/).map(line => {
+  const match = /^([a-f0-9]{64})  (dist\\/[^ ]+)$/.exec(line);
+  assert.ok(match, 'generated-output checksum rows must use the canonical format');
+  return [match[2], match[1]];
+}));
+for (const output of Object.values(liveManifest.engine.outputs || {})) {
+  assert.equal(distChecksums.get(output.path), output.sha256,
+    output.path + ' hash in the current Engine manifest must match the build checksum inventory');
+}
 
 const retainedDataFalse = Object.freeze({
   pageHtml: false,
