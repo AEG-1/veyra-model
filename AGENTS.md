@@ -37,6 +37,6 @@ Do not bulk-load `docs/`, the full Plan, issue/PR comment histories, repository 
 
 ## Context and handoff
 
-Keep worker context on the current implementation, model/mechanics, focused tests and real blockers—not per-file narration or historical review chatter. Do not post routine progress pings or per-file updates to #492. Update its body only for durable priority, ownership, dependency or product-state changes; do not append routine comments. The scheduled retention workflow prunes only eligible old comments on #492.
+Keep worker context on the current implementation, model/mechanics, focused tests and real blockers—not per-file narration or historical review chatter. Do not post routine progress pings or per-file updates to #492. Update its body only for durable priority, ownership, dependency or product-state changes; do not append routine comments. The hourly retention workflow prunes only eligible old comments on #492.
 
 A PR description must leave the work recoverable: product outcome, canonical task, changed behavior/paths, exact head, relevant checks (including skips/failures), limitations and one concrete next step. Do not create another status document or duplicate the PR history.
