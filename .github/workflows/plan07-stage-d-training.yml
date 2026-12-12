@@ -103,8 +103,42 @@ jobs:
           # Keep the registry in sync with adds, deletes and renames. For a
           # rename, preserve the former source path as metadata while moving
           # every runtime/build reference to the descriptive path.
-          if [[ -n "${BASE_SHA:-}" && ! "$BASE_SHA" =~ ^0+$ ]]; then
-            while IFS=      - name: Verify generated source and build artifacts are committed
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            while IFS=$'\t' read -r status first second; do
+              case "$status" in
+                R*)
+                  old_path="$first"
+                  new_path="$second"
+                  if is_engine_module "$old_path" && is_engine_module "$new_path" && registry_has "$old_path"; then
+                    if ! registry_has "$new_path"; then
+                      refresh_args+=(--add "$new_path" --old-id "$old_path")
+                    fi
+                    refresh_args+=(--remove "$old_path")
+                  fi
+                  ;;
+                A*)
+                  new_path="$first"
+                  if is_engine_module "$new_path" && ! registry_has "$new_path"; then
+                    refresh_args+=(--add "$new_path")
+                  fi
+                  ;;
+                D*)
+                  old_path="$first"
+                  if is_engine_module "$old_path" && registry_has "$old_path"; then
+                    refresh_args+=(--remove "$old_path")
+                  fi
+                  ;;
+              esac
+            done < <(git diff --find-renames --name-status "$BASE_SHA" "$GITHUB_SHA")
+          fi
+
+          for module in src/strategy/live_hypothesis_decision.js src/strategy/live_mechanics_hypothesis_provider.js; do
+            if ! registry_has "$module"; then
+              refresh_args+=(--add "$module")
+            fi
+          done
+          npm run build:refresh -- "${refresh_args[@]}"
+      - name: Verify generated source and build artifacts are committed
         run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Export generated outputs when the committed manifest is stale
         if: failure()
