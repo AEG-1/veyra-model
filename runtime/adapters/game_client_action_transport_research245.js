@@ -743,7 +743,7 @@ function projectActionResponseOutcomeResearch245({
   httpOk,
   requestId,
   request,
-  responseMatchIdentity = null,
+  responseMatchIdentityVerified = false,
   identityUnverified = false
 } = {}) {
   const shared = {
@@ -802,8 +802,7 @@ function projectActionResponseOutcomeResearch245({
         status: 'accepted',
         ...shared,
         matchIdentity: request && request.matchIdentity ? request.matchIdentity : null,
-        responseMatchIdentity,
-        responseMatchIdentityStatus: responseMatchIdentity
+        responseMatchIdentityStatus: responseMatchIdentityVerified
           ? 'verified_against_request'
           : 'not_emitted_request_identity_retained',
         responseBodyExposed: false
@@ -1070,7 +1069,8 @@ function createGameClientActionTransportResearch245({
       submissionLedger.markAccepted(matchKey, turn.turnNo, request.sinceLogId);
       return projectActionResponseOutcomeResearch245({
         classification: 'accepted', matchId: matchKey, turnNo: turn.turnNo,
-        httpOk: Boolean(response && response.ok), requestId, request, responseMatchIdentity
+        httpOk: Boolean(response && response.ok), requestId, request,
+        responseMatchIdentityVerified: Boolean(responseMatchIdentity)
       }).result;
     } catch (error) {
       // Once a POST was sent, a transport failure can mean the server acted but
