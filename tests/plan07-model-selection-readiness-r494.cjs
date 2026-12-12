@@ -17,6 +17,8 @@ assert.equal(report.wprFitCallSitesInsidePolicyLoop, 1);
 assert.equal(report.actionModelPromotedToPolicyInStage1CellRunner, true);
 assert.equal(report.candidatePolicyWprPairImplemented, true);
 assert.equal(report.candidateWprBudgetAccessBound, true);
+assert.equal(report.candidateWprBudgetNormalizedForExecution, true,
+  'the runner must pass only the R274 validator normalized immutable budget projection to execution');
 assert.equal(report.candidateWprBudgetPresentInGate0Lock, false,
   'the current Gate 0 lock deliberately has no additional candidate-vs-baseline tournament budget');
 assert.equal(report.candidateWprBudgetPath, 'budgets.candidateWpr');

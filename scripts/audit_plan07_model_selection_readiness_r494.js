@@ -102,8 +102,28 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     && candidateWprModule.includes('wprByPolicy: { [candidateKey]: { model: wprModel } }');
   const actionPromotion = candidateWprCompositionImplemented;
   const wprIdentityBound = ['policyId: first.policyId', 'policyVersion: first.policyVersion', 'policyConfigSha256: first.policyConfigSha256'].every(x => cell.includes(x));
-  const candidateWprBudgetAccessBound = run.includes('candidateWprBudget: trainingLock.budgets.candidateWpr ?? null')
-    && run.includes('wprTrainerOptions: trainingLock.budgets.wprFit');
+  const candidateBudgetGuard = section(trainingRunner,
+    'function validateLockedCandidateWprBudget(', 'function candidateCoverageTargetSemantics(',
+    'candidate WPR budget guard');
+  const candidateWprBudgetAccessBound =
+    candidateBudgetGuard.includes('trainingLock?.budgets?.candidateWpr ?? null')
+    && candidateBudgetGuard.includes('return trainingModules().CandidateWpr.validateCandidateWprBudget(')
+    && candidateBudgetGuard.includes('budget, trainingLock?.r557?.trainingRootCount')
+    && run.includes('const candidateWprBudget = validateLockedCandidateWprBudget(trainingLock);')
+    && run.includes('candidateWprBudget,')
+    && run.includes('wprTrainerOptions: trainingLock.budgets.wprFit')
+    && sourceMarkersAppearInOrder(run, [
+      'validateTrainingRunLock(',
+      'validateLockedCandidateWprBudget(trainingLock)',
+      'validateCandidateCoverageReceiptR489(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+    ])
+    && sourceMarkersAppearInOrder(prepare, [
+      'validateTrainingRunLock(',
+      'validateLockedCandidateWprBudget(trainingLock)',
+      'validateCandidateCoverageReceiptR489(',
+      'prepareTrainingRunInputsInternal(api, candidateCoverage)'
+    ]);
   const candidateWprBudgetFrozen = lock.includes('candidateWpr:');
   const actionFits = count(cell, 'Learning.trainActionValueModel({');
   const wprFits = count(cell, 'Learning.trainWpr({');
@@ -135,6 +155,8 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
     actionModelPromotedToPolicyInStage1CellRunner: actionPromotion,
     candidatePolicyWprPairImplemented: candidateWprCompositionImplemented,
     candidateWprBudgetAccessBound,
+    candidateWprBudgetNormalizedForExecution: candidateBudgetGuard.includes('return trainingModules().CandidateWpr.validateCandidateWprBudget(')
+      && candidateBudgetGuard.includes('budget, trainingLock?.r557?.trainingRootCount'),
     candidateWprBudgetPresentInGate0Lock: candidateWprBudgetFrozen,
     candidateWprBudgetPath: 'budgets.candidateWpr',
     candidateWprBudgetFormulaBound: candidateWprModule.includes('2 * budget.maxPairs * budget.maxPlies')

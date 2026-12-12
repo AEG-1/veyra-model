@@ -652,6 +652,14 @@ function StackDigest(api, value) {
   return trainingModules().Learning.digest(value);
 }
 
+function validateLockedCandidateWprBudget(trainingLock) {
+  const budget = trainingLock?.budgets?.candidateWpr ?? null;
+  if (budget == null) return null;
+  return trainingModules().CandidateWpr.validateCandidateWprBudget(
+    budget, trainingLock?.r557?.trainingRootCount
+  );
+}
+
 function candidateCoverageTargetSemantics(skillName, descriptor) {
   if (skillName === 'Aegis Intervention') return 'unsupported_aegis_target_rule';
   if (skillName === 'Sanctified Breach' || descriptor.kind === 'support') return 'support_party_recipient_set_unverified';
@@ -1845,7 +1853,8 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
 /** Production preparation is always behind the independently approved #488 lock. */
 async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH,
   receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
-  await validateTrainingRunLock(api, lockPath);
+  const trainingLock = await validateTrainingRunLock(api, lockPath);
+  validateLockedCandidateWprBudget(trainingLock);
   const candidateCoverage = await validateCandidateCoverageReceiptR489(api, receiptPath, verificationOptions);
   return prepareTrainingRunInputsInternal(api, candidateCoverage);
 }
@@ -2232,6 +2241,7 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
   // The frozen identity is checked before any R557 root or R273 match is created.
   // Execution budgets come only from the approved lock; CLI overrides are not accepted.
   const trainingLock = await validateTrainingRunLock(api, rawOptions.lockPath || DEFAULT_TRAINING_LOCK_PATH);
+  const candidateWprBudget = validateLockedCandidateWprBudget(trainingLock);
   const candidateCoverage = await validateCandidateCoverageReceiptR489(
     api, rawOptions.candidateCoverageReceiptPath || DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH,
     rawOptions.candidateCoverageVerificationOptions || {}
@@ -2243,9 +2253,9 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
     actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
     // The current Gate 0 lock deliberately omits this additional tournament
-    // budget. The helper reports NOT_RUN and never schedules extra pairs until
-    // a separately reviewed/frozen candidateWpr tuple exists.
-    candidateWprBudget: trainingLock.budgets.candidateWpr ?? null,
+    // budget. A future explicitly locked tuple is preflighted above, before any
+    // training roots are prepared; null keeps the tournament disabled.
+    candidateWprBudget,
     wprTrainerOptions: trainingLock.budgets.wprFit
   };
   const prepared = prepareTrainingRunInputsInternal(api, candidateCoverage);
