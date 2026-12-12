@@ -36,7 +36,8 @@ assert.ok(selected.keep.has(5), 'retain explicitly pinned decisions');
 assert.ok(selected.keep.has(6), 'retain comments whose authors are unavailable');
 assert.ok(selected.deleteCandidates.some(row => row.id === 1));
 assert.ok(selected.deleteCandidates.some(row => row.id === 7));
-assert.ok(!selected.deleteCandidates.some(row => row.id === 3));
+assert.ok(selected.deleteCandidates.some(row => row.id === 3),
+  'an older comment from an author is pruned when their newest comment is retained');
 
 assert.match(workflow, /schedule:/);
 assert.match(workflow, /issues: write/);
