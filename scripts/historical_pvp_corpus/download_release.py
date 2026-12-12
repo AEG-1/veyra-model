@@ -66,7 +66,9 @@ class AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 def github_api_bearer_token() -> str | None:
     """Return an optional read-only token for GitHub API metadata requests."""
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    token = (os.environ.get("VEYRA_GITHUB_API_TOKEN")
+             or os.environ.get("GITHUB_TOKEN")
+             or os.environ.get("GH_TOKEN"))
     return token.strip() if isinstance(token, str) and token.strip() else None
 
 
