@@ -22,7 +22,7 @@ const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strat
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata_r422.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation_research246.js");
-const LiveHypothesisR267 = __require("src/strategy/strategic_observable_counterfactual_research267.js");
+const LiveHypothesisDecision = __require("src/strategy/live_hypothesis_decision.js");
 const ProductionControlsR459 = __require("runtime/safety/production_runtime_controls_r459.js");
 
 const DEFAULT_ENDPOINTS = Object.freeze({
@@ -1552,8 +1552,9 @@ async function runGameClientEngineTurn({
       });
       assertGameClientActionLifecycleActive(shouldContinue);
       if (hypothesisSet?.scenarios?.length >= 2) {
-        const rankedAnalysis = LiveHypothesisR267.scoreLiveCandidatesAcrossHypotheses({
+        const rankedAnalysis = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
           hypothesisSet,
+          actorId,
           legalActions,
           scoreScenario: ({ initialState, legalActions: worldActions }) => chooseMove({
             ...strategyOptions,
