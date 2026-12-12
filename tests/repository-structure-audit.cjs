@@ -25,7 +25,7 @@ assert.ok(agentInstructions.includes('do not treat an inferred mechanic as inher
 assert.ok(agentInstructions.includes('data-handling checks are not a generic reason to stop unrelated work'));
 assert.ok(agentInstructions.includes('The hourly retention job trims repetitive history on active work threads'));
 assert.ok(!agentInstructions.includes('raw player/account IDs'));
-assert.ok(!agentInstructions.includes('Do not bulk-load the full Plan'));
+assert.ok(agentInstructions.includes('Do not bulk-load the full Plan'));
 
 const retiredActivePaths = [
   'research/capture/capture_observation_adapter_research247.js',
