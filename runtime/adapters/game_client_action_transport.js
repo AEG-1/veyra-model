@@ -1869,6 +1869,7 @@ function createGameClientAutoPlayer({
       if (!running && timer == null) return false;
       running = false;
       lifecycleGeneration += 1;
+      if (typeof hypothesisAnalysisProvider?.reset === 'function') hypothesisAnalysisProvider.reset();
       const controller = lifecycleAbortController;
       lifecycleAbortController = null;
       if (controller && controller.signal.aborted !== true) {
