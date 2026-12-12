@@ -32,7 +32,8 @@ const comments = [
   { id: 6, user: null, created_at: '2026-09-02T00:00:00.000Z', body: 'unknown author' },
   { id: 7, user: { login: 'worker-a' }, created_at: '2026-10-03T00:00:00.000Z', body: 'duplicate progress ping' },
   { id: 8, user: { login: 'worker-a' }, created_at: '2026-08-01T00:00:00.000Z', body: 'old comment linked from issue body' },
-  { id: 9, user: { login: 'worker-z' }, created_at: 'not-a-date', body: 'invalid timestamp; retain safely' }
+  { id: 9, user: { login: 'worker-z' }, created_at: 'not-a-date', body: 'invalid timestamp; retain safely' },
+  { id: 10, user: { login: 'worker-a' }, created_at: '2026-10-04T00:00:00.000Z', body: 'unlinked duplicate progress ping' }
 ];
 assert.deepEqual([...retention.referencedCommentIds(
   'Important evidence: https://github.com/AEG-1/veyra-model/issues/489#issuecomment-8'
@@ -56,7 +57,10 @@ assert.ok(selected.keep.has(8), 'retain old evidence comments linked from the ca
 assert.ok(selected.keep.has(7), 'retain a comment linked from a different active issue body');
 assert.ok(selected.keep.has(9), 'retain comments whose timestamps cannot be safely interpreted');
 assert.ok(selected.deleteCandidates.some(row => row.id === 1));
-assert.ok(selected.deleteCandidates.some(row => row.id === 7));
+assert.equal(selected.deleteCandidates.some(row => row.id === 7), false,
+  'old comments linked from another active issue are preserved');
+assert.ok(selected.deleteCandidates.some(row => row.id === 10),
+  'old unlinked duplicate progress comments remain eligible for pruning');
 const foreignLinkedIdOnly = retention.selectRetentionSet(comments, {
   keepLatest: 1, recentHours: 24, now, keepIds: [999]
 });
