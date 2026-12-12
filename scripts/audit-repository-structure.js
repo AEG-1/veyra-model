@@ -12,11 +12,11 @@ const TEXT_EXTENSIONS = new Set([
 ]);
 const INTERNAL_PREFIXES = [
   'src/', 'runtime/', 'research/', 'training/', 'data/', 'scripts/',
-  'tests/', 'build/', 'qualification/', 'history/', 'docs/', 'ui/'
+  'tests/', 'build/', 'history/', 'docs/', 'ui/'
 ];
 const SOURCE_PREFIXES = [
   'src/', 'runtime/', 'research/', 'training/', 'data/', 'scripts/',
-  'tests/', 'ui/', 'qualification/'
+  'tests/', 'ui/'
 ];
 const NODE_BUILTINS = new Set([
   'assert', 'buffer', 'child_process', 'crypto', 'events', 'fs', 'http',
@@ -90,7 +90,7 @@ function extractImportSpecifiers(content) {
 
 function extractPathReferences(content, fromPath, trackedSet) {
   const references = [];
-  const candidatePattern = /(?:^|[\s"'(])((?:\.\.?\/)?(?:src|runtime|research|training|data|scripts|tests|build|qualification|history|docs|ui)\/[A-Za-z0-9_./@+-]+)(?=$|[\s"'),;:])/gm;
+  const candidatePattern = /(?:^|[\s"'(])((?:\.\.?\/)?(?:src|runtime|research|training|data|scripts|tests|build|history|docs|ui)\/[A-Za-z0-9_./@+-]+)(?=$|[\s"'),;:])/gm;
   for (const match of content.matchAll(candidatePattern)) {
     const raw = match[1].replace(/[),;:]+$/, '');
     let candidate = raw;
@@ -117,7 +117,7 @@ function extractPathReferences(content, fromPath, trackedSet) {
   // Recognize that narrow source form so active fixtures are not reported as
   // consumer-free solely because the path is expressed as a pathlib join.
   if (fromPath.endsWith('.py')) {
-    const pythonRootSegments = 'src|runtime|research|training|data|scripts|tests|build|qualification|history|docs|ui';
+    const pythonRootSegments = 'src|runtime|research|training|data|scripts|tests|build|history|docs|ui';
     const pythonPathJoinPattern = new RegExp(
       "(['\"])(" + pythonRootSegments + ")\\1((?:\\s*\\/\\s*(['\"])[A-Za-z0-9_.@+-]+\\4)+)",
       'g'
@@ -290,16 +290,6 @@ function classifyRepositoryRole(file) {
     repositoryRole: 'historical_archive',
     responsibility: 'Superseded plans or prior engine-state records retained for provenance.',
     authorityScope: 'historical_only'
-  };
-  if (file.startsWith('qualification/receipts/')) return {
-    repositoryRole: 'qualification_evidence_receipt',
-    responsibility: 'Qualification/diagnostic evidence receipt; not a permission to promote or release.',
-    authorityScope: 'evidence_receipt'
-  };
-  if (file.startsWith('qualification/')) return {
-    repositoryRole: 'qualification_guard_or_guide',
-    responsibility: 'Production-release gate configuration and qualification operating guidance.',
-    authorityScope: 'qualification_control'
   };
   if (file.startsWith('docs/evidence/')) return {
     repositoryRole: 'evidence_documentation',
@@ -537,8 +527,7 @@ function auditRepository(root = ROOT) {
     let classification;
     if (/^(?:history|archive)\//.test(file) || /\/(?:archive|historical)\//.test(file)) {
       classification = 'explicit_historical_archive';
-    } else if (file.startsWith('qualification/receipts/')) {
-      classification = 'historical_or_diagnostic_receipt';
+    }
     } else if (file.startsWith('.github/workflows/')) {
       classification = 'workflow_entrypoint';
     } else if (file.startsWith('.github/')) {
