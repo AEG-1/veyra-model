@@ -11,29 +11,21 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
-assert.ok(agentInstructions.includes('This is the contributor operating contract'));
-assert.ok(agentInstructions.includes('Read the **body only** of [issue #492]'));
-assert.ok(agentInstructions.includes('live coordination index'));
-assert.ok(agentInstructions.includes('Choose an actionable slice in #492'));
+assert.ok(agentInstructions.startsWith('# VEYRA agent landing page'));
+assert.ok(agentInstructions.includes('`PLAN.md` is the product, evidence and release authority'));
+assert.ok(agentInstructions.includes('Read the **body only** of [#492]'));
+assert.ok(agentInstructions.includes('live priority/ownership index'));
+assert.ok(agentInstructions.includes('Search first; open only the few files/ranges'));
 assert.ok(agentInstructions.includes('work/STATUS.md') && agentInstructions.includes('not a status source'));
-assert.ok(agentInstructions.includes('Work in parallel on independent deliverables'));
-assert.ok(agentInstructions.includes('A small uncertainty or dependency may block only the exact action that needs it'));
-assert.ok(agentInstructions.includes('Do not repeatedly investigate, restate or debate a minor blocker'));
-assert.ok(agentInstructions.includes('Tech Lead is a hands-on engineering role'));
-assert.ok(agentInstructions.includes('coordinates **and implements throughout**'));
-assert.ok(agentInstructions.includes('Do not become a dispatcher or status monitor'));
-assert.ok(agentInstructions.includes('Owner input is reserved for decisions the Plan explicitly assigns to the owner'));
-assert.ok(agentInstructions.includes('Avoid activity without product progress'));
-assert.ok(agentInstructions.includes('A skipped check is not a pass'));
-assert.ok(agentInstructions.includes('Use maintained generators for registries, checksums and bundles'));
-assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states'));
-assert.ok(agentInstructions.includes('run each alternative in a separate cloned world'));
-assert.ok(agentInstructions.includes('surface conditional scores/rankings/ranges'));
-assert.ok(agentInstructions.includes('same independently established candidate set in every world'));
-assert.ok(agentInstructions.includes('Actual outcomes may train a separate outcome-value stream'));
-assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
-assert.ok(agentInstructions.includes('hypotheses may inform strategic selection among those candidates immediately'));
-assert.ok(agentInstructions.includes('a generic approval alone changes no evidence class'));
+assert.ok(agentInstructions.includes('Prefer maintained-path implementation'));
+assert.ok(agentInstructions.includes('Do not substitute status updates'));
+assert.ok(agentInstructions.includes('Tech Lead is hands-on and coordinates **and implements**'));
+assert.ok(agentInstructions.includes('Owner input is reserved for product-direction amendments'));
+assert.ok(agentInstructions.includes('A skipped job is not a pass'));
+assert.ok(agentInstructions.includes('Use the maintained generators for module registries'));
+assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero and false as distinct observations'));
+assert.ok(agentInstructions.includes('same independently verified candidate set'));
+assert.ok(agentInstructions.includes('Hypotheses are a first-class live and offline analysis capability'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
@@ -81,7 +73,6 @@ const expectedRoles = [
   ['tests/offline-candidate-bridge-r550.cjs', 'test_or_regression_contract', 'test_only'],
   ['.github/workflows/engine-validation.yml', 'workflow_configuration', 'automation_configuration'],
   ['build/module-registry.json', 'module_registry', 'derived_build_manifest'],
-  ['build/validation/R508_FINAL_FAST_REPLAY.json', 'validation_receipt', 'evidence_receipt'],
   ['docs/ENGINE_AND_SOURCE_CONTRACT.md', 'product_or_architecture_documentation', 'documentation'],
   ['history/PLAN_07_PRE_RESET_2026-12-07.md', 'historical_archive', 'historical_only'],
   ['work/STATUS.md', 'operational_state', 'operational_state'],
