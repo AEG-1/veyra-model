@@ -12,17 +12,14 @@ const R244 = require('../runtime/adapters/game_client_state_adapter_research244.
 const R385 = require('../src/actions/native_availability_evidence_adapter_r385.js');
 const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const R423 = require('../src/actions/current_viewer_target_provider_r423.js');
-const CurrentViewerR553 = require('../src/actions/current_viewer_native_legal_action_provider_r553.js');
+const CurrentViewerActionProvider = require('../src/actions/current_viewer_native_legal_action_provider.js');
 const StageDRunnerR489 = require('../scripts/plan07_stage_d_training_run.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 const R248 = require('../runtime/adapters/live_decision_observation_research248.js');
 const R249 = require('../runtime/adapters/game_client_observation_transport_research249.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
-const EnvelopeR442 = require('../src/actions/current_viewer_action_envelope_provider_r442.js');
-const EnvelopeR443 = require('../src/actions/current_viewer_action_envelope_provider_r443.js');
-const EnvelopeR445 = require('../src/actions/current_viewer_action_envelope_provider_r445.js');
-const EnvelopeSharedR445 = require('../src/actions/current_viewer_action_envelope_shared_r445.js');
+const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const { skillBook } = require('../src/core/skill_rules.js');
 
 // Keep the existing R459 control self-test suite on the registered action-runtime
@@ -42,14 +39,14 @@ assert.equal(r459ControlSelfTest.activationAuthorized, false);
 // The token-rule detector consumes canonical skill/rider metadata only.
 // The two historical log fields are distinct: a boolean proc outcome is not a
 // numeric chance path, and neither raw log marginal is passed as a rule here.
-assert.equal(EnvelopeSharedR445.hasTokenGainRule({ free_token_proc: false }, {}), true,
+assert.equal(ActionEnvelope.hasTokenGainRule({ free_token_proc: false }, {}), true,
   'an explicit boolean free-token proc catalog field remains unintegrated even when false');
-assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { freeTokenProc: true }), true,
+assert.equal(ActionEnvelope.hasTokenGainRule({}, { freeTokenProc: true }), true,
   'camel-case rider proc metadata is also recognized');
-assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { free_token_chance: 0 }), true,
+assert.equal(ActionEnvelope.hasTokenGainRule({}, { free_token_chance: 0 }), true,
   'numeric free-token chance metadata is detected independently from proc outcome');
-assert.equal(EnvelopeSharedR445.hasTokenGainRule({}, { free_token_chance: 0.25 }), true);
-assert.equal(EnvelopeSharedR445.hasTokenGainRule({ cost: 5 }, { rate: 0.5 }), false,
+assert.equal(ActionEnvelope.hasTokenGainRule({}, { free_token_chance: 0.25 }), true);
+assert.equal(ActionEnvelope.hasTokenGainRule({ cost: 5 }, { rate: 0.5 }), false,
   'ordinary cost and non-token rate metadata do not create a token-gain rule');
 
 function battlePayload(overrides = {}) {
@@ -3888,7 +3885,7 @@ async function main() {
     sourceFieldStates: { tokens: tokenState, tokens_max: tokenMaxState }
   });
 
-  const reviveProvider = EnvelopeR442.createCurrentViewerActionEnvelopeProviderR442();
+  const reviveProvider = ActionEnvelope.createReviveOnlyActionEnvelopeProvider();
   const reviveSkill = { name: 'Revive', kind: 'revive', cost: 10 };
 
   function nativeActorFromRosterTokenFields(tokens, tokensMax) {
@@ -4001,7 +3998,7 @@ async function main() {
     partyArmorPenApplierId: null,
     partyArmorPenSkipNextOwnerEnd: false
   }));
-  const breachProvider = EnvelopeR443.createCurrentViewerActionEnvelopeProviderR443();
+  const breachProvider = ActionEnvelope.createSupportActionEnvelopeProvider();
   const breachArgs = {
     actor: tokenActor(),
     skill: { name: 'Sanctified Breach', kind: 'support', cost: 3 },
@@ -4249,7 +4246,7 @@ async function main() {
   assert.ok(currentGetBreachEnvelope.unresolvedInputs.includes('partyArmorPenRefreshOrStackingState'),
     'the exact R244 projection must fail closed on its unknown party stack/refresh ledger');
 
-  const healProvider = EnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
+  const healProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   const healArgs = {
     actor: tokenActor(),
     skill: { name: 'Heal', kind: 'heal', cost: 5 },
@@ -4363,7 +4360,7 @@ async function main() {
     pageUserIdType: currentGetHealState.decision.pageUserIdType,
     skills: currentGetHealState.me.skills
   });
-  const currentViewerLegalProvider = CurrentViewerR553.createCurrentViewerNativeLegalActionProviderR553();
+  const currentViewerLegalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
   const currentViewerLegalActions = currentViewerLegalProvider(
     currentGetHealBridge.roster,
     currentGetHealBridge.actorId,
@@ -4471,7 +4468,7 @@ async function main() {
     assert.equal(bridge.roster.length, 10);
     assert.equal(bridge.actorBattleKey, 'ally:1');
 
-    const provider = CurrentViewerR553.createCurrentViewerNativeLegalActionProviderR553();
+    const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     let capturedLegalActions = null;
     let submitCalls = 0;
     const result = await R245.runGameClientEngineTurnResearch245({
@@ -4620,7 +4617,7 @@ async function main() {
       pageUserIdType: state.decision.pageUserIdType,
       skills: state.me.skills
     });
-    const provider = CurrentViewerR553.createCurrentViewerNativeLegalActionProviderR553();
+    const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const legalActions = provider(bridge.roster, bridge.actorId, {
       ...bridge.context,
       gameClientState: payload,
@@ -4902,7 +4899,7 @@ async function main() {
     partyArmorPenSkipNextOwnerEnd: false
   }));
   attackRoster[0] = attackActor;
-  const attackProvider = EnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
+  const attackProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   const attackArgs = {
     actor: attackActor,
     skill: { name: 'Power Slash', kind: 'atk', cost: 9 },

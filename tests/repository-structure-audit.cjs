@@ -28,24 +28,26 @@ assert.ok(ciDocumentation.includes(
   `The current tracked \`.github/workflows/\` inventory contains ${workflowFiles.length} workflows.`
 ), 'the documented workflow count must match the tracked workflow tree');
 
-assert.ok(agentInstructions.includes("Start from the repository's current state"));
+assert.ok(agentInstructions.includes('This is the contributor operating contract'));
 assert.ok(agentInstructions.includes('Read the **body only** of [issue #492]'));
-assert.ok(agentInstructions.includes('sole live dispatch index'));
-assert.ok(agentInstructions.includes('Do not read its old comments by default'));
-assert.ok(agentInstructions.includes('Choose an actionable, unowned item in #492'));
-assert.ok(agentInstructions.includes('work/STATUS.md is a required compatibility pointer only; it is not a status source'));
-assert.ok(agentInstructions.includes('#492 is the sole live queue'));
-assert.ok(agentInstructions.includes('PLAN.md is the governing contract'));
-assert.ok(agentInstructions.includes('One coherent deliverable has one canonical issue, one accountable owner and one feature PR'));
+assert.ok(agentInstructions.includes('live coordination index'));
+assert.ok(agentInstructions.includes('Choose an actionable slice in #492'));
+assert.ok(agentInstructions.includes('work/STATUS.md') && agentInstructions.includes('not a status source'));
+assert.ok(agentInstructions.includes('Work in parallel on independent deliverables'));
+assert.ok(agentInstructions.includes('A small uncertainty or dependency may block only the exact action that needs it'));
+assert.ok(agentInstructions.includes('Do not repeatedly investigate, restate or debate a minor blocker'));
+assert.ok(agentInstructions.includes('Tech Lead is a hands-on engineering role'));
+assert.ok(agentInstructions.includes('coordinates **and implements throughout**'));
+assert.ok(agentInstructions.includes('Do not become a dispatcher or status monitor'));
+assert.ok(agentInstructions.includes('Owner input is reserved for decisions the Plan explicitly assigns to the owner'));
+assert.ok(agentInstructions.includes('Avoid activity without product progress'));
 assert.ok(agentInstructions.includes('A skipped check is not a pass'));
-assert.ok(agentInstructions.includes('Generate registries, checksums and bundles with the maintained generator'));
-assert.ok(agentInstructions.includes('Preserve the exact distinction among absent, null, empty, zero, false, malformed and stale'));
-assert.ok(agentInstructions.includes('Run each alternative in a separate **offline cloned world**'));
-assert.ok(agentInstructions.includes('Report invariant results, hypothesis-sensitive rankings/outcome ranges, and unmodeled alternatives.'));
-assert.ok(agentInstructions.includes('Hypothesis-only scenarios do not count as verified legal candidates, production recommendations or qualification/training metrics unless independently validated under the Plan.'));
-assert.ok(!agentInstructions.includes('supporort'), 'agent guidance must not contain the known hypothesis-reporting typo');
-assert.ok(!agentInstructions.includes('Fail closed can be overwritten into legality'), 'agent guidance must not define an undefined live-authorization bypass');
-assert.ok(agentInstructions.includes('one next action'));
+assert.ok(agentInstructions.includes('Use maintained generators for registries, checksums and bundles'));
+assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states'));
+assert.ok(agentInstructions.includes('run each alternative in a separate offline cloned world'));
+assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
+assert.ok(agentInstructions.includes('hypothesis-only result is not proof of game rules'));
+assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
 assert.ok(operatingPlan.includes('**Fail closed:** stale/mismatched/malformed/ambiguous state'));
@@ -83,7 +85,7 @@ const expectedRoles = [
   ['AGENTS.md', 'repository_operating_instructions', 'operating_authority'],
   ['data/skill_book.json', 'data_or_rule_input', 'maintained_data_input'],
   ['src/core/engine.js', 'canonical_engine_core', 'maintained_engine_source'],
-  ['src/actions/current_viewer_native_legal_action_provider_r553.js', 'maintained_action_domain', 'maintained_action_source'],
+  ['src/actions/current_viewer_native_legal_action_provider.js', 'maintained_action_domain', 'maintained_action_source'],
   ['runtime/adapters/game_client_state_adapter_research244.js', 'runtime_adapter', 'runtime_integration'],
   ['research/capture/capture_observation_adapter_research247.js', 'capture_research_adapter', 'research_only'],
   ['training/pipeline/engine_selfplay_runner_research273.js', 'training_pipeline', 'training_only'],
@@ -104,20 +106,20 @@ for (const [filePath, role, authority] of expectedRoles) {
 }
 assert.ok(Array.isArray(report.externalImportReferences));
 
-const r553 = report.classifications.find(item =>
-  item.path === 'src/actions/current_viewer_native_legal_action_provider_r553.js');
-assert.deepEqual(r553.directImportPaths, [
+const currentViewerActionProvider = report.classifications.find(item =>
+  item.path === 'src/actions/current_viewer_native_legal_action_provider.js');
+assert.deepEqual(currentViewerActionProvider.directImportPaths, [
   'runtime/adapters/game_client_state_adapter_research244.js',
-  'src/actions/current_viewer_action_envelope_provider_r445.js',
+  'src/actions/current_viewer_action_envelope_provider.js',
   'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
   'src/actions/current_viewer_target_provider_r423.js',
   'src/actions/native_action_catalog.js',
   'src/actions/native_availability_evidence_adapter_r385.js'
 ]);
-assert.ok(r553.consumerEvidence.some(row =>
+assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
   row.from === 'src/entry/headless_automator_entry.js' && row.kind === 'path_literal'),
   'the headless entrypoint has an explicit literal R553 provider reference');
-assert.ok(r553.consumerEvidence.some(row =>
+assert.ok(currentViewerActionProvider.consumerEvidence.some(row =>
   row.from === 'src/entry/player_decision_kernel_r508.js' && row.kind === 'path_literal'),
   'the browser decision entrypoint has an explicit literal R553 provider reference');
 
@@ -142,16 +144,17 @@ assert.ok(embeddedMemberFixture.consumerPaths.includes(embeddedMemberPythonTestP
 assert.equal(report.candidateOrphans.some(item =>
   item.path === embeddedMemberFixturePath), false,
   'a statically consumed fixture must not be listed as a candidate orphan');
-assert.deepEqual(r553.bundleTargets, ['decision', 'headless'],
-  'R553 is reachable from both maintained product build targets');
-assert.equal(r553.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
+assert.deepEqual(currentViewerActionProvider.bundleTargets, ['decision', 'headless'],
+  'current-viewer provider is reachable from both maintained product build targets');
+assert.equal(currentViewerActionProvider.dynamicConsumerAssessment, 'dynamic_or_external_use_not_excluded_by_static_scan',
   'JavaScript provider source must not be classified as dynamically unused by a static scan');
-assert.ok(report.classifications.find(item =>
-  item.path === 'src/actions/current_viewer_action_envelope_provider_r442.js')
-  .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r443.js'));
-assert.ok(report.classifications.find(item =>
-  item.path === 'src/actions/current_viewer_action_envelope_provider_r443.js')
-  .consumerEvidence.some(row => row.from === 'src/actions/current_viewer_action_envelope_provider_r445.js'));
+const actionEnvelopeProvider = report.classifications.find(item =>
+  item.path === 'src/actions/current_viewer_action_envelope_provider.js');
+assert.deepEqual(actionEnvelopeProvider.bundleTargets, ['decision', 'headless'],
+  'the canonical action-envelope provider is shared by browser and headless builds');
+assert.ok(actionEnvelopeProvider.consumerEvidence.some(row =>
+  row.from === 'src/actions/current_viewer_native_legal_action_provider.js'),
+  'the current-viewer legal-action composition consumes the canonical action-envelope provider');
 
 assert.equal(report.scope.repositoryRoot, '.');
 assert.equal(report.scope.trackedFilesOnly, true);

@@ -22,7 +22,7 @@ assert.equal(typeof api.engine.resolveAttack, 'function');
 assert.equal(typeof api.nativeActions.createNativeLegalActionProvider, 'function');
 assert.equal(typeof api.availability.createCurrentViewerAvailabilityEvidenceProviderR385, 'function');
 assert.equal(typeof api.targetProvider.createCurrentViewerR244TargetProviderR423, 'function');
-assert.equal(typeof api.actionEnvelope.createCurrentViewerActionEnvelopeProviderR447, 'function');
+assert.equal(typeof api.actionEnvelope.createCurrentViewerActionEnvelopeProvider, 'function');
 assert.equal(api.policy.modelInfo.featureCount, 66);
 assert.equal(api.modelInference.validateActionValueModel(api.policy.model), true);
 const modelFeatures = Object.fromEntries(api.policy.model.featureNames.map((name, index) => [name, (index - 22) / 19]));

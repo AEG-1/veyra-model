@@ -147,7 +147,7 @@ function expectedTargetDomain(skill, skillName, mode) {
         ? 'Canonical living-enemy target plus enumerated one-or-two living ally recipient sets'
         : 'Canonical living enemy target from the complete native roster',
       sourcePath: skillName === 'Aegis Intervention'
-        ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider_r445.js'
+        ? 'src/actions/aegis_recipient_sets_shared_r448.js + src/actions/current_viewer_action_envelope_provider.js'
         : 'src/actions/current_viewer_target_provider_r423.js'
     };
   }
@@ -172,7 +172,7 @@ function expectedTargetDomain(skill, skillName, mode) {
       targetType: 'support_recipient_set',
       targetCount: 5,
       rule: 'Native support envelope requires the exact five-recipient 5v5 scope',
-      sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json + src/actions/current_viewer_action_envelope_provider_r445.js'
+      sourcePath: 'data/nonultimate_advanced_resource_readiness_rules_research187.json + src/actions/current_viewer_action_envelope_provider.js'
     };
   }
   return {

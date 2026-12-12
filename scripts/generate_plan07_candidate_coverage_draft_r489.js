@@ -100,9 +100,9 @@ function providerReferences(domain, mode, binding) {
     },
     {
       ...lockedReference(binding, 'provider',
-        'src/actions/current_viewer_native_legal_action_provider_r553.js', domain.domainId),
+        'src/actions/current_viewer_native_legal_action_provider.js', domain.domainId),
       contractId: 'R553_CURRENT_VIEWER_PROVIDER_COMPOSITION',
-      sourceRef: lineReference('src/actions/current_viewer_native_legal_action_provider_r553.js', 'function createCurrentViewerNativeLegalActionProviderR553'),
+      sourceRef: lineReference('src/actions/current_viewer_native_legal_action_provider.js', 'function createCurrentViewerNativeLegalActionProvider'),
       evidenceClass: 'provider_composition_not_skill_specific_legality'
     }
   ];
@@ -119,9 +119,9 @@ function providerReferences(domain, mode, binding) {
   } else if (domain.descriptorKind === 'heal') {
     references.push({
       ...lockedReference(binding, 'provider',
-        'src/actions/current_viewer_action_envelope_provider_r445.js', domain.domainId),
+        'src/actions/current_viewer_action_envelope_provider.js', domain.domainId),
       contractId: 'R447_HEAL_EVENT_TIME_MULTIPLIER_ENVELOPE',
-      sourceRef: lineReference('src/actions/current_viewer_action_envelope_provider_r445.js', 'function buildHealEnvelope'),
+      sourceRef: lineReference('src/actions/current_viewer_action_envelope_provider.js', 'function buildHealEnvelope'),
       evidenceClass: 'event_time_heal_multiplier_remains_unresolved'
     });
   } else {

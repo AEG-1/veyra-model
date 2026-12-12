@@ -13,7 +13,7 @@ const AvailabilityR385 = __require('src/actions/native_availability_evidence_ada
 const StateAdapterR244 = __require('runtime/adapters/game_client_state_adapter_research244.js');
 const DescriptorMetadataR422 = __require('src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const TargetProviderR423 = __require('src/actions/current_viewer_target_provider_r423.js');
-const ActionEnvelopeR445 = __require('src/actions/current_viewer_action_envelope_provider_r445.js');
+const ActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 
 const CURRENT_VIEWER_SKILL_PROVIDER_ID = 'veyra-r244-current-viewer-me-skills-v1';
 const CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256 = 'cabb181d70c98c2e27b86e413993cfa324b2aaa2edf5beb53bbfbd34ded9c961';
@@ -30,7 +30,7 @@ function fail(code, message, details = {}) {
  * R385/R423/R447 evidence providers and seven-gate native catalog. The factory
  * owns the skill reader identity and strict decision-binding settings.
  */
-function createCurrentViewerNativeLegalActionProviderR553(options = {}) {
+function createCurrentViewerNativeLegalActionProvider(options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('current-viewer provider options must be an object');
   }
@@ -57,7 +57,7 @@ function createCurrentViewerNativeLegalActionProviderR553(options = {}) {
     });
   }
   if (!Object.prototype.hasOwnProperty.call(configured, 'actionEnvelopeProvider')) {
-    configured.actionEnvelopeProvider = ActionEnvelopeR445.createCurrentViewerActionEnvelopeProviderR447();
+    configured.actionEnvelopeProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   }
 
   return NativeActionCatalogR508.createNativeLegalActionProvider({
@@ -71,7 +71,7 @@ function createCurrentViewerNativeLegalActionProviderR553(options = {}) {
 }
 
 module.exports = Object.freeze({
-  createCurrentViewerNativeLegalActionProviderR553,
+  createCurrentViewerNativeLegalActionProvider,
   providerId: CURRENT_VIEWER_SKILL_PROVIDER_ID,
   providerConfigSha256: CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256
 });

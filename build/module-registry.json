@@ -179,39 +179,20 @@
       "sha256": "2182265e47f22370035e05f2df9f26735a0787c158b328324a0ac8bf2fa6d437"
     },
     {
-      "id": "src/actions/current_viewer_action_envelope_provider_r442.js",
-      "oldId": "src/current_viewer_action_envelope_provider_r442.js",
+      "id": "src/actions/current_viewer_action_envelope_provider.js",
+      "oldId": "src/actions/current_viewer_action_envelope_provider_r445.js",
       "type": "js",
-      "bytes": 4041,
-      "sha256": "d7e778e7a7f2d55fbef359d3179799a03b43afc1a401b5023cded13ab2836284"
+      "bytes": 31299,
+      "sha256": "d611828950429fa3defe47c8d8218194bd1195a6883a10c361de28fd75e385a2",
+      "added": true
     },
     {
-      "id": "src/actions/current_viewer_action_envelope_provider_r443.js",
-      "oldId": "src/current_viewer_action_envelope_provider_r443.js",
+      "id": "src/actions/current_viewer_native_legal_action_provider.js",
+      "oldId": "src/actions/current_viewer_native_legal_action_provider_r553.js",
       "type": "js",
-      "bytes": 6422,
-      "sha256": "1a5a466c73d807c2260c891051b108ebdcb2e1bc2e9e3442d413f216de067732"
-    },
-    {
-      "id": "src/actions/current_viewer_action_envelope_provider_r445.js",
-      "oldId": "src/current_viewer_action_envelope_provider_r445.js",
-      "type": "js",
-      "bytes": 17674,
-      "sha256": "475f5348fefe661278491034098022a9c0ee8691bab4976773fd0918713aa558"
-    },
-    {
-      "id": "src/actions/current_viewer_action_envelope_shared_r445.js",
-      "oldId": "src/current_viewer_action_envelope_shared_r445.js",
-      "type": "js",
-      "bytes": 3756,
-      "sha256": "00534f4391a5c96acdf93e44ac3cb043f8ddf595d083af8cb4e592d1d41f0295"
-    },
-    {
-      "id": "src/actions/current_viewer_native_legal_action_provider_r553.js",
-      "oldId": "src/current_viewer_native_legal_action_provider_r553.js",
-      "type": "js",
-      "bytes": 3787,
-      "sha256": "0bc5c68bb2583851507ce664b0c505d6e98ac1b02f99f172e812810eeaed23a6"
+      "bytes": 3762,
+      "sha256": "86954475c81afd69bc01bd95c745124ade29a493ae47ea6285e2a288f7a7b4b3",
+      "added": true
     },
     {
       "id": "src/actions/current_viewer_profile_input_r444.js",
@@ -385,15 +366,15 @@
       "id": "src/entry/headless_automator_entry.js",
       "oldId": "src/headless_automator_entry.js",
       "type": "js",
-      "bytes": 143791,
-      "sha256": "4f4f3b3580c039321dd2997bbcd3b0b1dcd1e85a2c2eb53103740b6f36f7b04f"
+      "bytes": 142879,
+      "sha256": "6563030c3d4ef306081d422ba146daab1e8b04105913df1d0ec92c854567be89"
     },
     {
       "id": "src/entry/player_decision_kernel_r508.js",
       "oldId": null,
       "type": "js",
-      "bytes": 2530,
-      "sha256": "3abffea7ae95a35fcf424d45d8e6526337500f3ec47c301bab2c293ca98e6e7f"
+      "bytes": 2508,
+      "sha256": "a871e103e35e7d7f1af6ba9b4863efd0953cca79ed2a4a28de68a80adb841dd3"
     },
     {
       "id": "src/runtime/r455_policy_binding_r508.js",
