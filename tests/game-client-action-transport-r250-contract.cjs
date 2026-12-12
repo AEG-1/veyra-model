@@ -4653,6 +4653,116 @@ async function main() {
   assert.equal(zeroMaximum.status, 'unresolved',
     'an explicit numeric zero maximum is observable but never an eligible action ledger');
 
+  // An exhaustive target partition does not make a partially materialized
+  // action-envelope set complete. Drive the actual R245 one-turn runner with a
+  // decision-bound inventory whose Slash disposition is partial; the runtime
+  // must stop before asking Strategic Move to rank a misleading subset.
+  {
+    const partialPayload = battlePayload();
+    const partialBridge = R244.buildGameClientNativeEngineInputResearch244({
+      payload: partialPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    const partialActorId = String(partialBridge.actorId);
+    const partialActor = partialBridge.roster.find(unit => String(unit.id) === partialActorId);
+    const partialTarget = partialBridge.roster.find(unit => String(unit.side) === 'enemy');
+    assert.ok(partialActor && partialTarget,
+      'the synthetic current-viewer fixture must contain one actor and one opposing target');
+
+    const evaluatedUnitIds = partialBridge.roster.map(unit => String(unit.id));
+    const eligibleUnitIds = [String(partialTarget.id)];
+    const excludedUnits = partialBridge.roster
+      .filter(unit => String(unit.id) !== String(partialTarget.id))
+      .map(unit => ({ unitId: String(unit.id), reason: 'not_in_declared_partial_target_subset' }));
+    const targetCoverage = {
+      evaluatedUnitIds,
+      eligibleUnitIds,
+      excludedUnits
+    };
+    const sevenGateNames = [
+      'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
+      'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
+    ];
+    const partialAction = {
+      actorId: partialActorId,
+      targetId: String(partialTarget.id),
+      targetIds: [],
+      targetCount: 1,
+      skill: { name: 'Slash', kind: 'atk', cost: 0 },
+      legalityEvidence: {
+        availabilityGates: Object.fromEntries(sevenGateNames.map(name => [
+          name, { status: 'satisfied', reason: 'synthetic contract fixture' }
+        ])),
+        targetCoverage
+      }
+    };
+    const partialActions = [partialAction];
+    Object.defineProperty(partialActions, '_nativeDecisionMetadata', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: {
+        actorId: partialActorId,
+        decisionKey: 'synthetic-r245-partial-candidate-contract',
+        decisionBinding: { schema: 'synthetic-r245-partial-candidate-contract' },
+        providerCallbackBindingEchoRequired: true,
+        runtimeInventory: {
+          mode: 'decision_bound_runtime_inventory',
+          skillNames: ['Slash'],
+          evidence: { complete: true }
+        },
+        skillDispositionReport: [{
+          skillName: 'Slash',
+          kind: 'atk',
+          status: 'partial_candidates',
+          reasonCode: 'partial_action_candidate_set',
+          legalActionCount: 1,
+          targetCandidateCount: 2,
+          targetCoverage
+        }]
+      }
+    });
+
+    let chooserCalls = 0;
+    let submitCalls = 0;
+    await assert.rejects(() => R245.runGameClientEngineTurnResearch245({
+      payload: partialPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+        R244.buildGameClientNativeEngineInputResearch244({
+          payload, pageUserId, myBattleSide
+        }),
+      legalActionsProvider: () => partialActions,
+      chooseMove({ legalActions }) {
+        chooserCalls += 1;
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the partial-candidate guard must reject before transport');
+        }
+      }
+    }), error => error
+      && error.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+      && error.partialCandidateSkillNames?.includes('Slash')
+      && error.unresolvedSkillNames?.includes('Slash'),
+    'a partial materialized candidate set must fail closed at the R245 one-turn boundary');
+    assert.equal(chooserCalls, 0,
+      'Strategic Move must not rank a target/envelope subset as a complete action domain');
+    assert.equal(submitCalls, 0,
+      'an incomplete candidate set must never reach the transport submission seam');
+    assert.deepEqual(targetCoverage.evaluatedUnitIds.slice().sort(),
+      partialBridge.roster.map(unit => String(unit.id)).sort(),
+      'the negative fixture deliberately has exhaustive target coverage; the incomplete fact is action materialization');
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
