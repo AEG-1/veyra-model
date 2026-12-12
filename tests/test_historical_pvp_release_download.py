@@ -269,7 +269,7 @@ class DownloadReleaseTests(unittest.TestCase):
 
     def test_fetch_release_authenticates_api_metadata_but_not_asset_downloads(self):
         token = "workflow-read-only-token"
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"GITHUB_TOKEN": token}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"VEYRA_GITHUB_API_TOKEN": token}, clear=True):
             with self.install_responses():
                 download_release.fetch_release(self.tag, Path(directory) / "dataset")
 
