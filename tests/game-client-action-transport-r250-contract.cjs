@@ -2002,6 +2002,23 @@ async function main() {
     assert.equal(genericRejection.result.errorCode, 'GAME_CLIENT_ACTION_SERVER_REJECTED');
     assertNoRawActionResponse(genericRejection.result);
 
+    for (const [label, errorValue] of [
+      ['null', null],
+      ['false', false],
+      ['zero', 0],
+      ['array', ['csrf token']],
+      ['object', { message: 'CSRF token rejected' }]
+    ]) {
+      const nonString = project({
+        classification: 'rejected',
+        data: { error: errorValue, privateBody: privateResponseMarker },
+        matchId: '7001', turnNo: 4, httpOk: true, requestId: 'request-r250-' + label, request
+      });
+      assert.equal(nonString.invalidateCsrfToken, false,
+        'non-string server error values must not be coerced into CSRF/token signals');
+      assert.equal(nonString.result.errorCode, 'GAME_CLIENT_ACTION_SERVER_REJECTED');
+      assertNoRawActionResponse(nonString.result);
+    }
     let errorGetterCalled = false;
     const accessorErrorData = {};
     Object.defineProperty(accessorErrorData, 'error', {
