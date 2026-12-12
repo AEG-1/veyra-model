@@ -1,5 +1,7 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
 const R246 = require('../runtime/adapters/live_combat_stat_observation_research246.js');
 

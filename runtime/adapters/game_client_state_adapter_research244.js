@@ -1,6 +1,8 @@
 
 'use strict';
 
+const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
  * Solo PvP Match client. This maps client-visible state, not server-authenticated
@@ -47,24 +49,8 @@ function booleanOrNull(value) {
   return typeof value === 'boolean' ? value : null;
 }
 
-function sourceFieldState(source, field) {
-  if (!Object.prototype.hasOwnProperty.call(source, field)) return 'absent';
-  const value = source[field];
-  if (value === undefined) return 'undefined';
-  if (value === null) return 'null';
-  if (typeof value === 'string') return value.trim().length === 0 ? 'empty_string' : 'nonempty_string';
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return 'non_finite_number';
-    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
-  }
-  if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
-  if (Array.isArray(value)) return value.length === 0 ? 'empty_array' : 'nonempty_array';
-  if (typeof value === 'object') return Object.keys(value).length === 0 ? 'empty_object' : 'nonempty_object';
-  return 'malformed_type';
-}
-
 function sourceAliveFlagState(source, field) {
-  const state = sourceFieldState(source, field);
+  const state = classifySourceFieldState(source, field);
   // The current page consumes alive by JavaScript truthiness, and the
   // established wire contract allows native JSON booleans or numeric 0/1.
   // Preserve the projection for diagnostics, but do not let strings or
@@ -75,7 +61,7 @@ function sourceAliveFlagState(source, field) {
 
 function observeEffectMemberFields(effect) {
   const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
-    field, sourceFieldState(effect, field)
+    field, classifySourceFieldState(effect, field)
   ]));
   const known = new Set(EFFECT_SOURCE_FIELDS);
   const unmodeledMemberCount = Object.keys(effect).filter(field => !known.has(field)).length;
@@ -421,12 +407,12 @@ function normalizeClientUnitMap(rawMap, side) {
       // the same response omitted, nulled, zeroed or populated each token field.
       tokens: raw.tokens == null ? null : finiteNumber(raw.tokens, `${side}.${slot}.tokens`, { min: 0 }),
       tokensFieldPresent: Object.prototype.hasOwnProperty.call(raw, 'tokens'),
-      tokensFieldState: sourceFieldState(raw, 'tokens'),
+      tokensFieldState: classifySourceFieldState(raw, 'tokens'),
       // A zero maximum is retained as an observation (and remains ineligible
       // for action construction); only a positive, explicit max can authorize a debit.
       tokensMax: raw.tokens_max == null ? null : finiteNumber(raw.tokens_max, `${side}.${slot}.tokens_max`, { integer: true, min: 0 }),
       tokensMaxFieldPresent: Object.prototype.hasOwnProperty.call(raw, 'tokens_max'),
-      tokensMaxFieldState: sourceFieldState(raw, 'tokens_max'),
+      tokensMaxFieldState: classifySourceFieldState(raw, 'tokens_max'),
       advancedClassName: raw.advanced_class_name == null ? null : String(raw.advanced_class_name),
       advancedResourceName: raw.advanced_resource_name == null ? null : String(raw.advanced_resource_name),
       advancedResource: raw.advanced_resource == null ? null : finiteNumber(raw.advanced_resource, `${side}.${slot}.advanced_resource`, { min: 0 }),
@@ -890,7 +876,7 @@ function buildGameClientNativeEngineInputResearch244({
       const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
         rawField,
         ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
-          ? sourceFieldState(rawRow, rawField)
+          ? classifySourceFieldState(rawRow, rawField)
           : !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
             : rawRow[rawField] === undefined ? 'undefined'
               : rawRow[rawField] === null ? 'null' : 'present'
