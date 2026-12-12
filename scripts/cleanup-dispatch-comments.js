@@ -28,8 +28,8 @@ function requireEnvironment(environment = process.env) {
     apiUrl: String(environment.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, ''),
     keepLatest: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_LATEST, 12,
       'VEYRA_COMMENT_RETENTION_KEEP_LATEST', 100),
-    recentHours: positiveInteger(environment.VEYRA_COMMENT_RETENTION_RECENT_HOURS, 24,
-      'VEYRA_COMMENT_RETENTION_RECENT_HOURS', 24 * 30),
+    keepPerAuthor: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR, 3,
+      'VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR', 100),
     apply: environment.VEYRA_COMMENT_RETENTION === 'apply'
   };
 }
@@ -94,7 +94,7 @@ function linkedCommentIdsForBodies(issueBodies) {
 }
 
 function selectRetentionSet(comments, {
-  keepLatest, recentHours, now = Date.now(), keepIds = []
+  keepLatest, keepPerAuthor = 3, keepIds = []
 }) {
   const ordered = comments.slice().sort((a, b) => {
     const left = Date.parse(a.created_at);
@@ -109,8 +109,9 @@ function selectRetentionSet(comments, {
     if (commentIds.has(id)) keep.add(id);
   }
 
-  const newestByAuthor = new Map();
-  const recentAfter = now - recentHours * 60 * 60 * 1000;
+  // Preserve a compact, fair amount of recent context for every contributor.
+  // Unknown authors and invalid timestamps are retained rather than guessed at.
+  const retainedByAuthor = new Map();
   for (const row of ordered) {
     const author = row.user?.login;
     const created = Date.parse(row.created_at);
@@ -118,11 +119,16 @@ function selectRetentionSet(comments, {
       keep.add(row.id);
       continue;
     }
-    if (!newestByAuthor.has(author)) newestByAuthor.set(author, row.id);
-    if (created >= recentAfter) keep.add(row.id);
-    if (PIN_MARKERS.some(marker => String(row.body || '').includes(marker))) keep.add(row.id);
+
+    const retainedCount = retainedByAuthor.get(author) || 0;
+    if (retainedCount < keepPerAuthor) {
+      keep.add(row.id);
+      retainedByAuthor.set(author, retainedCount + 1);
+    }
+    if (PIN_MARKERS.some(marker => String(row.body || '').includes(marker))) {
+      keep.add(row.id);
+    }
   }
-  for (const id of newestByAuthor.values()) keep.add(id);
   return {
     keep,
     deleteCandidates: ordered.filter(row => !keep.has(row.id))
@@ -146,7 +152,7 @@ async function main(environment = process.env) {
     const comments = commentsByIssue[index];
     const retention = selectRetentionSet(comments, {
       keepLatest: config.keepLatest,
-      recentHours: config.recentHours,
+      keepPerAuthor: config.keepPerAuthor,
       keepIds: linkedCommentIds
     });
     const summary = {
@@ -171,7 +177,7 @@ async function main(environment = process.env) {
     mode: config.apply ? 'apply' : 'dry_run',
     issues: summaries,
     keepLatest: config.keepLatest,
-    recentHours: config.recentHours
+    keepPerAuthor: config.keepPerAuthor
   }) + '\n');
 }
 if (require.main === module) {

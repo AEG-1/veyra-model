@@ -20,20 +20,24 @@ const dryRun = retention.requireEnvironment({
 });
 assert.equal(dryRun.apply, false, 'the cleanup script defaults to dry-run');
 assert.equal(dryRun.keepLatest, 12);
-assert.equal(dryRun.recentHours, 24);
+assert.equal(dryRun.keepPerAuthor, 3);
+assert.equal(Object.hasOwn(dryRun, 'recentHours'), false,
+  'there is no blanket recent-hours retention exception');
 
 const now = Date.parse('2026-12-12T12:00:00.000Z');
 const comments = [
-  { id: 1, user: { login: 'worker-a' }, created_at: '2026-10-01T00:00:00.000Z', body: 'old analysis' },
+  { id: 1, user: { login: 'worker-a' }, created_at: '2026-10-01T00:00:00.000Z', body: 'fourth newest from a' },
   { id: 2, user: { login: 'worker-a' }, created_at: '2026-12-01T00:00:00.000Z', body: 'latest from a' },
-  { id: 3, user: { login: 'worker-b' }, created_at: '2026-10-02T00:00:00.000Z', body: 'old ping' },
-  { id: 4, user: { login: 'worker-b' }, created_at: '2026-12-12T01:00:00.000Z', body: 'recent' },
+  { id: 3, user: { login: 'worker-b' }, created_at: '2026-10-02T00:00:00.000Z', body: 'older from b' },
+  { id: 4, user: { login: 'worker-b' }, created_at: '2026-12-12T01:00:00.000Z', body: 'recent from b' },
   { id: 5, user: { login: 'worker-c' }, created_at: '2026-09-01T00:00:00.000Z', body: '<!-- veyra-dispatch-keep --> durable decision' },
   { id: 6, user: null, created_at: '2026-09-02T00:00:00.000Z', body: 'unknown author' },
-  { id: 7, user: { login: 'worker-a' }, created_at: '2026-10-03T00:00:00.000Z', body: 'duplicate progress ping' },
+  { id: 7, user: { login: 'worker-a' }, created_at: '2026-10-03T00:00:00.000Z', body: 'second newest from a' },
   { id: 8, user: { login: 'worker-a' }, created_at: '2026-08-01T00:00:00.000Z', body: 'old comment linked from issue body' },
   { id: 9, user: { login: 'worker-z' }, created_at: 'not-a-date', body: 'invalid timestamp; retain safely' },
-  { id: 10, user: { login: 'worker-a' }, created_at: '2026-10-04T00:00:00.000Z', body: 'unlinked duplicate progress ping' }
+  { id: 10, user: { login: 'worker-a' }, created_at: '2026-10-04T00:00:00.000Z', body: 'third newest from a' },
+  { id: 11, user: { login: 'worker-b' }, created_at: '2026-09-01T00:00:00.000Z', body: 'third newest from b' },
+  { id: 12, user: { login: 'worker-a' }, created_at: '2026-09-30T00:00:00.000Z', body: 'unlinked fourth comment' }
 ];
 assert.deepEqual([...retention.referencedCommentIds(
   'Important evidence: https://github.com/AEG-1/veyra-model/issues/489#issuecomment-8'
@@ -45,36 +49,66 @@ const crossThreadLinks = retention.linkedCommentIdsForBodies([
 assert.deepEqual([...crossThreadLinks].sort((a, b) => a - b), [7, 8],
   'all active issue bodies protect linked comments, even when linked cross-thread');
 
-
 const selected = retention.selectRetentionSet(comments, {
-  keepLatest: 1, recentHours: 24, now, keepIds: crossThreadLinks
+  keepLatest: 1, keepPerAuthor: 3, keepIds: crossThreadLinks
 });
-assert.ok(selected.keep.has(2), 'retain the newest comment from each author');
-assert.ok(selected.keep.has(4), 'retain all comments in the grace window');
+assert.ok(selected.keep.has(2), 'retain the newest comment from worker-a');
+assert.ok(selected.keep.has(7), 'retain the second-newest comment from worker-a');
+assert.ok(selected.keep.has(10), 'retain the third-newest comment from worker-a');
+assert.ok(selected.keep.has(4), 'retain recent context because it is within the per-author limit');
+assert.ok(selected.keep.has(11), 'retain the third-newest comment from worker-b');
 assert.ok(selected.keep.has(5), 'retain explicitly pinned decisions');
 assert.ok(selected.keep.has(6), 'retain comments whose authors are unavailable');
 assert.ok(selected.keep.has(8), 'retain old evidence comments linked from the canonical issue body');
-assert.ok(selected.keep.has(7), 'retain a comment linked from a different active issue body');
 assert.ok(selected.keep.has(9), 'retain comments whose timestamps cannot be safely interpreted');
-assert.ok(selected.deleteCandidates.some(row => row.id === 1));
+assert.ok(selected.deleteCandidates.some(row => row.id === 1),
+  'prune the fourth-newest unlinked comment from worker-a');
+assert.ok(selected.deleteCandidates.some(row => row.id === 12),
+  'recentness alone does not preserve a fourth comment from the same author');
 assert.equal(selected.deleteCandidates.some(row => row.id === 7), false,
   'old comments linked from another active issue are preserved');
-assert.ok(selected.deleteCandidates.some(row => row.id === 10),
-  'old unlinked duplicate progress comments remain eligible for pruning');
 const foreignLinkedIdOnly = retention.selectRetentionSet(comments, {
-  keepLatest: 1, recentHours: 24, now, keepIds: [999]
+  keepLatest: 1, keepPerAuthor: 3, keepIds: [999]
 });
 assert.equal(foreignLinkedIdOnly.keep.has(999), false,
   'links to comments in other threads do not inflate this issue retained count');
 
-assert.ok(selected.deleteCandidates.some(row => row.id === 3),
-  'an older comment from an author is pruned when their newest comment is retained');
+// The global limit keeps 12 overall even when one author dominates a thread.
+const singleAuthorHistory = Array.from({ length: 20 }, (_, index) => ({
+  id: 100 + index,
+  user: { login: 'one-worker' },
+  created_at: new Date(Date.parse('2026-01-01T00:00:00.000Z') + index * 60_000).toISOString(),
+  body: 'comment ' + index
+}));
+const globalLimit = retention.selectRetentionSet(singleAuthorHistory, {
+  keepLatest: 12, keepPerAuthor: 3
+});
+assert.equal(globalLimit.keep.size, 12);
+assert.equal(globalLimit.deleteCandidates.length, 8);
+
+// Contributor fairness can exceed the global 12 when five authors each have
+// three recent comments: three per author takes precedence over that floor.
+const authorFairnessHistory = Array.from({ length: 15 }, (_, index) => ({
+  id: 200 + index,
+  user: { login: 'worker-' + Math.floor(index / 3) },
+  created_at: new Date(Date.parse('2026-01-01T00:00:00.000Z') + index * 60_000).toISOString(),
+  body: 'comment ' + index
+}));
+const authorFairness = retention.selectRetentionSet(authorFairnessHistory, {
+  keepLatest: 12, keepPerAuthor: 3
+});
+assert.equal(authorFairness.keep.size, 15);
+assert.equal(authorFairness.deleteCandidates.length, 0);
 
 assert.match(workflow, /schedule:/);
 assert.match(workflow, /cron:\s*'17 \* \* \* \*'/,
   'comment retention runs hourly at minute 17');
 assert.match(workflow, /issues: write/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION: apply/);
+assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_LATEST:\s*'12'/);
+assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'3'/);
+assert.doesNotMatch(workflow, /VEYRA_COMMENT_RETENTION_RECENT_HOURS/,
+  'the old 24-hour exception is removed');
 assert.doesNotMatch(workflow, /workflow_dispatch:/,
   'retention is scheduled; it does not create another manual dispatch entry point');
 assert.ok(source.includes("const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber"),
@@ -88,4 +122,4 @@ assert.ok(source.includes("const url = config.apiUrl + '/repos/' + REPOSITORY + 
 assert.match(source, /RETENTION_ISSUE_NUMBERS/);
 assert.match(source, /issuecomment-\(\\d\+\)/);
 
-console.log('Active issue comment retention contract passed: preserve recent/latest/per-author/linked/pinned/unknown comments; prune only stale eligible comments on the canonical work threads.');
+console.log('Active issue comment retention contract passed: preserve latest 12 overall, latest 3 per author, linked, pinned, unknown and undated comments; prune other eligible comments on canonical work threads.');
