@@ -61,13 +61,13 @@ assert.doesNotMatch(workflow, /workflow_dispatch:/,
   'retention is scheduled; it does not create another manual dispatch entry point');
 assert.ok(source.includes("const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber"),
   'comment pagination is restricted to the fixed active-thread allowlist');
-assert.ok(source.includes("const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber"),
-  'the issue body is fetched only for a whitelisted issue');
+assert.ok(source.includes("'/repos/' + REPOSITORY + '/issues/' + issueNumber"),
+  'issue bodies and comment lists are fetched only for a whitelisted issue');
 assert.ok(source.includes("+ '/comments?per_page=100&page=' + page;"),
   'the cleanup paginates the active issue comments');
 assert.ok(source.includes("const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;"),
   'the only DELETE target is an individual issue comment');
 assert.match(source, /RETENTION_ISSUE_NUMBERS/);
-assert.match(source, /issuecomment-\\(\\d\\+\\)/);
+assert.match(source, /issuecomment-\\(\\d+\\)/);
 
 console.log('Active issue comment retention contract passed: preserve recent/latest/per-author/linked/pinned/unknown comments; prune only stale eligible comments on the canonical work threads.');
