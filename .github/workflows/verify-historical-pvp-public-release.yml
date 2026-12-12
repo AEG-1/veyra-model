@@ -7,16 +7,24 @@ on:
         description: "Exact tag of an already-published historical PvP dataset release"
         required: true
         type: string
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths:
+      - ".github/workflows/verify-historical-pvp-public-release.yml"
+      - "scripts/historical_pvp_corpus/verify_source_archive_release.py"
+      - "tests/test_historical_pvp_source_archive_release.py"
 
 permissions:
   contents: read
 
 concurrency:
-  group: veyra-public-release-access-${{ inputs.release_tag }}
+  group: veyra-public-release-access-${{ github.event_name }}-${{ inputs.release_tag || 'dataset' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   verify-public-access:
+    if: github.event_name == 'workflow_dispatch'
     name: Verify anonymous release downloads and checksums
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -69,5 +77,54 @@ jobs:
         with:
           name: public-release-access-${{ inputs.release_tag }}
           path: ${{ runner.temp }}/public-release-access-receipt.json
+          if-no-files-found: error
+          retention-days: 30
+
+  verify-source-archive:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Verify original WP-A source archive through anonymous download
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out exact PR head without persisting credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run source-archive verification contract tests
+        run: |
+          python -m py_compile scripts/historical_pvp_corpus/verify_source_archive_release.py tests/test_historical_pvp_source_archive_release.py
+          python -m unittest discover -s tests -p "test_historical_pvp_source_archive_release.py" -v
+
+      - name: Download the public source archive anonymously and verify exact bytes
+        shell: bash
+        env:
+          RECEIPT: ${{ runner.temp }}/wp-a-source-archive-receipt.json
+        run: |
+          set -euo pipefail
+          # No token or credential is supplied to the verifier; its HTTP helper
+          # sends only a user-agent and restricts redirects to GitHub's HTTPS hosts.
+          unset GH_TOKEN GITHUB_TOKEN
+          python scripts/historical_pvp_corpus/verify_source_archive_release.py \
+            --tag dataset \
+            --receipt "$RECEIPT"
+          {
+            echo "## Original WP-A source archive access"
+            echo
+            echo "The source archive was fetched via anonymous HTTPS GET, verified against the release server digest and source pin, and removed from the temporary runner directory."
+            echo
+            cat "$RECEIPT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload only the metadata verification receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: wp-a-source-archive-verification-${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/wp-a-source-archive-receipt.json
           if-no-files-found: error
           retention-days: 30
