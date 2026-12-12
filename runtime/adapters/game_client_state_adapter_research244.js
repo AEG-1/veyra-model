@@ -235,6 +235,49 @@ function resolveGameClientMatchIdentityResearch244(payload, {
   });
 }
 
+/**
+ * Resolve the client-visible skill target descriptor without JavaScript
+ * truthiness coercion. The supplied page defaults only an absent, own-null or
+ * own-empty target to enemy; inherited/accessor and populated non-string
+ * values are malformed and must not be converted into an enemy target.
+ *
+ * Shared by R244 normalization and the R245 request builder so both entry
+ * points apply exactly the same source-type contract.
+ */
+function resolveGameClientSkillTargetTypeResearch244(skill, skillPath = 'me.skills[]') {
+  objectAt(skill, skillPath);
+  const targetPath = skillPath + '.target';
+  const descriptor = Object.getOwnPropertyDescriptor(skill, 'target');
+  const hasOwnTarget = Boolean(descriptor);
+  const hasOwnDataTarget = hasOwnTarget
+    && Object.prototype.hasOwnProperty.call(descriptor, 'value');
+  const hasInheritedTarget = !hasOwnTarget && 'target' in skill;
+  if (hasInheritedTarget) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' must not be inherited', {
+      path: targetPath,
+      present: false,
+      valueType: 'inherited'
+    });
+  }
+  if (hasOwnTarget && !hasOwnDataTarget) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' must be an own data property', {
+      path: targetPath,
+      present: true,
+      valueType: 'accessor'
+    });
+  }
+  const rawTarget = hasOwnDataTarget ? descriptor.value : undefined;
+  if (!hasOwnTarget || rawTarget === null || rawTarget === '') return 'enemy';
+  if (typeof rawTarget !== 'string') {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' must be a string when populated', {
+      path: targetPath,
+      present: true,
+      valueType: typeof rawTarget
+    });
+  }
+  return rawTarget;
+}
+
 function normalizeSkill(skill, index) {
   objectAt(skill, `me.skills[${index}]`);
   // Inspect own property descriptors before reading identity values. This
@@ -274,39 +317,7 @@ function normalizeSkill(skill, index) {
   }
   const name = nonEmpty(rawName, `me.skills[${index}].name`);
 
-  // The page defaults a truly absent, own-null or own-empty target to enemy.
-  // All other inherited/accessor or populated non-string values fail closed.
-  const skillTargetDescriptor = Object.getOwnPropertyDescriptor(skill, 'target');
-  const hasOwnSkillTarget = Boolean(skillTargetDescriptor);
-  const hasOwnSkillTargetValue = hasOwnSkillTarget
-    && Object.prototype.hasOwnProperty.call(skillTargetDescriptor, 'value');
-  const hasInheritedSkillTarget = !hasOwnSkillTarget && 'target' in skill;
-  if (hasInheritedSkillTarget) {
-    fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must not be inherited`, {
-      path: `me.skills[${index}].target`,
-      present: false,
-      valueType: 'inherited'
-    });
-  }
-  if (hasOwnSkillTarget && !hasOwnSkillTargetValue) {
-    fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must be an own data property`, {
-      path: `me.skills[${index}].target`,
-      present: true,
-      valueType: 'accessor'
-    });
-  }
-  const rawTarget = hasOwnSkillTargetValue ? skillTargetDescriptor.value : undefined;
-  let targetType = 'enemy';
-  if (hasOwnSkillTargetValue && rawTarget !== null && rawTarget !== '') {
-    if (typeof rawTarget !== 'string') {
-      fail('GAME_CLIENT_SKILL_TARGET_INVALID', `me.skills[${index}].target must be a string when populated`, {
-        path: `me.skills[${index}].target`,
-        present: true,
-        valueType: typeof rawTarget
-      });
-    }
-    targetType = rawTarget;
-  }
+  const targetType = resolveGameClientSkillTargetTypeResearch244(skill, `me.skills[${index}]`);
   // Cost and optional resource/readiness metadata are source observations.
   // Use only own data properties so inherited prototype values cannot affect
   // the effective cost while the evidence ledger reports the field absent.
@@ -956,6 +967,7 @@ function buildGameClientNativeEngineInputResearch244({
 }
 
 module.exports = {
+  resolveGameClientSkillTargetTypeResearch244,
   captureGameClientCostFieldEvidenceResearch244,
   resolveGameClientMatchIdentityResearch244,
   normalizeGameClientBattleState,
