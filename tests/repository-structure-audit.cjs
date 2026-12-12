@@ -94,7 +94,7 @@ assert.ok(operatingPlan.includes('Live hypothesis-conditioned forecasts/recommen
 assert.ok(operatingPlan.includes('production activation and any controlled live test remain disabled until the exact release candidate meets the release criteria in §10 and the owner authorizes that release'));
 
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
-assert.ok(!/^- \\[[ x]\\] /m.test(operatingPlan), 'the Plan must not embed live completion-status markers');
+assert.ok(!operatingPlan.includes('- [ ] ') && !operatingPlan.includes('- [x] '), 'the Plan must not embed live completion-status markers');
 assert.ok(!operatingPlan.includes('**Effective:** on merge to protected `main`'));
 assert.ok(operatingPlan.includes('## 10. Final acceptance requirements'));
 assert.ok(operatingPlan.includes('Product priority and contribution size are different things'));
