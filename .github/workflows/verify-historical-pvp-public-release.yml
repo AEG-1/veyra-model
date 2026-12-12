@@ -56,11 +56,12 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
           OUTPUT_DIR: ${{ runner.temp }}/veyra-historical-pvp-public
           RECEIPT: ${{ runner.temp }}/public-release-access-receipt.json
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The verifier uses only unauthenticated HTTPS GET requests. Remove
-          # ambient GitHub CLI credentials so this step proves public access.
-          unset GH_TOKEN GITHUB_TOKEN
+          # GITHUB_TOKEN is used only for read-only api.github.com metadata.
+          # download() calls request(asset_url) without a token, so every asset GET is anonymous.
+          unset GH_TOKEN
           python scripts/historical_pvp_corpus/download_release.py \
             --tag "$RELEASE_TAG" \
             --output "$OUTPUT_DIR" \
@@ -107,11 +108,12 @@ jobs:
         shell: bash
         env:
           RECEIPT: ${{ runner.temp }}/wp-a-source-archive-receipt.json
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # No token or credential is supplied to the verifier; its HTTP helper
-          # sends only a user-agent and restricts redirects to GitHub's HTTPS hosts.
-          unset GH_TOKEN GITHUB_TOKEN
+          # GITHUB_TOKEN is sent only to api.github.com for release metadata.
+          # The streamed asset download uses request(asset_url) without a token.
+          unset GH_TOKEN
           python scripts/historical_pvp_corpus/verify_source_archive_release.py \
             --tag dataset \
             --receipt "$RECEIPT"
