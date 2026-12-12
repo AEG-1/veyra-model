@@ -135,15 +135,16 @@ class FakeAbortController {
   }
 }
 
-function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0) {
+function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
+  targetId = 'native-enemy', nativeIdToBattleKey = null) {
   return R245.buildGameClientUseSkillRequestResearch245({
     payload,
-    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: nativeCost }, targetId: 'native-enemy' },
+    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: nativeCost }, targetId },
     pageUserId: 'u-1',
     myBattleSide: 'ally',
     nativeActorId: 'native-ally',
     actorBattleKey: 'ally:1',
-    nativeIdToBattleKey: { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1' },
+    nativeIdToBattleKey: nativeIdToBattleKey || { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1' },
     matchId,
     lastLogId: 12
   });
