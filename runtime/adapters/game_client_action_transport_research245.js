@@ -807,7 +807,7 @@ function createGameClientActionTransportResearch245({
         data = await response.json();
         throwIfRequestDeadlineExpiredResearch245(signal);
         throwIfRequestAbortedResearch245(signal);
-      } catch (cause) {
+      } catch {
         const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
         if (timeoutError) throw timeoutError;
         const abortError = requestAbortErrorForSignalResearch245(signal);
@@ -929,7 +929,7 @@ function createGameClientActionTransportResearch245({
         try {
           data = await response.json();
           throwIfRequestDeadlineExpiredResearch245(signal);
-        } catch (cause) {
+        } catch {
           const timeoutError = requestDeadlineTimeoutForSignalResearch245(signal);
           if (timeoutError) throw timeoutError;
           submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
