@@ -67,7 +67,7 @@ const targetProvider=({roster,actor,skill,context})=>{
   }
  },context);
 };
-const actionEnvelopeProvider=api.createVeyraCurrentViewerActionEnvelopeProviderR453();
+const actionEnvelopeProvider=api.createVeyraCurrentViewerActionEnvelopeProvider();
 const legalActionsProvider=api.createVeyraNativeLegalActionProvider({
  availabilityProvider,targetProvider,actionEnvelopeProvider,
  rulesetId:'r540-blessed-recovery-r182-r453-explicit-outcomes',
