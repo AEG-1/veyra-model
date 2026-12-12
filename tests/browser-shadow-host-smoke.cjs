@@ -143,6 +143,50 @@ async function main() {
     error=>error.code==='VEYRA_BROWSER_ENDPOINT_BLOCKED');
   assert.equal(fetchRequests.length,0,'blocked requests never reach the underlying fetch');
 
+  // Same-origin endpoint binding also rejects URL credentials/fragments and
+  // ambiguous or widened query state before the underlying GET is invoked.
+  const invalidStateGetUrls = [
+    {
+      label: 'same-origin URL userinfo',
+      url: 'https://user@game.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1',
+      code: 'VEYRA_BROWSER_ENDPOINT_BLOCKED'
+    },
+    {
+      label: 'same-origin URL username/password',
+      url: 'https://user:password@game.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1',
+      code: 'VEYRA_BROWSER_ENDPOINT_BLOCKED'
+    },
+    {
+      label: 'same-origin URL fragment',
+      url: stateUrl.href + '#private-fragment',
+      code: 'VEYRA_BROWSER_ENDPOINT_BLOCKED'
+    },
+    {
+      label: 'duplicate pinned match ID',
+      url: stateUrl.href + '&match_id=7002',
+      code: 'VEYRA_BROWSER_STATE_QUERY_INVALID'
+    },
+    {
+      label: 'duplicate log cursor',
+      url: stateUrl.href + '&since_log_id=13',
+      code: 'VEYRA_BROWSER_STATE_QUERY_INVALID'
+    },
+    {
+      label: 'unrecognized state query parameter',
+      url: stateUrl.href + '&debug=1',
+      code: 'VEYRA_BROWSER_STATE_QUERY_INVALID'
+    }
+  ];
+  for (const testCase of invalidStateGetUrls) {
+    await assert.rejects(
+      () => guardedFetch(testCase.url, { method: 'GET' }),
+      error => error.code === testCase.code,
+      testCase.label + ' must reject before a state request'
+    );
+  }
+  assert.equal(fetchRequests.length, 0,
+    'credentialed, fragmented, duplicated or widened state URLs never reach fetch');
+
   const cancellationSignal = { aborted: false };
   await guardedFetch(stateUrl.href, { method: 'GET', signal: cancellationSignal });
   assert.strictEqual(fetchRequests[0].options.signal, cancellationSignal,
