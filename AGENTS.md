@@ -2,6 +2,12 @@
 
 This is the contributor start point. `PLAN.md` defines the product finish line and release authority; issue [#492](https://github.com/AEG-1/veyra-model/issues/492) is the live priority/ownership index; each substantive workstream uses its existing canonical issue and PR. GitHub is the shared project memory, not private chat history.
 
+## Dispatch index ownership and current status
+
+- Treat [#492](https://github.com/AEG-1/veyra-model/issues/492) as the stable dispatch map for product priorities, workstream links, ownership and hard dependencies—not as a shared scratchpad or rolling activity log. Workers must not directly edit the #492 issue body. Propose a durable change in a substantive comment or in the relevant canonical workstream issue; the designated dispatch/index maintainer incorporates approved changes into the index.
+- Keep changing implementation/evidence/blocker status in the relevant canonical workstream issue. The current cross-workstream snapshot belongs in the single maintained status/reference comment linked from #492, not repeated in the index body or as a stream of new status comments. The dispatch/index maintainer updates that comment in place and retains the `<!-- veyra-current-state -->` and `<!-- veyra-dispatch-keep -->` markers so the hourly retention job preserves it.
+- This central-index rule does not prevent workers from editing the canonical workstream issues they own or are maintaining. Those issue bodies remain the authoritative place for their scope, acceptance criteria, evidence, ownership and task-specific status.
+
 ## Start with the live work
 
 1. Read this file and the body of [#492](https://github.com/AEG-1/veyra-model/issues/492).
@@ -25,7 +31,7 @@ Do not bulk-load the full Plan, `docs/`, old issue threads, repository trees or 
 - Group related code, mechanics, data/contracts and tests into a capability-level change. Prefer a complete end-to-end increment over one PR per file, field, skill, helper or checklist item. A PR may touch many files and should be as broad as needed to finish its coherent behavior; split only for genuinely independent work, separate ownership or a material review/safety boundary.
 - Keep one accountable owner and one canonical PR for each coherent deliverable. Parallelize across non-overlapping responsibilities; coordinate before editing the same implementation surface. A PR is an integration boundary, not a quota or a reason to make work artificially small.
 - Keep PR descriptions short and useful: explain the capability/result, important design decision, validation and remaining dependency. Do not write a file-by-file diary, reproduce every commit or describe every small edit. The code, tests and commit history contain implementation detail; the PR body is a handoff summary, not a substitute for doing the work.
-- Use issue bodies for durable scope, acceptance, ownership and current product state. Add comments for substantive evidence, design decisions, reviews or handoffs—not repetitive progress pings. Update an existing summary instead of appending another status log.
+- Use canonical workstream issue bodies for durable scope, acceptance, ownership, evidence and task-specific status. Do not directly edit the central #492 index body; the dispatch/index maintainer updates its stable priorities and dependencies. Add comments for substantive evidence, design decisions, reviews or handoffs—not repetitive progress pings. Update an existing summary instead of appending another status log.
 
 ## Model the game, then integrate the model
 
@@ -34,6 +40,12 @@ The game has rules whether or not the client exposes every rule as a named field
 When several explanations remain plausible, implement comparable alternatives, evaluate them against the same scenarios and use the stable conclusions plus conditional rankings in decisions. Keep the evidence basis and assumptions visible in research/evaluation results, but do not treat an inferred mechanic as inherently untrusted or block ordinary model development just because the server does not explicitly publish it. Scenario counts are not probabilities.
 
 Keep the specific live-action requirements in `PLAN.md` intact: owner-account binding, own fresh turn, required team permission, supported candidate/target/eligibility rules, request identity, reconciliation, kill switch and release authorization. A mechanics hypothesis is model content; it does not itself grant account identity, server permission or action-submission authority. Apply a hold only to the exact live action whose required eligibility/authorization cannot be established, not to unrelated forecasting, simulation or strategic progress.
+
+## Verify execution surfaces and connector capabilities
+
+- Before making automation, integration or a handoff depend on an external operation, verify that the responsible worker's actual tool/connector exposes that operation and has the required permission. Repository access or read access to an API resource does not imply that the connector can invoke every write/action endpoint; for example, a GitHub connector may inspect Actions runs without exposing manual workflow dispatch.
+- Do not create a hidden dependency on an unavailable connector operation or build a speculative workaround around an unverified capability. Prefer an existing, verified execution path; otherwise record the exact missing operation, required tool/permission and owner handoff, then continue independent work.
+- Treat connector limits as execution-surface constraints, not product or architecture limits. Do not reject useful product capabilities solely because one connector cannot exercise them; verify another authorized path before claiming end-to-end completion.
 
 ## Architecture, names and day-to-day engineering
 
@@ -46,6 +58,6 @@ Keep the specific live-action requirements in `PLAN.md` intact: owner-account bi
 
 ## Context and handoff
 
-Keep shared context focused on the current mechanic/model, implementation, useful evidence, decisions and genuine blockers. Do not dump per-file narration or comment history into #492. The hourly retention job trims repetitive history on active work threads while preserving current and explicitly linked information. Add `<!-- veyra-dispatch-keep -->` to a durable decision/evidence comment that must remain preserved even when it is not linked from an issue body. Update the canonical issue body when durable scope, ownership, dependency or product state changes.
+Keep shared context focused on the current mechanic/model, implementation, useful evidence, decisions and genuine blockers. Do not dump per-file narration or comment history into #492. Its body is the stable dispatch map; its one marked status/reference comment is maintained in place by the dispatch/index maintainer. The hourly retention job trims repetitive history on active work threads while preserving marked and explicitly linked information. Add `<!-- veyra-dispatch-keep -->` to durable decision/evidence comments that must remain preserved even when they are not linked from an issue body. Update the canonical workstream issue body when its durable scope, ownership, dependency or product state changes; update #492 only through the dispatch/index maintainer.
 
 The product remains in progress until the full `PLAN.md` acceptance criteria are met. Keep moving across research, mechanics, Engine, training, runtime and browser integration until no independent actionable work remains; never call a narrow work package the finish line.
