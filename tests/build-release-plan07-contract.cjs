@@ -28,8 +28,8 @@ assert.equal(liveManifest.engine.registeredModules, registeredModules.modules.le
   'the live Engine manifest must reflect the current source registry count');
 const distChecksums = new Map(fs.readFileSync(
   path.join(repositoryRoot, 'build/SHA256SUMS_DIST.txt'), 'utf8'
-).trim().split(/\\r?\\n/).map(line => {
-  const match = /^([a-f0-9]{64})  (dist\\/[^ ]+)$/.exec(line);
+).trim().split(/\r?\n/).map(line => {
+  const match = /^([a-f0-9]{64})  (dist\/[^ ]+)$/.exec(line);
   assert.ok(match, 'generated-output checksum rows must use the canonical format');
   return [match[2], match[1]];
 }));
