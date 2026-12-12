@@ -22,12 +22,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Retain useful context and prune superseded comments on active work threads
+      - name: Retain recent context per contributor and prune superseded comments
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_API_URL: ${{ github.api_url }}
           VEYRA_COMMENT_RETENTION: apply
           VEYRA_COMMENT_RETENTION_KEEP_LATEST: '12'
-          VEYRA_COMMENT_RETENTION_RECENT_HOURS: '24'
+          VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR: '3'
         run: node scripts/cleanup-dispatch-comments.js
