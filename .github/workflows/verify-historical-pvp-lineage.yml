@@ -34,7 +34,6 @@ on:
       - docs/PLAN07_FORMULA_AUXILIARY_OBSERVATION_SUPPORT.md
 
 permissions:
-  actions: read
   contents: read
 
 concurrency:
@@ -47,6 +46,9 @@ jobs:
     name: Pinned Parquet/source lineage plus heuristic privacy review (not acceptance)
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Check out the read-only privacy auditor
         uses: actions/checkout@v4
@@ -128,6 +130,8 @@ jobs:
     name: Verify original WP-A source archive with anonymous asset bytes
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
     steps:
       - name: Check out exact PR head without persisting credentials
         uses: actions/checkout@v4
@@ -183,6 +187,8 @@ jobs:
     name: Test read-only lineage and privacy verifiers
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
