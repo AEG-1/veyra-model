@@ -35,6 +35,12 @@ When several explanations remain plausible, implement comparable alternatives, e
 
 Keep the specific live-action requirements in `PLAN.md` intact: owner-account binding, own fresh turn, required team permission, supported candidate/target/eligibility rules, request identity, reconciliation, kill switch and release authorization. A mechanics hypothesis is model content; it does not itself grant account identity, server permission or action-submission authority. Apply a hold only to the exact live action whose required eligibility/authorization cannot be established, not to unrelated forecasting, simulation or strategic progress.
 
+## Verify execution surfaces and connector capabilities
+
+- Before making automation, integration or a handoff depend on an external operation, verify that the responsible worker's actual tool/connector exposes that operation and has the required permission. Repository access or read access to an API resource does not imply that the connector can invoke every write/action endpoint; for example, a GitHub connector may inspect Actions runs without exposing manual workflow dispatch.
+- Do not create a hidden dependency on an unavailable connector operation or build a speculative workaround around an unverified capability. Prefer an existing, verified execution path; otherwise record the exact missing operation, required tool/permission and owner handoff, then continue independent work.
+- Treat connector limits as execution-surface constraints, not product or architecture limits. Do not reject useful product capabilities solely because one connector cannot exercise them; verify another authorized path before claiming end-to-end completion.
+
 ## Architecture, names and day-to-day engineering
 
 - Extend the maintained implementation and shared contracts. Avoid parallel providers, duplicated rule definitions and new framework/registry layers without a demonstrated need.
