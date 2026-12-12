@@ -63,9 +63,9 @@ Use current verified evidence to improve existing contracts, modules, tests and 
 
 ### Parallelism and capacity
 
-Parallel work means **no artificial waiting**, not a fixed number of simultaneous assignments. Pull the next independent, actionable item from #492 when a task finishes or is blocked. Nobody needs the Tech Lead's permission to make routine progress within this Plan.
+Parallel work means **no artificial waiting**, not a fixed number of simultaneous assignments. Use #492 to find the next useful work and to make ownership visible. Nobody needs the Tech Lead's permission to make routine progress within this Plan.
 
-The A–F capability sections and final acceptance checklist remain required outcomes. They are not seven separately staffed projects, a waterfall, or a reason to spread contributors too thin. Start independent research, tests, implementation and integration as soon as there is enough evidence to do useful work safely.
+**Product priority and contribution size are different things.** The A–F sections and §10 define major product outcomes; they do not prescribe the size of an individual worker's task. Any contributor may take an unowned major capability, cross subsystem boundaries and drive it to an integrated result. A contributor may also take a small bug fix, test, cleanup, documentation correction or unblocker when that is the best available contribution. There is no minimum task size and no requirement to label every PR high impact. Do not confine workers to narrow tickets, but do not turn every small fix into a large project either. Keep major product gaps visible while choosing concrete slices that fit evidence, dependencies and capacity.
 
 ### Stage A — Establish the real client and data evidence
 
@@ -90,7 +90,7 @@ The A–F capability sections and final acceptance checklist remain required out
 - Record each important mechanic/field as **observed**, **cross-source corroborated**, **inferred**, **synthetic-only** or **unresolved**.
 - For each unresolved item, record the exact product impact and the next permitted experiment or source needed. Do not make the entire project wait on an unrelated unknown.
 
-**Stage A outputs (not a gate):** #248 and #252 produce reproducible, aggregate-only results from the pinned artifact. Current-client page/script/state-shape evidence is accepted from the explicit owner-approved, versioned GET-only alternative linked in A1 and §10; the 403/no-form Actions runs remain historical diagnostics, not a reason to reopen capture. Action POST/CSRF/server-acceptance semantics and every field not explicitly observed remain unknown and fail closed. No Stage A output is a prerequisite for independent work in Stages B–F; only the exact claim or behavior that depends on an unresolved fact is held.
+**Stage A outputs (not a gate):** reproducible, aggregate-only analysis of the pinned corpus and bounded, source-linked current-client page/state evidence. Stage A does not block independent work in Stages B–F. An unresolved source fact holds only the exact claim or live behavior that depends on it; it does not suspend hypothesis modeling, simulation, forecasting or unrelated implementation.
 
 ### Stage B — Make the game model implementable
 
@@ -214,7 +214,7 @@ For each deliverable, keep one primary owner and one canonical branch/PR. Other 
 
 ### Starting assignments are not permanent roles or the full backlog
 
-The starting threads in §3 and the immediate focus in §11 are starting assignments only. They are not exclusive silos, permanent job descriptions, or the complete list of product work. A worker does not stop, wait for reassignment, or declare their role finished when the starting ticket closes. The Tech Lead may also take or hand off any engineering slice. Anyone may continue into another unowned area when that is the best use of capacity.
+The capability areas in §3 and the live index in #492 describe product priorities and current ownership; they are not exclusive silos, permanent job descriptions, or a complete list of possible contributions. A worker does not stop, wait for reassignment, or declare their role finished when a starting ticket closes. Any contributor may take an unowned major capability end-to-end, move across subsystem boundaries, or choose a smaller engineering task when that is the best useful slice. The Tech Lead may also take or hand off any engineering work.
 
 ### Definition of done
 
@@ -222,7 +222,7 @@ A deliverable is done only against its own acceptance criteria and the applicabl
 
 - **Code/product work:** intended behavior is implemented in the maintained path; focused positive, negative, boundary and relevant regression tests cover it; relevant exact-head checks pass; limitations are stated; and the PR is merged before the change is called shipped. A report, open PR, green preflight or issue closure alone is not completion.
 - **Historical/data work:** exact existing input/artifact identity and code head are recorded; a reproducible query/script produces a real-data result with denominators/row counts; outputs are aggregate-only and privacy-safe; unknowns and limitations are stated. Synthetic tests do not complete a real-data claim.
-- **Current-client capture:** only a positive receipt from the currently approved workflow satisfies a current-client evidence claim. A pre-auth 403/no-form receipt is a blocker record, not successful capture. No permission or route expansion is implied.
+- **Evidence claims:** cite the exact approved receipt and preserve its scope. A failed attempt is not positive evidence; do not infer unobserved fields, semantics or permission, and do not expand collection scope by assumption.
 - **WPR/decision quality:** reproducible leak-safe evaluation, appropriate holdouts, named baselines, sample sizes, uncertainty and calibration/decision metrics are required for qualification; a model fit or synthetic score alone is not enough.
 - **Blocked work:** block only the exact dependent claim. Record the missing fact, one sanitized reproduction, next permitted alternative and independent work continuing. Do not mark the whole lane blocked or finished.
 
@@ -234,7 +234,7 @@ After each accepted deliverable—or when one subtask is blocked—repeat this s
 
 1. Look at unchecked items in §10 and the relevant Stage A–F requirements. Preserve the full product finish line; do not invent goals or shrink it.
 2. Check current #492 and only the relevant active issue/PR, branch head, checks and artifacts. Avoid broad branch archaeology, rereading old comment chains or re-verifying unrelated work.
-3. Pick the highest-impact requirement that is **unfulfilled, unowned and actionable now**. Prefer work that uses existing code/data and advances the release path. A live-capture blocker does not outrank independent Engine, WPR, adapter, test or analysis work that can move.
+3. Pick the best available contribution based on urgency, product leverage, dependency, evidence, risk and capacity. It may be a major unowned capability or a small fix, test, cleanup, documentation change or unblocker that advances one. Keep large product gaps visible and take ownership when they are unowned; do not make every contributor wait for a separate ticket or confine them to tiny tasks. A blocked live-action behavior does not block independent Engine, WPR, adapter, test, analysis or integration work.
 4. Continue in the existing canonical thread when it fits. Add a concise #492 entry only if the slice has no visible owner/thread; create a new issue only for genuinely distinct work needing its own history.
 5. Implement a coherent slice, run its relevant checks once after the batch settles, publish the concrete result/handoff, and repeat.
 
@@ -253,7 +253,7 @@ The repository exists to build VEYRA. Repository maintenance is supporting work,
 - Status-only, hash-only, manifest-only or wording-only commits/PRs with no implementation, evidence or required correction.
 - Repeating a successful workflow, privacy scan, conversion, lineage run or build against unchanged inputs merely to produce a newer run ID.
 - Hashing `PLAN.md`, README, status text, issue bodies, comments or ordinary documentation on every commit.
-- Re-copying the same status into multiple files, issues and PRs. `work/STATUS.md` is one short snapshot; task threads carry actual progress.
+- Re-copying the same status into multiple files, issues and PRs. Issue #492 owns live priorities and ownership; each canonical task thread owns its technical detail and evidence.
 - New branches, tickets, snapshots or checklists that do not represent a distinct deliverable.
 - Running the full Engine build/test suite for a docs-only, status-only or comment-only change.
 - Running full-corpus conversion/privacy/lineage/publication workflows just because a PR was opened.
