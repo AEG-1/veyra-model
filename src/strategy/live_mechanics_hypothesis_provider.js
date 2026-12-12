@@ -1,6 +1,8 @@
 'use strict';
 
-const LiveHypothesisDecision = __require('src/strategy/live_hypothesis_decision.js');
+const LiveHypothesisDecision = typeof __require === 'function'
+  ? __require('src/strategy/live_hypothesis_decision.js')
+  : require('./live_hypothesis_decision.js');
 
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
