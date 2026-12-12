@@ -1,5 +1,7 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const {

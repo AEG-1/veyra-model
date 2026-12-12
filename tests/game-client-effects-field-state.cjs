@@ -11,6 +11,30 @@ const {
   normalizeGameClientBattleState
 } = require('../runtime/adapters/game_client_state_adapter_research244.js');
 
+const { classifySourceFieldState } = require('../runtime/adapters/source_field_state.js');
+
+const sourceFieldStateCases = [
+  [{}, 'field', 'absent'],
+  [{ field: undefined }, 'field', 'undefined'],
+  [{ field: null }, 'field', 'null'],
+  [{ field: '' }, 'field', 'empty_string'],
+  [{ field: '  value  ' }, 'field', 'nonempty_string'],
+  [{ field: Number.NaN }, 'field', 'non_finite_number'],
+  [{ field: 0 }, 'field', 'number_zero'],
+  [{ field: 2 }, 'field', 'number_positive'],
+  [{ field: -2 }, 'field', 'number_negative'],
+  [{ field: true }, 'field', 'boolean_true'],
+  [{ field: false }, 'field', 'boolean_false'],
+  [{ field: [] }, 'field', 'empty_array'],
+  [{ field: [1] }, 'field', 'nonempty_array'],
+  [{ field: {} }, 'field', 'empty_object'],
+  [{ field: { member: true } }, 'field', 'nonempty_object'],
+  [{ field: Symbol('malformed') }, 'field', 'malformed_type']
+];
+for (const [source, field, expected] of sourceFieldStateCases) {
+  assert.equal(classifySourceFieldState(source, field), expected);
+}
+
 const {
   applyCritCurse,
   applyTimedModifier,

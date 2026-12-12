@@ -2,7 +2,7 @@
 
 // Keep the fast, deterministic Node smoke contract grouped by the behavior it
 // protects. Python historical-corpus suites remain attached to their scoped
-// privacy/lineage/release workflows; see docs/CI_AND_TESTS.md.
+// privacy, lineage and release workflow definitions.
 const TEST_GROUPS = Object.freeze({
   mechanics: Object.freeze([
     'tests/shield-damage-formula-support.cjs',

@@ -1,6 +1,8 @@
 
 'use strict';
 
+const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+
 /**
  * Read-only ingestion of the live PvP state endpoint's action-formula snapshots.
  *
@@ -173,22 +175,6 @@ function requiredText(value, path) {
   return String(value);
 }
 
-function sourceFieldState(source, field) {
-  if (!Object.prototype.hasOwnProperty.call(source, field)) return 'absent';
-  const value = source[field];
-  if (value === undefined) return 'undefined';
-  if (value === null) return 'null';
-  if (typeof value === 'string') return value.trim().length === 0 ? 'empty_string' : 'nonempty_string';
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return 'non_finite_number';
-    return value === 0 ? 'number_zero' : value > 0 ? 'number_positive' : 'number_negative';
-  }
-  if (typeof value === 'boolean') return value ? 'boolean_true' : 'boolean_false';
-  if (Array.isArray(value)) return value.length === 0 ? 'empty_array' : 'nonempty_array';
-  if (typeof value === 'object') return Object.keys(value).length === 0 ? 'empty_object' : 'nonempty_object';
-  return 'malformed_type';
-}
-
 function copyMappedFields(source, mapping) {
   const output = {};
   for (const [destination, field] of Object.entries(mapping)) {
@@ -228,8 +214,8 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         // match/turn/side-scoped observation. These remain diagnostic and do
         // not establish the lifecycle between roster polls.
         tokenFieldStates: {
-          tokens: sourceFieldState(rawUnit, 'tokens'),
-          tokensMax: sourceFieldState(rawUnit, 'tokens_max')
+          tokens: classifySourceFieldState(rawUnit, 'tokens'),
+          tokensMax: classifySourceFieldState(rawUnit, 'tokens_max')
         },
         fields: {}
       };
