@@ -1,0 +1,33 @@
+name: VEYRA dispatch comment retention
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: veyra-dispatch-comment-retention
+  cancel-in-progress: true
+
+jobs:
+  retain-dispatch-context:
+    if: ${{ github.repository == 'AEG-1/veyra-model' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prune superseded dispatch comments
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          VEYRA_DISPATCH_CLEANUP: apply
+          VEYRA_DISPATCH_KEEP_LATEST: '12'
+          VEYRA_DISPATCH_RECENT_HOURS: '24'
+        run: node scripts/cleanup-dispatch-comments.js
