@@ -5,7 +5,7 @@ Start from the repository's current state, not private chat history.
 ## Start or resume
 
 1. Read this file.
-2. Read the body only of issue #492. It is the sole live dispatch index. Do not read its old comments by default.
+2. Read the **body only** of [issue #492](https://github.com/AEG-1/veyra-model/issues/492). It is the sole live dispatch index. Do not read its old comments by default.
 3. Check open work assigned to you and pull requests where your review is requested. Inspect the current assignee, branch/head, changed files, unresolved review threads, requested reviewers and latest checks before claiming, reviewing or taking over work.
 
 Choose an actionable, unowned item in #492. If it is already owned, take a separate independent slice or choose another task; do not create a competing branch. Record a claim or real handoff in the canonical thread.
