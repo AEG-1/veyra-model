@@ -194,6 +194,78 @@ async function main() {
   assert.equal(poisonedResult.afterState.find(unit => unit.id === poisonedTarget.id).hp, 233,
     'Math.round(Math.round(1000 * 0.05 * 1.3) * 0.5) is 33');
 
+  // Both explicitly supplied Poison representations must agree. Test both
+  // conflict directions and prove rejection leaves the complete input roster
+  // unchanged.
+  for (const [index, poisonTurns, poisoned] of [[0, 0, true], [1, 1, false]]) {
+    const actor = makeCombatant('conflicting-poison-actor-' + index, 'ally', { className: 'Cleric' });
+    const target = makeCombatant('conflicting-poison-target-' + index, 'ally', {
+      hp: 200, className: 'Paladin'
+    });
+    target.poisonTurns = poisonTurns;
+    target.poisoned = poisoned;
+    const roster = [actor, target];
+    const before = structuredClone(roster);
+    const action = baseAction({
+      actorId: actor.id, targetId: target.id, name: 'Heal', kind: 'heal', cost: 5
+    });
+    action.skill.healRate = 0.05;
+    Object.assign(action, {
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    });
+    assert.throws(
+      () => execute(roster, action, 61010 + index),
+      error => error.code === 'STRATEGY_HEAL_STATUS_STATE_CONFLICT'
+    );
+    assert.deepEqual(roster, before,
+      'conflicting Poison status inputs must reject before any roster mutation');
+  }
+
+  // Matching dual representations remain valid. The explicit boolean remains
+  // a supported fallback only when the turn counter is genuinely absent.
+  const matchingDualActor = makeCombatant('matching-dual-poison-actor', 'ally', { className: 'Cleric' });
+  const matchingDualTarget = makeCombatant('matching-dual-poison-target', 'ally', {
+    hp: 200, className: 'Paladin'
+  });
+  matchingDualTarget.poisonTurns = 1;
+  matchingDualTarget.poisoned = true;
+  const matchingDualAction = baseAction({
+    actorId: matchingDualActor.id, targetId: matchingDualTarget.id, name: 'Heal', kind: 'heal', cost: 5
+  });
+  matchingDualAction.skill.healRate = 0.05;
+  Object.assign(matchingDualAction, {
+    healMultiplier: 1.3,
+    healMultiplierComplete: true,
+    healMultiplierStage: 'pre_poison'
+  });
+  const matchingDualResult = execute(
+    [matchingDualActor, matchingDualTarget], matchingDualAction, 61012
+  );
+  assert.equal(matchingDualResult.afterState.find(unit => unit.id === matchingDualTarget.id).hp, 233);
+
+  for (const [index, poisoned] of [false, true].entries()) {
+    const actor = makeCombatant('boolean-only-poison-actor-' + index, 'ally', { className: 'Cleric' });
+    const target = makeCombatant('boolean-only-poison-target-' + index, 'ally', {
+      hp: 200, className: 'Paladin'
+    });
+    delete target.poisonTurns;
+    target.poisoned = poisoned;
+    const action = baseAction({
+      actorId: actor.id, targetId: target.id, name: 'Heal', kind: 'heal', cost: 5
+    });
+    action.skill.healRate = 0.05;
+    Object.assign(action, {
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    });
+    const result = execute([actor, target], action, 61013 + index);
+    assert.equal(result.afterState.find(unit => unit.id === target.id).hp, poisoned ? 233 : 265,
+      'boolean-only Poison fallback must retain its existing active/inactive behavior');
+  }
+
   // Missing state-derived multiplier fails closed before the caller's roster
   // is committed; no neutral multiplier is silently substituted.
   const blockedActor = makeCombatant('blocked-heal-actor', 'ally', { className: 'Cleric' });

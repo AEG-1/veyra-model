@@ -580,6 +580,15 @@ function applySkillHeal(target, { rate = 0.05, healMultiplier, healMultiplierCom
     error.field = 'poisonTurns|poisoned';
     throw error;
   }
+  // When both representations are explicitly present they describe the same
+  // recipient status. Reject disagreement rather than silently selecting one.
+  if (hasPoisonTurns && hasPoisonedFlag
+      && ((target.poisonTurns > 0) !== target.poisoned)) {
+    const error = new Error('Skill Heal requires consistent recipient Poison state when both representations are present');
+    error.code = 'STRATEGY_HEAL_STATUS_STATE_CONFLICT';
+    error.field = 'poisonTurns|poisoned';
+    throw error;
+  }
   if (!Object.prototype.hasOwnProperty.call(target, 'miracleThreadHealCut')) {
     const error = new Error('Skill Heal requires explicit recipient Miracle Thread reduction state');
     error.code = 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE';
@@ -601,7 +610,7 @@ function applySkillHeal(target, { rate = 0.05, healMultiplier, healMultiplierCom
   if (!target.alive) return { source, status: 'target_not_alive', rawHeal: 0, healed: 0, ignored: true };
   const rawHeal = jsRound(target.maxHP * rate);
   const amplifiedHeal = jsRound(rawHeal * healMultiplier);
-  const poisoned = Number(target.poisonTurns || 0) > 0 || target.poisoned === true;
+  const poisoned = hasPoisonTurns ? target.poisonTurns > 0 : target.poisoned === true;
   const miracleThreadReduced = Number(target.miracleThreadHealCut || 0) > 0;
   const afterPoison = poisoned ? jsRound(amplifiedHeal * 0.5) : amplifiedHeal;
   const appliedInput = miracleThreadReduced ? jsRound(afterPoison * 0.5) : afterPoison;
