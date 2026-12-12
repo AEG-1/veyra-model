@@ -15,6 +15,9 @@ assert.ok(agentInstructions.startsWith('# VEYRA agent landing page'));
 assert.ok(agentInstructions.includes('`PLAN.md` defines the product finish line and release authority'));
 assert.ok(agentInstructions.includes('the live priority/ownership index'));
 assert.ok(agentInstructions.includes('Every contributor researches and implements'));
+assert.ok(agentInstructions.includes('There is no minimum task size'));
+assert.ok(agentInstructions.includes('Product priorities describe the larger outcomes; task scope describes the concrete slice'));
+assert.ok(agentInstructions.includes('take ownership of an unowned major gap and drive it end-to-end'));
 assert.ok(agentInstructions.includes('There are no exclusive silos or fixed role boundaries'));
 assert.ok(agentInstructions.includes('Do not wait for the Tech Lead, owner, reviewer, another agent or a new assignment'));
 assert.ok(agentInstructions.includes('An absent or inactive contributor is not a dependency'));
@@ -83,14 +86,20 @@ for (const file of descriptiveModules) {
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
-assert.ok(operatingPlan.includes('**Fail closed:** stale/mismatched/malformed/ambiguous state'));
-assert.ok(operatingPlan.includes('unknown legality, actor mismatch or missing permission means do not submit'));
+assert.ok(operatingPlan.includes('**Live action eligibility:** stale/mismatched/malformed/ambiguous state'));
+assert.ok(operatingPlan.includes('unknown legality, actor mismatch or missing permission means do not submit that action'));
 assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live writes'));
 assert.ok(operatingPlan.includes('Hypotheses are a first-class live and offline decision capability'));
 assert.ok(operatingPlan.includes('Live hypothesis-conditioned forecasts/recommendations are expected product behavior'));
 assert.ok(operatingPlan.includes('production activation and any controlled live test remain disabled until the exact release candidate meets the release criteria in §10 and the owner authorizes that release'));
-assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
+
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
+assert.ok(operatingPlan.includes('Product priority and contribution size are different things'));
+assert.ok(operatingPlan.includes('Any contributor may take an unowned major capability'));
+assert.ok(!operatingPlan.includes('Before PR #255 is merged'));
+assert.ok(!operatingPlan.includes('## 11. Initial execution focus'));
+assert.ok(!operatingPlan.includes('Credentialed source capture remains a separate workflow'));
+assert.ok(!operatingPlan.includes('work/STATUS.md is one short snapshot'));
 assert.ok(operatingPlan.includes('[Issue #492]'));
 assert.ok(!operatingPlan.includes('issues/148'), 'the active Plan must not point at the retired dispatch ID');
 assert.equal(report.schema, 'veyra.repository_consumer_audit.v2');
