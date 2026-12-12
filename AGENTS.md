@@ -1,54 +1,42 @@
-# VEYRA agent instructions
+# VEYRA contributor operating contract
 
-This is the contributor operating contract. Work from the current repository and governing product plan, not private chat history.
+This file defines how contributors work in this repository. `PLAN.md` is the product, evidence and release authority; issue [#492](https://github.com/AEG-1/veyra-model/issues/492) is the compact live priority/ownership index; the canonical task issue/PR contains implementation detail. Do not use private chat history as repository authority.
 
-## Start and orient
+## Start with the smallest useful context
 
 1. Read this file.
-2. Read the **body only** of [issue #492](https://github.com/AEG-1/veyra-model/issues/492). It is the live coordination index, not a serial checklist.
-3. Open the canonical issue or PR for the work you will touch. Check current ownership, exact branch/head and feedback that applies to that head.
+2. Read the **body only** of [#492](https://github.com/AEG-1/veyra-model/issues/492).
+3. Open the canonical issue/PR for the deliverable and verify its current branch, head and applicable feedback.
+4. Read only the relevant `PLAN.md` sections and exact source/test/workflow ranges needed to act.
 
-Do not preload or bulk-read `docs/`. It is a supplemental evidence/reference archive, not another authority layer or worker-start reading list. Read one narrowly relevant section only when `PLAN.md`, the implementation and tests leave a concrete question unanswered; prefer exact source, focused test and current runtime receipt. Never paste an entire issue history, comment stream, repository tree or large evidence file into the working context. Fetch only the relevant issue body and latest actionable feedback; search first, then open the few exact files/line ranges needed. Summarize durable findings in the canonical PR and reuse them rather than re-reading/reposting them.
+Do not bulk-load `docs/`, the full Plan, issue/PR comment histories, repository trees or generated audit inventories. `docs/` is an evidence/reference archive, not a worker-start reading list. Search first; open only the few files/ranges that answer a concrete implementation question. Reuse durable findings from the canonical PR instead of rereading or reposting them. `work/STATUS.md` is a compatibility pointer, not a status source.
 
-`PLAN.md` is the product authority. Read only the sections relevant to the work. Open the chosen task and its actual dependencies; do not scan every issue, PR, comment or document. Choose an actionable slice in #492, or take an independent slice adjacent to owned work. Keep one canonical issue/PR and one accountable owner per coherent deliverable; use separate PRs for independent parallel deliverables. `work/STATUS.md` is a compatibility pointer, not a status source. Do not create another queue, start page or status source.
+## Deliver product progress
 
-## Keep delivering toward the product
+- Prefer maintained-path implementation, meaningful regression tests, evidence-backed mechanic coverage, integration or removal of a proven dependency. Analysis must end in code, executable evidence, an integrated decision, or a precise external/evidence boundary plus the next independent action.
+- Do not substitute status updates, checklists, repeated inventories, branch/hash syncs, cosmetic churn or workflow reruns for progress.
+- Keep work parallel where paths and dependencies are independent. One coherent deliverable has one accountable owner and one canonical issue/PR. A pending review, absent contributor or running job blocks only the exact dependent action; continue independent work and take over from published GitHub state.
+- The Tech Lead is hands-on and coordinates **and implements**. Routine engineering choices and independent work do not wait for a lead or owner. Owner input is reserved for product-direction amendments and final production/release authorization explicitly assigned by `PLAN.md`.
+- Validate the exact final PR head with the checks that its changed paths require. Reuse unchanged successful checks/artifacts. A skipped job is not a pass; report `NOT_APPLICABLE`, `NOT_RUN` or `BLOCKED` accurately. Retry only a failed job after understanding its cause.
 
-The finish line is the complete product in `PLAN.md`: an installable, reliable browser userscript backed by the maintained decision Engine, evidence-backed action coverage, strong decision/WPR quality, safe own-account/own-turn execution, observability, recovery and controlled release.
+## Evidence and live-action boundaries
 
-- Choose work that makes tangible progress: implement behavior, resolve evidence gaps, add meaningful regression coverage, integrate a deliverable or remove a real dependency. Do not stop at a status update, checklist, branch sync or blocker report.
-- Work in parallel on independent deliverables. #492 is a compact priority/ownership index, not a one-at-a-time queue, manual-dispatch gate or activity feed. One coherent deliverable has one accountable owner and one PR; independent, non-overlapping deliverables should proceed in parallel PRs. An assignment establishes accountability, not exclusive ownership of an entire area.
-- A small uncertainty or dependency may block only the exact action that needs it. Record the limitation once, then move directly to the next useful independent implementation, research, test, review or integration task. Do not repeatedly investigate, restate or debate a minor blocker while useful work is available. Never let one unresolved detail become a project-wide stop.
-- Do not wait for an absent contributor, pending review or running workflow before doing independent work. Address substantive feedback on the exact current head; an approval on an older head is not current approval. While a review is pending, keep progressing elsewhere.
-- Avoid activity without product progress: status/hash/manifest/wording-only PRs, duplicate tickets, serial sync commits, redundant workflow runs and repeated copies of the same status. Reuse successful results when inputs are unchanged. Do not post routine progress pings or per-file updates to #492; update the index only when durable ownership, priority, a real dependency or product state changes. Put implementation details in the canonical issue/PR and report only milestone outcomes, actionable blockers or handoffs.
-- Use protected-branch PRs and validate the final exact head with relevant path-scoped checks. A skipped check is not a pass. Retry only a failed job once its cause is understood.
+- Bind every live decision to the authenticated owner account, same-response match/actor/target, fresh own turn, supported candidate legality and the required server permission. Never act for a teammate/opponent or start matchmaking unattended.
+- Fail closed on stale, malformed, ambiguous, mismatched or unknown state. Preserve absent, null, empty, zero and false as distinct observations. Reconcile an ambiguous outcome with fresh state before any retry.
+- Hypotheses are a first-class live and offline analysis capability. They may score the **same independently verified candidate set** across labelled worlds and inform a conditional choice among those candidates. They may not create/certify candidates or infer legality, costs/readiness, actor/target identity, permission, transport semantics or write authorization.
+- Keep observed, corroborated, inferred-hypothesis, simulator-assumption and unresolved evidence distinct. Scenario counts are not probabilities. Actual terminal outcomes may enter a separate value-learning stream only with decision-time and outcome provenance; human actions/winners are not optimal-action labels.
+- Production submission and activation remain disabled until every `PLAN.md` §10 gate is satisfied and the owner authorizes the exact release.
 
-## Tech Lead is a hands-on engineering role
+## Architecture and repository changes
 
-The Tech Lead coordinates **and implements throughout**: set priorities/interfaces, split independent work into parallel deliverables, review and integrate PRs, take over stalled work, remove real bottlenecks, and personally continue code, test and evidence implementation. Do not become a dispatcher or status monitor. Do not wait for assigned contributors or pending reviews before starting the next independent slice.
+- Keep one implementation per responsibility. Extend the existing contract/provider/Engine path; do not create parallel catalogs or duplicate resolvers. Preserve real boundaries: browser transport vs. mechanics, runtime vs. research, and player bundle vs. training pipeline.
+- Use descriptive names for new active files. Do not add issue/PR/date/research-number suffixes to new implementation names. Migrate legacy names only with consumer, test, documentation and workflow updates.
+- Inspect consumers before moving/deleting. Keep useful provenance/history; remove only files proven unused. Versioned evidence, manifests and seed inputs are not disposable because they are old or large.
+- Use the maintained generators for module registries, checksums and bundles. Never hand-edit generated artifacts; run focused tests and verify the generated outputs after source changes.
+- Keep raw player/account data, credentials, cookies, authorization/CSRF values, raw Parquet rows and private inventory out of committed or public artifacts. See `PLAN.md` §2 and the relevant evidence contract only when the task needs them.
 
-Every contributor may research, implement, test, review, pair, integrate or take over work anywhere within the Plan. Coordinate ownership to prevent conflicting edits, not to create permission gates. Analysis is not a stopping point: close each investigation with a code change, executable test/artifact, integrated decision, or a precise irreducible evidence boundary plus the next independent implementation slice. Include source references, alternatives and counterexamples; do not ship shallow path inventories or repeated status summaries as progress. Do not reserve independent PR creation for the Tech Lead—parallel PRs are expected when changes do not overlap.
+## Context and handoff
 
-Make routine engineering decisions autonomously. Owner input is reserved for decisions the Plan explicitly assigns to the owner: product direction/Plan changes and final release/production activation authorization. Do not ask the owner to decide ordinary naming, refactoring, testing, integration, sequencing or recovery choices.
+Keep worker context on the current implementation, model/mechanics, focused tests and real blockers—not per-file narration or historical review chatter. Do not post routine progress pings or per-file updates to #492. Update its body only for durable priority, ownership, dependency or product-state changes; do not append routine comments. The scheduled retention workflow prunes only eligible old comments on #492.
 
-## Evidence, live hypotheses and learning
-
-Missing or unobserved mechanics do not stop offline research or live decision analysis. Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states; never mutate source evidence. Build alternatives from historical data and current same-response live logs with actor/target/skill/turn/cursor/before-after context, record assumptions and counterexamples, and run each alternative in a separate cloned world. Report invariant findings and what changes across worlds. In a live decision, evaluate the same independently established candidate set in every world and surface conditional scores/rankings/ranges; hypotheses may inform strategic selection among those candidates immediately. They may not invent legality, actor/target identity, cost eligibility, permissions or write authorization. A candidate whose own legality depends on an unproven mechanic stays withheld.
-
-Use subsequent ordered logs, current-state snapshots and actual terminal results to support or refute hypotheses. Retain exact cursor/provenance and privacy-minimize the learning record. Actual outcomes may train a separate outcome-value stream when decision-time features and terminal-label provenance are complete; human actions/winners are never optimal-action labels. Keep observed, corroborated, inferred-hypothesis, simulator-assumption and unresolved claims distinct; scenario counts/frequency are not probabilities. Hypothesis-only rows never count as corroborated coverage/qualification. Promotion to a corroborated mechanic requires the evidence → semantic contract → single maintained Engine path → positive/negative/boundary/interaction tests chain; a generic approval alone changes no evidence class. Follow `PLAN.md` §2 and `docs/EVIDENCE_AND_QUALIFICATION.md`.
-
-## Live action and release safety
-
-The locked `PLAN.md` boundary is mandatory. Before a live write, bind the authenticated owner account, same-response match/actor/target, fresh own turn, confirmed legal candidate and required server permission. Fail closed on stale, malformed, mismatched, ambiguous or unknown live state. Reconcile uncertain outcomes before retry. Never submit for a teammate/opponent or promote an offline hypothesis into live authority.
-
-An unresolved live-write fact blocks only that write or claim. Continue independent product and offline evidence work. Production submission/activation remain disabled until every Plan §10 release criterion is met and the owner authorizes release.
-
-## Names and structure
-
-Use descriptive domain names for active files, exported functions and classes. Do not add issue, PR, date, R-number or research-number prefixes/suffixes to new implementation names. Keep provenance in evidence IDs, schema versions, immutable receipts and tests.
-
-Keep one implementation per responsibility. Merge successive fragments/private helpers when the complete consumer and test migration is clean. Keep real boundaries separate, such as browser transport vs Engine mechanics and training vs runtime. Inspect consumers before moving code; update imports, tests, source references and workflows together. Use maintained generators for registries, checksums and bundles. Never mass-rename or delete by pattern or filename alone.
-
-## Handoff and context budget
-
-Leave the canonical issue/PR recoverable with the result, exact branch/head, changed behavior, relevant checks/skips, remaining limitation and one useful next step. Keep it factual; do not create another status document. The live dispatch body is the current summary; do not append routine updates beneath it. Periodically prune obsolete dispatch comments while preserving the latest compact status and durable links in the body. Keep contributor context on implementation, model mechanics and tests—not per-file narration, review history retained by GitHub, minor wording or repeated inventories.
+A PR description must leave the work recoverable: product outcome, canonical task, changed behavior/paths, exact head, relevant checks (including skips/failures), limitations and one concrete next step. Do not create another status document or duplicate the PR history.
