@@ -219,6 +219,30 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     ...input, turnNo: 5, eventEvidence: mismatchedTurnEvidence
   }), null, 'a turn/evidence mismatch clears retained hypotheses');
   assert.equal(mismatchedTurnSession.getStatus().activeRecipientCount, 0);
+
+  const actorChangeSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  actorChangeSession(input);
+  assert.equal(actorChangeSession({
+    ...input, actorId: 'warrior-2', turnNo: 5, eventEvidence: otherActorBatch
+  }), null, 'retained evidence is scoped to the actor that started the session');
+  assert.equal(actorChangeSession.getStatus().activeRecipientCount, 0);
+
+  const remappedSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  remappedSession(input);
+  const swappedBattleKeys = {
+    'paladin-1': 'ally:2',
+    'warrior-2': 'ally:1',
+    'rogue-1': 'enemy:1'
+  };
+  assert.equal(remappedSession({
+    ...input, turnNo: 5, eventEvidence: otherActorBatch,
+    nativeIdToBattleKey: swappedBattleKeys
+  }), null, 'retained actor and recipient keys must still resolve to the same native units');
+  assert.equal(remappedSession.getStatus().activeRecipientCount, 0);
 }
 
 console.log('Live mechanics hypothesis provider contract passed: ordered Aegis log creates scoped recipient/clock worlds without overwriting explicit source state.');
