@@ -810,6 +810,7 @@ function evaluateDeadProtectorReviveWorld(policy) {
   assert.equal(reviveResult.revived, true);
   assert.equal(world.protector.alive, true);
   assert.equal(world.protector.hp, 50);
+  const hpImmediatelyAfterRevive = world.protector.hp;
   const linkAfterRevive = structuredClone(world.recipient.aegisProtections);
   const revivedProtectorHit = resolveEngineAction(
     world, world.incomingEnemy, world.recipient, 'Slash'
@@ -832,14 +833,15 @@ function evaluateDeadProtectorReviveWorld(policy) {
     },
     revive: {
       revived: reviveResult.revived,
-      hpAfter: world.protector.hp,
+      hpAfter: hpImmediatelyAfterRevive,
       linkCountAfterRevive: linkAfterRevive.length
     },
     nextIncomingHit: {
       redirected: Boolean(redirect),
       protectorId: redirect ? String(redirect.protectorId) : null,
       recipientDealt: revivedProtectorHit.damage.target.dealt,
-      protectorDealt: redirect ? redirect.protectorResult.dealt : null
+      protectorDealt: redirect ? redirect.protectorResult.dealt : null,
+      protectorHpAfter: world.protector.hp
     },
     scoreStatus: 'not_scored_unknown_live_lifecycle',
     actionScores: null,
