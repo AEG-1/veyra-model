@@ -181,16 +181,21 @@ function createLiveMechanicsHypothesisSession({
       .map(([nativeId, battleKey]) => [String(battleKey), String(nativeId)]));
     const units = new Map(roster.map(unit => [String(unit?.id ?? ''), unit]));
     const actionRowsByLogId = new Map();
+    const ambiguousActionLogIds = new Set();
     for (const row of [...evidence.attackObservations, ...evidence.supportObservations]) {
       if (!Number.isSafeInteger(Number(row?.logId)) || !row?.actor?.key
           || typeof row?.skill?.name !== 'string' || !row.skill.name.trim()) continue;
       const logId = Number(row.logId);
+      if (ambiguousActionLogIds.has(logId)) continue;
+      const observation = { logId, actorKey: String(row.actor.key), skillName: row.skill.name };
       const prior = actionRowsByLogId.get(logId);
-      if (!prior) actionRowsByLogId.set(logId, {
-        logId,
-        actorKey: String(row.actor.key),
-        skillName: row.skill.name
-      });
+      if (!prior) {
+        actionRowsByLogId.set(logId, observation);
+      } else if (prior.actorKey !== observation.actorKey
+          || prior.skillName !== observation.skillName) {
+        actionRowsByLogId.delete(logId);
+        ambiguousActionLogIds.add(logId);
+      }
     }
     const actionRows = [...actionRowsByLogId.values()].sort((a, b) => a.logId - b.logId);
     const newAegisRows = evidence.supportObservations
