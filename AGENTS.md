@@ -35,7 +35,7 @@ Make routine engineering decisions autonomously. Owner input is reserved for dec
 
 Missing or unobserved mechanics do not stop offline research. Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states; never mutate source evidence. Build sourced alternatives from actor/target/turn/event/before-after context, record assumptions and counterexamples, and run each alternative in a separate offline cloned world. Report invariant findings and what changes across worlds. An incomplete hypothesis set may still produce scoped comparative results. Scenario counts and historical frequencies are not probabilities.
 
-Keep observed, corroborated, inferred-hypothesis, simulator-assumption and unresolved claims distinct. A hypothesis-only result is not proof of game rules, a legal candidate, production recommendation or qualification. Follow `PLAN.md` §2 and `docs/EVIDENCE_AND_QUALIFICATION.md`.
+Keep observed, corroborated, inferred-hypothesis, simulator-assumption and unresolved claims distinct. The eventual userscript may expose a clearly labelled, research-only hypothesis-analysis mode with scenario-conditioned outcomes/ranking ranges. Its values must not enter live legal-candidate generation, action recommendations or selection for submission, submission eligibility, server-authorization checks or transport, and must remain outside training labels/metrics and qualification. Promotion requires independent evidence validation through the evidence → semantic contract → single maintained Engine path → positive/negative/boundary/interaction tests chain; approval alone does not change an evidence class. Follow `PLAN.md` §2 and `docs/EVIDENCE_AND_QUALIFICATION.md`.
 
 ## Live action and release safety
 
