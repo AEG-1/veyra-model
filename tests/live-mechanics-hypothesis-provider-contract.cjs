@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { buildLiveMechanicsHypothesisSet } = require('../src/strategy/live_mechanics_hypothesis_provider.js');
+const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 
 const roster = [
   { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
@@ -37,7 +38,8 @@ const input = {
   actorId: 'paladin-1',
   currentRoster: structuredClone(roster),
   nativeIdToBattleKey,
-  eventEvidence: structuredClone(eventEvidence)
+  eventEvidence: structuredClone(eventEvidence),
+  decisionModule: LiveHypothesisDecision
 };
 const set = buildLiveMechanicsHypothesisSet(input);
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
