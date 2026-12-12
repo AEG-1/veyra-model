@@ -87,12 +87,172 @@ jobs:
           cache: npm
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Refresh registered candidate WPR source and deterministic targets
+      - name: Refresh registered source paths and deterministic build targets
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           refresh_args=()
+          is_engine_module() {
+            [[ "$1" =~ ^(data|research|runtime|src|training)/.+\\.(js|json)$ ]]
+          }
+          registry_has() {
+            node -e 'const r=require("./build/module-registry.json"); process.exit(r.modules.some(row => row.id === process.argv[1]) ? 0 : 1)' "$1"
+          }
+
+          # Keep the registry in sync with adds, deletes and renames. For a
+          # rename, preserve the former source path as metadata while moving
+          # every runtime/build reference to the descriptive path.
+          if [[ -n "${BASE_SHA:-}" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            while IFS=      - name: Verify generated source and build artifacts are committed
+        run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
+      - name: Export generated outputs when the committed manifest is stale
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-generated-build-refresh-${{ github.sha }}
+          path: |
+            build/module-registry.json
+            SHA256SUMS_SOURCE.txt
+            build/SHA256SUMS_DIST.txt
+            dist/veyra-engine-kernel-r508.cjs
+            dist/veyra-player-decision-kernel-r508.js
+            dist/veyra-headless-runtime-r508.cjs
+          if-no-files-found: error
+          retention-days: 7
+      - name: Exercise R550, R273, R369 and explicit not-run lock path
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npm run test:training-evaluation
+      - name: Emit exact v3 Gate 0 draft lock proposal (does not create roots)
+        env:
+          DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+        run: |
+          node scripts/plan07_stage_d_training_run.js --write-lock "$DRAFT_LOCK_PATH"
+          node -e "
+            const fs = require('node:fs');
+            const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
+            if (lock.status !== 'draft_pending_issue_488_approval'
+                || lock.executionAuthorized !== false
+                || lock.frozenScope !== 'training_only_development'
+                || lock.r557.rootGeneratorVersion !== 'r557.3'
+                || lock.dataAccess.training !== true
+                || lock.dataAccess.modelSelection !== false
+                || lock.dataAccess.calibration !== false
+                || lock.dataAccess.finalTest !== false
+                || lock.dataAccess.productionSubmission !== false
+                || lock.dataAccess.productionActivation !== false) {
+              throw new Error('draft Gate 0 lock is not the exact unapproved training-only proposal');
+            }
+            process.stdout.write(JSON.stringify({
+              status: lock.status,
+              executionAuthorized: lock.executionAuthorized,
+              identitySha256: lock.identitySha256,
+              stageDProtocolSha256: lock.protocolIdentity.stageDProtocolSha256,
+              lockSha256: lock.lockSha256,
+              rootGeneratorVersion: lock.r557.rootGeneratorVersion,
+              trainingSeedCount: lock.r557.trainingSeedIds.length,
+              cellCount: lock.cells.length,
+              dataAccess: lock.dataAccess
+            }, null, 2) + '\\n');
+          "
+      - name: Upload the exact draft lock for independent review
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-gate0-draft-lock-${{ github.sha }}
+          path: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
+          if-no-files-found: error
+          retention-days: 30
+
+  training-lock-presence:
+    name: Check whether both independent Stage D entry receipts have been published
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    outputs:
+      lock_present: ${{ steps.presence.outputs.lock_present }}
+      coverage_receipt_present: ${{ steps.presence.outputs.coverage_receipt_present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: presence
+        name: Detect the committed Gate 0 lock and R489 candidate-coverage receipt
+        shell: bash
+        run: |
+          if test -s data/plan07_stage_d_training_run_lock_r557_v3.json; then
+            echo "lock_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "lock_present=false" >> "$GITHUB_OUTPUT"
+          fi
+          if test -s data/plan07_stage_d_candidate_coverage_receipt_r489.json; then
+            echo "coverage_receipt_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "coverage_receipt_present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  training-root-development:
+    name: R557 v3 training roots → R273 self-play → R369 initial fits
+    if: ${{ needs.training-lock-presence.outputs.lock_present == 'true' && needs.training-lock-presence.outputs.coverage_receipt_present == 'true' }}
+    needs: [training-evaluation-validation, training-lock-presence]
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install exact package dependency graph
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify registered source and deterministic headless build
+        run: npm run build:verify
+      - name: Validate independent #488 Gate 0 and #489 candidate-coverage approvals before roots
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/plan07_stage_d_training_run.js --check-entry-gates
+      - name: Run the training partition only
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p training/generated-training-data
+          node scripts/plan07_stage_d_training_run.js \
+            --output training/generated-training-data/plan07-r557-v3-training-run.json
+      - name: Upload immutable training development receipt and model artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-plan07-r557-v3-training-${{ github.sha }}
+          path: training/generated-training-data/plan07-r557-v3-training-run.json
+          if-no-files-found: ignore
+          retention-days: 90
+\\t' read -r status first second; do
+              case "$status" in
+                R*)
+                  old_path="$first"
+                  new_path="$second"
+                  if is_engine_module "$old_path" && is_engine_module "$new_path" && registry_has "$old_path"; then
+                    if ! registry_has "$new_path"; then
+                      refresh_args+=(--add "$new_path" --old-id "$old_path")
+                    fi
+                    refresh_args+=(--remove "$old_path")
+                  fi
+                  ;;
+                A*)
+                  new_path="$first"
+                  if is_engine_module "$new_path" && ! registry_has "$new_path"; then
+                    refresh_args+=(--add "$new_path")
+                  fi
+                  ;;
+                D*)
+                  old_path="$first"
+                  if is_engine_module "$old_path" && registry_has "$old_path"; then
+                    refresh_args+=(--remove "$old_path")
+                  fi
+                  ;;
+              esac
+            done < <(git diff --find-renames --name-status "$BASE_SHA" "$GITHUB_SHA")
+          fi
+
           for module in src/strategy/live_hypothesis_decision.js src/strategy/live_mechanics_hypothesis_provider.js; do
-            if ! node -e 'const r=require("./build/module-registry.json"); process.exit(r.modules.some(row => row.id === process.argv[1]) ? 0 : 1)' "$module"; then
+            if ! registry_has "$module"; then
               refresh_args+=(--add "$module")
             fi
           done
