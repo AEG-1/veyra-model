@@ -527,7 +527,6 @@ function auditRepository(root = ROOT) {
     let classification;
     if (/^(?:history|archive)\//.test(file) || /\/(?:archive|historical)\//.test(file)) {
       classification = 'explicit_historical_archive';
-    }
     } else if (file.startsWith('.github/workflows/')) {
       classification = 'workflow_entrypoint';
     } else if (file.startsWith('.github/')) {
