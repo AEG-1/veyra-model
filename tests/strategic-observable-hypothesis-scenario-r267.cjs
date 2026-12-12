@@ -793,3 +793,286 @@ assert.equal(baseline.initialState[0].side, 'ally',
 
   console.log('R267 Judgment Seal expiry comparison passed: dead-applier baseline remains R173-quarantined; clearing is a separate visible hypothesis; two hidden clock-owner alternatives share an actor-visible root and remain incomplete, probability-free, synthetic and unqualified');
 }
+
+
+// Heal remains source-unresolved when the current-viewer GET response supplies no
+// same-decision pre-Poison multiplier/provenance or typed recipient Poison state.
+// Keep those fields missing in the baseline, then evaluate explicit synthetic
+// completions through the maintained native Engine transition. These values are
+// not evidence of a live formula or current action eligibility.
+{
+  const api = require('../dist/veyra-headless-runtime-r508.cjs');
+  const { createNativeActionTransition } = global.__require('src/core/native_transition.js');
+  const { RandomStream } = global.__require('src/core/random_triggers.js');
+  const transition = createNativeActionTransition({
+    publicEventProjector: ({ result }) => [{ heal: structuredClone(result.heal) }]
+  });
+
+  function makeHealFixtureUnit(id, className, hp, tokens) {
+    const unit = api.effects.makeCombatant({
+      id,
+      side: 'ally',
+      class: className,
+      position: id === 'r267-heal-cleric' ? 1 : 2,
+      hp,
+      maxHP: 1000,
+      shield: 0,
+      tokens,
+      tokensMax: 40,
+      advancedResourceName: 'Grace',
+      resource: 100,
+      resourceMax: 100,
+      armorPenBuff: 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      attackCore: 100,
+      attackEquipment: 0,
+      petAttackContribution: 0,
+      defenseCore: 5,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0
+    });
+    unit.tokensMax = 40;
+    unit.miracleThreadHealCut = 0;
+    return unit;
+  }
+
+  const actor = makeHealFixtureUnit('r267-heal-cleric', 'Cleric', 1000, 40);
+  const target = makeHealFixtureUnit('r267-heal-recipient', 'Paladin', 500, 0);
+  // The accepted GET evidence does not type-map these recipient status fields.
+  // Delete the fixture defaults so missing remains missing in the baseline.
+  delete target.poisonTurns;
+  delete target.poisoned;
+  assert.equal(Object.hasOwn(target, 'poisonTurns'), false);
+  assert.equal(Object.hasOwn(target, 'poisoned'), false);
+  assert.equal(target.miracleThreadHealCut, 0,
+    'Miracle Thread is an explicit synthetic zero held constant to isolate the earlier stages');
+
+  const baselineScenario = {
+    scenarioId: 'r267-heal-pre-poison-multiplier',
+    sourceMatchId: 'r267-synthetic-heal-context',
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 200,
+    scenarioStartedAtMs: 110,
+    randomSeed: 267040,
+    initialActorId: actor.id,
+    initiativeOrder: [actor.id, target.id],
+    syntheticOnly: true,
+    initialState: [actor, target]
+  };
+  const multiplierField = 'r267HypothesisPrePoisonHealMultiplier';
+  const hypotheses = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-heal-pre-poison-multiplier-and-poison-state',
+    baselineScenario,
+    hypothesisGroups: [
+      {
+        id: 'pre-poison-composite-multiplier',
+        rationale: 'The accepted current-viewer GET receipt retains skill descriptor/effect shapes but no same-decision pre-Poison Heal multiplier or provenance. The maintained Engine describes a complete pre-Poison composite multiplier and gives 1.30x and 1.5625x only as illustrative values; neither value is promoted to an observed or universal rule.',
+        evidenceRefs: [
+          'docs/evidence/current-client/manual-devtools-2026-12-08.json',
+          'src/core/native_transition.js',
+          'src/core/effects.js',
+          'PLAN.md'
+        ],
+        options: [
+          {
+            id: 'multiplier-remains-unobserved',
+            assumption: 'Keep the pre-Poison composite multiplier absent; the Engine must reject Heal rather than assume 1.0.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'illustrative-composite-1-30',
+            assumption: 'Synthetic sensitivity value 1.30, matching one illustrative Engine example only; not a live observation or universal class factor.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            patches: [{
+              unitId: target.id,
+              path: [multiplierField],
+              op: 'set',
+              value: 1.30
+            }]
+          },
+          {
+            id: 'illustrative-composite-1-5625',
+            assumption: 'Synthetic sensitivity value 1.5625, matching another illustrative Engine example only; not a live observation or universal class factor.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            patches: [{
+              unitId: target.id,
+              path: [multiplierField],
+              op: 'set',
+              value: 1.5625
+            }]
+          }
+        ]
+      },
+      {
+        id: 'recipient-poison-state',
+        rationale: 'The accepted GET receipt does not expose a typed recipient Poison ledger. Aggregate poison_healing_reduction_active co-occurrence lacks a proven actor/recipient mapping; the Engine applies its separate Poison reduction after the pre-Poison Heal multiplier.',
+        evidenceRefs: [
+          'docs/evidence/current-client/manual-devtools-2026-12-08.json',
+          'src/core/effects.js',
+          'src/core/native_transition.js',
+          'PLAN.md'
+        ],
+        options: [
+          {
+            id: 'recipient-poison-remains-unobserved',
+            assumption: 'Keep recipient Poison state absent; a multiplier hypothesis alone does not complete the Heal input.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'recipient-explicitly-unpoisoned',
+            assumption: 'Synthetic comparison where the target has an explicit zero Poison-turn counter.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            patches: [{
+              unitId: target.id,
+              path: ['poisonTurns'],
+              op: 'set',
+              value: 0
+            }]
+          },
+          {
+            id: 'recipient-explicitly-poisoned',
+            assumption: 'Synthetic comparison where the target has one active Poison turn.',
+            evidenceClass: 'simulator_assumption',
+            confidenceBand: 'unrated',
+            patches: [{
+              unitId: target.id,
+              path: ['poisonTurns'],
+              op: 'set',
+              value: 1
+            }]
+          }
+        ]
+      }
+    ]
+  });
+
+  assert.equal(hypotheses.coverage.theoreticalScenarioCount, 9);
+  assert.equal(hypotheses.coverage.generatedScenarioCount, 9);
+  assert.equal(hypotheses.coverage.complete, false,
+    'the authored alternatives are a bounded hypothesis set, not proof of exhaustiveness');
+  assert.equal(hypotheses.hiddenStateSet.complete, false);
+  assert.equal(hypotheses.coverage.probabilitiesAssigned, false);
+  assert.equal(hypotheses.scenarios.every(world => world.hypothesisOnly === true
+    && world.syntheticOnly === true), true);
+  assert.equal(Object.hasOwn(target, multiplierField), false,
+    'hypothesis patches must not mutate the observed baseline');
+  assert.equal(Object.hasOwn(target, 'poisonTurns'), false);
+  assert.equal(Object.hasOwn(target, 'poisoned'), false);
+
+  function runHeal(world) {
+    const worldActor = world.initialState.find(unit => unit.id === actor.id);
+    const worldTarget = world.initialState.find(unit => unit.id === target.id);
+    const hasMultiplier = Object.hasOwn(worldTarget, multiplierField);
+    const action = {
+      actionId: 'r267-heal:' + world.scenarioId,
+      actorId: worldActor.id,
+      targetId: worldTarget.id,
+      targetIds: [],
+      skill: { name: 'Heal', kind: 'heal', cost: 5, ultimate: false },
+      tokenTransition: {
+        cost: 5,
+        gain: 0,
+        max: 40,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: false
+      },
+      resourceTransition: null,
+      resourceTransitionDeclared: true,
+      turnBonus: 1,
+      turnBonusDeclared: true,
+      healMultiplier: hasMultiplier ? worldTarget[multiplierField] : undefined,
+      healMultiplierComplete: hasMultiplier,
+      healMultiplierStage: 'pre_poison'
+    };
+    return transition(world.initialState, action, {
+      rng: new RandomStream(267040),
+      eventKey: world.scenarioId
+    });
+  }
+
+  const completed = [];
+  const rejected = [];
+  for (const world of hypotheses.scenarios) {
+    const worldTarget = world.initialState.find(unit => unit.id === target.id);
+    const hasMultiplier = Object.hasOwn(worldTarget, multiplierField);
+    const hasPoisonState = Object.hasOwn(worldTarget, 'poisonTurns')
+      || Object.hasOwn(worldTarget, 'poisoned');
+
+    if (!hasMultiplier) {
+      let error;
+      try {
+        runHeal(world);
+      } catch (caught) {
+        error = caught;
+      }
+      assert.ok(error, 'a missing pre-Poison multiplier must reject the Heal transition');
+      assert.equal(error.code, 'STRATEGY_HEAL_MULTIPLIER_INCOMPLETE');
+      rejected.push({ scenarioId: world.scenarioId, code: error.code });
+      continue;
+    }
+    if (!hasPoisonState) {
+      let error;
+      try {
+        runHeal(world);
+      } catch (caught) {
+        error = caught;
+      }
+      assert.ok(error, 'a missing recipient Poison ledger must reject the Heal transition');
+      assert.equal(error.code, 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE');
+      rejected.push({ scenarioId: world.scenarioId, code: error.code });
+      continue;
+    }
+
+    const result = runHeal(world);
+    assert.deepEqual(result.uncertainty, []);
+    assert.equal(result.events.length, 1);
+    const heal = result.events[0].heal;
+    assert.ok(heal);
+    assert.equal(heal.rawHeal, 50, 'the captured base remains 5% of target max HP');
+    assert.equal(heal.healMultiplier, worldTarget[multiplierField]);
+    assert.equal(heal.healMultiplierStage, 'pre_poison');
+    assert.equal(heal.miracleThreadReduced, false,
+      'the separate Miracle Thread stage remains explicitly zero in this fixture');
+    assert.equal(heal.appliedInput, heal.afterPoison);
+    assert.equal(result.afterState.find(unit => unit.id === target.id).hp, 500 + heal.appliedInput);
+    assert.equal(result.afterState.find(unit => unit.id === actor.id).tokens, 35);
+    completed.push({
+      multiplier: heal.healMultiplier,
+      poisonTurns: worldTarget.poisonTurns,
+      rawHeal: heal.rawHeal,
+      amplifiedHeal: heal.amplifiedHeal,
+      afterPoison: heal.afterPoison,
+      appliedHeal: heal.appliedInput
+    });
+  }
+
+  assert.equal(rejected.length, 5,
+    'all combinations with an unknown multiplier or unknown recipient Poison state remain unscored');
+  assert.equal(completed.length, 4);
+  const values = new Map(completed.map(row =>
+    [String(row.multiplier) + ':' + String(row.poisonTurns), row]));
+  assert.equal(values.get('1.3:0')?.amplifiedHeal, 65);
+  assert.equal(values.get('1.3:0')?.afterPoison, 65);
+  assert.equal(values.get('1.3:1')?.amplifiedHeal, 65);
+  assert.equal(values.get('1.3:1')?.afterPoison, 33,
+    'the 50% Poison reduction is rounded after the composite multiplier');
+  assert.equal(values.get('1.5625:0')?.amplifiedHeal, 78);
+  assert.equal(values.get('1.5625:0')?.afterPoison, 78);
+  assert.equal(values.get('1.5625:1')?.amplifiedHeal, 78);
+  assert.equal(values.get('1.5625:1')?.afterPoison, 39);
+  assert.equal(Math.min(...completed.map(row => row.appliedHeal)), 33);
+  assert.equal(Math.max(...completed.map(row => row.appliedHeal)), 78);
+
+  console.log('R267 Heal sensitivity passed: 9 bounded cloned worlds; 4 fully specified Engine transitions yield 33–78 applied HP, 5 incomplete worlds remain fail-closed; multiplier → Poison ordering preserved, Miracle Thread fixed at synthetic zero; no probabilities or qualification.');
+}
