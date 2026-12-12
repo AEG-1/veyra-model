@@ -28,15 +28,19 @@ assert.ok(agentInstructions.includes('A skipped check is not a pass'));
 assert.ok(agentInstructions.includes('Use maintained generators for registries, checksums and bundles'));
 assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states'));
 assert.ok(agentInstructions.includes('run each alternative in a separate offline cloned world'));
+assert.ok(agentInstructions.includes('same independently established candidate set in every world'));
+assert.ok(agentInstructions.includes('actual outcomes may train a separate outcome-value stream'));
 assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
-assert.ok(agentInstructions.includes('research-only hypothesis-analysis mode'));
+assert.ok(agentInstructions.includes('hypotheses may inform strategic selection among those candidates immediately'));
 assert.ok(agentInstructions.includes('approval alone does not change an evidence class'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
 assert.ok(operatingPlan.includes('**Fail closed:** stale/mismatched/malformed/ambiguous state'));
 assert.ok(operatingPlan.includes('unknown legality, actor mismatch or missing permission means do not submit'));
-assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live actions and irreversible/security-sensitive operations'));
+assert.ok(operatingPlan.includes('The strict fail-closed boundary remains mandatory for live writes'));
+assert.ok(operatingPlan.includes('Hypotheses are a first-class live and offline decision capability'));
+assert.ok(operatingPlan.includes('Live hypothesis-conditioned forecasts/recommendations are expected product behavior'));
 assert.ok(operatingPlan.includes('production activation and any controlled live test remain disabled until the exact release candidate meets the release criteria in §10 and the owner authorizes that release'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 assert.ok(operatingPlan.includes('LOCKED EXECUTION BASELINE'));
