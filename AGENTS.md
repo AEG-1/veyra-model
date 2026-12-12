@@ -8,6 +8,8 @@ This is the contributor operating contract. Work from the current repository and
 2. Read the **body only** of [issue #492](https://github.com/AEG-1/veyra-model/issues/492). It is the live coordination index, not a serial checklist.
 3. Open the canonical issue or PR for the work you will touch. Check current ownership, exact branch/head and feedback that applies to that head.
 
+Do not preload or bulk-read `docs/`. It is a supplemental evidence/reference archive, not another authority layer or worker-start reading list. Read one narrowly relevant section only when `PLAN.md`, the implementation and tests leave a concrete question unanswered; prefer the exact source, test, generated receipt or workflow as current truth. Historical crosswalks are evidence context, not a requirement to read before ordinary implementation.
+
 `PLAN.md` is the product authority. Read only the sections relevant to the work. Open the chosen task and its actual dependencies; do not scan every issue, PR, comment or document. Choose an actionable slice in #492, or take an independent slice adjacent to owned work. Keep one canonical issue/PR and one accountable owner per coherent deliverable; use separate PRs for independent parallel deliverables. `work/STATUS.md` is a compatibility pointer, not a status source. Do not create another queue, start page or status source.
 
 ## Keep delivering toward the product
