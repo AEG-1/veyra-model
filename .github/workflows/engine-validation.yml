@@ -3,7 +3,6 @@ name: VEYRA Engine validation
 on:
   pull_request:
     branches: [main]
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -26,7 +25,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Detect cumulative R508 Engine
+      - name: Detect archived reference Engine
         id: detect
         shell: bash
         run: |
@@ -46,17 +45,18 @@ jobs:
             echo "modular_source_present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Verify compact project home
+      - name: Verify repository entry points
         run: |
+          test -s AGENTS.md
           test -s PLAN.md
-          test -s README.md
-          test -s CONTRIBUTING.md
           test -s .github/SECURITY.md
           test -s docs/ENGINE_AND_SOURCE_CONTRACT.md
           test -s docs/MODULAR_BUILD_ARCHITECTURE.md
           test -s docs/EVIDENCE_AND_QUALIFICATION.md
           test -s work/STATUS.md
           test -s work/CURRENT_ENGINE.json
+          test ! -e README.md
+          test ! -e CONTRIBUTING.md
           test ! -e docs/archive
           test ! -e newfolder
           test ! -e training/receipts/R455_GATE_A_TRAINING.json
@@ -67,18 +67,15 @@ jobs:
         run: |
           node -e "const m=require('./work/CURRENT_ENGINE.json'); if(m.plan?.id!=='VEYRA-OPERATING-PLAN-07'||m.plan?.path!=='PLAN.md'||m.plan?.state!=='locked_execution_baseline') process.exit(1); if(m.schema!=='veyra.current_engine_manifest.v1') process.exit(1);"
 
-      - name: Detect whether modular or legacy Engine inputs changed
+      - name: Detect whether Engine inputs changed
         id: changed
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            changed="$(git ls-files)"
-          elif [[ "$EVENT_NAME" == "pull_request" ]]; then
+          if [[ -n "$PR_BASE_SHA" ]]; then
             changed="$(git diff --name-only "$PR_BASE_SHA"...HEAD)"
           elif [[ "$BEFORE_SHA" =~ ^0+$ ]]; then
             changed="$(git ls-files)"
@@ -87,19 +84,16 @@ jobs:
           fi
 
           printf '%s\n' "$changed" > "$RUNNER_TEMP/changed-paths.txt"
-
           node scripts/engine-validation-paths.js "$RUNNER_TEMP/changed-paths.txt"
 
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            echo "Manual validation dispatch: full relevant Engine validation requested."
-          elif [[ "$(cat "$RUNNER_TEMP/changed-paths.txt")" == "" ]]; then
+          if [[ "$(cat "$RUNNER_TEMP/changed-paths.txt")" == "" ]]; then
             echo "No changed paths detected; expensive validation will be skipped."
           else
             echo "Changed paths detected; expensive validation runs only when Engine inputs changed."
           fi
 
-  engine-validation:
-    name: R508 syntax and retained suites
+  legacy-validation:
+    name: Archived reference Engine syntax and retained suites
     needs: repository-preflight
     if: ${{ needs.repository-preflight.outputs.engine_present == 'true' && needs.repository-preflight.outputs.legacy_changed == 'true' }}
     runs-on: ubuntu-latest
@@ -109,7 +103,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify exact legacy Engine identity
+      - name: Verify exact archived reference identity
         run: |
           node <<'NODE'
           const fs = require('node:fs');
@@ -117,20 +111,20 @@ jobs:
           const manifest = JSON.parse(fs.readFileSync('work/CURRENT_ENGINE.json', 'utf8'));
           const engine = 'Veyra_Headless_Automator_R508.cjs';
           const stat = fs.statSync(engine);
-          if (stat.size !== manifest.engine.bytes) throw new Error('R508 byte count mismatch');
+          if (stat.size !== manifest.engine.bytes) throw new Error('Reference Engine byte count mismatch');
           if (crypto.createHash('sha256').update(fs.readFileSync(engine)).digest('hex') !== manifest.engine.sha256) {
-            throw new Error('R508 SHA-256 mismatch');
+            throw new Error('Reference Engine SHA-256 mismatch');
           }
           NODE
       - name: Syntax check
         run: node --check Veyra_Headless_Automator_R508.cjs
-      - name: R508 fast suite
+      - name: Run retained fast suite
         run: node Veyra_Headless_Automator_R508.cjs --test fast
-      - name: R508 slow suite
+      - name: Run retained slow suite
         run: node Veyra_Headless_Automator_R508.cjs --test slow --shard 1/1
 
   modular-source-validation:
-    name: R508 modular integrity, builds and smoke tests
+    name: Modular Engine integrity, build and smoke tests
     needs: repository-preflight
     if: ${{ needs.repository-preflight.outputs.modular_source_present == 'true' && needs.repository-preflight.outputs.modular_changed == 'true' }}
     runs-on: ubuntu-latest
@@ -142,7 +136,7 @@ jobs:
           node-version: 22
       - name: Verify source integrity, deterministic builds, generated checksums and syntax
         run: npm run build:verify
-      - name: Run module smoke and equivalence tests
+      - name: Run Engine test groups
         run: npm run test:smoke
       - name: Confirm release build remains fail-closed
         shell: bash

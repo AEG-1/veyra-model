@@ -1,0 +1,31 @@
+name: Test sanitized release review
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/test-sanitized-release-review.yml
+      - scripts/review_release_capture.py
+      - tests/test_review_release_capture.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sanitized-release-review-contract
+  cancel-in-progress: true
+
+jobs:
+  scanner-contracts:
+    name: Test redaction and structural scanner contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run scanner contract tests
+        run: python -m unittest discover -s tests -p 'test_review_release_capture.py' -v

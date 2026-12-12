@@ -1,4 +1,4 @@
-name: Historical PvP release packager tests
+name: Historical PvP release package tests
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
       - "scripts/historical_pvp_corpus/download_release.py"
       - "tests/test_historical_pvp_release_packaging.py"
       - "tests/test_historical_pvp_release_download.py"
-      - ".github/workflows/verify-historical-pvp-public-release.yml"
+      - ".github/workflows/verify-source-archive.yml"
       - ".github/workflows/test-historical-pvp-release-packager.yml"
       - ".github/workflows/publish-historical-pvp-dataset.yml"
   pull_request:
@@ -17,7 +17,7 @@ on:
       - "scripts/historical_pvp_corpus/package_release.py"
       - "scripts/historical_pvp_corpus/download_release.py"
       - "tests/test_historical_pvp_release_download.py"
-      - ".github/workflows/verify-historical-pvp-public-release.yml"
+      - ".github/workflows/verify-source-archive.yml"
       - "tests/test_historical_pvp_release_packaging.py"
       - ".github/workflows/test-historical-pvp-release-packager.yml"
       - ".github/workflows/publish-historical-pvp-dataset.yml"
@@ -36,7 +36,7 @@ jobs:
           python-version: "3.11"
       - name: Install pinned Parquet tooling
         run: python -m pip install pyarrow==18.1.0
-      - name: Compile packager, downloader and tests
+      - name: Compile package builder, downloader and tests
         run: python -m py_compile scripts/historical_pvp_corpus/package_release.py scripts/historical_pvp_corpus/download_release.py tests/test_historical_pvp_release_packaging.py tests/test_historical_pvp_release_download.py
-      - name: Run release packaging tests
+      - name: Run package tests
         run: python -m unittest discover -s tests -p "test_historical_pvp_release_*.py" -v

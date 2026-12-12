@@ -1,0 +1,68 @@
+name: Verify WP-A source archive access
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/verify-source-archive.yml
+      - scripts/historical_pvp_corpus/download_release.py
+      - scripts/historical_pvp_corpus/verify_source_archive_release.py
+      - tests/test_historical_pvp_release_download.py
+      - tests/test_historical_pvp_source_archive_release.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: veyra-source-archive-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: false
+
+jobs:
+  verify-source-archive:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    name: Verify public source bytes and pinned SHA-256
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out exact PR head without persisting credentials
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run source-archive verification contracts
+        run: |
+          python -m py_compile scripts/historical_pvp_corpus/verify_source_archive_release.py tests/test_historical_pvp_source_archive_release.py
+          python -m unittest discover -s tests -p "test_historical_pvp_source_archive_release.py" -v
+
+      - name: Fetch source bytes anonymously and verify exact identity
+        shell: bash
+        env:
+          RECEIPT: ${{ runner.temp }}/source-archive-receipt.json
+          VEYRA_GITHUB_API_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The API token is used only for api.github.com metadata. The asset
+          # downloader invokes its request path without a token.
+          unset GH_TOKEN GITHUB_TOKEN
+          python scripts/historical_pvp_corpus/verify_source_archive_release.py \
+            --tag dataset \
+            --receipt "$RECEIPT"
+          {
+            echo "## Source archive verification"
+            echo
+            cat "$RECEIPT"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Retain only the sanitized metadata receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-archive-verification-${{ github.event.pull_request.number }}
+          path: ${{ runner.temp }}/source-archive-receipt.json
+          if-no-files-found: error
+          retention-days: 30

@@ -1,47 +1,70 @@
-# VEYRA agent instructions
+# VEYRA working agreement
 
-Start from the repository's current state, not private chat history.
+## Authority and vocabulary
 
-## Start or resume — the only default reads
+- `PLAN.md` is the single product, evidence, safety and acceptance authority. It defines the finished browser userscript, own-account/own-turn behaviour, evidence classes, hard live-action boundary and release criteria.
+- Issue [#492](https://github.com/AEG-1/veyra-model/issues/492) is the single live work queue. Its body identifies priorities and ownership; the relevant issue/PR thread contains technical decisions and handoff evidence.
+- This file defines how contributors work. Technical references in `docs/` explain a specific contract; they do not create another product plan, priority list or approval gate.
+- The Tech Lead coordinates, implements, reviews and integrates. The role is an active engineering responsibility, not a human dependency or a reason to wait for routine decisions.
 
-1. Read this file.
-2. Read the **body only** of [issue #492](https://github.com/AEG-1/veyra-model/issues/492). It is the sole live dispatch index. Do not read its old comments by default.
-3. Check other issues, pull requests if they need your review or what they are working on cursory. They might have changed.
+Use the same evidence terms everywhere:
 
-Choose an actionable, unowned item in #492. If it is already owned, take a separate independent slice or choose another task; do not create a competing branch. Record a claim or real handoff in the canonical thread.
+| Term | Meaning |
+|---|---|
+| **Observed** | Directly present in an identified source, response or controlled run. Preserve source identity and exact field state. |
+| **Corroborated** | Independently represented evidence agrees with the observation. |
+| **Inferred hypothesis** | A contextual explanation proposed because direct evidence is incomplete. |
+| **Simulator assumption** | An explicit input used only in an isolated offline world. |
+| **Unresolved** | Available evidence does not distinguish the alternatives. |
 
-**Do not preload** The docs directory, history, every open issue/PR, or old coordination comments. work/STATUS.md is a required compatibility pointer only; it is not a status source. #492 is the sole live queue. PLAN.md is the governing contract. Read relevant sections when changing product behavior, evidence interpretation, acceptance, safety or release. Read a technical reference only when the task needs it. Do not create another start page, queue or status snapshot.
+Do not use “verified”, “legal”, “current”, “accepted” or “authorized” as synonyms for a successful test or plausible hypothesis. A check can validate code without validating a game mechanic.
 
-## Keep work moving
+## Start, resume and integrate
 
-- One coherent deliverable has one canonical issue, one accountable owner and one feature PR. Use checklists inside it; do not create tickets/PRs for individual fields, files, hashes or status refreshes.
-- A review, workflow or missing fact blocks only the exact dependent action or claim. Continue independent work and publish useful partial results.
-- Never duplicate an existing source of truth, registry, test harness, workflow or dashboard without demonstrating a missing consumer or capability.
-- Use protected-branch PRs. Validate the exact pushed head. Reuse checks and artifacts when their inputs are unchanged. A skipped check is not a pass.
-- Generate registries, checksums and bundles with the maintained generator; never hand-edit generated output.
+1. Read this file and the body of #492.
+2. Inspect only the task's canonical issue/PR, owner, latest head, current-main base, review requests, comments, checks and reusable artifacts. Read the relevant Plan section and technical reference.
+3. Continue from the latest published branch, commit or artifact. Do not recreate already completed work or repeat an unchanged scan merely to obtain a new run ID.
+4. Claim work in the canonical issue before editing. If it is already owned, coordinate a takeover or choose a genuinely separate requirement; never overwrite another contributor's branch.
+5. Keep one coherent deliverable under one canonical issue and one integration PR. Do not create parallel micro-PRs for individual files, fields, hashes, workflow runs or status changes. Finish, review and integrate the active PR before opening another integration PR. Related fixes belong together.
+6. A review, run or missing fact blocks only the exact integration or claim that depends on it. Continue independent implementation and research, but do not multiply PRs to disguise waiting.
+7. Validate the exact pushed head. Reuse checks when their source, inputs and permissions are unchanged. A skipped check is not a pass.
+8. Make commits that change product capability, evidence quality, maintainability, tests or security. Do not publish status-only commits, status-only PRs or duplicate handoff documents.
 
-## Evidence analysis and offline hypothesis simulation
+The Tech Lead should remove concrete blockers and contribute implementation. Do not make contributors wait for a person, a full census, an unrelated review or a workflow that is not needed for their task.
 
-The Tech Lead coordinates priorities/interfaces, removes bottlenecks, reviews and integrates, and may implement directly. The lead is a force multiplier, not a gate; routine technical decisions and independent work do not wait for the lead.
-- Every contributor may research, implement, test, review, pair, integrate or take over work anywhere in the repository. Assignments establish accountability, not exclusive roles.
-- No person is a project dependency. When someone is absent, continue independent work. Take over from their last published branch, commit or artifact; announce the takeover in #492 and the canonical thread, update ownership where useful, and preserve the original branch. Returning contributors resume from current published state and coordinate rather than overwrite.
-- A pending review or running Actions job blocks only the integration or claim that depends on it. Do not wait idly; do independent work and reuse successful artifacts for unchanged inputs
-  
-- **Missing fields do not stop research.** Preserve the exact distinction among absent, null, empty, zero, false, malformed and stale. Missing is not zero, false, no effect or proof that an event did not happen.
-- Analyze the full pinned corpus or a deterministic, declared partition with denominators. Profile event families, then compare same-match/same-turn context and independent representations. Reuse pinned conversions; do not reconvert unchanged inputs.
-- When a mechanic field is missing, create sourced hypotheses from observable behavior and context: event kind, actor/target relations, turn/sequence, roster state, resources/effects, before/after outcomes, related fields and known Engine behavior. Record source references, mapping, assumptions, alternatives, counterexamples and confidence. Include “unknown” as an alternative when appropriate.
-- Run each alternative in a separate **offline cloned world**. Never write inferred values into source evidence or mutate the baseline. Report invariant results, hypothesis-sensitive rankings/outcome ranges, and unmodeled alternatives. An incomplete hypothesis set still produces scoped comparative results. Do not infer probabilities from scenario counts or raw frequency.
-- Keep observed/corroborated facts, inferred hypotheses, simulator assumptions, Engine implementation and live authorization distinct. Hypothesis-only scenarios do not count as verified legal candidates, production recommendations or qualification/training metrics unless independently validated under the Plan.
+## Historical evidence and offline hypotheses
 
+**A missing field is a research uncertainty, not a stop-work condition.** Missing, null, empty, zero, false, malformed and stale are distinct source states. Never normalize one into another without an explicit, tested rule.
 
-## Live action and release boundary
+When a mechanic or field is not directly observed:
 
-The locked `PLAN.md` live-authorization boundary is mandatory. Fail closed for stale, mismatched, malformed or ambiguous state; unknown legality; actor mismatch; or missing server permission. Never submit a proxy action or turn a simulator hypothesis into live authority.
+- Continue useful analysis of the available pinned corpus or a deterministic, declared partition. State denominators, source identity, joins, exclusions and unclassified cases.
+- Use event kind, actor/target relationships, turn/sequence, roster state, resources/effects, before/after outcomes, related fields, maintained Engine behaviour and contradictory examples to form explicit alternatives.
+- Preserve the baseline unchanged. Run each alternative in a separate cloned world; record source references, mapping, assumptions, alternatives, counterexamples and confidence.
+- Include an unresolved/unknown alternative. Mark an incomplete hypothesis space as incomplete; still report invariant findings, rankings/ranges and sensitivity. Do not infer probabilities or scenario weights from raw frequency or scenario counts.
+- Keep hypotheses and simulator assumptions out of source evidence. Never describe a hypothesis as an observed game rule.
 
-When a live action depends on an unknown, continue the independent source/evidence and implementation work needed to resolve it. Do not stop unrelated offline research, and do not bypass a live gate while the exact fact remains unresolved. Production submission and activation remain disabled until the complete Plan §10 release criteria and explicit owner authorization are satisfied.
+This is the safe intent of the earlier #586 proposal: analysis continues when direct fields are missing. It does **not** authorize hypotheses in live legality, candidate coverage, production recommendations or qualification metrics. Promotion requires the applicable independent evidence/corroboration and Plan acceptance path; a generic approval is not evidence.
+
+Internal aggregate research may continue while privacy or publication review is open. Keep raw player/account identifiers, names, private inventory, raw Parquet rows, session material, cookies, authorization/CSRF values and credentials out of committed files, logs and public artifacts. Use sanitized aggregate receipts.
+
+## Live action and release
+
+The live path remains fail-closed. Before any character action, bind the authenticated owner account and fresh match/turn/side/actor/target from the same response; establish candidate legality and the relevant server permission; use request identity/idempotency; reconcile ambiguous outcomes before retry; retain the kill switch and rollback path. Never act for a teammate or opponent, start matchmaking unattended, or substitute a simulator value for current authority.
+
+A live unknown blocks only the action that depends on it. Continue the source, evidence and implementation work that could resolve it; never bypass the live predicate.
+
+Routine CI, tests and evidence verification must be automatic and repeatable. Do not use manual dispatch as a general progress mechanism. The sole retained manual dispatch is the explicitly authorized, irreversible dataset publisher; it requires the exact acceptance receipt token and all Plan release checks. Never dispatch it to test progress or to create a status artifact.
+
+## Repository structure and naming
+
+- Put code in its semantic domain: `src/core`, `src/actions`, `src/strategy`, `runtime/adapters`, `ui/src`, `research`, `training`, `data`, `scripts`.
+- Use descriptive file names based on responsibility and public functions based on behaviour. Do not add R-number, research-number, issue-number, plan-stage or contributor prefixes/suffixes to new file names or exported function names.
+- Keep experiment/run/issue/version identity in structured metadata, evidence references and versioned schemas where compatibility requires it—not in the module's everyday name. Do not change a published schema or compatibility identifier as a cosmetic rename.
+- Use camelCase for JavaScript functions, snake_case for Python functions/modules, and kebab-case for workflows. Test names describe the behaviour and boundary being tested.
+- A rename is a graph migration: update every import, registry entry, generator/builder target, test list, workflow path, documentation link and manifest in the same change. Use the maintained source/build generator. Never hand-edit generated bundles, registries or checksums.
+- Keep one source of truth for product authority (`PLAN.md`), contributor procedure (`AGENTS.md`) and live priorities (#492). Do not reintroduce root onboarding/status documents that repeat them.
 
 ## Handoff
 
-Leave the canonical issue/PR recoverable: outcome, owner, branch and exact head; changed paths/results; checks and skips; source/artifact identities; assumptions and limitations; exact blocker (if any); and **one next action**. A standalone status snapshot is not a deliverable. A branch sync is useful when it enables current-main integration or exact-head validation, not as a substitute for implementation.
-
-**Manual dispatch is never a general progress gate.** The connector cannot invoke it.
+Update the canonical issue/PR with the implemented outcome, owner, branch and exact head; changed paths; tests and actual pass/skip states; relevant artifact/source identities; remaining limitations; and one next action. A handoff reports useful evidence—it is not a substitute for the implementation.
