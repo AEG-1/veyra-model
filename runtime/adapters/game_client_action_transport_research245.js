@@ -742,7 +742,6 @@ function projectActionResponseOutcomeResearch245({
   turnNo,
   httpOk,
   requestId,
-  request,
   responseMatchIdentityVerified = false,
   identityUnverified = false
 } = {}) {
@@ -750,8 +749,7 @@ function projectActionResponseOutcomeResearch245({
     matchId,
     turnNo,
     httpOk: Boolean(httpOk),
-    requestId,
-    request
+    requestId
   };
 
   if (classification === 'rejected') {
@@ -801,7 +799,6 @@ function projectActionResponseOutcomeResearch245({
       result: Object.freeze({
         status: 'accepted',
         ...shared,
-        matchIdentity: request && request.matchIdentity ? request.matchIdentity : null,
         responseMatchIdentityStatus: responseMatchIdentityVerified
           ? 'verified_against_request'
           : 'not_emitted_request_identity_retained',
@@ -1038,7 +1035,7 @@ function createGameClientActionTransportResearch245({
         // the server-provided text and response object never leave this layer.
         const outcome = projectActionResponseOutcomeResearch245({
           classification: 'rejected', data, matchId: matchKey, turnNo: turn.turnNo,
-          httpOk: Boolean(response && response.ok), requestId, request
+          httpOk: Boolean(response && response.ok), requestId
         });
         if (outcome.invalidateCsrfToken) csrfByMatch.delete(matchKey);
         return outcome.result;
@@ -1050,7 +1047,7 @@ function createGameClientActionTransportResearch245({
         submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
         return projectActionResponseOutcomeResearch245({
           classification: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
-          httpOk: Boolean(response && response.ok), requestId, request
+          httpOk: Boolean(response && response.ok), requestId
         }).result;
       }
       let responseMatchIdentity = null;
@@ -1062,14 +1059,14 @@ function createGameClientActionTransportResearch245({
         submissionLedger.markUnknown(matchKey, turn.turnNo, request.sinceLogId);
         return projectActionResponseOutcomeResearch245({
           classification: 'ambiguous', matchId: matchKey, turnNo: turn.turnNo,
-          httpOk: Boolean(response && response.ok), requestId, request,
+          httpOk: Boolean(response && response.ok), requestId,
           identityUnverified: true
         }).result;
       }
       submissionLedger.markAccepted(matchKey, turn.turnNo, request.sinceLogId);
       return projectActionResponseOutcomeResearch245({
         classification: 'accepted', matchId: matchKey, turnNo: turn.turnNo,
-        httpOk: Boolean(response && response.ok), requestId, request,
+        httpOk: Boolean(response && response.ok), requestId,
         responseMatchIdentityVerified: Boolean(responseMatchIdentity)
       }).result;
     } catch (error) {
