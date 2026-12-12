@@ -1,7 +1,10 @@
 'use strict';
 
 const REPOSITORY = 'AEG-1/veyra-model';
-const DISPATCH_ISSUE_NUMBER = 492;
+
+// Active canonical work threads only. Closed predecessor/evidence archives
+// (for example #252) remain untouched.
+const RETENTION_ISSUE_NUMBERS = Object.freeze([492, 489, 488, 487, 491, 564, 494, 495, 496]);
 const PIN_MARKERS = ['<!-- veyra-dispatch-keep -->', '<!-- keep -->'];
 
 function positiveInteger(value, fallback, label, maximum) {
@@ -11,9 +14,10 @@ function positiveInteger(value, fallback, label, maximum) {
   }
   return parsed;
 }
+
 function requireEnvironment(environment = process.env) {
   if (environment.GITHUB_REPOSITORY !== REPOSITORY) {
-    throw new Error('dispatch retention is restricted to ' + REPOSITORY);
+    throw new Error('comment retention is restricted to ' + REPOSITORY);
   }
   const token = environment.GITHUB_TOKEN || environment.GH_TOKEN;
   if (typeof token !== 'string' || !token.trim()) {
@@ -22,11 +26,14 @@ function requireEnvironment(environment = process.env) {
   return {
     token,
     apiUrl: String(environment.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, ''),
-    keepLatest: positiveInteger(environment.VEYRA_DISPATCH_KEEP_LATEST, 12, 'VEYRA_DISPATCH_KEEP_LATEST', 100),
-    recentHours: positiveInteger(environment.VEYRA_DISPATCH_RECENT_HOURS, 24, 'VEYRA_DISPATCH_RECENT_HOURS', 24 * 30),
-    apply: environment.VEYRA_DISPATCH_CLEANUP === 'apply'
+    keepLatest: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_LATEST, 12,
+      'VEYRA_COMMENT_RETENTION_KEEP_LATEST', 100),
+    recentHours: positiveInteger(environment.VEYRA_COMMENT_RETENTION_RECENT_HOURS, 24,
+      'VEYRA_COMMENT_RETENTION_RECENT_HOURS', 24 * 30),
+    apply: environment.VEYRA_COMMENT_RETENTION === 'apply'
   };
 }
+
 async function githubRequest(url, token, options = {}) {
   const response = await fetch(url, {
     ...options,
@@ -45,32 +52,64 @@ async function githubRequest(url, token, options = {}) {
   if (response.status === 204) return null;
   return response.json();
 }
-async function listDispatchComments(apiUrl, token) {
+
+async function getIssueBody(apiUrl, token, issueNumber) {
+  const issue = await githubRequest(
+    apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber,
+    token
+  );
+  if (!issue || typeof issue.body !== 'string') {
+    throw new TypeError('issue body response is invalid for #' + issueNumber);
+  }
+  return issue.body;
+}
+
+async function listIssueComments(apiUrl, token, issueNumber) {
   const comments = [];
   for (let page = 1; page <= 100; page += 1) {
-    const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + DISPATCH_ISSUE_NUMBER
+    const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber
       + '/comments?per_page=100&page=' + page;
     const rows = await githubRequest(url, token);
-    if (!Array.isArray(rows)) throw new TypeError('GitHub issue comments response must be an array');
+    if (!Array.isArray(rows)) {
+      throw new TypeError('GitHub issue comments response must be an array for #' + issueNumber);
+    }
     comments.push(...rows);
     if (rows.length < 100) return comments;
   }
-  throw new RangeError('dispatch comment pagination exceeded 100 pages; refusing partial cleanup');
+  throw new RangeError('comment pagination exceeded 100 pages for #' + issueNumber
+    + '; refusing partial cleanup');
 }
-function selectRetentionSet(comments, { keepLatest, recentHours, now = Date.now() }) {
-  const ordered = comments.slice().sort((a, b) =>
-    Date.parse(b.created_at) - Date.parse(a.created_at) || Number(b.id) - Number(a.id));
+
+function referencedCommentIds(issueBody) {
+  return new Set([...String(issueBody || '').matchAll(/issuecomment-(\d+)/g)]
+    .map(match => Number(match[1])));
+}
+
+function selectRetentionSet(comments, {
+  keepLatest, recentHours, now = Date.now(), keepIds = []
+}) {
+  const ordered = comments.slice().sort((a, b) => {
+    const left = Date.parse(a.created_at);
+    const right = Date.parse(b.created_at);
+    const leftTime = Number.isFinite(left) ? left : 0;
+    const rightTime = Number.isFinite(right) ? right : 0;
+    return rightTime - leftTime || Number(b.id) - Number(a.id);
+  });
   const keep = new Set(ordered.slice(0, keepLatest).map(row => row.id));
+  const linkedIds = new Set(keepIds);
+  for (const id of linkedIds) keep.add(id);
+
   const newestByAuthor = new Map();
   const recentAfter = now - recentHours * 60 * 60 * 1000;
   for (const row of ordered) {
     const author = row.user?.login;
-    if (!author) {
+    const created = Date.parse(row.created_at);
+    if (!author || !Number.isFinite(created)) {
       keep.add(row.id);
       continue;
     }
     if (!newestByAuthor.has(author)) newestByAuthor.set(author, row.id);
-    if (Date.parse(row.created_at) >= recentAfter) keep.add(row.id);
+    if (created >= recentAfter) keep.add(row.id);
     if (PIN_MARKERS.some(marker => String(row.body || '').includes(marker))) keep.add(row.id);
   }
   for (const id of newestByAuthor.values()) keep.add(id);
@@ -79,29 +118,40 @@ function selectRetentionSet(comments, { keepLatest, recentHours, now = Date.now(
     deleteCandidates: ordered.filter(row => !keep.has(row.id))
   };
 }
+
 async function main(environment = process.env) {
   const config = requireEnvironment(environment);
-  const comments = await listDispatchComments(config.apiUrl, config.token);
-  const retention = selectRetentionSet(comments, config);
-  const mode = config.apply ? 'apply' : 'dry_run';
-  process.stdout.write(JSON.stringify({
-    repository: REPOSITORY,
-    issue: DISPATCH_ISSUE_NUMBER,
-    mode,
-    totalComments: comments.length,
-    retainedComments: retention.keep.size,
-    eligibleForDeletion: retention.deleteCandidates.length,
-    keepLatest: config.keepLatest,
-    recentHours: config.recentHours
-  }) + '\n');
-  if (!config.apply) return;
-  for (const comment of retention.deleteCandidates) {
-    const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;
-    await githubRequest(url, config.token, { method: 'DELETE' });
+  const summaries = [];
+  for (const issueNumber of RETENTION_ISSUE_NUMBERS) {
+    const [issueBody, comments] = await Promise.all([
+      getIssueBody(config.apiUrl, config.token, issueNumber),
+      listIssueComments(config.apiUrl, config.token, issueNumber)
+    ]);
+    const retention = selectRetentionSet(comments, {
+      keepLatest: config.keepLatest,
+      recentHours: config.recentHours,
+      keepIds: referencedCommentIds(issueBody)
+    });
+    const summary = {
+      issue: issueNumber,
+      totalComments: comments.length,
+      retainedComments: retention.keep.size,
+      eligibleForDeletion: retention.deleteCandidates.length
+    };
+    summaries.push(summary);
+    if (!config.apply) continue;
+    for (const comment of retention.deleteCandidates) {
+      const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;
+      await githubRequest(url, config.token, { method: 'DELETE' });
+    }
+    summary.deletedComments = retention.deleteCandidates.length;
   }
   process.stdout.write(JSON.stringify({
-    deletedComments: retention.deleteCandidates.length,
-    issue: DISPATCH_ISSUE_NUMBER
+    repository: REPOSITORY,
+    mode: config.apply ? 'apply' : 'dry_run',
+    issues: summaries,
+    keepLatest: config.keepLatest,
+    recentHours: config.recentHours
   }) + '\n');
 }
 
@@ -111,10 +161,12 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
+
 module.exports = {
-  DISPATCH_ISSUE_NUMBER,
   REPOSITORY,
+  RETENTION_ISSUE_NUMBERS,
   PIN_MARKERS,
   requireEnvironment,
+  referencedCommentIds,
   selectRetentionSet
 };
