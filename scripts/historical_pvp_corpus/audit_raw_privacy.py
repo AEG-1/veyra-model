@@ -34,15 +34,22 @@ DYNAMIC_KEY_RE = re.compile(
 )
 CREDENTIAL_KEY_RE = re.compile(
     r"^(?:password|passwd|pwd|secret|authorization|auth|cookie|csrf|"
-    r"access[_-]?token|refresh[_-]?token|api[_-]?key|credential|bearer|token|"
+    r"access[_-]?token|refresh[_-]?token|api[_-]?key|api_secret|credential|bearer|token|"
     r"auth[_-]?token|oauth[_-]?token|session[_-]?token|id[_-]?token|csrf[_-]?token|"
-    r"client[_-]?secret)$",
+    r"client[_-]?secret|private[_-]?key|ssh[_-]?key|signing[_-]?key|"
+    r"secret[_-]?key|session[_-]?key|encryption[_-]?key|mfa[_-]?secret|"
+    r"totp[_-]?secret|recovery[_-]?codes?)$",
     re.IGNORECASE,
 )
 PERSONAL_KEY_RE = re.compile(
     r"^(?:email|e_mail|email_address|user_email|contact_email|phone|phone_number|"
     r"telephone|ip|ip_address|address|postal_code|real_name|full_name|display_name|"
-    r"first_name|last_name)$",
+    r"first_name|last_name|dob|birth_date|birthdate|date_of_birth|dateofbirth|"
+    r"ssn|social_security_number|socialsecuritynumber|national_id|nationalid|"
+    r"passport_number|passportnumber|passport_no|driver_license|drivers_license|"
+    r"driver_license_number|drivers_license_number|license_number|"
+    r"credit_card_number|creditcardnumber|bank_account_number|bankaccountnumber|"
+    r"tax_id|taxpayer_id)$",
     re.IGNORECASE,
 )
 IDENTIFIER_KEY_RE = re.compile(
@@ -58,9 +65,11 @@ URL_RE = re.compile(r"(?i)\b(?:https?://|www\.)[^\s\"'<>]+")
 JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 BEARER_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{12,}={0,2}")
 SECRET_ASSIGNMENT_RE = re.compile(
-    r"(?i)\b(?:password|passwd|secret|access[_-]?token|refresh[_-]?token|api[_-]?key|csrf|"
-    r"auth[_-]?token|oauth[_-]?token|session[_-]?token|id[_-]?token|csrf[_-]?token|"
-    r"client[_-]?secret|token)\s*[:=]\s*[^\s,;]{6,}"
+    r"(?i)\b(?:password|passwd|secret|private[_-]?key|ssh[_-]?key|signing[_-]?key|"
+    r"secret[_-]?key|session[_-]?key|encryption[_-]?key|mfa[_-]?secret|"
+    r"totp[_-]?secret|recovery[_-]?code|access[_-]?token|refresh[_-]?token|"
+    r"api[_-]?key|api_secret|csrf|auth[_-]?token|oauth[_-]?token|"
+    r"session[_-]?token|id[_-]?token|client[_-]?secret|token)\s*[:=]\s*[^\s,;]{6,}"
 )
 IPV4_CANDIDATE_RE = re.compile(r"(?<![0-9.])(?:\d{1,3}\.){3}\d{1,3}(?![0-9.])")
 IPV6_CANDIDATE_RE = re.compile(
