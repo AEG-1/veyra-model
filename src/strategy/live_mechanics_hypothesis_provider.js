@@ -254,7 +254,7 @@ function createLiveMechanicsHypothesisSession({
 
     // Count subsequent protector actions after any newly observed casts. The
     // previous cursor ensures the same row is never consumed twice.
-    for (const relation of relations.values()) {
+    for (const [recipientId, relation] of relations) {
       if (relation.lastProcessedLogId < cursor.lastLogId) {
         for (const action of actionRows) {
           if (action.logId > relation.lastProcessedLogId
@@ -265,7 +265,7 @@ function createLiveMechanicsHypothesisSession({
           }
         }
         relation.lastProcessedLogId = cursor.lastLogId;
-        if (relation.observedProtectorActions >= 2) relations.delete(relation.recipientId);
+        if (relation.observedProtectorActions >= 2) relations.delete(recipientId);
       }
     }
 
