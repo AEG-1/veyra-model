@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import ExitStack
 import importlib.util
 import json
 import os
@@ -119,12 +120,12 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
             return size, digest
 
         receipt_path = directory / "receipt.json"
-        with (
-            patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False),
-            *self.verification_pins(),
-            patch.object(download_release, "request", side_effect=self.fake_request(metadata_calls)),
-            patch.object(download_release, "download", side_effect=fake_download),
-        ):
+        with ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False))
+            for pin_patch in self.verification_pins():
+                stack.enter_context(pin_patch)
+            stack.enter_context(patch.object(download_release, "request", side_effect=self.fake_request(metadata_calls)))
+            stack.enter_context(patch.object(download_release, "download", side_effect=fake_download))
             receipt = source_verify.verify_source_archive_release(receipt_path=receipt_path)
         self.assertEqual(metadata_calls, [(self.release_api_url, self.api_token)])
         return receipt, receipt_path, downloaded_paths
@@ -275,13 +276,16 @@ class VerifySourceArchiveReleaseTests(unittest.TestCase):
                 return lineage_result
 
             receipt_path = root / "receipt.json"
-            with (
-                patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False),
-                *self.verification_pins(),
-                patch.object(download_release, "request", side_effect=self.fake_request(metadata_calls, include_source_run=True)),
-                patch.object(download_release, "download", side_effect=fake_download),
-                patch.object(verify_lineage, "verify_lineage", side_effect=fake_lineage),
-            ):
+            with ExitStack() as stack:
+                stack.enter_context(patch.dict(os.environ, {"GITHUB_TOKEN": self.api_token}, clear=False))
+                for pin_patch in self.verification_pins():
+                    stack.enter_context(pin_patch)
+                stack.enter_context(patch.object(
+                    download_release, "request",
+                    side_effect=self.fake_request(metadata_calls, include_source_run=True)
+                ))
+                stack.enter_context(patch.object(download_release, "download", side_effect=fake_download))
+                stack.enter_context(patch.object(verify_lineage, "verify_lineage", side_effect=fake_lineage))
                 receipt = source_verify.verify_source_archive_release(
                     receipt_path=receipt_path,
                     parquet_artifact_dir=artifact_dir,
