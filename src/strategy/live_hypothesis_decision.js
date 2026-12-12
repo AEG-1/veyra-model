@@ -331,7 +331,12 @@ function scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: {
       complete: false,
       probabilitiesAssigned: false,
-      evidenceRefs: hiddenStateSet.evidenceRefs.slice()
+      evidenceRefs: hiddenStateSet.evidenceRefs.slice(),
+      assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
+        (scenario.hypothesisTrace || []).map(row => [row.groupId + ':' + row.optionId, {
+          assumption: String(row.assumption),
+          evidenceClass: String(row.evidenceClass)
+        }]))).values()]
     },
     worldCount: hypothesisSet.scenarios.length,
     probabilitiesAssigned: false,
