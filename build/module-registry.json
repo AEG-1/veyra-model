@@ -378,8 +378,8 @@
       "added": true
     },
     {
-      "id": "src/runtime/r455_policy_binding_r508.js",
-      "oldId": null,
+      "id": "src/runtime/headless_policy_binding.js",
+      "oldId": "src/runtime/r455_policy_binding_r508.js",
       "type": "js",
       "bytes": 1433,
       "sha256": "baec7c10ed25dca08a69598ebb49815fdcc069e8ddfe9e9095910b972d53cdb5",
