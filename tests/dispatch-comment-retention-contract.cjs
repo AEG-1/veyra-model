@@ -37,15 +37,23 @@ const comments = [
 assert.deepEqual([...retention.referencedCommentIds(
   'Important evidence: https://github.com/AEG-1/veyra-model/issues/489#issuecomment-8'
 )], [8]);
+const crossThreadLinks = retention.linkedCommentIdsForBodies([
+  'Review evidence: https://github.com/AEG-1/veyra-model/issues/489#issuecomment-8',
+  'Mechanics decision: https://github.com/AEG-1/veyra-model/issues/492#issuecomment-7'
+]);
+assert.deepEqual([...crossThreadLinks].sort((a, b) => a - b), [7, 8],
+  'all active issue bodies protect linked comments, even when linked cross-thread');
+
 
 const selected = retention.selectRetentionSet(comments, {
-  keepLatest: 1, recentHours: 24, now, keepIds: [8]
+  keepLatest: 1, recentHours: 24, now, keepIds: crossThreadLinks
 });
 assert.ok(selected.keep.has(2), 'retain the newest comment from each author');
 assert.ok(selected.keep.has(4), 'retain all comments in the grace window');
 assert.ok(selected.keep.has(5), 'retain explicitly pinned decisions');
 assert.ok(selected.keep.has(6), 'retain comments whose authors are unavailable');
 assert.ok(selected.keep.has(8), 'retain old evidence comments linked from the canonical issue body');
+assert.ok(selected.keep.has(7), 'retain a comment linked from a different active issue body');
 assert.ok(selected.keep.has(9), 'retain comments whose timestamps cannot be safely interpreted');
 assert.ok(selected.deleteCandidates.some(row => row.id === 1));
 assert.ok(selected.deleteCandidates.some(row => row.id === 7));
