@@ -202,6 +202,68 @@ async function main() {
   await assert.rejects(()=>redirectFetch(stateUrl.href,{method:'GET'}),
     error=>error.code==='VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE');
 
+  // A successful same-origin response must preserve the exact request URL,
+  // not merely the endpoint path. This prevents a service worker or fetch
+  // interceptor from substituting another match, cursor or widened query.
+  const missingResponseUrlCases = [
+    {
+      label: 'empty synthetic Response URL',
+      response: { ok:true,status:200,redirected:false,type:'default',url:'' ,json:async()=>battlePayload() }
+    },
+    {
+      label: 'missing custom response URL',
+      response: { ok:true,status:200,redirected:false,type:'default',json:async()=>battlePayload() }
+    }
+  ];
+  for (const testCase of missingResponseUrlCases) {
+    const responseBoundFetch = createSameOriginStateFetch({
+      pageHref, matchId:7001, URLCtor:URL,
+      fetchImpl:async()=>testCase.response
+    });
+    await assert.rejects(
+      () => responseBoundFetch(stateUrl.href,{method:'GET'}),
+      error=>error.code==='VEYRA_BROWSER_STATE_FINAL_URL_INVALID',
+      testCase.label + ' must not be accepted as a verified state response'
+    );
+  }
+
+  const mismatchedResponseUrls = [
+    {
+      label: 'different final match ID',
+      url: 'https://game.example/pvp_battle_state.php?match_id=7002&since_log_id=12&fresh=1'
+    },
+    {
+      label: 'different final log cursor',
+      url: 'https://game.example/pvp_battle_state.php?match_id=7001&since_log_id=13&fresh=1'
+    },
+    {
+      label: 'extra final query parameter',
+      url: 'https://game.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1&debug=1'
+    },
+    {
+      label: 'final URL userinfo',
+      url: 'https://user@game.example/pvp_battle_state.php?match_id=7001&since_log_id=12&fresh=1'
+    },
+    {
+      label: 'final URL fragment',
+      url: stateUrl.href + '#other-context'
+    }
+  ];
+  for (const testCase of mismatchedResponseUrls) {
+    const responseBoundFetch = createSameOriginStateFetch({
+      pageHref, matchId:7001, URLCtor:URL,
+      fetchImpl:async requestUrl=>({
+        ok:true,status:200,redirected:false,type:'basic',
+        url:testCase.url,json:async()=>battlePayload()
+      })
+    });
+    await assert.rejects(
+      () => responseBoundFetch(stateUrl.href,{method:'GET'}),
+      error=>error.code==='VEYRA_BROWSER_STATE_REDIRECT_BLOCKED',
+      testCase.label + ' must not be accepted as the pinned state response'
+    );
+  }
+
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
   const browserContext = vm.createContext({
     TextEncoder, URL, URLSearchParams, structuredClone, AbortController,
