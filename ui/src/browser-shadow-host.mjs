@@ -563,8 +563,8 @@ export function createVeyraBrowserShadowHost({
         }
       };
       const pageEngineInputProvider = context.engineInputProvider || (
-        typeof engineApi.buildGameClientNativeEngineInputResearch244 === 'function'
-          ? ({ payload, pageUserId, myBattleSide }) => engineApi.buildGameClientNativeEngineInputResearch244({
+        typeof engineApi.buildGameClientNativeEngineInput === 'function'
+          ? ({ payload, pageUserId, myBattleSide }) => engineApi.buildGameClientNativeEngineInput({
             payload, pageUserId, myBattleSide,
             allyLayout: context.pageLayout?.ally,
             enemyLayout: context.pageLayout?.enemy,
