@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - .github/workflows/verify-historical-pvp-lineage.yml
+      - scripts/historical_pvp_corpus/download_release.py
+      - scripts/historical_pvp_corpus/verify_lineage.py
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
       - scripts/historical_pvp_corpus/verify_source_archive_release.py
   pull_request:
@@ -13,6 +15,7 @@ on:
       - main
     paths:
       - .github/workflows/verify-historical-pvp-lineage.yml
+      - scripts/historical_pvp_corpus/download_release.py
       - scripts/historical_pvp_corpus/verify_lineage.py
       - scripts/historical_pvp_corpus/audit_raw_privacy.py
       - scripts/historical_pvp_corpus/verify_source_archive_release.py
