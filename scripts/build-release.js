@@ -351,9 +351,7 @@ function collectPlan07ReleaseBlockers(manifest, { root = ROOT, existsSync = fs.e
   }
   if (manifest.completion?.state !== 'complete') {
     const state = manifest.completion?.state ?? 'unknown';
-    const next = typeof manifest.completion?.nextMilestone === 'string'
-      ? `; next milestone: ${manifest.completion.nextMilestone}` : '';
-    add('plan07AcceptanceIncomplete', `Plan 07 final acceptance is not complete (state: ${state})${next}`);
+    add('plan07AcceptanceIncomplete', `Plan 07 final acceptance is not complete (state: ${state})`);
   }
   if (manifest.product?.deploymentSurface !== 'browser_userscript') {
     add('userscriptProductContractMissing', 'the Plan 07 manifest does not identify the browser userscript deployment surface');
