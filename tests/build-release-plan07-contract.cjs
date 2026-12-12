@@ -36,6 +36,8 @@ const distChecksums = new Map(fs.readFileSync(
 for (const output of Object.values(liveManifest.engine.outputs || {})) {
   assert.equal(distChecksums.get(output.path), output.sha256,
     output.path + ' hash in the current Engine manifest must match the build checksum inventory');
+  assert.equal(fs.statSync(path.join(repositoryRoot, output.path)).size, output.bytes,
+    output.path + ' byte count in the current Engine manifest must match the generated output');
 }
 
 const retainedDataFalse = Object.freeze({

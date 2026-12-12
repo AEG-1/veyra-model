@@ -2559,6 +2559,7 @@ async function main() {
   }), error => error && error.code === 'R423_NATIVE_ID_BRIDGE_MISSING',
   'an entirely absent Engine-owned native-ID bridge fails closed before target enumeration');
 
+  let mismappedTargetError;
   assert.throws(() => targetProvider({
     roster: bridged.roster,
     actor: bridgedActor,
@@ -2570,8 +2571,42 @@ async function main() {
         'game-client:enemy:1': 'ally:1'
       }
     }
-  }), error => error && error.code === 'R423_TARGET_NATIVE_ROSTER_MISMATCH',
-  'a wrong native-to-source mapping cannot be used to enumerate targets');
+  }), error => {
+    mismappedTargetError = error;
+    return error && error.code === 'R423_TARGET_NATIVE_ROSTER_MISMATCH';
+  }, 'a wrong native-to-source mapping cannot be used to enumerate targets');
+  assert.equal(mismappedTargetError.message,
+    'R423 native/source roster identity mapping is inconsistent');
+  assert.equal(Object.hasOwn(mismappedTargetError, 'unitId'), false,
+    'the integrity diagnostic must not attach the raw Engine-local target ID');
+  for (const rawIdentifier of ['game-client:enemy:1', 'enemy:1', 'ally:1']) {
+    assert.equal(mismappedTargetError.message.includes(rawIdentifier), false,
+      'the integrity error message must not disclose roster identifiers: ' + rawIdentifier);
+  }
+  assert.deepEqual(Object.keys(mismappedTargetError), ['code'],
+    'the integrity error exposes only its fixed symbolic code as enumerable data');
+
+  const duplicateRosterKeyTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState(payload, options) {
+      const normalized = structuredClone(gameClientState.normalizeGameClientBattleState(payload, options));
+      normalized.teams.enemy[0].key = normalized.teams.ally[0].key;
+      return normalized;
+    },
+    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+  });
+  let duplicateRosterKeyError;
+  assert.throws(() => duplicateRosterKeyTargetProvider({
+    roster: bridged.roster,
+    actor: bridgedActor,
+    skill: { name: 'Slash', kind: 'atk' },
+    context: targetContext
+  }), error => {
+    duplicateRosterKeyError = error;
+    return error && error.code === 'R423_TARGET_CLIENT_ROSTER_DUPLICATE';
+  }, 'duplicate same-response roster keys fail closed');
+  assert.equal(duplicateRosterKeyError.message, 'R423 source roster contains duplicate keys');
+  assert.deepEqual(Object.keys(duplicateRosterKeyError), ['code'],
+    'duplicate-key diagnostics expose only their fixed symbolic code');
 
 
   // Unknown source HP is neither a numeric zero nor an ordinary exclusion.
