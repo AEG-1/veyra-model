@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -61,6 +62,12 @@ class AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
         if source_host != target_host:
             redirected.remove_header("Authorization")
         return redirected
+
+
+def github_api_bearer_token() -> str | None:
+    """Return an optional read-only token for GitHub API metadata requests."""
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    return token.strip() if isinstance(token, str) and token.strip() else None
 
 
 def request(url: str, *, bearer_token: str | None = None):
@@ -342,7 +349,7 @@ def fetch_release(tag: str, output: Path) -> dict[str, Any]:
 
     encoded_tag = urllib.parse.quote(tag, safe="")
     api_url = f"https://api.github.com/repos/{REPOSITORY}/releases/tags/{encoded_tag}"
-    with request(api_url) as response:
+    with request(api_url, bearer_token=github_api_bearer_token()) as response:
         release = json.loads(response.read().decode("utf-8"))
 
     if not isinstance(release, dict) or release.get("tag_name") != tag:
@@ -388,7 +395,7 @@ def fetch_release(tag: str, output: Path) -> dict[str, Any]:
         if type(run_id) is not int or run_id <= 0:
             raise ValueError("Distribution source workflow run ID is invalid")
         run_url = f"https://api.github.com/repos/{REPOSITORY}/actions/runs/{run_id}"
-        with request(run_url) as response:
+        with request(run_url, bearer_token=github_api_bearer_token()) as response:
             source_run = json.loads(response.read().decode("utf-8"))
         source_run = validate_source_run(source_run, distribution)
         validate_published_release_identity(release, distribution, source_run)
