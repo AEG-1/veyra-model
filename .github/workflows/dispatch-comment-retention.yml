@@ -1,6 +1,8 @@
 name: VEYRA active issue comment retention
 
 on:
+  workflow_dispatch:
+  
   schedule:
     - cron: '17 * * * *'
 
