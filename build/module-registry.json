@@ -370,11 +370,12 @@
       "sha256": "6563030c3d4ef306081d422ba146daab1e8b04105913df1d0ec92c854567be89"
     },
     {
-      "id": "src/entry/player_decision_kernel_r508.js",
-      "oldId": null,
+      "id": "src/entry/player_decision_kernel.js",
+      "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
       "bytes": 2508,
-      "sha256": "a871e103e35e7d7f1af6ba9b4863efd0953cca79ed2a4a28de68a80adb841dd3"
+      "sha256": "a871e103e35e7d7f1af6ba9b4863efd0953cca79ed2a4a28de68a80adb841dd3",
+      "added": true
     },
     {
       "id": "src/runtime/r455_policy_binding_r508.js",
@@ -559,7 +560,7 @@
   "modularization": {
     "sourceOfTruthEngine": "R508",
     "sourceReorganization": "extracted modules with runtime-only inference/digest factoring",
-    "browserDecisionEntry": "src/entry/player_decision_kernel_r508.js",
+    "browserDecisionEntry": "src/entry/player_decision_kernel.js",
     "originalTrainingAndWprReceiptsExcludedFromRuntimeBuild": true
   }
 }
