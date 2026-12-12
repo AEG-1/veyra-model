@@ -1905,6 +1905,49 @@ async function main() {
   assert.equal(mismatchFetchCalls.length, 1);
   assert.equal(mismatchFetchCalls[0].options.method, 'GET');
 
+  // State-response diagnostics must not copy untrusted parser text or a
+  // server-provided error field into enumerable transport errors / poller
+  // status. Both can contain private response-body values.
+  {
+    const rawBodyMarker = 'PRIVATE_STATE_RESPONSE_BODY_SENTINEL_7f3b';
+    const malformedJsonTransport = R245.createGameClientActionTransportResearch245({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError('Unexpected token <, "<html>' + rawBodyMarker + '" is not valid JSON');
+        }
+      })
+    });
+    await assert.rejects(() => malformedJsonTransport.readBattleState(7001, 12), error => {
+      assert.equal(error?.code, 'GAME_CLIENT_ACTION_STATE_RESPONSE_UNREADABLE');
+      assert.equal(error?.message, 'battle-state response was not valid JSON');
+      assert.equal(Object.prototype.hasOwnProperty.call(error, 'cause'), false,
+        'the raw parser message is not attached as a cause');
+      assert.equal(JSON.stringify(error).includes(rawBodyMarker), false,
+        'the malformed response body fragment never enters the public error object');
+      return true;
+    });
+
+    const serverErrorMarker = 'PRIVATE_SERVER_ERROR_BODY_SENTINEL_91ac';
+    const notOkTransport = R245.createGameClientActionTransportResearch245({
+      fetchImpl: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: false, match: null, error: serverErrorMarker })
+      })
+    });
+    await assert.rejects(() => notOkTransport.readBattleState(7001, 12), error => {
+      assert.equal(error?.code, 'GAME_CLIENT_ACTION_STATE_NOT_OK');
+      assert.equal(error?.message, 'battle-state response did not contain ok:true and match');
+      assert.equal(Object.prototype.hasOwnProperty.call(error, 'error'), false,
+        'the arbitrary server error field is not attached to the public error');
+      assert.equal(JSON.stringify(error).includes(serverErrorMarker), false,
+        'the server response string never enters the public error object');
+      return true;
+    });
+  }
+
   assert.throws(() => readTransport.reconcileFreshState(
     battlePayload({ season_match: { id: 7001 }, match_id: 7002 }),
     { pageUserId: 'u-1', myBattleSide: 'ally', matchId: 7001 }
