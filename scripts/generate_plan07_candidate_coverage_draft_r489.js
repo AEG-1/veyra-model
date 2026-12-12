@@ -93,9 +93,9 @@ function providerReferences(domain, mode, binding) {
   const references = [
     {
       ...lockedReference(binding, 'provider',
-        'runtime/adapters/game_client_state_adapter_research244.js', domain.domainId),
+        'runtime/adapters/game_client_state_adapter.js', domain.domainId),
       contractId: 'R244_CURRENT_RESPONSE_STATE_AND_INVENTORY_ADAPTER',
-      sourceRef: lineReference('runtime/adapters/game_client_state_adapter_research244.js', 'function buildGameClientNativeEngineInputResearch244'),
+      sourceRef: lineReference('runtime/adapters/game_client_state_adapter.js', 'function buildGameClientNativeEngineInput'),
       evidenceClass: 'current_response_field_and_inventory_projection'
     },
     {

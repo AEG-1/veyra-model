@@ -126,8 +126,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 87235,
-      "sha256": "a58bd6a3c74f28cf9f138d92130c17ac7f4affdb4e6836299c3e868ab1be5a30",
+      "bytes": 87170,
+      "sha256": "52f9ef9c1b5c02582dc7b2d8cee1fec3c37eb3f890cc016f753d9190959c6dee",
       "added": true
     },
     {
@@ -141,15 +141,16 @@
       "id": "runtime/adapters/game_client_observation_transport_research249.js",
       "oldId": "src/game_client_observation_transport_research249.js",
       "type": "js",
-      "bytes": 12496,
-      "sha256": "e4ac20d8727675a7d8057e38cc1a3f5752a8d77e83db74608ab058c34b08dcd2"
+      "bytes": 12462,
+      "sha256": "9fc549dd85ccd826cb07793620f95bf5b448f7bb198d36c89dc148fb0a72d34a"
     },
     {
-      "id": "runtime/adapters/game_client_state_adapter_research244.js",
-      "oldId": "src/game_client_state_adapter_research244.js",
+      "id": "runtime/adapters/game_client_state_adapter.js",
+      "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 48122,
-      "sha256": "1a8cb0f9a0be3585e9592533aebd71fe9422a00fc6cfae23d28b90e37eb0552a"
+      "bytes": 47891,
+      "sha256": "3ff4bb4acb51a7075c4ffafc9595dcf3bee68adb033749b4ca80e0aff650c61b",
+      "added": true
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation_research246.js",
@@ -162,8 +163,8 @@
       "id": "runtime/adapters/live_decision_observation_research248.js",
       "oldId": "src/live_decision_observation_research248.js",
       "type": "js",
-      "bytes": 12160,
-      "sha256": "2daeeecd9d6bf9c5da4ae6c087f2eb3b694550567ac5f14c1c5293a16702b334"
+      "bytes": 12118,
+      "sha256": "6a32949f331bc07b9e09a6ad60278bd33d8348f72aad538423aeb6a93cd3633e"
     },
     {
       "id": "runtime/adapters/source_field_state.js",
@@ -199,8 +200,8 @@
       "id": "src/actions/current_viewer_native_legal_action_provider.js",
       "oldId": "src/actions/current_viewer_native_legal_action_provider_r553.js",
       "type": "js",
-      "bytes": 3762,
-      "sha256": "86954475c81afd69bc01bd95c745124ade29a493ae47ea6285e2a288f7a7b4b3",
+      "bytes": 3747,
+      "sha256": "655baea8fe9d2a98311644c88553aa3f78dcd498a06bee9e5c8df750cc486ea0",
       "added": true
     },
     {
@@ -235,8 +236,8 @@
       "id": "src/actions/native_availability_evidence_adapter_r385.js",
       "oldId": "src/native_availability_evidence_adapter_r385.js",
       "type": "js",
-      "bytes": 19916,
-      "sha256": "36751acb19e89d743194d8292cf3876eb04e6278876d46702841c4362fecb0e5"
+      "bytes": 19904,
+      "sha256": "b08d61398221b6ad1d57ce6c87f2421ca670d423642d6d0f87168176af35e75b"
     },
     {
       "id": "src/actions/native_availability_evidence_instrumentation_r386.js",
@@ -375,15 +376,15 @@
       "id": "src/entry/headless_automator_entry.js",
       "oldId": "src/headless_automator_entry.js",
       "type": "js",
-      "bytes": 142869,
-      "sha256": "e4bd995dad36930de2fd563cba5750b416d81ae26e2e0b372c98776eb8bf10a1"
+      "bytes": 142834,
+      "sha256": "2549ef9042524b05dd5b1042e6f94e3e56c93682bba2d4b274920ad10633b5ee"
     },
     {
       "id": "src/entry/player_decision_kernel.js",
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
-      "bytes": 2426,
-      "sha256": "f053c652ec4ac5eb13dcdc693e456abf2e452f710620ab5c882ee5dd345a4b41",
+      "bytes": 2370,
+      "sha256": "f5076be65af170e7b832cb5bd3f4ca560b2934a1b2c2683e43f32d33b1575808",
       "added": true
     },
     {

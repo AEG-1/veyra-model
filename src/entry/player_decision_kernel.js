@@ -6,7 +6,7 @@ const targetProvider = __require('src/actions/current_viewer_target_provider_r42
 const actionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const policyRuntime = __require('src/strategy/policy_runtime.js');
 const gameClientTransport = __require('runtime/adapters/game_client_action_transport.js');
-const gameClientStateAdapterR244 = __require('runtime/adapters/game_client_state_adapter_research244.js');
+const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 const currentViewerNativeLegalActionProvider = __require('src/actions/current_viewer_native_legal_action_provider.js');
 const modelInfo = policyRuntime.getCompactPolicyInfo();
 const createGameClientAutoPlayer = options =>
@@ -22,7 +22,7 @@ module.exports = Object.freeze({
   engine, nativeActions, availability, targetProvider, actionEnvelope, sha256: __require('src/core/sha256.js'),
   modelInference: __require('src/strategy/model_inference.js'),
   createGameClientActionTransport: gameClientTransport.createGameClientActionTransport,
-  buildGameClientNativeEngineInputResearch244: gameClientStateAdapterR244.buildGameClientNativeEngineInputResearch244,
+  buildGameClientNativeEngineInput: gameClientState.buildGameClientNativeEngineInput,
   createGameClientAutoPlayer,
   createCurrentViewerNativeLegalActionProvider: currentViewerNativeLegalActionProvider.createCurrentViewerNativeLegalActionProvider,
   runGameClientEngineTurn,

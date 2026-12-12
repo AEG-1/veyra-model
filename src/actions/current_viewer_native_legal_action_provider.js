@@ -10,7 +10,7 @@
  */
 const NativeActionCatalogR508 = __require('src/actions/native_action_catalog.js');
 const AvailabilityR385 = __require('src/actions/native_availability_evidence_adapter_r385.js');
-const StateAdapterR244 = __require('runtime/adapters/game_client_state_adapter_research244.js');
+const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 const DescriptorMetadataR422 = __require('src/actions/current_viewer_skill_descriptor_metadata_r422.js');
 const TargetProviderR423 = __require('src/actions/current_viewer_target_provider_r423.js');
 const ActionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
@@ -52,7 +52,7 @@ function createCurrentViewerNativeLegalActionProvider(options = {}) {
   }
   if (!Object.prototype.hasOwnProperty.call(configured, 'targetProvider')) {
     configured.targetProvider = TargetProviderR423.createCurrentViewerR244TargetProviderR423({
-      normalizeGameClientBattleState: StateAdapterR244.normalizeGameClientBattleState,
+      normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
       resolveCurrentViewerSkillDescriptorBinding: DescriptorMetadataR422.resolveCurrentViewerSkillDescriptorBinding
     });
   }
@@ -62,7 +62,7 @@ function createCurrentViewerNativeLegalActionProvider(options = {}) {
 
   return NativeActionCatalogR508.createNativeLegalActionProvider({
     ...configured,
-    runtimeSkillInventoryProvider: StateAdapterR244.createGameClientRuntimeSkillInventoryProvider(),
+    runtimeSkillInventoryProvider: gameClientState.createGameClientRuntimeSkillInventoryProvider(),
     runtimeSkillInventoryProviderId: CURRENT_VIEWER_SKILL_PROVIDER_ID,
     runtimeSkillInventoryProviderConfigHash: CURRENT_VIEWER_SKILL_PROVIDER_CONFIG_SHA256,
     requireRuntimeSkillInventory: true,

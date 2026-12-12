@@ -9,7 +9,7 @@ const path = require('node:path');
 const repositoryRoot = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(repositoryRoot, id));
 
-const R244 = require('../runtime/adapters/game_client_state_adapter_research244.js');
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const R459 = require('../runtime/safety/production_runtime_controls_r459.js');
 
@@ -61,7 +61,7 @@ function battlePayload({ turnNo = 4, lastLogId = SINCE_LOG_ID, newLogs = [], tur
 }
 
 function normalize(payload) {
-  const state = R244.normalizeGameClientBattleState(payload, {
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
     myBattleSide: 'ally',
     pageUserId: PAGE_USER_ID
   });

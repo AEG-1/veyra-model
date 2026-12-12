@@ -90,7 +90,7 @@ function asClientNumber(value, fallback, path, integer = false) {
   return { value: parsed, fallbackApplied: usedFallback };
 }
 
-function readOwnSkillDataFieldResearch244(source, field, index) {
+function readOwnSkillDataField(source, field, index) {
   const fieldPath = `me.skills[${index}].${field}`;
   const descriptor = Object.getOwnPropertyDescriptor(source, field);
   if (!descriptor) {
@@ -116,9 +116,9 @@ function readOwnSkillDataFieldResearch244(source, field, index) {
   };
 }
 
-function captureGameClientCostFieldEvidenceResearch244(source, field, index = 0, fieldRead = null) {
+function captureGameClientCostFieldEvidence(source, field, index = 0, fieldRead = null) {
   objectAt(source, 'skill descriptor');
-  const observed = fieldRead || readOwnSkillDataFieldResearch244(source, field, index);
+  const observed = fieldRead || readOwnSkillDataField(source, field, index);
   const present = observed.present;
   const rawValue = observed.value;
   const rawType = observed.rawType;
@@ -135,7 +135,7 @@ function captureGameClientCostFieldEvidenceResearch244(source, field, index = 0,
   };
 }
 
-function positiveSafeMatchIdResearch244(value, field, context) {
+function positiveSafeMatchId(value, field, context) {
   const number = typeof value === 'number'
     ? value
     : typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : NaN;
@@ -154,7 +154,7 @@ function positiveSafeMatchIdResearch244(value, field, context) {
  * server may not echo match identity; any identity it does emit is still
  * validated and bound to the requested match.
  */
-function resolveGameClientMatchIdentityResearch244(payload, {
+function resolveGameClientMatchIdentity(payload, {
   expectedMatchId = null,
   allowMissing = false,
   context = 'battle-state response'
@@ -187,7 +187,7 @@ function resolveGameClientMatchIdentityResearch244(payload, {
   const identities = candidates.map(candidate => ({
     field: candidate.field,
     rawValue: candidate.rawValue,
-    value: positiveSafeMatchIdResearch244(candidate.rawValue, candidate.field, context)
+    value: positiveSafeMatchId(candidate.rawValue, candidate.field, context)
   }));
   if (identities.length === 0) {
     if (allowMissing) return null;
@@ -204,7 +204,7 @@ function resolveGameClientMatchIdentityResearch244(payload, {
   const matchId = distinct[0];
   let expected = null;
   if (expectedMatchId !== null && expectedMatchId !== undefined) {
-    expected = positiveSafeMatchIdResearch244(expectedMatchId, 'requestedMatchId', context);
+    expected = positiveSafeMatchId(expectedMatchId, 'requestedMatchId', context);
     if (matchId !== expected) {
       fail('GAME_CLIENT_MATCH_IDENTITY_MISMATCH', context + ' identity does not match the requested match', {
         expectedMatchId: expected,
@@ -230,7 +230,7 @@ function resolveGameClientMatchIdentityResearch244(payload, {
  * Shared by R244 normalization and the R245 request builder so both entry
  * points apply exactly the same source-type contract.
  */
-function resolveGameClientSkillTargetTypeResearch244(skill, skillPath = 'me.skills[]') {
+function resolveGameClientSkillTargetType(skill, skillPath = 'me.skills[]') {
   objectAt(skill, skillPath);
   const targetPath = skillPath + '.target';
   const descriptor = Object.getOwnPropertyDescriptor(skill, 'target');
@@ -303,19 +303,19 @@ function normalizeSkill(skill, index) {
   }
   const name = nonEmpty(rawName, `me.skills[${index}].name`);
 
-  const targetType = resolveGameClientSkillTargetTypeResearch244(skill, `me.skills[${index}]`);
+  const targetType = resolveGameClientSkillTargetType(skill, `me.skills[${index}]`);
   // Cost and optional resource/readiness metadata are source observations.
   // Use only own data properties so inherited prototype values cannot affect
   // the effective cost while the evidence ledger reports the field absent.
-  const tokenCostField = readOwnSkillDataFieldResearch244(skill, 'cost', index);
-  const resourceCostField = readOwnSkillDataFieldResearch244(skill, 'resource_cost', index);
-  const requiresFullResourceField = readOwnSkillDataFieldResearch244(skill, 'requires_full_resource', index);
-  const advancedSkillIdField = readOwnSkillDataFieldResearch244(skill, 'advanced_skill_id', index);
+  const tokenCostField = readOwnSkillDataField(skill, 'cost', index);
+  const resourceCostField = readOwnSkillDataField(skill, 'resource_cost', index);
+  const requiresFullResourceField = readOwnSkillDataField(skill, 'requires_full_resource', index);
+  const advancedSkillIdField = readOwnSkillDataField(skill, 'advanced_skill_id', index);
   const tokenCost = asClientNumber(tokenCostField.value, 0, `me.skills[${index}].cost`, true);
   const resourceCost = asClientNumber(resourceCostField.value, 0, `me.skills[${index}].resource_cost`);
   const costEvidence = {
-    tokenCost: captureGameClientCostFieldEvidenceResearch244(skill, 'cost', index, tokenCostField),
-    resourceCost: captureGameClientCostFieldEvidenceResearch244(skill, 'resource_cost', index, resourceCostField)
+    tokenCost: captureGameClientCostFieldEvidence(skill, 'cost', index, tokenCostField),
+    resourceCost: captureGameClientCostFieldEvidence(skill, 'resource_cost', index, resourceCostField)
   };
   const requiresFullResource = Number(requiresFullResourceField.value || 0) > 0;
   const advancedSkillId = Number(advancedSkillIdField.value || 0);
@@ -454,7 +454,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   if (payload.ok !== true) {
     fail('GAME_CLIENT_STATE_NOT_OK', 'battle-state payload must have ok:true', { ok: payload.ok });
   }
-  const matchIdentity = resolveGameClientMatchIdentityResearch244(payload);
+  const matchIdentity = resolveGameClientMatchIdentity(payload);
   const match = objectAt(payload.match, 'match');
   const me = objectAt(payload.me, 'me');
   const turn = objectAt(payload.turn, 'turn');
@@ -824,7 +824,7 @@ function createGameClientRuntimeSkillInventoryProvider({
  * the same existing R245 precedence (advanced_class_name, otherwise role).
  * No token maximum or combat profile is invented.
  */
-function buildGameClientNativeEngineInputResearch244({
+function buildGameClientNativeEngineInput({
   payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
 } = {}) {
   const normalized = normalizeGameClientBattleState(payload, {
@@ -953,11 +953,11 @@ function buildGameClientNativeEngineInputResearch244({
 }
 
 module.exports = {
-  resolveGameClientSkillTargetTypeResearch244,
-  captureGameClientCostFieldEvidenceResearch244,
-  resolveGameClientMatchIdentityResearch244,
+  resolveGameClientSkillTargetType,
+  captureGameClientCostFieldEvidence,
+  resolveGameClientMatchIdentity,
   normalizeGameClientBattleState,
-  buildGameClientNativeEngineInputResearch244,
+  buildGameClientNativeEngineInput,
   createGameClientRuntimeSkillInventoryProvider
 };
 

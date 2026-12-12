@@ -27,7 +27,7 @@ Repeated identical effect objects in one snapshot increase the occurrence count 
 ## Reconciliation to R244
 
 The current adapter exposes diagnostic-only `effectMemberFieldObservations` for the same five allowlisted fields. It captures source member shape and a count of unmodeled members; it does not forward those diagnostics into the native Engine roster. The current R244 implementation and regression remain the authoritative code for those diagnostic labels:
-- [R244 state adapter](../runtime/adapters/game_client_state_adapter_research244.js)
+- [R244 state adapter](../runtime/adapters/game_client_state_adapter.js)
 - [R244 effect field-state regression](../tests/game-client-effects-field-state.cjs)
 
 The existing [historical roster effect-member shape crosswalk](PLAN07_RAW_EFFECT_MEMBER_SHAPE_CROSSWALK.md) reports independent field-path marginals. The same-object census adds a bounded co-occurrence view and, together with the earlier redacted-member occurrence counts, supports a structural name reconciliation of that extra member to `value`; it does not promote the field to a semantic rule.
