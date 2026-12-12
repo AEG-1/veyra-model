@@ -33,7 +33,7 @@ assert.ok(agentInstructions.includes('same independently established candidate s
 assert.ok(agentInstructions.includes('Actual outcomes may train a separate outcome-value stream'));
 assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
 assert.ok(agentInstructions.includes('hypotheses may inform strategic selection among those candidates immediately'));
-assert.ok(agentInstructions.includes('approval alone does not change an evidence class'));
+assert.ok(agentInstructions.includes('a generic approval alone changes no evidence class'));
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
