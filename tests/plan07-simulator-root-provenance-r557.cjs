@@ -17,7 +17,7 @@ const SeedManifestV3 = require('../data/plan07_simulator_root_seed_manifest_r557
 // RootSource must not validate/capture a partially initialized simulator export
 // during require(); its first producer API call resolves the completed module.
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
-const RootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
+const RootSource = require('../training/pipeline/engine_simulator_root_source.js');
 const SelfPlay = require('../training/pipeline/engine_selfplay_runner.js');
 const loadedSeedManifest = RootSource.getSeedManifest();
 const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');

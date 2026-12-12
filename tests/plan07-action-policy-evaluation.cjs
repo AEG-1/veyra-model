@@ -1937,7 +1937,7 @@ try {
 
   // Exercise the receipt-backed path with R557-generated v3 population roots.
   // This synthetic source fixture does not launch a protected training job.
-  const CandidateWprRootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
+  const CandidateWprRootSource = require('../training/pipeline/engine_simulator_root_source.js');
   const CandidateWprR419 = require('../training/wpr/engine_selfplay_wpr_population.js');
   const CandidateWprCounterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
   const candidateWprRootPopulations = [

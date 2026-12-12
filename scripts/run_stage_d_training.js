@@ -28,14 +28,14 @@ function trainingModules() {
   global.__require = moduleId => require(path.resolve(ROOT, moduleId));
   const Learning = require(path.join(ROOT, 'training/pipeline/engine_selfplay_learning.js'));
   const R419 = require(path.join(ROOT, 'training/wpr/engine_selfplay_wpr_population.js'));
-  const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source_r557.js'));
+  const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source.js'));
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
-  const R550 = require(path.join(ROOT, 'scripts/plan07_candidate_coverage_bridge_r550.js'));
+  const R550 = require(path.join(ROOT, 'scripts/candidate_coverage_bridge.js'));
   STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
   return STACK;
 }
@@ -247,7 +247,7 @@ const CANDIDATE_COVERAGE_SCHEMA = 'veyra.plan07.stage_d.candidate_coverage_recei
 const CANDIDATE_COVERAGE_SCOPE = 'r557_v3_training_only';
 const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
   'src/entry/headless_automator_entry.js',
-  'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'scripts/candidate_coverage_bridge.js',
   'src/strategy/strategic_counterfactual_runner.js',
   'src/core/turn_scheduler.js',
   'src/core/skill_rules.js',
@@ -258,7 +258,7 @@ const CANDIDATE_COVERAGE_SOURCE_PATHS = Object.freeze([
   'src/actions/current_viewer_action_envelope_provider.js',
   'src/actions/current_viewer_native_legal_action_provider.js',
   'src/actions/native_action_catalog.js',
-  'training/pipeline/engine_simulator_root_source_r557.js',
+  'training/pipeline/engine_simulator_root_source.js',
   'data/skill_book.json',
   'data/nonultimate_advanced_resource_readiness_rules_research182.json',
   'data/nonultimate_advanced_resource_readiness_rules_research188.json',
@@ -304,8 +304,8 @@ const CANDIDATE_COVERAGE_TEST_PATHS = Object.freeze([
 const LOCKED_SOURCE_PATHS = Object.freeze([
   'PLAN.md',
   'docs/PLAN07_STAGE_D_R557_PREREGISTRATION_DRAFT.md',
-  'scripts/plan07_stage_d_training_run.js',
-  'scripts/plan07_candidate_coverage_bridge_r550.js',
+  'scripts/run_stage_d_training.js',
+  'scripts/candidate_coverage_bridge.js',
   'tests/offline-candidate-bridge-r550.cjs',
   'tests/offline-action-domain-matrix-r509.cjs',
   'tests/game-client-action-transport-r250-contract.cjs',
@@ -346,7 +346,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'src/actions/current_viewer_action_envelope_provider.js',
   'src/actions/current_viewer_native_legal_action_provider.js',
   'src/actions/native_action_catalog.js',
-  'training/pipeline/engine_simulator_root_source_r557.js',
+  'training/pipeline/engine_simulator_root_source.js',
   'training/pipeline/engine_selfplay_runner.js',
   'training/pipeline/engine_selfplay_learning.js',
   'training/wpr/engine_selfplay_wpr_population.js',

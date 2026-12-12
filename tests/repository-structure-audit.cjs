@@ -26,6 +26,58 @@ assert.ok(agentInstructions.includes('data-handling checks are not a generic rea
 assert.ok(agentInstructions.includes('The hourly retention job trims repetitive history on active work threads'));
 assert.ok(!agentInstructions.includes('raw player/account IDs'));
 assert.ok(!agentInstructions.includes('Do not bulk-load the full Plan'));
+
+const retiredActivePaths = [
+  'research/capture/capture_observation_adapter_research247.js',
+  'research/capture/capture_tick_reconciler_r430.js',
+  'research/capture/capture_turn_cycle_observer_r439.js',
+  'research/counterfactual/native_counterfactual_adapter_research236.js',
+  'runtime/adapters/game_client_log_observation_research246.js',
+  'runtime/adapters/game_client_observation_transport_research249.js',
+  'runtime/adapters/live_combat_stat_observation_research246.js',
+  'runtime/adapters/live_decision_observation_research248.js',
+  'runtime/safety/production_runtime_controls_r459.js',
+  'src/actions/aegis_recipient_sets_shared_r448.js',
+  'src/actions/current_viewer_skill_descriptor_metadata_r422.js',
+  'src/actions/current_viewer_target_provider_r423.js',
+  'src/actions/native_availability_evidence_adapter_r385.js',
+  'src/actions/native_availability_evidence_instrumentation_r386.js',
+  'src/strategy/strategic_counterfactual_runner_research173.js',
+  'src/strategy/strategic_observable_counterfactual_research267.js',
+  'training/evaluation/strategic_decision_benchmark_research186.js',
+  'training/pipeline/engine_selfplay_runner_research273.js',
+  'training/pipeline/engine_stage1_candidate_wpr_research274.js',
+  'training/wpr/engine_selfplay_wpr_population_r419.js',
+  'src/actions/current_viewer_profile_input_r444.js',
+  'src/actions/native_catalog_scheduled_bridge_r403.js',
+  'src/actions/native_catalog_scheduled_bridge_r425.js',
+  'src/actions/native_catalog_scheduled_bridge_shared_r447.js',
+  'training/wpr/team5v5_value_feature_gate_research263.js'
+];
+for (const file of retiredActivePaths) {
+  assert.equal(fs.existsSync(path.join(repositoryRoot, file)), false,
+    file + ' is a superseded path and must not be restored');
+}
+const descriptiveModules = [
+  'research/capture/capture_observation_adapter.js',
+  'research/capture/capture_tick_reconciler.js',
+  'research/capture/capture_turn_cycle_observer.js',
+  'runtime/adapters/game_client_log_observation.js',
+  'runtime/adapters/game_client_observation_transport.js',
+  'runtime/adapters/live_combat_stat_observation.js',
+  'runtime/adapters/live_decision_observation.js',
+  'runtime/safety/production_runtime_controls.js',
+  'src/actions/current_viewer_skill_descriptor_metadata.js',
+  'src/actions/current_viewer_target_provider.js',
+  'src/actions/native_availability_evidence_adapter.js',
+  'src/actions/native_availability_evidence_instrumentation.js',
+  'src/strategy/strategic_counterfactual_runner.js',
+  'src/strategy/strategic_observable_counterfactual.js',
+  'training/pipeline/engine_simulator_root_source.js'
+];
+for (const file of descriptiveModules) {
+  assert.ok(fs.existsSync(path.join(repositoryRoot, file)), file + ' must use its responsibility-based path');
+}
 assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.

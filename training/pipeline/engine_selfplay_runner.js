@@ -9,7 +9,7 @@ const crypto = __nativeRequire("crypto");
 let counterfactualModule = null;
 const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
-const RootSource = __require("training/pipeline/engine_simulator_root_source_r557.js");
+const RootSource = __require("training/pipeline/engine_simulator_root_source.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 
 const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({

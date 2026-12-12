@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     paths:
-      - scripts/generate_plan07_candidate_coverage_draft_r489.js
-      - scripts/plan07_stage_d_training_run.js
-      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - scripts/generate_candidate_coverage_draft.js
+      - scripts/run_stage_d_training.js
+      - scripts/candidate_coverage_bridge.js
       - src/actions/**
       - src/core/**
       - src/strategy/**
@@ -30,9 +30,9 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - scripts/generate_plan07_candidate_coverage_draft_r489.js
-      - scripts/plan07_stage_d_training_run.js
-      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - scripts/generate_candidate_coverage_draft.js
+      - scripts/run_stage_d_training.js
+      - scripts/candidate_coverage_bridge.js
       - src/actions/**
       - src/core/**
       - src/strategy/**
@@ -96,7 +96,7 @@ jobs:
 
       - name: Generate blocked diagnostic draft
         run: |
-          node scripts/generate_plan07_candidate_coverage_draft_r489.js \
+          node scripts/generate_candidate_coverage_draft.js \
             --output "$RUNNER_TEMP/plan07-r489-blocked-draft.json"
 
       - name: Retain blocked diagnostic draft

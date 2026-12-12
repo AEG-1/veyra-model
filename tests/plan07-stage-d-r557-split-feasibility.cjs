@@ -10,7 +10,7 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 require('../training/wpr/engine_selfplay_wpr_population.js');
-const RootSource = require('../training/pipeline/engine_simulator_root_source_r557.js');
+const RootSource = require('../training/pipeline/engine_simulator_root_source.js');
 const SeedManifest = require('../data/plan07_simulator_root_seed_manifest_r557.json');
 const manifest = RootSource.getSeedManifest();
 const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');

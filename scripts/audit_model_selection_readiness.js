@@ -176,7 +176,7 @@ function auditRepository(repoRoot = ROOT) {
     return fs.readFileSync(fullPath, 'utf8');
   };
   return auditSources({
-    trainingRunner: read('scripts/plan07_stage_d_training_run.js'),
+    trainingRunner: read('scripts/run_stage_d_training.js'),
     learningModule: read('training/pipeline/engine_selfplay_learning.js'),
     candidateWprModule: read('training/pipeline/engine_stage1_candidate_wpr.js')
   });

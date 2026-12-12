@@ -4,11 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - scripts/plan07_stage_d_training_run.js
+      - scripts/run_stage_d_training.js
       - src/actions/**
       - build/module-registry.json
       - dist/veyra-headless-runtime-r508.cjs
-      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
@@ -38,11 +38,11 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - scripts/plan07_stage_d_training_run.js
+      - scripts/run_stage_d_training.js
       - src/actions/**
       - build/module-registry.json
       - dist/veyra-headless-runtime-r508.cjs
-      - scripts/plan07_candidate_coverage_bridge_r550.js
+      - scripts/candidate_coverage_bridge.js
       - tests/offline-candidate-bridge-r550.cjs
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
@@ -128,7 +128,7 @@ jobs:
         env:
           DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
         run: |
-          node scripts/plan07_stage_d_training_run.js --write-lock "$DRAFT_LOCK_PATH"
+          node scripts/run_stage_d_training.js --write-lock "$DRAFT_LOCK_PATH"
           node -e "
             const fs = require('node:fs');
             const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
@@ -207,13 +207,13 @@ jobs:
       - name: Validate independent #488 Gate 0 and #489 candidate-coverage approvals before roots
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/plan07_stage_d_training_run.js --check-entry-gates
+        run: node scripts/run_stage_d_training.js --check-entry-gates
       - name: Run the training partition only
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p training/generated-training-data
-          node scripts/plan07_stage_d_training_run.js \
+          node scripts/run_stage_d_training.js \
             --output training/generated-training-data/plan07-r557-v3-training-run.json
       - name: Upload immutable training development receipt and model artifacts
         if: always()
@@ -281,7 +281,7 @@ jobs:
         env:
           DRAFT_LOCK_PATH: ${{ runner.temp }}/plan07-r557-v3-training-lock-draft.json
         run: |
-          node scripts/plan07_stage_d_training_run.js --write-lock "$DRAFT_LOCK_PATH"
+          node scripts/run_stage_d_training.js --write-lock "$DRAFT_LOCK_PATH"
           node -e "
             const fs = require('node:fs');
             const lock = JSON.parse(fs.readFileSync(process.env.DRAFT_LOCK_PATH, 'utf8'));
@@ -360,13 +360,13 @@ jobs:
       - name: Validate independent #488 Gate 0 and #489 candidate-coverage approvals before roots
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/plan07_stage_d_training_run.js --check-entry-gates
+        run: node scripts/run_stage_d_training.js --check-entry-gates
       - name: Run the training partition only
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           mkdir -p training/generated-training-data
-          node scripts/plan07_stage_d_training_run.js \
+          node scripts/run_stage_d_training.js \
             --output training/generated-training-data/plan07-r557-v3-training-run.json
       - name: Upload immutable training development receipt and model artifacts
         if: always()
