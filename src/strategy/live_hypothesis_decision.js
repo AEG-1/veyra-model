@@ -62,6 +62,10 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
   if (!recipient || !Array.isArray(value)) {
     throw new TypeError('Aegis hypothesis patch requires an existing recipient and an explicit ledger array');
   }
+  if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a hypothesis may not overwrite an explicitly observed Aegis ledger, including null or an empty array');
+  }
   const ids = new Map(roster.map(unit => [String(unit.id), unit]));
   for (const [index, link] of value.entries()) {
     record(link, 'aegisProtections[' + index + ']');
