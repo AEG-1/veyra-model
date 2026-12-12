@@ -45,6 +45,6 @@ Keep the specific live-action requirements in `PLAN.md` intact: owner-account bi
 
 ## Context and handoff
 
-Keep shared context focused on the current mechanic/model, implementation, useful evidence, decisions and genuine blockers. Do not dump per-file narration or comment history into #492. The hourly retention job trims repetitive history on active work threads while preserving current and explicitly linked information. Update the canonical issue body when durable scope, ownership, dependency or product state changes.
+Keep shared context focused on the current mechanic/model, implementation, useful evidence, decisions and genuine blockers. Do not dump per-file narration or comment history into #492. The hourly retention job trims repetitive history on active work threads while preserving current and explicitly linked information. Add `<!-- veyra-dispatch-keep -->` to a durable decision/evidence comment that must remain preserved even when it is not linked from an issue body. Update the canonical issue body when durable scope, ownership, dependency or product state changes.
 
 The product remains in progress until the full `PLAN.md` acceptance criteria are met. Keep moving across research, mechanics, Engine, training, runtime and browser integration until no independent actionable work remains; never call a narrow work package the finish line.
