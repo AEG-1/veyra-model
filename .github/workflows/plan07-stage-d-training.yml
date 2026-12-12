@@ -87,18 +87,8 @@ jobs:
           cache: npm
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Migrate current-viewer action provider modules and refresh generated targets
-        run: |
-          npm run build:refresh -- \
-            --add src/actions/current_viewer_action_envelope_provider.js \
-            --old-id src/actions/current_viewer_action_envelope_provider_r445.js \
-            --add src/actions/current_viewer_native_legal_action_provider.js \
-            --old-id src/actions/current_viewer_native_legal_action_provider_r553.js \
-            --remove src/actions/current_viewer_action_envelope_provider_r442.js \
-            --remove src/actions/current_viewer_action_envelope_provider_r443.js \
-            --remove src/actions/current_viewer_action_envelope_provider_r445.js \
-            --remove src/actions/current_viewer_action_envelope_shared_r445.js \
-            --remove src/actions/current_viewer_native_legal_action_provider_r553.js
+      - name: Refresh registered candidate WPR source and deterministic targets
+        run: npm run build:refresh
       - name: Verify generated source and build artifacts are committed
         run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Export generated outputs when the committed manifest is stale

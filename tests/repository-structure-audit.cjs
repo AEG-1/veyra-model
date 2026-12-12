@@ -28,24 +28,26 @@ assert.ok(ciDocumentation.includes(
   `The current tracked \`.github/workflows/\` inventory contains ${workflowFiles.length} workflows.`
 ), 'the documented workflow count must match the tracked workflow tree');
 
-assert.ok(agentInstructions.includes("Start from the repository's current state"));
+assert.ok(agentInstructions.includes('This is the contributor operating contract'));
 assert.ok(agentInstructions.includes('Read the **body only** of [issue #492]'));
-assert.ok(agentInstructions.includes('sole live dispatch index'));
-assert.ok(agentInstructions.includes('Do not read its old comments by default'));
-assert.ok(agentInstructions.includes('Choose an actionable, unowned item in #492'));
-assert.ok(agentInstructions.includes('work/STATUS.md is a required compatibility pointer only; it is not a status source'));
-assert.ok(agentInstructions.includes('#492 is the sole live queue'));
-assert.ok(agentInstructions.includes('PLAN.md is the governing contract'));
-assert.ok(agentInstructions.includes('One coherent deliverable has one canonical issue, one accountable owner and one feature PR'));
+assert.ok(agentInstructions.includes('live coordination index'));
+assert.ok(agentInstructions.includes('Choose an actionable slice in #492'));
+assert.ok(agentInstructions.includes('work/STATUS.md') && agentInstructions.includes('not a status source'));
+assert.ok(agentInstructions.includes('Work in parallel on independent deliverables'));
+assert.ok(agentInstructions.includes('A small uncertainty or dependency may block only the exact action that needs it'));
+assert.ok(agentInstructions.includes('Do not repeatedly investigate, restate or debate a minor blocker'));
+assert.ok(agentInstructions.includes('Tech Lead is a hands-on engineering role'));
+assert.ok(agentInstructions.includes('coordinates **and implements throughout**'));
+assert.ok(agentInstructions.includes('Do not become a dispatcher or status monitor'));
+assert.ok(agentInstructions.includes('Owner input is reserved for decisions the Plan explicitly assigns to the owner'));
+assert.ok(agentInstructions.includes('Avoid activity without product progress'));
 assert.ok(agentInstructions.includes('A skipped check is not a pass'));
-assert.ok(agentInstructions.includes('Generate registries, checksums and bundles with the maintained generator'));
-assert.ok(agentInstructions.includes('Preserve the exact distinction among absent, null, empty, zero, false, malformed and stale'));
-assert.ok(agentInstructions.includes('Run each alternative in a separate **offline cloned world**'));
-assert.ok(agentInstructions.includes('Report invariant results, hypothesis-sensitive rankings/outcome ranges, and unmodeled alternatives.'));
-assert.ok(agentInstructions.includes('Hypothesis-only scenarios do not count as verified legal candidates, production recommendations or qualification/training metrics unless independently validated under the Plan.'));
-assert.ok(!agentInstructions.includes('supporort'), 'agent guidance must not contain the known hypothesis-reporting typo');
-assert.ok(!agentInstructions.includes('Fail closed can be overwritten into legality'), 'agent guidance must not define an undefined live-authorization bypass');
-assert.ok(agentInstructions.includes('one next action'));
+assert.ok(agentInstructions.includes('Use maintained generators for registries, checksums and bundles'));
+assert.ok(agentInstructions.includes('Preserve absent, null, empty, zero, false, malformed and stale as distinct observed states'));
+assert.ok(agentInstructions.includes('run each alternative in a separate offline cloned world'));
+assert.ok(agentInstructions.includes('Report invariant findings and what changes across worlds'));
+assert.ok(agentInstructions.includes('hypothesis-only result is not proof of game rules'));
+assert.ok(!agentInstructions.includes('issues/148'), 'agent instructions must not point at the retired dispatch ID');
 // The live authorization boundary belongs to the locked product Plan, not to
 // one volatile onboarding sentence in AGENTS.md. Verify the governing contract.
 assert.ok(operatingPlan.includes('**Fail closed:** stale/mismatched/malformed/ambiguous state'));
