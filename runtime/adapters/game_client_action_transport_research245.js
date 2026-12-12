@@ -1049,7 +1049,16 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
     const name = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
     return !runtimeSkillNames.includes(name);
   }) : legalActions.slice();
-  const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates', 'partial_candidates']);
+  // A target partition can be exhaustive while only a subset of its
+  // declared target specs receives a complete action envelope. Such a row is
+  // diagnostic-only, not a complete decision set. Match the stricter
+  // forValueObservation() completeActionSet contract: partial materialization
+  // remains unresolved at the one-turn boundary.
+  const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates']);
+  const partialCandidateSkillNames = Array.isArray(dispositions)
+    ? dispositions.filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
+      .map(row => String(row.skillName ?? ''))
+    : [];
   const unresolvedDispositions = Array.isArray(dispositions)
     ? dispositions.filter(row => !row || !resolvedDispositionStatuses.has(row.status)) : [];
   const malformedTargetCoverage = Array.isArray(dispositions) ? dispositions.filter(row => {
@@ -1076,7 +1085,7 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || duplicateDispositionNames.length > 0 || missingInventoryDispositions.length > 0
       || actionsOutsideInventory.length > 0
       || unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0) {
-    fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live move submission requires a complete, decision-bound current skill inventory, an explicit disposition for every class-kit skill, and exhaustive target partitions for every skill that generated candidates; class-kit fallback is diagnostic only', {
+    fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live move decisions require a complete, decision-bound current skill inventory, explicit dispositions, exhaustive target partitions and full action-envelope materialization for every declared candidate; partial candidate sets are diagnostic-only and class-kit fallback is not authoritative', {
       runtimeSkillInventoryMode: runtimeInventory.mode ?? null,
       runtimeInventoryComplete: runtimeInventory.evidence?.complete ?? null,
       runtimeSkillCount: Array.isArray(runtimeSkillNames) ? runtimeSkillNames.length : null,
@@ -1085,6 +1094,7 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       missingInventoryDispositions,
       actionsOutsideInventoryCount: actionsOutsideInventory.length,
       unresolvedSkillNames: unresolvedDispositions.map(row => row?.skillName ?? null),
+      partialCandidateSkillNames,
       malformedTargetCoverageSkillNames: malformedTargetCoverage.map(row => row?.skillName ?? null)
     });
   }
