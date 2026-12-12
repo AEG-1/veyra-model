@@ -135,15 +135,16 @@ class FakeAbortController {
   }
 }
 
-function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0) {
+function buildRequest(payload = battlePayload(), matchId = 7001, nativeCost = 0,
+  targetId = 'native-enemy', nativeIdToBattleKey = null) {
   return R245.buildGameClientUseSkillRequestResearch245({
     payload,
-    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: nativeCost }, targetId: 'native-enemy' },
+    action: { actorId: 'native-ally', skill: { name: 'Slash', cost: nativeCost }, targetId },
     pageUserId: 'u-1',
     myBattleSide: 'ally',
     nativeActorId: 'native-ally',
     actorBattleKey: 'ally:1',
-    nativeIdToBattleKey: { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1' },
+    nativeIdToBattleKey: nativeIdToBattleKey || { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1' },
     matchId,
     lastLogId: 12
   });
@@ -1098,6 +1099,94 @@ async function main() {
   // The actual request builder uses the validated response identity, not an
   // unrelated caller-provided value.
   const request = buildRequest();
+  assert.equal(request.targetType, 'enemy',
+    'the ordinary source descriptor retains the page-documented enemy target');
+
+  // The page's only target fallback is missing, own-null or own-empty -> enemy.
+  // R245 must use the same R244 typed parser rather than truthiness coercion.
+  for (const [label, mutate] of [
+    ['absent', descriptor => { delete descriptor.target; }],
+    ['null', descriptor => { descriptor.target = null; }],
+    ['empty string', descriptor => { descriptor.target = ''; }]
+  ]) {
+    const payload = battlePayload();
+    mutate(payload.me.skills[0]);
+    const fallback = buildRequest(payload);
+    assert.equal(fallback.targetType, 'enemy',
+      label + ': the narrowly documented client fallback remains available at the direct request boundary');
+    assert.equal(fallback.targetKey, 'enemy:1');
+  }
+
+  // Populated falsey/malformed values must not be silently promoted to enemy.
+  for (const [label, value] of [
+    ['Boolean false', false],
+    ['numeric zero', 0],
+    ['positive number', 1],
+    ['own undefined', undefined],
+    ['object', {}]
+  ]) {
+    const payload = battlePayload();
+    payload.me.skills[0].target = value;
+    assert.throws(() => buildRequest(payload),
+      error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+      label + ': populated non-string target metadata must fail closed');
+  }
+
+  let accessorReads = 0;
+  const accessorTargetPayload = battlePayload();
+  Object.defineProperty(accessorTargetPayload.me.skills[0], 'target', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      accessorReads += 1;
+      return 'enemy';
+    }
+  });
+  assert.throws(() => buildRequest(accessorTargetPayload),
+    error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    'an accessor target must not be invoked or treated as an enemy target');
+  assert.equal(accessorReads, 0, 'the request builder must inspect target descriptors without invoking getters');
+
+  const inheritedTargetPayload = battlePayload();
+  const inheritedTargetDescriptor = { ...inheritedTargetPayload.me.skills[0] };
+  delete inheritedTargetDescriptor.target;
+  Object.setPrototypeOf(inheritedTargetDescriptor, { target: 'enemy' });
+  inheritedTargetPayload.me.skills = [inheritedTargetDescriptor];
+  assert.throws(() => buildRequest(inheritedTargetPayload),
+    error => error && error.code === 'GAME_CLIENT_SKILL_TARGET_INVALID',
+    'an inherited target must not be treated as an observed client descriptor');
+
+  const selfTargetPayload = battlePayload();
+  selfTargetPayload.me.skills[0].target = 'self';
+  const selfTargetRequest = buildRequest(selfTargetPayload);
+  assert.equal(selfTargetRequest.targetType, 'self');
+  assert.equal(selfTargetRequest.targetKey, '',
+    'the supported self target retains the page empty-target-key representation');
+
+  const allyAliveTargetPayload = battlePayload();
+  allyAliveTargetPayload.me.skills[0].target = 'ally_alive';
+  allyAliveTargetPayload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2', alive: true, hp: 100
+  };
+  allyAliveTargetPayload.teams.enemy.players_by_num['2'] = {
+    key: 'enemy:2', alive: true, hp: 100
+  };
+  const allyAliveTargetRequest = buildRequest(
+    allyAliveTargetPayload,
+    7001,
+    0,
+    'native-ally-2',
+    { 'native-ally': 'ally:1', 'native-enemy': 'enemy:1', 'native-ally-2': 'ally:2' }
+  );
+  assert.equal(allyAliveTargetRequest.targetType, 'ally_alive');
+  assert.equal(allyAliveTargetRequest.targetKey, 'ally:2');
+
+  const unsupportedTargetPayload = battlePayload();
+  unsupportedTargetPayload.me.skills[0].target = 'future_target';
+  assert.throws(() => buildRequest(unsupportedTargetPayload),
+    error => error && error.code === 'GAME_CLIENT_ACTION_TARGET_TYPE_UNSUPPORTED',
+    'a populated but unsupported target string must remain unsupported, not become enemy');
+
   const opposingSideActorPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'enemy:1' }
   });
@@ -3867,7 +3956,19 @@ async function main() {
           advanced_resource: 0,
           advanced_resource_max: 100,
           advanced_resource_name: 'Grace',
-          effects: [{ key: 'page-display-only', kind: 'opaque', label: 'display marker', value: 'opaque' }]
+          effects: [{
+            key: 'page-display-only',
+            kind: 'party_armor_penetration',
+            label: 'Sanctified Breach',
+            turns: 1,
+            value: '0.10',
+            // Hostile display metadata deliberately resembles the native
+            // recipient ledger. These nested members are not source-owned clocks.
+            partyArmorPenTurns: 1,
+            partyArmorPenBuff: 0.10,
+            partyArmorPenApplierId: 'ally:1',
+            partyArmorPenSkipNextOwnerEnd: true
+          }]
         }];
       })) },
       enemy: { players_by_num: Object.fromEntries(Array.from({ length: 5 }, (_, index) => {
@@ -3886,6 +3987,27 @@ async function main() {
       })) }
     }
   });
+  const currentGetBreachNormalized = R244.normalizeGameClientBattleState(currentGetBreachPayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  for (const row of currentGetBreachNormalized.teams.ally) {
+    assert.deepEqual(row.effects, [{
+      key: 'page-display-only',
+      kind: 'party_armor_penetration',
+      label: 'Sanctified Breach',
+      turns: 1,
+      value: '0.10'
+    }], 'R244 retains only its explicitly modeled display fields');
+    assert.equal(row.effectMemberFieldObservations[0].unmodeledMemberCount, 4,
+      'ledger-shaped nested values remain unmodeled source members, not authoritative state');
+    for (const field of requiredEmptyLedgerFields) {
+      assert.equal(Object.hasOwn(row.effectMemberFieldObservations[0].sourceFieldStates, field), false,
+        'nested display effect does not enter the modeled member field set: ' + field);
+    }
+    assert.equal(JSON.stringify(row).includes('partyArmorPen'), false,
+      'the normalized display projection must not persist nested ledger-looking values');
+  }
   const currentGetBreachBridge = R244.buildGameClientNativeEngineInputResearch244({
     payload: currentGetBreachPayload,
     pageUserId: 'u-1',
