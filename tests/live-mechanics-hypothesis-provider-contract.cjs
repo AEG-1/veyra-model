@@ -1,7 +1,10 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { buildLiveMechanicsHypothesisSet } = require('../src/strategy/live_mechanics_hypothesis_provider.js');
+const {
+  buildLiveMechanicsHypothesisSet,
+  createLiveMechanicsHypothesisSession
+} = require('../src/strategy/live_mechanics_hypothesis_provider.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 
 const roster = [
@@ -23,6 +26,7 @@ const eventEvidence = {
     status: 'contiguous_response_batch_only'
   },
   logRows: [{ logId: 41, kind: 'support', hasDetails: true, hasFormula: true }],
+  attackObservations: [],
   supportObservations: [{
     logId: 41,
     actor: { key: 'ally:1', side: 'ally' },
@@ -78,5 +82,79 @@ unmappedTarget.supportObservations[0].target.key = 'ally:5';
 assert.equal(buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: unmappedTarget
 }), null, 'unmapped target keys cannot be completed by a guessed native id');
+
+// Match-scoped session memory retains a logged Aegis relation across
+// subsequent cursor batches, consumes only later actions by that protector,
+// and clears after the bounded one/two-action duration alternatives expire.
+{
+  const session = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  const first = session(input);
+  assert.equal(first.coverage.generatedScenarioCount, 3);
+  assert.equal(session.getStatus().activeRecipientCount, 1);
+
+  const otherActorBatch = structuredClone(eventEvidence);
+  otherActorBatch.turnNo = 5;
+  otherActorBatch.cursor = {
+    sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only'
+  };
+  otherActorBatch.logRows = [{ logId: 42, kind: 'attack', hasDetails: true, hasFormula: true }];
+  otherActorBatch.supportObservations = [];
+  otherActorBatch.attackObservations = [{
+    logId: 42, actor: { key: 'ally:2', side: 'ally' },
+    skill: { name: 'Slash' }
+  }];
+  const unchanged = session({
+    ...input,
+    turnNo: 5,
+    eventEvidence: otherActorBatch
+  });
+  assert.equal(unchanged.coverage.generatedScenarioCount, 3,
+    'another ally acting does not consume the logged protector-owned action clock');
+
+  const protectorActionBatch = structuredClone(otherActorBatch);
+  protectorActionBatch.cursor = {
+    sinceLogId: 42, lastLogId: 43, status: 'contiguous_response_batch_only'
+  };
+  protectorActionBatch.logRows = [{ logId: 43, kind: 'attack', hasDetails: true, hasFormula: true }];
+  protectorActionBatch.attackObservations = [{
+    logId: 43, actor: { key: 'ally:1', side: 'ally' },
+    skill: { name: 'Slash' }
+  }];
+  const afterProtectorAction = session({
+    ...input,
+    turnNo: 6,
+    eventEvidence: protectorActionBatch
+  });
+  assert.equal(afterProtectorAction.coverage.generatedScenarioCount, 2,
+    'the first subsequent protector action reduces [0,1,2] to [0,1] remaining alternatives');
+  assert.equal(afterProtectorAction.scenarios.some(row =>
+    row.initialState.find(unit => unit.id === 'warrior-2').aegisProtections
+      .some(link => link.actionsRemaining === 2)), false);
+
+  const secondProtectorActionBatch = structuredClone(protectorActionBatch);
+  secondProtectorActionBatch.cursor = {
+    sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only'
+  };
+  secondProtectorActionBatch.logRows = [{ logId: 44, kind: 'support', hasDetails: true, hasFormula: true }];
+  secondProtectorActionBatch.attackObservations = [];
+  secondProtectorActionBatch.supportObservations = [{
+    logId: 44, actor: { key: 'ally:1', side: 'ally' }, target: { key: 'ally:2', side: 'ally' },
+    skill: { name: 'Blessed Recovery' }
+  }];
+  assert.equal(session({
+    ...input,
+    turnNo: 7,
+    eventEvidence: secondProtectorActionBatch
+  }), null, 'after two observed protector-owned actions all modeled duration worlds have expired');
+  assert.equal(session.getStatus().activeRecipientCount, 0);
+
+  const restart = session(input);
+  assert.equal(restart.coverage.generatedScenarioCount, 3);
+  session.reset();
+  assert.equal(session.getStatus().matchId, null);
+  assert.equal(session.getStatus().activeRecipientCount, 0);
+}
 
 console.log('Live mechanics hypothesis provider contract passed: ordered Aegis log creates scoped recipient/clock worlds without overwriting explicit source state.');
