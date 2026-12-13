@@ -239,7 +239,7 @@ for (const [field, path] of [
   const counter = { count: 0 };
   payload.teams[field === 'key' ? 'ally' : 'enemy'].players_by_num['1'][field] =
     coercionSentinel(counter, field);
-  assertRefused(payload, path, 'object');
+  assertRefused(payload, path, field === 'alive' ? 'object' : 'custom_coercion');
   assert.equal(counter.count, 0, field + ' coercion hook must not execute');
 }
 {
@@ -248,7 +248,7 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     label: coercionSentinel(counter, 'effect label')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'object');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'custom_coercion');
   assert.equal(counter.count, 0, 'effect label coercion hook must not execute');
 }
 {
@@ -257,7 +257,7 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     turns: coercionSentinel(counter, 'effect turns')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'object');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'custom_coercion');
   assert.equal(counter.count, 0, 'effect turns coercion hook must not execute');
 }
 
