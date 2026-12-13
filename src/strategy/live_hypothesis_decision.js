@@ -100,7 +100,61 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function validateBleedStatePatch({ roster, unitId, path, op, value }) {
+  if (!Array.isArray(path) || path.length !== 2
+      || path[0] !== 'bleedStacks' || path[1] !== 'bleedTurns' || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Bleed hypothesis patches must set bleedStacks and bleedTurns together');
+  }
+  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  if (!recipient) throw new TypeError('Bleed hypothesis patch requires an existing recipient');
+  const sourceFieldStates = recipient.sourceFieldStates;
+  const bleedSourcePresent = ['bleedStacks', 'bleedTurns'].some(field =>
+    Object.prototype.hasOwnProperty.call(recipient, field)
+    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+      && sourceFieldStates[field] !== 'absent'));
+  if (bleedSourcePresent) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Bleed hypothesis may not overwrite either source-present bleedStacks or bleedTurns field');
+  }
+  let descriptors;
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+    if (value && typeof value === 'object' && !isArray) {
+      descriptors = Object.getOwnPropertyDescriptors(value);
+    }
+  } catch (_reflectionError) {
+    throw new TypeError('Bleed hypothesis patch value descriptors must be safely readable');
+  }
+  if (!value || typeof value !== 'object' || isArray || !descriptors) {
+    throw new TypeError('Bleed hypothesis patch value must be an own-data state pair');
+  }
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 2 || keys.some(key => typeof key !== 'string')) {
+    throw new TypeError('Bleed hypothesis patch value requires exactly two own data fields');
+  }
+  keys.sort();
+  if (keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
+      || !Object.prototype.hasOwnProperty.call(descriptors.bleedStacks, 'value')
+      || !Object.prototype.hasOwnProperty.call(descriptors.bleedTurns, 'value')) {
+    throw new TypeError('Bleed hypothesis patch value requires exactly two own data fields');
+  }
+  const stacks = descriptors.bleedStacks.value;
+  const turns = descriptors.bleedTurns.value;
+  if (!Number.isSafeInteger(stacks) || stacks < 0 || stacks > 3
+      || !Number.isSafeInteger(turns) || turns < 0 || turns > 20
+      || !((stacks === 0 && turns === 0) || (stacks > 0 && turns > 0))) {
+    throw new TypeError('Bleed hypothesis state must be expired (0,0) or active with 1-3 stacks and 1-20 turns');
+  }
+}
+
 function validateHypothesisPatch(patch) {
+  if (Array.isArray(patch.path) && patch.path.length === 2
+      && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns'
+      && patch.op === 'set') {
+    return validateBleedStatePatch(patch);
+  }
   if (!Array.isArray(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'live hypothesis patches permit only explicitly modeled single-field set operations');
@@ -108,7 +162,7 @@ function validateHypothesisPatch(patch) {
   if (patch.path[0] === 'aegisProtections') return validateAegisPatch(patch);
   if (patch.path[0] === 'poisonTurns') return validatePoisonTurnsPatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only aegisProtections or a missing poisonTurns counter');
+    'live hypothesis patches permit only aegisProtections, missing poisonTurns, or a paired missing Bleed state');
 }
 
 function buildLiveHypothesisSet({
@@ -118,6 +172,7 @@ function buildLiveHypothesisSet({
   baselineState,
   sourceCursor,
   hypothesisGroups,
+  unmodeledMechanics = [],
   maxScenarioCount = 64
 } = {}) {
   if (!Number.isSafeInteger(Number(matchId)) || Number(matchId) < 1
@@ -138,7 +193,32 @@ function buildLiveHypothesisSet({
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
     throw new TypeError('live hypothesis actor must exist in the observed baseline roster');
   }
-  if (!Array.isArray(hypothesisGroups) || hypothesisGroups.length === 0) return null;
+  if (!Array.isArray(unmodeledMechanics)) {
+    throw new TypeError('unmodeledMechanics must be an array');
+  }
+  const normalizedUnmodeledMechanics = unmodeledMechanics.map((item, index) => {
+    record(item, 'unmodeledMechanics[' + index + ']');
+    if (typeof item.mechanic !== 'string' || !item.mechanic.trim()
+        || typeof item.recipientId !== 'string' || !item.recipientId.trim()
+        || typeof item.disposition !== 'string' || !item.disposition.trim()
+        || typeof item.rationale !== 'string' || !item.rationale.trim()
+        || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
+        || !item.eventLogIds.every(id => Number.isSafeInteger(id) && id > 0)
+        || !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length === 0
+        || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())) {
+      throw new TypeError('unmodeled mechanic entries require a typed identity, disposition, rationale, event ids and evidence refs');
+    }
+    return {
+      mechanic: item.mechanic,
+      recipientId: item.recipientId,
+      disposition: item.disposition,
+      rationale: item.rationale,
+      eventLogIds: [...new Set(item.eventLogIds)].sort((a, b) => a - b),
+      evidenceRefs: [...new Set(item.evidenceRefs)].sort()
+    };
+  });
+  if (!Array.isArray(hypothesisGroups)
+      || (hypothesisGroups.length === 0 && normalizedUnmodeledMechanics.length === 0)) return null;
   const groups = hypothesisGroups.map((group, groupIndex) => {
     record(group, 'hypothesisGroups[' + groupIndex + ']');
     if (typeof group.id !== 'string' || !group.id.trim()
@@ -184,7 +264,20 @@ function buildLiveHypothesisSet({
     for (const row of selected) {
       for (const patch of row.option.patches) {
         const recipient = initialState.find(unit => String(unit.id) === String(patch.unitId));
-        recipient[patch.path[0]] = clone(patch.value);
+        if (patch.path.length === 2
+            && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns') {
+          const bleedState = clone(patch.value);
+          Object.defineProperties(recipient, {
+            bleedStacks: {
+              value: bleedState.bleedStacks, enumerable: true, writable: true, configurable: true
+            },
+            bleedTurns: {
+              value: bleedState.bleedTurns, enumerable: true, writable: true, configurable: true
+            }
+          });
+        } else {
+          recipient[patch.path[0]] = clone(patch.value);
+        }
       }
     }
     const trace = selected.map(row => ({
@@ -230,9 +323,14 @@ function buildLiveHypothesisSet({
   }));
   const optionCoverageComplete = groups.every(group =>
     group.options.every(option => optionCoverageByGroup[group.id].includes(option.id)));
-  if (scenarios.length < 2) return null;
-  const evidenceRefs = [...new Set(groups.flatMap(group =>
-    group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))))].sort();
+  // A single unchanged baseline world is useful only as a diagnostic when a
+  // known mechanic is explicitly unmodeled. The ranker withholds maximin in
+  // that case; it is never promoted as a complete scenario comparison.
+  if (scenarios.length < 2 && normalizedUnmodeledMechanics.length === 0) return null;
+  const evidenceRefs = [...new Set([
+    ...groups.flatMap(group => group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))),
+    ...normalizedUnmodeledMechanics.flatMap(item => item.evidenceRefs)
+  ])].sort();
   return {
     schema: HYPOTHESIS_SET_SCHEMA,
     hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
@@ -252,6 +350,8 @@ function buildLiveHypothesisSet({
       truncated: scenarios.length < theoreticalCount,
       optionCoverageByGroup,
       optionCoverageComplete,
+      mechanicCoverageComplete: normalizedUnmodeledMechanics.length === 0,
+      unmodeledMechanics: normalizedUnmodeledMechanics,
       probabilitiesAssigned: false
     },
     scenarios
@@ -264,8 +364,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   legalActions,
   scoreScenario
 } = {}) {
-  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 2) {
-    throw new TypeError('hypothesisSet must contain at least two live decision worlds');
+  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
+    throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
   if (!Array.isArray(legalActions) || legalActions.length === 0) {
     throw new TypeError('legalActions must be the nonempty current-viewer candidate set');
@@ -285,6 +385,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   }
   const scenarioCoverageComplete = coverage.truncated === false
     && coverage.optionCoverageComplete !== false;
+  const mechanicCoverageComplete = coverage.mechanicCoverageComplete !== false;
+  const robustCoverageComplete = scenarioCoverageComplete && mechanicCoverageComplete;
   const candidateKeys = legalActions.map(candidateIdentity);
   if (new Set(candidateKeys).size !== candidateKeys.length) {
     throw new TypeError('live legal-action set contains duplicate stable execution identities');
@@ -357,7 +459,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       // declared hypothesis set. Keep it visible under an explicit name and
       // withhold the global worst-case field until every declared world exists.
       evaluatedMinimumScore: scoreMin,
-      worstCaseScore: scenarioCoverageComplete ? scoreMin : null,
+      worstCaseScore: robustCoverageComplete ? scoreMin : null,
       bestCaseScore: scoreMax,
       rankRange: { best: rankMin, worst: rankMax },
       worstRank: rankMax,
@@ -373,13 +475,37 @@ function scoreLiveCandidatesAcrossHypotheses({
     .map(({ inputOrder, ...candidate }) => candidate);
   const best = rankedCandidates[0];
   const second = rankedCandidates[1] || null;
-  const uniqueMaximin = scenarioCoverageComplete
+  const uniqueMaximin = robustCoverageComplete
     && Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
+  const uniqueModeledMaximin = Boolean(best
+    && (!second || best.evaluatedMinimumScore > second.evaluatedMinimumScore));
   const bestAcrossWorlds = worldBestHandles.length === hypothesisSet.scenarios.length
     && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0]);
   const recommendation = !scenarioCoverageComplete ? {
     status: 'withheld_incomplete_hypothesis_scenario_coverage',
     candidateHandle: null,
+    liveSubmissionAuthorized: false
+  } : !mechanicCoverageComplete && hypothesisSet.scenarios.length < 2 ? {
+    status: 'baseline_diagnostic_only_unmodeled_mechanics',
+    candidateHandle: null,
+    modeledWorldCount: hypothesisSet.scenarios.length,
+    unmodeledMechanics: coverage.unmodeledMechanics || [],
+    liveSubmissionAuthorized: false
+  } : !mechanicCoverageComplete && !uniqueModeledMaximin ? {
+    status: 'withheld_conditional_maximin_tie_with_unmodeled_mechanics',
+    candidateHandle: null,
+    modeledWorldCount: hypothesisSet.scenarios.length,
+    unmodeledMechanics: coverage.unmodeledMechanics || [],
+    liveSubmissionAuthorized: false
+  } : !mechanicCoverageComplete ? {
+    status: 'conditional_candidate_with_unmodeled_mechanics',
+    candidateHandle: best.candidateHandle,
+    conditionalModeledScore: best.evaluatedMinimumScore,
+    uniquelyBestInEveryModeledWorld: bestAcrossWorlds,
+    mechanicCoverageComplete: false,
+    modeledWorldCount: hypothesisSet.scenarios.length,
+    unmodeledMechanics: coverage.unmodeledMechanics || [],
+    qualification: 'conditional_on_enumerated_mechanics_unmodeled_states_remain',
     liveSubmissionAuthorized: false
   } : !uniqueMaximin ? {
     status: 'withheld_maximin_tie',
@@ -412,6 +538,11 @@ function scoreLiveCandidatesAcrossHypotheses({
         generatedScenarioCount: hypothesisSet.scenarios.length,
         optionCoverageComplete: coverage.optionCoverageComplete !== false,
         optionCoverageByGroup: coverage.optionCoverageByGroup || {}
+      },
+      mechanicCoverage: {
+        complete: mechanicCoverageComplete,
+        rankingScope: mechanicCoverageComplete ? 'all_enumerated_mechanics' : 'enumerated_mechanics_only_unmodeled_states_remain',
+        unmodeledMechanics: coverage.unmodeledMechanics || []
       },
       assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
         (scenario.hypothesisTrace || []).map(row => [row.groupId + ':' + row.optionId, {

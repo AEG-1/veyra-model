@@ -76,6 +76,63 @@ function hypothesisSlug(value) {
   return String(value).trim().replace(/[^a-zA-Z0-9_.-]+/g, '_').slice(0, 80);
 }
 
+function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
+  if (patch.op !== 'set' || patch.path.length !== 2
+      || patch.path[0] !== 'bleedStacks' || patch.path[1] !== 'bleedTurns'
+      || !Object.prototype.hasOwnProperty.call(patch, 'value')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} must set the Bleed pair atomically`);
+  }
+  const sourceFieldStates = unit.sourceFieldStates;
+  if (Object.prototype.hasOwnProperty.call(unit, 'bleedStacks')
+      || Object.prototype.hasOwnProperty.call(unit, 'bleedTurns')
+      || (sourceFieldStates && (
+        (Object.prototype.hasOwnProperty.call(sourceFieldStates, 'bleedStacks')
+          && sourceFieldStates.bleedStacks !== 'absent')
+        || (Object.prototype.hasOwnProperty.call(sourceFieldStates, 'bleedTurns')
+          && sourceFieldStates.bleedTurns !== 'absent')
+      ))) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Bleed state`);
+  }
+  let descriptors;
+  let isArray;
+  try {
+    isArray = Array.isArray(patch.value);
+    if (patch.value && typeof patch.value === 'object' && !isArray) {
+      descriptors = Object.getOwnPropertyDescriptors(patch.value);
+    }
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Bleed state descriptors`);
+  }
+  if (!patch.value || typeof patch.value !== 'object' || isArray || !descriptors) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires an own-data Bleed state pair`);
+  }
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 2 || keys.some(key => typeof key !== 'string')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires exactly two own data Bleed fields`);
+  }
+  keys.sort();
+  if (keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
+      || !Object.prototype.hasOwnProperty.call(descriptors.bleedStacks, 'value')
+      || !Object.prototype.hasOwnProperty.call(descriptors.bleedTurns, 'value')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires exactly two own data Bleed fields`);
+  }
+  const stacks = descriptors.bleedStacks.value;
+  const turns = descriptors.bleedTurns.value;
+  if (!Number.isSafeInteger(stacks) || stacks < 0 || stacks > 3
+      || !Number.isSafeInteger(turns) || turns < 0 || turns > 20
+      || !((stacks === 0 && turns === 0) || (stacks > 0 && turns > 0))) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has an incoherent Bleed state pair`);
+  }
+  Object.defineProperties(unit, {
+    bleedStacks: {
+      configurable: true, enumerable: true, writable: true, value: stacks
+    },
+    bleedTurns: {
+      configurable: true, enumerable: true, writable: true, value: turns
+    }
+  });
+}
+
 function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || typeof patch.unitId !== 'string' || !patch.unitId.trim()
@@ -88,6 +145,14 @@ function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   const units = initialState.filter(unit => String(unit?.id ?? '') === patch.unitId);
   if (units.length !== 1) {
     throw new RangeError(`hypothesis ${groupId}/${optionId} references a missing or duplicate context unit`);
+  }
+  if (patch.path[0] === 'bleedStacks' || patch.path[0] === 'bleedTurns') {
+    if (patch.path[0] === 'bleedStacks' && patch.path.length === 2
+        && patch.path[1] === 'bleedTurns' && patch.op === 'set') {
+      applyBleedStatePairPatch(units[0], patch, groupId, optionId);
+      return;
+    }
+    throw new TypeError(`hypothesis ${groupId}/${optionId} may only set bleedStacks and bleedTurns together`);
   }
   let parent = units[0];
   for (const segment of patch.path.slice(0, -1)) {

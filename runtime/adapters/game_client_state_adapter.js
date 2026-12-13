@@ -47,24 +47,32 @@ function nonEmpty(value, path) {
   return String(value);
 }
 
-// Preserve only own data-property Poison observations for the native Engine
-// baseline. Never invoke an accessor, and distinguish inherited/accessor values
-// from genuinely absent JSON fields so a hypothesis cannot overwrite them.
-function inspectOwnPoisonSourceField(source, field) {
-  const descriptor = Object.getOwnPropertyDescriptor(source, field);
-  if (!descriptor) {
-    return {
-      state: field in source ? 'inherited' : 'absent',
-      hasOwnDataValue: false,
-      value: undefined
-    };
+// Preserve own data-property status counters for the native Engine baseline.
+// Never invoke an accessor, and distinguish inherited/accessor values from
+// genuinely absent JSON fields so a hypothesis cannot overwrite them.
+function inspectOwnStatusSourceField(source, field, path) {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(source, field);
+    if (!descriptor) {
+      return {
+        state: field in source ? 'inherited' : 'absent',
+        hasOwnDataValue: false,
+        value: undefined
+      };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { state: 'accessor', hasOwnDataValue: false, value: undefined };
+    }
+    const value = descriptor.value;
+    const state = classifySourceFieldState({ [field]: value }, field);
+    return { state, hasOwnDataValue: true, value };
+  } catch (_) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + '.' + field + ' could not be inspected', {
+        path: path + '.' + field,
+        valueType: 'reflection_error'
+      });
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return { state: 'accessor', hasOwnDataValue: false, value: undefined };
-  }
-  const value = descriptor.value;
-  const state = classifySourceFieldState({ [field]: value }, field);
-  return { state, hasOwnDataValue: true, value };
 }
 
 function requireBoolean(value, path) {
@@ -1246,15 +1254,19 @@ function buildGameClientNativeEngineInput({
           'same-response battle keys must be unique across both teams');
       }
       const slot = nonEmpty(unit.slot, side + ' roster slot');
-      const rawRow = objectAt(rawPlayers[slot], 'teams.' + side + '.players_by_num.' + slot);
+      const rowPath = 'teams.' + side + '.players_by_num.' + slot;
+      const rawRow = objectAt(rawPlayers[slot], rowPath);
+      const statusSourcePath = 'teams.' + side + '.players_by_num.' + slot;
       const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
       if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
           'generated Engine-local IDs must be unique across the complete roster');
       }
 
-      const poisonTurnsSource = inspectOwnPoisonSourceField(rawRow, 'poisonTurns');
-      const poisonedSource = inspectOwnPoisonSourceField(rawRow, 'poisoned');
+      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns', statusSourcePath);
+      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', statusSourcePath);
+      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', statusSourcePath);
+      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', statusSourcePath);
       // role is outside this row's consumed source set when the
       // advanced class supplies the class label. In that case, do not inspect
       // its descriptor or value as diagnostic metadata either.
@@ -1272,6 +1284,8 @@ function buildGameClientNativeEngineInput({
       ]));
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
+      sourceFieldStates.bleedStacks = bleedStacksSource.state;
+      sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
         id: nativeId,
@@ -1304,6 +1318,8 @@ function buildGameClientNativeEngineInput({
       // are represented only in sourceFieldStates and are never invoked.
       if (poisonTurnsSource.hasOwnDataValue) nativeUnit.poisonTurns = poisonTurnsSource.value;
       if (poisonedSource.hasOwnDataValue) nativeUnit.poisoned = poisonedSource.value;
+      if (bleedStacksSource.hasOwnDataValue) nativeUnit.bleedStacks = bleedStacksSource.value;
+      if (bleedTurnsSource.hasOwnDataValue) nativeUnit.bleedTurns = bleedTurnsSource.value;
 
       // Match R245's established page-class comparison exactly. Do not use
       // any other page label or an inferred profile as class evidence.

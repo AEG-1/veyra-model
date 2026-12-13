@@ -1889,7 +1889,9 @@ async function runGameClientEngineTurn({
           source: row.source === 'pvp_battle_state.php' ? row.source : null,
           kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
           matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
-          effect: row.effect === 'Poison' ? 'Poison' : null,
+          effect: row.effect === 'Poison' || row.effect === 'Bleed' ? row.effect : null,
+          temporalScope: row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
+            ? row.temporalScope : null,
           effectSource: projectSourceFieldSummary(row.effectSource, EFFECT_SOURCE_FIELD_NAMES),
           durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null,
           durationFullTurnsSource: projectSourceFieldSummary(
@@ -1933,7 +1935,11 @@ async function runGameClientEngineTurn({
         eventEvidence
       });
       assertGameClientActionLifecycleActive(shouldContinue);
-      if (hypothesisSet?.scenarios?.length >= 2) {
+      const hasUnmodeledMechanicBaseline = hypothesisSet?.scenarios?.length === 1
+        && hypothesisSet.coverage?.mechanicCoverageComplete === false
+        && Array.isArray(hypothesisSet.coverage?.unmodeledMechanics)
+        && hypothesisSet.coverage.unmodeledMechanics.length > 0;
+      if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
         const rankedAnalysis = {
           ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
             hypothesisSet,
@@ -1970,8 +1976,11 @@ async function runGameClientEngineTurn({
           decision = {
             ...decision,
             chosenAction: chosen,
-            chosenScore: recommendation.worstCaseScore,
-            chosenDecisionBasis: 'live_hypothesis_robust_min_score',
+            chosenScore: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
+              ? recommendation.conditionalModeledScore : recommendation.worstCaseScore,
+            chosenDecisionBasis: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
+              ? 'live_hypothesis_conditional_modeled_world_min_score'
+              : 'live_hypothesis_robust_min_score',
             liveHypothesisAnalysis: rankedAnalysis,
             liveHypothesisEvidence: liveEventSummary
           };
