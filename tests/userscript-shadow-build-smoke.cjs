@@ -1190,16 +1190,29 @@ async function testStopDuringAsyncSubmitBoundary() {
   assert.ok(installed, 'the installable userscript bootstrap is active');
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().activationAuthorized, false);
-  assert.equal(installed.startShadow({
-    pageUserId: '4401',
-    myBattleSide: 'ally'
-  }), true, 'the explicit shadow session starts with pinned identity');
+  const panelHost = body.children[0].children[0];
+  const pinControls = panelHost.children[2];
+  const accountInput = pinControls.children[0].children[0];
+  const sideSelect = pinControls.children[1].children[0];
+  const controls = panelHost.children[4];
+  const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
+  const stopButton = controls.children.find(button => button.textContent === 'Stop');
+  assert.ok(startShadow && stopButton, 'the installed panel exposes its explicit Start shadow and Stop controls');
+  accountInput.value = '4401';
+  sideSelect.value = 'ally';
+  installed.refresh();
+  assert.equal(startShadow.disabled, false, 'explicit account and side pins enable shadow Start');
+  startShadow.click();
+  assert.equal(installed.getStatus().shadowRunning, true,
+    'the explicit shadow session starts with the pinned identity');
   assert.ok(capturedTransport, 'the host supplies its guarded transport to the poller');
   assert.equal(fetchCalls.length, 0, 'starting the fake poller sends no request');
 
   const pendingSubmit = capturedTransport.submit();
   assert.equal(fetchCalls.length, 0, 'the simulated submit remains suspended before the fetch seam');
-  assert.equal(installed.stop(), true, 'explicit Stop invalidates the live host session');
+  stopButton.click();
+  assert.equal(installed.getStatus().shadowRunning, false,
+    'the installed panel Stop control invalidates the live host session');
   releaseSubmitGap();
 
   await assert.rejects(pendingSubmit, error => {
