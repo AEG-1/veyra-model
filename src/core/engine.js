@@ -80,48 +80,151 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
-  // Snapshot Stun/Oathshield proc inputs as own data properties before the
-  // exchange. Accessors and inherited values are not event-time observations.
-  const stunProcInputs = new Map();
-  const readOwnStunProcData = (proc, field) => {
+  // Snapshot proc headers and supported status payloads through own data
+  // descriptors before the exchange. The real consumer and every overlap /
+  // preflight check below use these same immutable scalar snapshots.
+  const procInputError = (effect, field, kind = 'payload', detail = null) => {
+    const label = effect || 'proc';
+    const error = new TypeError(detail || (label + ' proc ' + field + ' must be an own data property'));
+    error.code = kind === 'header'
+      ? 'STRATEGY_PROC_HEADER_INPUT_INVALID'
+      : (effect === 'stun' ? 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID' : 'STRATEGY_STATUS_PROC_INPUT_INVALID');
+    error.effect = effect ?? null;
+    error.field = field;
+    return error;
+  };
+  const isSnapshotPrimitive = value => value == null
+    || (typeof value !== 'object' && typeof value !== 'function' && typeof value !== 'symbol');
+  const readOwnProcScalar = (proc, field, effect, kind = 'payload') => {
     const descriptor = Object.getOwnPropertyDescriptor(proc, field);
     if (!descriptor) {
-      if (field in proc) {
-        const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
-        error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
-        error.field = field;
-        throw error;
-      }
+      if (field in proc) throw procInputError(effect, field, kind);
       return undefined;
     }
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
-      error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
-      error.field = field;
-      throw error;
+      throw procInputError(effect, field, kind);
+    }
+    if (!isSnapshotPrimitive(descriptor.value)) {
+      throw procInputError(effect, field, kind,
+        (effect || 'Proc') + ' proc ' + field + ' must be a primitive data value');
     }
     return descriptor.value;
   };
-  for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
-    if (!proc || typeof proc !== 'object' || proc.effect !== 'stun') continue;
-    const durationDescriptor = Object.getOwnPropertyDescriptor(proc, 'duration');
-    if ((!durationDescriptor && 'duration' in proc)
-        || (durationDescriptor && !Object.prototype.hasOwnProperty.call(durationDescriptor, 'value'))) {
-      throw new TypeError('Stun duration must be a positive integer');
+  const readManaShieldDescriptor = (proc, field) => {
+    const descriptor = Object.getOwnPropertyDescriptor(proc, field);
+    if (!descriptor) {
+      return { data: false, invalidDescriptor: field in proc, value: undefined };
     }
-    const duration = durationDescriptor ? durationDescriptor.value : undefined;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { data: false, invalidDescriptor: true, value: undefined };
+    }
+    const value = isSnapshotPrimitive(descriptor.value) ? descriptor.value : undefined;
+    return { data: true, invalidDescriptor: false, value };
+  };
+  if (!Array.isArray(procConfig)) {
+    throw new TypeError('procConfig must be an array of own-data proc records');
+  }
+  const procPayloadFields = Object.freeze({
+    poison: Object.freeze(['duration']),
+    frostfire: Object.freeze(['rate', 'useObservedProfile', 'unitId', 'totalDamage', 'duration']),
+    bleed: Object.freeze(['stacks', 'duration']),
+    crit_curse: Object.freeze(['chancePenalty', 'damagePenalty', 'duration', 'source']),
+    varkhoryn_curse: Object.freeze(['curse', 'duration', 'source'])
+  });
+  const procSnapshots = [];
+  for (let index = 0; index < procConfig.length; index += 1) {
+    const slot = Object.getOwnPropertyDescriptor(procConfig, String(index));
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      const error = new TypeError('procConfig[' + index + '] must be an own data element');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      throw error;
+    }
+    const rawProc = slot.value;
+    if (!rawProc || typeof rawProc !== 'object' || Array.isArray(rawProc)) {
+      const error = new TypeError('procConfig[' + index + '] must be a record');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      throw error;
+    }
+    const effect = readOwnProcScalar(rawProc, 'effect', null, 'header');
+    const name = readOwnProcScalar(rawProc, 'name', effect, 'header');
+    const chance = readOwnProcScalar(rawProc, 'chance', effect, 'header');
+    const recipient = readOwnProcScalar(rawProc, 'recipient', effect, 'header');
+    if (typeof chance === 'number' && Number.isFinite(chance) && (chance < 0 || chance > 1)) {
+      const error = new RangeError('Trigger probability for ' + name + ' must be in [0,1]');
+      error.code = 'STRATEGY_PROC_CHANCE_INVALID';
+      error.field = 'chance';
+      error.effect = effect ?? null;
+      throw error;
+    }
+    const snapshot = { effect, name, chance, recipient };
+    if (effect === 'stun') {
+      snapshot.duration = readOwnProcScalar(rawProc, 'duration', effect);
+      snapshot.oathshieldRate = readOwnProcScalar(rawProc, 'oathshieldRate', effect);
+      // Preserve the existing conditional contract: Oathshield recipient and
+      // profile inputs are relevant only when an explicit rate is supplied.
+      if (snapshot.oathshieldRate != null) {
+        snapshot.oathshieldRecipientId = readOwnProcScalar(rawProc, 'oathshieldRecipientId', effect);
+        snapshot.oathshieldMaxLevel = readOwnProcScalar(rawProc, 'oathshieldMaxLevel', effect);
+        snapshot.oathshieldBalanceProfile = readOwnProcScalar(rawProc, 'oathshieldBalanceProfile', effect);
+      }
+    } else if (effect === 'mana_shield') {
+      const coreAttackUsed = readManaShieldDescriptor(rawProc, 'coreAttackUsed');
+      const rate = readManaShieldDescriptor(rawProc, 'rate');
+      const flatBonus = readManaShieldDescriptor(rawProc, 'flatBonus');
+      snapshot.manaShieldInput = Object.freeze({
+        coreAttackUsedValid: coreAttackUsed.data && typeof coreAttackUsed.value === 'number'
+          && Number.isFinite(coreAttackUsed.value) && coreAttackUsed.value >= 0,
+        coreAttackUsed: coreAttackUsed.value,
+        rateValid: rate.data && typeof rate.value === 'number'
+          && Number.isFinite(rate.value) && rate.value >= 0,
+        rate: rate.value,
+        flatBonusInvalid: flatBonus.invalidDescriptor
+          || (flatBonus.data && flatBonus.value !== undefined
+            && (typeof flatBonus.value !== 'number' || !Number.isFinite(flatBonus.value) || flatBonus.value < 0)),
+        flatBonus: flatBonus.value
+      });
+    } else {
+      for (const field of procPayloadFields[effect] || []) {
+        snapshot[field] = readOwnProcScalar(rawProc, field, effect);
+      }
+    }
+    if (effect === 'frostfire') {
+      snapshot.frostfireRateProfile = null;
+      if (snapshot.rate == null && snapshot.useObservedProfile === true) {
+        const profileUnitId = snapshot.unitId ?? attacker.id;
+        if (typeof profileUnitId !== 'string'
+            && !(typeof profileUnitId === 'number' && Number.isFinite(profileUnitId))) {
+          throw procInputError(effect, 'unitId', 'payload',
+            'Frostfire proc unitId must be a string or finite number');
+        }
+        snapshot.frostfireRateProfile = Object.freeze(runtimeFrostfireRate(profileUnitId));
+      }
+    }
+    procSnapshots.push(Object.freeze(snapshot));
+  }
+  Object.freeze(procSnapshots);
+
+  const stunProcInputs = new Map();
+  for (const proc of procSnapshots) {
+    if (proc.effect !== 'stun') continue;
+    const duration = proc.duration;
     if (duration !== undefined && (!Number.isInteger(duration) || duration < 1)) {
       throw new TypeError('Stun duration must be a positive integer');
     }
-    const oathshieldRate = readOwnStunProcData(proc, 'oathshieldRate');
+    const oathshieldRate = proc.oathshieldRate;
     const input = { duration, oathshieldRate, recipientId: null,
       balanceProfile: 'capture_era', maxLevel: false };
     if (oathshieldRate != null) {
       if (typeof oathshieldRate !== 'number' || !Number.isFinite(oathshieldRate)
           || oathshieldRate < 0.10 || oathshieldRate > 0.15) {
-        throw new TypeError('Oathshield pre-adjustment rate must be an observed per-unit value between 0.10 and 0.15');
+        const error = new TypeError('Oathshield pre-adjustment rate must be an observed per-unit value between 0.10 and 0.15');
+        error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+        error.field = 'oathshieldRate';
+        throw error;
       }
-      const requestedId = readOwnStunProcData(proc, 'oathshieldRecipientId');
+      const requestedId = proc.oathshieldRecipientId;
       if (requestedId != null) {
         if (typeof requestedId !== 'string'
             && !(typeof requestedId === 'number' && Number.isFinite(requestedId))) {
@@ -132,14 +235,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         }
         input.recipientId = String(requestedId);
       }
-      const maxLevel = readOwnStunProcData(proc, 'oathshieldMaxLevel');
+      const maxLevel = proc.oathshieldMaxLevel;
       if (maxLevel !== undefined && typeof maxLevel !== 'boolean') {
         const error = new TypeError('Oathshield proc oathshieldMaxLevel must be a boolean');
         error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
         error.field = 'oathshieldMaxLevel';
         throw error;
       }
-      const balanceProfile = readOwnStunProcData(proc, 'oathshieldBalanceProfile');
+      const balanceProfile = proc.oathshieldBalanceProfile;
       if (balanceProfile !== undefined
           && balanceProfile !== 'capture_era' && balanceProfile !== 'current') {
         const error = new TypeError('Oathshield proc oathshieldBalanceProfile must be capture_era or current');
@@ -151,6 +254,103 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       input.balanceProfile = input.maxLevel ? 'current' : (balanceProfile ?? 'capture_era');
     }
     stunProcInputs.set(proc, input);
+  }
+
+  // Run each status helper against an isolated recipient clone before any live
+  // exchange mutation. This retains the helper's existing defaults and exact
+  // validation while making late proc failures fail atomically.
+  const procPreviewTargets = new Map();
+  const previewProcTarget = proc => {
+    const key = proc.recipient === 'attacker' ? 'attacker' : 'defender';
+    if (!procPreviewTargets.has(key)) {
+      procPreviewTargets.set(key, structuredClone(key === 'attacker' ? attacker : defender));
+    }
+    return procPreviewTargets.get(key);
+  };
+  const runStatusProcPreview = (proc, field, apply) => {
+    try {
+      return apply();
+    } catch (cause) {
+      const error = new TypeError(proc.effect + ' proc ' + field + ' is invalid: '
+        + (cause?.message || 'helper rejected input'));
+      error.code = 'STRATEGY_STATUS_PROC_INPUT_INVALID';
+      error.effect = proc.effect;
+      error.field = field;
+      error.cause = cause;
+      throw error;
+    }
+  };
+  for (const proc of procSnapshots) {
+    const target = () => previewProcTarget(proc);
+    if (proc.effect === 'poison') {
+      const duration = proc.duration || 3;
+      if (!Number.isSafeInteger(duration) || duration < 1) {
+        throw procInputError(proc.effect, 'duration', 'payload',
+          'Poison proc duration must resolve to a positive safe integer');
+      }
+      runStatusProcPreview(proc, 'duration', () => addPoison(target(), duration));
+    } else if (proc.effect === 'bleed') {
+      const stacks = proc.stacks || 1;
+      const duration = proc.duration || 2;
+      if (!Number.isInteger(stacks) || stacks < 1) {
+        throw procInputError(proc.effect, 'stacks', 'payload',
+          'Bleed proc stacks must resolve to a positive integer');
+      }
+      if (!Number.isInteger(duration) || duration < 1) {
+        throw procInputError(proc.effect, 'duration', 'payload',
+          'Bleed proc duration must resolve to a positive integer');
+      }
+      runStatusProcPreview(proc, 'duration', () => addBleed(target(), stacks, duration));
+    } else if (proc.effect === 'frostfire') {
+      let rate = proc.rate;
+      if (rate == null && proc.useObservedProfile === true
+          && proc.frostfireRateProfile?.status === 'resolved') {
+        rate = proc.frostfireRateProfile.rate;
+      }
+      if (rate != null && (typeof rate !== 'number' || (!Number.isFinite(rate) && !Number.isNaN(rate)))) {
+        throw procInputError(proc.effect, 'rate', 'payload',
+          'Frostfire proc rate must be a finite numeric value when supplied');
+      }
+      if (proc.totalDamage != null && typeof proc.totalDamage !== 'number') {
+        throw procInputError(proc.effect, 'totalDamage', 'payload',
+          'Frostfire proc totalDamage must be numeric when supplied');
+      }
+      const possibleTotal = proc.totalDamage != null ? proc.totalDamage : rate;
+      if (possibleTotal != null && possibleTotal > 0) {
+        const duration = proc.duration ?? 2;
+        runStatusProcPreview(proc, 'duration', () => addFrostfire(target(),
+          proc.totalDamage != null ? proc.totalDamage : Math.max(1, Math.floor(rate)), duration));
+      }
+    } else if (proc.effect === 'crit_curse') {
+      const chancePenalty = proc.chancePenalty ?? 0.30;
+      const damagePenalty = proc.damagePenalty ?? 0.60;
+      const turns = proc.duration || 1;
+      if (typeof chancePenalty !== 'number' || !Number.isFinite(chancePenalty)
+          || chancePenalty < 0 || chancePenalty > 1) {
+        throw procInputError(proc.effect, 'chancePenalty', 'payload',
+          'Critical curse chancePenalty must be finite and between 0 and 1');
+      }
+      if (typeof damagePenalty !== 'number' || !Number.isFinite(damagePenalty) || damagePenalty < 0) {
+        throw procInputError(proc.effect, 'damagePenalty', 'payload',
+          'Critical curse damagePenalty must be finite and nonnegative');
+      }
+      if (!Number.isInteger(turns) || turns < 1) {
+        throw procInputError(proc.effect, 'duration', 'payload',
+          'Critical curse duration must resolve to a positive integer');
+      }
+      runStatusProcPreview(proc, 'chancePenalty', () => applyCritCurse(target(), {
+        chancePenalty, damagePenalty, turns, source: proc.source || 'critical curse'
+      }));
+    } else if (proc.effect === 'varkhoryn_curse') {
+      const turns = proc.duration ?? 1;
+      if (!Number.isInteger(turns) || turns < 1) {
+        throw procInputError(proc.effect, 'duration', 'payload',
+          'Varkhoryn curse duration must resolve to a positive integer');
+      }
+      runStatusProcPreview(proc, 'duration', () => applyVarkhorynCurse(target(), {
+        curse: proc.curse ?? null, turns, source: proc.source || 'Varkhoryn'
+      }));
+    }
   }
   if (attacker.slotVacant === true || defender.slotVacant === true) {
     const error = new Error('vacant initiative slots are inactive roster positions, not combatants');
@@ -483,10 +683,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     const recipientIds = new Set(divineBarrierRecipients.map(unit => String(unit.id)));
     divineBarrierRecipientIds = recipientIds;
-    const mayAddCompetingShield = (procConfig || []).some(proc => proc
+    const mayAddCompetingShield = procSnapshots.some(proc => proc
       && proc.effect === 'mana_shield' && proc.recipient === 'attacker'
       && recipientIds.has(String(attacker.id)));
-    const hasUnresolvedTeamProcInventory = divineBarrierTeamOutcome && (procConfig || []).length > 0;
+    const hasUnresolvedTeamProcInventory = divineBarrierTeamOutcome && procSnapshots.length > 0;
     if (mayAddCompetingShield || hasUnresolvedTeamProcInventory) {
       const error = new Error('Divine Barrier cannot be combined with a same-exchange proc inventory that could alter a named recipient or its shield state');
       error.code = 'STRATEGY_DIVINE_BARRIER_SHIELD_OVERLAP_UNRESOLVED'; throw error;
@@ -743,7 +943,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // fork label and probability as the later proc consumer; no parent-stream
   // draw is added, and the exact cached result is reused below.
   const stunProcTriggerOutcomes = new Map();
-  for (const proc of procConfig) {
+  for (const proc of procSnapshots) {
     if (!stunProcInputs.has(proc) || stunProcTriggerOutcomes.has(proc)) continue;
     stunProcTriggerOutcomes.set(proc,
       trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name));
@@ -916,14 +1116,14 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // recipient's own post-shield HP damage; other aggregate-derived shields,
   // heals, attacker-directed Frostfire, and post-hit/secondary damage riders
   // still require their own capture-backed attribution rule.
-  const unresolvedAegisFrostfireProc = (procConfig || []).some(proc => {
+  const unresolvedAegisFrostfireProc = procSnapshots.some(proc => {
     if (proc?.effect !== 'frostfire' || proc.totalDamage != null) return false;
     // Aegis capture attribution is recipient-side for a defender Frostfire
     // application. A caller-directed attacker proc has no supported basis.
     if (proc.recipient === 'attacker') return true;
     if (proc.rate != null) return false;
     if (proc.useObservedProfile !== true) return true;
-    return runtimeFrostfireRate(proc.unitId ?? attacker.id).status !== 'resolved';
+    return proc.frostfireRateProfile?.status !== 'resolved';
   });
   const aegisRunicSkillSpec = runicSkillCoGrantSpec(sk.name);
   const aegisPositiveAggregateDamage = incomingAegis && incomingAegisPreview?.dealtTotal > 0;
@@ -1178,7 +1378,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_RATE_MISMATCH'; error.skill = sk.name;
       error.expectedRate = runicSkillSpec.skillRate; error.actualRate = riders.shieldRate; throw error;
     }
-    const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
+    const sameExchangeShieldProc = procSnapshots.some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
       || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
         && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
@@ -1200,7 +1400,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; throw error;
     }
     assertRuneboundSlashGrantReady(attacker);
-    const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
+    const sameExchangeShieldProc = procSnapshots.some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
       || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
         && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
@@ -1250,7 +1450,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       throw error;
     }
     assertSupportShieldGrantReady(attacker, 'Radiant Guard/Sacred Oath');
-    const competingShieldProc = (procConfig || []).some(proc => proc && (
+    const competingShieldProc = procSnapshots.some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
       || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
         && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
@@ -1607,7 +1807,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Only caller-supplied, observed unit-specific proc parameters are sampled.
   // Unregistered effects are not given a default chance.
   const procs = [];
-  for (const proc of procConfig) {
+  for (const proc of procSnapshots) {
     const out = stunProcTriggerOutcomes.has(proc)
       ? stunProcTriggerOutcomes.get(proc)
       : trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name);
@@ -1617,10 +1817,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { turns: procTarget.poisonTurns }; }
       else if (proc.effect === 'frostfire') {
         let rate = proc.rate;
-        let rateProfile = null;
-        if (rate == null && proc.useObservedProfile === true) {
-          rateProfile = runtimeFrostfireRate(proc.unitId ?? attacker.id);
-          if (rateProfile.status === 'resolved') rate = rateProfile.rate;
+        const rateProfile = proc.frostfireRateProfile;
+        if (rate == null && proc.useObservedProfile === true && rateProfile?.status === 'resolved') {
+          rate = rateProfile.rate;
         }
         const aegisRecipientProc = !!incomingAegis && procTarget === defender;
         const damageBasisAmount = aegisRecipientProc
@@ -1671,33 +1870,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // coreAttackUsed operand. Do not replace that event-time input with the
         // recipient's general attack stat (or zero): neither proves what core
         // attack was used for this proc.
-        const coreAttackUsedDescriptor = Object.getOwnPropertyDescriptor(proc, 'coreAttackUsed');
-        const rateDescriptor = Object.getOwnPropertyDescriptor(proc, 'rate');
-        const flatBonusDescriptor = Object.getOwnPropertyDescriptor(proc, 'flatBonus');
-        const isDataProperty = descriptor => descriptor
-          && Object.prototype.hasOwnProperty.call(descriptor, 'value');
-        const coreAttackUsed = isDataProperty(coreAttackUsedDescriptor)
-          ? coreAttackUsedDescriptor.value : undefined;
-        const rate = isDataProperty(rateDescriptor) ? rateDescriptor.value : undefined;
-        const flatBonusInheritedOrAccessor = !isDataProperty(flatBonusDescriptor)
-          && 'flatBonus' in proc;
-        const flatBonus = isDataProperty(flatBonusDescriptor)
-          ? flatBonusDescriptor.value : undefined;
-        if (!isDataProperty(rateDescriptor)
-            || typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) {
+        const manaShieldInput = proc.manaShieldInput;
+        if (!manaShieldInput?.rateValid) {
           applied = { status: 'unknown_shield_rate' };
-        } else if (!isDataProperty(coreAttackUsedDescriptor)
-            || typeof coreAttackUsed !== 'number' || !Number.isFinite(coreAttackUsed)
-            || coreAttackUsed < 0) {
+        } else if (!manaShieldInput.coreAttackUsedValid) {
           applied = { status: 'unknown_shield_core_attack_used' };
-        } else if (flatBonusInheritedOrAccessor
-            || (flatBonusDescriptor && flatBonus !== undefined
-              && (typeof flatBonus !== 'number' || !Number.isFinite(flatBonus) || flatBonus < 0))) {
+        } else if (manaShieldInput.flatBonusInvalid) {
           applied = { status: 'unknown_shield_flat_bonus' };
         } else {
           // Absence or an own data-property value of undefined intentionally
           // preserves the helper's documented flatBonus=1 default.
-          applied = activateManaShield(procTarget, coreAttackUsed, rate, flatBonus);
+          applied = activateManaShield(procTarget, manaShieldInput.coreAttackUsed,
+            manaShieldInput.rate, manaShieldInput.flatBonus);
         }
       } else if (proc.effect === 'crit_curse') {
         applied = applyCritCurse(procTarget, { chancePenalty: proc.chancePenalty ?? 0.30,
