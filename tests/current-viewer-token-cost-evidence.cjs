@@ -270,4 +270,168 @@ for (const field of ['lastLogId', 'turnNo']) {
   assert.equal(getTrapCalls, 0);
 }
 
+
+// R420 skill identity uses the same finite own-data reflection boundary as
+// the R244 roster adapter. A self-returning or cyclic Proxy prototype must
+// fail with a fixed descriptor diagnostic instead of hanging binding.
+{
+  const original = { id: 'live-skill-1', name: 'Slash' };
+  let proxy;
+  proxy = new Proxy(original, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() {
+      return proxy;
+    }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'prototype_cycle'
+  );
+}
+{
+  const original = { id: 'live-skill-1', name: 'Slash' };
+  const other = {};
+  let proxyA;
+  let proxyB;
+  proxyA = new Proxy(original, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { return proxyB; }
+  });
+  proxyB = new Proxy(other, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { return proxyA; }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxyA] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'prototype_cycle'
+  );
+}
+{
+  const original = { id: 'live-skill-1', name: 'Slash' };
+  let calls = 0;
+  let deepPrototype = Object.create(null);
+  for (let index = 0; index < 130; index += 1) {
+    deepPrototype = Object.create(deepPrototype);
+  }
+  const proxy = new Proxy(original, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() {
+      calls += 1;
+      return deepPrototype;
+    }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'prototype_depth_limit'
+  );
+  assert.equal(calls, 1);
+}
+{
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('thrown reflection code getter must not execute');
+    }
+  });
+  const proxy = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+    getOwnPropertyDescriptor(_target, key) {
+      if (key === 'id') throw thrown;
+      return undefined;
+    }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0);
+}
+{
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('thrown prototype code getter must not execute');
+    }
+  });
+  const proxy = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { throw thrown; }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0);
+}
+
+// resolveCurrentViewerSkillDescriptorBinding() reuses the same identity
+// reader when it revalidates the exact same-response current-viewer skills.
+{
+  const binding = descriptorBinding();
+  const stateSkill = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'name') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { return stateSkill; }
+  });
+  const state = {
+    ok: true,
+    last_log_id: 12,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: { user_id: 'u-1', in_match: true, alive: true, skills: [stateSkill] },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' }
+  };
+  const actorId = 'game-client:ally:1';
+  const context = {
+    currentViewerSkillDescriptorBinding: binding,
+    rootConstruction: {
+      matchId: 7001, lastLogId: 12, turnNo: 4,
+      actorBattleKey: 'ally:1', viewerUserId: 'u-1', viewerSide: 'ally'
+    },
+    gameClientState: state,
+    gameClientActorId: actorId,
+    gameClientActorBattleKey: 'ally:1',
+    gameClientActorUserId: 'u-1',
+    gameClientBattleSide: 'ally',
+    gameClientPageUserId: 'u-1'
+  };
+  assert.throws(
+    () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+      context, actorId, 'Slash'
+    ),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].name'
+      && error.valueType === 'prototype_cycle'
+  );
+}
+
 console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
