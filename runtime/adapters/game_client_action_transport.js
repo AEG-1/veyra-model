@@ -322,9 +322,24 @@ function objectAt(value, path) {
 
 // Read only own data properties at the R245 trust boundary. Missing/inherited
 // values remain unavailable; accessors fail before a value can execute code.
-function readOwnActionStateField(record, key, path) {
+function readOwnActionStateField(record, key, path, { rejectInherited = false } = {}) {
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  if (!descriptor) return undefined;
+  if (!descriptor) {
+    if (rejectInherited) {
+      // A genuinely absent field retains the documented legacy fallback.
+      // A value supplied anywhere on the prototype chain is not absence:
+      // reject it using descriptors so an inherited getter never executes.
+      let prototype = Object.getPrototypeOf(record);
+      while (prototype !== null) {
+        if (Object.getOwnPropertyDescriptor(prototype, key)) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' must be an own data property', { path });
+        }
+        prototype = Object.getPrototypeOf(prototype);
+      }
+    }
+    return undefined;
+  }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
     fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
       path + ' must be an own data property', { path });
@@ -517,8 +532,11 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   if (!['ally', 'enemy'].includes(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
   const turnNo = exactTurnNumber(
     readOwnActionStateField(match, 'turn_no', 'match.turn_no'), 'match.turn_no', 0);
-  const turnKey = nonEmptyString(
-    readOwnActionStateField(turn, 'key', 'turn.key'), 'turn.key');
+  const turnKey = readOwnActionStateField(turn, 'key', 'turn.key');
+  if (typeof turnKey !== 'string' || turnKey.trim() === '') {
+    fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
+      'turn.key must be a nonempty string', { path: 'turn.key' });
+  }
   const turnSide = readOwnActionStateField(turn, 'side', 'turn.side');
   const turnUserId = readOwnActionStateField(turn, 'user_id', 'turn.user_id');
   const meUserId = readOwnActionStateField(me, 'user_id', 'me.user_id');
@@ -617,16 +635,37 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
 }
 
 function targetLookupFromState(payload) {
-  const teams = objectAt(payload.teams, 'teams');
+  const teams = objectAt(readOwnActionStateField(payload, 'teams', 'teams'), 'teams');
   const lookup = new Map();
   for (const side of ['ally', 'enemy']) {
-    const sideState = objectAt(teams[side], `teams.${side}`);
-    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, unit] of Object.entries(players)) {
-      objectAt(unit, `teams.${side}.players_by_num.${slot}`);
-      const key = nonEmptyString(unit.key, `teams.${side}.players_by_num.${slot}.key`);
+    const sidePath = 'teams.' + side;
+    const sideState = objectAt(readOwnActionStateField(teams, side, sidePath), sidePath);
+    const playersPath = sidePath + '.players_by_num';
+    const players = objectAt(
+      readOwnActionStateField(sideState, 'players_by_num', playersPath), playersPath);
+    for (const slot of Object.keys(players)) {
+      const rowPath = playersPath + '.' + slot;
+      const unit = objectAt(readOwnActionStateField(players, slot, rowPath), rowPath);
+      const key = readOwnActionStateField(unit, 'key', rowPath + '.key');
+      if (typeof key !== 'string' || key.trim() === '') {
+        fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
+          rowPath + '.key must be a nonempty string', { path: rowPath + '.key' });
+      }
+      const aliveValue = readOwnActionStateField(unit, 'alive', rowPath + '.alive',
+        { rejectInherited: true });
+      const hpValue = readOwnActionStateField(unit, 'hp', rowPath + '.hp',
+        { rejectInherited: true });
+      let hp = null;
+      if (hpValue !== null && hpValue !== undefined) {
+        const hpType = typeof hpValue;
+        if (!['number', 'string', 'boolean', 'bigint'].includes(hpType)) {
+          fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
+            rowPath + '.hp must be a primitive numeric value', { path: rowPath + '.hp' });
+        }
+        hp = Number(hpValue);
+      }
       if (lookup.has(key)) fail('GAME_CLIENT_ACTION_DUPLICATE_BATTLE_KEY', `battle key ${key} appears more than once`, { key });
-      lookup.set(key, { key, side, alive: Boolean(unit.alive), hp: unit.hp == null ? null : Number(unit.hp), slot: String(slot) });
+      lookup.set(key, { key, side, alive: Boolean(aliveValue), hp, slot });
     }
   }
   return lookup;

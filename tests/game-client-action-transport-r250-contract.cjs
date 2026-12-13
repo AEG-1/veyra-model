@@ -1354,6 +1354,150 @@ async function main() {
   assert.equal(inheritedGetterCalls, 0,
     'an inherited identity getter must not execute during current-turn assessment');
 
+  // The complete roster is projected again when constructing an action
+  // request. That downstream consumer must obey the same own-data boundary
+  // as currentManualTurn; a valid actor cannot make other roster rows trusted.
+  function makeRosterCoercionSentinel(counter, label) {
+    return {
+      [Symbol.toPrimitive]() {
+        counter.count += 1;
+        throw new Error(label + ' coercion hook must not execute');
+      },
+      toString() {
+        counter.count += 1;
+        throw new Error(label + ' string hook must not execute');
+      }
+    };
+  }
+
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const nonActorRow = { user_id: 'u-2', alive: true, hp: 100 };
+    const inherited = Object.create(Object.prototype);
+    Object.defineProperty(inherited, 'key', {
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        throw new Error('non-actor inherited battle key getter must not execute');
+      }
+    });
+    Object.setPrototypeOf(nonActorRow, inherited);
+    payload.teams.ally.players_by_num['2'] = nonActorRow;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.key',
+      'target roster projection must refuse an inherited non-actor battle key'
+    );
+    assert.equal(getterCalls, 0,
+      'target roster projection must not read an inherited key getter on a non-actor row');
+  }
+
+  {
+    const payload = battlePayload();
+    const coercions = { count: 0 };
+    payload.turn.key = makeRosterCoercionSentinel(coercions, 'turn.key');
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
+        && error.path === 'turn.key',
+      'the own-data turn key must be a nonempty string, not a coercible object'
+    );
+    assert.equal(coercions.count, 0,
+      'currentManualTurn must reject an object-valued turn key without coercion');
+  }
+
+  {
+    const payload = battlePayload();
+    const coercions = { count: 0 };
+    payload.teams.enemy.players_by_num['1'].key =
+      makeRosterCoercionSentinel(coercions, 'roster key');
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
+        && error.path === 'teams.enemy.players_by_num.1.key',
+      'the target roster key must be an own nonempty string'
+    );
+    assert.equal(coercions.count, 0,
+      'targetLookupFromState must not stringify an object-valued battle key');
+  }
+
+  {
+    const payload = battlePayload();
+    const coercions = { count: 0 };
+    payload.teams.enemy.players_by_num['1'].hp =
+      makeRosterCoercionSentinel(coercions, 'roster hp');
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
+        && error.path === 'teams.enemy.players_by_num.1.hp',
+      'the target roster HP field must not invoke caller-controlled numeric coercion'
+    );
+    assert.equal(coercions.count, 0,
+      'targetLookupFromState must reject object HP values before Number()');
+  }
+
+  // Genuinely absent life-state fields retain the existing fallback.
+  // Keep the non-actor row out of target selection while proving the whole
+  // roster projection can still complete when both fields are truly absent.
+  {
+    const payload = battlePayload();
+    payload.teams.ally.players_by_num['2'] = {
+      key: 'ally:2', user_id: 'u-2'
+    };
+    const request = buildRequest(payload);
+    assert.equal(request.targetKey, 'enemy:1');
+  }
+
+  // An inherited alive value is not equivalent to an absent observation:
+  // reject its descriptor without executing the getter or building a request.
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'alive', {
+      configurable: true,
+      get() { getterCalls += 1; return false; }
+    });
+    Object.setPrototypeOf(row, prototype);
+    payload.teams.ally.players_by_num['2'] = row;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive',
+      'an inherited alive accessor must not be collapsed into the legacy absent-field fallback'
+    );
+    assert.equal(getterCalls, 0,
+      'the inherited alive getter must not execute during target lookup');
+  }
+
+  // With an own live flag, an inherited hp value could otherwise be
+  // collapsed to null and classify an actually-dead target as alive.
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const row = { key: 'ally:2', user_id: 'u-2', alive: true };
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'hp', {
+      configurable: true,
+      get() { getterCalls += 1; return 0; }
+    });
+    Object.setPrototypeOf(row, prototype);
+    payload.teams.ally.players_by_num['2'] = row;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.hp',
+      'an inherited hp accessor must not be collapsed into an unknown-and-alive state'
+    );
+    assert.equal(getterCalls, 0,
+      'the inherited hp getter must not execute during target lookup');
+  }
+
+  // Valid own-data rosters still materialize the exact existing request.
+  assert.equal(buildRequest().action, 'use_skill');
 
   const missingTurnKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'missing:1' }
