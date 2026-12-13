@@ -166,7 +166,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             expected_raw_rows=2,
             expected_log_rows=5,
         )
-        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v4")
+        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v5")
         denominator = report["denominators"]
         self.assertEqual(denominator["raw_nested_event_items"], 8)
         self.assertEqual(denominator["raw_nested_event_objects"], 8)
@@ -868,9 +868,13 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             self.assertEqual(patterns["embedded_only"], 0)
             self.assertEqual(patterns["standalone_only"], 0)
             self.assertEqual(signal["candidate_pairs_with_either_signal_path_present"], 1)
-            expected_state = "number_zero" if field == "counter_multiplier" else (
-                "number_positive" if field != "splash_ratio" else "number_positive"
-            )
+            expected_state = {
+                "counter_multiplier": "number_zero",
+                "balanced_damage_base": "number_positive",
+                "splash_damage_base": "number_positive",
+                "splash_damage_input": "number_positive",
+                "splash_ratio": "number_positive",
+            }[field]
             self.assertEqual(
                 signal["embedded_vs_standalone_source_state_pairs"],
                 [{"embedded_state": "missing", "standalone_state": "missing",
