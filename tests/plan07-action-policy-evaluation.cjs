@@ -177,8 +177,8 @@ function trainModel(
       potentialPairComparisonCount: 15,
       pairEpochOperations: 18000
     }
-  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
-  'new models require the excluded-pair accounting field');
+  }), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'removing the new excluded-pair count cannot downgrade a new model to the legacy digest');
 }
 
 {
