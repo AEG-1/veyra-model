@@ -1208,7 +1208,7 @@ def summarize_raw_linked_mechanics(
             "Repeated embedded occurrences with the same candidate pair are each counted; the standalone source-state/context is repeated for each occurrence and is not an independent event count.",
             "A candidate pair with no standalone row or multiple standalone rows is counted in the denominator but excluded from all signal-context comparisons.",
             "The five counter/splash formula leaves form a separate signal domain using the same typed match/log candidate join, shared join-outcome denominators and per-field uniquely linked source-state/context counts.",
-            "Counter/splash formula source-state and descriptor relations do not establish Mirror Aegis, Fireball, Astral or any other action identity, trigger causality, arithmetic, helper invocation or formula parity.",
+            "Counter/splash formula source-state and descriptor relations do not establish any action identity, trigger causality, arithmetic, helper invocation or formula parity.",
             "Actor/target key values are compared transiently only for exact typed equality; output contains fixed relation categories and never emits key values or participant identity.",
             "Skill name, ID and cost descriptor values are compared transiently only for exact typed equality; relation outputs contain fixed categories. The target-poisoned section emits only stable catalog_skill_NNN codes derived from the exact pinned skill-book catalog; names, unlisted values, skill IDs and cost values are never emitted.",
             "A same-value actor/target key relation is serialized-value equality only; it is not authenticated account/person identity. Different values may be aliases or perspective-local keys.",
