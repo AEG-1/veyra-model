@@ -443,6 +443,212 @@ async function main() {
   assert.equal(skillHealPoisonGetterCalls, 0,
     'Heal validates the Poison property descriptor without invoking its getter');
 
+  // Miracle Thread's owner-turn counter is detached once as an own safe integer
+  // before generic/skill Heal consumes it. Unsafe values and accessors must not
+  // execute getters or mutate HP.
+  {
+    const unsafe = makeCombatant('skill-heal-unsafe-miracle-thread', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0, miracleThreadHealCut: 2 ** 54
+    });
+    const before = structuredClone(unsafe);
+    assert.equal(Number.isInteger(unsafe.miracleThreadHealCut), true);
+    assert.equal(Number.isSafeInteger(unsafe.miracleThreadHealCut), false);
+    assert.throws(() => api.effects.applySkillHeal(unsafe, {
+      healMultiplier: 1.3, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+    }), error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+      && error.field === 'miracleThreadHealCut' && error.reason === 'invalid_value');
+    assert.deepEqual(unsafe, before, 'unsafe Miracle Thread counter rejects before HP mutation');
+  }
+  {
+    const target = makeCombatant('skill-heal-miracle-thread-accessor', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    let getterCalls = 0;
+    Object.defineProperty(target, 'miracleThreadHealCut', {
+      configurable: true,
+      get() { getterCalls += 1; return 1; }
+    });
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.applySkillHeal(target, {
+      healMultiplier: 1.3, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+    }), error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+      && error.field === 'miracleThreadHealCut' && error.reason === 'accessor');
+    assert.equal(getterCalls, 0, 'Skill Heal does not invoke the Miracle Thread getter');
+    assert.equal(target.hp, hpBefore, 'accessor-backed Miracle Thread state rejects before healing');
+  }
+  {
+    const target = makeCombatant('skill-heal-miracle-thread-proxy', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    let descriptorCalls = 0;
+    const proxy = new Proxy(target, {
+      getOwnPropertyDescriptor(inner, key) {
+        if (key === 'miracleThreadHealCut') {
+          descriptorCalls += 1;
+          throw new Error('private Miracle Thread descriptor trap');
+        }
+        return Reflect.getOwnPropertyDescriptor(inner, key);
+      }
+    });
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.applySkillHeal(proxy, {
+      healMultiplier: 1.3, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+    }), error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+      && error.field === 'miracleThreadHealCut' && error.reason === 'reflection_failure');
+    assert.equal(descriptorCalls, 1, 'Skill Heal normalizes one descriptor reflection failure');
+    assert.equal(target.hp, hpBefore, 'Proxy reflection failure rejects before healing');
+  }
+  {
+    const target = makeCombatant('skill-heal-inherited-miracle-thread', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    delete target.miracleThreadHealCut;
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'miracleThreadHealCut', {
+      get() { getterCalls += 1; return 1; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.applySkillHeal(target, {
+      healMultiplier: 1.3, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+    }), error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+      && error.field === 'miracleThreadHealCut' && error.reason === 'inherited_value');
+    assert.equal(getterCalls, 0, 'inherited Miracle Thread accessor is not invoked');
+    assert.equal(target.hp, hpBefore, 'inherited Miracle Thread state rejects before healing');
+  }
+  {
+    const target = makeCombatant('generic-heal-miracle-thread-accessor', 'ally', { hp: 200 });
+    let getterCalls = 0;
+    Object.defineProperty(target, 'miracleThreadHealCut', {
+      configurable: true,
+      get() { getterCalls += 1; return 1; }
+    });
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.applyHeal(target, 100, { poisoned: false }),
+      error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+        && error.field === 'miracleThreadHealCut' && error.reason === 'accessor');
+    assert.equal(getterCalls, 0, 'generic Heal never invokes the Miracle Thread accessor');
+    assert.equal(target.hp, hpBefore, 'generic Heal fails before HP mutation');
+  }
+  {
+    const target = makeCombatant('chaos-recovery-miracle-thread-accessor', 'ally', {
+      hp: 200, miracleThreadHealCut: 0
+    });
+    target.chaosRecoveryChains = [{ turns: 2, rate: 0.05 }];
+    let getterCalls = 0;
+    Object.defineProperty(target, 'miracleThreadHealCut', {
+      configurable: true,
+      get() { getterCalls += 1; return 1; }
+    });
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.chaosRecoveryTicks(target, null, { healMultipliers: [1.3] }),
+      error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+        && error.field === 'miracleThreadHealCut' && error.reason === 'accessor');
+    assert.equal(getterCalls, 0, 'Chaos Recovery never invokes the Miracle Thread accessor');
+    assert.equal(target.hp, hpBefore, 'Chaos Recovery fails before HP mutation');
+    assert.equal(target.chaosRecoveryChains[0].turns, 2, 'rejected status leaves the chain clock unchanged');
+  }
+
+  // Generic Heal preserves the historical absent-as-zero neutral default,
+  // while inherited data cannot substitute for an absent own counter.
+  {
+    const target = makeCombatant('generic-heal-absent-miracle-thread', 'ally', { hp: 200 });
+    delete target.miracleThreadHealCut;
+    const result = api.effects.applyHeal(target, 100, { poisoned: false });
+    assert.equal(result.healed, 100, 'absent Miracle Thread state remains neutral for generic Heal');
+    assert.equal(Object.prototype.hasOwnProperty.call(target, 'miracleThreadHealCut'), false);
+  }
+  {
+    const target = makeCombatant('generic-heal-inherited-miracle-thread-data', 'ally', { hp: 200 });
+    delete target.miracleThreadHealCut;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'miracleThreadHealCut', { value: 1, configurable: true });
+    Object.setPrototypeOf(target, prototype);
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.applyHeal(target, 100, { poisoned: false }),
+      error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+        && error.field === 'miracleThreadHealCut' && error.reason === 'inherited_value');
+    assert.equal(target.hp, hpBefore, 'inherited data cannot affect generic Heal');
+  }
+  {
+    const target = makeCombatant('generic-heal-unsafe-miracle-thread', 'ally', {
+      hp: 200, miracleThreadHealCut: 2 ** 54
+    });
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.applyHeal(target, 100, { poisoned: false }),
+      error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+        && error.field === 'miracleThreadHealCut' && error.reason === 'invalid_value');
+    assert.equal(target.hp, hpBefore, 'unsafe counter rejects before generic Heal');
+  }
+  {
+    const target = makeCombatant('generic-heal-readonly-miracle-thread', 'ally', {
+      hp: 200, miracleThreadHealCut: 1
+    });
+    Object.defineProperty(target, 'miracleThreadHealCut', {
+      configurable: true, enumerable: true, writable: false, value: 1
+    });
+    const result = api.effects.applyHeal(target, 100, { poisoned: false });
+    assert.equal(result.healed, 50, 'read-only counter is valid for a read-only Heal consumer');
+    assert.equal(target.miracleThreadHealCut, 1, 'Heal does not mutate the owner-turn counter');
+  }
+  // Skill Heal retains its explicit-state error; a read-only valid counter is acceptable.
+  {
+    const target = makeCombatant('skill-heal-missing-miracle-thread', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    delete target.miracleThreadHealCut;
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applySkillHeal(target, {
+      healMultiplier: 1.3, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+    }), error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE'
+      && error.field === 'miracleThreadHealCut' && error.reason === 'missing_own_data');
+    assert.deepEqual(target, before, 'missing Skill Heal counter rejects without HP mutation');
+  }
+  {
+    const target = makeCombatant('skill-heal-readonly-miracle-thread', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0, miracleThreadHealCut: 1
+    });
+    Object.defineProperty(target, 'miracleThreadHealCut', {
+      configurable: true, enumerable: true, writable: false, value: 1
+    });
+    const result = api.effects.applySkillHeal(target, {
+      healMultiplier: 1.3, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+    });
+    assert.equal(result.miracleThreadReduced, true);
+    assert.equal(target.miracleThreadHealCut, 1);
+  }
+  // Chaos Recovery rejects before HP/recovery-chain mutation and snapshots once.
+  {
+    const target = makeCombatant('chaos-recovery-unsafe-miracle-thread', 'ally', {
+      hp: 200, miracleThreadHealCut: 2 ** 54
+    });
+    target.chaosRecoveryChains = [{ turns: 2, rate: 0.05 }];
+    const hpBefore = target.hp;
+    assert.throws(() => api.effects.chaosRecoveryTicks(target, null, { healMultipliers: [1.3] }),
+      error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID'
+        && error.field === 'miracleThreadHealCut' && error.reason === 'invalid_value');
+    assert.equal(target.hp, hpBefore, 'unsafe status rejects before Chaos Recovery HP mutation');
+    assert.equal(target.chaosRecoveryChains[0].turns, 2, 'unsafe status rejects before chain decrement');
+  }
+  {
+    const target = makeCombatant('chaos-recovery-snapshot-once', 'ally', {
+      hp: 200, miracleThreadHealCut: 1
+    });
+    target.chaosRecoveryChains = [{ turns: 2, rate: 0.05 }, { turns: 2, rate: 0.05 }];
+    let descriptorReads = 0;
+    const proxy = new Proxy(target, {
+      getOwnPropertyDescriptor(inner, key) {
+        if (key === 'miracleThreadHealCut') descriptorReads += 1;
+        return Reflect.getOwnPropertyDescriptor(inner, key);
+      }
+    });
+    const events = api.effects.chaosRecoveryTicks(proxy, null, { healMultipliers: [1.3, 1.3] });
+    assert.equal(descriptorReads, 1, 'one detached counter snapshot is reused across all eligible recovery chains');
+    assert.equal(events.length, 2);
+    assert.equal(events.every(event => event.miracleThreadReduced === true), true);
+  }
+
   // The Heal option record itself is also an own-data boundary. The full
   // pre-Poison multiplier must be a supplied own data value; inherited and
   // accessor-backed alternatives are unavailable and cannot execute getters.
