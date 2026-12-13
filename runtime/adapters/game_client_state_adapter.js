@@ -184,7 +184,7 @@ function rejectClientStateObjectCoercion(value, path) {
   }
 }
 
-function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
+function safeClientStateCoercionValue(value, path, seen = new WeakSet(), mode = 'text') {
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
     return value;
   }
@@ -192,35 +192,41 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' must not use a callable coercion value', { path, valueType: 'function' });
   }
-  if (seen.has(value)) {
-    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + ' must not contain a cyclic coercion value', { path, valueType: 'cyclic' });
-  }
-  seen.add(value);
 
+  // Never coerce a non-array object supplied by the response. Even a Proxy
+  // which reports Object.prototype and has no visible coercion descriptors can
+  // execute a get trap when String()/Number() performs [[Get]]. JSON object
+  // text conversion is therefore represented by its ordinary default result;
+  // numeric conversion remains NaN (and is rejected by finiteNumber).
   let isArray;
-  let prototype;
   try {
     isArray = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
   } catch {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' coercion shape could not be inspected', { path, valueType: 'reflection_error' });
   }
+  if (!isArray) return mode === 'number' ? NaN : '[object Object]';
 
-  if (isArray && prototype !== Array.prototype) {
+  if (seen.has(value)) {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + ' array must use the ordinary array prototype', { path, valueType: 'custom_array_prototype' });
+      path + ' must not contain a cyclic array coercion value', { path, valueType: 'cyclic' });
   }
-  if (!isArray && prototype !== Object.prototype) {
+  seen.add(value);
+
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + ' object must use the ordinary object prototype', { path, valueType: 'custom_object_prototype' });
+      path + ' coercion prototype could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (prototype !== Array.prototype) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' array must use the ordinary array prototype',
+      { path, valueType: 'custom_array_prototype' });
   }
 
-  const customCoercionFields = isArray
-    ? ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]
-    : ['toString', 'valueOf', Symbol.toPrimitive, Symbol.toStringTag];
-  for (const field of customCoercionFields) {
+  for (const field of ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]) {
     let descriptor;
     try {
       descriptor = Object.getOwnPropertyDescriptor(value, field);
@@ -230,18 +236,8 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
     }
     if (descriptor) {
       fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-        path + ' must not override a coercion method', {
-          path, valueType: 'custom_coercion'
-        });
+        path + ' must not override a coercion method', { path, valueType: 'custom_coercion' });
     }
-  }
-
-  if (!isArray) {
-    seen.delete(value);
-    // Never pass an external object (especially a Proxy) to String/Number.
-    // The ordinary JSON object's default conversion is preserved using a
-    // fresh inert object with the standard prototype and no source getters.
-    return {};
   }
 
   let lengthDescriptor;
@@ -257,24 +253,34 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' must have a valid own array length', { path, valueType: 'malformed_array' });
   }
+
   const safe = [];
   for (let index = 0; index < lengthDescriptor.value; index += 1) {
     const itemPath = path + '[' + index + ']';
     const item = readOwnClientStateField(value, String(index), itemPath);
     if (!item.present) {
       fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-        itemPath + ' must be a dense own data element',
-        { path: itemPath, valueType: 'sparse_array' });
+        itemPath + ' must be a dense own data element', { path: itemPath, valueType: 'sparse_array' });
     }
-    safe.push(safeClientStateCoercionValue(item.value, itemPath, seen));
+    safe.push(safeClientStateCoercionValue(item.value, itemPath, seen, mode));
   }
   seen.delete(value);
   return safe;
 }
 
+function clientStateIdentityText(value, path) {
+  if (value == null) return value;
+  const type = typeof value;
+  if (type === 'object' || type === 'function') {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be a primitive identity value', { path, valueType: type });
+  }
+  return String(value);
+}
+
 function clientStateText(value, path) {
   if (value == null) return null;
-  return String(safeClientStateCoercionValue(value, path));
+  return String(safeClientStateCoercionValue(value, path, new WeakSet(), 'text'));
 }
 
 function clientStateNumber(value, path, options = {}) {
@@ -282,9 +288,8 @@ function clientStateNumber(value, path, options = {}) {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' must be a coercible numeric source value', { path, valueType: 'symbol' });
   }
-  return finiteNumber(safeClientStateCoercionValue(value, path), path, options);
+  return finiteNumber(safeClientStateCoercionValue(value, path, new WeakSet(), 'number'), path, options);
 }
-
 function readOwnArrayValues(array, path) {
   let lengthDescriptor;
   try {
@@ -651,7 +656,7 @@ function normalizeClientUnitMap(rawMap, side) {
     const source = snapshot.values;
     const reads = snapshot.reads;
     const keyPath = rowPath + '.key';
-    const key = nonEmpty(clientStateText(source.key, keyPath) ?? undefined, keyPath);
+    const key = nonEmpty(clientStateIdentityText(source.key, keyPath), keyPath);
     if (!reads.alive.present) {
       fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING',
         `unit ${key} requires an alive field consumed by the client`, { side, slot });
@@ -811,10 +816,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   if (!Array.isArray(meSource.skills)) {
     fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
   }
-  const meUserId = nonEmpty(clientStateText(meSource.user_id, 'me.user_id'), 'me.user_id');
-  const turnUserId = nonEmpty(clientStateText(turnSource.user_id, 'turn.user_id'), 'turn.user_id');
-  const turnSide = nonEmpty(clientStateText(turnSource.side, 'turn.side'), 'turn.side');
-  const turnKey = nonEmpty(clientStateText(turnSource.key, 'turn.key'), 'turn.key');
+  const meUserId = nonEmpty(clientStateIdentityText(meSource.user_id, 'me.user_id'), 'me.user_id');
+  const turnUserId = nonEmpty(clientStateIdentityText(turnSource.user_id, 'turn.user_id'), 'turn.user_id');
+  const turnSide = nonEmpty(clientStateIdentityText(turnSource.side, 'turn.side'), 'turn.side');
+  const turnKey = nonEmpty(clientStateIdentityText(turnSource.key, 'turn.key'), 'turn.key');
   if (!SIDES.has(turnSide)) fail('GAME_CLIENT_TURN_SIDE_INVALID', 'turn.side must be ally or enemy', { turnSide });
 
   const allyRaw = objectAt(teamsSource.ally, 'teams.ally');
