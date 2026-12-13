@@ -10,6 +10,7 @@ global.__require = id => require(path.join(__dirname, '..', id));
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const R385 = require('../src/actions/native_availability_evidence_adapter.js');
 const { getSkill } = require('../src/core/skill_rules.js');
+const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 
 function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
   const descriptor = {
@@ -54,11 +55,46 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
 
 function assess(skillName, descriptorCost, options = {}) {
   const payload = battlePayload(skillName, descriptorCost, options);
+  if (typeof options.preparePayload === 'function') options.preparePayload(payload);
   const bridge = gameClientState.buildGameClientNativeEngineInput({
     payload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
   assert.ok(actor, 'same-response turn actor must be in the native roster');
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const rawDescriptor = payload.me.skills[0];
+  const descriptorMetadata = R420.normalizeDescriptorMetadata(rawDescriptor, 0);
+  const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: [{
+      id: rawDescriptor.id,
+      name: rawDescriptor.name,
+      targetType: rawDescriptor.target || 'enemy',
+      // The lossless rawDescriptor below is the source under test; keep the
+      // optional numeric convenience projections null for deliberately
+      // malformed wire values such as Boolean token costs.
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata
+    }]
+  });
+  const currentViewerSkillDescriptor = options.useBoundDescriptorSnapshot === false ? null : {
+    schema: descriptorBinding.schema,
+    source: descriptorBinding.source,
+    identity: descriptorBinding.identity,
+    descriptor: descriptorBinding.skills[0],
+    limitations: descriptorBinding.limitations
+  };
   if (typeof options.configureAfterBridge === 'function') {
     options.configureAfterBridge(payload.me.skills[0], payload);
   }
@@ -90,6 +126,7 @@ function assess(skillName, descriptorCost, options = {}) {
     roster: bridge.roster,
     actor,
     skill: getSkill(skillName),
+    ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor } : {}),
     context
   });
 }
@@ -125,38 +162,74 @@ assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
 
-// R244/R420 read these aliases through own descriptors. R385 must use the
-// same own data values rather than ordinary [[Get]] reads on the raw row:
-// a Proxy can otherwise return a different resource requirement after the
-// descriptor has already been normalized and bound.
+// Direct exported R385 callers without a catalog-supplied R420 snapshot keep
+// the earlier own-data fallback. A Proxy [[Get]] trap must not replace a
+// value already returned by getOwnPropertyDescriptor on that direct call.
+{
+  let aliasGetCalls = 0;
+  const result = assess('Slash', 0, {
+    useBoundDescriptorSnapshot: false,
+    configureAfterBridge(descriptor, payload) {
+      payload.me.skills[0] = new Proxy(descriptor, {
+        get(target, key, receiver) {
+          if (key === 'resource_cost' || key === 'requires_full_resource') {
+            aliasGetCalls += 1;
+            return key === 'resource_cost' ? 25 : true;
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      });
+    }
+  });
+  assert.equal(result.gates.resourceReadiness.status, 'not_applicable');
+  assert.equal(aliasGetCalls, 0, 'direct R385 own-data fallback must never invoke resource alias [[Get]] traps');
+}
+
+// R244 consumes the page row through own descriptors, and the native catalog
+// passes R420's detached descriptor snapshot to R385. A Proxy then varies
+// getOwnPropertyDescriptor/get results after that snapshot has been captured.
 for (const [costField, fullField] of [
   ['resource_cost', 'requires_full_resource'],
   ['resCost', 'full']
 ]) {
   let aliasGetCalls = 0;
+  const descriptorTrapCalls = { cost: 0, full: 0 };
   const result = assess('Slash', 0, {
-    configureAfterBridge(descriptor, payload) {
+    preparePayload(payload) {
       if (costField === 'resCost') {
-        delete descriptor.resource_cost;
-        Object.defineProperty(descriptor, 'resCost', {
+        delete payload.me.skills[0].resource_cost;
+        Object.defineProperty(payload.me.skills[0], 'resCost', {
           value: 0, enumerable: true, configurable: true, writable: true
         });
       }
       if (fullField === 'full') {
-        delete descriptor.requires_full_resource;
-        Object.defineProperty(descriptor, 'full', {
+        delete payload.me.skills[0].requires_full_resource;
+        Object.defineProperty(payload.me.skills[0], 'full', {
           value: 0, enumerable: true, configurable: true, writable: true
         });
       }
+    },
+    configureAfterBridge(descriptor, payload) {
       payload.me.skills[0] = new Proxy(descriptor, {
-        get(target, key, receiver) {
+        getOwnPropertyDescriptor(target, key) {
           if (key === costField) {
-            aliasGetCalls += 1;
-            return 25;
+            descriptorTrapCalls.cost += 1;
+            const original = Reflect.getOwnPropertyDescriptor(target, key);
+            return costField === 'resource_cost' && descriptorTrapCalls.cost === 1
+              ? original : { ...original, value: 25 };
           }
           if (key === fullField) {
+            descriptorTrapCalls.full += 1;
+            const original = Reflect.getOwnPropertyDescriptor(target, key);
+            return fullField === 'requires_full_resource' && descriptorTrapCalls.full === 1
+              ? original : { ...original, value: 1 };
+          }
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        },
+        get(target, key, receiver) {
+          if (key === costField || key === fullField) {
             aliasGetCalls += 1;
-            return true;
+            return key === costField ? 25 : true;
           }
           return Reflect.get(target, key, receiver);
         }
@@ -164,9 +237,13 @@ for (const [costField, fullField] of [
     }
   });
   assert.equal(result.gates.resourceReadiness.status, 'not_applicable',
-    costField + '/' + fullField + ': own descriptor values (0 and false) must control readiness');
+    costField + '/' + fullField + ': R420 own-data snapshot values (0 and 0) must control readiness');
   assert.equal(result.status, 'available',
-    costField + '/' + fullField + ': Proxy [[Get]] values must not make a valid skill unavailable');
+    costField + '/' + fullField + ': later Proxy traps must not make the bound skill unavailable');
+  assert.equal(descriptorTrapCalls.cost, 0,
+    costField + ': bound R385 path must not re-read the raw descriptor alias after the R420 snapshot');
+  assert.equal(descriptorTrapCalls.full, 0,
+    fullField + ': bound R385 path must not re-read the raw descriptor alias after the R420 snapshot');
   assert.equal(aliasGetCalls, 0,
     costField + '/' + fullField + ': raw descriptor alias [[Get]] traps must not execute');
 }
