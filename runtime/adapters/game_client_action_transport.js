@@ -19,7 +19,7 @@
  */
 
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
-const { composeCaptureBackedActionResolvers } = __require("src/core/native_transition.js");
+const { composeCaptureBackedActionResolvers, assertCaptureBackedActionResolverTable } = __require("src/core/native_transition.js");
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
@@ -1405,7 +1405,7 @@ async function runGameClientEngineTurn({
   const composedResolvers = resolverComposer
     ? resolverComposer.call(legalActionsProvider, actionResolvers)
     : composeCaptureBackedActionResolvers(actionResolvers);
-  const effectiveActionResolvers = composeCaptureBackedActionResolvers(composedResolvers);
+  const effectiveActionResolvers = assertCaptureBackedActionResolverTable(composedResolvers);
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
