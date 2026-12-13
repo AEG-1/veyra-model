@@ -138,6 +138,27 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
 }
 
 {
+  expectSnapshotRejection('over-limit individual string value', {
+    futureOutcome: { value: 'x'.repeat(8193) }
+  });
+}
+{
+  expectSnapshotRejection('over-limit cumulative string data', {
+    futureOutcome: {
+      first: 'a'.repeat(6000),
+      second: 'b'.repeat(6000),
+      third: 'c'.repeat(6000)
+    }
+  });
+}
+{
+  const oversizedKey = 'k'.repeat(257);
+  expectSnapshotRejection('over-limit property key', {
+    futureOutcome: { [oversizedKey]: true }
+  });
+}
+
+{
   expectSnapshotRejection('nested undefined value', {
     futureOutcome: { amount: undefined }
   });
