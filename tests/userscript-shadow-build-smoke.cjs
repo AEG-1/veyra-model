@@ -1366,6 +1366,22 @@ async function main() {
   assert.equal(strictTypeMeTurnIdentity.enginePageUserIdTypes.length, 0,
     'a text-identical string me.user_id cannot reach R244 when turn.user_id is numeric');
 
+  const stringTurnUserIdentity = await runScenario({
+    meUserId: 4401, turnUserId: '4401', turnRosterUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(stringTurnUserIdentity.engineInputBuildCalls.length, 0,
+    'a string-valued turn.user_id is outside the evidenced numeric wire schema');
+
+  const stringRosterUserIdentity = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnRosterUserId: '4401', turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
+    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+  });
+  assert.equal(stringRosterUserIdentity.engineInputBuildCalls.length, 0,
+    'a string-valued matching roster user_id is outside the evidenced numeric wire schema');
+
   const missingMeUserIdentity = await runScenario({
     meUserId: 4401, omitMeUserId: true, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
