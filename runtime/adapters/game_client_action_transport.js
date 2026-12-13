@@ -31,6 +31,38 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
+const SOURCE_FIELD_SUMMARY_STATUSES = new Set([
+  'absent', 'single_field', 'ambiguous_multiple_fields'
+]);
+const SOURCE_FIELD_STATE_CLASSES = new Set([
+  'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
+  'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
+  'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
+  'empty_object', 'nonempty_object', 'malformed_type'
+]);
+const EFFECT_SOURCE_FIELD_NAMES = Object.freeze(['effect', 'curse', 'status']);
+const DURATION_SOURCE_FIELD_NAMES = Object.freeze(['duration_full_turns', 'duration_turns']);
+
+function projectSourceFieldSummary(summary, allowedFieldNames) {
+  const rawStatus = summary?.status;
+  const rawField = summary?.field;
+  const status = SOURCE_FIELD_SUMMARY_STATUSES.has(rawStatus)
+    && (rawStatus !== 'single_field' || allowedFieldNames.includes(rawField))
+    ? rawStatus : 'unavailable';
+  const field = status === 'single_field' ? rawField : null;
+  const safeState = value => SOURCE_FIELD_STATE_CLASSES.has(value) ? value : 'unavailable';
+  const fieldStates = Object.fromEntries(allowedFieldNames.map(name => [
+    name,
+    safeState(summary?.fieldStates?.[name])
+  ]));
+  return Object.freeze({
+    status,
+    field,
+    fieldState: field === null ? null : safeState(summary?.fieldState),
+    fieldStates: Object.freeze(fieldStates)
+  });
+}
+
 function requireRelativeEndpoint(value, label) {
   const isString = typeof value === 'string';
   const containsUnsafeCharacter = isString && Array.from(value).some(character => {
@@ -1519,7 +1551,10 @@ async function runGameClientEngineTurn({
           kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
           matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
           effect: typeof row.effect === 'string' ? row.effect : null,
-          durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null
+          effectSource: projectSourceFieldSummary(row.effectSource, EFFECT_SOURCE_FIELD_NAMES),
+          durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null,
+          durationFullTurnsSource: projectSourceFieldSummary(
+            row.durationFullTurnsSource, DURATION_SOURCE_FIELD_NAMES)
         })),
       resourceObservations: observed.resourceObservations.map(row => ({
           ...actorTarget(row),
