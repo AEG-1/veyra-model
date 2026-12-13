@@ -65,6 +65,63 @@ assert.throws(()=>inheritedDurationExchange.run([inheritedDuration]),
   error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
 inheritedDurationExchange.assertUnchanged();
 
+let unitIdCoercions=0;
+const hostileUnitId={
+  [Symbol.toPrimitive]() { unitIdCoercions+=1; throw new Error('unitId coercion must not execute'); }
+};
+const hostileUnitIdExchange=makeStatusProcExchange();
+assert.throws(()=>hostileUnitIdExchange.run([{
+  effect:'frostfire',name:'hostile-unit-id',chance:1,recipient:'defender',
+  duration:2,useObservedProfile:true,unitId:hostileUnitId
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='unitId');
+assert.equal(unitIdCoercions,0,'Frostfire unitId coercion hooks must never execute');
+hostileUnitIdExchange.assertUnchanged();
+
+const invalidProfileFlagExchange=makeStatusProcExchange();
+assert.throws(()=>invalidProfileFlagExchange.run([{
+  effect:'frostfire',name:'invalid-profile-flag',chance:1,recipient:'defender',
+  duration:2,useObservedProfile:'true'
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='useObservedProfile');
+invalidProfileFlagExchange.assertUnchanged();
+
+const nullProfileFlagExchange=makeStatusProcExchange();
+assert.throws(()=>nullProfileFlagExchange.run([{
+  effect:'frostfire',name:'null-profile-flag',chance:1,recipient:'defender',
+  duration:2,useObservedProfile:null
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='useObservedProfile');
+nullProfileFlagExchange.assertUnchanged();
+
+// Primitive identifiers retain the strict historical/current-loadout gate.
+// The historical profile exists, but without current confirmation its rate
+// remains unavailable to Engine damage application.
+const historicalProfileExchange=makeStatusProcExchange();
+const historicalProfileResult=historicalProfileExchange.run([{
+  effect:'frostfire',name:'historical-profile-remains-unresolved',chance:1,
+  recipient:'defender',useObservedProfile:true,unitId:'12484'
+}]);
+assert.equal(historicalProfileResult.procs[0].applied.status,'historical_profile_not_currently_confirmed');
+assert.equal(historicalProfileResult.procs[0].applied.profile.unitId,'12484');
+assert.equal(Object.hasOwn(historicalProfileResult.procs[0].applied.profile,'rate'),false);
+assert.deepEqual(historicalProfileExchange.defender.frostfireEffects,[]);
+
+// A finite numeric unit identity is also accepted. Explicit null keeps the
+// existing nullish fallback to the attacking unit identity.
+const numericUnitIdExchange=makeStatusProcExchange();
+const numericUnitIdResult=numericUnitIdExchange.run([{
+  effect:'frostfire',name:'numeric-unit-id',chance:1,recipient:'defender',
+  useObservedProfile:true,unitId:12484
+}]);
+assert.equal(numericUnitIdResult.procs[0].applied.status,'historical_profile_not_currently_confirmed');
+assert.equal(numericUnitIdResult.procs[0].applied.profile.unitId,'12484');
+
+const nullUnitIdExchange=makeStatusProcExchange();
+const nullUnitIdResult=nullUnitIdExchange.run([{
+  effect:'frostfire',name:'null-unit-id-falls-back-to-attacker',chance:1,
+  recipient:'defender',useObservedProfile:true,unitId:null
+}]);
+assert.equal(nullUnitIdResult.procs[0].applied.status,'not_observed');
+assert.equal(nullUnitIdResult.procs[0].applied.profile.unitId,nullUnitIdExchange.attacker.id);
+
 let manaGetterCalls=0;
 const accessorManaShield={effect:'mana_shield',name:'accessor-mana-shield',chance:1,recipient:'defender',
   rate:0.1,coreAttackUsed:100};
