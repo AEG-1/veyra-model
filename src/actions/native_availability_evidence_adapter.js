@@ -219,22 +219,26 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   if (skill.ultimate) {
     return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
   }
+  // Inspect the original descriptor before any alias reader performs ordinary
+  // property access. An own accessor is present source, but it is not a JSON
+  // data value; reading it here could execute caller-controlled code before
+  // the wire-type gate rejects the resource requirement.
+  const presentCostFields = RESOURCE_COST_FIELDS.filter(field => own(descriptor, field));
+  const nonJsonNumberCostFields = presentCostFields.filter(field => {
+    const fieldDescriptor = Object.getOwnPropertyDescriptor(descriptor, field);
+    return !fieldDescriptor || !own(fieldDescriptor, 'value')
+      || typeof fieldDescriptor.value !== 'number';
+  });
+  if (nonJsonNumberCostFields.length) {
+    return gate('unknown',
+      `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require JSON-number wire types`,
+      `resource readiness for ${skill.name} is unresolved because ${nonJsonNumberCostFields.join(', ')} is not a JSON-number field`);
+  }
   const cost = readNumericAlias(descriptor, RESOURCE_COST_FIELDS, 'me.skills resource cost');
   const full = readBooleanLikeAlias(descriptor, REQUIRE_FULL_FIELDS, 'me.skills full-resource requirement');
   if (!cost.present || !full.present) {
     return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; resource requirement fields must be explicit together`,
       `resource readiness for ${skill.name} is unresolved because ${!cost.present ? 'resource_cost/resCost' : 'requires_full_resource/full'} is absent`);
-  }
-  // R420 retains rawDescriptor and normalizes numeric observations for
-  // diagnostics, but the current source contract observes resource_cost as a
-  // JSON number. Do not let Number("5") turn an unverified string into an
-  // availability gate; keep this skill unresolved while preserving siblings.
-  const nonJsonNumberCostFields = cost.fields.filter(field =>
-    typeof Object.getOwnPropertyDescriptor(descriptor, field)?.value !== 'number');
-  if (nonJsonNumberCostFields.length) {
-    return gate('unknown',
-      `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require JSON-number wire types`,
-      `resource readiness for ${skill.name} is unresolved because ${nonJsonNumberCostFields.join(', ')} is not a JSON-number field`);
   }
   const current = readNumericAlias(actor, RESOURCE_CURRENT_FIELDS, 'native actor advanced resource');
   const maximum = readNumericAlias(actor, RESOURCE_MAX_FIELDS, 'native actor advanced resource maximum');

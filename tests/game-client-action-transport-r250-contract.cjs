@@ -2972,7 +2972,13 @@ async function main() {
     descriptorFields = {},
     actorFields = {},
     skillName = 'Slash',
-    { actorClass = skillName === 'Judgment Bash' ? 'Paladin' : 'Warrior', allyCount = 1, enemyCount = 1 } = {}
+    {
+      actorClass = skillName === 'Judgment Bash' ? 'Paladin' : 'Warrior',
+      allyCount = 1,
+      enemyCount = 1,
+      descriptorSetup = null,
+      skipDescriptorMetadata = false
+    } = {}
   ) {
     const payload = battlePayload();
     payload.me.skills = [{
@@ -2982,6 +2988,7 @@ async function main() {
       cost: 0,
       ...descriptorFields
     }];
+    if (typeof descriptorSetup === 'function') descriptorSetup(payload.me.skills[0]);
     payload.teams.ally.players_by_num['1'].advanced_class_name = actorClass;
     for (const [side, count] of [['ally', allyCount], ['enemy', enemyCount]]) {
       const players = payload.teams[side].players_by_num;
@@ -3026,7 +3033,8 @@ async function main() {
     // Snapshot R422 metadata only after R244 has applied its established
     // source-normalization order, preserving the existing malformed-field
     // diagnostics while proving these values remain observable.
-    const descriptorMetadata = R420.normalizeDescriptorMetadata(payload.me.skills[0]);
+    const descriptorMetadata = skipDescriptorMetadata
+      ? null : R420.normalizeDescriptorMetadata(payload.me.skills[0]);
     const actor = bridged.roster.find(unit => unit.id === bridged.actorId);
     const enemy = bridged.roster.find(unit => unit.side === 'enemy');
     assert.ok(actor, 'R244 must produce the current-viewer native actor');
@@ -3131,6 +3139,30 @@ async function main() {
     assert.match(result.gates.resourceReadiness.evidence, /JSON-number wire types/);
     assert.match(result.gates.resourceReadiness.reason, /JSON-number field/);
   }
+
+  // R385 must inspect own property descriptors before reading descriptor
+  // costs. An own getter is not a JSON number and must never be invoked to
+  // decide whether the skill is affordable.
+  let resourceCostGetterCalls = 0;
+  const accessorCost = assessR385Resource({
+    requires_full_resource: 0
+  }, { resource: 5, resourceMax: 100 }, 'Slash', {
+    skipDescriptorMetadata: true,
+    descriptorSetup(descriptor) {
+      Object.defineProperty(descriptor, 'resource_cost', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          resourceCostGetterCalls += 1;
+          return 5;
+        }
+      });
+    }
+  });
+  assert.equal(accessorCost.gates.resourceReadiness.status, 'unknown',
+    'an accessor-backed resource_cost is not decision-time JSON-number evidence');
+  assert.equal(resourceCostGetterCalls, 0,
+    'R385 must reject an accessor-backed resource_cost without invoking its getter');
 
   // R422 retains these same-response descriptor fields as observations, but
   // R385 must not promote page UI affordances into canonical legality gates.
