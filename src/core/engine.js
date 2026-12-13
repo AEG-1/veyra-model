@@ -313,6 +313,9 @@ function snapshotStatusProcConfig(procConfig) {
 }
 
 const SKILL_RIDER_FIELD_TYPES = Object.freeze({
+  noBarBonus: 'boolean',
+  pierce: 'boolean',
+  fullBarMultiplier: 'number',
   bonusWhenBuffRemoved: 'number',
   selfShieldDamageMultiplier: 'number',
   damageVsShieldMultiplier: 'number',
@@ -359,9 +362,16 @@ function rejectSkillRiderInput(field, message) {
 }
 
 function snapshotSkillRiders(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    rejectSkillRiderInput('riders', 'descriptor');
+  }
+  if (!value || typeof value !== 'object' || isArray) {
     const error = new TypeError('Skill riders must be an object');
     error.code = 'STRATEGY_SKILL_RIDERS_INVALID';
+    error.field = 'riders';
     throw error;
   }
   const snapshot = Object.create(null);
@@ -430,6 +440,34 @@ function snapshotSkillRiders(value) {
     });
   }
   return Object.freeze(snapshot);
+}
+
+// getSkill() derives noBarBonus, pierce and fullBarMultiplier before it returns
+// its result. Replace an enumerable caller riders override with its immutable
+// own-data snapshot before getSkill() can read any of those fields. Other
+// override descriptors are preserved so their existing spread semantics stay
+// unchanged; ordinary accessors on unrelated skill options retain their
+// existing behavior.
+function snapshotSkillOverrides(skill) {
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(skill);
+  } catch (_reflectionError) {
+    rejectSkillRiderInput('riders', 'descriptor');
+  }
+  const riderDescriptor = descriptors.riders;
+  if (riderDescriptor?.enumerable) {
+    if (!Object.prototype.hasOwnProperty.call(riderDescriptor, 'value')) {
+      rejectSkillRiderInput('riders', 'descriptor');
+    }
+    if (riderDescriptor.value != null) {
+      descriptors.riders = {
+        ...riderDescriptor,
+        value: snapshotSkillRiders(riderDescriptor.value)
+      };
+    }
+  }
+  return Object.defineProperties({}, descriptors);
 }
 
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
@@ -558,7 +596,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const resourcePreview = resourceTransition != null
     ? applyResourceTransition({ ...attacker }, resourceTransition)
     : null;
-  const sk = getSkill(skill.name, skill);
+  const skillName = skill.name;
+  const skillOverrides = snapshotSkillOverrides(skill);
+  const sk = getSkill(skillName, skillOverrides);
   const riders = snapshotSkillRiders(sk.riders ?? {});
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
