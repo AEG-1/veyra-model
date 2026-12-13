@@ -50,21 +50,29 @@ function nonEmpty(value, path) {
 // Preserve own data-property status counters for the native Engine baseline.
 // Never invoke an accessor, and distinguish inherited/accessor values from
 // genuinely absent JSON fields so a hypothesis cannot overwrite them.
-function inspectOwnStatusSourceField(source, field) {
-  const descriptor = Object.getOwnPropertyDescriptor(source, field);
-  if (!descriptor) {
-    return {
-      state: field in source ? 'inherited' : 'absent',
-      hasOwnDataValue: false,
-      value: undefined
-    };
+function inspectOwnStatusSourceField(source, field, path) {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(source, field);
+    if (!descriptor) {
+      return {
+        state: field in source ? 'inherited' : 'absent',
+        hasOwnDataValue: false,
+        value: undefined
+      };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { state: 'accessor', hasOwnDataValue: false, value: undefined };
+    }
+    const value = descriptor.value;
+    const state = classifySourceFieldState({ [field]: value }, field);
+    return { state, hasOwnDataValue: true, value };
+  } catch (_) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + '.' + field + ' could not be inspected', {
+        path: path + '.' + field,
+        valueType: 'reflection_error'
+      });
   }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return { state: 'accessor', hasOwnDataValue: false, value: undefined };
-  }
-  const value = descriptor.value;
-  const state = classifySourceFieldState({ [field]: value }, field);
-  return { state, hasOwnDataValue: true, value };
 }
 
 function requireBoolean(value, path) {
@@ -1242,10 +1250,10 @@ function buildGameClientNativeEngineInput({
           'generated Engine-local IDs must be unique across the complete roster');
       }
 
-      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns');
-      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned');
-      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks');
-      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns');
+      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns', 'teams.' + side + '.players_by_num.' + slot);
+      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', 'teams.' + side + '.players_by_num.' + slot);
+      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', 'teams.' + side + '.players_by_num.' + slot);
+      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', 'teams.' + side + '.players_by_num.' + slot);
       const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
         rawField,
         ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
