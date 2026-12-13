@@ -654,7 +654,10 @@ function observedSkillCostEvidence(skill, field, integer) {
 
 function requireContiguousResponseLogCursor(payload, { matchId, sinceLogId } = {}) {
   const requestSinceLogId = explicitRequestLogCursor(sinceLogId);
-  const batch = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId: requestSinceLogId });
+  const batch = extractLiveCombatStatObservationsResearch246(payload, {
+    sinceLogId: requestSinceLogId,
+    includeRosterState: false
+  });
   if (batch.matchId != null && matchId != null && String(batch.matchId) !== String(matchId)) {
     fail('GAME_CLIENT_ACTION_LOG_MATCH_ID_MISMATCH', 'R246 log observation belongs to a different match', {
       expectedMatchId: String(matchId), actualMatchId: String(batch.matchId)
