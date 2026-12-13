@@ -4,6 +4,37 @@ function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
 
+
+function inspectProjectedOwnField(unit, field) {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { valid: false, present: true, value: undefined };
+    }
+    const states = unit?.sourceFieldStates;
+    if (states != null) {
+      if (typeof states !== 'object' || Array.isArray(states)) {
+        return { valid: false, present: Boolean(descriptor), value: descriptor?.value };
+      }
+      const stateDescriptor = Object.getOwnPropertyDescriptor(states, field);
+      if (stateDescriptor) {
+        if (!Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+            || typeof stateDescriptor.value !== 'string' || !stateDescriptor.value) {
+          return { valid: false, present: Boolean(descriptor), value: descriptor?.value };
+        }
+        const sourceSaysAbsent = stateDescriptor.value === 'absent';
+        if (sourceSaysAbsent === Boolean(descriptor)) {
+          return { valid: false, present: Boolean(descriptor), value: descriptor?.value };
+        }
+      }
+    }
+    return { valid: true, present: Boolean(descriptor), value: descriptor?.value };
+  } catch (_) {
+    // Proxies or reflection failures are not evidence that a field was absent.
+    return { valid: false, present: false, value: undefined };
+  }
+}
+
 function buildLiveMechanicsHypothesisSet({
   matchId, turnNo, actorId, currentRoster, nativeIdToBattleKey, eventEvidence, decisionModule
 } = {}) {
@@ -207,29 +238,29 @@ function buildLiveMechanicsHypothesisSet({
 
     let currentStatusStateKnown = false;
     if (row.effect === 'Poison') {
-      const hasCounter = Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns');
-      const hasLegacyFlag = Object.prototype.hasOwnProperty.call(recipient, 'poisoned');
-      if (hasCounter && (!Number.isSafeInteger(recipient.poisonTurns) || recipient.poisonTurns < 0)) {
-        return null;
-      }
-      if (hasLegacyFlag && typeof recipient.poisoned !== 'boolean') return null;
-      if (hasCounter && hasLegacyFlag
-          && ((recipient.poisonTurns > 0) !== recipient.poisoned)) return null;
+      const turns = inspectProjectedOwnField(recipient, 'poisonTurns');
+      const poisoned = inspectProjectedOwnField(recipient, 'poisoned');
+      if (!turns.valid || !poisoned.valid) return null;
+      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
+      if (poisoned.present && typeof poisoned.value !== 'boolean') return null;
+      if (turns.present && poisoned.present
+          && ((turns.value > 0) !== poisoned.value)) return null;
       // The legacy boolean can establish inactive state, but "true" does not
       // identify the remaining clock and therefore cannot bound the worlds.
-      currentStatusStateKnown = hasCounter || (hasLegacyFlag && recipient.poisoned === false);
+      currentStatusStateKnown = turns.present || (poisoned.present && poisoned.value === false);
     } else {
-      const hasStacks = Object.prototype.hasOwnProperty.call(recipient, 'bleedStacks');
-      const hasTurns = Object.prototype.hasOwnProperty.call(recipient, 'bleedTurns');
-      if (hasStacks && (!Number.isInteger(recipient.bleedStacks)
-          || recipient.bleedStacks < 0 || recipient.bleedStacks > 3)) return null;
-      if (hasTurns && (!Number.isSafeInteger(recipient.bleedTurns) || recipient.bleedTurns < 0)) return null;
-      if (hasStacks && hasTurns
-          && ((recipient.bleedStacks === 0) !== (recipient.bleedTurns === 0))) return null;
+      const stacks = inspectProjectedOwnField(recipient, 'bleedStacks');
+      const turns = inspectProjectedOwnField(recipient, 'bleedTurns');
+      if (!stacks.valid || !turns.valid) return null;
+      if (stacks.present && (!Number.isInteger(stacks.value)
+          || stacks.value < 0 || stacks.value > 3)) return null;
+      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
+      if (stacks.present && turns.present
+          && ((stacks.value === 0) !== (turns.value === 0))) return null;
       // Bleed's stack count and owner-turn counter are one atomic Engine
       // state. A partial source projection cannot be patched or scored as if
       // the missing partner were known.
-      currentStatusStateKnown = hasStacks && hasTurns;
+      currentStatusStateKnown = stacks.present && turns.present;
     }
     if (currentStatusStateKnown) continue;
 
