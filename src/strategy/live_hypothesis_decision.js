@@ -172,6 +172,7 @@ function buildLiveHypothesisSet({
   baselineState,
   sourceCursor,
   hypothesisGroups,
+  unmodeledMechanics = [],
   maxScenarioCount = 64
 } = {}) {
   if (!Number.isSafeInteger(Number(matchId)) || Number(matchId) < 1
@@ -192,6 +193,30 @@ function buildLiveHypothesisSet({
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
     throw new TypeError('live hypothesis actor must exist in the observed baseline roster');
   }
+  if (!Array.isArray(unmodeledMechanics)) {
+    throw new TypeError('unmodeledMechanics must be an array');
+  }
+  const normalizedUnmodeledMechanics = unmodeledMechanics.map((item, index) => {
+    record(item, 'unmodeledMechanics[' + index + ']');
+    if (typeof item.mechanic !== 'string' || !item.mechanic.trim()
+        || typeof item.recipientId !== 'string' || !item.recipientId.trim()
+        || typeof item.disposition !== 'string' || !item.disposition.trim()
+        || typeof item.rationale !== 'string' || !item.rationale.trim()
+        || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
+        || !item.eventLogIds.every(id => Number.isSafeInteger(id) && id > 0)
+        || !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length === 0
+        || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())) {
+      throw new TypeError('unmodeled mechanic entries require a typed identity, disposition, rationale, event ids and evidence refs');
+    }
+    return {
+      mechanic: item.mechanic,
+      recipientId: item.recipientId,
+      disposition: item.disposition,
+      rationale: item.rationale,
+      eventLogIds: [...new Set(item.eventLogIds)].sort((a, b) => a - b),
+      evidenceRefs: [...new Set(item.evidenceRefs)].sort()
+    };
+  });
   if (!Array.isArray(hypothesisGroups) || hypothesisGroups.length === 0) return null;
   const groups = hypothesisGroups.map((group, groupIndex) => {
     record(group, 'hypothesisGroups[' + groupIndex + ']');
@@ -298,8 +323,10 @@ function buildLiveHypothesisSet({
   const optionCoverageComplete = groups.every(group =>
     group.options.every(option => optionCoverageByGroup[group.id].includes(option.id)));
   if (scenarios.length < 2) return null;
-  const evidenceRefs = [...new Set(groups.flatMap(group =>
-    group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))))].sort();
+  const evidenceRefs = [...new Set([
+    ...groups.flatMap(group => group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))),
+    ...normalizedUnmodeledMechanics.flatMap(item => item.evidenceRefs)
+  ])].sort();
   return {
     schema: HYPOTHESIS_SET_SCHEMA,
     hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
@@ -319,6 +346,8 @@ function buildLiveHypothesisSet({
       truncated: scenarios.length < theoreticalCount,
       optionCoverageByGroup,
       optionCoverageComplete,
+      mechanicCoverageComplete: normalizedUnmodeledMechanics.length === 0,
+      unmodeledMechanics: normalizedUnmodeledMechanics,
       probabilitiesAssigned: false
     },
     scenarios
@@ -352,6 +381,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   }
   const scenarioCoverageComplete = coverage.truncated === false
     && coverage.optionCoverageComplete !== false;
+  const mechanicCoverageComplete = coverage.mechanicCoverageComplete !== false;
+  const robustCoverageComplete = scenarioCoverageComplete && mechanicCoverageComplete;
   const candidateKeys = legalActions.map(candidateIdentity);
   if (new Set(candidateKeys).size !== candidateKeys.length) {
     throw new TypeError('live legal-action set contains duplicate stable execution identities');
@@ -424,7 +455,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       // declared hypothesis set. Keep it visible under an explicit name and
       // withhold the global worst-case field until every declared world exists.
       evaluatedMinimumScore: scoreMin,
-      worstCaseScore: scenarioCoverageComplete ? scoreMin : null,
+      worstCaseScore: robustCoverageComplete ? scoreMin : null,
       bestCaseScore: scoreMax,
       rankRange: { best: rankMin, worst: rankMax },
       worstRank: rankMax,
@@ -440,12 +471,16 @@ function scoreLiveCandidatesAcrossHypotheses({
     .map(({ inputOrder, ...candidate }) => candidate);
   const best = rankedCandidates[0];
   const second = rankedCandidates[1] || null;
-  const uniqueMaximin = scenarioCoverageComplete
+  const uniqueMaximin = robustCoverageComplete
     && Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
   const bestAcrossWorlds = worldBestHandles.length === hypothesisSet.scenarios.length
     && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0]);
   const recommendation = !scenarioCoverageComplete ? {
     status: 'withheld_incomplete_hypothesis_scenario_coverage',
+    candidateHandle: null,
+    liveSubmissionAuthorized: false
+  } : !mechanicCoverageComplete ? {
+    status: 'withheld_unmodeled_mechanic_state',
     candidateHandle: null,
     liveSubmissionAuthorized: false
   } : !uniqueMaximin ? {
@@ -479,6 +514,10 @@ function scoreLiveCandidatesAcrossHypotheses({
         generatedScenarioCount: hypothesisSet.scenarios.length,
         optionCoverageComplete: coverage.optionCoverageComplete !== false,
         optionCoverageByGroup: coverage.optionCoverageByGroup || {}
+      },
+      mechanicCoverage: {
+        complete: mechanicCoverageComplete,
+        unmodeledMechanics: coverage.unmodeledMechanics || []
       },
       assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
         (scenario.hypothesisTrace || []).map(row => [row.groupId + ':' + row.optionId, {
