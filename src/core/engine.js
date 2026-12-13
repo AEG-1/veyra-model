@@ -569,7 +569,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       throw new TypeError('Stun duration must be a positive integer');
     }
     const duration = durationDescriptor ? durationDescriptor.value : undefined;
-    if (duration !== undefined && (!Number.isInteger(duration) || duration < 1)) {
+    if (duration !== undefined && (!Number.isSafeInteger(duration) || duration < 1)) {
       throw new TypeError('Stun duration must be a positive integer');
     }
     if (invalidStunFields.length) {

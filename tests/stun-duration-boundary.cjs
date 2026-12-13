@@ -7,7 +7,7 @@ const effects = api.effects;
 const direct = effects.makeCombatant({
   id: 'stun-duration-direct', side: 'enemy', maxHP: 1000, hp: 1000
 });
-for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, -Infinity, '2', '', null, true, false]) {
+for (const invalidTurns of [0, -1, 1.5, NaN, Infinity, -Infinity, '2', '', null, true, false, 2 ** 54]) {
   assert.throws(
     () => effects.addStun(direct, invalidTurns),
     error => error instanceof TypeError && /Stun duration must be a positive integer/.test(error.message)
@@ -24,6 +24,94 @@ effects.addStun(direct, 2);
 assert.equal(direct.stunTurns, 3, 'shorter reapplication does not reduce Stun');
 effects.addStun(direct, 5);
 assert.equal(direct.stunTurns, 5, 'longer reapplication refreshes to the maximum');
+
+function assertStunStateFailure(target, reason) {
+  let error;
+  try {
+    effects.addStun(target, 2);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'invalid Stun state must reject before the counter is changed');
+  assert.equal(error.code, 'STRATEGY_STUN_STATUS_STATE_INVALID');
+  assert.equal(error.field, 'stunTurns');
+  assert.equal(error.reason, reason);
+}
+
+// The stored owner-turn clock must be an exactly decrementable safe integer.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-unsafe-current-clock', side: 'enemy', maxHP: 1000, hp: 1000,
+    stunTurns: 2 ** 54
+  });
+  assertStunStateFailure(target, 'invalid_value');
+  assert.equal(target.stunTurns, 2 ** 54);
+}
+
+// Own accessors and inherited counters are rejected without invoking getters.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-own-accessor', side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'stunTurns', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  assertStunStateFailure(target, 'accessor');
+  assert.equal(getterCalls, 0);
+}
+{
+  const target = effects.makeCombatant({
+    id: 'stun-inherited-accessor', side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  delete target.stunTurns;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'stunTurns', {
+    configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  Object.setPrototypeOf(target, prototype);
+  assertStunStateFailure(target, 'missing_own_data');
+  assert.equal(getterCalls, 0);
+}
+
+// A descriptor Proxy failure is normalized after one own-descriptor query.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-proxy-descriptor', side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  let descriptorTrapCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'stunTurns') {
+        descriptorTrapCalls += 1;
+        throw new Error('private descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assertStunStateFailure(proxy, 'reflection_failure');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(target.stunTurns, 0);
+}
+
+// Non-writable Stun clocks fail before assignment.
+{
+  const target = effects.makeCombatant({
+    id: 'stun-non-writable-counter', side: 'enemy', maxHP: 1000, hp: 1000
+  });
+  Object.defineProperty(target, 'stunTurns', {
+    configurable: true,
+    enumerable: true,
+    writable: false,
+    value: 0
+  });
+  assertStunStateFailure(target, 'not_writable');
+  assert.equal(target.stunTurns, 0);
+}
 
 function fighter(id, side) {
   return effects.makeCombatant({
@@ -57,7 +145,7 @@ assert.equal(undefinedDuration.defender.stunTurns, 1);
 const valid = applyEngineStun('stun-duration-engine-valid', true, 4);
 assert.equal(valid.defender.stunTurns, 4);
 
-for (const invalidDuration of [0, null, false, NaN, 1.5, '2']) {
+for (const invalidDuration of [0, null, false, NaN, 1.5, '2', 2 ** 54]) {
   const eventKey = 'stun-duration-engine-invalid-' + String(invalidDuration);
   const attacker = fighter(eventKey + '-attacker', 'ally');
   const defender = fighter(eventKey + '-defender', 'enemy');

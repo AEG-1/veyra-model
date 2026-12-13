@@ -1110,12 +1110,43 @@ function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   };
 }
 
+function stunStatusFailure(reason) {
+  const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
+  error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+  error.field = 'stunTurns';
+  error.reason = reason;
+  throw error;
+}
+
+function inspectStunStatus(target) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(target, 'stunTurns');
+  } catch (_reflectionError) {
+    stunStatusFailure('reflection_failure');
+  }
+  if (!descriptor) stunStatusFailure('missing_own_data');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    stunStatusFailure('accessor');
+  }
+  if (descriptor.writable !== true) stunStatusFailure('not_writable');
+  const turns = descriptor.value;
+  if (!Number.isSafeInteger(turns) || turns < 0) {
+    stunStatusFailure('invalid_value');
+  }
+  return { turns };
+}
+
 function addStun(target, turns = 1) {
   assertRealCombatantTarget(target, 'Stun');
-  if (!Number.isInteger(turns) || turns < 1) {
+  if (!Number.isSafeInteger(turns) || turns < 1) {
+    // Keep the existing public diagnostic and its Engine proc-preflight
+    // precedence while excluding clocks that cannot be decremented exactly.
     throw new TypeError('Stun duration must be a positive integer');
   }
-  target.stunTurns = Math.max(target.stunTurns, turns);
+  const current = inspectStunStatus(target);
+  const nextTurns = Math.max(current.turns, turns);
+  target.stunTurns = nextTurns;
 }
 function addFrostfire(target, totalDamage, turns = 2) {
   assertRealCombatantTarget(target, 'Frostfire');
