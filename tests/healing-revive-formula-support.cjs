@@ -400,16 +400,70 @@ async function main() {
   const poisonCleanseOwner = makeCombatant('poison-cleanse-owner', 'ally', {
     className: 'Saint'
   });
-  const booleanOnlyCleanseTarget = makeCombatant('poison-cleanse-target', 'ally', {
-    className: 'Paladin', poisoned: true
+  const timedPoisonCleanseTarget = makeCombatant('timed-poison-cleanse-target', 'ally', {
+    className: 'Paladin', poisoned: false
   });
-  api.effects.addPoison(booleanOnlyCleanseTarget, 2);
+  api.effects.addPoison(timedPoisonCleanseTarget, 2);
   const poisonCleanse = api.effects.applyBlessedRecoveryCleanseOutcome(
-    poisonCleanseOwner, booleanOnlyCleanseTarget, 'Poison'
+    poisonCleanseOwner, timedPoisonCleanseTarget, 'Poison'
   );
   assert.equal(poisonCleanse.removed.turns, 2);
-  assert.equal(booleanOnlyCleanseTarget.poisonTurns, 0);
+  assert.equal(timedPoisonCleanseTarget.poisonTurns, 0);
+  assert.equal(timedPoisonCleanseTarget.poisoned, false);
+  
+  // A direct boolean-only cleanse removes the observed active status without
+  // manufacturing a remaining duration or claiming a number of turns removed.
+  const booleanOnlyCleanseTarget = makeCombatant('boolean-only-poison-cleanse-target', 'ally', {
+    className: 'Paladin', poisoned: true
+  });
+  const booleanCleanse = api.effects.applyBlessedRecoveryCleanseOutcome(
+    poisonCleanseOwner, booleanOnlyCleanseTarget, 'Poison'
+  );
+  assert.deepEqual(booleanCleanse.removed, { turns: null, durationKnown: false });
+  assert.deepEqual(booleanCleanse.stateAfter, {
+    poisoned: false, poisonTurns: null, durationKnown: false
+  });
   assert.equal(booleanOnlyCleanseTarget.poisoned, false);
+  assert.equal(Object.hasOwn(booleanOnlyCleanseTarget, 'poisonTurns'), false);
+
+  const inactiveBooleanPoison = makeCombatant('inactive-boolean-poison', 'ally', {
+    className: 'Paladin', poisoned: false
+  });
+  assert.throws(
+    () => api.effects.applyBlessedRecoveryCleanseOutcome(poisonCleanseOwner, inactiveBooleanPoison, 'Poison'),
+    error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE'
+  );
+  assert.equal(inactiveBooleanPoison.poisoned, false);
+  assert.equal(Object.hasOwn(inactiveBooleanPoison, 'poisonTurns'), false);
+
+  const missingPoisonStatus = makeCombatant('missing-poison-status', 'ally', { className: 'Paladin' });
+  assert.throws(
+    () => api.effects.applyBlessedRecoveryCleanseOutcome(poisonCleanseOwner, missingPoisonStatus, 'Poison'),
+    error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
+  );
+  assert.equal(Object.hasOwn(missingPoisonStatus, 'poisonTurns'), false);
+  assert.equal(Object.hasOwn(missingPoisonStatus, 'poisoned'), false);
+
+  const malformedPoisonStatus = makeCombatant('malformed-poison-status', 'ally', {
+    className: 'Paladin', poisoned: 'true'
+  });
+  assert.throws(
+    () => api.effects.applyBlessedRecoveryCleanseOutcome(poisonCleanseOwner, malformedPoisonStatus, 'Poison'),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID'
+  );
+  assert.equal(malformedPoisonStatus.poisoned, 'true');
+  assert.equal(Object.hasOwn(malformedPoisonStatus, 'poisonTurns'), false);
+
+  const conflictingPoisonStatus = makeCombatant('conflicting-poison-status', 'ally', {
+    className: 'Paladin', poisoned: false
+  });
+  conflictingPoisonStatus.poisonTurns = 2;
+  assert.throws(
+    () => api.effects.applyBlessedRecoveryCleanseOutcome(poisonCleanseOwner, conflictingPoisonStatus, 'Poison'),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_CONFLICT'
+  );
+  assert.equal(conflictingPoisonStatus.poisoned, false);
+  assert.equal(conflictingPoisonStatus.poisonTurns, 2);
 
   // Black Sky Volley reads the same compatibility status for its Poison rider.
   const rainOwner = makeCombatant('boolean-only-rain-owner', 'ally', { className: 'Archer' });
