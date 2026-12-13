@@ -347,6 +347,83 @@ export function createVeyraBrowserShadowHost({
     });
   }
 
+  const TURN_CYCLE_CLASSIFICATIONS = Object.freeze([
+    'owner_unresolved',
+    'owner_actor_mismatch',
+    'owner_action_actor_unresolved',
+    'timeout_ai_multiple_actions_observed',
+    'multiple_actions_observed',
+    'timeout_ai_action_observed',
+    'action_observed',
+    'explicit_skip_observed',
+    'timeout_no_action_observed',
+    'no_action_observed'
+  ]);
+  const TURN_CYCLE_STATUSES = new Set([
+    'accepted', 'exact_replay_idempotent', 'rejected_observation_only', 'not_attempted'
+  ]);
+  const TURN_CYCLE_ERROR_PHASES = new Set([
+    'r248_frame', 'r246_ledger', 'r439_turn_cycle',
+    'observation_callback', 'observation_callback_async'
+  ]);
+
+  // R439 keeps identity-bearing owner/action rows internally. The browser only
+  // publishes bounded counts and fixed classifications; names, IDs, skills,
+  // log ranges, raw text and the underlying observation payload never escape.
+  function summarizeTurnCycleObservation(observation) {
+    const cycle = observation?.turnCycleObservation;
+    const ledger = cycle?.ledger;
+    if (!cycle || typeof cycle !== 'object' || !ledger || typeof ledger !== 'object') return null;
+    const ownerTurns = Array.isArray(ledger.ownerTurns) ? ledger.ownerTurns : [];
+    const classificationCounts = Object.fromEntries(TURN_CYCLE_CLASSIFICATIONS.map(code => [code, 0]));
+    let actionCount = 0;
+    let timeoutMarkerCount = 0;
+    let explicitSkipCount = 0;
+    for (const turn of ownerTurns) {
+      if (Object.prototype.hasOwnProperty.call(classificationCounts, turn?.classification)) {
+        classificationCounts[turn.classification] += 1;
+      }
+      actionCount += Array.isArray(turn?.actions) ? turn.actions.length : 0;
+      timeoutMarkerCount += Array.isArray(turn?.timeoutObservations) ? turn.timeoutObservations.length : 0;
+      explicitSkipCount += Array.isArray(turn?.skipObservations)
+        ? turn.skipObservations.filter(item => item?.status === 'explicit').length : 0;
+    }
+    const cycleCount = Array.isArray(ledger.observedOrderCycles) ? ledger.observedOrderCycles.length : 0;
+    const unassignedEventCount = Number.isSafeInteger(ledger.counts?.unassignedEvents)
+      && ledger.counts.unassignedEvents >= 0 ? ledger.counts.unassignedEvents : null;
+    return Object.freeze({
+      status: TURN_CYCLE_STATUSES.has(cycle.status) ? cycle.status : 'not_observed',
+      accepted: cycle.accepted === true,
+      observedOwnerTurnCount: ownerTurns.length,
+      actionCount,
+      timeoutMarkerCount,
+      explicitSkipCount,
+      unassignedEventCount,
+      observedOrderCycleCount: cycleCount,
+      classificationCounts: Object.freeze(classificationCounts),
+      historyBeginsAtLogZero: ledger.historyBeginsAtLogZero === true,
+      fullMatchHistoryCertified: false,
+      observationOnly: true,
+      extraNetworkRequests: 0,
+      strategicDecisionAuthorized: false,
+      schedulerOrderCertified: false,
+      blankRotationInferred: false,
+      rotationPredictionAuthorized: false,
+      futureOpponentActionPredictionAuthorized: false,
+      serverLegalActionsEstablished: false,
+      trainingEligible: false,
+      realMatchQualified: false
+    });
+  }
+
+  function summarizeTurnCycleObservationError(value) {
+    return Object.freeze({
+      status: 'rejected_observation_only',
+      phase: TURN_CYCLE_ERROR_PHASES.has(value?.phase) ? value.phase : 'not_observed',
+      requestSent: false
+    });
+  }
+
   let agent = null;
   let pinned = null;
   let running = false;
@@ -363,6 +440,8 @@ export function createVeyraBrowserShadowHost({
   let lastStateReadAtMs = null;
   let lastStateReadTurnNo = null;
   let lastReconciliation = null;
+  let lastTurnCycleObservation = null;
+  let lastTurnCycleObservationError = null;
 
   function engageActiveKillSwitch(reason) {
     const control = activeKillSwitch;
@@ -467,6 +546,8 @@ export function createVeyraBrowserShadowHost({
       reconciliation: lastReconciliation
         ? Object.freeze({ ...lastReconciliation }) : Object.freeze({ status: 'not_observed' }),
       hypothesisAnalysis,
+      turnCycleObservation: lastTurnCycleObservation,
+      turnCycleObservationError: lastTurnCycleObservationError,
       serverTimestampUsed: false
     });
   }
@@ -668,6 +749,31 @@ export function createVeyraBrowserShadowHost({
           callback();
         }, scheduledDelayMs);
       };
+      // R249 wraps the exact host-owned R245 transport. It sees the same
+      // response once, forwards the AbortSignal and returns the identical
+      // payload; the callback publishes only an identity-minimized R439 summary.
+      const observationTransport = typeof engineApi.createGameClientObservationTransportResearch249 === 'function'
+        ? engineApi.createGameClientObservationTransportResearch249({
+          transport,
+          matchId: context.matchId,
+          pageUserId: context.pageUserId,
+          myBattleSide: context.myBattleSide,
+          pageLayout: context.pageLayout,
+          isSoloBattle: context.isSoloBattle,
+          onObservation: observation => {
+            lastTurnCycleObservation = summarizeTurnCycleObservation(observation);
+            lastTurnCycleObservationError = null;
+          },
+          onObservationError: observationError => {
+            lastTurnCycleObservationError = summarizeTurnCycleObservationError(observationError);
+          }
+        }) : transport;
+      if (!observationTransport || typeof observationTransport.readBattleState !== 'function'
+          || typeof observationTransport.reconcileFreshState !== 'function'
+          || typeof observationTransport.submit !== 'function') {
+        fail('VEYRA_BROWSER_OBSERVATION_TRANSPORT_INVALID',
+          'R249 observer must preserve the host-owned readBattleState(), reconcileFreshState() and submit() contract');
+      }
       agent = engineApi.createGameClientAutoPlayer({
         matchId: context.matchId,
         pageUserId: context.pageUserId,
@@ -678,7 +784,7 @@ export function createVeyraBrowserShadowHost({
         legalActionsProvider,
         actionResolvers: context.actionResolvers,
         strategyOptions: context.strategyOptions,
-        transport,
+        transport: observationTransport,
         fetchImpl: safeFetch,
         pollIntervalMs,
         initialSinceLogId: context.initialSinceLogId,
@@ -699,6 +805,8 @@ export function createVeyraBrowserShadowHost({
       lastStateReadAtMs = null;
       lastStateReadTurnNo = null;
       lastReconciliation = null;
+      lastTurnCycleObservation = null;
+      lastTurnCycleObservationError = null;
       // Set host state before start(): test adapters and already-resolved
       // provider paths may invoke the input provider synchronously.
       running = true;
@@ -766,6 +874,8 @@ export function createVeyraBrowserShadowHost({
         serverTimestampUsed: false,
         lastStateReadTurnNo,
         lastReconciliation,
+        turnCycleObservation: lastTurnCycleObservation,
+        turnCycleObservationError: lastTurnCycleObservationError,
         lastResult,
         lastError
       });
