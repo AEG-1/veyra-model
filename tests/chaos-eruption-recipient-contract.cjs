@@ -1,7 +1,25 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+require('../scripts/test-support/register-source-loader.cjs');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+function assertIdentityFreeError(error, identifiers) {
+  const ownPayload = Object.fromEntries(Object.getOwnPropertyNames(error)
+    .filter(key => key !== 'stack')
+    .map(key => [key, error[key]]));
+  const serialized = JSON.stringify({
+    name: error.name,
+    message: error.message,
+    ownPayload
+  });
+  for (const identifier of identifiers) {
+    assert.equal(serialized.includes(identifier), false,
+      'thrown Chaos Eruption errors must not disclose ' + identifier);
+  }
+  assert.equal(Object.prototype.hasOwnProperty.call(error, 'targetId'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(error, 'actorId'), false);
+}
 
 function combatant(id, side, {
   className = 'Paladin', hp = 1000, ...extra
@@ -123,13 +141,20 @@ function evasionRolls() {
     chaosRecoveryRate: 0.1
   });
   const before = structuredClone(owner);
+  const duplicateTargetId = 'PRIVATE_CHAOS_DUPLICATE_TARGET';
   const duplicateTargets = [
-    combatant('enemy-duplicate-id', 'enemy'),
-    combatant('enemy-duplicate-id', 'enemy', { className: 'Assassin' })
+    combatant(duplicateTargetId, 'enemy'),
+    combatant(duplicateTargetId, 'enemy', { className: 'Assassin' })
   ];
   assert.throws(
     () => api.effects.resolveChaosEruption(owner, duplicateTargets, 10, 1),
-    error => error && error.code === 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID'
+    error => {
+      assert.equal(error.code, 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID');
+      assert.equal(error.targetIndex, 1);
+      assert.equal(error.identityIssue, 'duplicate');
+      assertIdentityFreeError(error, [duplicateTargetId, owner.id]);
+      return true;
+    }
   );
   assert.deepEqual(owner, before,
     'duplicate recipient identities must reject before resetting marks or appending Recovery state');
@@ -152,10 +177,108 @@ function evasionRolls() {
   };
   assert.throws(
     () => api.effects.resolveChaosEruption(owner, [idlessEnemy], 10, 1),
-    error => error && error.code === 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID'
+    error => {
+      assert.equal(error.code, 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID');
+      assert.equal(error.targetIndex, 0);
+      assert.equal(error.identityIssue, 'missing');
+      assertIdentityFreeError(error, [owner.id]);
+      return true;
+    }
   );
   assert.deepEqual(owner, before,
     'missing recipient identity must reject before resetting marks or appending a Recovery chain');
+}
+
+// Exercise the defensive native resolver-projection boundary with an injected
+// malformed resolver result. The error must retain only counts/index/classification,
+// not the private actor, roster or offending event identities.
+{
+  const actorId = 'PRIVATE_CHAOS_NATIVE_ACTOR';
+  const targetId = 'PRIVATE_CHAOS_NATIVE_TARGET';
+  const rogueEventTargetId = 'PRIVATE_CHAOS_UNBOUND_EVENT_TARGET';
+  let fakeResult = null;
+  const sourceEffects = require('../src/core/effects.js');
+  const fakeEffects = {
+    ...sourceEffects,
+    resolveChaosEruption() {
+      return fakeResult;
+    }
+  };
+  const nativeModulePath = require.resolve('../src/core/native_turn_preparation.js');
+  const sourceRequire = global.__require;
+  let nativePreparation;
+  try {
+    global.__require = moduleId => moduleId === 'src/core/effects.js'
+      ? fakeEffects : sourceRequire(moduleId);
+    delete require.cache[nativeModulePath];
+    nativePreparation = require('../src/core/native_turn_preparation.js');
+  } finally {
+    global.__require = sourceRequire;
+    delete require.cache[nativeModulePath];
+  }
+  const cases = [
+    {
+      name: 'null resolver result',
+      result: null,
+      observedEventCount: null,
+      resolutionFired: false
+    },
+    {
+      name: 'resolver result without events',
+      result: { fired: true },
+      observedEventCount: null,
+      resolutionFired: true
+    },
+    {
+      name: 'unbound recipient event',
+      result: {
+        fired: true,
+        events: [{
+          source: 'Chaos Eruption',
+          tag: 'eruption',
+          input: 50,
+          blocked: 0,
+          dealt: 50,
+          evaded: false,
+          targetId: rogueEventTargetId
+        }]
+      },
+      observedEventCount: 1,
+      resolutionFired: true,
+      eventIndex: 0,
+      identityIssue: 'unbound'
+    }
+  ];
+  for (const scenario of cases) {
+    fakeResult = scenario.result;
+    const owner = combatant(actorId, 'ally', {
+      chaosMarks: 9,
+      chaosRecoveryRate: 0.1
+    });
+    const enemy = combatant(targetId, 'enemy');
+    const lifecycle = nativePreparation.createNativeTurnLifecycle({
+      chaosEruptionInputsProvider() {
+        return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+      },
+      chaosRecoveryHealMultiplierProvider() {
+        return { complete: true, stage: 'pre_poison', multiplier: 1 };
+      }
+    });
+    assert.throws(
+      () => lifecycle.prepareActorTurn([owner, enemy], owner.id),
+      error => {
+        assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+          scenario.name + ' must fail with the stable invariant code');
+        assert.equal(error.expectedEventCount, 1);
+        assert.equal(error.observedEventCount, scenario.observedEventCount);
+        assert.equal(error.resolutionFired, scenario.resolutionFired);
+        assert.equal(error.eventIndex, scenario.eventIndex);
+        assert.equal(error.identityIssue, scenario.identityIssue);
+        assertIdentityFreeError(error, [actorId, targetId, rogueEventTargetId]);
+        return true;
+      }
+    );
+  }
 }
 
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
