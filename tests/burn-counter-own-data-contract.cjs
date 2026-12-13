@@ -143,4 +143,124 @@ for (const [field, invalid] of [['burnDamagePenaltyActive', 1], ['burnActionPend
   assert.equal(target.burnActionPending, false);
 }
 
-console.log('Burn own-data contract passed: safe durations, own-data clock/latches, no getter execution and no partial mutation.');
+// The owner-turn consumer uses the same own-data snapshot and exactly decrements safe clocks.
+{
+  const target = makeTarget('burn-owner-turn-safe-clock', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  const result = effects.advanceOwnerTurn(target);
+  assert.equal(target.burnTurns, 1);
+  assert.equal(target.burnActionPending, false);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(result.dotDurationBefore.burnTurns, 2);
+  assert.equal(result.dotDurationAfter.burnTurns, 1);
+}
+{
+  const target = makeTarget('burn-owner-turn-unsafe-clock', {
+    burnTurns: 2 ** 54,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2
+  });
+  const before = {
+    burnTurns: target.burnTurns,
+    burnDamagePenaltyActive: target.burnDamagePenaltyActive,
+    burnActionPending: target.burnActionPending,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied,
+    oathShieldCooldown: target.oathShieldCooldown
+  };
+  assert.throws(() => effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'invalid_value');
+  assert.deepEqual({
+    burnTurns: target.burnTurns,
+    burnDamagePenaltyActive: target.burnDamagePenaltyActive,
+    burnActionPending: target.burnActionPending,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied,
+    oathShieldCooldown: target.oathShieldCooldown
+  }, before, 'invalid Burn clock must fail before any owner-turn state mutation');
+}
+{
+  const target = makeTarget('burn-owner-turn-accessor', {
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'burnTurns', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 2; }
+  });
+  assert.throws(() => effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.burnActionPending, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+{
+  const target = makeTarget('burn-owner-turn-proxy-reflection', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let trapCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'burnActionPending') {
+        trapCalls += 1;
+        throw new Error('private Burn descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnActionPending' && error.reason === 'reflection_failure');
+  assert.equal(trapCalls, 1);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(target.burnActionPending, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+// Cleanse reads the same detached own-data state and cannot coerce an invalid clock.
+{
+  const target = makeTarget('burn-cleanse-valid', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  const result = effects.cleanseBurnDamagePenalty(target, { source: 'contract' });
+  assert.equal(result.removed, true);
+  assert.equal(result.burnTurnsRemaining, 2);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, false);
+  assert.equal(target.burnActionPending, false);
+}
+{
+  const target = makeTarget('burn-cleanse-accessor', {
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'burnTurns', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 1; }
+  });
+  assert.throws(() => effects.cleanseBurnDamagePenalty(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(target.burnActionPending, true);
+}
+
+console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');

@@ -1089,16 +1089,12 @@ function addBurn(target, turns) {
 
 function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   if (!target || typeof target !== 'object') throw new TypeError('Burn damage-penalty cleanse requires a combatant');
-  const burnTurns = Number(target.burnTurns);
-  if (!Number.isInteger(burnTurns) || burnTurns < 0) {
-    const error = new Error('Burn damage-penalty cleanse requires an explicit nonnegative burnTurns counter');
-    error.code = 'STRATEGY_BURN_CLEANSE_STATE_INVALID';
-    throw error;
-  }
+  const current = inspectBurnStatus(target);
+  const burnTurns = current.turns;
   const beforeActive = burnTurns > 0
-    ? target.burnDamagePenaltyActive !== false
-    : target.burnActionPending === true;
-  const pendingBefore = target.burnActionPending === true;
+    ? current.outgoingDamagePenaltyActive
+    : current.actionPending;
+  const pendingBefore = current.actionPending;
   target.burnDamagePenaltyActive = false;
   target.burnActionPending = false;
   return {
@@ -3106,13 +3102,20 @@ function advanceOwnerTurn(unit) {
     error.manaShieldRemaining = mana.remaining; throw error;
   }
   const poisonStatus = inspectPoisonStatus(unit);
+  // Burn is consumed by both its owner-turn countdown and its outgoing-action
+  // penalty latch. Capture all three fields once from own writable data before
+  // any owner-turn mutation; unsafe clocks cannot silently survive decrement.
+  const burnStatus = inspectBurnStatus(unit);
+  const burnTurnsBefore = burnStatus.turns;
   const dotDurationBefore = {
     poisonTurns: poisonStatus.hasTurnCounter ? poisonStatus.turns : 0,
-    burnTurns: Number(unit.burnTurns) || 0,
+    burnTurns: burnTurnsBefore,
     bleedTurns: Number(unit.bleedTurns) || 0,
     bleedStacks: Number(unit.bleedStacks) || 0
   };
   const dotOwnerTurnWasPrepared = unit.dotOwnerStartTicksApplied === true;
+  const burnTurnsAfter = dotOwnerTurnWasPrepared && burnTurnsBefore > 0
+    ? burnTurnsBefore - 1 : burnTurnsBefore;
   const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
@@ -3128,17 +3131,17 @@ function advanceOwnerTurn(unit) {
     }
   }
   if (dotOwnerTurnWasPrepared) {
-    if (unit.burnTurns > 0) unit.burnTurns = Math.max(0, unit.burnTurns - 1);
+    if (burnTurnsBefore > 0) unit.burnTurns = burnTurnsAfter;
     if (unit.bleedTurns > 0) {
       unit.bleedTurns = Math.max(0, unit.bleedTurns - 1);
       if (unit.bleedTurns === 0) unit.bleedStacks = 0;
     }
     unit.dotOwnerStartTicksApplied = false;
   }
-  if (!(Number(unit.burnTurns) > 0)) unit.burnDamagePenaltyActive = false;
+  if (burnTurnsAfter === 0) unit.burnDamagePenaltyActive = false;
   const dotDurationAfter = {
     poisonTurns: poisonStatus.hasTurnCounter ? unit.poisonTurns : 0,
-    burnTurns: Number(unit.burnTurns) || 0,
+    burnTurns: burnTurnsAfter,
     bleedTurns: Number(unit.bleedTurns) || 0,
     bleedStacks: Number(unit.bleedStacks) || 0
   };
