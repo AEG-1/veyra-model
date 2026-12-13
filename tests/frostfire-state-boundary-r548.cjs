@@ -49,6 +49,49 @@ for(const proc of [
   exchange.assertUnchanged();
 }
 
+{
+  const exchange=makeStatusProcExchange();
+  assert.throws(()=>exchange.run([{
+    effect:'frostfire',name:'unsafe-total-damage',chance:1,recipient:'defender',
+    totalDamage:Number.MAX_SAFE_INTEGER+1
+  }]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='totalDamage');
+  exchange.assertUnchanged();
+}
+
+// An explicit total wins over rate calculation, but rate is still surfaced in
+// the result metadata. An object-valued rate must not escape that result.
+let explicitTotalRateGetterCalls=0;
+let explicitTotalRateCoercions=0;
+const hostileExplicitTotalRate={};
+Object.defineProperty(hostileExplicitTotalRate,'nested',{
+  enumerable:true,get(){explicitTotalRateGetterCalls+=1;return 'not-read';}
+});
+Object.defineProperty(hostileExplicitTotalRate,Symbol.toPrimitive,{
+  get(){
+    explicitTotalRateGetterCalls+=1;
+    return ()=>{explicitTotalRateCoercions+=1;throw new Error('explicit-total rate coercion must not execute');};
+  }
+});
+const explicitTotalRateExchange=makeStatusProcExchange();
+assert.throws(()=>explicitTotalRateExchange.run([{
+  effect:'frostfire',name:'explicit-total-hostile-rate',chance:1,recipient:'defender',
+  totalDamage:100,rate:hostileExplicitTotalRate
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='rate');
+assert.equal(explicitTotalRateGetterCalls,0,'explicit-total rate objects must not be inspected');
+assert.equal(explicitTotalRateCoercions,0,'explicit-total rate objects must not be coerced');
+explicitTotalRateExchange.assertUnchanged();
+
+// A finite nonnegative rate remains valid alongside an authoritative explicit
+// total; explicit-total precedence and numeric metadata remain unchanged.
+const explicitTotalNumericRateExchange=makeStatusProcExchange();
+const explicitTotalNumericRateResult=explicitTotalNumericRateExchange.run([{
+  effect:'frostfire',name:'explicit-total-with-numeric-rate',chance:1,recipient:'defender',
+  totalDamage:100,rate:0.1
+}]);
+assert.equal(explicitTotalNumericRateResult.procs[0].applied.rate,0.1);
+assert.equal(explicitTotalNumericRateResult.procs[0].applied.rateSource,'explicit_total');
+assert.equal(explicitTotalNumericRateExchange.defender.frostfireEffects[0].remainingDamage,100);
+
 let rateGetterCalls=0;
 const accessorRate={effect:'frostfire',name:'accessor-rate',chance:1,recipient:'defender',duration:2};
 Object.defineProperty(accessorRate,'rate',{enumerable:true,get(){rateGetterCalls+=1;return 0.1;}});
