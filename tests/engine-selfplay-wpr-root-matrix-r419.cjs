@@ -520,7 +520,7 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     trainingRollouts,
     domainContract,
     calibration
-  }), error => error?.code === 'WPR_CALIBRATION_PROVENANCE_MISMATCH',
+  }), error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
   'a calibration binding cannot be reused against a different frozen model identity');
 
   const boundModel = R419.bindWprModelToPopulation({
@@ -910,14 +910,15 @@ function trainR369CrossFitFixtureModel(rollouts, policy, trainingOptions = {}) {
   });
 }
 
-function fitR369CrossFitFixture(fixture, { model = null, trainingOptions = {}, method = 'platt' } = {}) {
-  const finalModel = model || trainR369CrossFitFixtureModel(fixture.rows, fixture.policy, trainingOptions);
+function fitR369CrossFitFixture(fixture, { model = null, trainingOptions = null, method = 'platt' } = {}) {
+  const resolvedTrainingOptions = trainingOptions || { epochs: 250, learningRate: 0.05, lambda: 0.01 };
+  const finalModel = model || trainR369CrossFitFixtureModel(fixture.rows, fixture.policy, resolvedTrainingOptions);
   return Pipeline.fitCrossFittedWprCalibration({
     model: finalModel,
     rollouts: fixture.rows,
     featureNames: ['signal', 'rootOffset'],
     policy: fixture.policy,
-    trainingOptions,
+    trainingOptions: resolvedTrainingOptions,
     method
   });
 }
