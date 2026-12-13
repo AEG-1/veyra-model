@@ -4318,6 +4318,7 @@ async function main() {
         const slot = String(index + 1);
         return [slot, {
           key: 'ally:' + slot,
+          user_id: slot === '1' ? 'u-1' : 'ally-user-' + slot,
           alive: true,
           hp: 100,
           hp_max: 100,
@@ -4348,6 +4349,7 @@ async function main() {
         const slot = String(index + 1);
         return [slot, {
           key: 'enemy:' + slot,
+          user_id: 'enemy-user-' + slot,
           alive: true,
           hp: 100,
           hp_max: 100,
