@@ -3480,15 +3480,151 @@ function activeAdditiveModifier(unit, key) {
 function activeModifierFrom(unit, key, applierId) {
   return (unit.effects || []).filter(fx => fx.key === key && fx.turns > 0 && String(fx.applierId) === String(applierId)).reduce((v, fx) => v * fx.multiplier, 1);
 }
-function advanceApplierAction(units, applierId) {
-  const expired = [];
-  for (const unit of units || []) {
-    for (const fx of unit.effects || []) if (fx.turns > 0 && fx.applierId != null && String(fx.applierId) === String(applierId)) {
-      fx.turns--; if (fx.turns <= 0) expired.push({ targetId: unit.id, source: fx.source, key: fx.key });
-    }
-    unit.effects = (unit.effects || []).filter(fx => fx.turns > 0);
+function timedModifierStateError(unitIndex, effectIndex, field, reason) {
+  const error = new TypeError('Timed modifier state is invalid');
+  error.code = 'STRATEGY_TIMED_MODIFIER_STATE_INVALID';
+  error.unitIndex = unitIndex;
+  error.effectIndex = effectIndex;
+  error.field = field;
+  error.reason = reason;
+  return error;
+}
+
+function readTimedModifierOwnField(record, field, unitIndex, effectIndex) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    throw timedModifierStateError(unitIndex, effectIndex, field, 'reflection_failure');
   }
-  expired.push(...advanceAegisProtectionAction(units, applierId).map(link => ({
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = field in record;
+    } catch (_reflectionError) {
+      throw timedModifierStateError(unitIndex, effectIndex, field, 'reflection_failure');
+    }
+    if (inherited) {
+      throw timedModifierStateError(unitIndex, effectIndex, field, 'inherited');
+    }
+    return { present: false, descriptor: null, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw timedModifierStateError(unitIndex, effectIndex, field, 'accessor');
+  }
+  return { present: true, descriptor, value: descriptor.value };
+}
+
+function advanceApplierAction(units, applierId) {
+  const unitList = Array.from(units || []);
+  const expired = [];
+  const plans = [];
+  const applierKey = String(applierId);
+
+  // Validate every stored timer and every destination before changing the
+  // first row. This also covers imported/legacy rows that bypassed
+  // applyTimedModifier(); an unsafe integer such as 2 ** 53 cannot be
+  // decremented reliably and must not silently remain active forever.
+  for (let unitIndex = 0; unitIndex < unitList.length; unitIndex += 1) {
+    const unit = unitList[unitIndex];
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      throw timedModifierStateError(unitIndex, null, 'effects', 'invalid_unit');
+    }
+    const effectsField = readTimedModifierOwnField(unit, 'effects', unitIndex, null);
+    const effects = effectsField.present ? effectsField.value : [];
+    if (effects != null && !Array.isArray(effects)) {
+      throw timedModifierStateError(unitIndex, null, 'effects', 'invalid_value');
+    }
+    const effectRows = effects || [];
+    if (effectsField.present && effectsField.descriptor.writable !== true) {
+      throw timedModifierStateError(unitIndex, null, 'effects', 'not_writable');
+    }
+    if (!effectsField.present) {
+      let extensible;
+      try {
+        extensible = Object.isExtensible(unit);
+      } catch (_reflectionError) {
+        throw timedModifierStateError(unitIndex, null, 'effects', 'reflection_failure');
+      }
+      if (!extensible) {
+        throw timedModifierStateError(unitIndex, null, 'effects', 'not_extensible');
+      }
+    }
+
+    let lengthDescriptor;
+    try {
+      lengthDescriptor = Object.getOwnPropertyDescriptor(effectRows, 'length');
+    } catch (_reflectionError) {
+      throw timedModifierStateError(unitIndex, null, 'effects.length', 'reflection_failure');
+    }
+    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+      throw timedModifierStateError(unitIndex, null, 'effects.length', 'invalid_value');
+    }
+
+    const nextEffects = [];
+    const counterUpdates = [];
+    for (let effectIndex = 0; effectIndex < lengthDescriptor.value; effectIndex += 1) {
+      const slot = readTimedModifierOwnField(effectRows, String(effectIndex), unitIndex, effectIndex);
+      if (!slot.present) {
+        throw timedModifierStateError(unitIndex, effectIndex, 'effects', 'missing_array_slot');
+      }
+      const effect = slot.value;
+      if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+        throw timedModifierStateError(unitIndex, effectIndex, 'effect', 'invalid_value');
+      }
+
+      const turnsField = readTimedModifierOwnField(effect, 'turns', unitIndex, effectIndex);
+      if (!turnsField.present) {
+        // The old filter discarded rows with no duration. Keep that cleanup
+        // behavior, but do not accept a duration inherited from a prototype.
+        continue;
+      }
+      const turns = turnsField.value;
+      if (!Number.isSafeInteger(turns) || turns < 0) {
+        throw timedModifierStateError(unitIndex, effectIndex, 'turns', 'not_nonnegative_safe_integer');
+      }
+      if (turns === 0) continue;
+
+      const applierField = readTimedModifierOwnField(effect, 'applierId', unitIndex, effectIndex);
+      const ownerId = applierField.value;
+      const advances = ownerId != null && String(ownerId) === applierKey;
+      if (!advances) {
+        nextEffects.push(effect);
+        continue;
+      }
+      if (turnsField.descriptor.writable !== true) {
+        throw timedModifierStateError(unitIndex, effectIndex, 'turns', 'not_writable');
+      }
+
+      const nextTurns = turns - 1;
+      counterUpdates.push({ effect, nextTurns });
+      if (nextTurns > 0) {
+        nextEffects.push(effect);
+      } else {
+        const targetField = readTimedModifierOwnField(unit, 'id', unitIndex, effectIndex);
+        const sourceField = readTimedModifierOwnField(effect, 'source', unitIndex, effectIndex);
+        const keyField = readTimedModifierOwnField(effect, 'key', unitIndex, effectIndex);
+        expired.push({
+          targetId: targetField.value,
+          source: sourceField.value,
+          key: keyField.value
+        });
+      }
+    }
+    plans.push({ unit, nextEffects, counterUpdates });
+  }
+
+  // Commit only after the entire roster passed validation. The Engine's
+  // resolveAttack() runs this consumer once on its detached preview graph
+  // before committing the real exchange, so malformed persisted timers fail
+  // before live participant mutation as well.
+  for (const plan of plans) {
+    for (const update of plan.counterUpdates) update.effect.turns = update.nextTurns;
+  }
+  for (const plan of plans) plan.unit.effects = plan.nextEffects;
+
+  expired.push(...advanceAegisProtectionAction(unitList, applierId).map(link => ({
     targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
   })));
   return expired;

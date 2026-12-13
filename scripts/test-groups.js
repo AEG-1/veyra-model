@@ -25,6 +25,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/auxiliary-formula-observation-support.cjs',
     'tests/frostfire-state-boundary-r548.cjs',
     'tests/status-proc-duration-preflight.cjs',
+    'tests/timed-modifier-safe-integer-consumption.cjs',
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
     'tests/stun-duration-boundary.cjs',
     'tests/chaos-eruption-recipient-contract.cjs',
