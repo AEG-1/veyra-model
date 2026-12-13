@@ -406,6 +406,18 @@ async function main() {
   assert.equal(rainCast.immediate.input, 150);
   const rainTick = api.effects.tickBlackSkyRainWhenDue(rainOwner, [rainOwner, rainTarget]);
   assert.equal(rainTick[0].input, 150);
+  const malformedRainOwner = makeCombatant('malformed-rain-owner', 'ally', { className: 'Archer' });
+  const malformedRainTarget = makeCombatant('malformed-rain-target', 'enemy', {
+    className: 'Paladin', poisoned: false
+  });
+  malformedRainTarget.poisonTurns = 1;
+  const queuedRainBefore = structuredClone(malformedRainOwner.blackSkyRainQueue || []);
+  assert.throws(
+    () => api.effects.addRain(malformedRainOwner, malformedRainTarget, 100),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_CONFLICT'
+  );
+  assert.deepEqual(malformedRainOwner.blackSkyRainQueue || [], queuedRainBefore,
+    'invalid target Poison state must reject before mutating the caster rain queue');
 
   // Missing state-derived multiplier fails closed before the caller's roster
   // is committed; no neutral multiplier is silently substituted.
