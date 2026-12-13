@@ -498,15 +498,12 @@ async function main() {
     fetchImpl:async(url)=>({
       ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()
     }),
-    getStartContext:()=>({
-      matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
-      engineInputProvider:async()=>{ throw providerErrorProxy; }
-    }),
+    getStartContext:()=>{ throw providerErrorProxy; },
     setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
     onError:error=>providerProxyDiagnostics.push(error)
   });
-  assert.equal(providerProxyHost.startShadow(),true);
-  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(providerProxyHost.startShadow(),false,
+    'a Proxy thrown during Start-context acquisition is rejected synchronously');
   assert.equal(providerProxyDescriptorCalls,1,
     'the error-code descriptor is inspected once and its failure is contained');
   assert.equal(providerProxyGetCalls,0,
