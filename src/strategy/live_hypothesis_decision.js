@@ -117,16 +117,20 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a Bleed hypothesis may not overwrite either source-present bleedStacks or bleedTurns field');
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError('Bleed hypothesis patch value must be an own-data state pair');
-  }
   let descriptors;
+  let isArray;
   try {
-    descriptors = Object.getOwnPropertyDescriptors(value);
+    isArray = Array.isArray(value);
+    if (value && typeof value === 'object' && !isArray) {
+      descriptors = Object.getOwnPropertyDescriptors(value);
+    }
   } catch (_reflectionError) {
     throw new TypeError('Bleed hypothesis patch value descriptors must be safely readable');
   }
-  const keys = Object.keys(descriptors).sort();
+  if (!value || typeof value !== 'object' || isArray || !descriptors) {
+    throw new TypeError('Bleed hypothesis patch value must be an own-data state pair');
+  }
+  const keys = Reflect.ownKeys(descriptors).sort();
   if (keys.length !== 2 || keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
       || !Object.prototype.hasOwnProperty.call(descriptors.bleedStacks, 'value')
       || !Object.prototype.hasOwnProperty.call(descriptors.bleedTurns, 'value')) {
