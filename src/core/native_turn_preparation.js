@@ -561,6 +561,10 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
     failChaosEruptionPreflight('recipientRoster', 'reflection_error');
   }
 
+  // Pass only the own-data evasion outcomes required by living Assassins.
+  // Never clone the provider-controlled map: unrelated enumerable getters and
+  // inherited booleans must not execute or silently change after cloning.
+  const copiedEvasionRolls = Object.create(null);
   for (let targetIndex = 0; targetIndex < enemies.length; targetIndex += 1) {
     const target = enemies[targetIndex];
     let targetSide;
@@ -647,23 +651,35 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
       }
     }
     if (targetClass === 'Assassin') {
-      let evasionOutcome;
+      let descriptor;
       try {
-        evasionOutcome = evasionRolls[targetIdKey];
+        descriptor = Object.getOwnPropertyDescriptor(evasionRolls, targetIdKey);
       } catch (_) {
         failChaosEruptionPreflight('evasionRolls', 'reflection_error', targetIndex);
       }
+      // An absent own descriptor is unresolved even if the prototype happens
+      // to provide a Boolean. Accessors are rejected without invoking them.
+      if (!descriptor) {
+        failChaosEruptionPreflight('evasionRolls', 'missing', targetIndex);
+      }
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        failChaosEruptionPreflight('evasionRolls', 'accessor', targetIndex);
+      }
+      const evasionOutcome = descriptor.value;
       if (typeof evasionOutcome !== 'boolean') {
         failChaosEruptionPreflight('evasionRolls', chaosEruptionValueType(evasionOutcome), targetIndex);
       }
+      try {
+        Object.defineProperty(copiedEvasionRolls, targetIdKey, {
+          value: evasionOutcome,
+          enumerable: true,
+          configurable: true,
+          writable: true
+        });
+      } catch (_) {
+        failChaosEruptionPreflight('evasionRolls', 'reflection_error', targetIndex);
+      }
     }
-  }
-
-  let copiedEvasionRolls;
-  try {
-    copiedEvasionRolls = structuredClone(evasionRolls);
-  } catch (_) {
-    failChaosEruptionPreflight('evasionRolls', 'clone_error');
   }
   return { slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies };
 }
