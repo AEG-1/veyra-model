@@ -629,6 +629,40 @@ async function main() {
             options.onResult({
               status:'shadow_only',
               turnNo:payload.match.turn_no,
+              decision:{
+                liveHypothesisAnalysis:{
+                  status:'conditional_live_analysis',
+                  worldCount:3,
+                  hypothesisSet:{
+                    complete:false,
+                    probabilitiesAssigned:false,
+                    assumptions:[{
+                      assumption:'Poison may be absent, expired, or active at this response cursor.',
+                      evidenceClass:'simulator_assumption',
+                      evidenceRefs:['private-event-log-id']
+                    }]
+                  },
+                  probabilitiesAssigned:false,
+                  recommendation:{
+                    status:'conditional_live_candidate_in_incomplete_hypothesis_set',
+                    candidateHandle:'candidate:0',
+                    liveSubmissionAuthorized:false
+                  },
+                  rankedCandidates:[
+                    {
+                      candidateHandle:'candidate:0',
+                      scoreRange:{min:-0.25,max:0.75},
+                      rankRange:{best:1,worst:2},
+                      privateTargetId:'private-hypothesis-target'
+                    },
+                    {
+                      candidateHandle:'private-hypothesis-target',
+                      scoreRange:{min:-0.5,max:0.1},
+                      rankRange:{best:1,worst:2}
+                    }
+                  ]
+                }
+              },
               actorId:'private-actor-id',
               actorBattleKey:'private-battle-key',
               legalActionCount:2,
@@ -693,6 +727,33 @@ async function main() {
     {status:'disabled',requestSent:false});
   assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
   assert.equal(diagnosticStatus.lastResult.localStateReadAgeMs,175);
+  assert.deepEqual({...diagnosticStatus.lastResult.hypothesisAnalysis}, {
+    status:'conditional_live_analysis',
+    worldCount:3,
+    hypothesisSetComplete:false,
+    probabilitiesAssigned:false,
+    recommendation:{
+      status:'conditional_live_candidate_in_incomplete_hypothesis_set',
+      candidateHandle:'candidate:0',
+      liveSubmissionAuthorized:false
+    },
+    rankedCandidates:[
+      {
+        candidateHandle:'candidate:0',
+        scoreRange:{min:-0.25,max:0.75},
+        rankRange:{best:1,worst:2}
+      },
+      {
+        candidateHandle:null,
+        scoreRange:{min:-0.5,max:0.1},
+        rankRange:{best:1,worst:2}
+      }
+    ],
+    assumptions:[{
+      assumption:'Poison may be absent, expired, or active at this response cursor.',
+      evidenceClass:'simulator_assumption'
+    }]
+  }, 'browser diagnostics retain hypothesis ranges and assumption trace, but only stable candidate handles and safe fields');
   assert.equal(submitCalls,0,'the diagnostic transport is never asked to submit in shadow mode');
   const serializedDiagnostics=JSON.stringify(diagnosticStatus);
   const serializedCallback=JSON.stringify(reportedDiagnostics);
@@ -703,7 +764,8 @@ async function main() {
   assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
     {status:'selected',actionType:'skill',targetCount:2});
   for (const secret of ['private-match-id','private-request-id','private-actor-id',
-    'private-battle-key','private-target-id','private-target-a','private-target-b']) {
+    'private-battle-key','private-target-id','private-target-a','private-target-b',
+    'private-hypothesis-target','private-event-log-id']) {
     assert.equal(serializedDiagnostics.includes(secret),false,'diagnostics must omit private IDs');
     assert.equal(serializedCallback.includes(secret),false,'callbacks must omit private IDs');
   }
