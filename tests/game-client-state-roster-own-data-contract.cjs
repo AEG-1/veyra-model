@@ -261,6 +261,62 @@ for (const [field, path] of [
   assert.equal(counter.count, 0, 'effect turns coercion hook must not execute');
 }
 
+// Revoked proxies make Array.isArray throw. Normalize those failures at
+// the same fixed source-field boundary for roster maps, effects arrays and
+// nested effect records instead of leaking a raw TypeError.
+for (const [target, path] of [
+  [Object.create(null), 'teams.ally.players_by_num']
+]) {
+  const revocable = Proxy.revocable(target, {});
+  revocable.revoke();
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num = revocable.proxy;
+  assertRefused(payload, path, 'reflection_error');
+}
+{
+  const revocable = Proxy.revocable([], {});
+  revocable.revoke();
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = revocable.proxy;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects', 'reflection_error');
+}
+{
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = [revocable.proxy];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0]', 'reflection_error');
+}
+
+// Proxy reflection traps can execute, but their thrown values must be
+// normalized without property reads or coercion.
+{
+  let ownKeysTraps = 0;
+  const rosterMap = new Proxy({ '1': battlePayload().teams.ally.players_by_num['1'] }, {
+    ownKeys() {
+      ownKeysTraps += 1;
+      throw new Error('roster ownKeys trap');
+    }
+  });
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num = rosterMap;
+  assertRefused(payload, 'teams.ally.players_by_num', 'reflection_error');
+  assert.equal(ownKeysTraps, 1);
+}
+{
+  let descriptorTraps = 0;
+  const row = new Proxy(battlePayload().teams.enemy.players_by_num['1'], {
+    getOwnPropertyDescriptor(target, key) {
+      descriptorTraps += 1;
+      throw new Error('row descriptor trap');
+    }
+  });
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'] = row;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.key', 'reflection_error');
+  assert.equal(descriptorTraps, 1);
+}
+
 // Required alive presence keeps its established diagnostic, while genuinely
 // absent optional fields and the effects presence states retain their meaning.
 {
