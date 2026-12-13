@@ -151,6 +151,7 @@ assert.equal(shieldAudit.summary.allLegalSiblingsProven, false);
 // A depleted prior Revive shield still owns its recipient-turn clock. Its
 // aggregate shield and Revive shield amount are both zero, but the maintained
 // reviveUnit() rejects the regrant until that clock expires.
+const baselineClockRoot = makeRoot({ seed: 51703, includeSlash: true });
 const depletedClockRoot = makeRoot({
   seed: 51703,
   reviveShieldClock: 1,
@@ -160,10 +161,28 @@ const depletedClockTarget = depletedClockRoot.roster.find(unit => unit.id === 'a
 assert.equal(depletedClockTarget.shield, 0);
 assert.equal(depletedClockTarget.reviveShieldAmount, 0);
 assert.equal(depletedClockTarget.reviveShieldTurns, 1);
+assert.equal(baselineClockRoot.receipt.legalActions.filter(action => action.skill.name === 'Revive').length, 2);
 assert.equal(depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
-  'an active depleted Revive clock must prevent a native candidate');
-assert.equal(depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
-  'an active depleted Revive clock quarantines only Revive and preserves a legal sibling');
+  'an active depleted Revive clock must quarantine the native Revive candidate set');
+
+const nonReviveDispositions = receipt => receipt.skillDispositionReport
+  .filter(row => row.skillName !== 'Revive')
+  .map(row => ({
+    skillName: row.skillName,
+    status: row.status,
+    reasonCode: row.reasonCode || null,
+    unresolvedGates: row.unresolvedGates || []
+  }));
+assert.deepEqual(
+  nonReviveDispositions(depletedClockRoot.receipt),
+  nonReviveDispositions(baselineClockRoot.receipt),
+  'a Revive-only clock conflict must not change other skills’ independent dispositions'
+);
+assert.equal(
+  depletedClockRoot.receipt.skillDispositionReport.find(row => row.skillName === 'Slash')?.reasonCode,
+  'unknown_availability_gate',
+  'Slash remains explicitly unresolved in this fixture; the regression must not promote it to a candidate'
+);
 
 // A malformed supplied clock cannot silently become an inactive/zero clock.
 const malformedClockRoot = makeRoot({
@@ -173,8 +192,11 @@ const malformedClockRoot = makeRoot({
 });
 assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
   'a malformed prior Revive clock must fail closed');
-assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
-  'malformed Revive clock state must not suppress a separately legal sibling');
+assert.deepEqual(
+  nonReviveDispositions(malformedClockRoot.receipt),
+  nonReviveDispositions(makeRoot({ seed: 51704, includeSlash: true }).receipt),
+  'malformed Revive clock state leaves every non-Revive skill disposition unchanged'
+);
 
 // Explicit zero is distinct from an omitted clock and is accepted by the
 // current native contract because it proves there is no active prior clock.
@@ -201,4 +223,4 @@ for (const [index, reviveShieldClock] of [
   assert.equal(invalidClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
 }
 
-console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero and independent-Slash canaries; Tier 1 only');
+console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero and non-Revive disposition-isolation canaries; Tier 1 only');
