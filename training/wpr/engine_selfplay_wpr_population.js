@@ -646,6 +646,10 @@
       'brier','brierSkillScore','logLoss','logLossSkillScore','rocAuc',
       'averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
     ]);
+    const V2_WPR_NULLABLE_METRIC_KEYS = new Set([
+      'maxAbsCalibrationGap50', 'brierSkillScore', 'logLossSkillScore',
+      'rocAuc', 'averagePrecisionSkill', 'calibrationSlope', 'absCalibrationIntercept'
+    ]);
     const isV2Sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 
     function validateV2WprRows(inputRows, epsilon = 1e-6) {
@@ -792,11 +796,10 @@
         adaptive50Binning: adaptive50.binning
       };
       for (const key of V2_WPR_METRIC_KEYS) {
-        // Some metrics are mathematically undefined for a one-class or
-        // calibration-degenerate subgroup. Preserve those as null so the
-        // caller can report a failed/not-estimable stratum; never coerce them
-        // to zero or abort the entire predeclared subgroup receipt.
-        if (metric[key] === null) continue;
+        // Only metrics whose mathematical definition has a known degenerate
+        // case may be null. A null/non-finite value in every other metric is
+        // still a contract failure, not a silently accepted missing result.
+        if (metric[key] === null && V2_WPR_NULLABLE_METRIC_KEYS.has(key)) continue;
         if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
       }
       return Object.freeze(metric);
@@ -1736,7 +1739,15 @@
             outcomeCount: rows.length, rootClusterCount: rootClusters, positives, negatives,
             prevalence: metrics.prevalence, aucApplicable: false, metrics, rawMetrics, bootstrap: null,
             reasonCode: 'single_class_outcomes',
-            reason: 'stratum has only one terminal outcome class; prevalence-baseline skill, discrimination and calibration slope cannot all be estimated' });
+            reason: 'stratum has only one terminal outcome class; prevalence-baseline skill and discrimination cannot be estimated' });
+        }
+        if (!metrics.calibrationFitConverged || !rawMetrics.calibrationFitConverged) {
+          return Object.freeze({ stratumId: group.stratumId, status: 'not_estimable',
+            eligible: true, qualified: false, pointPass: false, confidencePass: false,
+            outcomeCount: rows.length, rootClusterCount: rootClusters, positives, negatives,
+            prevalence: metrics.prevalence, metrics, rawMetrics, bootstrap: null,
+            reasonCode: 'calibration_diagnostic_not_estimable',
+            reason: 'raw or calibrated scores do not support a finite calibration slope/intercept fit; retain descriptive metrics but do not run an uninformative cluster bootstrap' });
         }
         const aucApplicable = positives >= 500 && negatives >= 500;
         const bootstrap = clusterBootstrapWprV2(rows, { replicates: V2_WPR_THRESHOLDS.bootstrapReplicates,
