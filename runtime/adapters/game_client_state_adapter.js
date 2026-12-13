@@ -155,6 +155,18 @@ function captureGameClientCostFieldEvidence(source, field, index = 0, fieldRead 
   };
 }
 
+function readOwnMatchIdentityField(record, key, field, context) {
+  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  if (!descriptor) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID',
+      context + ' ' + field + ' must be an own data property', {
+        field, valueType: 'accessor'
+      });
+  }
+  return descriptor.value;
+}
+
 function positiveSafeMatchId(value, field, context) {
   const number = typeof value === 'number'
     ? value
@@ -180,29 +192,28 @@ function resolveGameClientMatchIdentity(payload, {
   context = 'battle-state response'
 } = {}) {
   objectAt(payload, context);
-  if (payload.season_match != null
-      && (typeof payload.season_match !== 'object' || Array.isArray(payload.season_match))) {
+  const seasonMatch = readOwnMatchIdentityField(payload, 'season_match', 'season_match', context);
+  const match = readOwnMatchIdentityField(payload, 'match', 'match', context);
+  if (seasonMatch != null
+      && (typeof seasonMatch !== 'object' || Array.isArray(seasonMatch))) {
     fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' season_match must be an object when supplied', {
-      field: 'season_match', valueType: typeof payload.season_match
+      field: 'season_match', valueType: typeof seasonMatch
     });
   }
-  if (payload.match != null
-      && (typeof payload.match !== 'object' || Array.isArray(payload.match))) {
+  if (match != null && (typeof match !== 'object' || Array.isArray(match))) {
     fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' match must be an object when supplied', {
-      field: 'match', valueType: typeof payload.match
+      field: 'match', valueType: typeof match
     });
   }
   const candidates = [];
   const addField = (record, key, field) => {
-    if (record && typeof record === 'object' && !Array.isArray(record)
-        && Object.prototype.hasOwnProperty.call(record, key)
-        && record[key] !== null && record[key] !== undefined) {
-      candidates.push({ field, rawValue: record[key] });
-    }
+    if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+    const rawValue = readOwnMatchIdentityField(record, key, field, context);
+    if (rawValue !== null && rawValue !== undefined) candidates.push({ field, rawValue });
   };
-  addField(payload.season_match, 'id', 'season_match.id');
+  addField(seasonMatch, 'id', 'season_match.id');
   addField(payload, 'match_id', 'match_id');
-  addField(payload.match, 'match_id', 'match.match_id');
+  addField(match, 'match_id', 'match.match_id');
 
   const identities = candidates.map(candidate => ({
     field: candidate.field,
