@@ -1269,7 +1269,8 @@ function createNativeTurnLifecycle({
       const result = effects.resolveChaosEruption(actor, chaosEruptionInput.enemies,
         chaosEruptionInput.slashBase, chaosEruptionInput.turnBonus,
         { evasionRolls: chaosEruptionInput.evasionRolls });
-      if (result.fired !== true || result.events.length !== liveEnemies.length) {
+      if (!result || result.fired !== true || !Array.isArray(result.events)
+          || result.events.length !== liveEnemies.length) {
         fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
           'Chaos Eruption did not return one event per live enemy after successful preflight', {
             expectedEventCount: liveEnemies.length,
