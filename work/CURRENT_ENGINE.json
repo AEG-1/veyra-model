@@ -1,7 +1,7 @@
 {
   "schema": "veyra.current_engine_manifest.v1",
   "status": "locked_plan07_execution_baseline",
-  "updatedAt": "2026-12-12",
+  "updatedAt": "2026-12-13",
   "plan": {
     "id": "VEYRA-OPERATING-PLAN-07",
     "path": "PLAN.md",
@@ -51,8 +51,8 @@
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
-        "bytes": 1211110,
-        "sha256": "fabe12ef02fc5751d7945cbf0d63409d4467733acd947c542fb0a0a4170d97ee",
+        "bytes": 1213478,
+        "sha256": "4399fb3c1f705d6d7d52aaa7c8af9a3015090b0a84a6684d18edccab6344c6db",
         "format": "browser_iife",
         "nodeBuiltins": false,
         "trainingPipelineIncluded": false,
@@ -62,8 +62,8 @@
       },
       "headlessRuntime": {
         "path": "dist/veyra-headless-runtime-r508.cjs",
-        "bytes": 1945304,
-        "sha256": "199b400f40eb290c003aae646fc580f9ab5bccf5d90d0604849c45e1b9b07252",
+        "bytes": 1947672,
+        "sha256": "ddc2322aa46c1660acecb61fec3c6046063956f52c82f4808b16cb6312c612ea",
         "format": "node_commonjs",
         "trainingPipelineIncluded": true,
         "offlineSelfPlayIncluded": true
