@@ -975,15 +975,54 @@ function addBleed(target, stacks = 1, turns = 2) {
   target.bleedStacks = clamp(target.bleedStacks + stacks, 0, 3);
   target.bleedTurns = Math.max(target.bleedTurns, turns);
 }
+function burnStatusFailure(reason, field) {
+  const error = new TypeError('Burn state requires own writable data fields and a safe-integer owner-turn clock');
+  error.code = 'STRATEGY_BURN_STATUS_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function inspectBurnStatus(target) {
+  const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  const descriptors = Object.create(null);
+  for (const field of fields) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(target, field);
+    } catch (_reflectionError) {
+      burnStatusFailure('reflection_failure', field);
+    }
+    if (!descriptor) burnStatusFailure('missing_own_data', field);
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      burnStatusFailure('accessor', field);
+    }
+    if (descriptor.writable !== true) burnStatusFailure('not_writable', field);
+    descriptors[field] = descriptor;
+  }
+
+  const turns = descriptors.burnTurns.value;
+  if (!Number.isSafeInteger(turns) || turns < 0) {
+    burnStatusFailure('invalid_value', 'burnTurns');
+  }
+  return { turns };
+}
+
 function addBurn(target, turns) {
   assertRealCombatantTarget(target, 'Burn');
-  if (!Number.isInteger(turns) || turns < 1) throw new TypeError('Burn duration must be explicitly supplied');
-  target.burnTurns = Math.max(Number(target.burnTurns) || 0, turns);
-  // A fresh/reapplied Burn restores its separate outgoing-damage penalty.
-  // Captures show that the DOT can continue after the penalty is cleansed.
+  if (!Number.isSafeInteger(turns) || turns < 1) {
+    throw new TypeError('Burn duration must be explicitly supplied');
+  }
+  const current = inspectBurnStatus(target);
+  const nextTurns = Math.max(current.turns, turns);
+
+  // Preflight every destination before the first write. Burn's turn clock and
+  // one-action penalty latches are updated together; a bad descriptor must not
+  // leave a refreshed clock with stale penalty state (or vice versa).
+  target.burnTurns = nextTurns;
   target.burnDamagePenaltyActive = true;
   target.burnActionPending = false;
-  return { turns: target.burnTurns, outgoingDamagePenaltyActive: true };
+  return { turns: nextTurns, outgoingDamagePenaltyActive: true };
 }
 
 function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {

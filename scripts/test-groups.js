@@ -22,6 +22,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/frostfire-state-boundary-r548.cjs',
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
     'tests/stun-duration-boundary.cjs',
+    'tests/burn-counter-own-data-contract.cjs',
     'tests/chaos-eruption-recipient-contract.cjs',
     'tests/cleric-passive-explicit-context.cjs',
     'tests/independent-sibling-audit-r514.cjs',
