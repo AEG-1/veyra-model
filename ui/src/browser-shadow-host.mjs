@@ -2,11 +2,13 @@
 
 const STATE_ENDPOINT = 'pvp_battle_state.php';
 const STATE_READ_RETRY_MAX_DELAY_MS = 30000;
-const BROWSER_RUN_STOPPED = Symbol('veyra.browser.runStopped');
+const BROWSER_ERROR_CODES = new WeakMap();
+const BROWSER_RUN_STOPPED_ERRORS = new WeakSet();
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
   error.code = code;
+  BROWSER_ERROR_CODES.set(error, code);
   Object.assign(error, details);
   throw error;
 }
@@ -35,15 +37,32 @@ function safeCursor(value) {
 function responseFailure(code, message) {
   const error = new Error(message);
   error.code = code;
+  BROWSER_ERROR_CODES.set(error, code);
   error.requestSent = false;
   return error;
+}
+
+function safeThrownErrorCode(error) {
+  const trustedCode = BROWSER_ERROR_CODES.get(error);
+  if (typeof trustedCode === 'string') return trustedCode;
+  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(error, 'code');
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || typeof descriptor.value !== 'string') return undefined;
+    return descriptor.value;
+  } catch (_reflectionError) {
+    // A Proxy descriptor trap can execute, but the thrown value is never read.
+    return undefined;
+  }
 }
 
 function browserRunStoppedError() {
   const error = new Error('browser shadow session stopped before Engine input was ready');
   error.code = 'VEYRA_BROWSER_RUN_STOPPED';
+  BROWSER_ERROR_CODES.set(error, 'VEYRA_BROWSER_RUN_STOPPED');
+  BROWSER_RUN_STOPPED_ERRORS.add(error);
   error.requestSent = false;
-  error[BROWSER_RUN_STOPPED] = true;
   return error;
 }
 
@@ -636,8 +655,8 @@ export function createVeyraBrowserShadowHost({
   function reportError(error) {
     // A caller-requested Stop is not a runtime failure and must not surface as
     // an error after the stopped session's pending provider promise settles.
-    if (error?.[BROWSER_RUN_STOPPED] === true) return;
-    const summary = Object.freeze({ code: safeRuntimeErrorCode(error?.code) });
+    if (BROWSER_RUN_STOPPED_ERRORS.has(error)) return;
+    const summary = Object.freeze({ code: safeRuntimeErrorCode(safeThrownErrorCode(error)) });
     lastError = summary;
     try { onError(summary); } catch (_) { /* observer callbacks cannot alter the loop */ }
   }
@@ -678,7 +697,7 @@ export function createVeyraBrowserShadowHost({
         try {
           assertCurrentPageContext();
         } catch (error) {
-          if (error?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED' && isCurrentSession()) {
+          if (safeThrownErrorCode(error) === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED' && isCurrentSession()) {
             reportError(error);
             stop();
             throw browserRunStoppedError();
@@ -737,7 +756,7 @@ export function createVeyraBrowserShadowHost({
             // Explicit Stop aborts the session-owned state GET. It is a
             // lifecycle cancellation, not a reconnect failure and must not
             // increment diagnostics or influence retry backoff.
-            if (error?.code === 'GAME_CLIENT_ACTION_REQUEST_ABORTED') throw error;
+            if (safeThrownErrorCode(error) === 'GAME_CLIENT_ACTION_REQUEST_ABORTED') throw error;
             stateReadReconnectAttempts = Math.min(stateReadReconnectAttempts + 1, Number.MAX_SAFE_INTEGER);
             throw error;
           }
