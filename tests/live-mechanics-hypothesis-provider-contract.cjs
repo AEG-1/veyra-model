@@ -707,6 +707,34 @@ for (const invalid of [
   assert.equal(result, null, 'malformed or unbound status evidence must not create a hypothesis');
 }
 
+
+// A source-marked accessor is not an absent field. Descriptor inspection must
+// reject it without invoking the getter, rather than synthesizing a status-only
+// diagnostic from an incomplete source projection.
+{
+  const accessorRoster = structuredClone(input.currentRoster);
+  const recipient = accessorRoster.find(unit => unit.id === 'warrior-2');
+  recipient.sourceFieldStates = {
+    poisonTurns: 'accessor',
+    poisoned: 'absent'
+  };
+  let getterCalls = 0;
+  Object.defineProperty(recipient, 'poisonTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('status accessor must never execute');
+    }
+  });
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: accessorRoster,
+    eventEvidence: poisonEvidence
+  }), null);
+  assert.equal(getterCalls, 0);
+}
+
   // The same no-truncation rule applies to the existing Aegis groups:
   // four eligible recipients each have three clock alternatives (81 worlds).
   {
