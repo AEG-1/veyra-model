@@ -4737,7 +4737,7 @@ async function main() {
     assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
     assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
     assert.equal(capturedPoisonHypothesisSet.scenarios[0].initialState.find(unit =>
-      unit.id === 'native-ally-2')?.poisonTurns, undefined,
+      unit.id === 'game-client:ally:2')?.poisonTurns, undefined,
       'the unchanged baseline world must not synthesize a remaining Poison counter');
     assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
