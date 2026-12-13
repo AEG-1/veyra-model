@@ -33,7 +33,7 @@ try:
         sha256_file,
     )
     from .summarize_event_linked_mechanics import (
-        SIGNAL_FIELDS,
+        SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
         _signal_is_present,
@@ -54,13 +54,22 @@ except ImportError:
         sha256_file,
     )
     from summarize_event_linked_mechanics import (
-        SIGNAL_FIELDS,
+        SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
         _signal_is_present,
     )
 
-SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v4"
+COUNTER_SPLASH_FORMULA_FIELDS = (
+    "balanced_damage_base",
+    "counter_multiplier",
+    "splash_damage_base",
+    "splash_damage_input",
+    "splash_ratio",
+)
+RAW_LINKED_SIGNAL_FIELDS = (*EVENT_SIGNAL_FIELDS, *COUNTER_SPLASH_FORMULA_FIELDS)
+
+SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v6"
 MAX_CONTEXT_SIGNATURES_PER_SIGNAL = 1024
 VALUE_RELATION_BUCKETS = (
     "same_value", "different_value", "type_mismatch",
@@ -199,7 +208,7 @@ def _typed_value_relation(
 def _signal_states(event: dict[str, Any]) -> tuple[str, ...]:
     return tuple(
         _path_state(event, "details.formula." + field)
-        for field in SIGNAL_FIELDS
+        for field in RAW_LINKED_SIGNAL_FIELDS
     )
 
 
@@ -210,6 +219,7 @@ def summarize_raw_linked_mechanics(
     expected_raw_rows: int,
     expected_log_rows: int,
     max_context_signatures_per_signal: int = MAX_CONTEXT_SIGNATURES_PER_SIGNAL,
+    canonical_skill_aliases: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Join signal-specific event context through typed same-match log candidates."""
     for value, label in (
@@ -219,6 +229,37 @@ def summarize_raw_linked_mechanics(
     ):
         if not isinstance(value, int) or isinstance(value, bool) or value < (1 if label.startswith("max_") else 0):
             raise RawLinkedMechanicsError(label + " is invalid")
+
+    if canonical_skill_aliases is None:
+        canonical_skill_aliases = {}
+    if not isinstance(canonical_skill_aliases, dict):
+        raise RawLinkedMechanicsError("canonical_skill_aliases must be a validated catalog-code map")
+    used_aliases: set[str] = set()
+    for name, alias in canonical_skill_aliases.items():
+        if (not isinstance(name, str) or not name.strip()
+                or not isinstance(alias, str)
+                or not alias.startswith("catalog_skill_")
+                or len(alias) != 17
+                or not alias[14:].isdigit()
+                or alias in used_aliases):
+            raise RawLinkedMechanicsError("canonical_skill_aliases contains an invalid or duplicate catalog code")
+        used_aliases.add(alias)
+
+    def canonical_skill_bucket(token: tuple[str, str] | None) -> str:
+        if token is None:
+            return "unavailable"
+        if token[0] != "s":
+            return "non_string"
+        return canonical_skill_aliases.get(token[1], "unrecognized_string")
+
+    target_poison_field = "target_poisoned_before_exchange"
+    target_poison_index = EVENT_SIGNAL_FIELDS.index(target_poison_field)
+    target_poison_raw_state_counts: Counter[str] = Counter()
+    target_poison_raw_canonical_skill_counts: Counter[str] = Counter()
+    target_poison_raw_attack_occurrences = 0
+    target_poison_raw_typed_candidate_occurrences = 0
+    target_poison_raw_occurrences_without_valid_id = 0
+    target_poison_raw_occurrences_without_valid_match_id = 0
 
     raw_rows = 0
     raw_nested_items = 0
@@ -243,15 +284,29 @@ def summarize_raw_linked_mechanics(
             if not isinstance(event, dict):
                 continue
             raw_nested_objects += 1
+            states = _signal_states(event)
+            raw_context = _context(event, embedded=True)
+            target_poison_state = states[target_poison_index]
+            target_poison_event = raw_context[0] == "attack" and _signal_is_present(target_poison_state)
+            if target_poison_event:
+                target_poison_raw_attack_occurrences += 1
+                target_poison_raw_state_counts[target_poison_state] += 1
+                raw_tokens = _context_value_tokens(event)
+                target_poison_raw_canonical_skill_counts[canonical_skill_bucket(raw_tokens[2])] += 1
             candidate_id = _ident(event.get("id")) if "id" in event else None
             if candidate_id is None:
                 raw_items_without_valid_id += 1
+                if target_poison_event:
+                    target_poison_raw_occurrences_without_valid_id += 1
                 continue
             if match_id is None:
                 raw_items_without_valid_match_id += 1
+                if target_poison_event:
+                    target_poison_raw_occurrences_without_valid_match_id += 1
                 continue
+            if target_poison_event:
+                target_poison_raw_typed_candidate_occurrences += 1
             pair = (match_id, candidate_id)
-            states = _signal_states(event)
             # Keep typed actor/target/skill tokens transient for exact equality
             # checks after a unique candidate link is found. They never enter an
             # output signature or artifact; only fixed relation buckets are emitted.
@@ -394,31 +449,31 @@ def summarize_raw_linked_mechanics(
     linked_candidate_pairs = 0
     linked_event_occurrences = 0
     signal_state_pairs: dict[str, Counter[tuple[str, str]]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_raw_states: dict[str, Counter[str]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_log_states: dict[str, Counter[str]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_presence_patterns: dict[str, Counter[str]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_context_occurrences: dict[str, Counter[tuple[str, ...]]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_context_pair_memberships: dict[str, Counter[tuple[str, ...]]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_pairs_with_either_field: dict[str, set[tuple[tuple[str, str], tuple[str, str]]]] = {
-        field: set() for field in SIGNAL_FIELDS
+        field: set() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_key_relation_counts: dict[str, dict[str, Counter[str]]] = {
-        field: {"actor": Counter(), "target": Counter()} for field in SIGNAL_FIELDS
+        field: {"actor": Counter(), "target": Counter()} for field in RAW_LINKED_SIGNAL_FIELDS
     }
     skill_descriptor_relation_counts: dict[str, dict[str, Counter[str]]] = {
-        field: {"name": Counter(), "id": Counter(), "cost": Counter()} for field in SIGNAL_FIELDS
+        field: {"name": Counter(), "id": Counter(), "cost": Counter()} for field in RAW_LINKED_SIGNAL_FIELDS
     }
 
     for pair, raw_signatures in raw_candidate_pairs.items():
@@ -443,13 +498,13 @@ def summarize_raw_linked_mechanics(
             standalone_skill_name, standalone_skill_id, standalone_skill_cost,
         ) = log_context_value_tokens_by_pair[pair]
         pair_context_signatures: dict[str, set[tuple[str, ...]]] = {
-            field: set() for field in SIGNAL_FIELDS
+            field: set() for field in RAW_LINKED_SIGNAL_FIELDS
         }
 
         for combined_signature, count in raw_signatures.items():
             raw_context = combined_signature[:len(RAW_CONTEXT_FIELDS)]
             state_start = len(RAW_CONTEXT_FIELDS)
-            raw_states = combined_signature[state_start:state_start + len(SIGNAL_FIELDS)]
+            raw_states = combined_signature[state_start:state_start + len(RAW_LINKED_SIGNAL_FIELDS)]
             (
                 embedded_actor_key, embedded_target_key,
                 embedded_skill_name, embedded_skill_id, embedded_skill_cost,
@@ -459,7 +514,7 @@ def summarize_raw_linked_mechanics(
             skill_name_relation = _typed_value_relation(embedded_skill_name, standalone_skill_name)
             skill_id_relation = _typed_value_relation(embedded_skill_id, standalone_skill_id)
             skill_cost_relation = _typed_value_relation(embedded_skill_cost, standalone_skill_cost)
-            for index, field in enumerate(SIGNAL_FIELDS):
+            for index, field in enumerate(RAW_LINKED_SIGNAL_FIELDS):
                 raw_state = raw_states[index]
                 log_state = log_states[index]
                 signal_raw_states[field][raw_state] += count
@@ -506,7 +561,7 @@ def summarize_raw_linked_mechanics(
     if sum(event_occurrences_by_outcome.values()) != raw_candidate_occurrences:
         raise RawLinkedMechanicsError("candidate event-occurrence join outcomes do not reconcile")
     if sum(event_occurrences_by_outcome.values()) != sum(
-        signal_presence_patterns[SIGNAL_FIELDS[0]].values()
+        signal_presence_patterns[RAW_LINKED_SIGNAL_FIELDS[0]].values()
     ) + (
         event_occurrences_by_outcome["no_log_row"]
         + event_occurrences_by_outcome["ambiguous_multiple_log_rows"]
@@ -519,7 +574,7 @@ def summarize_raw_linked_mechanics(
         raise RawLinkedMechanicsError("unique-link occurrence denominator does not reconcile")
 
     signals: dict[str, Any] = {}
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         if sum(signal_raw_states[field].values()) != linked_event_occurrences:
             raise RawLinkedMechanicsError("embedded source-state counts do not reconcile for " + field)
         if sum(signal_log_states[field].values()) != linked_event_occurrences:
@@ -817,6 +872,262 @@ def summarize_raw_linked_mechanics(
         if sum(linked_actor_target_side_relation_pairs.values()) != linked_occurrences:
             raise RawLinkedMechanicsError("focused skill linked side relation pairs do not reconcile for " + alias)
 
+    # Join attack events carrying target_poisoned_before_exchange to exactly
+    # one standalone row using the existing typed same-match candidate pair.
+    # Canonical skill names are emitted only from the explicit skill-book
+    # allowlist; arbitrary source names and all IDs/values remain transient.
+    poison_candidate_pairs_by_outcome: Counter[str] = Counter()
+    poison_occurrences_by_outcome: Counter[str] = Counter()
+    poison_linked_raw_states: Counter[str] = Counter()
+    poison_linked_log_states: Counter[str] = Counter()
+    poison_linked_state_pairs: Counter[tuple[str, str]] = Counter()
+    poison_embedded_skill_names: Counter[str] = Counter()
+    poison_standalone_skill_names: Counter[str] = Counter()
+    poison_actor_relations: Counter[str] = Counter()
+    poison_target_relations: Counter[str] = Counter()
+    poison_skill_name_relations: Counter[str] = Counter()
+    poison_skill_id_relations: Counter[str] = Counter()
+    poison_skill_cost_relations: Counter[str] = Counter()
+    poison_embedded_side_relations: Counter[str] = Counter()
+    poison_standalone_side_relations: Counter[str] = Counter()
+    poison_context_signatures: Counter[tuple[str, ...]] = Counter()
+    poison_linked_pairs = 0
+    poison_linked_occurrences = 0
+
+    for pair, raw_signatures in raw_candidate_pairs.items():
+        matching_signatures = []
+        for signature, count in raw_signatures.items():
+            raw_context = signature[:len(RAW_CONTEXT_FIELDS)]
+            raw_states = signature[len(RAW_CONTEXT_FIELDS):len(RAW_CONTEXT_FIELDS) + len(RAW_LINKED_SIGNAL_FIELDS)]
+            raw_state = raw_states[target_poison_index]
+            if raw_context[0] == "attack" and _signal_is_present(raw_state):
+                matching_signatures.append((signature, count, raw_context, raw_state))
+        if not matching_signatures:
+            continue
+
+        hit_count = log_hits.get(pair, 0)
+        outcome = (
+            "no_log_row" if hit_count == 0 else
+            "one_log_row" if hit_count == 1 else
+            "ambiguous_multiple_log_rows"
+        )
+        poison_candidate_pairs_by_outcome[outcome] += 1
+        occurrence_count = sum(count for _, count, _, _ in matching_signatures)
+        poison_occurrences_by_outcome[outcome] += occurrence_count
+        if outcome != "one_log_row":
+            continue
+
+        poison_linked_pairs += 1
+        poison_linked_occurrences += occurrence_count
+        log_context = log_context_by_pair[pair]
+        log_state = log_states_by_pair[pair][target_poison_index]
+        (
+            standalone_actor_key, standalone_target_key,
+            standalone_skill_name, standalone_skill_id, standalone_skill_cost,
+        ) = log_context_value_tokens_by_pair[pair]
+        for signature, count, raw_context, raw_state in matching_signatures:
+            (
+                embedded_actor_key, embedded_target_key,
+                embedded_skill_name, embedded_skill_id, embedded_skill_cost,
+            ) = signature[-5:]
+            embedded_name_bucket = canonical_skill_bucket(embedded_skill_name)
+            standalone_name_bucket = canonical_skill_bucket(standalone_skill_name)
+            actor_relation = _typed_value_relation(embedded_actor_key, standalone_actor_key)
+            target_relation = _typed_value_relation(embedded_target_key, standalone_target_key)
+            skill_name_relation = _typed_value_relation(embedded_skill_name, standalone_skill_name)
+            skill_id_relation = _typed_value_relation(embedded_skill_id, standalone_skill_id)
+            skill_cost_relation = _typed_value_relation(embedded_skill_cost, standalone_skill_cost)
+            embedded_side_relation = _actor_target_side_relation(
+                raw_context[RAW_ACTOR_SIDE_INDEX], raw_context[RAW_TARGET_SIDE_INDEX]
+            )
+            standalone_side_relation = _actor_target_side_relation(
+                log_context[LOG_ACTOR_SIDE_INDEX], log_context[LOG_TARGET_SIDE_INDEX]
+            )
+
+            poison_linked_raw_states[raw_state] += count
+            poison_linked_log_states[log_state] += count
+            poison_linked_state_pairs[(raw_state, log_state)] += count
+            poison_embedded_skill_names[embedded_name_bucket] += count
+            poison_standalone_skill_names[standalone_name_bucket] += count
+            poison_actor_relations[actor_relation] += count
+            poison_target_relations[target_relation] += count
+            poison_skill_name_relations[skill_name_relation] += count
+            poison_skill_id_relations[skill_id_relation] += count
+            poison_skill_cost_relations[skill_cost_relation] += count
+            poison_embedded_side_relations[embedded_side_relation] += count
+            poison_standalone_side_relations[standalone_side_relation] += count
+
+            poison_signature = (
+                raw_state,
+                log_state,
+                embedded_name_bucket,
+                standalone_name_bucket,
+                raw_context[RAW_ACTOR_SIDE_INDEX],
+                raw_context[RAW_TARGET_SIDE_INDEX],
+                log_context[LOG_ACTOR_SIDE_INDEX],
+                log_context[LOG_TARGET_SIDE_INDEX],
+                actor_relation,
+                target_relation,
+                skill_name_relation,
+                skill_id_relation,
+                skill_cost_relation,
+                embedded_side_relation,
+                standalone_side_relation,
+            )
+            poison_context_signatures[poison_signature] += count
+            if len(poison_context_signatures) > max_context_signatures_per_signal:
+                raise RawLinkedMechanicsError(
+                    "target-poisoned attack context signatures exceed the safety limit"
+                )
+
+    def poison_relation_counts(counter: Counter[str]) -> dict[str, int]:
+        return {key: int(counter[key]) for key in VALUE_RELATION_BUCKETS}
+
+    poison_signature_fields = (
+        "embedded_signal_state", "standalone_signal_state",
+        "embedded_canonical_skill_code", "standalone_canonical_skill_code",
+        "embedded_actor_side", "embedded_target_side",
+        "standalone_actor_side", "standalone_target_side",
+        "actor_key_relation", "target_key_relation",
+        "skill_name_relation", "skill_id_relation", "skill_cost_relation",
+        "embedded_actor_target_side_relation", "standalone_actor_target_side_relation",
+    )
+    poison_signatures = []
+    for key, count in sorted(poison_context_signatures.items()):
+        item = dict(zip(poison_signature_fields, key))
+        item["embedded_event_occurrences"] = int(count)
+        poison_signatures.append(item)
+    if sum(target_poison_raw_state_counts.values()) != target_poison_raw_attack_occurrences:
+        raise RawLinkedMechanicsError("target-poisoned raw signal states do not reconcile")
+    if sum(target_poison_raw_canonical_skill_counts.values()) != target_poison_raw_attack_occurrences:
+        raise RawLinkedMechanicsError("target-poisoned raw canonical skill buckets do not reconcile")
+    if target_poison_raw_attack_occurrences != (
+        target_poison_raw_typed_candidate_occurrences
+        + target_poison_raw_occurrences_without_valid_id
+        + target_poison_raw_occurrences_without_valid_match_id
+    ):
+        raise RawLinkedMechanicsError("target-poisoned raw candidate identity outcomes do not reconcile")
+    if sum(poison_candidate_pairs_by_outcome.values()) == 0 and poison_linked_pairs:
+        raise RawLinkedMechanicsError("target-poisoned linked pairs lack candidate outcomes")
+    if sum(poison_occurrences_by_outcome.values()) != target_poison_raw_typed_candidate_occurrences:
+        raise RawLinkedMechanicsError("target-poisoned candidate event occurrences do not reconcile")
+    if poison_linked_pairs != poison_candidate_pairs_by_outcome["one_log_row"]:
+        raise RawLinkedMechanicsError("target-poisoned unique candidate pairs do not reconcile")
+    if poison_linked_occurrences != poison_occurrences_by_outcome["one_log_row"]:
+        raise RawLinkedMechanicsError("target-poisoned unique linked occurrences do not reconcile")
+    linked_relation_counters = (
+        poison_linked_raw_states, poison_linked_log_states,
+        poison_embedded_skill_names, poison_standalone_skill_names,
+        poison_actor_relations, poison_target_relations,
+        poison_skill_name_relations, poison_skill_id_relations,
+        poison_skill_cost_relations, poison_embedded_side_relations,
+        poison_standalone_side_relations, poison_context_signatures,
+    )
+    if any(sum(counter.values()) != poison_linked_occurrences
+           for counter in linked_relation_counters):
+        raise RawLinkedMechanicsError("target-poisoned linked context counts do not reconcile")
+
+    target_poisoned_attack_context = {
+        "signal_path": "details.formula.target_poisoned_before_exchange",
+        "canonical_skill_code_scheme": "sorted_skill_book_names_catalog_skill_NNN",
+        "canonical_skill_code_count": len(used_aliases),
+        "embedded_event_kind_filter": "attack",
+        "raw_attack_event_occurrences_with_signal": target_poison_raw_attack_occurrences,
+        "raw_attack_event_occurrences_with_valid_typed_same_match_candidate": target_poison_raw_typed_candidate_occurrences,
+        "raw_signal_source_state_counts": {
+            key: int(value) for key, value in sorted(target_poison_raw_state_counts.items())
+        },
+        "raw_canonical_skill_code_counts": {
+            key: int(value) for key, value in sorted(target_poison_raw_canonical_skill_counts.items())
+        },
+        "raw_signal_occurrences_without_valid_event_id": target_poison_raw_occurrences_without_valid_id,
+        "raw_signal_occurrences_without_valid_match_id": target_poison_raw_occurrences_without_valid_match_id,
+        "candidate_pairs_by_join_outcome": {
+            key: int(poison_candidate_pairs_by_outcome[key]) for key in JOIN_OUTCOMES
+        },
+        "embedded_event_occurrences_by_join_outcome": {
+            key: int(poison_occurrences_by_outcome[key]) for key in JOIN_OUTCOMES
+        },
+        "uniquely_linked_candidate_pairs": poison_linked_pairs,
+        "uniquely_linked_embedded_event_occurrences": poison_linked_occurrences,
+        "uniquely_linked_embedded_signal_state_counts": {
+            key: int(value) for key, value in sorted(poison_linked_raw_states.items())
+        },
+        "uniquely_linked_standalone_signal_state_counts_repeated_per_embedded_occurrence": {
+            key: int(value) for key, value in sorted(poison_linked_log_states.items())
+        },
+        "uniquely_linked_embedded_vs_standalone_signal_state_pairs": [
+            {
+                "embedded_state": pair[0],
+                "standalone_state": pair[1],
+                "embedded_event_occurrences": int(value),
+            }
+            for pair, value in sorted(poison_linked_state_pairs.items())
+        ],
+        "uniquely_linked_embedded_canonical_skill_code_counts": {
+            key: int(value) for key, value in sorted(poison_embedded_skill_names.items())
+        },
+        "uniquely_linked_standalone_canonical_skill_code_counts": {
+            key: int(value) for key, value in sorted(poison_standalone_skill_names.items())
+        },
+        "actor_key_value_relation_counts": poison_relation_counts(poison_actor_relations),
+        "target_key_value_relation_counts": poison_relation_counts(poison_target_relations),
+        "skill_name_value_relation_counts": poison_relation_counts(poison_skill_name_relations),
+        "skill_id_value_relation_counts": poison_relation_counts(poison_skill_id_relations),
+        "skill_cost_value_relation_counts": poison_relation_counts(poison_skill_cost_relations),
+        "embedded_actor_target_side_relation_counts": {
+            key: int(value) for key, value in sorted(poison_embedded_side_relations.items())
+        },
+        "standalone_actor_target_side_relation_counts": {
+            key: int(value) for key, value in sorted(poison_standalone_side_relations.items())
+        },
+        "context_signature_count": len(poison_signatures),
+        "context_signatures": poison_signatures,
+        "maximum_context_signatures": max_context_signatures_per_signal,
+    }
+
+    counter_splash_join_denominators = {
+        "raw_snapshot_rows": raw_rows,
+        "raw_nested_event_objects": raw_nested_objects,
+        "raw_nested_event_objects_with_valid_typed_same_match_candidate": raw_candidate_occurrences,
+        "distinct_typed_same_match_candidate_pairs": len(raw_candidate_pairs),
+        "standalone_log_rows": log_rows,
+        "candidate_pairs_by_join_outcome": {
+            key: int(candidate_pairs_by_outcome[key]) for key in JOIN_OUTCOMES
+        },
+        "embedded_event_occurrences_by_join_outcome": {
+            key: int(event_occurrences_by_outcome[key]) for key in JOIN_OUTCOMES
+        },
+        "uniquely_linked_candidate_pairs": linked_candidate_pairs,
+        "uniquely_linked_embedded_event_occurrences": linked_event_occurrences,
+    }
+    counter_splash_formula_context = {
+        "signal_fields": list(COUNTER_SPLASH_FORMULA_FIELDS),
+        "shared_typed_join_denominators": counter_splash_join_denominators,
+        "per_signal": {
+            field: {
+                "linked_candidate_pairs_total": signals[field]["linked_candidate_pairs_total"],
+                "linked_embedded_event_occurrences": signals[field]["linked_embedded_event_occurrences"],
+                "candidate_pairs_with_either_signal_path_present": (
+                    signals[field]["candidate_pairs_with_either_signal_path_present"]
+                ),
+                "signal_path_presence_pattern_counts": (
+                    signals[field]["signal_path_presence_pattern_counts"]
+                ),
+                "embedded_vs_standalone_source_state_pairs": (
+                    signals[field]["embedded_vs_standalone_source_state_pairs"]
+                ),
+                "context_signature_count": signals[field]["context_signature_count"],
+                "context_signatures": signals[field]["context_signatures"],
+                "maximum_context_signatures": signals[field]["maximum_context_signatures"],
+            }
+            for field in COUNTER_SPLASH_FORMULA_FIELDS
+        },
+        "formula_values_emitted": False,
+        "candidate_link_proves_event_identity": False,
+        "candidate_link_proves_chronology_or_turn_order": False,
+    }
+
     return {
         "schema": SCHEMA,
         "denominators": {
@@ -837,14 +1148,20 @@ def summarize_raw_linked_mechanics(
             "uniquely_linked_candidate_pairs": linked_candidate_pairs,
             "uniquely_linked_embedded_event_occurrences": linked_event_occurrences,
         },
-        "signal_fields": list(SIGNAL_FIELDS),
+        "signal_fields": list(RAW_LINKED_SIGNAL_FIELDS),
+        "signal_domains": {
+            "event_linked_mechanics": list(EVENT_SIGNAL_FIELDS),
+            "counter_splash_formula_fields": list(COUNTER_SPLASH_FORMULA_FIELDS),
+        },
         "signals": signals,
+        "counter_splash_formula_context": counter_splash_formula_context,
         "focused_skill_evidence": {
             "filter_field": "details.skill.name",
             "filter_names_from_skill_book": True,
             "focused_formula_fields": list(FOCUSED_FORMULA_FIELDS),
             "by_skill_alias": focused_skill_evidence,
         },
+        "target_poisoned_attack_context": target_poisoned_attack_context,
         "safety_limits": {
             "maximum_context_signatures_per_signal": max_context_signatures_per_signal,
             "context_signature_limit_is_fail_closed": True,
@@ -867,11 +1184,21 @@ def summarize_raw_linked_mechanics(
             "skill_descriptor_relation_establishes_skill_identity_or_cost_semantics": False,
             "actor_target_names_emitted": False,
             "skill_names_or_ids_emitted": False,
+            "target_poisoned_canonical_skill_codes_from_allowlist_emitted": True,
+            "target_poisoned_raw_skill_names_emitted": False,
+            "canonical_skill_names_emitted": False,
+            "noncanonical_skill_names_emitted": False,
+            "skill_ids_emitted": False,
+            "skill_cost_values_emitted": False,
+            "target_poisoned_context_is_structural_only": True,
             "focused_skill_names_emitted": False,
             "focused_skill_ids_emitted": False,
             "focused_skill_filter_is_exact_name_only": True,
             "timestamps_or_cursor_values_emitted": False,
             "formula_values_emitted": False,
+            "counter_splash_formula_fields_emitted_as_fixed_signal_categories": True,
+            "counter_splash_formula_values_emitted": False,
+            "counter_splash_same_match_candidate_link_establishes_event_identity": False,
             "semantic_or_rule_equivalence_inferred": False,
             "server_legality_or_permission_inferred": False,
             "path_presence_treats_null_or_malformed_leaf_as_present": True,
@@ -880,8 +1207,10 @@ def summarize_raw_linked_mechanics(
             "A typed same-match candidate link from an embedded new_logs item to one logs.d.logId row is structural linkage, not authenticated event identity.",
             "Repeated embedded occurrences with the same candidate pair are each counted; the standalone source-state/context is repeated for each occurrence and is not an independent event count.",
             "A candidate pair with no standalone row or multiple standalone rows is counted in the denominator but excluded from all signal-context comparisons.",
+            "The five counter/splash formula leaves form a separate signal domain using the same typed match/log candidate join, shared join-outcome denominators and per-field uniquely linked source-state/context counts.",
+            "Counter/splash formula source-state and descriptor relations do not establish any action identity, trigger causality, arithmetic, helper invocation or formula parity.",
             "Actor/target key values are compared transiently only for exact typed equality; output contains fixed relation categories and never emits key values or participant identity.",
-            "Skill name, ID and cost descriptor values are compared transiently only for exact typed equality; output contains fixed relation categories and never emits skill names, IDs or cost values.",
+            "Skill name, ID and cost descriptor values are compared transiently only for exact typed equality; relation outputs contain fixed categories. The target-poisoned section emits only stable catalog_skill_NNN codes derived from the exact pinned skill-book catalog; names, unlisted values, skill IDs and cost values are never emitted.",
             "A same-value actor/target key relation is serialized-value equality only; it is not authenticated account/person identity. Different values may be aliases or perspective-local keys.",
             "A same-value skill descriptor relation is serialized-value equality only; it does not establish canonical skill identity, token-cost semantics, readiness, legality or action permission.",
             "Actor/target key, side, skill-name and skill-ID outputs are source-state categories only; their values are never emitted and no participant or skill identity is inferred.",
@@ -892,6 +1221,9 @@ def summarize_raw_linked_mechanics(
             "Raw embedded actor/target side relations and standalone log actor/target side relations are reported separately for structurally linked occurrences; candidate linkage does not prove they are the same event.",
             "Focused skill target HP positive-to-zero co-occurrence is same-row evidence only; it does not identify a kill cause, actor authority, applier, protected recipient or effect lifecycle.",
             "A missing target object/key in a focused skill row is not repaired from the match roster or page effects; no recipient is inferred.",
+            "The target_poisoned_before_exchange extension filters embedded attack rows by source-path presence and compares only uniquely linked typed same-match candidates. It does not establish that the flag was sampled before damage, that it caused a proc, or that the actor was the controlled viewer.",
+            "Target-poisoned context emits canonical skill names only when the exact transient embedded/standalone skill name is allowlisted by data/skill_book.json; all other names collapse to fixed buckets and are never emitted.",
+            "A canonical skill-name co-occurrence with target_poisoned_before_exchange is not current-viewer inventory, action legality, proc probability, trigger causality, or server acceptance.",
         ],
     }
 
@@ -917,14 +1249,33 @@ def build_report(artifact_dir: Path) -> dict[str, Any]:
             raise RawLinkedMechanicsError(f"{family} Parquet file is missing or differs from its pinned digest")
         paths[family] = path
 
+    skill_book_path = Path(__file__).resolve().parents[2] / "data" / "skill_book.json"
+    if not skill_book_path.is_file():
+        raise RawLinkedMechanicsError("canonical skill book is missing")
+    try:
+        skill_book = json.loads(skill_book_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RawLinkedMechanicsError("canonical skill book could not be decoded") from error
+    canonical_skills = skill_book.get("skills") if isinstance(skill_book, dict) else None
+    if (not isinstance(canonical_skills, dict) or not canonical_skills
+            or any(not isinstance(name, str) or not name.strip() for name in canonical_skills)):
+        raise RawLinkedMechanicsError("canonical skill book has no valid named skill catalog")
+    canonical_skill_aliases = {
+        name: f"catalog_skill_{index:03d}"
+        for index, name in enumerate(sorted(canonical_skills), start=1)
+    }
+
     report = summarize_raw_linked_mechanics(
         _iter_parquet(paths["raw"], "raw", ROWS["raw"]),
         _iter_parquet(paths["logs"], "logs", ROWS["logs"]),
         expected_raw_rows=ROWS["raw"],
         expected_log_rows=ROWS["logs"],
+        canonical_skill_aliases=canonical_skill_aliases,
     )
     report["source"] = {
         "workflow_run_id": 47816824681,
+        "skill_book_sha256": sha256_file(skill_book_path),
+        "canonical_skill_count": len(canonical_skills),
         "source_archive_sha256": manifest.get("archive", {}).get("sha256"),
         "manifest_sha256": manifest_digest,
         "raw_parquet_sha256": PARQUET["raw"][2],
@@ -947,6 +1298,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Source run: {source['workflow_run_id']}",
         f"- Source archive SHA-256: {source['source_archive_sha256']}",
         f"- Manifest SHA-256: {source['manifest_sha256']}",
+        f"- Canonical skill catalog: {source.get('canonical_skill_count', 0):,} entries; SHA-256: {source.get('skill_book_sha256', 'not supplied')}",
         f"- Raw snapshots / nested event items: {denominators['raw_snapshot_rows']:,} / {denominators['raw_nested_event_items']:,}",
         f"- Candidate event occurrences: {denominators['raw_nested_event_objects_with_valid_typed_same_match_candidate']:,}",
         f"- Unique candidate links: {denominators['uniquely_linked_candidate_pairs']:,} pairs / {denominators['uniquely_linked_embedded_event_occurrences']:,} occurrences",
@@ -968,7 +1320,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Signal path | Both present | Embedded only | Standalone only | Neither present | Candidate pairs with either | Context signatures |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ])
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         item = report["signals"][field]
         patterns = item["signal_path_presence_pattern_counts"]
         lines.append(
@@ -984,7 +1336,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Signal | Embedded kind | Embedded actor key state | Embedded target key state | Embedded skill name state | Standalone top kind | Standalone actor key state | Standalone target key state | Actor key relation | Target key relation | Skill name relation | Skill ID relation | Skill cost relation | Signal source states | Occurrences | Candidate-pair memberships |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---:|---:|",
     ])
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         signatures = report["signals"][field]["context_signatures"]
         top = sorted(signatures, key=lambda row: (
             -row["embedded_event_occurrences"],
@@ -1010,7 +1362,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Signal | Skill name relation counts | Skill ID relation counts | Skill cost relation counts |",
         "|---|---|---|---|",
     ])
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         item = report["signals"][field]["skill_descriptor_value_relation_counts"]
         cells = []
         for descriptor in ("name", "id", "cost"):
@@ -1020,6 +1372,34 @@ def render_markdown(report: dict[str, Any]) -> str:
                 for bucket in VALUE_RELATION_BUCKETS if values[bucket]
             ) or "none")
         lines.append(f"| {field} | {cells[0]} | {cells[1]} | {cells[2]} |")
+    lines.extend(["", "## Counter/splash formula context (separate signal domain)", ""])
+    counter_splash = report["counter_splash_formula_context"]
+    lines.extend([
+        "These five formula leaves are not part of the 15-field R246 event-linked mechanics inventory. They reuse the same typed raw→standalone candidate join; no formula values, participant/skill identifiers or skill names are emitted.",
+        "",
+        "| Shared join denominator | Count |",
+        "|---|---:|",
+    ])
+    for key, value in counter_splash["shared_typed_join_denominators"].items():
+        if isinstance(value, dict):
+            for outcome in JOIN_OUTCOMES:
+                lines.append(f"| {key}.{outcome} | {value[outcome]:,} |")
+        else:
+            lines.append(f"| {key} | {value:,} |")
+    lines.extend([
+        "",
+        "| Formula field | Both present | Embedded only | Standalone only | Neither | Candidate pairs with either | Context signatures |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for field in COUNTER_SPLASH_FORMULA_FIELDS:
+        item = counter_splash["per_signal"][field]
+        patterns = item["signal_path_presence_pattern_counts"]
+        lines.append(
+            f"| {field} | {patterns['both_present']:,} | {patterns['embedded_only']:,} | "
+            f"{patterns['standalone_only']:,} | {patterns['neither_present']:,} | "
+            f"{item['candidate_pairs_with_either_signal_path_present']:,} | "
+            f"{item['context_signature_count']:,} |"
+        )
     lines.extend(["", "## Focused named-skill source evidence", ""])
     focused = report.get("focused_skill_evidence", {}).get("by_skill_alias", {})
     lines.extend([
@@ -1103,6 +1483,60 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"{key}={value:,}" for key, value in item["embedded_candidate_pairs_by_join_outcome"].items()
                 if value
             )
+        )
+    poison = report["target_poisoned_attack_context"]
+    lines.extend(["", "## Target-poisoned attack context", ""])
+    lines.extend([
+        "Only embedded attack rows with a present target_poisoned_before_exchange path are included. Values are reduced to source-state categories. Canonical skill codes are emitted only when the exact skill name maps through the pinned repository skill book; names and unknown strings are never emitted. Cross-family comparisons include only one-row typed same-match candidate links.",
+        "",
+        f"- Embedded attack occurrences with signal: {poison['raw_attack_event_occurrences_with_signal']:,}",
+        f"- Raw signal states: " + (", ".join(f"{key}={value:,}" for key, value in poison["raw_signal_source_state_counts"].items()) or "none"),
+        f"- Typed candidate pairs: " + (", ".join(f"{key}={value:,}" for key, value in poison["candidate_pairs_by_join_outcome"].items() if value) or "none"),
+        f"- Unique linked occurrences: {poison['uniquely_linked_embedded_event_occurrences']:,}",
+        "",
+        "| Canonical skill code | Raw attack occurrences | Unique linked embedded | Unique linked standalone |",
+        "|---|---:|---:|---:|",
+    ])
+    raw_names = poison["raw_canonical_skill_code_counts"]
+    embedded_names = poison["uniquely_linked_embedded_canonical_skill_code_counts"]
+    standalone_names = poison["uniquely_linked_standalone_canonical_skill_code_counts"]
+    for name in sorted(set(raw_names) | set(embedded_names) | set(standalone_names)):
+        lines.append(
+            f"| {name} | {raw_names.get(name, 0):,} | "
+            f"{embedded_names.get(name, 0):,} | {standalone_names.get(name, 0):,} |"
+        )
+    lines.extend([
+        "",
+        "| Relation | Same value | Different value | Type mismatch | Both unavailable | Embedded unavailable | Standalone unavailable |",
+        "|---|---:|---:|---:|---:|---:|---:|",
+    ])
+    for label, field in (
+        ("Actor key", "actor_key_value_relation_counts"),
+        ("Target key", "target_key_value_relation_counts"),
+        ("Skill name", "skill_name_value_relation_counts"),
+        ("Skill ID", "skill_id_value_relation_counts"),
+        ("Skill cost", "skill_cost_value_relation_counts"),
+    ):
+        values = poison[field]
+        lines.append("| " + label + " | " + " | ".join(f"{values[key]:,}" for key in VALUE_RELATION_BUCKETS) + " |")
+    lines.extend([
+        "",
+        "Context signatures:",
+        "",
+        "| Embedded signal | Standalone signal | Embedded canonical skill | Standalone canonical skill | Actor/target key relation | Skill name/ID/cost relation | Actor/target side relation | Occurrences |",
+        "|---|---|---|---|---|---|---|---:|",
+    ])
+    for row in sorted(poison["context_signatures"], key=lambda item: (
+        -item["embedded_event_occurrences"],
+        item["embedded_signal_state"], item["embedded_canonical_skill_code"]
+    ))[:12]:
+        lines.append(
+            f"| {row['embedded_signal_state']} | {row['standalone_signal_state']} | "
+            f"{row['embedded_canonical_skill_code']} | {row['standalone_canonical_skill_code']} | "
+            f"{row['actor_key_relation']} / {row['target_key_relation']} | "
+            f"{row['skill_name_relation']} / {row['skill_id_relation']} / {row['skill_cost_relation']} | "
+            f"{row['embedded_actor_target_side_relation']} / {row['standalone_actor_target_side_relation']} | "
+            f"{row['embedded_event_occurrences']:,} |"
         )
     lines.extend(["", "## Interpretation limits", ""])
     lines.extend("- " + text for text in report["limitations"])
