@@ -191,8 +191,12 @@ function buildLiveMechanicsHypothesisSet({
     if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
       return null;
     }
-    if (Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns')
-        || Object.prototype.hasOwnProperty.call(recipient, 'poisoned')) continue;
+    const sourceFieldStates = recipient.sourceFieldStates;
+    const poisonStateObserved = ['poisonTurns', 'poisoned'].some(field =>
+      Object.prototype.hasOwnProperty.call(recipient, field)
+      || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+        && sourceFieldStates[field] !== 'absent'));
+    if (poisonStateObserved) continue;
     const prior = latestPoisonByRecipient.get(recipientId);
     if (prior) {
       // Multiple same-response Poison applications need a lifecycle/refresh
