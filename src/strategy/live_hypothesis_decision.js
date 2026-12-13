@@ -100,6 +100,39 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+const MAX_BLEED_HYPOTHESIS_STACKS = 3;
+const MAX_BLEED_HYPOTHESIS_TURNS = 20;
+
+// One atomic hypothesis patch maps to both Engine Bleed counters. The observed
+// R246 row supplies an application/refresh duration but not a stack count or
+// the current remaining clock; never expose a half-written pair to a scenario.
+function validateBleedStatePatch({ roster, unitId, path, op, value }) {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'bleedState' || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Bleed hypotheses may only set the atomic bleedState pair');
+  }
+  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  if (!recipient) throw new TypeError('Bleed hypothesis patch requires an existing recipient');
+  const sourceFieldStates = recipient.sourceFieldStates;
+  const bleedSourcePresent = ['bleedStacks', 'bleedTurns'].some(field =>
+    Object.prototype.hasOwnProperty.call(recipient, field)
+    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+      && sourceFieldStates[field] !== 'absent'));
+  if (bleedSourcePresent) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Bleed hypothesis may not overwrite either observed bleedStacks or bleedTurns field');
+  }
+  record(value, 'bleedState');
+  if (Object.keys(value).sort().join('|') !== 'stacks|turns'
+      || !Number.isInteger(value.stacks) || value.stacks < 0
+      || value.stacks > MAX_BLEED_HYPOTHESIS_STACKS
+      || !Number.isSafeInteger(value.turns) || value.turns < 0
+      || value.turns > MAX_BLEED_HYPOTHESIS_TURNS
+      || ((value.stacks === 0) !== (value.turns === 0))) {
+    throw new TypeError('Bleed hypothesis state requires a bounded paired stack/duration state');
+  }
+}
+
 function validateHypothesisPatch(patch) {
   if (!Array.isArray(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
@@ -107,8 +140,9 @@ function validateHypothesisPatch(patch) {
   }
   if (patch.path[0] === 'aegisProtections') return validateAegisPatch(patch);
   if (patch.path[0] === 'poisonTurns') return validatePoisonTurnsPatch(patch);
+  if (patch.path[0] === 'bleedState') return validateBleedStatePatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only aegisProtections or a missing poisonTurns counter');
+    'live hypothesis patches permit only aegisProtections, a missing poisonTurns counter, or an atomic Bleed state pair');
 }
 
 function buildLiveHypothesisSet({
@@ -184,7 +218,12 @@ function buildLiveHypothesisSet({
     for (const row of selected) {
       for (const patch of row.option.patches) {
         const recipient = initialState.find(unit => String(unit.id) === String(patch.unitId));
-        recipient[patch.path[0]] = clone(patch.value);
+        if (patch.path[0] === 'bleedState') {
+          recipient.bleedStacks = patch.value.stacks;
+          recipient.bleedTurns = patch.value.turns;
+        } else {
+          recipient[patch.path[0]] = clone(patch.value);
+        }
       }
     }
     const trace = selected.map(row => ({
