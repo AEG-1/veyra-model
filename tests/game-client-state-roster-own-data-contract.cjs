@@ -393,4 +393,84 @@ for (const [value, expectedState, expectedEffects] of [
   assert.deepEqual(enemy.effects, expectedEffects);
 }
 
+// The same R244 normalizer also consumes top-level state containers and
+// current actor/turn metadata before it reaches the roster. Those reads must
+// use the own-data projection too; R245's later eligibility check is not a
+// substitute for safe R244 normalization.
+for (const [label, configure, expectedPath] of [
+  ['payload.ok', (payload, counter) => attachGetter(payload, 'ok', counter, true), 'battleState.ok'],
+  ['payload.match', (payload, counter) => attachGetter(payload, 'match', counter, payload.match), 'battleState.match'],
+  ['payload.me', (payload, counter) => attachGetter(payload, 'me', counter, payload.me), 'battleState.me'],
+  ['payload.turn', (payload, counter) => attachGetter(payload, 'turn', counter, payload.turn), 'battleState.turn'],
+  ['payload.viewer', (payload, counter) => attachGetter(payload, 'viewer', counter, {}), 'battleState.viewer'],
+  ['payload.teams', (payload, counter) => attachGetter(payload, 'teams', counter, payload.teams), 'battleState.teams'],
+  ['payload.last_log_id', (payload, counter) => attachGetter(payload, 'last_log_id', counter, 12), 'battleState.last_log_id'],
+  ['payload.new_logs', (payload, counter) => attachGetter(payload, 'new_logs', counter, []), 'battleState.new_logs'],
+  ['match.ended', (payload, counter) => attachGetter(payload.match, 'ended', counter, false), 'match.ended'],
+  ['match.auto_play', (payload, counter) => attachGetter(payload.match, 'auto_play', counter, false), 'match.auto_play'],
+  ['me.user_id', (payload, counter) => attachGetter(payload.me, 'user_id', counter, 'u-1'), 'me.user_id'],
+  ['me.in_match', (payload, counter) => attachGetter(payload.me, 'in_match', counter, true), 'me.in_match'],
+  ['me.alive', (payload, counter) => attachGetter(payload.me, 'alive', counter, true), 'me.alive'],
+  ['me.skills', (payload, counter) => attachGetter(payload.me, 'skills', counter, []), 'me.skills'],
+  ['turn.user_id', (payload, counter) => attachGetter(payload.turn, 'user_id', counter, 'u-1'), 'turn.user_id'],
+  ['turn.side', (payload, counter) => attachGetter(payload.turn, 'side', counter, 'ally'), 'turn.side'],
+  ['turn.key', (payload, counter) => attachGetter(payload.turn, 'key', counter, 'ally:1'), 'turn.key'],
+  ['viewer.is_party_leader', (payload, counter) => {
+    payload.viewer = {};
+    attachGetter(payload.viewer, 'is_party_leader', counter, true);
+  }, 'viewer.is_party_leader'],
+  ['teams.ally', (payload, counter) => attachGetter(payload.teams, 'ally', counter, payload.teams.ally), 'teams.ally'],
+  ['teams.ally.players_by_num', (payload, counter) => {
+    attachGetter(payload.teams.ally, 'players_by_num', counter, payload.teams.ally.players_by_num);
+  }, 'teams.ally.players_by_num']
+]) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  configure(payload, counter);
+  assertRefused(payload, expectedPath, 'accessor');
+  assert.equal(counter.count, 0, label + ' getter must not execute during R244 normalization');
+}
+
+// Skill-array accessors are rejected at their own index before normalizeSkill
+// or any candidate construction can observe them.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const descriptor = payload.me.skills[0];
+  delete payload.me.skills[0];
+  attachGetter(payload.me.skills, '0', counter, descriptor);
+  assertRefused(payload, 'me.skills[0]', 'accessor');
+  assert.equal(counter.count, 0, 'me.skills index getter must not execute');
+}
+
+// Inherited top-level containers are not a fallback for an absent own JSON
+// field, and their accessors are inspected without evaluation.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const value = payload.match;
+  delete payload.match;
+  const prototype = Object.create(Object.getPrototypeOf(payload));
+  attachGetter(prototype, 'match', counter, value);
+  Object.setPrototypeOf(payload, prototype);
+  assertRefused(payload, 'battleState.match', 'inherited');
+  assert.equal(counter.count, 0, 'inherited match getter must not execute');
+}
+
+// Identity and numeric metadata use the same safe coercion boundary.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.turn.key = coercionSentinel(counter, 'turn.key');
+  assertRefused(payload, 'turn.key', 'custom_coercion');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.match.turn_no = coercionSentinel(counter, 'match.turn_no');
+  assertRefused(payload, 'match.turn_no', 'custom_coercion');
+  assert.equal(counter.count, 0);
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
