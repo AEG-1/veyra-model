@@ -470,28 +470,67 @@ assert.throws(
   'the exact-model evaluator rejects a training root hash hidden under a distinct evaluation cluster'
 );
 
+function resealCalibrationArtifact(artifact) {
+  const { bindingSha256, ...bindingCore } = artifact.modelBinding;
+  artifact.modelBinding.bindingSha256 = WprLearning.digest(bindingCore);
+  const { calibrationSha256, ...artifactCore } = artifact;
+  artifact.calibrationSha256 = WprLearning.digest(artifactCore);
+  return artifact;
+}
+
 const duplicateClusterCalibration = structuredClone(disjointCalibration);
-duplicateClusterCalibration.modelBinding.trainingInitialStateClusters.push(
-  duplicateClusterCalibration.modelBinding.trainingInitialStateClusters[0]
-);
+duplicateClusterCalibration.modelBinding.trainingInitialStateClusters[1] =
+  duplicateClusterCalibration.modelBinding.trainingInitialStateClusters[0];
+duplicateClusterCalibration.trainingClusters =
+  duplicateClusterCalibration.modelBinding.trainingInitialStateClusters.slice();
+resealCalibrationArtifact(duplicateClusterCalibration);
 assert.throws(
   () => WprPipeline.validateWprCalibrationArtifact(duplicateClusterCalibration),
-  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+  'duplicate cluster membership remains invalid even when the binding and artifact digests are recomputed'
 );
 
 const duplicateRootHashCalibration = structuredClone(disjointCalibration);
-duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[1] =
-  duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[0];
+const duplicateRootHash = duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[0];
+duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[1] = duplicateRootHash;
+duplicateRootHashCalibration.modelBinding.trainingRootIdentities[1] = {
+  ...duplicateRootHashCalibration.modelBinding.trainingRootIdentities[1],
+  initialStateSha256: duplicateRootHash
+};
+duplicateRootHashCalibration.trainingInitialStateHashes =
+  duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes.slice();
+duplicateRootHashCalibration.trainingRootIdentities =
+  structuredClone(duplicateRootHashCalibration.modelBinding.trainingRootIdentities);
+duplicateRootHashCalibration.modelBinding.trainingRootIdentitiesSha256 =
+  WprLearning.digest(duplicateRootHashCalibration.modelBinding.trainingRootIdentities);
+resealCalibrationArtifact(duplicateRootHashCalibration);
 assert.throws(
   () => WprPipeline.validateWprCalibrationArtifact(duplicateRootHashCalibration),
-  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+  'duplicate initial-state hashes remain invalid after all public digests are recomputed'
 );
 
 const mismatchedRootMapCalibration = structuredClone(disjointCalibration);
-mismatchedRootMapCalibration.modelBinding.trainingRootIdentities[0].initialStateSha256 = 'd'.repeat(64);
+const alteredRootIdentities = mismatchedRootMapCalibration.modelBinding.trainingRootIdentities.map(
+  (row, index) => index === 0 ? { ...row, initialStateSha256: 'd'.repeat(64) } : { ...row }
+).sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
+mismatchedRootMapCalibration.modelBinding.trainingRootIdentities = alteredRootIdentities;
+mismatchedRootMapCalibration.modelBinding.trainingRootIdentitiesSha256 =
+  WprLearning.digest(alteredRootIdentities);
+mismatchedRootMapCalibration.modelBinding.trainingInitialStateHashes =
+  alteredRootIdentities.map(row => row.initialStateSha256);
+mismatchedRootMapCalibration.trainingRootIdentities = structuredClone(alteredRootIdentities);
+mismatchedRootMapCalibration.trainingInitialStateHashes =
+  mismatchedRootMapCalibration.modelBinding.trainingInitialStateHashes.slice();
+resealCalibrationArtifact(mismatchedRootMapCalibration);
+assert.equal(WprPipeline.validateWprCalibrationArtifact(mismatchedRootMapCalibration), true,
+  'a unique, well-formed altered root inventory is internally valid without comparing it to a model');
 assert.throws(
-  () => WprPipeline.validateWprCalibrationArtifact(mismatchedRootMapCalibration),
-  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+  () => WprPipeline.validateWprCalibrationModelBinding({
+    model: wprModel, calibration: mismatchedRootMapCalibration
+  }),
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
+  'the altered root identity must fail against the exact WPR model even after receipt/artifact resealing'
 );
 
 const assessment = WprPipeline.buildPlan07WprCalibrationAssessment(wprReport);
