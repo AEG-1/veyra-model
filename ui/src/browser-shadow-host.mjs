@@ -117,10 +117,12 @@ export function createSameOriginStateFetch({
         headers: { 'X-Requested-With': 'XMLHttpRequest' },
         signal: init.signal
       });
-    } catch (cause) {
-      const error = responseFailure('VEYRA_BROWSER_STATE_FETCH_FAILED', 'same-origin state read failed');
-      error.cause = String(cause?.message || cause);
-      throw error;
+    } catch {
+      // The rejected value belongs to the injected fetch implementation.
+      // Do not inspect its message, coerce it, or retain it as error.cause:
+      // a thrown object/Proxy can execute code during those operations and
+      // can carry private transport details into the exported error.
+      throw responseFailure('VEYRA_BROWSER_STATE_FETCH_FAILED', 'same-origin state read failed');
     }
 
     const status = response && response.status;
