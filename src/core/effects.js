@@ -2585,7 +2585,7 @@ function readOwnOathshieldOption(options, key, fallback, validate) {
   return descriptor.value;
 }
 
-function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, options = {}) {
+function prepareOathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     const error = new TypeError('Oathshield options must be an object');
     error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
@@ -2645,14 +2645,36 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     error.newCapacity = capacity;
     throw error;
   }
-  const added = capacity - previousRemaining;
-  recipient.shield = Math.max(0, Number(recipient.shield) || 0) + added;
-  recipient.oathShieldLayer = { remaining: capacity, capacity, turnsRemaining: profile.durationOwnerTurns };
-  owner.oathShieldCooldown = cooldownOwnerTurns;
-  return { activated: true, shieldAdded: added, shieldAfter: recipient.shield,
+  return {
+    activated: true, owner, recipient, rate, cooldownOwnerTurns,
+    balanceProfile, profile, effectiveRate, capacity, previousRemaining
+  };
+}
+
+// Pure preflight used by Engine proc consumers before they apply a coupled
+// status. It shares the exact profile, rate and recipient-state checks with
+// oathshieldOnStun(), but never writes the shield layer or owner cooldown.
+function validateOathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, options = {}) {
+  const prepared = prepareOathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns, options);
+  return prepared.activated === true
+    ? { activated: true }
+    : { activated: false, reason: prepared.reason };
+}
+
+function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, options = {}) {
+  const prepared = prepareOathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns, options);
+  if (prepared.activated !== true) return prepared;
+  const { balanceProfile, profile, effectiveRate, capacity, previousRemaining, added, recipient: target } = {
+    ...prepared,
+    added: prepared.capacity - prepared.previousRemaining
+  };
+  target.shield = Math.max(0, Number(target.shield) || 0) + added;
+  target.oathShieldLayer = { remaining: capacity, capacity, turnsRemaining: profile.durationOwnerTurns };
+  prepared.owner.oathShieldCooldown = cooldownOwnerTurns;
+  return { activated: true, shieldAdded: added, shieldAfter: target.shield,
     oathShieldRemaining: capacity, oathShieldCapacity: capacity, oathShieldTurnsRemaining: profile.durationOwnerTurns,
     requestedRate: rate, effectiveRate, balanceProfile, duration: profile.durationOwnerTurns,
-    cooldown: cooldownOwnerTurns, recipientId: recipient.id };
+    cooldown: cooldownOwnerTurns, recipientId: target.id };
 }
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
