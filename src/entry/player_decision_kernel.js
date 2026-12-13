@@ -6,6 +6,7 @@ const targetProvider = __require('src/actions/current_viewer_target_provider.js'
 const actionEnvelope = __require('src/actions/current_viewer_action_envelope_provider.js');
 const policyRuntime = __require('src/strategy/policy_runtime.js');
 const gameClientTransport = __require('runtime/adapters/game_client_action_transport.js');
+const gameClientObservationTransport = __require('runtime/adapters/game_client_observation_transport.js');
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
 const currentViewerNativeLegalActionProvider = __require('src/actions/current_viewer_native_legal_action_provider.js');
 const liveMechanicsHypotheses = __require('src/strategy/live_mechanics_hypothesis_provider.js');
@@ -46,6 +47,7 @@ module.exports = Object.freeze({
   engine, nativeActions, availability, targetProvider, actionEnvelope, sha256: __require('src/core/sha256.js'),
   modelInference: __require('src/strategy/model_inference.js'),
   createGameClientActionTransport: gameClientTransport.createGameClientActionTransport,
+  createGameClientObservationTransportResearch249: gameClientObservationTransport.createGameClientObservationTransportResearch249,
   buildGameClientNativeEngineInput: gameClientState.buildGameClientNativeEngineInput,
   buildLiveMechanicsHypothesisSet,
   createGameClientAutoPlayer,
