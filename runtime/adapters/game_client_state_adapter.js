@@ -1256,16 +1256,17 @@ function buildGameClientNativeEngineInput({
       const slot = nonEmpty(unit.slot, side + ' roster slot');
       const rowPath = 'teams.' + side + '.players_by_num.' + slot;
       const rawRow = objectAt(rawPlayers[slot], rowPath);
+      const statusSourcePath = 'teams.' + side + '.players_by_num.' + slot;
       const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
       if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
           'generated Engine-local IDs must be unique across the complete roster');
       }
 
-      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns', rowPath);
-      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', rowPath);
-      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', rowPath);
-      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', rowPath);
+      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns', statusSourcePath);
+      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', statusSourcePath);
+      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', statusSourcePath);
+      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', statusSourcePath);
       // role is outside this row's consumed source set when the
       // advanced class supplies the class label. In that case, do not inspect
       // its descriptor or value as diagnostic metadata either.
