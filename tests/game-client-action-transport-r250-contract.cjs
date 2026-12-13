@@ -3172,9 +3172,16 @@ async function main() {
     allyExtraAliveSourceState: 'number_zero',
     skillKind: 'revive'
   });
-  assert.equal(numericZeroAliveRevive.result.complete, true,
-    'an exact JSON-number zero alive flag remains a supported defeated-target representation');
-  assert.deepEqual(numericZeroAliveRevive.result.targets, [{ targetId: 'native-ally-two' }]);
+  assert.equal(numericZeroAliveRevive.result.status, 'unresolved',
+    'an exact JSON-number defeated target still needs prior Revive clock evidence');
+  assert.equal(numericZeroAliveRevive.result.reasonCode, 'target_set_input_unknown');
+  assert.deepEqual(numericZeroAliveRevive.result.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  const attackWithUnobservedReviveClock = makeTargetDomainFixture({
+    enemyHpState: 'number_positive', enemyHp: 100, skillKind: 'atk'
+  });
+  assert.equal(attackWithUnobservedReviveClock.result.complete, true,
+    'the Revive-only clock gap does not block an independently complete attack target domain');
+  assert.deepEqual(attackWithUnobservedReviveClock.result.targets, [{ targetId: 'native-enemy' }]);
 
   const selfHealWithBooleanActorHp = makeTargetDomainFixture({
     actorHpState: 'boolean_true', actorHp: 1, skillKind: 'heal'
@@ -3201,9 +3208,10 @@ async function main() {
   const reviveWithNumericZeroHp = makeTargetDomainFixture({
     allyExtraHpState: 'number_zero', allyExtraHp: 0, allyExtraAlive: false, skillKind: 'revive'
   });
-  assert.equal(reviveWithNumericZeroHp.result.complete, true,
-    'a JSON-number zero HP observation remains a valid defeated-target boundary for Revive');
-  assert.deepEqual(reviveWithNumericZeroHp.result.targets, [{ targetId: 'native-ally-two' }]);
+  assert.equal(reviveWithNumericZeroHp.result.status, 'unresolved',
+    'a JSON-number zero HP observation cannot establish the prior Revive clock');
+  assert.equal(reviveWithNumericZeroHp.result.reasonCode, 'target_set_input_unknown');
+  assert.deepEqual(reviveWithNumericZeroHp.result.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
   const reviveWithBooleanZeroHp = makeTargetDomainFixture({
     allyExtraHpState: 'boolean_false', allyExtraHp: 0, allyExtraAlive: false, skillKind: 'revive'
   });
@@ -5879,125 +5887,23 @@ async function main() {
   assert.equal(currentGetReviveTarget.sourceFieldStates.hp_max, 'number_positive');
   assert.equal(currentGetReviveTarget.shield, 0);
   assert.equal(currentGetReviveTarget.sourceFieldStates.shield, 'number_zero');
-  const currentGetReviveAction = currentGetRevive.legalActions
-    .find(action => action.skill?.name === 'Revive');
-  assert.ok(currentGetReviveAction,
-    'the maintained R553 current-viewer composition emits the one exact dead-ally Revive candidate');
-  assert.equal(currentGetReviveAction.actorId, currentGetRevive.bridge.actorId);
-  assert.equal(currentGetReviveAction.targetId, currentGetRevive.deadTargetNativeId);
-  assert.deepEqual(currentGetReviveAction.targetIds, []);
-  assert.equal(currentGetReviveAction.turnBonus, 1);
-  assert.equal(currentGetReviveAction.resourceTransition, null,
-    'R189 Revive has no advanced-resource transition');
-  assert.equal(currentGetReviveAction.tokenTransition.cost, 10);
-  assert.equal(currentGetReviveAction.tokenTransition.gain, 0);
-  assert.equal(currentGetReviveAction.tokenTransition.max, 40);
-  assert.equal(currentGetReviveAction.tokenTransition.costPhase, 'before_action');
-  assert.equal(currentGetReviveAction.expiryClock, 'recipient_owner_turn');
-  assert.equal(currentGetReviveAction.durationFullTurns, 1);
-  assert.equal(currentGetReviveAction.hpRate, 0.10);
-  assert.equal(currentGetReviveAction.shieldRate, 0.10);
-  assert.equal(currentGetReviveAction.legalityEvidence.availabilityGates.resourceReadiness.status,
-    'not_applicable',
-    'the same-response R385 gate consumes the R189 Revive no-advanced-resource rule');
-  assert.ok(currentGetReviveAction.legalityEvidence.targetCoverage.eligibleUnitIds
-    .includes(currentGetRevive.deadTargetNativeId),
-  'target coverage includes the one defeated ally and is bound to the complete same-response roster');
+  assert.equal(currentGetRevive.legalActions.some(action => action.skill?.name === 'Revive'), false,
+    'the current-viewer path must not emit Revive while the prior recipient-owner-turn clock is unobserved');
   const currentGetReviveDisposition = currentGetRevive.legalActions._nativeDecisionMetadata
     .skillDispositionReport.find(row => row.skillName === 'Revive');
-  assert.equal(currentGetReviveDisposition.status, 'legal_candidates');
-  assert.equal(currentGetReviveDisposition.legalActionCount, 1);
-
-  // The R423 provenance projection is carried through the maintained R553 /
-  // NativeActionCatalog path as separate diagnostic evidence. It does not
-  // change the canonical one-target Revive candidate or submission boundary.
-  const reviveProjection = currentGetReviveDisposition.reviveRecipientStateProjection;
-  assert.ok(reviveProjection, 'R553 surfaces the current-viewer R423 recipient projection in the per-skill diagnostic');
-  assert.equal(Object.hasOwn(currentGetReviveAction.legalityEvidence, 'reviveRecipientStateProjection'), false,
-    'source provenance is not copied into action legality evidence');
-  assert.equal(Object.hasOwn(currentGetReviveAction, 'reviveRecipientStateCoverage'), false,
-    'R489 coverage is not copied into native action specs or submission objects');
-  const engineReviveRecipientCoverage = currentGetReviveDisposition.reviveRecipientStateCoverage;
-  assert.ok(engineReviveRecipientCoverage,
-    'a complete R423 projection yields a separate v2 coverage envelope in the per-skill diagnostic');
-  assert.equal(reviveProjection.schema,
-    'veyra.current_viewer_r244_revive_recipient_projection.r423.v1');
-  assert.equal(reviveProjection.completeness, 'complete');
-  assert.equal(reviveProjection.actorSide, 'ally');
-  assert.equal(reviveProjection.actorSideSourcePath, 'turn.side');
-  assert.equal(reviveProjection.targetSide, 'ally');
-  assert.equal(reviveProjection.targetSideSourcePath, 'teams.ally.players_by_num');
-  assert.equal(reviveProjection.targetCount, 5,
-    'the projection includes every non-vacant same-side roster member, not only dead candidates');
-  assert.equal(reviveProjection.recipients.length, 5);
-  assert.ok(reviveProjection.recipients.every(row =>
-    /^[a-f0-9]{64}$/.test(row.targetKey)
-      && row.targetSide === 'ally'
-      && row.targetSideSourcePath === 'teams.ally.players_by_num'
-      && row.sameSideAsActor === true
-  ), 'recipient identifiers are opaque hashes and every row is bound to the actor side');
-  assert.equal(new Set(reviveProjection.recipients.map(row => row.targetKey)).size, 5,
-    'the same-side source roster maps to unique privacy-safe recipient identities');
-  assert.equal(reviveProjection.recipients.filter(row =>
-    row.hpSourceState === 'number_zero' && row.aliveSourceState === 'boolean_false').length, 1,
-  'the defeated recipient remains distinguishable from the four living same-side members');
-  assert.ok(reviveProjection.recipients.every(row =>
-    ['number_zero', 'number_positive'].includes(row.hpSourceState)
-      && ['boolean_true', 'boolean_false'].includes(row.aliveSourceState)
-      && row.maxHpSourceState === 'number_positive'
-      && row.shieldSourceState === 'number_zero'
-  ), 'accepted source states preserve JSON-number and Boolean wire types only');
-  const serializedReviveProjection = JSON.stringify(reviveProjection);
-  for (const rawValue of [
-    'u-1', '7001', 'ally:1', 'ally:2', 'ally:3', 'ally:4', 'ally:5',
-    'enemy:1', 'live-revive-0', 'game-client:'
-  ]) {
-    assert.equal(serializedReviveProjection.includes(rawValue), false,
-      'R423 projection must not expose raw account, match, descriptor, or battle identifiers: ' + rawValue);
-  }
-
-  const expectedReviveSkillDescriptorSha256 = StageDRunnerR489.digest(
-    require('../data/skill_book.json').skills.Revive
-  );
-  assert.equal(reviveProjection.descriptorBindingSha256, expectedReviveSkillDescriptorSha256,
-    'R423 binds the exact canonical class-skill descriptor digest expected by R489');
-  const reviveRecipientCoverage = StageDRunnerR489.createReviveRecipientStateCoverageR489(
-    reviveProjection
-  );
-  assert.deepEqual(engineReviveRecipientCoverage, reviveRecipientCoverage,
-    'the maintained Engine diagnostic v2 envelope exactly matches the Stage-D adapter and validator input');
-  assert.deepEqual(
-    StageDRunnerR489.createReviveRecipientStateCoverageR489(reviveProjection),
-    reviveRecipientCoverage,
-    'the same source projection produces a deterministic R489 v2 envelope'
-  );
-  assert.equal(reviveRecipientCoverage.schema, 'veyra.r489.revive_recipient_state_coverage.v2');
-  assert.equal(reviveRecipientCoverage.completeness, 'complete');
-  assert.equal(reviveRecipientCoverage.targetCount, 5);
-  assert.equal(reviveRecipientCoverage.actorSideSourcePath, 'turn.side');
-  assert.ok(reviveRecipientCoverage.targets.every(row =>
-    /^[a-f0-9]{64}$/.test(row.targetKey)
-      && row.descriptorBindingSha256 === expectedReviveSkillDescriptorSha256
-      && row.responseIdentitySha256 === reviveProjection.responseIdentitySha256
-      && row.turnIdentitySha256 === reviveProjection.turnIdentitySha256
-      && row.actorIdentitySha256 === reviveProjection.actorIdentitySha256
-      && row.recipientBindingSha256 === reviveRecipientCoverage.recipientSetSha256
-  ), 'R489 v2 recipient rows bind to one canonical descriptor, response, turn, actor and complete set');
-  const serializedReviveCoverage = JSON.stringify(reviveRecipientCoverage);
-  for (const rawValue of [
-    'u-1', '7001', 'ally:1', 'ally:2', 'ally:3', 'ally:4', 'ally:5',
-    'enemy:1', 'live-revive-0', 'game-client:'
-  ]) {
-    assert.equal(serializedReviveCoverage.includes(rawValue), false,
-      'persistable R489 coverage must not disclose raw identifiers: ' + rawValue);
-  }
-  const validatedReviveCoverage = StageDRunnerR489.validateReviveRecipientStateCoverage(
-    { recipientStateCoverage: reviveRecipientCoverage },
-    { skillDescriptorSha256: expectedReviveSkillDescriptorSha256 }
-  );
-  assert.equal(validatedReviveCoverage.schema, 'veyra.r489.revive_recipient_state_coverage.v2');
-  assert.equal(validatedReviveCoverage.targetCount, 5);
-  assert.equal(validatedReviveCoverage.targets.every(row => row.targetSide === 'ally'), true);
+  assert.equal(currentGetReviveDisposition.status, 'unresolved');
+  assert.equal(currentGetReviveDisposition.reasonCode, 'target_set_input_unknown');
+  assert.deepEqual(currentGetReviveDisposition.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  assert.equal(currentGetReviveDisposition.legalActionCount, 0);
+  assert.equal(currentGetReviveDisposition.targetCandidateCount, 0);
+  assert.equal(currentGetReviveDisposition.targetCandidateCountKnown, false);
+  assert.equal(Object.hasOwn(currentGetReviveDisposition, 'reviveRecipientStateProjection'), false,
+    'a complete HP/shield-only projection must not be surfaced as complete Revive coverage');
+  assert.equal(Object.hasOwn(currentGetReviveDisposition, 'reviveRecipientStateCoverage'), false,
+    'R489 v2 recipient coverage is withheld while the prior Revive clock is unobserved');
+  assert.match(currentGetReviveDisposition.evidence.targetSetEvidence,
+    /prior Revive recipient-owner-turn clock/);
+  assert.match(currentGetReviveDisposition.evidence.targetSetEvidence, /not zero/);
 
   // Malformed source types still produce an incomplete same-response
   // projection, including on NativeActionCatalog's early unresolved path.
@@ -6034,47 +5940,16 @@ async function main() {
     label + ': incomplete provenance must not generate an R489 v2 envelope');
   }
 
-  // The R423 contract must enumerate every defeated same-side recipient, not
-  // merely prove that one selected recipient is valid. Two simultaneous dead
-  // allies produce exactly two single-target Revive candidates and the same
-  // exhaustive target-coverage set on the provider output.
+  // Even multiple well-typed defeated recipients do not establish that each
+  // recipient's prior Revive owner-turn clock has expired.
   const multipleDeadRevive = currentGetReviveCase({}, [2, 3]);
-  const multipleDeadReviveActions = multipleDeadRevive.legalActions
-    .filter(action => action.skill?.name === 'Revive');
-  const multipleDeadBattleKeys = multipleDeadReviveActions
-    .map(action => multipleDeadRevive.bridge.nativeIdToBattleKey[action.targetId])
-    .sort();
-  assert.deepEqual(multipleDeadBattleKeys, ['ally:2', 'ally:3'],
-    'the maintained R423/R553 composition must enumerate both defeated same-side recipients exactly once');
-  assert.equal(new Set(multipleDeadBattleKeys).size, multipleDeadBattleKeys.length,
-    'multiple-recipient Revive enumeration must not duplicate a target');
-  const multipleDeadCoverage = multipleDeadReviveActions[0]?.legalityEvidence?.targetCoverage?.eligibleUnitIds || [];
-  assert.deepEqual(multipleDeadCoverage
-    .map(id => multipleDeadRevive.bridge.nativeIdToBattleKey[id]).sort(), ['ally:2', 'ally:3'],
-    'R423 target coverage must equal the complete defeated same-side candidate set');
+  assert.equal(multipleDeadRevive.legalActions.some(action => action.skill?.name === 'Revive'), false);
   const multipleDeadDisposition = multipleDeadRevive.legalActions._nativeDecisionMetadata
     .skillDispositionReport.find(row => row.skillName === 'Revive');
-  assert.equal(multipleDeadDisposition.status, 'legal_candidates');
-  assert.equal(multipleDeadDisposition.legalActionCount, 2);
-
-  const currentGetReviveRequest = actionTransport.buildGameClientUseSkillRequest({
-    payload: currentGetRevive.payload,
-    action: currentGetReviveAction,
-    pageUserId: 'u-1',
-    myBattleSide: 'ally',
-    nativeActorId: currentGetRevive.bridge.actorId,
-    actorBattleKey: currentGetRevive.bridge.actorBattleKey,
-    nativeIdToBattleKey: currentGetRevive.bridge.nativeIdToBattleKey,
-    matchId: 7001,
-    lastLogId: 12
-  });
-  assert.equal(currentGetReviveRequest.skillName, 'Revive');
-  assert.equal(currentGetReviveRequest.skillId, 'live-revive-0');
-  assert.equal(currentGetReviveRequest.targetType, 'ally_dead');
-  assert.equal(currentGetReviveRequest.targetKey, 'ally:2');
-  assert.equal(currentGetReviveRequest.action, 'use_skill');
-  // Request construction above is the end of this positive path. It is not
-  // transported: the production submission/release lock remains unchanged.
+  assert.equal(multipleDeadDisposition.status, 'unresolved');
+  assert.deepEqual(multipleDeadDisposition.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  assert.equal(multipleDeadDisposition.targetCandidateCountKnown, false);
+  assert.equal(Object.hasOwn(multipleDeadDisposition, 'reviveRecipientStateCoverage'), false);
 
   const stringMaxRevive = currentGetReviveCase({ hp_max: '100' });
   const stringMaxReviveDisposition = stringMaxRevive.legalActions._nativeDecisionMetadata
@@ -6091,7 +5966,8 @@ async function main() {
   assert.equal(shieldedRevive.legalActions.some(action => action.skill?.name === 'Revive'), false,
     'a defeated target with an existing aggregate shield cannot be treated as a legal Revive recipient');
   assert.equal(shieldedReviveDisposition.status, 'unresolved');
-  assert.equal(shieldedReviveDisposition.reasonCode, 'revive_target_shield_state_unknown');
+  assert.equal(shieldedReviveDisposition.reasonCode, 'target_set_input_unknown');
+  assert.deepEqual(shieldedReviveDisposition.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
   assert.equal(shieldedReviveDisposition.legalActionCount, 0);
 
   // The attack branch shares the same exact ledger source-type gate as Heal.
@@ -6402,10 +6278,13 @@ async function main() {
     'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
   }
 
-  // Current-viewer Revive candidates must remain rankable without a caller
-  // resolver table. The legal provider, R455 baseline chooser and mechanics
-  // hypothesis chooser receive one immutable captured resolver table, and the
-  // exact provider-issued candidate object survives both scoring paths.
+  // An independently supported current-viewer Slash remains rankable while
+  // the Revive target domain is unresolved for lack of prior-clock evidence.
+  // Narrow deterministic chooser stubs isolate the resolver-plumbing contract
+  // from unrelated attack-preview state requirements.
+  // The legal provider, R455 baseline chooser and mechanics hypothesis chooser
+  // receive one immutable captured resolver table and preserve the provider's
+  // exact candidate object across both scoring paths.
   {
     const revivePayload = structuredClone(currentGetRevive.payload);
     revivePayload.last_log_id = 13;
@@ -6420,6 +6299,18 @@ async function main() {
         formula: { applied: true, effect: 'Aegis Protection' }
       }
     }];
+    revivePayload.me.skills = [{
+      id: 'live-slash-0',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    const resolverPathBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload: revivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     let providerResolverTable = null;
     let baselineResolverTable = null;
     let capturedHypothesisSet = null;
@@ -6443,15 +6334,24 @@ async function main() {
       lastLogId: 13,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
+      engineInputProvider: () => resolverPathBridge,
       legalActionsProvider: observingLegalActionsProvider,
       chooseMove(input) {
         baselineResolverTable = input.actionResolvers;
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+        return {
+          chosenAction: input.legalActions[0],
+          chosenScore: 0.5,
+          chosenDecisionBasis: 'resolver-plumbing-contract-fixture'
+        };
       },
       hypothesisChooseMove(input) {
         hypothesisResolverTables.push(input.actionResolvers);
-        return StrategicPolicyRuntime.chooseMechanicsMove(input);
+        return {
+          rankedActions: input.legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? 0.6 : 0.4
+          }))
+        };
       },
       hypothesisScoreBasis: 'deterministic_engine_state_utility_reference',
       hypothesisAnalysisProvider: options => {
@@ -6528,10 +6428,11 @@ async function main() {
       'the observed baseline and every bounded alternative invoke the mechanics-sensitive chooser');
     assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
       'every hypothesis world receives the same resolver table as the provider and R455 baseline');
-    assert.equal(rankedLegalActions.length, 1);
-    assert.equal(rankedLegalActions[0].skill.name, 'Revive');
+    assert.equal(rankedLegalActions.length, 5,
+      'one independently supported Slash descriptor enumerates all five opposing recipients');
+    assert.ok(rankedLegalActions.every(action => action.skill.name === 'Slash'));
     assert.equal(result.chosenAction, rankedLegalActions[0],
-      'hypothesis ranking must map back to the exact current-viewer Revive candidate object');
+      'hypothesis ranking must map back to the exact independently supported current-viewer Slash candidate object');
     assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
     assert.equal(result.submission.requestSent, false);
   }
@@ -7243,11 +7144,25 @@ async function main() {
     let roleGetterCalls = 0;
     Object.defineProperty(row, 'role', {
       configurable: true,
-      enumerable: true,
+      // Keep the hostile display field outside the candidate's own-key
+      // metadata snapshot; this canary targets a direct R246 fallback read.
+      enumerable: false,
       get() {
         roleGetterCalls += 1;
         throw new Error('event-only R246 extraction must not reread the unused role field');
       }
+    });
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
     let hypothesisCalls = 0;
     let submitCalls = 0;
@@ -7259,10 +7174,10 @@ async function main() {
       lastLogId: 12,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
-      legalActionsProvider: () => currentGetRevive.legalActions,
-      chooseMove(input) {
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
       },
       hypothesisAnalysisProvider() {
         hypothesisCalls += 1;
@@ -7290,6 +7205,15 @@ async function main() {
   // runGameClientEngineTurn(), not a manually constructed provider row.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
     payload.last_log_id = 13;
     payload.new_logs = [{
       id: 13,
@@ -7304,6 +7228,9 @@ async function main() {
         }
       }
     }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     let capturedEventEvidence = null;
     let hypothesisCalls = 0;
     let submitCalls = 0;
@@ -7315,10 +7242,10 @@ async function main() {
       lastLogId: 13,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
-      legalActionsProvider: () => currentGetRevive.legalActions,
-      chooseMove(input) {
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
       },
       hypothesisAnalysisProvider(options) {
         hypothesisCalls += 1;
@@ -7357,6 +7284,18 @@ async function main() {
   // runGameClientEngineTurn(), not a manually constructed provider row.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     payload.last_log_id = 13;
     payload.new_logs = [{
       id: 13,
@@ -7382,10 +7321,10 @@ async function main() {
       lastLogId: 13,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
-      legalActionsProvider: () => currentGetRevive.legalActions,
-      chooseMove(input) {
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
       },
       hypothesisAnalysisProvider(options) {
         hypothesisCalls += 1;
