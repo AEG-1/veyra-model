@@ -996,7 +996,7 @@ function inspectBleedStatus(target) {
   if (!Number.isInteger(stacks) || stacks < 0 || stacks > 3) {
     bleedStatusFailure('invalid_value', 'bleedStacks');
   }
-  if (!Number.isInteger(turns) || turns < 0) {
+  if (!Number.isSafeInteger(turns) || turns < 0) {
     bleedStatusFailure('invalid_value', 'bleedTurns');
   }
   if ((stacks === 0) !== (turns === 0)) {
@@ -1015,8 +1015,8 @@ function inspectBleedStatus(target) {
 function addBleed(target, stacks = 1, turns = 2) {
   assertRealCombatantTarget(target, 'Bleed');
   if (!Number.isInteger(stacks) || stacks < 1) throw new TypeError('Bleed stacks must be a positive integer');
-  if (!Number.isInteger(turns) || turns < 1) {
-    throw new TypeError('Bleed duration must be a positive integer number of owner turns');
+  if (!Number.isSafeInteger(turns) || turns < 1) {
+    throw new TypeError('Bleed duration must be a positive safe integer number of owner turns');
   }
   const current = inspectBleedStatus(target);
   const nextStacks = clamp(current.stacks + stacks, 0, 3);
