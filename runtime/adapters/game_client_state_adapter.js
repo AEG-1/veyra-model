@@ -126,26 +126,31 @@ function readOwnClientStateField(record, field, path) {
     let prototype;
     try {
       prototype = Object.getPrototypeOf(record);
-      while (prototype !== null) {
-        let inherited;
-        try {
-          inherited = Object.getOwnPropertyDescriptor(prototype, field);
-        } catch {
-          fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-            path + ' prototype descriptor could not be inspected',
-            { path, valueType: 'reflection_error' });
-        }
-        if (inherited) {
-          fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-            path + ' must not be inherited', { path, valueType: 'inherited' });
-        }
-        prototype = Object.getPrototypeOf(prototype);
-      }
-    } catch (error) {
-      if (error && error.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID') throw error;
+    } catch {
       fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
         path + ' prototype chain could not be inspected',
         { path, valueType: 'reflection_error' });
+    }
+    while (prototype !== null) {
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch {
+        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+          path + ' prototype descriptor could not be inspected',
+          { path, valueType: 'reflection_error' });
+      }
+      if (inherited) {
+        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+          path + ' must not be inherited', { path, valueType: 'inherited' });
+      }
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch {
+        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+          path + ' prototype chain could not be inspected',
+          { path, valueType: 'reflection_error' });
+      }
     }
     return { present: false, value: undefined };
   }
@@ -193,27 +198,39 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
   }
   seen.add(value);
 
+  // Only arrays have useful source coercion semantics here (for example,
+  // a JSON array value is converted by its ordinary join behavior). Reject
+  // every other object before conversion: descriptor inspection cannot prove
+  // that an ordinary-looking Proxy will not run a custom get trap from
+  // String()/Number().
   let isArray;
-  let prototype;
   try {
     isArray = Array.isArray(value);
-    prototype = Object.getPrototypeOf(value);
   } catch {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' coercion shape could not be inspected', { path, valueType: 'reflection_error' });
   }
+  if (!isArray) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be a primitive or an ordinary array source value',
+      { path, valueType: 'object' });
+  }
 
-  const customCoercionFields = isArray
-    ? ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]
-    : ['toString', 'valueOf', Symbol.toPrimitive, Symbol.toStringTag];
-  if (isArray && prototype !== Array.prototype) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' coercion prototype could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (prototype !== Array.prototype) {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' array must use the ordinary array prototype', { path, valueType: 'custom_array_prototype' });
   }
-  if (!isArray && prototype !== Object.prototype) {
-    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + ' object must use the ordinary object prototype', { path, valueType: 'custom_object_prototype' });
-  }
+
+  const customCoercionFields = [
+    'toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag
+  ];
   for (const field of customCoercionFields) {
     let descriptor;
     try {
