@@ -1159,14 +1159,26 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   const runtimeInventory = objectAt(metadata.runtimeInventory, 'legalActions._nativeDecisionMetadata.runtimeInventory');
   const dispositions = metadata.skillDispositionReport;
   const runtimeSkillNames = runtimeInventory.skillNames;
-  const dispositionNames = Array.isArray(dispositions) ? dispositions.map(row => String(row?.skillName ?? '')) : [];
-  const dispositionNameSet = new Set(dispositionNames);
-  const duplicateDispositionNames = dispositionNames.filter((name, index) => !name || dispositionNames.indexOf(name) !== index);
+  // The catalog may retain class-kit diagnostics outside the exact
+  // same-response me.skills inventory. Only one disposition per runtime
+  // inventory name is authoritative for this live decision; unrelated rows
+  // cannot make an otherwise complete inventory unresolved or incomplete.
+  const runtimeSkillNameSet = new Set(Array.isArray(runtimeSkillNames)
+    ? runtimeSkillNames.map(String) : []);
+  const inventoryDispositionRows = Array.isArray(dispositions)
+    ? dispositions.filter(row => runtimeSkillNameSet.has(String(row?.skillName ?? '')))
+    : [];
+  const inventoryDispositionNames = inventoryDispositionRows.map(row => String(row?.skillName ?? ''));
+  const duplicateDispositionNames = inventoryDispositionNames.filter((name, index) =>
+    inventoryDispositionNames.indexOf(name) !== index);
+  const dispositionByName = new Map(inventoryDispositionRows.map(row => [String(row.skillName), row]));
   const missingInventoryDispositions = Array.isArray(runtimeSkillNames)
-    ? runtimeSkillNames.map(String).filter(name => !dispositionNameSet.has(name)) : [];
+    ? runtimeSkillNames.map(String).filter(name => !dispositionByName.has(name)) : [];
+  const runtimeDispositions = Array.isArray(runtimeSkillNames)
+    ? runtimeSkillNames.map(name => dispositionByName.get(String(name)) || null) : [];
   const actionsOutsideInventory = Array.isArray(runtimeSkillNames) ? legalActions.filter(action => {
     const name = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
-    return !runtimeSkillNames.includes(name);
+    return !runtimeSkillNameSet.has(String(name ?? ''));
   }) : legalActions.slice();
   // A target partition can be exhaustive while only a subset of its
   // declared target specs receives a complete action envelope. Such a row is
@@ -1174,13 +1186,12 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   // forValueObservation() completeActionSet contract: partial materialization
   // remains unresolved at the one-turn boundary.
   const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates']);
-  const partialCandidateSkillNames = Array.isArray(dispositions)
-    ? dispositions.filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
-      .map(row => String(row.skillName ?? ''))
-    : [];
-  const unresolvedDispositions = Array.isArray(dispositions)
-    ? dispositions.filter(row => !row || !resolvedDispositionStatuses.has(row.status)) : [];
-  const malformedTargetCoverage = Array.isArray(dispositions) ? dispositions.filter(row => {
+  const partialCandidateSkillNames = runtimeDispositions
+    .filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
+    .map(row => String(row.skillName ?? ''));
+  const unresolvedDispositions = runtimeDispositions
+    .filter(row => !row || !resolvedDispositionStatuses.has(row.status));
+  const malformedTargetCoverage = runtimeDispositions.filter(row => {
     if (!row || !['legal_candidates', 'partial_candidates'].includes(row.status)) return false;
     const coverage = row.targetCoverage;
     if (!coverage || !Array.isArray(coverage.evaluatedUnitIds)
@@ -1195,7 +1206,7 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || new Set(combined).size !== combined.length
       || evaluated.length !== combined.length
       || evaluated.some(id => !combined.includes(id));
-  }) : [];
+  });
   if (runtimeInventory.mode !== 'decision_bound_runtime_inventory'
       || runtimeInventory.evidence?.complete !== true
       || !Array.isArray(runtimeSkillNames) || runtimeSkillNames.length === 0
