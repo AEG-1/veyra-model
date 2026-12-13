@@ -1239,6 +1239,54 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   return metadata;
 }
 
+
+/**
+ * Summarize the exact candidate-set proof already enforced by
+ * assertCompleteNativeDecisionSet(). This is scoped to the same-response
+ * me.skills inventory and its per-skill target partitions, not global
+ * mechanics coverage or the accepted R509 census.
+ */
+function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
+  const skillNames = metadata?.runtimeInventory?.skillNames;
+  const dispositions = metadata?.skillDispositionReport;
+  if (!Array.isArray(skillNames) || !Array.isArray(dispositions)
+      || skillNames.length === 0 || dispositions.length !== skillNames.length) return null;
+
+  const legalRows = dispositions.filter(row => row?.status === 'legal_candidates');
+  const excludedRows = dispositions.filter(row => row?.status === 'excluded');
+  if (legalRows.length + excludedRows.length !== dispositions.length
+      || legalRows.length === 0 || legalRows.length + excludedRows.length !== skillNames.length) return null;
+
+  let candidateActionCount = 0;
+  let evaluatedTargetEntries = 0;
+  let eligibleTargetEntries = 0;
+  let excludedTargetEntries = 0;
+  for (const row of legalRows) {
+    if (!Number.isSafeInteger(row.legalActionCount) || row.legalActionCount < 1) return null;
+    const coverage = row.targetCoverage;
+    if (!coverage || !Array.isArray(coverage.evaluatedUnitIds)
+        || !Array.isArray(coverage.eligibleUnitIds) || !Array.isArray(coverage.excludedUnits)) return null;
+    candidateActionCount += row.legalActionCount;
+    evaluatedTargetEntries += coverage.evaluatedUnitIds.length;
+    eligibleTargetEntries += coverage.eligibleUnitIds.length;
+    excludedTargetEntries += coverage.excludedUnits.length;
+  }
+  if (candidateActionCount !== legalActions.length
+      || eligibleTargetEntries + excludedTargetEntries !== evaluatedTargetEntries) return null;
+
+  return Object.freeze({
+    status: 'complete_for_current_viewer_inventory',
+    scope: 'same_response_me_skills_inventory',
+    inventorySkillCount: skillNames.length,
+    legalSkillCount: legalRows.length,
+    excludedSkillCount: excludedRows.length,
+    legalActionCount: legalActions.length,
+    evaluatedTargetEntries,
+    eligibleTargetEntries,
+    excludedTargetEntries
+  });
+}
+
 /**
  * Keep the state-read cursor distinct from the POST cursor. A GET response can
  * contain new_logs after sinceLogId, so payload.last_log_id (the action request
@@ -1500,6 +1548,7 @@ async function runGameClientEngineTurn({
   assertGameClientActionLifecycleActive(shouldContinue);
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
+  const candidateSetCoverage = summarizeCompleteCandidateSetCoverage(legalActions, nativeDecisionMetadata);
   let decision = chooseMove({
     ...strategyOptions,
     state: { combatants: engineInput.roster },
@@ -1674,6 +1723,7 @@ async function runGameClientEngineTurn({
       actorId,
       actorBattleKey,
       legalActionCount: legalActions.length,
+      candidateSetCoverage,
       legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
       chosenAction: chosen,
       submission: {
@@ -1710,6 +1760,7 @@ async function runGameClientEngineTurn({
     actorId,
     actorBattleKey,
     legalActionCount: legalActions.length,
+    candidateSetCoverage,
     legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
     chosenAction: chosen,
     submission,

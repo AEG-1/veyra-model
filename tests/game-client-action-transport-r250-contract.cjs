@@ -4689,6 +4689,17 @@ async function main() {
     assert.equal(slashDisposition?.targetCoverage?.evaluatedUnitIds?.length, 10);
     assert.equal(slashDisposition?.targetCoverage?.eligibleUnitIds?.length, 5);
     assert.equal(slashDisposition?.targetCoverage?.excludedUnits?.length, 5);
+    assert.deepEqual({ ...result.candidateSetCoverage }, {
+      status: 'complete_for_current_viewer_inventory',
+      scope: 'same_response_me_skills_inventory',
+      inventorySkillCount: 1,
+      legalSkillCount: 1,
+      excludedSkillCount: 0,
+      legalActionCount: 5,
+      evaluatedTargetEntries: 10,
+      eligibleTargetEntries: 5,
+      excludedTargetEntries: 5
+    }, 'the returned coverage receipt binds the complete same-response skill inventory and exhaustive per-skill target partition');
     assert.strictEqual(result.chosenAction, capturedLegalActions[0],
       'Strategic Move output must remain a member of the exact decision-bound candidate set');
     assert.equal(result.submission.requestSent, false);
