@@ -10,7 +10,7 @@ const identity = {
 };
 const actorId = 'ally-1';
 
-function makeRoster({ seed = 51701, shieldOverlap = false } = {}) {
+function makeRoster({ seed = 51701, shieldOverlap = false, depletedShieldClock = false, malformedShieldClock = false } = {}) {
   const makeUnit = (side, index) => {
     const id = `${side}-${index + 1}`;
     const isActor = id === actorId;
@@ -33,6 +33,13 @@ function makeRoster({ seed = 51701, shieldOverlap = false } = {}) {
       resource: 0,
       resourceMax: 100
     };
+    if (deadReviveTarget && depletedShieldClock && index === 1) {
+      // The shield is empty, but the prior Revive recipient clock is still live.
+      unit.reviveShieldTurns = 1;
+    }
+    if (deadReviveTarget && malformedShieldClock && index === 1) {
+      unit.reviveShieldTurns = '1';
+    }
     if (isActor) {
       unit.skillMarker = 'synthetic_revive_actor';
       delete unit.advancedResourceName;
@@ -47,8 +54,8 @@ function makeRoster({ seed = 51701, shieldOverlap = false } = {}) {
   ];
 }
 
-function makeRoot({ seed = 51701, shieldOverlap = false } = {}) {
-  const roster = makeRoster({ seed, shieldOverlap });
+function makeRoot({ seed = 51701, shieldOverlap = false, depletedShieldClock = false, malformedShieldClock = false, includeSlash = false } = {}) {
+  const roster = makeRoster({ seed, shieldOverlap, depletedShieldClock, malformedShieldClock });
   const manifests = roster.map(unit => provider.actorLoadoutManifestFactory({
     actorId: unit.id,
     className: unit.class,
@@ -56,7 +63,9 @@ function makeRoot({ seed = 51701, shieldOverlap = false } = {}) {
     mode: '5v5',
     ...identity,
     seed,
-    skillNames: unit.id === actorId ? ['Revive'] : ['Judgment Bash'],
+    skillNames: unit.id === actorId
+      ? (includeSlash ? ['Revive', 'Slash'] : ['Revive'])
+      : ['Judgment Bash'],
     assumption: 'Tier 1 synthetic R517 roster/loadout assumption; not an authenticated current game loadout or live state'
   }));
   const livingActorIds = roster.filter(unit => unit.alive === true && unit.hp > 0).map(unit => unit.id);
@@ -131,4 +140,32 @@ assert.equal(shieldAudit.summary.missingCandidateCount, 0);
 assert.equal(shieldAudit.summary.unverifiedCandidateCount, 0);
 assert.equal(shieldAudit.summary.allLegalSiblingsProven, false);
 
-console.log('R517 Revive sibling audit passed: R189 no-resource/10-token envelope and two defeated same-side targets independently reproduced; missing-sibling and shield-overlap canaries passed; Tier 1 only');
+// A depleted prior Revive shield still owns its recipient-turn clock. Its
+// aggregate shield and Revive shield amount are both zero, but the maintained
+// reviveUnit() rejects the regrant until that clock expires.
+const depletedClockRoot = makeRoot({
+  seed: 51703,
+  depletedShieldClock: true,
+  includeSlash: true
+});
+const depletedClockTarget = depletedClockRoot.roster.find(unit => unit.id === 'ally-2');
+assert.equal(depletedClockTarget.shield, 0);
+assert.equal(depletedClockTarget.reviveShieldAmount, 0);
+assert.equal(depletedClockTarget.reviveShieldTurns, 1);
+assert.equal(depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+  'an active depleted Revive clock must prevent a native candidate');
+assert.equal(depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
+  'an active depleted Revive clock quarantines only Revive and preserves a legal sibling');
+
+// A malformed supplied clock cannot silently become an inactive/zero clock.
+const malformedClockRoot = makeRoot({
+  seed: 51704,
+  malformedShieldClock: true,
+  includeSlash: true
+});
+assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+  'a malformed prior Revive clock must fail closed');
+assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
+  'malformed Revive clock state must not suppress a separately legal sibling');
+
+console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, depleted-clock and malformed-clock canaries; Tier 1 only');
