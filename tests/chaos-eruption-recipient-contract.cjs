@@ -252,11 +252,22 @@ function evasionRolls() {
         error => {
           assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
             scenario.name + ' must fail with the stable invariant code');
-          assert.equal(error.expectedEventCount, 1);
-          assert.equal(error.observedEventCount, scenario.observedEventCount);
-          assert.equal(error.resolutionFired, scenario.resolutionFired);
-          assert.equal(error.eventIndex, scenario.eventIndex);
-          assert.equal(error.identityIssue, scenario.identityIssue);
+          if (scenario.identityIssue) {
+            // The malformed-envelope cases fail in the clone projection
+            // preflight; a well-shaped but unbound recipient reaches the
+            // final owner-start recipient-set validator.
+            assert.equal(error.expectedRecipientCount, 1);
+            assert.equal(error.observedEventCount, scenario.observedEventCount);
+            assert.equal(error.eventIndex, scenario.eventIndex);
+            assert.equal(error.identityIssue, scenario.identityIssue);
+            assert.equal(Object.hasOwn(error, 'resolutionFired'), false);
+          } else {
+            assert.equal(error.expectedEventCount, 1);
+            assert.equal(error.observedEventCount, scenario.observedEventCount);
+            assert.equal(error.resolutionFired, scenario.resolutionFired);
+            assert.equal(Object.hasOwn(error, 'eventIndex'), false);
+            assert.equal(Object.hasOwn(error, 'identityIssue'), false);
+          }
           assertIdentityFreeError(error, [actorId, targetId, rogueEventTargetId]);
           return true;
         }
