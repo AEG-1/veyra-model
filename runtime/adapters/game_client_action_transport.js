@@ -1933,7 +1933,11 @@ async function runGameClientEngineTurn({
         eventEvidence
       });
       assertGameClientActionLifecycleActive(shouldContinue);
-      if (hypothesisSet?.scenarios?.length >= 2) {
+      const hasUnmodeledMechanicBaseline = hypothesisSet?.scenarios?.length === 1
+        && hypothesisSet.coverage?.mechanicCoverageComplete === false
+        && Array.isArray(hypothesisSet.coverage?.unmodeledMechanics)
+        && hypothesisSet.coverage.unmodeledMechanics.length > 0;
+      if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
         const rankedAnalysis = {
           ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
             hypothesisSet,
@@ -1970,8 +1974,11 @@ async function runGameClientEngineTurn({
           decision = {
             ...decision,
             chosenAction: chosen,
-            chosenScore: recommendation.worstCaseScore,
-            chosenDecisionBasis: 'live_hypothesis_robust_min_score',
+            chosenScore: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
+              ? recommendation.conditionalModeledScore : recommendation.worstCaseScore,
+            chosenDecisionBasis: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
+              ? 'live_hypothesis_conditional_modeled_world_min_score'
+              : 'live_hypothesis_robust_min_score',
             liveHypothesisAnalysis: rankedAnalysis,
             liveHypothesisEvidence: liveEventSummary
           };
