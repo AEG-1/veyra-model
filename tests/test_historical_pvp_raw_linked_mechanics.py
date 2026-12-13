@@ -929,7 +929,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             "private-counter-actor", "private-counter-target",
             "private-splash-actor", "private-splash-target",
             "Private Counter Skill", "Private Splash Skill",
-            "987654321", "876543210", "765432109", "555555555",
+            "987654321", "111111111", "876543210", "765432109", "555555555",
             "444444444", "333333333", "222222222", "123123123",
             "601", "602",
         ):
