@@ -185,7 +185,8 @@ for(const procConfig of [
  [{effect:'bleed',name:'bleed-invalid-duration',chance:1,recipient:'defender',duration:1.5}],
  [{effect:'crit_curse',name:'crit-invalid-penalty',chance:1,recipient:'defender',chancePenalty:1.1}],
  [{effect:'crit_curse',name:'crit-invalid-duration',chance:1,recipient:'defender',duration:-1}],
- [{effect:'varkhoryn_curse',name:'varkhoryn-invalid-duration',chance:1,recipient:'defender',duration:0}]
+ [{effect:'varkhoryn_curse',name:'varkhoryn-invalid-duration',chance:1,recipient:'defender',duration:0}],
+ [{effect:'poison',name:'poison-invalid-chance',chance:1.1,recipient:'defender',duration:2}]
 ]) {
  const exchange=makeStatusProcExchange();
  assert.throws(()=>exchange.run(procConfig),
@@ -210,6 +211,16 @@ assert.throws(()=>headerExchange.run([accessorHeader]),
  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID' && error.field==='effect');
 assert.equal(headerGetterCalls,0,'proc discriminator accessors must never execute');
 headerExchange.assertUnchanged();
+
+
+let nameCoercions=0;
+const objectNameExchange=makeStatusProcExchange();
+assert.throws(()=>objectNameExchange.run([{
+ effect:'poison',name:{toString(){nameCoercions+=1;return 'coerced';}},
+ chance:1,recipient:'defender',duration:2
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='name');
+assert.equal(nameCoercions,0,'object-valued proc names must not be coerced after mutation');
+objectNameExchange.assertUnchanged();
 
 const inheritedDuration=Object.create({duration:4});
 Object.assign(inheritedDuration,{effect:'poison',name:'inherited-duration',chance:1,recipient:'defender'});
