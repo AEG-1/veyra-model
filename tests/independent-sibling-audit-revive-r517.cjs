@@ -63,7 +63,6 @@ function makeRoster({
         });
         Object.setPrototypeOf(unit, prototype);
       } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
-      } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
         unit.reviveShieldTurns = reviveShieldClock;
       }
     }
