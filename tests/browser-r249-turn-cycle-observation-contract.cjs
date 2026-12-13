@@ -118,6 +118,9 @@ async function testR249DelegatesExactlyOnceAndPreservesAbortSignal() {
   assert.equal(errors.length, 0);
   assert.equal(observations[0].turnCycleObservation.status, 'accepted');
   assert.equal(observations[0].turnCycleObservation.accepted, true);
+  assert.ok(Array.isArray(observations[0].turnCycleObservation.ledger?.ownerTurns),
+    'R439 snapshot must expose ownerTurns; keys=' + JSON.stringify(Object.keys(observations[0].turnCycleObservation.ledger || {}))
+      + '; frameLogCount=' + String(observations[0].frame?.eventEvidence?.logRows?.length ?? 'not-exposed'));
   assert.equal(observations[0].turnCycleObservation.ledger.ownerTurns[0].classification,
     'timeout_ai_action_observed');
   assert.equal(observations[0].qualification.extraNetworkRequests, 0);
