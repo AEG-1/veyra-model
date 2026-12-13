@@ -1,6 +1,9 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
+const effects = require('../src/core/effects.js');
 const {
   buildLiveMechanicsHypothesisSet,
   createLiveMechanicsHypothesisSession
@@ -245,4 +248,483 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(remappedSession.getStatus().activeRecipientCount, 0);
 }
 
-console.log('Live mechanics hypothesis provider contract passed: ordered Aegis log creates scoped recipient/clock worlds without overwriting explicit source state.');
+
+// Only a typed R246 Poison event in this contiguous response batch may create
+// missing-field-only, probability-free duration alternatives.
+{
+  const poisonObservation = {
+    matchId: 7001,
+    logId: 41,
+    kind: 'status',
+    source: 'pvp_battle_state.php',
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' },
+    effect: 'Poison',
+    effectSource: {
+      status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    },
+    durationFullTurns: 3,
+    durationFullTurnsSource: {
+      status: 'single_field', field: 'duration_full_turns', fieldState: 'number_positive',
+      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'absent' }
+    },
+    temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+  };
+  const poisonEvidence = {
+    ...eventEvidence,
+    logRows: [{ logId: 41, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [poisonObservation]
+  };
+  const poisonInput = { ...input, eventEvidence: poisonEvidence };
+  const poisonSet = buildLiveMechanicsHypothesisSet(poisonInput);
+  assert.equal(poisonSet.coverage.hypothesisGroupCount, 1);
+  assert.equal(poisonSet.coverage.generatedScenarioCount, 5);
+  assert.equal(poisonSet.hiddenStateSet.complete, false);
+  assert.equal(poisonSet.hiddenStateSet.probabilitiesAssigned, false);
+  assert.deepEqual(poisonSet.scenarios.map(scenario => {
+    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return Object.hasOwn(recipient, 'poisonTurns') ? recipient.poisonTurns : 'baseline-unchanged';
+  }), ['baseline-unchanged', 0, 1, 2, 3],
+  'the event-time duration supplies the upper bound; all intermediate remaining clocks stay explicit');
+  assert.equal(poisonSet.scenarios.every(scenario => scenario.hypothesisOnly && !scenario.syntheticOnly), true);
+  assert.equal(poisonSet.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:41'), true);
+  assert.equal(Object.hasOwn(poisonInput.currentRoster[1], 'poisonTurns'), false,
+    'same-response Poison hypotheses must not mutate the observed baseline');
+
+  // Two same-response applications to one recipient cannot be collapsed to
+  // the latest event: an earlier longer application may still bound the
+  // remaining clock, and stack/refresh ordering has no verified reducer.
+  const repeatedPoisonApplication = buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
+      logRows: [41, 42].map(logId => ({
+        logId, kind: 'status', hasDetails: true, hasFormula: true
+      })),
+      effectObservations: [
+        poisonObservation,
+        { ...poisonObservation, logId: 42, durationFullTurns: 1 }
+      ]
+    }
+  });
+  assert.equal(repeatedPoisonApplication, null,
+    'multiple same-response Poison applications to one recipient require a lifecycle reducer and must not select only the latest duration');
+
+  // A valid Poison event plus a second status row with ambiguous effect
+  // aliases cannot be treated as a complete one-recipient world set: the
+  // privacy projection withholds raw alias values, so the second row may
+  // represent another Poison application.
+  const mixedAmbiguousEffect = buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
+      logRows: [41, 42].map(logId => ({
+        logId, kind: 'status', hasDetails: true, hasFormula: true
+      })),
+      effectObservations: [
+        poisonObservation,
+        {
+          ...poisonObservation,
+          logId: 42,
+          effect: null,
+          effectSource: {
+            status: 'ambiguous_multiple_fields',
+            field: null,
+            fieldState: null,
+            fieldStates: {
+              effect: 'nonempty_string',
+              curse: 'nonempty_string',
+              status: 'absent'
+            }
+          }
+        }
+      ]
+    }
+  });
+  assert.equal(mixedAmbiguousEffect, null,
+    'a same-response ambiguous effect identity must refuse a partial Poison world set');
+
+  // A second exact Poison application with ambiguous duration aliases is
+  // likewise not ignorable when another valid Poison event exists.
+  const mixedAmbiguousDuration = buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
+      logRows: [41, 42].map(logId => ({
+        logId, kind: 'status', hasDetails: true, hasFormula: true
+      })),
+      effectObservations: [
+        poisonObservation,
+        {
+          ...poisonObservation,
+          logId: 42,
+          durationFullTurns: null,
+          durationFullTurnsSource: {
+            status: 'ambiguous_multiple_fields',
+            field: null,
+            fieldState: null,
+            fieldStates: {
+              duration_full_turns: 'number_positive',
+              duration_turns: 'number_positive'
+            }
+          }
+        }
+      ]
+    }
+  });
+  assert.equal(mixedAmbiguousDuration, null,
+    'a recognized Poison event with ambiguous duration must not be skipped beside another valid Poison event');
+
+  // A recognized Poison observation without its exact matching source log row
+  // is not a complete same-response event. Do not silently drop it when a
+  // different well-bound Poison row could otherwise produce a partial set.
+  const mixedUnboundPoisonLog = buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      cursor: { ...poisonEvidence.cursor, lastLogId: 42 },
+      logRows: [{
+        logId: 41, kind: 'status', hasDetails: true, hasFormula: true
+      }],
+      effectObservations: [
+        poisonObservation,
+        { ...poisonObservation, logId: 42, durationFullTurns: 1 }
+      ]
+    }
+  });
+  assert.equal(mixedUnboundPoisonLog, null,
+    'a second recognized Poison row without an exact source log binding must refuse a partial set');
+
+  // Exercise each emitted world through the maintained Engine's actual
+  // recipient-owner-start Poison tick and recipient-owner-end clock decrement.
+  // The unchanged no-field baseline keeps the Engine's default inactive clock;
+  // the separately patched zero world records an explicit expired counter.
+  // Every positive remaining-counter alternative produces exactly that many
+  // owner-start ticks before expiring.
+  for (const scenario of poisonSet.scenarios) {
+    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    const expectedTurns = Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns')
+      ? recipient.poisonTurns : 0;
+    const engineRecipient = effects.makeCombatant({
+      id: recipient.id,
+      side: recipient.side,
+      maxHP: 1000,
+      hp: 1000,
+      poisonTurns: expectedTurns
+    });
+    let poisonTicks = 0;
+    for (let ownerTurn = 0; ownerTurn < 4 && engineRecipient.poisonTurns > 0; ownerTurn += 1) {
+      const startEvents = effects.tickStartOfOwnerTurn(engineRecipient);
+      poisonTicks += startEvents.filter(event => event.tag === 'poison_tick').length;
+      effects.advanceOwnerTurn(engineRecipient);
+    }
+    assert.equal(poisonTicks, expectedTurns,
+      'the ' + expectedTurns + '-turn world must produce exactly ' + expectedTurns + ' owner-start Poison ticks');
+    assert.equal(engineRecipient.poisonTurns, 0,
+      'the Engine must consume each explicit Poison counter at recipient owner-end');
+    assert.equal(engineRecipient.hp, 1000 - expectedTurns * 10,
+      'each world must produce its exact 1%-maxHP Poison tick total');
+  }
+
+  // Full discrete duration coverage is accepted only while the complete
+  // baseline + remaining-counter world set fits the global 64-world ceiling.
+  const atScenarioCap = buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      effectObservations: [{ ...poisonObservation, durationFullTurns: 62 }]
+    }
+  });
+  assert.equal(atScenarioCap.coverage.generatedScenarioCount, 64);
+  assert.deepEqual(
+    atScenarioCap.scenarios.map(scenario => {
+      const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+      return Object.hasOwn(recipient, 'poisonTurns') ? recipient.poisonTurns : 'baseline-unchanged';
+    }).slice(0, 4),
+    ['baseline-unchanged', 0, 1, 2]
+  );
+  assert.equal(
+    atScenarioCap.scenarios.at(-1).initialState.find(unit => unit.id === 'warrior-2').poisonTurns,
+    62
+  );
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      effectObservations: [{ ...poisonObservation, durationFullTurns: 63 }]
+    }
+  }), null, 'an event duration that would exceed the 64-world cap is refused, not sampled');
+
+  const poisonLegalActions = [
+    { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, targetId: 'rogue-1' },
+    { actionId: 'guard', actorId: 'paladin-1', skill: { name: 'Guard' }, targetId: 'paladin-1' }
+  ];
+  let poisonScoredWorlds = 0;
+  const poisonRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: poisonSet,
+    actorId: 'paladin-1',
+    legalActions: poisonLegalActions,
+    scoreScenario({ legalActions: candidates }) {
+      poisonScoredWorlds += 1;
+      assert.deepEqual(candidates, poisonLegalActions,
+        'every Poison world must receive the same verified current legal-action array');
+      return { rankedActions: candidates.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.6 : 0.4
+      })) };
+    }
+  });
+  assert.equal(poisonScoredWorlds, 5);
+  assert.equal(poisonRanking.worldCount, 5);
+  assert.equal(poisonRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(poisonRanking.probabilitiesAssigned, false);
+  assert.equal(poisonRanking.liveSubmissionAuthorized, false);
+
+  for (const [field, value] of [
+    ['poisonTurns', 0], ['poisonTurns', null], ['poisonTurns', 'malformed'],
+    ['poisoned', false], ['poisoned', true], ['poisoned', null], ['poisoned', 'malformed']
+  ]) {
+    const sourceRoster = structuredClone(roster);
+    sourceRoster[1][field] = value;
+    assert.equal(buildLiveMechanicsHypothesisSet({
+      ...poisonInput, currentRoster: sourceRoster
+    }), null,
+    'source-present ' + field + ' must suppress Poison hypotheses even when its value is ' + String(value));
+  }
+
+  const invalidObservations = [
+    { ...poisonObservation, effect: 'poison' },
+    { ...poisonObservation, effect: 'Burn' },
+    { ...poisonObservation, effectSource: { status: 'ambiguous_multiple_fields', field: null, fieldState: null } },
+    { ...poisonObservation, durationFullTurnsSource: { status: 'ambiguous_multiple_fields', field: null, fieldState: null } },
+    { ...poisonObservation, kind: 'attack' },
+    { ...poisonObservation, source: 'unverified-source' },
+    { ...poisonObservation, temporalScope: 'current_remaining_status' },
+    { ...poisonObservation, durationFullTurns: '3' },
+    { ...poisonObservation, durationFullTurns: 0 },
+    { ...poisonObservation, durationFullTurns: -1 },
+    { ...poisonObservation, durationFullTurns: 1.5 },
+    { ...poisonObservation, durationFullTurns: Number.MAX_SAFE_INTEGER + 1 },
+    { ...poisonObservation, logId: 40 },
+    { ...poisonObservation, logId: 42 },
+    { ...poisonObservation, matchId: 999 },
+    { ...poisonObservation, actor: { key: 'unmapped:actor', side: 'enemy' } },
+    { ...poisonObservation, target: { key: 'unmapped:target', side: 'ally' } },
+    { ...poisonObservation, target: { key: 'ally:2', side: 'enemy' } },
+    { ...poisonObservation, actor: { key: 'enemy:1' } },
+    { ...poisonObservation, target: { key: 'ally:2' } },
+    { ...poisonObservation, kind: 'passive' }
+  ];
+  for (const observation of invalidObservations) {
+    assert.equal(buildLiveMechanicsHypothesisSet({
+      ...poisonInput,
+      eventEvidence: { ...poisonEvidence, effectObservations: [observation] }
+    }), null, 'malformed or unbound Poison observation must not create a hypothesis');
+  }
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      cursor: { ...poisonEvidence.cursor, status: 'response_batch_has_cursor_gaps' }
+    }
+  }), null, 'gapped response batches cannot create Poison worlds');
+
+
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...poisonInput,
+    eventEvidence: {
+      ...poisonEvidence,
+      logRows: [{ logId: 41, kind: 'support', hasDetails: true, hasFormula: true }]
+    }
+  }), null, 'a typed Poison observation must match the exact R246 source log row kind');
+
+  // Four eligible duration-one Poison recipients create 3^4=81 worlds.
+  // The provider must pass all four recipient groups to the complete-product
+  // guard; it must not keep only the three latest log rows and return a
+  // seemingly complete 27-world ranking.
+  {
+    const manyPoisonRoster = [
+      ...structuredClone(roster),
+      { id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true },
+      { id: 'warrior-4', side: 'ally', position: 4, hp: 75, alive: true },
+      { id: 'warrior-5', side: 'ally', position: 5, hp: 70, alive: true }
+    ];
+    const manyPoisonNativeMap = {
+      ...nativeIdToBattleKey,
+      'warrior-3': 'ally:3',
+      'warrior-4': 'ally:4',
+      'warrior-5': 'ally:5'
+    };
+    const manyPoisonEvidence = {
+      ...poisonEvidence,
+      cursor: { sinceLogId: 40, lastLogId: 44, status: 'contiguous_response_batch_only' },
+      logRows: [41, 42, 43, 44].map(logId => ({
+        logId, kind: 'status', hasDetails: true, hasFormula: true
+      })),
+      effectObservations: [
+        ['ally:2', 41], ['ally:3', 42], ['ally:4', 43], ['ally:5', 44]
+      ].map(([target, logId]) => ({
+        ...poisonObservation,
+        logId,
+        target: { key: target, side: 'ally' },
+        durationFullTurns: 1
+      }))
+    };
+    const builderCalls = [];
+    const oversizedPoisonSet = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: manyPoisonRoster,
+      nativeIdToBattleKey: manyPoisonNativeMap,
+      eventEvidence: manyPoisonEvidence,
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls.push(options.hypothesisGroups.length);
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.deepEqual(builderCalls, [4],
+      'the complete four-recipient set reaches the global scenario-count guard');
+    assert.equal(oversizedPoisonSet, null,
+      '81 complete worlds are refused rather than truncating one eligible recipient');
+  }
+
+  // The same no-truncation rule applies to the existing Aegis groups:
+  // four eligible recipients each have three clock alternatives (81 worlds).
+  {
+    const manyAegisRoster = [
+      ...structuredClone(roster),
+      { id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true },
+      { id: 'warrior-4', side: 'ally', position: 4, hp: 75, alive: true },
+      { id: 'warrior-5', side: 'ally', position: 5, hp: 70, alive: true }
+    ];
+    const manyAegisNativeMap = {
+      ...nativeIdToBattleKey,
+      'warrior-3': 'ally:3',
+      'warrior-4': 'ally:4',
+      'warrior-5': 'ally:5'
+    };
+    const manyAegisEvidence = {
+      ...eventEvidence,
+      cursor: { sinceLogId: 40, lastLogId: 44, status: 'contiguous_response_batch_only' },
+      logRows: [41, 42, 43, 44].map(logId => ({
+        logId, kind: 'support', hasDetails: true, hasFormula: true
+      })),
+      supportObservations: [
+        ['ally:2', 41], ['ally:3', 42], ['ally:4', 43], ['ally:5', 44]
+      ].map(([target, logId]) => ({
+        logId,
+        actor: { key: 'ally:1', side: 'ally' },
+        target: { key: target, side: 'ally' },
+        skill: { name: 'Aegis Intervention' }
+      })),
+      effectObservations: []
+    };
+    const builderCalls = [];
+    const oversizedAegisSet = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: manyAegisRoster,
+      nativeIdToBattleKey: manyAegisNativeMap,
+      eventEvidence: manyAegisEvidence,
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls.push(options.hypothesisGroups.length);
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.deepEqual(builderCalls, [4],
+      'the complete four-recipient Aegis set reaches the global scenario-count guard');
+    assert.equal(oversizedAegisSet, null,
+      '81 complete worlds are refused rather than truncating one eligible Aegis recipient');
+  }
+
+  // Three Aegis recipients plus three Poison recipients would create a
+  // 3^6=729-world Cartesian product. The provider/decision boundary must
+  // refuse it before scoring; it must not pass an order-biased 64-world
+  // prefix to the current worst-case ranker.
+  {
+    const combinedRoster = [
+      ...structuredClone(roster),
+      { id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true },
+      { id: 'warrior-4', side: 'ally', position: 4, hp: 75, alive: true },
+      { id: 'rogue-2', side: 'enemy', position: 2, hp: 85, alive: true },
+      { id: 'rogue-3', side: 'enemy', position: 3, hp: 80, alive: true }
+    ];
+    const combinedNativeMap = {
+      ...nativeIdToBattleKey,
+      'warrior-3': 'ally:3',
+      'warrior-4': 'ally:4',
+      'rogue-2': 'enemy:2',
+      'rogue-3': 'enemy:3'
+    };
+    const combinedEvidence = {
+      ...poisonEvidence,
+      cursor: { sinceLogId: 40, lastLogId: 46, status: 'contiguous_response_batch_only' },
+      logRows: [
+        ...[41, 42, 43].map(logId => ({ logId, kind: 'support', hasDetails: true, hasFormula: true })),
+        ...[44, 45, 46].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true }))
+      ],
+      supportObservations: ['ally:2', 'ally:3', 'ally:4'].map((target, index) => ({
+        logId: 41 + index,
+        actor: { key: 'ally:1', side: 'ally' },
+        target: { key: target, side: 'ally' },
+        skill: { name: 'Aegis Intervention' },
+        temporalScope: 'event_outcome_raw_detail_requires_type_specific_projection'
+      })),
+      effectObservations: [
+        ['enemy:1', 44], ['enemy:2', 45], ['enemy:3', 46]
+      ].map(([target, logId]) => ({
+        ...poisonObservation,
+        logId,
+        actor: { key: 'ally:1', side: 'ally' },
+        target: { key: target, side: 'enemy' },
+        matchId: 7001
+      }))
+    };
+    const builderCalls = [];
+    const combined = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: combinedRoster,
+      nativeIdToBattleKey: combinedNativeMap,
+      eventEvidence: combinedEvidence,
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls.push(options.hypothesisGroups.length);
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.deepEqual(builderCalls, [6],
+      'all three Aegis and all three Poison groups are considered before the global scenario cap');
+    assert.equal(combined, null,
+      'the six-group 729-world product is refused, not reduced to a biased 64-world prefix');
+  }
+
+  // Poison alternatives are one-response only: unlike retained Aegis clocks,
+  // they are not carried across a later poll without a new typed effect row.
+  const poisonSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  assert.equal(poisonSession(poisonInput).coverage.generatedScenarioCount, 3);
+  assert.equal(poisonSession.getStatus().activeRecipientCount, 0,
+    'Poison worlds do not create a retained Aegis relation');
+  const nextBatch = {
+    ...poisonEvidence,
+    turnNo: 5,
+    cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 42, kind: 'attack', hasDetails: true, hasFormula: true }],
+    attackObservations: [],
+    supportObservations: [],
+    effectObservations: []
+  };
+  assert.equal(poisonSession({ ...poisonInput, turnNo: 5, eventEvidence: nextBatch }), null,
+    'event-time Poison duration is not silently retained as a current remaining clock');
+  assert.equal(poisonSession.getStatus().lastCursor, 42);
+}
+
+console.log('Live mechanics hypothesis provider contract passed: Aegis clocks and one-response Poison worlds preserve source state and the current candidate set.');
