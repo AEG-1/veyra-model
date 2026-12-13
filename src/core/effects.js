@@ -791,9 +791,9 @@ function applyHeal(target, amount, { poisoned, source = 'heal' } = {}) {
 // Read only own data properties from caller-supplied Heal option records.
 // Ordinary accessors are never invoked; Proxy reflection traps may execute,
 // but thrown reflection exceptions are normalized to the helper's fixed error.
-function readOwnHealOption(options, field, fail, descriptor = undefined) {
+function readOwnHealOption(options, field, fail, descriptor) {
   let resolvedDescriptor = descriptor;
-  if (resolvedDescriptor === undefined) {
+  if (arguments.length < 4) {
     try {
       resolvedDescriptor = Object.getOwnPropertyDescriptor(options, field);
     } catch (_reflectionError) {
