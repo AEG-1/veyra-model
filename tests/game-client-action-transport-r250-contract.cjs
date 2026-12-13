@@ -7150,6 +7150,18 @@ async function main() {
         throw new Error('event-only R246 extraction must not reread the unused role field');
       }
     });
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     let hypothesisCalls = 0;
     let submitCalls = 0;
     const result = await actionTransport.runGameClientEngineTurn({
@@ -7160,10 +7172,10 @@ async function main() {
       lastLogId: 12,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
-      legalActionsProvider: () => currentGetRevive.legalActions,
-      chooseMove(input) {
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
       },
       hypothesisAnalysisProvider() {
         hypothesisCalls += 1;
@@ -7191,6 +7203,15 @@ async function main() {
   // runGameClientEngineTurn(), not a manually constructed provider row.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
     payload.last_log_id = 13;
     payload.new_logs = [{
       id: 13,
@@ -7205,6 +7226,9 @@ async function main() {
         }
       }
     }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     let capturedEventEvidence = null;
     let hypothesisCalls = 0;
     let submitCalls = 0;
