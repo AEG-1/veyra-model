@@ -405,4 +405,154 @@ for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
   assert.equal(target.burnDamagePenaltyActive, 1);
   assert.equal(target.burnActionPending, true);
 }
+
+// Miracle Thread's heal-cut is an owner-turn countdown and must be preflighted
+// alongside Burn before any lifecycle field is changed.
+function assertMiracleThreadHealCutFailure(target, reason) {
+  let error;
+  try {
+    effects.advanceOwnerTurn(target);
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, 'invalid Miracle Thread countdown must reject owner-turn advancement');
+  assert.equal(error.code, 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID');
+  assert.equal(error.field, 'miracleThreadHealCut');
+  assert.equal(error.reason, reason);
+  return error;
+}
+
+{
+  const target = makeTarget('miracle-thread-owner-turn-safe', {
+    miracleThreadHealCut: 2,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  effects.advanceOwnerTurn(target);
+  assert.equal(target.miracleThreadHealCut, 1,
+    'a safe Miracle Thread countdown decrements exactly once');
+  assert.equal(target.burnTurns, 1,
+    'the independent Burn countdown proceeds after successful joint preflight');
+  assert.equal(target.burnActionPending, false);
+}
+
+{
+  const target = makeTarget('miracle-thread-owner-turn-unsafe', {
+    miracleThreadHealCut: 2 ** 54,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2
+  });
+  const before = {
+    miracleThreadHealCut: target.miracleThreadHealCut,
+    burnTurns: target.burnTurns,
+    burnDamagePenaltyActive: target.burnDamagePenaltyActive,
+    burnActionPending: target.burnActionPending,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied,
+    oathShieldCooldown: target.oathShieldCooldown
+  };
+  assertMiracleThreadHealCutFailure(target, 'invalid_value');
+  assert.deepEqual({
+    miracleThreadHealCut: target.miracleThreadHealCut,
+    burnTurns: target.burnTurns,
+    burnDamagePenaltyActive: target.burnDamagePenaltyActive,
+    burnActionPending: target.burnActionPending,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied,
+    oathShieldCooldown: target.oathShieldCooldown
+  }, before, 'unsafe heal-cut must fail before any owner-turn write');
+}
+
+{
+  const target = makeTarget('miracle-thread-owner-turn-accessor', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'miracleThreadHealCut', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 2; }
+  });
+  assertMiracleThreadHealCutFailure(target, 'accessor');
+  assert.equal(getterCalls, 0, 'Miracle Thread getter must not execute');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnActionPending, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+{
+  const target = makeTarget('miracle-thread-owner-turn-inherited', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  delete target.miracleThreadHealCut;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'miracleThreadHealCut', {
+    configurable: true,
+    get() { getterCalls += 1; return 1; }
+  });
+  Object.setPrototypeOf(target, prototype);
+  assertMiracleThreadHealCutFailure(target, 'missing_own_data');
+  assert.equal(getterCalls, 0, 'inherited Miracle Thread getter must not execute');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnActionPending, true);
+}
+
+{
+  const target = makeTarget('miracle-thread-owner-turn-proxy', {
+    miracleThreadHealCut: 2,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let descriptorTrapCalls = 0;
+  let getTrapCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'miracleThreadHealCut') {
+        descriptorTrapCalls += 1;
+        throw new Error('private Miracle Thread descriptor detail');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    },
+    get(inner, key, receiver) {
+      if (key === 'miracleThreadHealCut') getTrapCalls += 1;
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  assertMiracleThreadHealCutFailure(proxy, 'reflection_failure');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(getTrapCalls, 0, 'Miracle Thread must never be read through [[Get]]');
+  assert.equal(target.miracleThreadHealCut, 2);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnActionPending, true);
+}
+
+{
+  const target = makeTarget('miracle-thread-owner-turn-non-writable', {
+    miracleThreadHealCut: 2,
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  Object.defineProperty(target, 'miracleThreadHealCut', {
+    configurable: true, enumerable: true, writable: false, value: 2
+  });
+  assertMiracleThreadHealCutFailure(target, 'not_writable');
+  assert.equal(target.miracleThreadHealCut, 2);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnActionPending, true);
+}
+
 console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
