@@ -4726,6 +4726,7 @@ async function main() {
     let capturedPoisonEventEvidence = null;
     let capturedPoisonOptions = null;
     let capturedPoisonHypothesisSet = null;
+    let capturedPoisonProviderError = null;
     let capturedPoisonLegalActions = null;
     let poisonSubmitCalls = 0;
     const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
@@ -4793,11 +4794,19 @@ async function main() {
         assert.equal(Object.hasOwn(currentRecipient, 'poisonTurns'), false);
         assert.equal(Object.hasOwn(currentRecipient, 'poisoned'), false,
           'the observed baseline must remain unchanged when no Poison clock/flag is source-present');
-        capturedPoisonHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
-          ...options,
-          decisionModule: LiveHypothesisDecision
-        });
-        return capturedPoisonHypothesisSet;
+        try {
+          capturedPoisonHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+            ...options,
+            decisionModule: LiveHypothesisDecision
+          });
+          return capturedPoisonHypothesisSet;
+        } catch (error) {
+          capturedPoisonProviderError = {
+            code: error?.code || null,
+            message: error?.message || String(error)
+          };
+          throw error;
+        }
       },
       chooseMove({ legalActions }) {
         return {
@@ -4818,7 +4827,9 @@ async function main() {
     assert.equal(poisonTransportResult.status, 'shadow_only');
     assert.ok(capturedPoisonEventEvidence);
     assert.ok(capturedPoisonHypothesisSet,
-      'the real R245 callback must feed the typed same-response event into the maintained Poison provider');
+      'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
+        + JSON.stringify(capturedPoisonProviderError)
+        + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
     assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
     assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 5,
       'the R245 projection must produce baseline plus expired/1/2/3-turn worlds');
