@@ -29,11 +29,30 @@
     return { present: false, key: null, value: null };
   }
   
+  // Numeric metadata accepts the existing JavaScript primitive conversion
+  // domain, but must never invoke caller-controlled object/function coercion.
+  // Descriptor access is checked by firstOwn(); this is the value-type guard
+  // after that own-data read.
+  function numericPrimitive(value, field, code, description) {
+    const valueType = value === null ? 'null' : typeof value;
+    if (valueType === 'object' || valueType === 'function' || valueType === 'symbol') {
+      throw error(code, `${field} ${description}`, { field, valueType });
+    }
+    try {
+      return Number(value);
+    } catch {
+      throw error(code, `${field} ${description}`, { field, valueType });
+    }
+  }
+
   function optionalNumber(value, field, { integer = false, min = -Infinity } = {}) {
     if (value == null || value === '') return null;
-    const n = typeof value === 'number' ? value : Number(value);
+    const n = numericPrimitive(value, field, 'R420_SKILL_DESCRIPTOR_NUMBER_INVALID',
+      'must be a finite ' + (integer ? 'safe integer' : 'number') + ' >= ' + min);
     if (!Number.isFinite(n) || (integer && !Number.isSafeInteger(n)) || n < min) {
-      throw error('R420_SKILL_DESCRIPTOR_NUMBER_INVALID', `${field} must be a finite ${integer ? 'safe integer' : 'number'} >= ${min}`, { field, value });
+      throw error('R420_SKILL_DESCRIPTOR_NUMBER_INVALID',
+        `${field} must be a finite ${integer ? 'safe integer' : 'number'} >= ${min}`,
+        { field, valueType: typeof value });
     }
     return n;
   }
@@ -266,8 +285,13 @@
   }
   
   function nonnegativeInteger(value, name) {
-    const n = Number(value);
-    if (!Number.isSafeInteger(n) || n < 0) throw error('R420_DESCRIPTOR_BINDING_CURSOR_INVALID', `${name} must be a nonnegative safe integer`, { value });
+    const n = numericPrimitive(value, name, 'R420_DESCRIPTOR_BINDING_CURSOR_INVALID',
+      'must be a nonnegative safe integer');
+    if (!Number.isSafeInteger(n) || n < 0) {
+      throw error('R420_DESCRIPTOR_BINDING_CURSOR_INVALID',
+        `${name} must be a nonnegative safe integer`,
+        { field: name, valueType: value === null ? 'null' : typeof value });
+    }
     return n;
   }
   
