@@ -1368,8 +1368,8 @@ async function main() {
 
   const stringTurnUserIdentity = await runScenario({
     meUserId: 4401, turnUserId: '4401', turnRosterUserId: 4401, turnSide: 'ally',
-    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'not_viewer_user_turn_strict_identity'
   });
   assert.equal(stringTurnUserIdentity.engineInputBuildCalls.length, 0,
     'a string-valued turn.user_id is outside the evidenced numeric wire schema');
