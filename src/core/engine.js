@@ -340,25 +340,25 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
     if (!proc || typeof proc !== 'object' || proc.effect !== 'stun') continue;
     const invalidStunFields = STATUS_PROC_INVALID_FIELDS.get(proc) || [];
-    if (invalidStunFields.length) {
-      const field = invalidStunFields[0];
-      if (field === 'duration') {
-        // Preserve the long-standing Stun duration error message exactly.
-        throw new TypeError('Stun duration must be a positive integer');
-      }
-      const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
-      error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
-      error.field = field;
-      throw error;
-    }
     const durationDescriptor = Object.getOwnPropertyDescriptor(proc, 'duration');
-    if ((!durationDescriptor && 'duration' in proc)
+    // Preserve the pre-snapshot precedence: Stun duration is validated before
+    // Oathshield operands, including when both carry malformed input. An
+    // accessor/inherited duration is represented by the snapshot marker.
+    if (invalidStunFields.includes('duration')
+        || (!durationDescriptor && 'duration' in proc)
         || (durationDescriptor && !Object.prototype.hasOwnProperty.call(durationDescriptor, 'value'))) {
       throw new TypeError('Stun duration must be a positive integer');
     }
     const duration = durationDescriptor ? durationDescriptor.value : undefined;
     if (duration !== undefined && (!Number.isInteger(duration) || duration < 1)) {
       throw new TypeError('Stun duration must be a positive integer');
+    }
+    if (invalidStunFields.length) {
+      const field = invalidStunFields[0];
+      const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
+      error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+      error.field = field;
+      throw error;
     }
     const oathshieldRate = readOwnStunProcData(proc, 'oathshieldRate');
     const input = { duration, oathshieldRate, recipientId: null,
