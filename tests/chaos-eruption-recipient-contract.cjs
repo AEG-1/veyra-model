@@ -132,6 +132,112 @@ function evasionRolls() {
   assert.equal(enemies[2].hp, 0);
 }
 
+// Dead recipients are excluded before any unused HP/shield ledger is read.
+{
+  const owner = combatant('chaos-owner-dead-ledger-snapshot', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const enemies = makeTargets();
+  const deadTarget = enemies[2];
+  deadTarget.alive = false;
+  let deadLedgerGetterCalls = 0;
+  for (const field of ['hp', 'maxHP', 'shield', 'reviveShieldTurns', 'reviveShieldAmount']) {
+    Object.defineProperty(deadTarget, field, {
+      configurable: true,
+      enumerable: false,
+      get() {
+        deadLedgerGetterCalls += 1;
+        throw new Error('PRIVATE_DEAD_RECIPIENT_LEDGER');
+      }
+    });
+  }
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls() };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  const prepared = lifecycle.prepareActorTurn([owner, ...enemies], owner.id);
+  assert.equal(prepared.skip, false);
+  assert.equal(deadLedgerGetterCalls, 0,
+    'dead recipients must not have their unused HP/shield ledgers inspected');
+}
+
+// Non-Saint targets do not consume the Saint-only Miracle Thread field.
+{
+  const owner = combatant('chaos-owner-nonsaint-trigger', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const enemies = makeTargets();
+  let miracleThreadGetterCalls = 0;
+  Object.defineProperty(enemies[0], 'miracleThreadUsed', {
+    configurable: true,
+    enumerable: false,
+    get() {
+      miracleThreadGetterCalls += 1;
+      throw new Error('PRIVATE_NONSAINT_MIRACLE_THREAD');
+    }
+  });
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls() };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  const prepared = lifecycle.prepareActorTurn([owner, ...enemies], owner.id);
+  assert.equal(prepared.skip, false);
+  assert.equal(miracleThreadGetterCalls, 0,
+    'non-Saint targets must not have the Saint-only trigger field inspected');
+}
+
+// Only the own-data outcomes for living Assassins are copied. An unrelated
+// enumerable getter is ignored and never invoked by validation or snapshotting.
+{
+  const owner = combatant('chaos-owner-evasion-own-data-snapshot', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const enemies = makeTargets();
+  let irrelevantGetterCalls = 0;
+  const outcomes = {
+    'enemy-assassin-evaded': true,
+    'enemy-assassin-hit': false
+  };
+  Object.defineProperty(outcomes, 'unrelated-enumerable-outcome', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      irrelevantGetterCalls += 1;
+      throw new Error('PRIVATE_UNRELATED_EVASION_OUTCOME');
+    }
+  });
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  const prepared = lifecycle.prepareActorTurn([owner, ...enemies], owner.id);
+  assert.equal(prepared.skip, false);
+  assert.equal(irrelevantGetterCalls, 0,
+    'unused provider evasion fields must not execute during the snapshot');
+  const evasionEvents = prepared.events.filter(event =>
+    event.phase === 'chaos_eruption' && event.source === 'Chaos Eruption');
+  assert.equal(evasionEvents.find(event => event.targetId === 'enemy-assassin-evaded').evaded, true);
+  assert.equal(evasionEvents.find(event => event.targetId === 'enemy-assassin-hit').evaded, false);
+}
+
 // Duplicate live IDs are just as ambiguous as missing IDs and must reject
 // atomically before the owner starts its Recovery chain.
 {
@@ -277,5 +383,255 @@ function evasionRolls() {
     api.effects.resolveChaosEruption = originalResolver;
   }
 }
+
+function assertChaosEruptionPreflightError({
+  label,
+  actorPatch = () => {},
+  targetPatch = () => {},
+  provider = () => ({ slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls() }),
+  expectedField,
+  expectedTargetIndex,
+  afterAssert = () => {}
+}) {
+  const actorId = 'PRIVATE_CHAOS_PREFLIGHT_ACTOR';
+  const targetIds = [
+    'PRIVATE_CHAOS_PREFLIGHT_TARGET_0',
+    'PRIVATE_CHAOS_PREFLIGHT_TARGET_1',
+    'PRIVATE_CHAOS_PREFLIGHT_TARGET_2',
+    'PRIVATE_CHAOS_PREFLIGHT_TARGET_3'
+  ];
+  const owner = combatant(actorId, 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const targets = makeTargets();
+  targets.forEach((target, index) => { target.id = targetIds[index]; });
+  actorPatch(owner);
+  targetPatch(targets);
+  const roster = [owner, ...targets];
+  const before = structuredClone(roster);
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    ...(provider === null ? {} : { chaosEruptionInputsProvider: provider }),
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+  assert.throws(() => lifecycle.prepareActorTurn(roster, owner.id), error => {
+    assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID', label);
+    if (expectedField !== undefined) assert.equal(error.field, expectedField, label);
+    if (expectedTargetIndex !== undefined) {
+      assert.equal(error.targetIndex, expectedTargetIndex, label);
+    }
+    assertIdentityFreeError(error, [actorId, ...targetIds]);
+    return true;
+  }, label);
+  assert.deepEqual(roster, before,
+    label + ': failed preflight must leave the owner and recipient roster unchanged');
+  afterAssert();
+}
+
+// Native Chaos Eruption preflight failures are diagnostics, not an alternate
+// identity channel. Every path uses stable field/index/type summaries and
+// excludes actor/recipient IDs, raw provider values and injected exceptions.
+{
+  let providerAccessorCalls = 0;
+  const cases = [
+    {
+      label: 'missing input provider',
+      provider: null,
+      expectedField: 'chaosEruptionInputsProvider'
+    },
+    {
+      label: 'invalid actor side',
+      actorPatch: actor => { actor.side = null; },
+      expectedField: 'side'
+    },
+    {
+      label: 'overflowing Recovery input',
+      actorPatch: actor => { actor.chaosRecoveryRate = Number.MAX_VALUE; },
+      expectedField: 'chaosRecoveryRate'
+    },
+    {
+      label: 'provider throws identity-bearing exception',
+      provider: () => {
+        throw new Error('private actor PRIVATE_CHAOS_PREFLIGHT_ACTOR and target PRIVATE_CHAOS_PREFLIGHT_TARGET_0');
+      },
+      expectedField: 'chaosEruptionInputsProvider'
+    },
+    {
+      label: 'provider returns non-record',
+      provider: () => null,
+      expectedField: 'chaosEruptionInputsProvider'
+    },
+    {
+      label: 'object Slash base',
+      provider: () => ({
+        slashBase: { targetId: 'PRIVATE_CHAOS_PREFLIGHT_TARGET_0' },
+        turnBonus: 1,
+        evasionRolls: evasionRolls()
+      }),
+      expectedField: 'slashBase'
+    },
+    {
+      label: 'provider output accessor is not invoked',
+      provider: (() => {
+        const provider = () => {
+          const result = { turnBonus: 1, evasionRolls: evasionRolls() };
+          Object.defineProperty(result, 'slashBase', {
+            enumerable: true,
+            get() {
+              providerAccessorCalls += 1;
+              throw new Error('PRIVATE_CHAOS_PREFLIGHT_ACTOR PRIVATE_CHAOS_PREFLIGHT_TARGET_0');
+            }
+          });
+          return result;
+        };
+        return provider;
+      })(),
+      expectedField: 'slashBase',
+      afterAssert: () => assert.equal(providerAccessorCalls, 0)
+    },
+    {
+      label: 'provider descriptor trap failure is normalized',
+      provider: () => new Proxy({
+        slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls()
+      }, {
+        getOwnPropertyDescriptor(target, field) {
+          if (field === 'slashBase') {
+            throw new Error('PRIVATE_CHAOS_PREFLIGHT_TARGET_0');
+          }
+          return Reflect.getOwnPropertyDescriptor(target, field);
+        }
+      }),
+      expectedField: 'slashBase'
+    },
+    {
+      label: 'own Assassin evasion getter is rejected without invocation',
+      provider: (() => {
+        let getterCalls = 0;
+        const provider = () => {
+          const outcomes = {};
+          Object.defineProperty(outcomes, 'PRIVATE_CHAOS_PREFLIGHT_TARGET_1', {
+            enumerable: true,
+            get() {
+              getterCalls += 1;
+              return true;
+            }
+          });
+          return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
+        };
+        provider.afterAssert = () => assert.equal(getterCalls, 0,
+          'an own evasion getter returning Boolean must never execute');
+        return provider;
+      })(),
+      expectedField: 'evasionRolls',
+      expectedTargetIndex: 1,
+      afterAssert: () => {}
+    },
+    {
+      label: 'inherited Assassin evasion Boolean is rejected',
+      provider: () => {
+        const outcomes = Object.create({
+          PRIVATE_CHAOS_PREFLIGHT_TARGET_1: true
+        });
+        return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
+      },
+      expectedField: 'evasionRolls',
+      expectedTargetIndex: 1
+    },
+    {
+      label: 'Assassin evasion descriptor trap failure is normalized once',
+      provider: (() => {
+        let descriptorTrapCalls = 0;
+        const provider = () => {
+          const outcomes = new Proxy({
+            PRIVATE_CHAOS_PREFLIGHT_TARGET_1: true
+          }, {
+            getOwnPropertyDescriptor(target, key) {
+              if (key === 'PRIVATE_CHAOS_PREFLIGHT_TARGET_1') {
+                descriptorTrapCalls += 1;
+                throw new Error('PRIVATE_CHAOS_PREFLIGHT_TARGET_1');
+              }
+              return Reflect.getOwnPropertyDescriptor(target, key);
+            }
+          });
+          return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
+        };
+        provider.afterAssert = () => assert.equal(descriptorTrapCalls, 1,
+          'the failing evasion descriptor trap must be called once');
+        return provider;
+      })(),
+      expectedField: 'evasionRolls',
+      expectedTargetIndex: 1
+    },
+    {
+      label: 'non-object evasion ledger',
+      provider: () => ({ slashBase: 10, turnBonus: 1, evasionRolls: [] }),
+      expectedField: 'evasionRolls'
+    },
+    {
+      label: 'overflowing damage arithmetic',
+      provider: () => ({
+        slashBase: Number.MAX_VALUE,
+        turnBonus: Number.MAX_VALUE,
+        evasionRolls: evasionRolls()
+      }),
+      expectedField: 'rawDamage'
+    },
+    {
+      label: 'non-Boolean recipient life state',
+      targetPatch: targets => { targets[0].alive = 'true'; },
+      expectedField: 'alive',
+      expectedTargetIndex: 0
+    },
+    {
+      label: 'inconsistent recipient HP',
+      targetPatch: targets => { targets[0].hp = 0; },
+      expectedField: 'hp/maxHP',
+      expectedTargetIndex: 0
+    },
+    {
+      label: 'invalid shield ledger',
+      targetPatch: targets => { targets[0].shield = -1; },
+      expectedField: 'shield/reviveShield',
+      expectedTargetIndex: 0
+    },
+    {
+      label: 'unresolved shield damage state',
+      targetPatch: targets => { delete targets[0].oathShieldLayer; },
+      expectedField: 'shieldDamageState',
+      expectedTargetIndex: 0
+    },
+    {
+      label: 'missing combat class',
+      targetPatch: targets => { targets[0].class = ''; },
+      expectedField: 'class',
+      expectedTargetIndex: 0
+    },
+    {
+      label: 'missing Saint-specific trigger state',
+      targetPatch: targets => {
+        targets[0].class = 'Saint';
+        delete targets[0].miracleThreadUsed;
+      },
+      expectedField: 'miracleThreadUsed',
+      expectedTargetIndex: 0
+    },
+    {
+      label: 'missing Assassin evasion outcome',
+      provider: () => ({ slashBase: 10, turnBonus: 1, evasionRolls: {} }),
+      expectedField: 'evasionRolls',
+      expectedTargetIndex: 1
+    }
+  ];
+  for (const scenario of cases) {
+    const { afterAssert, ...preflightScenario } = scenario;
+    assertChaosEruptionPreflightError({
+      ...preflightScenario,
+      afterAssert: afterAssert || scenario.provider?.afterAssert || (() => {})
+    });
+  }
+}
+
 
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
