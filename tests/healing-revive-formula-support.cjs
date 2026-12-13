@@ -443,6 +443,79 @@ async function main() {
   assert.equal(skillHealPoisonGetterCalls, 0,
     'Heal validates the Poison property descriptor without invoking its getter');
 
+  // The Heal option record itself is also an own-data boundary. The full
+  // pre-Poison multiplier must be a supplied own data value; inherited and
+  // accessor-backed alternatives are unavailable and cannot execute getters.
+  for (const [field, code] of [
+    ['healMultiplier', 'STRATEGY_HEAL_OPTIONS_INVALID'],
+    ['rate', 'STRATEGY_HEAL_OPTIONS_INVALID'],
+    ['source', 'STRATEGY_HEAL_OPTIONS_INVALID']
+  ]) {
+    const target = makeCombatant('skill-heal-option-accessor-' + field, 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    let getterCalls = 0;
+    const options = {
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    };
+    Object.defineProperty(options, field, {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return field === 'rate' ? 0.05 : 'synthetic'; }
+    });
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applySkillHeal(target, options),
+      error => error.code === code && error.field === field);
+    assert.equal(getterCalls, 0, field + ' option accessor is never invoked');
+    assert.deepEqual(target, before, field + ' option accessor rejects before target mutation');
+  }
+
+  {
+    const target = makeCombatant('skill-heal-option-inherited', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    let inheritedGetterCalls = 0;
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'healMultiplier', {
+      get() { inheritedGetterCalls += 1; return 1.3; }
+    });
+    const options = Object.assign(Object.create(prototype), {
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    });
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applySkillHeal(target, options),
+      error => error.code === 'STRATEGY_HEAL_OPTIONS_INVALID' && error.field === 'healMultiplier');
+    assert.equal(inheritedGetterCalls, 0, 'inherited multiplier getter is never invoked');
+    assert.deepEqual(target, before, 'inherited multiplier rejects before target mutation');
+  }
+
+  {
+    const target = makeCombatant('skill-heal-option-proxy', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    let trapCalls = 0;
+    const options = new Proxy({
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    }, {
+      getOwnPropertyDescriptor(object, key) {
+        if (key === 'healMultiplier') {
+          trapCalls += 1;
+          throw new Error('private Heal options reflection trap');
+        }
+        return Reflect.getOwnPropertyDescriptor(object, key);
+      }
+    });
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applySkillHeal(target, options),
+      error => error.code === 'STRATEGY_HEAL_OPTIONS_INVALID' && error.field === 'healMultiplier');
+    assert.equal(trapCalls, 1, 'Proxy descriptor exceptions are normalized without leaking thrown values');
+    assert.deepEqual(target, before, 'Proxy reflection failure rejects before target mutation');
+  }
+
   // A named cleanse clears both clock and compatibility projection.
   const poisonCleanseOwner = makeCombatant('poison-cleanse-owner', 'ally', {
     className: 'Saint'
@@ -740,6 +813,71 @@ async function main() {
   );
   assert.deepEqual(inheritedOnlyTarget, inheritedOnlyBefore,
     'inherited fields do not satisfy the own-input contract');
+
+  // Own amount/source accessors and inherited values must not execute during
+  // the already-applied/raw logged-heal boundary.
+  for (const field of ['input', 'source']) {
+    const target = makeCombatant('logged-heal-option-accessor-' + field, 'ally', { hp: 200 });
+    let getterCalls = 0;
+    const options = { input: 20 };
+    Object.defineProperty(options, field, {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return field === 'input' ? 20 : 'synthetic'; }
+    });
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applyLoggedHeal(target, options),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INVALID' && error.field === field);
+    assert.equal(getterCalls, 0, field + ' getter is never invoked');
+    assert.deepEqual(target, before, field + ' accessor rejects before target mutation');
+  }
+
+  {
+    const target = makeCombatant('logged-heal-applied-accessor', 'ally', { hp: 200 });
+    let getterCalls = 0;
+    const options = {};
+    Object.defineProperty(options, 'healed', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 20; }
+    });
+    assert.throws(() => api.effects.applyLoggedHeal(target, options),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INVALID' && error.field === 'healed');
+    assert.equal(getterCalls, 0, 'already-applied healed getter is never invoked');
+    assert.equal(target.hp, 200);
+  }
+
+  {
+    const target = makeCombatant('logged-heal-inherited-unused', 'ally', { hp: 200 });
+    let getterCalls = 0;
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'input', {
+      get() { getterCalls += 1; return 20; }
+    });
+    const options = Object.assign(Object.create(prototype), { healed: 20 });
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applyLoggedHeal(target, options),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INVALID' && error.field === 'input');
+    assert.equal(getterCalls, 0, 'inherited unused input getter is never invoked');
+    assert.deepEqual(target, before, 'inherited unused input rejects before target mutation');
+  }
+
+  {
+    const target = makeCombatant('logged-heal-proxy-options', 'ally', { hp: 200 });
+    let trapCalls = 0;
+    const options = new Proxy({ input: 20 }, {
+      getOwnPropertyDescriptor(object, key) {
+        if (key === 'input') {
+          trapCalls += 1;
+          throw new Error('private logged Heal reflection trap');
+        }
+        return Reflect.getOwnPropertyDescriptor(object, key);
+      }
+    });
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applyLoggedHeal(target, options),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INVALID' && error.field === 'input|healed');
+    assert.equal(trapCalls, 1, 'logged Heal Proxy descriptor exception is normalized');
+    assert.deepEqual(target, before, 'Proxy reflection failure rejects before target mutation');
+  }
 
   for (const [input, code] of invalidLoggedHealInputs) {
     const target = makeCombatant('invalid-logged-heal-' + code + '-' + Object.keys(input).join('-'), 'ally', {
