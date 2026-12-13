@@ -4822,6 +4822,21 @@ async function main() {
     // the live Poison hypothesis consumer from guessing an alias precedence.
     payload.last_log_id = 16;
     payload.new_logs = [{
+      id: 15,
+      datetime: 'private-valid-poison-event-datetime',
+      content: 'private-valid-poison-event-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_VALID_POISON_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_VALID_POISON_TARGET' },
+        skill: { name: 'PRIVATE_VALID_POISON_SKILL' },
+        formula: {
+          effect: 'Poison',
+          duration_full_turns: 3,
+          privateFormulaField: 'PRIVATE_VALID_POISON_FORMULA'
+        }
+      }
+    }, {
       id: 16,
       datetime: 'private-ambiguous-event-datetime',
       content: 'private-ambiguous-event-content',
@@ -4840,6 +4855,7 @@ async function main() {
       }
     }];
     let ambiguousPoisonEventEvidence = null;
+    let ambiguousPoisonHypothesisSet = undefined;
     let ambiguousPoisonSubmitCalls = 0;
     const ambiguousPoisonTransportResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -4847,7 +4863,7 @@ async function main() {
       myBattleSide: 'ally',
       matchId: 7001,
       lastLogId: 16,
-      sinceLogId: 15,
+      sinceLogId: 14,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
         gameClientState.buildGameClientNativeEngineInput({
@@ -4856,10 +4872,11 @@ async function main() {
       legalActionsProvider: (roster, actorId, context) => provider(roster, actorId, context),
       hypothesisAnalysisProvider(options) {
         ambiguousPoisonEventEvidence = options.eventEvidence;
-        return LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+        ambiguousPoisonHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
           ...options,
           decisionModule: LiveHypothesisDecision
         });
+        return ambiguousPoisonHypothesisSet;
       },
       chooseMove({ legalActions }) {
         return { chosenAction: legalActions[0] };
@@ -4873,8 +4890,17 @@ async function main() {
     });
     assert.equal(ambiguousPoisonTransportResult.status, 'shadow_only');
     assert.ok(ambiguousPoisonEventEvidence);
-    assert.equal(ambiguousPoisonEventEvidence.effectObservations.length, 1);
-    const [ambiguousPoisonEvent] = ambiguousPoisonEventEvidence.effectObservations;
+    assert.equal(ambiguousPoisonEventEvidence.effectObservations.length, 2);
+    assert.equal(ambiguousPoisonEventEvidence.logRows.length, 2);
+    const validPoisonEvent = ambiguousPoisonEventEvidence.effectObservations
+      .find(row => row.logId === 15);
+    assert.ok(validPoisonEvent);
+    assert.equal(validPoisonEvent.effect, 'Poison');
+    assert.equal(validPoisonEvent.durationFullTurns, 3);
+    assert.equal(validPoisonEvent.effectSource.status, 'single_field');
+    const ambiguousPoisonEvent = ambiguousPoisonEventEvidence.effectObservations
+      .find(row => row.logId === 16);
+    assert.ok(ambiguousPoisonEvent);
     assert.equal(ambiguousPoisonEvent.effect, null);
     assert.equal(ambiguousPoisonEvent.durationFullTurns, null);
     assert.deepEqual(ambiguousPoisonEvent.effectSource, {
@@ -4902,25 +4928,8 @@ async function main() {
       ['field', 'fieldState', 'fieldStates', 'status']);
     assert.deepEqual(Object.keys(ambiguousPoisonEvent.durationFullTurnsSource).sort(),
       ['field', 'fieldState', 'fieldStates', 'status']);
-    const noPoisonHypothesis = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
-      matchId: 7001,
-      turnNo: 4,
-      actorId: 'self',
-      currentRoster: [
-        { id: 'self', side: 'ally', position: 1, hp: 100, alive: true },
-        { id: 'recipient', side: 'ally', position: 2, hp: 80, alive: true },
-        { id: 'attacker', side: 'enemy', position: 1, hp: 100, alive: true }
-      ],
-      nativeIdToBattleKey: {
-        self: 'ally:1',
-        recipient: 'ally:2',
-        attacker: 'enemy:1'
-      },
-      eventEvidence: ambiguousPoisonEventEvidence,
-      decisionModule: LiveHypothesisDecision
-    });
-    assert.equal(noPoisonHypothesis, null,
-      'ambiguous event identity/duration cannot create a Poison hypothesis world');
+    assert.equal(ambiguousPoisonHypothesisSet, null,
+      'the real R245 callback provider must refuse a partial Poison world set when a second same-response event has ambiguous source aliases');
     const ambiguousProjectionText = JSON.stringify(ambiguousPoisonEvent);
     for (const secret of [
       'PRIVATE_AMBIGUOUS_ACTOR', 'PRIVATE_AMBIGUOUS_TARGET', 'PRIVATE_AMBIGUOUS_SKILL',
