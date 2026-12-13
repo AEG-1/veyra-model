@@ -709,4 +709,67 @@ for (const [label, configure, path] of [
     'match-identity reflection failure must not inspect the thrown value');
 }
 
+
+// The R245 native Engine roster projection must preserve exact own-data Bleed
+// counters and record absence/accessor/inherited states without reading them.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.bleedStacks = 2;
+  enemyRow.bleedTurns = 8;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.bleedStacks, 2);
+  assert.equal(enemy.bleedTurns, 8);
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'number_positive');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'number_positive');
+}
+
+{
+  const payload = battlePayload();
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'absent');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'absent');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
+}
+
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(enemyRow, 'bleedTurns', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Bleed source accessor must not execute');
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'accessor');
+  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  Object.setPrototypeOf(enemyRow, { bleedStacks: 2 });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'inherited');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
