@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 62601,
-      "sha256": "e81e4e2b77f9342ffabbb0e4c01ab72431fc1ba592feb3b4ceb400c3a64b2615",
+      "bytes": 49901,
+      "sha256": "c09c10f8297afa8d32d3b34e650c2b4c4e1af732a7baab9e240660ca2a2c40ab",
       "added": true
     },
     {
@@ -218,8 +218,8 @@
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
       "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
-      "bytes": 22018,
-      "sha256": "53f017bffdac80b4d620c02a3220859572fd867ec207e8bf95e4dbf9c2c36509",
+      "bytes": 24444,
+      "sha256": "c05806ab9f14cac9971106f1588d7ec8a1bd41a38363eba4e3b692f2e12b64f2",
       "added": true
     },
     {
