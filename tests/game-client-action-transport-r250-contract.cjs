@@ -5819,6 +5819,205 @@ async function main() {
   }
 
   const currentGetRevive = currentGetReviveCase();
+
+  // The post-builder live-roster comparison must consume a descriptor-only
+  // projection of the exact same response. The R244 builder below is
+  // deliberately bypassed: this exercises the later R245 reread itself.
+  async function assertLiveRosterProjectionRejected(payload, expectedPath, label, readCount = () => 0) {
+    let legalProviderCalls = 0;
+    let chooserCalls = 0;
+    let submitCalls = 0;
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: () => {
+        legalProviderCalls += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        chooserCalls += 1;
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          return { status: 'unexpected_submission' };
+        }
+      }
+    }), error => error
+      && error.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+      && error.path === expectedPath,
+    label + ': malformed same-response roster data must reject with the fixed field path');
+    assert.equal(readCount(), 0, label + ': no caller getter/coercion may execute');
+    assert.equal(legalProviderCalls, 0, label + ': invalid live roster must reject before legal candidate construction');
+    assert.equal(chooserCalls, 0, label + ': invalid live roster must reject before candidate ranking');
+    assert.equal(submitCalls, 0, label + ': invalid live roster must never reach the transport seam');
+  }
+  const hostileRosterPayload = () => structuredClone(currentGetRevive.payload);
+
+  // Own accessors on each consumed boundary are rejected by descriptors, not
+  // invoked while the response is compared with the already-built Engine view.
+  {
+    const payload = hostileRosterPayload();
+    let getterCalls = 0;
+    const row = payload.teams.ally.players_by_num['2'];
+    Object.defineProperty(row, 'hp', {
+      configurable:true, enumerable:true,
+      get() { getterCalls += 1; return 0; }
+    });
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally.players_by_num.2.hp', 'own row HP accessor', () => getterCalls);
+  }
+  {
+    const payload = hostileRosterPayload();
+    let getterCalls = 0;
+    Object.defineProperty(payload.teams.ally, 'players_by_num', {
+      configurable:true, enumerable:true,
+      get() { getterCalls += 1; return {}; }
+    });
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally.players_by_num', 'own players_by_num accessor', () => getterCalls);
+  }
+  {
+    const payload = hostileRosterPayload();
+    let getterCalls = 0;
+    const teams = payload.teams;
+    delete teams.ally;
+    const prototype = Object.create(Object.getPrototypeOf(teams));
+    Object.defineProperty(prototype, 'ally', {
+      get() { getterCalls += 1; return { players_by_num:{} }; }
+    });
+    Object.setPrototypeOf(teams, prototype);
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally', 'inherited team side accessor', () => getterCalls);
+  }
+  {
+    const payload = hostileRosterPayload();
+    let getterCalls = 0;
+    const players = payload.teams.ally.players_by_num;
+    const originalRow = players['2'];
+    Object.defineProperty(players, '2', {
+      configurable:true, enumerable:true,
+      get() { getterCalls += 1; return originalRow; }
+    });
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally.players_by_num.2', 'own roster slot accessor', () => getterCalls);
+  }
+  {
+    const payload = hostileRosterPayload();
+    let getterCalls = 0;
+    const row = payload.teams.ally.players_by_num['2'];
+    delete row.alive;
+    const prototype = Object.create(Object.getPrototypeOf(row));
+    Object.defineProperty(prototype, 'alive', {
+      get() { getterCalls += 1; return false; }
+    });
+    Object.setPrototypeOf(row, prototype);
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally.players_by_num.2.alive', 'inherited row life-state accessor', () => getterCalls);
+  }
+
+  // Object/function values are refused before Number()/String() can invoke
+  // their coercion hooks on consumed response fields.
+  {
+    const payload = hostileRosterPayload();
+    let coercions = 0;
+    payload.teams.ally.players_by_num['2'].tokens = {
+      [Symbol.toPrimitive]() { coercions += 1; return 40; },
+      valueOf() { coercions += 1; return 40; },
+      toString() { coercions += 1; return '40'; }
+    };
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally.players_by_num.2.tokens', 'object-valued token balance', () => coercions);
+  }
+  {
+    const payload = hostileRosterPayload();
+    let coercions = 0;
+    function hostileRole() {}
+    hostileRole.toString = () => { coercions += 1; return 'Cleric'; };
+    payload.teams.ally.players_by_num['1'].role = hostileRole;
+    // A nonempty advanced_class_name means role is not consumed. The future
+    // field must remain unobserved for the actor row.
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally.players_by_num.2.key', 'independent missing required-key control',
+      () => coercions);
+    assert.equal(coercions, 0,
+      'unconsumed fallback role data must not be stringified when advanced_class_name is present');
+  }
+
+  // Enumeration and descriptor traps may run, but thrown values are not read
+  // and ordinary Proxy get traps must remain unused.
+  {
+    const payload = hostileRosterPayload();
+    let nestedThrownMessageReads = 0;
+    let proxyGetCalls = 0;
+    const reflectionError = {};
+    Object.defineProperty(reflectionError, 'message', {
+      get() { nestedThrownMessageReads += 1; return 'private reflection detail'; }
+    });
+    const players = payload.teams.ally.players_by_num;
+    payload.teams.ally.players_by_num = new Proxy(players, {
+      get(_target, key) {
+        proxyGetCalls += 1;
+        throw new Error('players_by_num must not be read through ordinary gets');
+      },
+      ownKeys() { throw reflectionError; }
+    });
+    await assertLiveRosterProjectionRejected(payload,
+      'teams.ally.players_by_num', 'players map own-key reflection exception',
+      () => nestedThrownMessageReads + proxyGetCalls);
+    assert.equal(nestedThrownMessageReads, 0,
+      'properties on the thrown ownKeys value are never inspected');
+  }
+  {
+    const payload = hostileRosterPayload();
+    let proxyGetCalls = 0;
+    const row = payload.teams.ally.players_by_num['2'];
+    payload.teams.ally.players_by_num['2'] = new Proxy(row, {
+      get() {
+        proxyGetCalls += 1;
+        throw new Error('live roster row must not use ordinary property reads');
+      }
+    });
+    // The native bridge remains the unmodified exact response projection;
+    // changing page HP causes the later comparison to reject after descriptor
+    // snapshotting, without executing the row Proxy's get trap.
+    row.hp = 1;
+    let legalProviderCalls = 0;
+    let chooserCalls = 0;
+    let submitCalls = 0;
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: () => {
+        legalProviderCalls += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        chooserCalls += 1;
+        return { chosenAction: legalActions[0] };
+      },
+      transport: { async submit() { submitCalls += 1; } }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_HP_MISMATCH',
+    'valid descriptor-only row proxy retains the existing HP mismatch behavior');
+    assert.equal(proxyGetCalls, 0, 'live row comparison must not execute Proxy get traps');
+    assert.equal(legalProviderCalls, 0);
+    assert.equal(chooserCalls, 0);
+    assert.equal(submitCalls, 0);
+  }
+
   const currentGetReviveActor = currentGetRevive.bridge.roster
     .find(unit => unit.id === currentGetRevive.bridge.actorId);
   const currentGetReviveTarget = currentGetRevive.bridge.roster
