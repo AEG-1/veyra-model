@@ -916,11 +916,6 @@ for (const invalid of [
   assert.equal(Object.hasOwn(input.currentRoster[1], 'poisonTurns'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedStacks'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedTurns'), false);
-  assert.equal(ranking.recommendation.mechanicCoverageComplete, false);
-  assert.deepEqual(ranking.recommendation.unmodeledMechanics, combined.coverage.unmodeledMechanics);
-  assert.equal(Object.hasOwn(ranking.recommendation, 'worstCaseScore'), false,
-    'the conditional modeled-world recommendation must not claim global worst-case coverage');
-
   const legalActions = [
     { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
     { actionId: 'guard', actorId: 'paladin-1', skill: { name: 'Guard' }, kind: 'atk', targetId: 'paladin-1' }
@@ -942,6 +937,10 @@ for (const invalid of [
   assert.equal(ranking.recommendation.candidateHandle, 'candidate:0');
   assert.equal(ranking.recommendation.conditionalModeledScore, 0.6);
   assert.equal(ranking.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(ranking.recommendation.mechanicCoverageComplete, false);
+  assert.deepEqual(ranking.recommendation.unmodeledMechanics, combined.coverage.unmodeledMechanics);
+  assert.equal(Object.hasOwn(ranking.recommendation, 'worstCaseScore'), false,
+    'the conditional modeled-world recommendation must not claim global worst-case coverage');
   assert.equal(ranking.rankedCandidates.every(row => row.worstCaseScore === null), true,
     'an incomplete mechanic inventory cannot be reported as a worst-case score');
   assert.equal(ranking.rankedCandidates.every(row => Number.isFinite(row.evaluatedMinimumScore)), true,
