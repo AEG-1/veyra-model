@@ -1496,6 +1496,115 @@ async function main() {
       'the inherited hp getter must not execute during target lookup');
   }
 
+  // Inherited-field inspection is cycle-safe and bounded. A legal Proxy can
+  // return itself (or an abnormally deep chain) from getPrototypeOf(); neither
+  // case may hang the request builder or degrade into an absent-field fallback.
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let proxy;
+    let prototypeCalls = 0;
+    proxy = new Proxy(row, {
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return proxy;
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'prototype_cycle',
+      'a self-returning roster Proxy prototype must fail closed at the inherited alive boundary'
+    );
+    assert.equal(prototypeCalls, 1,
+      'a repeated Proxy prototype identity is rejected without an unbounded walk');
+  }
+
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let deepPrototype = Object.create(null);
+    for (let index = 0; index < 130; index += 1) {
+      deepPrototype = Object.create(deepPrototype);
+    }
+    let prototypeCalls = 0;
+    const proxy = new Proxy(row, {
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return deepPrototype;
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'prototype_depth_limit',
+      'an over-depth roster prototype chain must fail closed'
+    );
+    assert.equal(prototypeCalls, 1,
+      'the Proxy boundary is inspected once before the bounded depth refusal');
+  }
+
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let thrownCodeGetterCalls = 0;
+    const thrownValue = {};
+    Object.defineProperty(thrownValue, 'code', {
+      get() {
+        thrownCodeGetterCalls += 1;
+        return 'caller-controlled';
+      }
+    });
+    const proxy = new Proxy(row, {
+      getPrototypeOf() {
+        throw thrownValue;
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'reflection_error',
+      'a thrown prototype reflection value must become a fixed own-data diagnostic'
+    );
+    assert.equal(thrownCodeGetterCalls, 0,
+      'reflection-thrown values are never inspected during R245 error normalization');
+  }
+
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let thrownCodeGetterCalls = 0;
+    const thrownValue = {};
+    Object.defineProperty(thrownValue, 'code', {
+      get() {
+        thrownCodeGetterCalls += 1;
+        return 'caller-controlled';
+      }
+    });
+    const proxy = new Proxy(row, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'alive') throw thrownValue;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'reflection_error',
+      'a thrown own-descriptor reflection value must become a fixed own-data diagnostic'
+    );
+    assert.equal(thrownCodeGetterCalls, 0,
+      'own-descriptor reflection exceptions are never inspected');
+  }
+
   // Valid own-data rosters still materialize the exact existing request.
   assert.equal(buildRequest().action, 'use_skill');
 

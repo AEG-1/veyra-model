@@ -323,26 +323,71 @@ function objectAt(value, path) {
 // Read only own data properties at the R245 trust boundary. Missing/inherited
 // values remain unavailable; accessors fail before a value can execute code.
 function readOwnActionStateField(record, key, path, { rejectInherited = false } = {}) {
-  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  // Descriptor/prototype reflection is an untrusted boundary: a Proxy trap may
+  // execute or throw an arbitrary value. Never inspect that thrown value.
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' descriptor could not be inspected', { path, valueType: 'reflection_error' });
+  }
   if (!descriptor) {
     if (rejectInherited) {
       // A genuinely absent field retains the documented legacy fallback.
-      // A value supplied anywhere on the prototype chain is not absence:
-      // reject it using descriptors so an inherited getter never executes.
-      let prototype = Object.getPrototypeOf(record);
+      // A value supplied anywhere on the prototype chain is not absence.
+      // Bound traversal and detect Proxy-reported cycles so hostile response
+      // objects cannot hang request construction.
+      let prototype;
+      try {
+        prototype = Object.getPrototypeOf(record);
+      } catch {
+        fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+          path + ' prototype chain could not be inspected',
+          { path, valueType: 'reflection_error' });
+      }
+      const seenPrototypes = new Set([record]);
+      let prototypeDepth = 0;
       while (prototype !== null) {
-        if (Object.getOwnPropertyDescriptor(prototype, key)) {
+        if (seenPrototypes.has(prototype)) {
           fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
-            path + ' must be an own data property', { path });
+            path + ' prototype chain contains a cycle',
+            { path, valueType: 'prototype_cycle' });
         }
-        prototype = Object.getPrototypeOf(prototype);
+        if (prototypeDepth >= 128) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' prototype chain exceeds the inspection limit',
+            { path, valueType: 'prototype_depth_limit' });
+        }
+        seenPrototypes.add(prototype);
+        prototypeDepth += 1;
+
+        let inherited;
+        try {
+          inherited = Object.getOwnPropertyDescriptor(prototype, key);
+        } catch {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' prototype descriptor could not be inspected',
+            { path, valueType: 'reflection_error' });
+        }
+        if (inherited) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' must be an own data property', { path, valueType: 'inherited' });
+        }
+        try {
+          prototype = Object.getPrototypeOf(prototype);
+        } catch {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' prototype chain could not be inspected',
+            { path, valueType: 'reflection_error' });
+        }
       }
     }
     return undefined;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
     fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
-      path + ' must be an own data property', { path });
+      path + ' must be an own data property', { path, valueType: 'accessor' });
   }
   return descriptor.value;
 }
