@@ -1765,9 +1765,13 @@ function rejectRiderOutcomeSnapshot() {
 }
 
 function snapshotRiderOutcomeNode(value, state, depth) {
+  if (typeof value === 'string') {
+    state.stringUnits += value.length;
+    if (value.length > 8192 || state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
+    return value;
+  }
   if (value === null || value === undefined
-      || typeof value === 'string' || typeof value === 'boolean'
-      || typeof value === 'number') {
+      || typeof value === 'boolean' || typeof value === 'number') {
     return value;
   }
   if (typeof value !== 'object' || depth > 8) rejectRiderOutcomeSnapshot();
@@ -1788,7 +1792,9 @@ function snapshotRiderOutcomeNode(value, state, depth) {
 
       const keys = Reflect.ownKeys(value);
       for (const key of keys) {
-        if (typeof key !== 'string') rejectRiderOutcomeSnapshot();
+        if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
+        state.stringUnits += key.length;
+        if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
         if (key === 'length') continue;
         if (!/^(0|[1-9][0-9]*)$/.test(key)) rejectRiderOutcomeSnapshot();
         const index = Number(key);
@@ -1817,7 +1823,9 @@ function snapshotRiderOutcomeNode(value, state, depth) {
     if (keys.length > 32) rejectRiderOutcomeSnapshot();
     const copy = Object.create(null);
     for (const key of keys) {
-      if (typeof key !== 'string') rejectRiderOutcomeSnapshot();
+      if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
+      state.stringUnits += key.length;
+      if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       if (!descriptor || !descriptor.enumerable
           || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -1836,7 +1844,7 @@ function snapshotRiderOutcomes(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) {
       rejectRiderOutcomeSnapshot();
     }
-    return snapshotRiderOutcomeNode(value, { nodes: 0, ancestors: new Set() }, 0);
+    return snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: new Set() }, 0);
   } catch (error) {
     const invalid = new TypeError('riderOutcomes must be a bounded own-data record/array graph');
     invalid.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
