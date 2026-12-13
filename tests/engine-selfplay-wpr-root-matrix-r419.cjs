@@ -418,13 +418,40 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     policyConfigSha256,
     epochs: 500
   });
+  let accessorTrainerOptionReads = 0;
+  const accessorTrainerOptions = Object.defineProperties({}, {
+    epochs: { enumerable: true, get() { accessorTrainerOptionReads++; return 500; } },
+    learningRate: { enumerable: true, value: 0.05 },
+    lambda: { enumerable: true, value: 0.01 }
+  });
+  assert.throws(() => Pipeline.fitCrossFittedWprCalibration({
+    model,
+    rollouts: trainingRollouts,
+    featureNames: ['signal'],
+    policy: { id: policyId, version: policyVersion, configSha256: policyConfigSha256 },
+    trainingOptions: accessorTrainerOptions,
+    method: 'platt'
+  }), error => error?.code === 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID',
+  'an accessor-backed trainer option is rejected without invoking its getter');
+  assert.equal(accessorTrainerOptionReads, 0);
+
+  let proxyTrainerOptionReads = 0;
+  const proxyTrainerOptions = new Proxy({ epochs: 500 }, {
+    get(target, key, receiver) {
+      proxyTrainerOptionReads++;
+      return Reflect.get(target, key, receiver);
+    }
+  });
   const calibration = R419.fitWprPopulationCalibration({
     model,
     trainingRollouts,
     domainContract,
     method: 'platt',
-    trainingOptions: { epochs: 500 }
+    trainingOptions: proxyTrainerOptions
   });
+  assert.equal(proxyTrainerOptionReads, 0,
+    'calibration trainer options are captured from own data descriptors, not ordinary Proxy [[Get]]');
+
 
   // Bind the calibration receipt back to the exact training root/hash set
   // and its cluster mapping, not just the number or names of clusters.
