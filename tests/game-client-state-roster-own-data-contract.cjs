@@ -679,4 +679,34 @@ for (const [label, configure, path] of [
   assert.equal(state.teams.enemy.length, 1);
 }
 
+// The shared same-response match-identity resolver is an adjacent consumer
+// of the R244 envelope. Its nested match identity descriptor reflection must
+// also normalize arbitrary Proxy failures without inspecting thrown values.
+{
+  const payload = battlePayload();
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('match identity thrown code getter must not execute');
+    }
+  });
+  const originalMatch = payload.match;
+  payload.match = new Proxy(originalMatch, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'match_id') throw thrown;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_MATCH_IDENTITY_INVALID'
+      && error.field === 'match.match_id'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0,
+    'match-identity reflection failure must not inspect the thrown value');
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
