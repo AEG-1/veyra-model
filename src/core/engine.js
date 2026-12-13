@@ -177,6 +177,14 @@ function snapshotStatusProcConfig(procConfig) {
       error.field = field;
       throw error;
     };
+    if (snapshot.name != null
+        && !['string', 'number', 'boolean', 'bigint'].includes(typeof snapshot.name)) {
+      reject('name', 'Proc name must be a primitive label');
+    }
+    if (snapshot.chance != null && Number.isFinite(snapshot.chance)
+        && (snapshot.chance < 0 || snapshot.chance > 1)) {
+      reject('chance', 'Trigger probability must be in [0,1]');
+    }
     if (effect === 'poison') {
       const turns = snapshot.duration || 3;
       if (!Number.isSafeInteger(turns) || turns < 1) {
@@ -197,7 +205,7 @@ function snapshotStatusProcConfig(procConfig) {
         reject('duration', 'Frostfire requires a positive integer duration');
       }
       if (snapshot.totalDamage != null
-          && (!Number.isSafeInteger(snapshot.totalDamage) || snapshot.totalDamage < 0)) {
+          && (!Number.isInteger(snapshot.totalDamage) || snapshot.totalDamage < 0)) {
         reject('totalDamage', 'Frostfire totalDamage must be a nonnegative safe integer');
       }
       if (snapshot.totalDamage == null && snapshot.rate != null
