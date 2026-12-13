@@ -148,6 +148,25 @@ function coercionSentinel(counter, label) {
   assert.ok(before, 'the fixture is a JSON-shaped response');
 }
 
+// The native bridge uses role only as a fallback when no advanced class
+// is available. A populated advanced_class_name must prevent role reads in
+// both normalization and source-field provenance construction.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  const counter = { count: 0 };
+  attachGetter(row, 'role', counter, 'unused-role');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.class, 'Warrior');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'role'), false);
+  assert.equal(counter.count, 0, 'unused role accessor must remain unobserved by the native bridge');
+}
+
 // Slot accessors previously executed in Object.entries(players_by_num).
 {
   const payload = battlePayload();
