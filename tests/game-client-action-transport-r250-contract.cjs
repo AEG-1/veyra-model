@@ -7351,6 +7351,73 @@ async function main() {
       'event propagation remains read-only/shadow-only');
   }
 
+  // The R246 adapter recognizes both Poison and Bleed, and the browser
+  // transport must preserve those typed effect identities in its sanitized
+  // event projection. This exercises a real same-response status log through
+  // runGameClientEngineTurn(), not a manually constructed provider row.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    payload.last_log_id = 13;
+    payload.new_logs = [{
+      id: 13,
+      datetime: 'synthetic-bleed-refresh-event',
+      details: {
+        kind: 'status',
+        actor: { key: 'ally:1', side: 'ally' },
+        target: { key: 'enemy:1', side: 'enemy' },
+        formula: {
+          effect: 'Bleed',
+          duration_full_turns: 2
+        }
+      }
+    }];
+    let capturedEventEvidence = null;
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: () => currentGetRevive.legalActions,
+      chooseMove(input) {
+        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      },
+      hypothesisAnalysisProvider(options) {
+        hypothesisCalls += 1;
+        capturedEventEvidence = options.eventEvidence;
+        return null;
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1,
+      'the R246 Bleed event reached the actual browser hypothesis consumer');
+    const bleedEvent = capturedEventEvidence?.effectObservations?.find(row => row.logId === 13);
+    assert.ok(bleedEvent,
+      'the same-response R246 status event is present in sanitized browser evidence');
+    assert.equal(bleedEvent.kind, 'status');
+    assert.equal(bleedEvent.effect, 'Bleed',
+      'the browser transport must not collapse Bleed to a null/unknown effect');
+    assert.equal(bleedEvent.durationFullTurns, 2);
+    assert.equal(bleedEvent.temporalScope,
+      'event_application_or_refresh_requires_lifecycle_reducer');
+    assert.equal(bleedEvent.effectSource?.status, 'single_field');
+    assert.equal(bleedEvent.durationFullTurnsSource?.field, 'duration_full_turns');
+    assert.equal(submitCalls, 0);
+    assert.equal(result.submission.requestSent, false,
+      'event propagation remains read-only/shadow-only');
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
