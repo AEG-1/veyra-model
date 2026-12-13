@@ -129,6 +129,47 @@ function expectSnapshotRejection(label, transition, readCount, field) {
     { formula }, () => getterReads, 'formula.after');
 }
 
+// Proxy reflection traps may execute, but a thrown descriptor/has trap must
+// be normalized to the same fixed field error before the exchange mutates.
+// No guarantee is made that Proxy traps themselves can be suppressed.
+{
+  let reflectionCalls = 0;
+  const transition = new Proxy({}, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'formula') {
+        reflectionCalls += 1;
+        throw new Error('proxy transition descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  expectSnapshotRejection('top-level proxy descriptor exception',
+    transition, () => 0, 'formula');
+  assert.equal(reflectionCalls, 1,
+    'top-level descriptor traps may execute but their exceptions are normalized');
+}
+
+{
+  let reflectionCalls = 0;
+  const formula = new Proxy({
+    before: 50,
+    max: 100,
+    consumed_before_gain: false
+  }, {
+    has(target, key) {
+      if (key === 'after') {
+        reflectionCalls += 1;
+        throw new Error('proxy formula has trap');
+      }
+      return Reflect.has(target, key);
+    }
+  });
+  expectSnapshotRejection('nested formula proxy has exception',
+    { formula }, () => 0, 'formula.after');
+  assert.equal(reflectionCalls, 1,
+    'nested has traps may execute but their exceptions are normalized');
+}
+
 // The captured-formula branch does not consume ordinary action operands.
 // Preserve the previous behavior of ignoring them, even when they are accessors.
 {
