@@ -1665,6 +1665,41 @@ async function runGameClientEngineTurn({
   // Capture the untrusted same-response roster before a page adapter callback can
   // mutate it or introduce a getter that would affect the native/live comparison.
   const liveUnitsByKey = snapshotGameClientLiveRosterByKey(payload);
+  // Bind the current-viewer skill inventory from the same response before the
+  // page adapter receives the mutable payload. A callback may supply native
+  // roster mappings, but must not be able to replace the private skill
+  // descriptors later treated as same-response R385/R423 evidence.
+  const descriptorState = gameClientState.normalizeGameClientBattleState(payload, {
+    myBattleSide, pageUserId,
+    ...(Array.isArray(pageLayout?.ally) ? { allyLayout: pageLayout.ally } : {}),
+    ...(Array.isArray(pageLayout?.enemy) ? { enemyLayout: pageLayout.enemy } : {}),
+    ...(typeof isSoloBattle === 'boolean' ? { isSoloBattle } : {})
+  });
+  const rootConstruction = Object.freeze({
+    matchId: matchIdentity.matchIdString,
+    lastLogId: cursorEvidence.lastLogId,
+    turnNo: turn.turnNo,
+    // turn.turnKey is validated from the response before engineInputProvider;
+    // the provider's actorBattleKey is checked against it immediately below.
+    actorBattleKey: turn.turnKey,
+    viewerUserId: descriptorState.me.userId,
+    viewerSide: myBattleSide,
+    pageUserId: String(pageUserId),
+    pageUserIdType: typeof pageUserId
+  });
+  const currentViewerSkillDescriptorBinding =
+    CurrentViewerSkillDescriptorMetadataR422.createCurrentViewerSkillDescriptorBinding({
+      ...rootConstruction,
+      skills: descriptorState.me.skills.map(skill => ({
+        id: skill.id,
+        name: skill.name,
+        targetType: skill.targetType,
+        tokenCost: skill.tokenCost,
+        resourceCost: skill.resourceCost,
+        requiresFullResource: skill.requiresFullResource,
+        descriptorMetadata: skill.descriptorMetadata
+      }))
+    });
   const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
   assertGameClientActionLifecycleActive(shouldContinue);
   objectAt(engineInput, 'engineInput');
@@ -1770,39 +1805,6 @@ async function runGameClientEngineTurn({
       actorId, actorFound: Boolean(actor), actorSide: actor?.side ?? null, actorAlive: actor?.alive ?? null, actorHp: actor?.hp ?? null
     });
   }
-  // Build the R420 descriptor binding from the exact state response and the
-  // cursor/turn identity already validated by R245. The R385/R423/R447
-  // providers require this same-response root so cached or page-supplied
-  // descriptor data cannot cross account, match, turn or cursor boundaries.
-  const descriptorState = gameClientState.normalizeGameClientBattleState(payload, {
-    myBattleSide, pageUserId,
-    ...(Array.isArray(pageLayout?.ally) ? { allyLayout: pageLayout.ally } : {}),
-    ...(Array.isArray(pageLayout?.enemy) ? { enemyLayout: pageLayout.enemy } : {}),
-    ...(typeof isSoloBattle === 'boolean' ? { isSoloBattle } : {})
-  });
-  const rootConstruction = Object.freeze({
-    matchId: matchIdentity.matchIdString,
-    lastLogId: cursorEvidence.lastLogId,
-    turnNo: turn.turnNo,
-    actorBattleKey,
-    viewerUserId: descriptorState.me.userId,
-    viewerSide: myBattleSide,
-    pageUserId: String(pageUserId),
-    pageUserIdType: typeof pageUserId
-  });
-  const currentViewerSkillDescriptorBinding =
-    CurrentViewerSkillDescriptorMetadataR422.createCurrentViewerSkillDescriptorBinding({
-      ...rootConstruction,
-      skills: descriptorState.me.skills.map(skill => ({
-        id: skill.id,
-        name: skill.name,
-        targetType: skill.targetType,
-        tokenCost: skill.tokenCost,
-        resourceCost: skill.resourceCost,
-        requiresFullResource: skill.requiresFullResource,
-        descriptorMetadata: skill.descriptorMetadata
-      }))
-    });
   const context = {
     ...(engineInput.context && typeof engineInput.context === 'object' ? engineInput.context : {}),
     // These two engine-owned values deliberately follow the spread above:
