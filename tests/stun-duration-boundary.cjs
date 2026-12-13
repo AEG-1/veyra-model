@@ -80,4 +80,149 @@ for (const invalidDuration of [0, null, false, NaN, 1.5, '2']) {
   assert.deepEqual(defender, defenderBefore, 'invalid Stun config must not mutate the target combatant');
 }
 
+
+function applyEngineOathshieldStun(eventKey, overrides = {}) {
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const proc = {
+    name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
+    duration: 2, oathshieldRate: 0.12, oathshieldRecipientId: ally.id, ...overrides
+  };
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55003),
+    procConfig: [proc], combatants: [attacker, defender, ally],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  return { attacker, defender, ally, result };
+}
+
+{
+  const valid = applyEngineOathshieldStun('stun-oathshield-valid');
+  const applied = valid.result.procs.find(row => row.effect === 'stun').applied;
+  assert.equal(valid.defender.stunTurns, 2);
+  assert.equal(applied.oathshield.activated, true);
+  assert.equal(applied.oathshield.recipientId, valid.ally.id);
+  assert.equal(valid.ally.oathShieldLayer.remaining, 12000);
+  assert.equal(valid.attacker.oathShieldCooldown, 3);
+}
+
+for (const [name, overrides, expectedCode] of [
+  ['invalid-rate', { oathshieldRate: 0.20 }, null],
+  ['invalid-profile', { oathshieldBalanceProfile: 'unrecognized' }, 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID'],
+  ['invalid-max-level', { oathshieldMaxLevel: 'true' }, 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID'],
+  ['invalid-recipient-id', { oathshieldRecipientId: {} }, 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID']
+]) {
+  const eventKey = 'stun-oathshield-' + name;
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55004),
+    procConfig: [{
+      name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
+      duration: 2, oathshieldRate: 0.12, oathshieldRecipientId: ally.id, ...overrides
+    }],
+    combatants: [attacker, defender, ally], resourceTransition: null, riderOutcomes: {}
+  }), error => expectedCode
+    ? error.code === expectedCode
+    : error instanceof TypeError && /Oathshield pre-adjustment rate/.test(error.message));
+  assert.deepEqual([attacker, defender, ally], before);
+}
+
+{
+  const eventKey = 'stun-oathshield-accessor-rate';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const proc = {
+    name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
+    duration: 2, oathshieldRecipientId: ally.id
+  };
+  let getterReads = 0;
+  Object.defineProperty(proc, 'oathshieldRate', {
+    enumerable: true, get() { getterReads += 1; return 0.12; }
+  });
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55005), procConfig: [proc],
+    combatants: [attacker, defender, ally], resourceTransition: null, riderOutcomes: {}
+  }), error => error.code === 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID'
+    && error.field === 'oathshieldRate');
+  assert.equal(getterReads, 0);
+  assert.deepEqual([attacker, defender, ally], before);
+}
+
+{
+  const eventKey = 'stun-oathshield-inherited-recipient';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const proc = Object.assign(Object.create({ oathshieldRecipientId: ally.id }), {
+    name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
+    duration: 2, oathshieldRate: 0.12
+  });
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55006), procConfig: [proc],
+    combatants: [attacker, defender, ally], resourceTransition: null, riderOutcomes: {}
+  }), error => error.code === 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID'
+    && error.field === 'oathshieldRecipientId');
+  assert.deepEqual([attacker, defender, ally], before);
+}
+
+{
+  const eventKey = 'stun-oathshield-invalid-duration';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55007),
+    procConfig: [{
+      name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
+      duration: 0, oathshieldRate: 0.12, oathshieldRecipientId: ally.id
+    }],
+    combatants: [attacker, defender, ally], resourceTransition: null, riderOutcomes: {}
+  }), error => error instanceof TypeError && /Stun duration must be a positive integer/.test(error.message));
+  assert.deepEqual([attacker, defender, ally], before);
+}
+
+{
+  const missingRecipient = applyEngineOathshieldStun('stun-oathshield-recipient-required', { oathshieldRecipientId: null });
+  const applied = missingRecipient.result.procs.find(row => row.effect === 'stun').applied;
+  assert.equal(missingRecipient.defender.stunTurns, 2);
+  assert.equal(applied.oathshield.activated, false);
+  assert.equal(applied.oathshield.reason, 'recipient_required');
+}
+
+
+{
+  const eventKey = 'stun-oathshield-wrong-side-recipient';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55008),
+    procConfig: [{
+      name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
+      duration: 2, oathshieldRate: 0.12, oathshieldRecipientId: defender.id
+    }],
+    combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
+  });
+  const applied = result.procs.find(row => row.effect === 'stun').applied;
+  assert.equal(defender.stunTurns, 2);
+  assert.equal(applied.oathshield.activated, false);
+  assert.equal(applied.oathshield.reason, 'recipient_must_be_ally');
+  assert.equal(applied.oathshield.recipientId, defender.id);
+  assert.equal(defender.oathShieldLayer, null);
+  assert.equal(attacker.oathShieldCooldown, 0);
+}
+
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');
