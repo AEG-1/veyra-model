@@ -600,20 +600,46 @@ test('V2 WPR metrics preserve mathematically undefined one-class metrics without
   assert.equal(allPositive.averagePrecisionSkill, null);
   assert.equal(allPositive.calibrationSlope, null);
   assert.equal(allPositive.calibrationIntercept, null);
+
+  const constantScores = makeRows(0, 0.5).map((row, index) => ({
+    ...row, y: index % 2
+  }));
+  const constantScoreMetrics = R419.summarizeWprMetricsV2(constantScores);
+  assert.equal(constantScoreMetrics.prevalence, 0.5);
+  assert.ok(Math.abs(constantScoreMetrics.brier - 0.25) < 1e-12);
+  assert.ok(Math.abs(constantScoreMetrics.logLoss - Math.log(2)) < 1e-12);
+  assert.equal(constantScoreMetrics.rocAuc, 0.5);
+  assert.equal(constantScoreMetrics.averagePrecision, 0.5);
+  assert.equal(constantScoreMetrics.averagePrecisionSkill, 0);
+  assert.equal(constantScoreMetrics.calibrationSlope, null,
+    'constant predictions do not identify a calibration slope');
+  assert.equal(constantScoreMetrics.calibrationIntercept, null);
+  assert.equal(constantScoreMetrics.calibrationFitConverged, false);
 });
 
-test('V2 WPR subgroup evaluation returns a non-estimable one-class disposition without aborting strata', () => {
-  const stratumId = 'all-negative-outcomes';
+test('V2 WPR subgroup evaluation isolates one-class and constant-score strata without aborting predeclared siblings', () => {
+  const singleClassId = 'all-negative-outcomes';
+  const constantScoreId = 'constant-score-mixed-outcomes';
+  const descriptiveOnlyId = 'below-subgroup-floor';
   const splitSha256 = 'a'.repeat(64);
-  const subgroupRows = Array.from({ length: 5000 }, (_, index) => ({
-    observationId: 'v2-subgroup-observation-' + String(index).padStart(5, '0'),
-    cluster: 'v2-subgroup-root-' + String(Math.floor(index / 10)).padStart(3, '0'),
-    y: 0,
-    p: 0.2,
-    rawP: 0.2
-  }));
+  const makeSubgroupRows = (stratumId, count, clusters, outcomeAndPrediction) =>
+    Array.from({ length: count }, (_, index) => {
+      const { y, p } = outcomeAndPrediction(index);
+      return {
+        observationId: stratumId + '-observation-' + String(index).padStart(5, '0'),
+        cluster: stratumId + '-root-' + String(Math.floor(index / (count / clusters))).padStart(3, '0'),
+        y, p, rawP: p
+      };
+    });
+  const singleClassRows = makeSubgroupRows(singleClassId, 5000, 500,
+    () => ({ y: 0, p: 0.2 }));
+  const constantScoreRows = makeSubgroupRows(constantScoreId, 5000, 500,
+    index => ({ y: index % 2, p: 0.5 }));
+  const descriptiveOnlyRows = makeSubgroupRows(descriptiveOnlyId, 300, 30,
+    index => ({ y: index % 2, p: index % 2 ? 0.8 : 0.2 }));
+  const stratumIds = [singleClassId, constantScoreId, descriptiveOnlyId];
   const manifestCore = {
-    predeclaredStrataIds: [stratumId],
+    predeclaredStrataIds: stratumIds,
     finalHoldoutSplitSha256: splitSha256,
     predeclaredBeforeFinalHoldout: true,
     allApplicableStrataEnumerated: true,
@@ -624,31 +650,53 @@ test('V2 WPR subgroup evaluation returns a non-estimable one-class disposition w
     sha256: R419.subgroupManifestSha256V2(manifestCore)
   };
   const report = R419.evaluateWprSubgroupsV2({
-    predeclaredStrataIds: [stratumId],
-    subgroups: [{ stratumId, rows: subgroupRows }],
+    predeclaredStrataIds: stratumIds,
+    subgroups: [
+      { stratumId: singleClassId, rows: singleClassRows },
+      { stratumId: constantScoreId, rows: constantScoreRows },
+      { stratumId: descriptiveOnlyId, rows: descriptiveOnlyRows }
+    ],
     subgroupManifest,
     finalHoldoutSplitSha256: splitSha256
   });
   assert.equal(report.status, 'complete');
   assert.equal(report.qualified, false);
-  assert.equal(report.eligibleStrataCount, 1);
-  assert.equal(report.descriptiveOnlyStrataCount, 0);
-  assert.equal(report.strata.length, 1);
-  const stratum = report.strata[0];
-  assert.equal(stratum.status, 'not_estimable');
-  assert.equal(stratum.eligible, true);
-  assert.equal(stratum.qualified, false);
-  assert.equal(stratum.reasonCode, 'single_class_outcomes');
-  assert.equal(stratum.outcomeCount, 5000);
-  assert.equal(stratum.rootClusterCount, 500);
-  assert.ok(Math.abs(stratum.metrics.brier - 0.04) < 1e-12);
-  assert.equal(stratum.metrics.logLossSkillScore, null);
-  assert.equal(stratum.metrics.averagePrecisionSkill, null);
-  assert.equal(stratum.metrics.rocAuc, null);
-  assert.equal(stratum.bootstrap, null,
-    'single-class strata do not waste 20,000 bootstrap replicates on undefined skill metrics');
-});
+  assert.equal(report.eligibleStrataCount, 2);
+  assert.equal(report.descriptiveOnlyStrataCount, 1);
+  assert.equal(report.strata.length, 3);
 
+  const singleClass = report.strata.find(row => row.stratumId === singleClassId);
+  assert.equal(singleClass.status, 'not_estimable');
+  assert.equal(singleClass.eligible, true);
+  assert.equal(singleClass.qualified, false);
+  assert.equal(singleClass.reasonCode, 'single_class_outcomes');
+  assert.equal(singleClass.outcomeCount, 5000);
+  assert.equal(singleClass.rootClusterCount, 500);
+  assert.ok(Math.abs(singleClass.metrics.brier - 0.04) < 1e-12);
+  assert.equal(singleClass.metrics.logLossSkillScore, null);
+  assert.equal(singleClass.metrics.averagePrecisionSkill, null);
+  assert.equal(singleClass.metrics.rocAuc, null);
+  assert.equal(singleClass.bootstrap, null,
+    'single-class strata do not waste 20,000 bootstrap replicates on undefined skill metrics');
+
+  const constantScore = report.strata.find(row => row.stratumId === constantScoreId);
+  assert.equal(constantScore.status, 'not_estimable');
+  assert.equal(constantScore.eligible, true);
+  assert.equal(constantScore.qualified, false);
+  assert.equal(constantScore.reasonCode, 'calibration_diagnostic_not_estimable');
+  assert.equal(constantScore.outcomeCount, 5000);
+  assert.equal(constantScore.rootClusterCount, 500);
+  assert.equal(constantScore.metrics.rocAuc, 0.5);
+  assert.equal(constantScore.metrics.calibrationSlope, null);
+  assert.equal(constantScore.rawMetrics.calibrationSlope, null);
+  assert.equal(constantScore.bootstrap, null,
+    'constant-score strata do not waste 20,000 bootstrap replicates without an estimable calibration fit');
+
+  const descriptiveOnly = report.strata.find(row => row.stratumId === descriptiveOnlyId);
+  assert.equal(descriptiveOnly.status, 'descriptive_only');
+  assert.equal(descriptiveOnly.eligible, false);
+  assert.equal(descriptiveOnly.qualified, null);
+});
 function makeCrossFitFixtureRollouts({ clusterCount = 14, drawOnlyClusters = [], outcomeByCluster = null } = {}) {
   const policy = {
     id: 'r369-cross-fit-contract-policy',
