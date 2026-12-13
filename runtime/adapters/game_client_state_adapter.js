@@ -167,19 +167,104 @@ function rejectClientStateObjectCoercion(value, path) {
   }
 }
 
+function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) {
+    return value;
+  }
+  if (typeof value === 'function') {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must not use a callable coercion value', { path, valueType: 'function' });
+  }
+  if (seen.has(value)) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must not contain a cyclic coercion value', { path, valueType: 'cyclic' });
+  }
+  seen.add(value);
+
+  let isArray;
+  let prototype;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' coercion shape could not be inspected', { path, valueType: 'reflection_error' });
+  }
+
+  const customCoercionFields = isArray
+    ? ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]
+    : ['toString', 'valueOf', Symbol.toPrimitive, Symbol.toStringTag];
+  if (isArray && prototype !== Array.prototype) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' array must use the ordinary array prototype', { path, valueType: 'custom_array_prototype' });
+  }
+  if (!isArray && prototype !== Object.prototype) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' object must use the ordinary object prototype', { path, valueType: 'custom_object_prototype' });
+  }
+  for (const field of customCoercionFields) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, field);
+    } catch {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + ' coercion descriptor could not be inspected', { path, valueType: 'reflection_error' });
+    }
+    if (descriptor) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + ' must not override a coercion method', {
+          path, valueType: 'custom_coercion'
+        });
+    }
+  }
+
+  if (!isArray) {
+    seen.delete(value);
+    // Ordinary object coercion uses only Object.prototype.valueOf/toString.
+    // A caller-supplied own override or nonstandard prototype was rejected;
+    // unrelated own fields are not read by the standard conversion.
+    return value;
+  }
+
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' array length could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must have a valid own array length', { path, valueType: 'malformed_array' });
+  }
+  const safe = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const itemPath = path + '[' + index + ']';
+    const item = readOwnClientStateField(value, String(index), itemPath);
+    if (!item.present) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        itemPath + ' must be a dense own data element',
+        { path: itemPath, valueType: 'sparse_array' });
+    }
+    safe.push(safeClientStateCoercionValue(item.value, itemPath, seen));
+  }
+  seen.delete(value);
+  return safe;
+}
+
 function clientStateText(value, path) {
   if (value == null) return null;
-  rejectClientStateObjectCoercion(value, path);
-  return String(value);
+  return String(safeClientStateCoercionValue(value, path));
 }
 
 function clientStateNumber(value, path, options = {}) {
-  rejectClientStateObjectCoercion(value, path);
   if (typeof value === 'symbol') {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + ' must be a primitive numeric source value', { path, valueType: 'symbol' });
+      path + ' must be a coercible numeric source value', { path, valueType: 'symbol' });
   }
-  return finiteNumber(value, path, options);
+  return finiteNumber(safeClientStateCoercionValue(value, path), path, options);
 }
 
 function readOwnArrayValues(array, path) {
