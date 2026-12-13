@@ -306,8 +306,8 @@
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 79486,
-      "sha256": "3b9a962f4d220e2a63b2d7b69894c9fa0dbb639025f45701549e372e40f76ff3"
+      "bytes": 80203,
+      "sha256": "41fa201520f469e42c415acd3aa32ee5e933bef24c4300094679eafc7fc5993d"
     },
     {
       "id": "src/core/random_triggers.js",
