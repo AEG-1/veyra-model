@@ -693,9 +693,9 @@ test('V2 WPR average precision is nullable only when prevalence is zero', () => 
     ...qualificationBootstrapWithoutAp,
     intervals: { ...qualificationBootstrapWithoutAp.intervals }
   };
-  delete missingQualificationInterval.intervals.brier;
+  delete missingQualificationInterval.intervals.brierSkillScore;
   assert.equal(R419.hasCompleteWprQualificationBootstrapV2(missingQualificationInterval), false,
-    'missing an existing qualification-bound interval remains incomplete');
+    'missing the existing Brier-skill qualification interval remains incomplete');
   assert.equal(Object.hasOwn(R419.v2Thresholds.point, 'averagePrecision'), false,
     'reporting AP uncertainty must not introduce a new point qualification threshold');
   assert.equal(Object.hasOwn(R419.v2Thresholds.confidence, 'averagePrecision'), false,
