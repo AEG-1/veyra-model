@@ -6278,7 +6278,7 @@ async function main() {
     'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
   }
 
-  // An independently supported current-viewer attack remains rankable while
+  // An independently supported current-viewer Heal remains rankable while
   // the Revive target domain is unresolved for lack of prior-clock evidence.
   // The legal provider, R455 baseline chooser and mechanics hypothesis chooser
   // receive one immutable captured resolver table and preserve the provider's
@@ -6298,11 +6298,11 @@ async function main() {
       }
     }];
     revivePayload.me.skills = [{
-      id: 'live-slash-0',
-      name: 'Slash',
-      type: 'atk',
-      target: 'enemy',
-      cost: 0,
+      id: 'live-heal-0',
+      name: 'Heal',
+      type: 'heal',
+      target: 'self',
+      cost: 5,
       resource_cost: 0,
       requires_full_resource: 0
     }];
@@ -6418,9 +6418,9 @@ async function main() {
     assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
       'every hypothesis world receives the same resolver table as the provider and R455 baseline');
     assert.equal(rankedLegalActions.length, 1);
-    assert.equal(rankedLegalActions[0].skill.name, 'Slash');
+    assert.equal(rankedLegalActions[0].skill.name, 'Heal');
     assert.equal(result.chosenAction, rankedLegalActions[0],
-      'hypothesis ranking must map back to the exact independently supported current-viewer attack candidate object');
+      'hypothesis ranking must map back to the exact independently supported current-viewer Heal candidate object');
     assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
     assert.equal(result.submission.requestSent, false);
   }
