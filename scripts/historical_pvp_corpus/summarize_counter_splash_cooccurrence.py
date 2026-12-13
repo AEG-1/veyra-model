@@ -30,6 +30,12 @@ try:
         _iter_family_records,
         _read_pinned_manifest,
     )
+    from .summarize_event_linked_mechanics import (
+        _event_kind,
+        _object_shape,
+        _relation,
+        _side_bucket,
+    )
 except ImportError:  # direct script execution from the workflow CLI
     from audit_raw_privacy import (
         PINNED_ARCHIVE_SHA256,
@@ -46,8 +52,14 @@ except ImportError:  # direct script execution from the workflow CLI
         _iter_family_records,
         _read_pinned_manifest,
     )
+    from summarize_event_linked_mechanics import (
+        _event_kind,
+        _object_shape,
+        _relation,
+        _side_bucket,
+    )
 
-SCHEMA = "veyra.historical_pvp_counter_splash_formula_cooccurrence.v1"
+SCHEMA = "veyra.historical_pvp_counter_splash_formula_cooccurrence.v2"
 LOG_ROWS = 7_016_751
 RAW_ROWS = RAW_FAMILY_ROWS["raw"]
 LOG_FAMILY_ROWS = {"logs": LOG_ROWS}
@@ -85,6 +97,29 @@ CONTAINER_STATES = ("missing", "null", "malformed_type", "empty_array", "nonempt
 
 class CounterSplashCooccurrenceError(ValueError):
     """Raised when source rows or aggregate denominators violate the contract."""
+
+
+SKILL_BOOK_PATH = Path(__file__).resolve().parents[2] / "data" / "skill_book.json"
+
+
+def _load_canonical_skill_names() -> tuple[frozenset[str], str]:
+    if not SKILL_BOOK_PATH.is_file():
+        raise CounterSplashCooccurrenceError("canonical skill book is missing")
+    try:
+        payload = json.loads(SKILL_BOOK_PATH.read_text(encoding="utf-8"))
+        digest = sha256_file(SKILL_BOOK_PATH)
+    except (OSError, ValueError) as error:
+        raise CounterSplashCooccurrenceError("canonical skill book could not be read") from error
+    skills = payload.get("skills") if isinstance(payload, dict) else None
+    if not isinstance(skills, dict) or not skills:
+        raise CounterSplashCooccurrenceError("canonical skill book has no named skills object")
+    names = frozenset(name for name in skills if isinstance(name, str) and name)
+    if len(names) != len(skills):
+        raise CounterSplashCooccurrenceError("canonical skill book contains a malformed skill name")
+    return names, digest
+
+
+CANONICAL_SKILL_NAMES, SKILL_BOOK_SHA256 = _load_canonical_skill_names()
 
 
 def _own(mapping: Any, key: str) -> tuple[bool, Any]:
@@ -187,6 +222,89 @@ def _formula_observation(formula_present: bool, formula: Any) -> tuple[str, int,
     return formula_state, mask, states
 
 
+def _canonical_skill_name(details: Any) -> str:
+    if not isinstance(details, dict) or "skill" not in details:
+        return "missing"
+    skill = details["skill"]
+    if skill is None:
+        return "null"
+    if not isinstance(skill, dict):
+        return "malformed_type"
+    if "name" not in skill:
+        return "missing"
+    value = skill["name"]
+    if value is None:
+        return "null"
+    if not isinstance(value, str):
+        return "malformed_type"
+    if not value.strip():
+        return "empty_string"
+    return value if value in CANONICAL_SKILL_NAMES else "other_string"
+
+
+def _same_object_context(data: Any, mask: int) -> tuple[str, ...]:
+    if not isinstance(data, dict):
+        data = {}
+    details = data.get("details") if isinstance(data.get("details"), dict) else None
+    actor = details.get("actor") if isinstance(details, dict) and isinstance(details.get("actor"), dict) else None
+    target = details.get("target") if isinstance(details, dict) and isinstance(details.get("target"), dict) else None
+    if "kind" in data:
+        event_kind = _event_kind(data["kind"])
+    else:
+        event_kind = "missing"
+    if isinstance(details, dict):
+        details_kind = _event_kind(details["kind"]) if "kind" in details else "missing"
+    else:
+        details_kind = "parent_not_object"
+    return (
+        "|".join(_signature_fields(mask)),
+        event_kind,
+        details_kind,
+        _object_shape(details, "actor"),
+        _object_shape(details, "target"),
+        _relation(_side_bucket(actor), _side_bucket(target)),
+        _object_shape(details, "skill"),
+        _canonical_skill_name(details),
+    )
+
+
+class _SameObjectContextAccumulator:
+    def __init__(self) -> None:
+        self.signatures: Counter[tuple[str, ...]] = Counter()
+
+    def add(self, data: Any, mask: int) -> None:
+        if mask:
+            self.signatures[_same_object_context(data, mask)] += 1
+
+    def finish(self, *, expected: int) -> dict[str, Any]:
+        if not isinstance(expected, int) or isinstance(expected, bool) or expected < 0:
+            raise CounterSplashCooccurrenceError("same-object context denominator is invalid")
+        total = sum(self.signatures.values())
+        if total != expected:
+            raise CounterSplashCooccurrenceError(
+                "same-object context counts do not reconcile to formula objects with named fields"
+            )
+        rows = []
+        for signature, count in sorted(self.signatures.items()):
+            fields, event_kind, details_kind, actor_shape, target_shape, relation, skill_shape, skill_name = signature
+            rows.append({
+                "present_fields": fields.split("|") if fields else [],
+                "top_level_event_kind": event_kind,
+                "details_event_kind": details_kind,
+                "actor_object_shape": actor_shape,
+                "target_object_shape": target_shape,
+                "actor_target_side_relation": relation,
+                "skill_object_shape": skill_shape,
+                "canonical_skill_name": skill_name,
+                "observations": int(count),
+            })
+        return {
+            "observation_denominator": total,
+            "context_signature_count": len(rows),
+            "context_signatures": rows,
+        }
+
+
 class _FormulaObservationAccumulator:
     def __init__(self) -> None:
         self.total = 0
@@ -242,16 +360,25 @@ def _summarize_formula_observations(observations: Iterable[tuple[bool, Any]], *,
 def summarize_standalone_logs(
     records: Iterable[dict[str, Any]], *, expected_rows: int = LOG_ROWS
 ) -> dict[str, Any]:
-    def observations():
-        for record in records:
-            if not isinstance(record, dict):
-                raise CounterSplashCooccurrenceError("logs family row is not an object")
-            yield _path_value(record, "d.details.formula")
+    accumulator = _FormulaObservationAccumulator()
+    context_accumulator = _SameObjectContextAccumulator()
+    for record in records:
+        if not isinstance(record, dict):
+            raise CounterSplashCooccurrenceError("logs family row is not an object")
+        data_present, data = _own(record, "d")
+        formula_present, formula = _path_value(record, "d.details.formula")
+        accumulator.add(formula_present, formula)
+        mask = _presence_mask(formula)
+        if mask:
+            context_accumulator.add(data if data_present else None, mask)
 
-    result = _summarize_formula_observations(observations(), expected=expected_rows)
+    result = accumulator.finish(expected=expected_rows)
+    result["same_object_context"] = context_accumulator.finish(
+        expected=accumulator.objects_with_any_field
+    )
     result["family"] = "standalone_logs"
     result["parent_row_denominator"] = expected_rows
-    result["row_unit"] = "one standalone logs Parquet row; formula presence is same-row only"
+    result["row_unit"] = "one standalone logs Parquet row; formula and context are from the same details object"
     return result
 
 
@@ -284,6 +411,7 @@ def summarize_raw_snapshots(
     container_states: Counter[str] = Counter()
     event_parent_buckets: Counter[str] = Counter()
     event_accumulator = _FormulaObservationAccumulator()
+    event_context_accumulator = _SameObjectContextAccumulator()
     parent_signature_counts: Counter[int] = Counter()
     parents_with_formula_objects = 0
     parents_with_any_named_field = 0
@@ -310,6 +438,8 @@ def summarize_raw_snapshots(
             formula_present, formula = _path_value(event, "details.formula")
             event_accumulator.add(formula_present, formula)
             formula_state, mask, _states = _formula_observation(formula_present, formula)
+            if mask:
+                event_context_accumulator.add(event, mask)
             masks_for_parent.add(mask)
             if formula_state == "object":
                 parent_has_formula_object = True
@@ -330,6 +460,9 @@ def summarize_raw_snapshots(
         raise CounterSplashCooccurrenceError("raw parent row count differs from its pinned denominator")
     event_denominator = event_accumulator.total
     events = event_accumulator.finish(expected=event_denominator)
+    events["same_object_context"] = event_context_accumulator.finish(
+        expected=event_accumulator.objects_with_any_field
+    )
     if sum(container_states.values()) != parent_rows or sum(event_parent_buckets.values()) != parent_rows:
         raise CounterSplashCooccurrenceError("raw parent container/event buckets do not reconcile")
     if sum(parent_signature_counts.values()) < snapshots_with_nested_events:
@@ -411,6 +544,8 @@ def build_report(artifact_dir: Path) -> dict[str, Any]:
                 "rows": raw_descriptor["rows"], "bytes": raw_descriptor["bytes"], "sha256": raw_descriptor["sha256"]
             },
             "analysis_code_sha256": sha256_file(Path(__file__)),
+            "skill_book_sha256": SKILL_BOOK_SHA256,
+            "skill_book_path": "data/skill_book.json",
         },
         "formula_fields": list(FORMULA_FIELDS),
         "standalone_logs": logs,
@@ -422,14 +557,18 @@ def build_report(artifact_dir: Path) -> dict[str, Any]:
             "match_or_log_identifiers_emitted": False,
             "identifier_hashes_emitted": False,
             "per_event_or_per_match_rows_emitted": False,
+            "canonical_skill_names_emitted": True,
+            "noncanonical_skill_names_emitted": False,
         },
         "limitations": [
             "Presence signatures establish same-formula-object co-occurrence only, not historical field meaning, arithmetic, invocation or action identity.",
+            "Context signatures associate that same formula object with fixed event/side categories and an exact canonical skill-book name only; they do not prove trigger causality or helper invocation.",
             "Standalone log rows and embedded raw event occurrences are separate denominators; equal counts are not row joins.",
             "Embedded parent signature counts are nonexclusive when different events in one snapshot have different masks.",
-            "The report emits no raw values, event bodies, participant names, IDs, match/log identifiers, identifier hashes or row-level/per-match records.",
+            "Only exact names from the digest-bound canonical skill book are emitted; every noncanonical skill string collapses to other_string.",
+            "The report emits no raw values, event bodies, noncanonical skill strings, participant names, IDs, match/log identifiers, identifier hashes or row-level/per-match records.",
             "Actor/target ownership, viewer direction, trigger probability, event order, chronology, server acceptance and current-client behavior remain unestablished.",
-            "Current helper analogues remain candidate relationships only; this structural census does not prove Mirror Aegis or Fireball source-to-helper mapping or numeric parity.",
+            "Current helper analogues remain candidate relationships only; same-object context does not prove Mirror Aegis or Fireball source-to-helper mapping or numeric parity.",
         ],
     }
 
@@ -447,6 +586,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Standalone log rows: {report['standalone_logs']['parent_row_denominator']:,}",
         f"- Raw snapshot parents: {report['embedded_raw']['snapshot_parent_denominator']:,}",
         f"- Embedded nested-event objects: {report['embedded_raw']['nested_event_observation_denominator']:,}",
+        f"- Canonical skill-book SHA-256: {source['skill_book_sha256']}",
         "",
         "## Standalone logs — same-row presence signatures",
         "",
@@ -456,12 +596,42 @@ def render_markdown(report: dict[str, Any]) -> str:
     for row in report["standalone_logs"]["presence_signature_counts"]:
         names = ", ".join(row["present_fields"]) if row["present_fields"] else "(none of the five)"
         lines.append(f"| {names} | {row['observations']:,} |")
+    lines.extend([
+        "", "## Standalone logs — same-object event context", "",
+        "Each row below groups one nonempty formula-field signature with the event kind, details kind, actor/target object shapes, side relation, skill object shape and exact canonical skill name from the digest-bound skill book. Unknown skill strings are collapsed.",
+        "",
+        "| Formula fields | Event kind | Details kind | Actor shape | Target shape | Side relation | Skill shape | Canonical skill name | Rows |",
+        "|---|---|---|---|---|---|---|---|---:|",
+    ])
+    for row in report["standalone_logs"]["same_object_context"]["context_signatures"]:
+        names = ", ".join(row["present_fields"]) if row["present_fields"] else "(none of the five)"
+        lines.append(
+            f"| {names} | {row['top_level_event_kind']} | {row['details_event_kind']} | "
+            f"{row['actor_object_shape']} | {row['target_object_shape']} | "
+            f"{row['actor_target_side_relation']} | {row['skill_object_shape']} | "
+            f"{row['canonical_skill_name']} | {row['observations']:,} |"
+        )
     lines.extend(["", "## Embedded raw events — same-object presence signatures", "",
                   "| Present formula fields | Nested event objects |",
                   "|---|---:|"])
     for row in report["embedded_raw"]["event_formula_observations"]["presence_signature_counts"]:
         names = ", ".join(row["present_fields"]) if row["present_fields"] else "(none of the five)"
         lines.append(f"| {names} | {row['observations']:,} |")
+    lines.extend([
+        "", "## Embedded raw events — same-object event context", "",
+        "These nested-event counts are separate from the parent-snapshot denominator and are not joined to standalone log rows.",
+        "",
+        "| Formula fields | Event kind | Details kind | Actor shape | Target shape | Side relation | Skill shape | Canonical skill name | Events |",
+        "|---|---|---|---|---|---|---|---|---:|",
+    ])
+    for row in report["embedded_raw"]["event_formula_observations"]["same_object_context"]["context_signatures"]:
+        names = ", ".join(row["present_fields"]) if row["present_fields"] else "(none of the five)"
+        lines.append(
+            f"| {names} | {row['top_level_event_kind']} | {row['details_event_kind']} | "
+            f"{row['actor_object_shape']} | {row['target_object_shape']} | "
+            f"{row['actor_target_side_relation']} | {row['skill_object_shape']} | "
+            f"{row['canonical_skill_name']} | {row['observations']:,} |"
+        )
     lines.extend(["", "## Value-state counts", ""])
     for family_name, family in (
         ("Standalone logs", report["standalone_logs"]),
