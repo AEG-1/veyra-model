@@ -591,9 +591,15 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
     const result = effects.resolveChaosEruption(projectedActor, projectedEnemies,
       chaosEruptionInput.slashBase, chaosEruptionInput.turnBonus,
       { evasionRolls: chaosEruptionInput.evasionRolls });
-    if (result.fired !== true) {
+    const expectedEventCount = projectedEnemies.filter(enemy => enemy.alive).length;
+    if (!result || result.fired !== true || !Array.isArray(result.events)
+        || result.events.length !== expectedEventCount) {
       fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
-        'Chaos Eruption did not fire in its validated owner-start projection', { actorId: String(actor.id) });
+        'Chaos Eruption did not return a complete owner-start projection', {
+          expectedEventCount,
+          observedEventCount: Array.isArray(result?.events) ? result.events.length : null,
+          resolutionFired: result?.fired === true
+        });
     }
   }
 
