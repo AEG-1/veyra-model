@@ -1019,7 +1019,7 @@ function resolveChaosEruption(owner, enemies, slashBase, turnBonus = 1, { evasio
       const error = new TypeError('Chaos Eruption recipients require unique nonempty IDs');
       error.code = 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID';
       error.targetIndex = index;
-      error.targetId = targetId || null;
+      error.identityIssue = targetId.trim() ? 'duplicate' : 'missing';
       throw error;
     }
     seenTargetIds.add(targetId);

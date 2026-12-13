@@ -3,6 +3,23 @@
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
+function assertIdentityFreeError(error, identifiers) {
+  const ownPayload = Object.fromEntries(Object.getOwnPropertyNames(error)
+    .filter(key => key !== 'stack')
+    .map(key => [key, error[key]]));
+  const serialized = JSON.stringify({
+    name: error.name,
+    message: error.message,
+    ownPayload
+  });
+  for (const identifier of identifiers) {
+    assert.equal(serialized.includes(identifier), false,
+      'thrown Chaos Eruption errors must not disclose ' + identifier);
+  }
+  assert.equal(Object.prototype.hasOwnProperty.call(error, 'targetId'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(error, 'actorId'), false);
+}
+
 function combatant(id, side, {
   className = 'Paladin', hp = 1000, ...extra
 } = {}) {
@@ -123,13 +140,20 @@ function evasionRolls() {
     chaosRecoveryRate: 0.1
   });
   const before = structuredClone(owner);
+  const duplicateTargetId = 'PRIVATE_CHAOS_DUPLICATE_TARGET';
   const duplicateTargets = [
-    combatant('enemy-duplicate-id', 'enemy'),
-    combatant('enemy-duplicate-id', 'enemy', { className: 'Assassin' })
+    combatant(duplicateTargetId, 'enemy'),
+    combatant(duplicateTargetId, 'enemy', { className: 'Assassin' })
   ];
   assert.throws(
     () => api.effects.resolveChaosEruption(owner, duplicateTargets, 10, 1),
-    error => error && error.code === 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID'
+    error => {
+      assert.equal(error.code, 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID');
+      assert.equal(error.targetIndex, 1);
+      assert.equal(error.identityIssue, 'duplicate');
+      assertIdentityFreeError(error, [duplicateTargetId, owner.id]);
+      return true;
+    }
   );
   assert.deepEqual(owner, before,
     'duplicate recipient identities must reject before resetting marks or appending Recovery state');
@@ -152,10 +176,106 @@ function evasionRolls() {
   };
   assert.throws(
     () => api.effects.resolveChaosEruption(owner, [idlessEnemy], 10, 1),
-    error => error && error.code === 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID'
+    error => {
+      assert.equal(error.code, 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID');
+      assert.equal(error.targetIndex, 0);
+      assert.equal(error.identityIssue, 'missing');
+      assertIdentityFreeError(error, [owner.id]);
+      return true;
+    }
   );
   assert.deepEqual(owner, before,
     'missing recipient identity must reject before resetting marks or appending a Recovery chain');
+}
+
+// Exercise the defensive native resolver-projection boundary through the
+// same built module graph used by the shipped headless/browser artifacts. The
+// exported effects object and native lifecycle share one module instance, so
+// replacing its resolver exercises the actual consumer without source-loader
+// cache mutation or a second implementation path.
+{
+  const actorId = 'PRIVATE_CHAOS_NATIVE_ACTOR';
+  const targetId = 'PRIVATE_CHAOS_NATIVE_TARGET';
+  const rogueEventTargetId = 'PRIVATE_CHAOS_UNBOUND_EVENT_TARGET';
+  const scenarios = [
+    {
+      name: 'null resolver result',
+      result: null,
+      observedEventCount: null,
+      resolutionFired: false
+    },
+    {
+      name: 'resolver result without events',
+      result: { fired: true },
+      observedEventCount: null,
+      resolutionFired: true
+    },
+    {
+      name: 'unbound recipient event',
+      result: {
+        fired: true,
+        events: [{
+          source: 'Chaos Eruption',
+          tag: 'eruption',
+          input: 50,
+          blocked: 0,
+          dealt: 50,
+          evaded: false,
+          targetId: rogueEventTargetId
+        }]
+      },
+      observedEventCount: 1,
+      resolutionFired: true,
+      eventIndex: 0,
+      identityIssue: 'unbound'
+    }
+  ];
+  const originalResolver = api.effects.resolveChaosEruption;
+  try {
+    for (const scenario of scenarios) {
+      const owner = combatant(actorId, 'ally', {
+        chaosMarks: 9,
+        chaosRecoveryRate: 0.1
+      });
+      const enemy = combatant(targetId, 'enemy');
+      api.effects.resolveChaosEruption = () => scenario.result;
+      const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+        chaosEruptionInputsProvider() {
+          return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+        },
+        chaosRecoveryHealMultiplierProvider() {
+          return { complete: true, stage: 'pre_poison', multiplier: 1 };
+        }
+      });
+      assert.throws(
+        () => lifecycle.prepareActorTurn([owner, enemy], owner.id),
+        error => {
+          assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+            scenario.name + ' must fail with the stable invariant code');
+          if (scenario.identityIssue) {
+            // The malformed-envelope cases fail in the clone projection
+            // preflight; a well-shaped but unbound recipient reaches the
+            // final owner-start recipient-set validator.
+            assert.equal(error.expectedEventCount, 1);
+            assert.equal(error.observedEventCount, scenario.observedEventCount);
+            assert.equal(error.eventIndex, scenario.eventIndex);
+            assert.equal(error.identityIssue, scenario.identityIssue);
+            assert.equal(Object.hasOwn(error, 'resolutionFired'), false);
+          } else {
+            assert.equal(error.expectedEventCount, 1);
+            assert.equal(error.observedEventCount, scenario.observedEventCount);
+            assert.equal(error.resolutionFired, scenario.resolutionFired);
+            assert.equal(Object.hasOwn(error, 'eventIndex'), false);
+            assert.equal(Object.hasOwn(error, 'identityIssue'), false);
+          }
+          assertIdentityFreeError(error, [actorId, targetId, rogueEventTargetId]);
+          return true;
+        }
+      );
+    }
+  } finally {
+    api.effects.resolveChaosEruption = originalResolver;
+  }
 }
 
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
