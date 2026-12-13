@@ -67,12 +67,12 @@ const TEST_GROUPS = Object.freeze({
     'tests/strategic-observable-hypothesis-scenario-r267.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
-    'tests/headless-runtime-smoke.cjs',
-    'tests/browser-shadow-host-smoke.cjs'
+    'tests/headless-runtime-smoke.cjs'
   ]),
   'browser-userscript': Object.freeze([
     'tests/browser-decision-kernel-smoke.cjs',
     'tests/ui-panel-smoke.cjs',
+    'tests/browser-shadow-host-smoke.cjs',
     'tests/browser-r249-turn-cycle-observation-contract.cjs',
     'tests/userscript-shadow-build-smoke.cjs',
     'tests/userscript-page-context-boundary-smoke.cjs'
