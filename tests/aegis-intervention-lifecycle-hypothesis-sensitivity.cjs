@@ -7,6 +7,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 // The R501 receipt and Engine use the maintained modular source resolver.
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Engine = require('../src/core/engine.js');
+const SourceEffects = require('../src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
 
@@ -1018,6 +1019,205 @@ const report = {
     'simultaneous lethal allocation beyond the current helper’s explicit atomic overkill rejection'
   ]
 };
+
+// The maintained Aegis ledger boundary consumes only own data properties.
+// Accessor/inherited values must fail before any getter can run or any state
+// transition can mutate a recipient.
+function aegisBoundaryCombatant(overrides = {}) {
+  return {
+    id: 'aegis-boundary-recipient',
+    side: 'ally',
+    maxHP: 100,
+    hp: 100,
+    resource: 0,
+    resourceMax: 100,
+    aegisProtections: [{
+      protectorId: 'aegis-boundary-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }],
+    ...overrides
+  };
+}
+
+{
+  let ledgerGetterCalls = 0;
+  const accessorRecipient = { id: 'aegis-accessor-recipient' };
+  Object.defineProperty(accessorRecipient, 'aegisProtections', {
+    enumerable: true,
+    get() { ledgerGetterCalls += 1; return []; }
+  });
+  assert.throws(() => SourceEffects.validateAegisProtectionState(accessorRecipient),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.throws(() => SourceEffects.advanceAegisProtectionAction(
+    [accessorRecipient], 'aegis-boundary-protector'
+  ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.equal(ledgerGetterCalls, 0,
+    'direct validation and owner-action advancement must not invoke a ledger getter');
+  assert.deepEqual(Object.keys(accessorRecipient), ['id'],
+    'rejected accessor ledger remains absent from source-owned state');
+}
+
+{
+  const inheritedRecipient = Object.create({ aegisProtections: [] });
+  inheritedRecipient.id = 'aegis-inherited-recipient';
+  assert.throws(() => SourceEffects.validateAegisProtectionState(inheritedRecipient),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'inherited recipient ledgers are not accepted as source-owned state');
+}
+
+for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
+  let getterCalls = 0;
+  const link = {
+    protectorId: 'aegis-boundary-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: AEGIS
+  };
+  Object.defineProperty(link, field, {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return field === 'protectorId'
+      ? 'aegis-boundary-protector' : field === 'actionsRemaining' ? 1 : false; }
+  });
+  const recipient = { id: 'aegis-link-accessor-recipient', aegisProtections: [link] };
+  assert.throws(() => SourceEffects.validateAegisProtectionState(recipient),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.throws(() => SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    aegisProtections: [link]
+  })), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.equal(getterCalls, 0,
+    'link field ' + field + ' must be rejected using its descriptor without invoking the getter');
+}
+
+{
+  const inheritedLink = Object.create({ protectorId: 'aegis-boundary-protector' });
+  inheritedLink.actionsRemaining = 1;
+  inheritedLink.sacredOathExtended = false;
+  assert.throws(() => SourceEffects.validateAegisProtectionState({
+    id: 'aegis-inherited-link-recipient',
+    aegisProtections: [inheritedLink]
+  }), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+  'inherited protector identity is not a source-owned Aegis link');
+}
+
+{
+  let slotGetterCalls = 0;
+  const links = [];
+  Object.defineProperty(links, '0', {
+    enumerable: true,
+    configurable: true,
+    get() { slotGetterCalls += 1; return {
+      protectorId: 'aegis-boundary-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false
+    }; }
+  });
+  links.length = 1;
+  assert.throws(() => SourceEffects.validateAegisProtectionState({
+    id: 'aegis-accessor-slot-recipient',
+    aegisProtections: links
+  }), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.equal(slotGetterCalls, 0,
+    'array element accessors are rejected without materializing the element');
+}
+
+{
+  let topLevelGetterCalls = 0;
+  const options = {
+    id: 'aegis-constructor-accessor-recipient',
+    side: 'ally',
+    maxHP: 100,
+    hp: 100,
+    resource: 0,
+    resourceMax: 100
+  };
+  Object.defineProperty(options, 'aegisProtections', {
+    enumerable: true,
+    get() { topLevelGetterCalls += 1; return []; }
+  });
+  assert.throws(() => SourceEffects.makeCombatant(options),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.equal(topLevelGetterCalls, 0,
+    'makeCombatant must inspect the top-level ledger descriptor before destructuring options');
+}
+
+{
+  const inputLink = {
+    protectorId: 'aegis-clone-protector',
+    actionsRemaining: 2,
+    sacredOathExtended: true,
+    source: AEGIS
+  };
+  const inputLedger = [inputLink];
+  const recipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-clone-recipient',
+    aegisProtections: inputLedger
+  }));
+  assert.notStrictEqual(recipient.aegisProtections, inputLedger);
+  assert.notStrictEqual(recipient.aegisProtections[0], inputLink);
+  assert.deepEqual(recipient.aegisProtections, inputLedger,
+    'valid one/two-action fields and source metadata survive the safe constructor clone');
+  assert.deepEqual(inputLink, {
+    protectorId: 'aegis-clone-protector',
+    actionsRemaining: 2,
+    sacredOathExtended: true,
+    source: AEGIS
+  }, 'combatant construction does not mutate the caller-owned link');
+  assert.deepEqual(SourceEffects.advanceAegisProtectionAction(
+    [recipient], 'aegis-clone-protector'
+  ), []);
+  assert.equal(recipient.aegisProtections[0].actionsRemaining, 1);
+  assert.deepEqual(SourceEffects.advanceAegisProtectionAction(
+    [recipient], 'aegis-clone-protector'
+  ), [{
+    recipientId: 'aegis-clone-recipient',
+    protectorId: 'aegis-clone-protector',
+    source: AEGIS
+  }]);
+  assert.deepEqual(recipient.aegisProtections, [],
+    'the validated two-action link expires after two protector-owned actions');
+}
+
+{
+  const inputLink = {
+    protectorId: 'aegis-readonly-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: AEGIS
+  };
+  const recipient = { id: 'aegis-readonly-recipient' };
+  Object.defineProperty(recipient, 'aegisProtections', {
+    value: [inputLink], enumerable: true, configurable: false, writable: false
+  });
+  const before = structuredClone(inputLink);
+  assert.throws(() => SourceEffects.advanceAegisProtectionAction(
+    [recipient], 'aegis-readonly-protector'
+  ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.deepEqual(inputLink, before,
+    'a non-replaceable source ledger refuses before decrementing any link');
+  assert.strictEqual(recipient.aegisProtections[0], inputLink);
+}
+
+{
+  let sourceGetterCalls = 0;
+  const link = {
+    protectorId: 'aegis-source-accessor-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false
+  };
+  Object.defineProperty(link, 'source', {
+    enumerable: true,
+    get() { sourceGetterCalls += 1; return AEGIS; }
+  });
+  assert.throws(() => SourceEffects.validateAegisProtectionState({
+    id: 'aegis-source-accessor-recipient',
+    aegisProtections: [link]
+  }), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.equal(sourceGetterCalls, 0,
+    'optional source metadata is also read only from own data descriptors');
+}
 
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');
 console.log(JSON.stringify(report, null, 2));
