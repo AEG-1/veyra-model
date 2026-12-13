@@ -46,9 +46,8 @@ function makeRoster({
     }
     if (isActor) {
       unit.skillMarker = 'synthetic_revive_actor';
-      delete unit.advancedResourceName;
-      delete unit.resource;
-      delete unit.resourceMax;
+      // Oath 0/100 supplies the exact R182 5v5 Slash resource scope for
+      // the independent sibling canary; Revive itself is R189 no-resource.
     }
     return unit;
   };
