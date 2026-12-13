@@ -239,7 +239,7 @@ for (const [field, path] of [
   const counter = { count: 0 };
   payload.teams[field === 'key' ? 'ally' : 'enemy'].players_by_num['1'][field] =
     coercionSentinel(counter, field);
-  assertRefused(payload, path, 'object');
+  assertRefused(payload, path, field === 'alive' ? 'object' : 'custom_coercion');
   assert.equal(counter.count, 0, field + ' coercion hook must not execute');
 }
 {
@@ -248,7 +248,7 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     label: coercionSentinel(counter, 'effect label')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'object');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'custom_coercion');
   assert.equal(counter.count, 0, 'effect label coercion hook must not execute');
 }
 {
@@ -257,12 +257,13 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     turns: coercionSentinel(counter, 'effect turns')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'object');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'custom_coercion');
   assert.equal(counter.count, 0, 'effect turns coercion hook must not execute');
 }
 
 // An ordinary-looking Proxy cannot smuggle executable coercion through
-// a get trap. Non-array objects are rejected before any conversion access.
+// a get trap. Canonicalization preserves the default plain-object text while
+// ensuring String() is called only on a fresh local object.
 {
   let coercionGets = 0;
   const payload = battlePayload();
@@ -275,7 +276,8 @@ for (const [field, path] of [
       return undefined;
     }
   });
-  assertRefused(payload, 'teams.enemy.players_by_num.1.role', 'object');
+  const state = normalize(payload);
+  assert.equal(state.teams.enemy[0].role, '[object Object]');
   assert.equal(coercionGets, 0, 'Proxy coercion get trap must not execute');
 }
 
