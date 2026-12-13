@@ -62,6 +62,88 @@ assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id ==
 assert.equal(Object.hasOwn(roster[1], 'aegisProtections'), false,
   'same-response hypothesis construction must not mutate the live baseline roster');
 
+// Every emitted world must satisfy the maintained Engine's Aegis ledger
+// validator. The two-action alternative is an explicit unobserved Sacred Oath
+// extension, and its flag/protector-owned clock must remain valid after one
+// action and expire after the second.
+const aegisLedgers = set.scenarios.map(scenario => {
+  const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+  return effects.validateAegisProtectionState(recipient)
+    .map(link => [link.actionsRemaining, link.sacredOathExtended]);
+});
+assert.deepEqual(aegisLedgers, [[], [[1, false]], [[2, true]]]);
+const extendedAegisWorld = structuredClone(set.scenarios[2].initialState);
+effects.advanceAegisProtectionAction(extendedAegisWorld, 'paladin-1');
+const afterOneExtendedAction = extendedAegisWorld.find(unit => unit.id === 'warrior-2');
+assert.deepEqual(effects.validateAegisProtectionState(afterOneExtendedAction)
+  .map(link => [link.actionsRemaining, link.sacredOathExtended]), [[1, true]],
+  'the extended-origin link remains Engine-valid after one protector-owned action');
+effects.advanceAegisProtectionAction(extendedAegisWorld, 'paladin-1');
+assert.deepEqual(effects.validateAegisProtectionState(
+  extendedAegisWorld.find(unit => unit.id === 'warrior-2')), [],
+  'the extended link expires after the second action by its own protector');
+
+// Same-protector refresh is supported by the Engine pair contract. A later
+// foreign protector is not: the provider must refuse the complete same-response
+// set rather than silently choosing the latest protector for that recipient.
+const secondProtectorRoster = [
+  ...structuredClone(roster),
+  { id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true }
+];
+const secondProtectorMap = {
+  ...nativeIdToBattleKey,
+  'warrior-3': 'ally:3'
+};
+const sameProtectorRefreshEvidence = {
+  ...structuredClone(eventEvidence),
+  cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
+  logRows: [41, 42].map(logId => ({
+    logId, kind: 'support', hasDetails: true, hasFormula: true
+  })),
+  supportObservations: [41, 42].map(logId => ({
+    ...structuredClone(eventEvidence.supportObservations[0]), logId
+  }))
+};
+const sameProtectorRefresh = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: secondProtectorRoster,
+  nativeIdToBattleKey: secondProtectorMap,
+  eventEvidence: sameProtectorRefreshEvidence
+});
+assert.equal(sameProtectorRefresh.coverage.hypothesisGroupCount, 1,
+  'a same-protector refresh retains one recipient group');
+assert.equal(sameProtectorRefresh.coverage.generatedScenarioCount, 3,
+  'a same-protector refresh does not create a replacement ambiguity');
+
+const twoProtectorSameResponseEvidence = {
+  ...sameProtectorRefreshEvidence,
+  supportObservations: [
+    structuredClone(eventEvidence.supportObservations[0]),
+    {
+      ...structuredClone(eventEvidence.supportObservations[0]),
+      logId: 42,
+      actor: { key: 'ally:3', side: 'ally' }
+    }
+  ]
+};
+let sameResponseBuilderCalls = 0;
+const twoProtectorSameResponse = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: secondProtectorRoster,
+  nativeIdToBattleKey: secondProtectorMap,
+  eventEvidence: twoProtectorSameResponseEvidence,
+  decisionModule: {
+    buildLiveHypothesisSet(options) {
+      sameResponseBuilderCalls += 1;
+      return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+    }
+  }
+});
+assert.equal(twoProtectorSameResponse, null,
+  'two different protectors targeting one unresolved recipient make same-response coverage incomplete');
+assert.equal(sameResponseBuilderCalls, 0,
+  'the decision builder must not receive a latest-protector subset');
+
 const explicitEmpty = structuredClone(roster);
 explicitEmpty[1].aegisProtections = [];
 assert.equal(buildLiveMechanicsHypothesisSet({
@@ -86,7 +168,113 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: unmappedTarget
 }), null, 'unmapped target keys cannot be completed by a guessed native id');
 
+// A foreign protector on a later poll cannot replace a retained unresolved
+// relation. The first protector remains in the session and no second builder
+// call or partial recommendation is allowed.
+{
+  let builderCalls = 0;
+  const foreignProtectorSession = createLiveMechanicsHypothesisSession({
+    decisionModule: {
+      buildLiveHypothesisSet(options) {
+        builderCalls += 1;
+        return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+      }
+    }
+  });
+  assert.equal(foreignProtectorSession(input).coverage.generatedScenarioCount, 3);
+  assert.equal(builderCalls, 1);
+  const foreignProtectorBatch = {
+    ...eventEvidence,
+    turnNo: 5,
+    cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 42, kind: 'support', hasDetails: true, hasFormula: true }],
+    attackObservations: [],
+    supportObservations: [{
+      logId: 42,
+      actor: { key: 'ally:3', side: 'ally' },
+      target: { key: 'ally:2', side: 'ally' },
+      skill: { name: 'Aegis Intervention' }
+    }]
+  };
+  assert.throws(() => foreignProtectorSession({
+    ...input,
+    turnNo: 5,
+    currentRoster: secondProtectorRoster,
+    nativeIdToBattleKey: secondProtectorMap,
+    eventEvidence: foreignProtectorBatch
+  }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+    && error.coverageFailure === 'aegis_multiple_protectors_unresolved',
+  'a later different-protector cast must latch the Engine unresolved-replacement boundary');
+  assert.equal(foreignProtectorSession.getStatus().activeRecipientCount, 1,
+    'the original protector relation must remain retained after the foreign cast');
+  assert.equal(foreignProtectorSession.getStatus().coverageComplete, false);
+  assert.equal(foreignProtectorSession.getStatus().coverageFailure, 'aegis_multiple_protectors_unresolved');
+  assert.equal(builderCalls, 1,
+    'the later foreign-protector batch must fail before the hypothesis builder');
+
+  assert.throws(() => foreignProtectorSession({
+    ...input,
+    turnNo: 6,
+    currentRoster: secondProtectorRoster,
+    nativeIdToBattleKey: secondProtectorMap,
+    eventEvidence: {
+      ...foreignProtectorBatch,
+      turnNo: 6,
+      cursor: { sinceLogId: 42, lastLogId: 43, status: 'contiguous_response_batch_only' },
+      logRows: [{ logId: 43, kind: 'attack', hasDetails: true, hasFormula: true }],
+      supportObservations: [],
+      attackObservations: [{
+        logId: 43, actor: { key: 'ally:2', side: 'ally' }, skill: { name: 'Slash' }
+      }]
+    }
+  }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+    && error.coverageFailure === 'aegis_multiple_protectors_unresolved',
+  'a later valid poll cannot clear a sticky foreign-protector ambiguity');
+  assert.equal(foreignProtectorSession.getStatus().activeRecipientCount, 1);
+  assert.equal(builderCalls, 1,
+    'subsequent events remain blocked until an explicit reset or proven Engine ledger');
+}
+
+// Same-protector refresh is the opposite case: it restarts only that pair's
+// clock and remains eligible for a complete one-recipient hypothesis set.
+{
+  const refreshSession = createLiveMechanicsHypothesisSession({
+    decisionModule: LiveHypothesisDecision
+  });
+  assert.equal(refreshSession(input).coverage.generatedScenarioCount, 3);
+  const refreshBatch = {
+    ...eventEvidence,
+    turnNo: 5,
+    cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 42, kind: 'support', hasDetails: true, hasFormula: true }],
+    supportObservations: [{
+      ...eventEvidence.supportObservations[0],
+      logId: 42
+    }]
+  };
+  assert.equal(refreshSession({
+    ...input, turnNo: 5, eventEvidence: refreshBatch
+  }).coverage.generatedScenarioCount, 3);
+  assert.equal(refreshSession.getStatus().coverageComplete, true,
+    'a valid same-protector refresh does not latch an incomplete-coverage error');
+  const afterRefreshProtectorAction = {
+    ...refreshBatch,
+    turnNo: 6,
+    cursor: { sinceLogId: 42, lastLogId: 43, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 43, kind: 'attack', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    attackObservations: [{
+      logId: 43, actor: { key: 'ally:1', side: 'ally' }, skill: { name: 'Slash' }
+    }]
+  };
+  assert.equal(refreshSession({
+    ...input, turnNo: 6, eventEvidence: afterRefreshProtectorAction
+  }).coverage.generatedScenarioCount, 2,
+  'the refreshed pair's clock starts from the same-protector refresh event');
+}
+
 // Match-scoped session memory retains a logged Aegis relation across
+// subsequent cursor batches, consumes only later actions by that protector,// Match-scoped session memory retains a logged Aegis relation across
 // subsequent cursor batches, consumes only later actions by that protector,
 // and clears after the bounded one/two-action duration alternatives expire.
 {
