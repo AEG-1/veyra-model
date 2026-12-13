@@ -1,6 +1,9 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
+const effects = require('../src/core/effects.js');
 const {
   buildLiveMechanicsHypothesisSet,
   createLiveMechanicsHypothesisSession
@@ -58,6 +61,99 @@ assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id ==
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
 assert.equal(Object.hasOwn(roster[1], 'aegisProtections'), false,
   'same-response hypothesis construction must not mutate the live baseline roster');
+
+// Every emitted Aegis world must satisfy the Engine-owned link validator.
+// The two-action alternative is explicitly a simulator assumption for an
+// unobserved Sacred Oath extension, and one observed protector action reduces
+// it to one action while retaining the extension marker.
+for (const scenario of set.scenarios) {
+  const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+  assert.doesNotThrow(() => effects.validateAegisProtectionState(recipient));
+}
+assert.equal(set.scenarios[1].initialState.find(unit => unit.id === 'warrior-2')
+  .aegisProtections[0].sacredOathExtended, false,
+'ordinary one-action hypothesis does not invent the extension');
+assert.equal(set.scenarios[2].initialState.find(unit => unit.id === 'warrior-2')
+  .aegisProtections[0].sacredOathExtended, true,
+'two-action hypothesis explicitly carries the unobserved Sacred Oath extension');
+{
+  const extendedWorld = structuredClone(set.scenarios[2].initialState);
+  const recipient = extendedWorld.find(unit => unit.id === 'warrior-2');
+  const protector = extendedWorld.find(unit => unit.id === 'paladin-1');
+  assert.deepEqual(effects.advanceAegisProtectionAction(extendedWorld, protector.id), [],
+    'the first protector-owned action does not expire the extended two-action world');
+  assert.deepEqual(recipient.aegisProtections, [{
+    protectorId: 'paladin-1',
+    actionsRemaining: 1,
+    sacredOathExtended: true,
+    source: 'Aegis Intervention'
+  }]);
+  assert.doesNotThrow(() => effects.validateAegisProtectionState(recipient),
+    'the one-action remainder keeps valid extension provenance after the first protector action');
+}
+
+// A same-response foreign protector cast is unresolved replacement priority.
+// Refuse the complete hypothesis set rather than keeping only the latest row.
+{
+  const foreignRoster = [
+    ...structuredClone(roster),
+    { id: 'cleric-3', side: 'ally', position: 3, hp: 90, alive: true }
+  ];
+  const foreignMap = { ...nativeIdToBattleKey, 'cleric-3': 'ally:3' };
+  const foreignEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 42 },
+    logRows: [41, 42].map(logId => ({
+      logId, kind: 'support', hasDetails: true, hasFormula: true
+    })),
+    supportObservations: [
+      eventEvidence.supportObservations[0],
+      {
+        logId: 42,
+        actor: { key: 'ally:3', side: 'ally' },
+        target: { key: 'ally:2', side: 'ally' },
+        skill: { name: 'Aegis Intervention' }
+      }
+    ]
+  };
+  let builderCalls = 0;
+  const conflictSet = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: foreignRoster,
+    nativeIdToBattleKey: foreignMap,
+    eventEvidence: foreignEvidence,
+    decisionModule: {
+      buildLiveHypothesisSet(options) {
+        builderCalls += 1;
+        return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+      }
+    }
+  });
+  assert.equal(conflictSet, null);
+  assert.equal(builderCalls, 0,
+    'a same-response foreign-protector conflict is refused before hypothesis generation');
+}
+
+// Same-protector refresh remains supported and uses the later event cursor.
+{
+  const refreshEvidence = {
+    ...eventEvidence,
+    cursor: { ...eventEvidence.cursor, lastLogId: 42 },
+    logRows: [41, 42].map(logId => ({
+      logId, kind: 'support', hasDetails: true, hasFormula: true
+    })),
+    supportObservations: [
+      eventEvidence.supportObservations[0],
+      { ...eventEvidence.supportObservations[0], logId: 42 }
+    ]
+  };
+  const refreshed = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: refreshEvidence
+  });
+  assert.ok(refreshed);
+  assert.deepEqual(refreshed.hiddenStateSet.evidenceRefs, ['live-response:7001:log:42'],
+    'same-protector refresh replaces only that pair’s event cursor');
+}
 
 const explicitEmpty = structuredClone(roster);
 explicitEmpty[1].aegisProtections = [];
@@ -169,6 +265,92 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     eventEvidence: secondProtectorActionBatch
   }), null, 'after two observed protector-owned actions all modeled duration worlds have expired');
   assert.equal(session.getStatus().activeRecipientCount, 0);
+
+  // A multi-poll foreign-protector cast cannot replace the retained pair.
+  {
+    const foreignRoster = [
+      ...structuredClone(roster),
+      { id: 'cleric-3', side: 'ally', position: 3, hp: 90, alive: true }
+    ];
+    const foreignMap = { ...nativeIdToBattleKey, 'cleric-3': 'ally:3' };
+    let builderCalls = 0;
+    const foreignSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.equal(foreignSession({
+      ...input, currentRoster: foreignRoster, nativeIdToBattleKey: foreignMap
+    }).coverage.generatedScenarioCount, 3);
+    const foreignBatch = {
+      ...eventEvidence,
+      turnNo: 5,
+      cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+      logRows: [{ logId: 42, kind: 'support', hasDetails: true, hasFormula: true }],
+      attackObservations: [],
+      supportObservations: [{
+        logId: 42,
+        actor: { key: 'ally:3', side: 'ally' },
+        target: { key: 'ally:2', side: 'ally' },
+        skill: { name: 'Aegis Intervention' }
+      }]
+    };
+    assert.throws(() => foreignSession({
+      ...input, currentRoster: foreignRoster, nativeIdToBattleKey: foreignMap,
+      turnNo: 5, eventEvidence: foreignBatch
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_foreign_protector_conflict');
+    assert.equal(foreignSession.getStatus().activeRecipientCount, 1,
+      'the original protector-A relation remains retained');
+    assert.equal(foreignSession.getStatus().coverageComplete, false);
+    assert.equal(foreignSession.getStatus().coverageFailure, 'aegis_foreign_protector_conflict');
+    assert.equal(builderCalls, 1,
+      'the foreign protector sequence must fail before a partial hypothesis build');
+    assert.throws(() => foreignSession({
+      ...input, currentRoster: foreignRoster, nativeIdToBattleKey: foreignMap,
+      turnNo: 6, eventEvidence: {
+        ...foreignBatch,
+        turnNo: 6,
+        cursor: { sinceLogId: 42, lastLogId: 43, status: 'contiguous_response_batch_only' },
+        logRows: [{ logId: 43, kind: 'attack', hasDetails: true, hasFormula: true }],
+        supportObservations: [],
+        attackObservations: [{
+          logId: 43, actor: { key: 'ally:2', side: 'ally' }, skill: { name: 'Slash' }
+        }]
+      }
+    }), error => error?.coverageFailure === 'aegis_foreign_protector_conflict',
+    'coverage failure remains sticky across subsequent same-owner batches');
+    assert.equal(builderCalls, 1);
+    foreignSession.reset();
+    assert.equal(foreignSession.getStatus().coverageComplete, true,
+      'explicit reset is the clean recovery boundary');
+  }
+
+  // A later same-protector cast refreshes, instead of conflicts with, the
+  // retained relation and restarts its observed protector-action clock.
+  {
+    const refreshSession = createLiveMechanicsHypothesisSession({
+      decisionModule: LiveHypothesisDecision
+    });
+    refreshSession(input);
+    const refreshBatch = {
+      ...eventEvidence,
+      turnNo: 5,
+      cursor: { sinceLogId: 41, lastLogId: 42, status: 'contiguous_response_batch_only' },
+      logRows: [{ logId: 42, kind: 'support', hasDetails: true, hasFormula: true }],
+      attackObservations: [],
+      supportObservations: [{ ...eventEvidence.supportObservations[0], logId: 42 }]
+    };
+    const refreshed = refreshSession({
+      ...input, turnNo: 5, eventEvidence: refreshBatch
+    });
+    assert.equal(refreshed.coverage.generatedScenarioCount, 3);
+    assert.deepEqual(refreshed.hiddenStateSet.evidenceRefs, ['live-response:7001:log:42']);
+    assert.equal(refreshSession.getStatus().activeRecipientCount, 1);
+  }
 
   const restart = session(input);
   assert.equal(restart.coverage.generatedScenarioCount, 3);

@@ -56,6 +56,12 @@ function buildLiveMechanicsHypothesisSet({
     // overwritten. Only a missing ledger is eligible for a hypothesis patch.
     if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
     const prior = latestAegisByRecipient.get(recipientId);
+    if (prior && prior.protectorId !== protectorId) {
+      // The Engine permits refresh only for the same protector/recipient pair.
+      // Replacement priority between different active protectors is unresolved;
+      // never discard one relation and rank only the most recent protector.
+      return null;
+    }
     if (!prior || Number(row.logId) > Number(prior.logId)) {
       latestAegisByRecipient.set(recipientId, {
         logId: Number(row.logId),
@@ -75,7 +81,10 @@ function buildLiveMechanicsHypothesisSet({
       const link = actionsRemaining => [{
         protectorId: row.protectorId,
         actionsRemaining,
-        sacredOathExtended: false,
+        // A two-action clock requires the Engine's Sacred Oath extension bit.
+        // After one observed protector action, the remaining one-action world
+        // retains that provenance so the Engine's link validator still accepts it.
+        sacredOathExtended: actionsRemaining > 1 || (observedActions > 0 && actionsRemaining > 0),
         source: row.skillName
       }];
       const evidenceRef = liveRef(matchId, row.logId);
@@ -90,9 +99,13 @@ function buildLiveMechanicsHypothesisSet({
           : 'protector-action-duration-' + actionsRemaining,
         assumption: actionsRemaining === 0
           ? 'The logged intervention has expired or is no longer active at the current state cursor.'
-          : 'The logged actor may protect the logged recipient for ' + actionsRemaining
-            + ' further observed protector-owned action(s); unobserved events may shorten this window.',
-        evidenceClass: actionsRemaining === 1 ? 'cross_source_inference' : 'simulator_assumption',
+          : actionsRemaining > 1
+            ? 'Simulator alternative: the logged Aegis intervention may have an unobserved Sacred Oath extension, allowing two further protector-owned actions; no current-client extension evidence is claimed.'
+            : observedActions > 0
+              ? 'Simulator alternative: after the observed protector-owned action, one action may remain from an unobserved Sacred Oath extension; preserve the Engine extension marker.'
+              : 'Cross-source alternative: the logged actor may protect the recipient for one further observed protector-owned action; unobserved events may shorten this window.',
+        evidenceClass: actionsRemaining === 1 && observedActions === 0
+          ? 'cross_source_inference' : 'simulator_assumption',
         confidenceBand: 'unrated',
         evidenceRefs: [evidenceRef],
         patches: [{
@@ -149,12 +162,30 @@ function createLiveMechanicsHypothesisSession({
   let activeActorId = null;
   let lastCursor = null;
   const relations = new Map();
+  let coverageFailure = null;
+
+  function makeCoverageError(reason) {
+    const error = new Error('live mechanics hypothesis session coverage is incomplete: ' + reason);
+    error.code = 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
+    error.coverageFailure = reason;
+    return error;
+  }
+
+  function failCoverage(reason) {
+    if (coverageFailure == null) coverageFailure = reason;
+    throw makeCoverageError(coverageFailure);
+  }
+
+  function throwIfCoverageIncomplete() {
+    if (coverageFailure != null) throw makeCoverageError(coverageFailure);
+  }
 
   function reset() {
     activeMatchId = null;
     activeActorId = null;
     lastCursor = null;
     relations.clear();
+    coverageFailure = null;
   }
 
   function provide(input = {}) {
@@ -174,13 +205,18 @@ function createLiveMechanicsHypothesisSession({
       reset();
       return null;
     }
-    if (activeMatchId !== matchId || activeActorId !== actorId
-        || (lastCursor != null && cursor.sinceLogId !== lastCursor)
-        || (lastCursor != null && cursor.lastLogId < lastCursor)) {
+    const sessionOwnerChanged = activeMatchId !== matchId || activeActorId !== actorId;
+    if (sessionOwnerChanged) {
+      // A validated new match/actor is a clean evidence-session boundary.
       relations.clear();
+      coverageFailure = null;
       activeMatchId = matchId;
       activeActorId = actorId;
+    } else if ((lastCursor != null && cursor.sinceLogId !== lastCursor)
+        || (lastCursor != null && cursor.lastLogId < lastCursor)) {
+      relations.clear();
     }
+    throwIfCoverageIncomplete();
 
     const roster = Array.isArray(input.currentRoster) ? input.currentRoster : [];
     const nativeByBattleKey = new Map();
@@ -267,15 +303,25 @@ function createLiveMechanicsHypothesisSession({
       if (!protector || !recipient || protector.side !== recipient.side
           || protectorId === recipientId
           || Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
-      relations.set(recipientId, {
-        protectorId,
-        protectorKey: String(row.actor.key),
-        recipientKey: String(row.target.key),
-        eventLogId: Number(row.logId),
-        lastProcessedLogId: Number(row.logId),
-        observedProtectorActions: 0,
-        skillName: row.skill.name
-      });
+      const prior = relations.get(recipientId);
+      if (prior && prior.protectorId !== protectorId) {
+        // Keep the previously observed relation intact and permanently withhold
+        // this session's ranking until an explicit reset or verified new owner.
+        failCoverage('aegis_foreign_protector_conflict');
+      }
+      if (!prior || Number(row.logId) > prior.eventLogId) {
+        // Same-protector casts follow the Engine's pair-refresh rule: refresh
+        // that pair's event cursor and restart its action clock.
+        relations.set(recipientId, {
+          protectorId,
+          protectorKey: String(row.actor.key),
+          recipientKey: String(row.target.key),
+          eventLogId: Number(row.logId),
+          lastProcessedLogId: Number(row.logId),
+          observedProtectorActions: 0,
+          skillName: row.skill.name
+        });
+      }
     }
 
     // Count subsequent protector actions after any newly observed casts. The
@@ -329,7 +375,9 @@ function createLiveMechanicsHypothesisSession({
   provide.getStatus = () => Object.freeze({
     matchId: activeMatchId,
     lastCursor,
-    activeRecipientCount: relations.size
+    activeRecipientCount: relations.size,
+    coverageComplete: coverageFailure == null,
+    coverageFailure
   });
   return provide;
 }
