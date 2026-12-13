@@ -459,6 +459,87 @@ assert.equal(nonAttackBatch.effectObservations[0].formula.attack_core_base, form
   assert.equal(malformedOnly.durationFullTurns, '3');
 }
 
+// Event identity uses the same explicit source-state discipline as duration:
+// a null/malformed primary key cannot silently fall through to another alias.
+{
+  function observeEffect(formula) {
+    const batch = extractLiveCombatStatObservationsResearch246(makePayload(formula, 'status'));
+    assert.equal(batch.effectObservations.length, 1);
+    return batch.effectObservations[0];
+  }
+
+  const absent = observeEffect({});
+  assert.equal(absent.effect, null);
+  assert.deepEqual(absent.effectSource, {
+    status: 'absent',
+    field: null,
+    fieldState: null,
+    fieldStates: {
+      effect: 'absent',
+      curse: 'absent',
+      status: 'absent'
+    },
+    value: null
+  });
+
+  for (const [field, state] of [
+    ['effect', 'Poison'],
+    ['curse', 'Poison'],
+    ['status', 'Poison']
+  ]) {
+    const observation = observeEffect({ [field]: state });
+    assert.equal(observation.effect, 'Poison');
+    assert.deepEqual(observation.effectSource, {
+      status: 'single_field',
+      field,
+      fieldState: 'nonempty_string',
+      fieldStates: {
+        effect: field === 'effect' ? 'nonempty_string' : 'absent',
+        curse: field === 'curse' ? 'nonempty_string' : 'absent',
+        status: field === 'status' ? 'nonempty_string' : 'absent'
+      },
+      value: 'Poison'
+    });
+  }
+
+  const ambiguousEffectCases = [
+    {
+      formula: { effect: null, curse: 'Poison' },
+      states: { effect: 'null', curse: 'nonempty_string', status: 'absent' }
+    },
+    {
+      formula: { effect: 'Poison', curse: 'Poison' },
+      states: { effect: 'nonempty_string', curse: 'nonempty_string', status: 'absent' }
+    },
+    {
+      formula: { effect: 'Poison', status: 'Burn' },
+      states: { effect: 'nonempty_string', curse: 'absent', status: 'nonempty_string' }
+    },
+    {
+      formula: { curse: null, status: 'Poison' },
+      states: { effect: 'absent', curse: 'null', status: 'nonempty_string' }
+    }
+  ];
+
+  for (const { formula, states } of ambiguousEffectCases) {
+    const observation = observeEffect(formula);
+    assert.equal(observation.effect, null,
+      'multiple event-name aliases must not select Poison by implicit precedence');
+    assert.equal(observation.effectSource.status, 'ambiguous_multiple_fields');
+    assert.equal(observation.effectSource.field, null);
+    assert.equal(observation.effectSource.fieldState, null);
+    assert.deepEqual(observation.effectSource.fieldStates, states);
+    assert.deepEqual(observation.formula, formula,
+      'the original effect-name source fields remain available for evidence review');
+  }
+
+  const explicitNull = observeEffect({ effect: null });
+  assert.equal(explicitNull.effect, null);
+  assert.equal(explicitNull.effectSource.status, 'single_field');
+  assert.equal(explicitNull.effectSource.field, 'effect');
+  assert.equal(explicitNull.effectSource.fieldState, 'null');
+}
+
 // Keep the Engine arithmetic contract separate from R246 observation:
 // these tests exercise the canonical model functions, not historical parity.
 const combatMath = require('../src/core/combat_math.js');
