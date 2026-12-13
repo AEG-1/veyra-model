@@ -344,4 +344,143 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   'hypotheses may set only the missing poisonTurns counter, never the legacy boolean');
 }
 
+
+ 
+// Bleed hypotheses are one atomic pair in the simulator world. Valid worlds
+// add both maintained Engine counters together; source-present or malformed
+// pairs refuse before any baseline or partial scenario can be exposed.
+{
+  const bleedBaseline = structuredClone(baselineState);
+  const buildBleedSet = (sourceRoster, value) => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: sourceRoster,
+    sourceCursor,
+    hypothesisGroups: [{
+      id: 'bleed-recipient-clock',
+      rationale: 'A same-response Bleed event exposes application duration but not current stacks or remaining turns.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'baseline-unresolved',
+          assumption: 'Preserve the source baseline until current Bleed state is observed.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'bleed-pair',
+          assumption: 'Simulator alternative: both Engine Bleed counters take this bounded paired value.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'recipient',
+            path: ['bleedState'],
+            op: 'set',
+            value
+          }]
+        }
+      ]
+    }]
+  });
+
+  for (const value of [
+    { stacks: 0, turns: 0 },
+    { stacks: 1, turns: 1 },
+    { stacks: 2, turns: 7 },
+    { stacks: 3, turns: 20 }
+  ]) {
+    const set = buildBleedSet(bleedBaseline, value);
+    assert.equal(set.coverage.generatedScenarioCount, 2);
+    assert.equal(set.hiddenStateSet.complete, false);
+    assert.equal(set.hiddenStateSet.probabilitiesAssigned, false);
+    assert.deepEqual(set.scenarios.map(scenario => {
+      const recipient = scenario.initialState.find(unit => unit.id === 'recipient');
+      return [
+        Object.hasOwn(recipient, 'bleedStacks') ? recipient.bleedStacks : 'source-baseline-unchanged',
+        Object.hasOwn(recipient, 'bleedTurns') ? recipient.bleedTurns : 'source-baseline-unchanged'
+      ];
+    }), [
+      ['source-baseline-unchanged', 'source-baseline-unchanged'],
+      [value.stacks, value.turns]
+    ], 'Bleed patches must map both paired values into each simulator scenario');
+  }
+  assert.equal(Object.hasOwn(bleedBaseline[1], 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(bleedBaseline[1], 'bleedTurns'), false,
+    'generating paired Bleed worlds never mutates the observed baseline');
+
+  // Either observed source field suppresses a synthetic pair, even when its
+  // value is explicit zero, null or otherwise malformed.
+  for (const [field, sourceValue] of [
+    ['bleedStacks', 0],
+    ['bleedStacks', null],
+    ['bleedStacks', 'malformed'],
+    ['bleedTurns', 0],
+    ['bleedTurns', null],
+    ['bleedTurns', 'malformed']
+  ]) {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient')[field] = sourceValue;
+    assert.throws(() => buildBleedSet(sourceRoster, { stacks: 1, turns: 1 }),
+      error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'own ' + field + ' must not be replaced when its source value is ' + String(sourceValue));
+  }
+  for (const field of ['bleedStacks', 'bleedTurns']) {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient').sourceFieldStates = {
+      [field]: 'number_zero'
+    };
+    assert.throws(() => buildBleedSet(sourceRoster, { stacks: 1, turns: 1 }),
+      error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'non-absent sourceFieldStates.' + field + ' must not be replaced');
+  }
+
+  // The pair is bounded and internally consistent: expiry is exactly 0/0;
+  // active Bleed requires 1-3 stacks and 1-20 turns, with no coercion or
+  // extra fields accepted.
+  for (const invalidValue of [
+    { stacks: 0, turns: 1 },
+    { stacks: 1, turns: 0 },
+    { stacks: -1, turns: 1 },
+    { stacks: 4, turns: 1 },
+    { stacks: 1, turns: -1 },
+    { stacks: 1, turns: 21 },
+    { stacks: 1.5, turns: 1 },
+    { stacks: 1, turns: 1.5 },
+    { stacks: '1', turns: 1 },
+    { stacks: 1, turns: '1' },
+    { stacks: 1, turns: null },
+    { stacks: 1, turns: 1, source: 'unexpected' },
+    { stacks: 1 }
+  ]) {
+    assert.throws(() => buildBleedSet(bleedBaseline, invalidValue), TypeError,
+      'invalid Bleed pair must reject atomically: ' + JSON.stringify(invalidValue));
+  }
+  for (const unsupportedPath of [['bleedStacks'], ['bleedTurns']]) {
+    const sourceRoster = structuredClone(bleedBaseline);
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: sourceRoster,
+      sourceCursor,
+      hypothesisGroups: [{
+        id: 'partial-bleed-patch',
+        rationale: 'A partial pair is never allowed.',
+        options: [
+          { id: 'baseline', assumption: 'Baseline.', evidenceClass: 'observed_context', patches: [] },
+          {
+            id: 'partial',
+            assumption: 'Invalid partial Bleed counter.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{ unitId: 'recipient', path: unsupportedPath, op: 'set', value: 1 }]
+          }
+        ]
+      }]
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+    'only the atomic bleedState pair may be set');
+    assert.equal(Object.hasOwn(sourceRoster[1], 'bleedStacks'), false);
+    assert.equal(Object.hasOwn(sourceRoster[1], 'bleedTurns'), false,
+      'a rejected partial patch cannot mutate either side of the pair');
+  }
+}
 console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');
