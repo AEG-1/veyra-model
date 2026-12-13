@@ -35,7 +35,7 @@ function readOwnStunProcField(proc, field) {
   return { present: true, value: descriptor.value };
 }
 
-function prepareStunProcOperands(proc, attacker, allCombatants) {
+function prepareStunProcOperands(proc, allCombatants) {
   const durationField = readOwnStunProcField(proc, 'duration');
   const duration = durationField.value;
   if (duration !== undefined && (!Number.isInteger(duration) || duration < 1)) {
@@ -91,13 +91,9 @@ function prepareStunProcOperands(proc, attacker, allCombatants) {
   const oathRecipient = requestedId == null
     ? null : allCombatants.find(unit => String(unit.id) === requestedId);
 
-  // Validate every Oathshield state/rate/profile condition without mutation
-  // before the Stun is applied. Recipient-required and wrong-side dispositions
-  // remain ordinary non-activating outcomes, not inferred recipients.
-  const preflight = validateOathshieldOnStun(attacker, oathRecipient, rate, 3, options);
   return {
     duration,
-    oathshield: { rate, recipient: oathRecipient, options, preflight }
+    oathshield: { rate, recipient: oathRecipient, options }
   };
 }
 
@@ -164,12 +160,13 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
-  // Reject malformed configured Stun durations before any part of the exchange
-  // can mutate either combatant. Missing/undefined keeps addStun's one-turn default.
+  // Capture and validate all static Stun/Oathshield proc operands before the
+  // exchange mutates HP, shields, status, or resources. Recipient shield-layer
+  // state is preflighted only if the proc actually triggers (just before Stun).
+  const preparedStunProcInputs = new Map();
   for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
-    if (proc?.effect === 'stun' && proc.duration !== undefined
-        && (!Number.isInteger(proc.duration) || proc.duration < 1)) {
-      throw new TypeError('Stun duration must be a positive integer');
+    if (proc?.effect === 'stun') {
+      preparedStunProcInputs.set(proc, prepareStunProcOperands(proc, allCombatants));
     }
   }
   if (attacker.slotVacant === true || defender.slotVacant === true) {
@@ -1455,17 +1452,22 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
       }
       else if (proc.effect === 'stun') {
-        // Capture every optional operand as an own data property, validate
-        // duration/rate/profile and preflight the named Oathshield recipient
-        // before either the Stun layer or Oathshield layer is mutated.
-        const stunInputs = prepareStunProcOperands(proc, attacker, allCombatants);
+        const stunInputs = preparedStunProcInputs.get(proc);
+        if (!stunInputs) throw new Error('Stun proc operands were not preflighted');
+        const oathshieldInputs = stunInputs.oathshield;
+        // Recipient-required, wrong-side, cooldown and shield-layer outcomes
+        // are resolved before the Stun mutation, but only for a triggered proc.
+        const oathshieldPreflight = oathshieldInputs
+          ? validateOathshieldOnStun(attacker, oathshieldInputs.recipient,
+            oathshieldInputs.rate, 3, oathshieldInputs.options)
+          : null;
         addStun(procTarget, stunInputs.duration);
         applied = { turns: procTarget.stunTurns };
-        if (stunInputs.oathshield) {
-          const { rate, recipient: oathRecipient, options, preflight } = stunInputs.oathshield;
-          const oathshield = preflight.activated === true
+        if (oathshieldInputs) {
+          const { rate, recipient: oathRecipient, options } = oathshieldInputs;
+          const oathshield = oathshieldPreflight.activated === true
             ? oathshieldOnStun(attacker, oathRecipient, rate, 3, options)
-            : preflight;
+            : oathshieldPreflight;
           applied.oathshield = { ...oathshield, recipientId: oathRecipient?.id ?? null };
         }
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
