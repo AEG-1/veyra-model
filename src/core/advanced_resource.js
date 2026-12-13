@@ -248,9 +248,23 @@ function invalidResourceTransitionInput(field) {
 }
 
 function readOwnResourceTransitionField(record, field, path) {
-  const descriptor = Object.getOwnPropertyDescriptor(record, field);
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    // Proxy reflection traps can execute here, but their exceptions are
+    // normalized without reading caller-controlled error properties.
+    invalidResourceTransitionInput(path);
+  }
   if (!descriptor) {
-    if (field in record) invalidResourceTransitionInput(path);
+    let inherited;
+    try {
+      inherited = field in record;
+    } catch (_reflectionError) {
+      // The `in` operator can also invoke a Proxy has trap.
+      invalidResourceTransitionInput(path);
+    }
+    if (inherited) invalidResourceTransitionInput(path);
     return { present: false, value: undefined };
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
