@@ -1,0 +1,211 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+function fighter(id, side) {
+  return api.effects.makeCombatant({
+    id, side, maxHP: 100000, hp: 100000, shield: 0,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, class: 'Warrior', chaosMarks: 0
+  });
+}
+
+const unsafeDurations = [2 ** 53, 2 ** 54];
+
+// Direct effect consumers and the shared timed-modifier primitive must reject
+// clocks that cannot be reliably decremented by advanceApplierAction().
+for (const turns of unsafeDurations) {
+  const target = { id: 'timed-curse-direct-' + String(turns), effects: [] };
+  assert.throws(() => api.effects.applyTimedModifier(target, 'attack_core', 0.80, turns),
+    error => error instanceof TypeError && /Invalid timed modifier/.test(error.message));
+  assert.deepEqual(target.effects, [], 'unsafe generic modifier duration must not append a row');
+
+  assert.throws(() => api.effects.applyCritCurse(target, { turns }),
+    error => error instanceof TypeError && /Invalid critical curse/.test(error.message));
+  assert.deepEqual(target.effects, [], 'unsafe critical-curse duration must not append either penalty');
+
+  assert.throws(() => api.effects.applyVarkhorynCurse(target, { curse: 'attack_down', turns }),
+    error => error instanceof TypeError && /positive safe integer/.test(error.message));
+  assert.deepEqual(target.effects, [], 'unsafe Varkhoryn duration must not append a timed modifier');
+}
+
+// The maintained Engine must reject both proc durations before primary damage,
+// shield/resource work or any other participant mutation.
+for (const effect of ['crit_curse', 'varkhoryn_curse']) {
+  for (const duration of unsafeDurations) {
+    const eventKey = effect + '-unsafe-duration-' + String(duration);
+    const attacker = fighter(eventKey + '-attacker', 'ally');
+    const defender = fighter(eventKey + '-defender', 'enemy');
+    const before = structuredClone([attacker, defender]);
+    const proc = {
+      name: eventKey,
+      chance: 1,
+      effect,
+      duration
+    };
+    if (effect === 'varkhoryn_curse') proc.curse = 'attack_down';
+
+    assert.throws(() => api.engine.resolveAttack({
+      attacker, defender, skill: { name: 'Slash' }, eventKey,
+      rng: new api.triggers.RandomStream(56220),
+      procConfig: [proc],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    }), error => error instanceof TypeError
+      && error.code === 'STRATEGY_STATUS_PROC_INPUT_INVALID'
+      && error.effect === effect
+      && error.field === 'duration'
+      && /positive safe integer/.test(error.message));
+    assert.deepEqual([attacker, defender], before,
+      effect + ' unsafe duration must fail before exchange mutation');
+  }
+}
+
+// Ordinary safe two-turn durations retain the existing effect behavior.
+{
+  const attacker = fighter('crit-curse-safe-duration-attacker', 'ally');
+  const defender = fighter('crit-curse-safe-duration-defender', 'enemy');
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'crit-curse-safe-duration',
+    rng: new api.triggers.RandomStream(56221),
+    procConfig: [{ name: 'crit-curse-safe-duration', chance: 1, effect: 'crit_curse', duration: 2 }],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'crit_curse').applied.turns, 2);
+  assert.equal(defender.effects.filter(row => row.turns === 2).length, 2);
+}
+
+{
+  const attacker = fighter('varkhoryn-safe-duration-attacker', 'ally');
+  const defender = fighter('varkhoryn-safe-duration-defender', 'enemy');
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'varkhoryn-safe-duration',
+    rng: new api.triggers.RandomStream(56222),
+    procConfig: [{
+      name: 'varkhoryn-safe-duration', chance: 1, effect: 'varkhoryn_curse',
+      curse: 'attack_down', duration: 2
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'varkhoryn_curse').applied.turns, 2);
+  assert.equal(defender.effects.some(row => row.key === 'attack_core' && row.turns === 2), true);
+}
+
+// Direct curse helpers consume caller options only through own data
+// descriptors. Accessors/inherited fields must fail before either modifiers or
+// status state are changed, and a conflicting Proxy [[Get]] cannot replace a
+// value already captured by its own descriptor.
+for (const method of ['critical', 'varkhoryn']) {
+  const optionFields = method === 'critical'
+    ? ['chancePenalty', 'damagePenalty', 'turns', 'source']
+    : ['curse', 'turns', 'source'];
+  for (const field of optionFields) {
+    let getterCalls = 0;
+    const options = method === 'critical'
+      ? { chancePenalty: 0.3, damagePenalty: 0.6, turns: 2, source: 'captured' }
+      : { curse: 'attack_down', turns: 2, source: 'captured' };
+    Object.defineProperty(options, field, {
+      configurable: true, enumerable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'turns' ? 2 : field === 'curse' ? 'attack_down'
+          : field === 'source' ? 'getter-source' : 0.1;
+      }
+    });
+    const target = { id: method + '-own-accessor-' + field, effects: [] };
+    assert.throws(() => method === 'critical'
+      ? api.effects.applyCritCurse(target, options)
+      : api.effects.applyVarkhorynCurse(target, options), TypeError);
+    assert.equal(getterCalls, 0, method + ' own ' + field + ' getter must not execute');
+    assert.deepEqual(target.effects, [], method + ' own ' + field + ' accessor must not append any modifier');
+  }
+
+  for (const field of optionFields) {
+    let getterCalls = 0;
+    const defaults = method === 'critical'
+      ? { chancePenalty: 0.3, damagePenalty: 0.6, turns: 2, source: 'captured' }
+      : { curse: 'attack_down', turns: 2, source: 'captured' };
+    const prototype = {};
+    Object.defineProperty(prototype, field, {
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'turns' ? 2 : field === 'curse' ? 'attack_down'
+          : field === 'source' ? 'inherited-source' : 0.1;
+      }
+    });
+    const options = Object.create(prototype);
+    for (const [key, value] of Object.entries(defaults)) {
+      if (key === field) continue;
+      Object.defineProperty(options, key, {
+        value, enumerable: true, configurable: true, writable: true
+      });
+    }
+    const target = { id: method + '-inherited-' + field, effects: [] };
+    assert.throws(() => method === 'critical'
+      ? api.effects.applyCritCurse(target, options)
+      : api.effects.applyVarkhorynCurse(target, options), TypeError);
+    assert.equal(getterCalls, 0, method + ' inherited ' + field + ' getter must not execute');
+    assert.deepEqual(target.effects, [], method + ' inherited ' + field + ' accessor must not mutate target');
+  }
+}
+
+{
+  let getterCalls = 0;
+  const proxy = new Proxy({
+    chancePenalty: 0.3, damagePenalty: 0.6, turns: 2, source: 'own-data-source'
+  }, {
+    get(target, key, receiver) {
+      getterCalls += 1;
+      if (key === 'turns') return Number.MAX_SAFE_INTEGER;
+      if (key === 'source') return 'conflicting-proxy-source';
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const target = { id: 'critical-curse-proxy-own-snapshot', effects: [] };
+  const result = api.effects.applyCritCurse(target, proxy);
+  assert.equal(getterCalls, 0);
+  assert.equal(result.turns, 2);
+  assert.equal(result.source, 'own-data-source');
+  assert.deepEqual(target.effects.map(row => [row.key, row.turns, row.source]), [
+    ['crit_chance_add', 2, 'own-data-source'],
+    ['crit_damage_add', 2, 'own-data-source']
+  ]);
+}
+
+{
+  let getterCalls = 0;
+  const proxy = new Proxy({
+    curse: 'attack_down', turns: 2, source: 'own-data-source'
+  }, {
+    get(target, key, receiver) {
+      getterCalls += 1;
+      if (key === 'turns') return Number.MAX_SAFE_INTEGER;
+      if (key === 'curse') return 'poison';
+      if (key === 'source') return 'conflicting-proxy-source';
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const target = { id: 'varkhoryn-curse-proxy-own-snapshot', effects: [] };
+  const result = api.effects.applyVarkhorynCurse(target, proxy);
+  assert.equal(getterCalls, 0);
+  assert.equal(result.curse, 'attack_down');
+  assert.equal(result.turns, 2);
+  assert.equal(result.source, 'own-data-source');
+  assert.deepEqual(target.effects.map(row => [row.key, row.turns, row.source]), [
+    ['attack_core', 2, 'own-data-source']
+  ]);
+}
+
+console.log('Timed curse duration contract passed: unsafe direct and Engine clocks reject before mutation; safe durations remain applicable.');

@@ -3427,7 +3427,7 @@ function advanceOwnerTurn(unit) {
     effects: (unit.effects || []).length };
 }
 function applyTimedModifier(unit, key, multiplier, turns, source = 'unknown', applierId = null) {
-  if (!key || (!key.endsWith('_add') && !(multiplier >= 0)) || !Number.isFinite(multiplier) || !Number.isInteger(turns) || turns < 1) throw new TypeError('Invalid timed modifier');
+  if (!key || (!key.endsWith('_add') && !(multiplier >= 0)) || !Number.isFinite(multiplier) || !Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Invalid timed modifier');
   unit.effects = unit.effects || [];
   unit.effects.push({ key, multiplier, turns, source, applierId });
   return unit.effects[unit.effects.length - 1];
@@ -3628,16 +3628,31 @@ function reviveUnit(target, options = {}) {
   return { revived: target.alive, hpAdded: target.hp, shieldAdded: target.shield,
     hpRate, shieldRate, shieldDurationFullTurns: 1, expiryClock: 'recipient_owner_turn', source };
 }
-function readOwnCriticalCursePenalty(options, key, fallback, maximum = null) {
-  const descriptor = Object.getOwnPropertyDescriptor(options, key);
+function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined = true } = {}) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(options, key);
+  } catch (_reflectionError) {
+    throw new TypeError('Invalid critical curse');
+  }
   if (!descriptor) {
-    if (key in options) throw new TypeError('Invalid critical curse');
+    let inherited;
+    try {
+      inherited = key in options;
+    } catch (_reflectionError) {
+      throw new TypeError('Invalid critical curse');
+    }
+    if (inherited) throw new TypeError('Invalid critical curse');
     return fallback;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
     throw new TypeError('Invalid critical curse');
   }
-  const value = descriptor.value;
+  return defaultOnUndefined && descriptor.value === undefined ? fallback : descriptor.value;
+}
+
+function readOwnCriticalCursePenalty(options, key, fallback, maximum = null) {
+  const value = readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined: false });
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0
       || (maximum !== null && value > maximum)) {
     throw new TypeError('Invalid critical curse');
@@ -3649,13 +3664,14 @@ function applyCritCurse(target, options = {}) {
   if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
     throw new TypeError('Invalid critical curse');
   }
-  // Validate both penalties as own data properties before any modifier is applied.
-  // Inherited, accessor and coercible values cannot reach the mutation path.
+  // Snapshot every consumed option from own data descriptors before either
+  // timed modifier is appended. Inherited/accessor/proxy [[Get]] values cannot
+  // alter the applied duration, penalty or diagnostic source.
   const chancePenalty = readOwnCriticalCursePenalty(options, 'chancePenalty', 0.30, 1);
   const damagePenalty = readOwnCriticalCursePenalty(options, 'damagePenalty', 0.60);
-  const turns = options.turns === undefined ? 1 : options.turns;
-  const source = options.source === undefined ? 'Varkhoryn' : options.source;
-  if (!Number.isInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
+  const turns = readOwnCriticalCurseOption(options, 'turns', 1);
+  const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
+  if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
   applyTimedModifier(target, 'crit_chance_add', -chancePenalty, turns, source);
   applyTimedModifier(target, 'crit_damage_add', -damagePenalty, turns, source);
   return { applied: true, chancePenalty, damagePenalty, turns, source };
@@ -3663,8 +3679,16 @@ function applyCritCurse(target, options = {}) {
 
 // Varkhoryn has eight separately logged outcomes. The named outcome is
 // supplied by the caller; the engine does not invent an 1-in-8 draw.
-function applyVarkhorynCurse(target, { curse = null, turns = 1, source = 'Varkhoryn' } = {}) {
-  if (!Number.isInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive integer');
+function applyVarkhorynCurse(target, options = {}) {
+  if (options === null || (typeof options !== 'object' && typeof options !== 'function')) {
+    throw new TypeError('Varkhoryn curse options must be an object');
+  }
+  // Match the critical-curse own-data boundary: direct callers, not only the
+  // Engine's detached proc snapshots, must not execute option getters.
+  const curse = readOwnCriticalCurseOption(options, 'curse', null);
+  const turns = readOwnCriticalCurseOption(options, 'turns', 1);
+  const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
+  if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
   const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
     'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn']);
   if (!known.has(curse)) return { applied: false, status: 'unknown_curse_outcome', curse: curse || null };
@@ -3680,7 +3704,6 @@ function applyVarkhorynCurse(target, { curse = null, turns = 1, source = 'Varkho
   }
   return { applied: true, curse, turns, source };
 }
-
 function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, applyImmediately = true } = {}) {
   if (!owner || !target || !target.id) throw new TypeError('Black Sky rain requires an owner and a target');
   if (!(amount >= 0) || !Number.isFinite(amount) || !Number.isInteger(turns) || turns < 1
