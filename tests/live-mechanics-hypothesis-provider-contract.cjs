@@ -1232,4 +1232,147 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(poisonSession.getStatus().lastCursor, 42);
 }
 
+// Bleed observations enumerate the complete bounded paired-state product:
+// baseline + expired (0,0) + every stack 1..3 crossed with remaining turns 1..D.
+{
+  const bleedObservation = { ...poisonObservation, effect: 'Bleed' };
+  const bleedEvidence = {
+    ...eventEvidence,
+    logRows: [{ logId: 41, kind: 'status', hasDetails: true, hasFormula: true }],
+    supportObservations: [],
+    effectObservations: [bleedObservation]
+  };
+  const bleedInput = { ...input, eventEvidence: bleedEvidence };
+  const bleedSet = buildLiveMechanicsHypothesisSet(bleedInput);
+  assert.equal(bleedSet.coverage.hypothesisGroupCount, 1);
+  assert.equal(bleedSet.coverage.generatedScenarioCount, 11,
+    'duration three yields baseline + expired + nine stack/clock pairs');
+  assert.equal(bleedSet.hiddenStateSet.complete, false);
+  assert.equal(bleedSet.hiddenStateSet.probabilitiesAssigned, false);
+  assert.deepEqual(bleedSet.scenarios.map(scenario => {
+    const recipient = scenario.initialState.find(unit => unit.id === 'warrior-2');
+    return Object.hasOwn(recipient, 'bleedStacks')
+      ? [recipient.bleedStacks, recipient.bleedTurns] : 'baseline-unchanged';
+  }), [
+    'baseline-unchanged', [0, 0],
+    [1, 1], [1, 2], [1, 3],
+    [2, 1], [2, 2], [2, 3],
+    [3, 1], [3, 2], [3, 3]
+  ]);
+  assert.equal(bleedSet.scenarios.every(scenario =>
+    scenario.hypothesisOnly === true && scenario.syntheticOnly === false), true);
+  assert.equal(bleedSet.scenarios.every(scenario =>
+    scenario.hypothesisTrace[0].evidenceClass === 'observed_context'
+      || scenario.hypothesisTrace[0].evidenceClass === 'simulator_assumption'), true);
+  assert.equal(Object.hasOwn(bleedInput.currentRoster[1], 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(bleedInput.currentRoster[1], 'bleedTurns'), false,
+    'paired Bleed patches must not mutate the observed baseline roster');
+
+  for (const [field, value] of [
+    ['bleedStacks', 0], ['bleedStacks', null], ['bleedStacks', 'malformed'],
+    ['bleedTurns', 0], ['bleedTurns', null], ['bleedTurns', 'malformed']
+  ]) {
+    const sourceRoster = structuredClone(roster);
+    sourceRoster[1][field] = value;
+    assert.equal(buildLiveMechanicsHypothesisSet({
+      ...bleedInput, currentRoster: sourceRoster
+    }), null, 'source-present ' + field + ' must suppress paired Bleed hypotheses');
+  }
+
+  const invalidBleedObservations = [
+    { ...bleedObservation, effect: 'bleed' },
+    { ...bleedObservation, effect: 'Poison' },
+    { ...bleedObservation, effectSource: { status: 'ambiguous_multiple_fields', field: null, fieldState: null } },
+    { ...bleedObservation, durationFullTurnsSource: { status: 'ambiguous_multiple_fields', field: null, fieldState: null } },
+    { ...bleedObservation, durationFullTurns: '3' },
+    { ...bleedObservation, durationFullTurns: 0 },
+    { ...bleedObservation, durationFullTurns: 1.5 },
+    { ...bleedObservation, durationFullTurns: 21 },
+    { ...bleedObservation, logId: 40 },
+    { ...bleedObservation, matchId: 999 },
+    { ...bleedObservation, actor: { key: 'unmapped:actor', side: 'enemy' } },
+    { ...bleedObservation, target: { key: 'unmapped:target', side: 'ally' } },
+    { ...bleedObservation, target: { key: 'ally:2', side: 'enemy' } },
+    { ...bleedObservation, temporalScope: 'current_remaining_status' }
+  ];
+  for (const observation of invalidBleedObservations) {
+    assert.equal(buildLiveMechanicsHypothesisSet({
+      ...bleedInput,
+      eventEvidence: { ...bleedEvidence, effectObservations: [observation] }
+    }), null, 'malformed or unbound Bleed observation must not create a hypothesis');
+  }
+
+  const duplicateBleed = {
+    ...bleedEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    logRows: [41, 42].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
+    effectObservations: [41, 42].map(logId => ({ ...bleedObservation, logId }))
+  };
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...bleedInput, eventEvidence: duplicateBleed
+  }), null, 'same-recipient Bleed reapplications require a lifecycle reducer');
+
+  const combinedEvidence = {
+    ...bleedEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    logRows: [41, 42].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
+    effectObservations: [
+      { ...poisonObservation, logId: 41 },
+      { ...bleedObservation, logId: 42, durationFullTurns: 1 }
+    ]
+  };
+  const combined = buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: combinedEvidence
+  });
+  assert.equal(combined.coverage.hypothesisGroupCount, 2);
+  assert.equal(combined.coverage.generatedScenarioCount, 25,
+    'Poison five-world and Bleed five-world groups are fully crossed, never prioritized or truncated');
+  assert.equal(combined.hiddenStateSet.complete, false);
+  assert.equal(combined.hiddenStateSet.probabilitiesAssigned, false);
+  assert.equal(combined.scenarios.every(scenario => scenario.hypothesisOnly === true), true);
+  assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(input.currentRoster[1], 'poisonTurns'), false);
+
+  const manyBleedRoster = [
+    { id: 'enemy-1', side: 'enemy', position: 1, hp: 90, alive: true },
+    ...Array.from({ length: 3 }, (_, index) => ({
+      id: 'ally-' + (index + 1), side: 'ally', position: index + 1, hp: 80, alive: true
+    }))
+  ];
+  const manyBleedMap = {
+    'enemy-1': 'enemy:1',
+    'ally-1': 'ally:1',
+    'ally-2': 'ally:2',
+    'ally-3': 'ally:3'
+  };
+  const manyEvidence = {
+    ...bleedEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 43, status: 'contiguous_response_batch_only' },
+    logRows: [41, 42, 43].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
+    effectObservations: [41, 42, 43].map((logId, index) => ({
+      ...bleedObservation,
+      logId,
+      target: { key: 'ally:' + (index + 1), side: 'ally' },
+      durationFullTurns: 1
+    }))
+  };
+  const builderCalls = [];
+  const overCap = buildLiveMechanicsHypothesisSet({
+    ...bleedInput,
+    currentRoster: manyBleedRoster,
+    nativeIdToBattleKey: manyBleedMap,
+    eventEvidence: manyEvidence,
+    decisionModule: {
+      buildLiveHypothesisSet(options) {
+        builderCalls.push(options.hypothesisGroups.length);
+        return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+      }
+    }
+  });
+  assert.deepEqual(builderCalls, [3],
+    'all three Bleed recipient groups must reach the global Cartesian-product guard');
+  assert.equal(overCap, null,
+    'three five-option Bleed groups exceed 64 worlds and are refused without a sampled prefix');
+}
+
 console.log('Live mechanics hypothesis provider contract passed: Aegis clocks and one-response Poison worlds preserve source state and the current candidate set.');
