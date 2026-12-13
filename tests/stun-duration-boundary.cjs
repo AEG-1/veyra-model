@@ -159,6 +159,31 @@ for (const [name, overrides, expectedCode] of [
 }
 
 {
+  const eventKey = 'stun-oathshield-duration-precedence';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const proc = {
+    name: 'stun-oathshield-duration-precedence', chance: 1, effect: 'stun',
+    duration: 0, oathshieldRecipientId: ally.id
+  };
+  let getterReads = 0;
+  Object.defineProperty(proc, 'oathshieldRate', {
+    enumerable: true, get() { getterReads += 1; return 0.12; }
+  });
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(550051), procConfig: [proc],
+    combatants: [attacker, defender, ally], resourceTransition: null, riderOutcomes: {}
+  }), error => error instanceof TypeError
+    && error.message === 'Stun duration must be a positive integer'
+    && error.code !== 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID');
+  assert.equal(getterReads, 0, 'Oathshield accessors stay untouched when duration is already invalid');
+  assert.deepEqual([attacker, defender, ally], before);
+}
+
+{
   const eventKey = 'stun-oathshield-inherited-recipient';
   const attacker = fighter(eventKey + '-attacker', 'ally');
   const defender = fighter(eventKey + '-defender', 'enemy');
