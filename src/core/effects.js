@@ -3090,6 +3090,31 @@ function consumeStunOnOwnerTurn(unit) {
   unit.stunTurns = Math.max(0, unit.stunTurns - 1);
   return { skipped: true, remaining: unit.stunTurns };
 }
+function inspectMiracleThreadHealCut(unit) {
+  const field = 'miracleThreadHealCut';
+  const fail = reason => {
+    const error = new TypeError('Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property');
+    error.code = 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID';
+    error.field = field;
+    error.reason = reason;
+    throw error;
+  };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (!descriptor) fail('missing_own_data');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  if (descriptor.writable !== true) fail('not_writable');
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    fail('invalid_value');
+  }
+  return value;
+}
+
 function advanceOwnerTurn(unit) {
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
@@ -3124,6 +3149,12 @@ function advanceOwnerTurn(unit) {
   // any owner-turn mutation; unsafe clocks cannot silently survive decrement.
   const burnStatus = inspectBurnStatus(unit);
   const burnTurnsBefore = burnStatus.turns;
+  // Miracle Thread is another owner-turn countdown. A safe own-data snapshot
+  // prevents coercive reads and precision-loss decrements before any owner-end
+  // field is mutated.
+  const miracleThreadHealCutBefore = inspectMiracleThreadHealCut(unit);
+  const miracleThreadHealCutAfter = miracleThreadHealCutBefore > 0
+    ? miracleThreadHealCutBefore - 1 : miracleThreadHealCutBefore;
   const dotDurationBefore = {
     poisonTurns: poisonStatus.hasTurnCounter ? poisonStatus.turns : 0,
     burnTurns: burnTurnsBefore,
@@ -3162,7 +3193,7 @@ function advanceOwnerTurn(unit) {
     bleedTurns: Number(unit.bleedTurns) || 0,
     bleedStacks: Number(unit.bleedStacks) || 0
   };
-  if (unit.miracleThreadHealCut > 0) unit.miracleThreadHealCut--;
+  if (miracleThreadHealCutBefore > 0) unit.miracleThreadHealCut = miracleThreadHealCutAfter;
   if (unit.oathShieldCooldown > 0) unit.oathShieldCooldown--;
   if (mana) {
     mana.layer.turnsRemaining--;
