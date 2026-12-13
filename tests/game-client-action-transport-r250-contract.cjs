@@ -4823,7 +4823,7 @@ async function main() {
       details: {
         kind: 'support',
         actor: { key: 'ally:1', side: 'ally' },
-        target: { key: 'ally:3', side: 'ally' },
+        target: { key: 'ally:2', side: 'ally' },
         skill: { name: 'Aegis Intervention' },
         formula: { applied: true, effect: 'Aegis Protection' }
       }
@@ -6032,7 +6032,7 @@ async function main() {
       details: {
         kind: 'support',
         actor: { key: 'ally:1', side: 'ally' },
-        target: { key: 'ally:2', side: 'ally' },
+        target: { key: 'ally:3', side: 'ally' },
         skill: { name: 'Aegis Intervention' },
         formula: { applied: true, effect: 'Aegis Protection' }
       }
