@@ -6115,10 +6115,30 @@ async function main() {
       'resolver composition must reject accessors without reading them');
     assert.equal(resolverGetterCalls, 0,
       'resolver-table validation must never execute caller getters');
+    assert.throws(() => NativeTransition.createNativeActionTransition({
+      actionResolvers: accessorResolverTable
+    }), /own data property containing a function/,
+    'the direct stochastic transition factory must reject accessor resolver entries');
+    assert.equal(resolverGetterCalls, 0,
+      'direct-factory validation must not execute resolver getters');
     const inheritedResolverTable = Object.create({ Revive: callerOverride });
     assert.throws(() => NativeTransition.composeCaptureBackedActionResolvers(inheritedResolverTable),
       /must not inherit resolver entries/,
       'resolver composition must reject inherited resolver tables');
+    assert.throws(() => NativeTransition.createNativeActionTransition({
+      actionResolvers: inheritedResolverTable
+    }), /must not inherit resolver entries/,
+    'the direct stochastic transition factory must reject inherited resolver entries');
+    assert.throws(() => NativeTransition.createNativeActionTransition({
+      actionResolvers: null
+    }), /own-data plain object/,
+    'an explicitly null direct-factory resolver map is malformed, not an empty override');
+    assert.equal(typeof NativeTransition.createNativeActionTransition(), 'function',
+      'omitted resolver maps retain the canonical captured defaults');
+    assert.equal(typeof NativeTransition.createNativeActionTransition({
+      actionResolvers: { Revive: callerOverride }
+    }), 'function',
+    'explicit direct-factory data-function overrides remain supported');
     assert.equal(baselineResolverTable, providerResolverTable,
       'the R455 baseline chooser receives the exact immutable resolver table passed to legal enumeration');
     assert.equal(hypothesisResolverTables.length, capturedHypothesisSet.scenarios.length,
