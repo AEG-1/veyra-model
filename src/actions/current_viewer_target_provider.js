@@ -190,7 +190,7 @@ function createCurrentViewerR244TargetProviderR423({
     const liveByKey = new Map();
     for (const unit of [...normalized.teams.ally, ...normalized.teams.enemy]) {
       if (liveByKey.has(String(unit.key))) {
-        throw Object.assign(new Error(`R423 R244 roster key ${unit.key} is duplicated`), {
+        throw Object.assign(new Error('R423 source roster contains duplicate keys'), {
           code: 'R423_TARGET_CLIENT_ROSTER_DUPLICATE'
         });
       }
@@ -226,8 +226,8 @@ function createCurrentViewerR244TargetProviderR423({
       if (!id || !mappedKey || rosterById.has(id) || mappedBattleKeys.has(mappedKey)
           || !live || String(unit.side) !== String(live.side)
           || unit.alive !== live.alive || !hpMatchesSource) {
-        throw Object.assign(new Error(`R423 native roster mapping is not the same-response R244 roster at ${id || '(blank)'}`), {
-          code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH', unitId: id
+        throw Object.assign(new Error('R423 native/source roster identity mapping is inconsistent'), {
+          code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH'
         });
       }
       rosterById.set(id, unit);
