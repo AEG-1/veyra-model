@@ -6278,10 +6278,11 @@ async function main() {
     'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
   }
 
-  // Current-viewer Revive candidates must remain rankable without a caller
-  // resolver table. The legal provider, R455 baseline chooser and mechanics
-  // hypothesis chooser receive one immutable captured resolver table, and the
-  // exact provider-issued candidate object survives both scoring paths.
+  // An independently supported current-viewer attack remains rankable while
+  // the Revive target domain is unresolved for lack of prior-clock evidence.
+  // The legal provider, R455 baseline chooser and mechanics hypothesis chooser
+  // receive one immutable captured resolver table and preserve the provider's
+  // exact candidate object across both scoring paths.
   {
     const revivePayload = structuredClone(currentGetRevive.payload);
     revivePayload.last_log_id = 13;
@@ -6296,6 +6297,18 @@ async function main() {
         formula: { applied: true, effect: 'Aegis Protection' }
       }
     }];
+    revivePayload.me.skills = [{
+      id: 'live-slash-0',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    const resolverPathBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload: revivePayload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     let providerResolverTable = null;
     let baselineResolverTable = null;
     let capturedHypothesisSet = null;
@@ -6319,7 +6332,7 @@ async function main() {
       lastLogId: 13,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
+      engineInputProvider: () => resolverPathBridge,
       legalActionsProvider: observingLegalActionsProvider,
       chooseMove(input) {
         baselineResolverTable = input.actionResolvers;
@@ -6405,9 +6418,9 @@ async function main() {
     assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
       'every hypothesis world receives the same resolver table as the provider and R455 baseline');
     assert.equal(rankedLegalActions.length, 1);
-    assert.equal(rankedLegalActions[0].skill.name, 'Revive');
+    assert.equal(rankedLegalActions[0].skill.name, 'Slash');
     assert.equal(result.chosenAction, rankedLegalActions[0],
-      'hypothesis ranking must map back to the exact current-viewer Revive candidate object');
+      'hypothesis ranking must map back to the exact independently supported current-viewer attack candidate object');
     assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
     assert.equal(result.submission.requestSent, false);
   }
