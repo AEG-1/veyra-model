@@ -1855,7 +1855,10 @@ async function runGameClientEngineTurn({
       // The action-turn response has already passed exact match/turn/own-actor
       // and contiguous-cursor checks above. Reuse its R246 projection; do not
       // poll again or retain raw detail/content/account fields in the scorer.
-      const observed = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+      const observed = extractLiveCombatStatObservationsResearch246(payload, {
+        sinceLogId,
+        includeRosterState: false
+      });
       const actorTarget = (row, { includeSkill = true } = {}) => ({
         actor: row.actor ? { key: row.actor.key ?? null, side: row.actor.side ?? null } : null,
         target: row.target ? { key: row.target.key ?? null, side: row.target.side ?? null } : null,

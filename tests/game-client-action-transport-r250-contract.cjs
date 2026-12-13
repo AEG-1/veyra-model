@@ -7189,6 +7189,59 @@ async function main() {
     });
   }
 
+
+  // Event-only R246 extraction must not re-read the display roster after
+  // R244/R245 have already consumed their own conditional own-data snapshot.
+  // In particular, role is an R246 display field but an unused R245 fallback
+  // when advanced_class_name is nonblank.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const row = payload.teams.ally.players_by_num['1'];
+    row.advanced_class_name = 'Cleric';
+    let roleGetterCalls = 0;
+    Object.defineProperty(row, 'role', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        roleGetterCalls += 1;
+        throw new Error('event-only R246 extraction must not reread the unused role field');
+      }
+    });
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: () => currentGetRevive.legalActions,
+      chooseMove(input) {
+        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      },
+      hypothesisAnalysisProvider() {
+        hypothesisCalls += 1;
+        return null;
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1,
+      'the event-only R246 path was reached after legal candidate evaluation');
+    assert.equal(roleGetterCalls, 0,
+      'R246 event-only extraction must not re-read roster display fields');
+    assert.equal(submitCalls, 0);
+    assert.equal(result.submission.requestSent, false);
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
