@@ -410,8 +410,10 @@ const WPR_CALIBRATION_MODEL_BINDING_SCHEMA = 'veyra.r369.wpr_calibration_model_b
 const WPR_CALIBRATION_EVALUATOR_SCHEMA = 'veyra.r369.wpr_calibration_evaluator_identity.v1';
 
 function normalizedWprCalibrationTrainerOptions(options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
-    fail('WPR calibration training options must be an object', 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
+  if (!options || typeof options !== 'object' || Array.isArray(options)
+      || Object.keys(options).some(key => !['epochs', 'learningRate', 'lambda'].includes(key))) {
+    fail('WPR calibration training options must contain only epochs, learningRate and lambda',
+      'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
   }
   const resolved = {
     epochs: options.epochs ?? 1200,
@@ -441,6 +443,8 @@ function currentWprCalibrationEvaluatorIdentity() {
     id: 'engine_learning_pipeline.r369.cross_fitted_wpr_calibration',
     version: 1,
     implementationSha256: Learning.digest({
+      normalizeTrainerOptions: Function.prototype.toString.call(normalizedWprCalibrationTrainerOptions),
+      buildFoldAssignments: Function.prototype.toString.call(buildWprCalibrationFoldAssignments),
       fit: Function.prototype.toString.call(fitCrossFittedWprCalibration),
       apply: Function.prototype.toString.call(applyWprCalibration),
       evaluate: Function.prototype.toString.call(evaluateCalibratedWpr),
@@ -457,7 +461,7 @@ function buildWprCalibrationModelBinding({
   model, trainingRowsSha256, trainingInitialStateClusters, trainingInitialStateHashes,
   trainingRootIdentities, featureNames, policy, simulatorVersion, trainerOptions,
   rolloutFeatureProviderIdentity, rolloutFeatureProviderIdentitySha256,
-  foldCount, foldAssignments
+  foldCount, foldAssignments, method
 }) {
   const core = {
     schema: WPR_CALIBRATION_MODEL_BINDING_SCHEMA,
@@ -480,6 +484,7 @@ function buildWprCalibrationModelBinding({
     foldCount,
     foldAssignments,
     foldAssignmentsSha256: Learning.digest(foldAssignments),
+    calibrationMethod: method,
     evaluatorIdentity: currentWprCalibrationEvaluatorIdentity()
   };
   return Object.freeze({ ...core, bindingSha256: Learning.digest(core) });
@@ -513,6 +518,7 @@ function validateWprCalibrationModelBindingArtifact(calibration) {
       || !Number.isFinite(binding.trainerOptions.learningRate) || binding.trainerOptions.learningRate <= 0
       || !Number.isFinite(binding.trainerOptions.lambda) || binding.trainerOptions.lambda < 0
       || !Array.isArray(binding.foldAssignments)
+      || !['platt', 'isotonic'].includes(binding.calibrationMethod)
       || !binding.rolloutFeatureProviderIdentity
       || !binding.evaluatorIdentity || typeof binding.bindingSha256 !== 'string') return false;
 
@@ -524,21 +530,29 @@ function validateWprCalibrationModelBindingArtifact(calibration) {
       || hashes.length !== roots.length || !hashes.length
       || hashes.some(value => !/^[a-f0-9]{64}$/i.test(value))
       || new Set(hashes.map(value => value.toLowerCase())).size !== hashes.length
+      || JSON.stringify(hashes) !== JSON.stringify(hashes.map(value => value.toLowerCase()).sort())
       || roots.some(row => !row || typeof row.cluster !== 'string' || !row.cluster.trim()
         || !/^[a-f0-9]{64}$/i.test(row.initialStateSha256 || ''))
+      || new Set(roots.map(row => row.initialStateSha256.toLowerCase())).size !== roots.length
+      || roots.some(row => !clusters.includes(row.cluster))
+      || JSON.stringify([...new Set(roots.map(row => row.cluster))].sort()) !== JSON.stringify(clusters.slice().sort())
+      || JSON.stringify(roots.map(row => row.initialStateSha256.toLowerCase()).sort()) !== JSON.stringify(hashes)
       || Learning.digest(roots) !== binding.trainingRootIdentitiesSha256
       || Learning.digest(binding.featureNames) !== binding.featureNamesSha256
       || Learning.digest(binding.trainerOptions) !== binding.trainerOptionsSha256
       || Learning.digest(binding.foldAssignments) !== binding.foldAssignmentsSha256
       || Learning.digest(binding.evaluatorIdentity) !== Learning.digest(currentWprCalibrationEvaluatorIdentity())) return false;
 
+  const expectedFoldCount = Math.min(5, Math.floor(clusters.length / 5));
+  if (binding.foldCount !== expectedFoldCount) return false;
   const expectedFoldAssignments = buildWprCalibrationFoldAssignments(clusters.slice().sort(), binding.foldCount);
   if (Learning.digest(expectedFoldAssignments) !== Learning.digest(binding.foldAssignments)
       || Learning.digest(clusters) !== Learning.digest(calibration.trainingClusters)
       || Learning.digest(hashes) !== Learning.digest(calibration.trainingInitialStateHashes)
       || Learning.digest(roots) !== Learning.digest(calibration.trainingRootIdentities)
       || Learning.digest(binding.foldAssignments) !== Learning.digest(calibration.foldAssignments)
-      || binding.foldCount !== calibration.foldCount) return false;
+      || binding.foldCount !== calibration.foldCount
+      || binding.calibrationMethod !== (calibration.kind === 'cluster_cross_fitted_isotonic' ? 'isotonic' : 'platt')) return false;
 
   const { bindingSha256, ...core } = binding;
   return Learning.digest(core) === bindingSha256;
@@ -581,6 +595,12 @@ function fitCrossFittedWprCalibration({ model, rollouts, featureNames, policy, t
   let rolloutFeatureProviderIdentity = null;
   let rolloutFeatureProviderIdentitySha256 = null;
   for (const row of rollouts) {
+    Learning.validateRollout(row);
+    if (JSON.stringify(Object.keys(row.features).sort())
+        !== JSON.stringify(model.featureNames.slice().sort())) {
+      fail('WPR calibration rollout features differ from the exact model feature schema',
+        'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH');
+    }
     const identity = Learning.validateRolloutFeatureProviderIdentity(
       row.rolloutFeatureProviderIdentity, row.rolloutFeatureProviderIdentitySha256, 'WPR calibration rollout'
     );
@@ -638,7 +658,7 @@ function fitCrossFittedWprCalibration({ model, rollouts, featureNames, policy, t
     trainingInitialStateHashes, trainingRootIdentities, featureNames,
     policy, simulatorVersion, trainerOptions: effectiveTrainerOptions,
     rolloutFeatureProviderIdentity, rolloutFeatureProviderIdentitySha256,
-    foldCount, foldAssignments
+    foldCount, foldAssignments, method
   });
   const outOfFold = [];
   for (let foldIndex = 0; foldIndex < foldCount; foldIndex++) {
@@ -646,7 +666,7 @@ function fitCrossFittedWprCalibration({ model, rollouts, featureNames, policy, t
     const fitRows = rollouts.filter(row => !heldClusters.has(row.initialStateCluster));
     const heldRows = rollouts.filter(row => heldClusters.has(row.initialStateCluster));
     const foldModel = Learning.trainWpr({
-      ...trainingOptions,
+      ...effectiveTrainerOptions,
       rollouts: fitRows, featureNames, policyId: policy.id, policyVersion: policy.version,
       policyConfigSha256: policy.configSha256
     });

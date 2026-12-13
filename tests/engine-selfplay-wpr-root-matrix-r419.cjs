@@ -450,6 +450,7 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(calibration.calibration.modelBinding.foldAssignmentsSha256,
     Learning.digest(calibration.calibration.modelBinding.foldAssignments));
   assert.match(calibration.calibration.modelBinding.evaluatorIdentity.identitySha256, /^[a-f0-9]{64}$/);
+  assert.equal(calibration.calibration.modelBinding.calibrationMethod, 'platt');
   assert.equal(calibration.trainingRowsSha256, model.trainingRowsSha256);
   assert.equal(calibration.featureNamesSha256, Learning.digest(model.featureNames));
   assert.equal(calibration.populationContractSha256, populationContractSha256);
@@ -458,6 +459,52 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.deepEqual(calibration.calibration.trainingInitialStateHashes, expectedTrainingRootHashes);
   assert.deepEqual(calibration.calibration.trainingRootIdentities, expectedTrainingRootIdentities,
     'R419 must carry every exact source-root hash and its cluster mapping through cross-fit calibration');
+
+  function rehashCalibrationBinding(candidate) {
+    const { bindingSha256, ...bindingCore } = candidate.modelBinding;
+    candidate.modelBinding.bindingSha256 = Learning.digest(bindingCore);
+    const { calibrationSha256, ...artifactCore } = candidate;
+    candidate.calibrationSha256 = Learning.digest(artifactCore);
+    return candidate;
+  }
+
+  const tamperedFold = structuredClone(calibration.calibration);
+  tamperedFold.modelBinding.foldAssignments[0].foldIndex =
+    (tamperedFold.modelBinding.foldAssignments[0].foldIndex + 1) % tamperedFold.modelBinding.foldCount;
+  tamperedFold.foldAssignments = structuredClone(tamperedFold.modelBinding.foldAssignments);
+  tamperedFold.modelBinding.foldAssignmentsSha256 = Learning.digest(tamperedFold.modelBinding.foldAssignments);
+  rehashCalibrationBinding(tamperedFold);
+  assert.throws(() => Pipeline.validateWprCalibrationArtifact(tamperedFold),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+    'rehashed fold membership fails deterministic recomputation');
+
+  const tamperedFoldCount = structuredClone(calibration.calibration);
+  tamperedFoldCount.modelBinding.foldCount += 1;
+  const orderedClusters = tamperedFoldCount.trainingClusters.map(cluster => ({
+    cluster, key: Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster })
+  })).sort((left, right) => left.key.localeCompare(right.key));
+  const noncanonicalAssignments = orderedClusters.map((row, index) => ({
+    cluster: row.cluster, foldIndex: index % tamperedFoldCount.modelBinding.foldCount
+  })).sort((left, right) => left.cluster.localeCompare(right.cluster));
+  tamperedFoldCount.modelBinding.foldAssignments = noncanonicalAssignments;
+  tamperedFoldCount.modelBinding.foldAssignmentsSha256 = Learning.digest(noncanonicalAssignments);
+  tamperedFoldCount.foldAssignments = structuredClone(noncanonicalAssignments);
+  tamperedFoldCount.foldCount = tamperedFoldCount.modelBinding.foldCount;
+  rehashCalibrationBinding(tamperedFoldCount);
+  assert.throws(() => Pipeline.validateWprCalibrationArtifact(tamperedFoldCount),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+    'rehashed fold-count changes fail for the exact training root count');
+
+  const tamperedRootMap = structuredClone(calibration.calibration);
+  const forgedRootIdentities = tamperedRootMap.modelBinding.trainingRootIdentities.map((row, index) =>
+    index === 0 ? { ...row, cluster: 'not-a-training-root-cluster' } : row);
+  tamperedRootMap.modelBinding.trainingRootIdentities = forgedRootIdentities;
+  tamperedRootMap.trainingRootIdentities = structuredClone(forgedRootIdentities);
+  tamperedRootMap.modelBinding.trainingRootIdentitiesSha256 = Learning.digest(forgedRootIdentities);
+  rehashCalibrationBinding(tamperedRootMap);
+  assert.throws(() => Pipeline.validateWprCalibrationArtifact(tamperedRootMap),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+    'rehashed root-map edits cannot assign a root outside the declared clusters');
   // R419 wraps the raw R369 calibrator for population binding. The R369
   // evaluator consumes the nested immutable artifact, not that outer wrapper.
   const rawCalibratedEvaluation = Pipeline.evaluateCalibratedWpr({
@@ -978,6 +1025,20 @@ test('R369 cross-fit deterministically isolates complete root clusters and check
   const { calibrationSha256, ...calibrationBody } = calibration;
   assert.equal(calibrationSha256, Learning.digest(calibrationBody));
   assert.equal(fitCalls.length, 2);
+
+  // R557.3's current development design is 24 independent roots per cell.
+  // This synthetic contract checks four deterministic folds and an 18-root
+  // training complement for every held-out group.
+  const scaleFixture = makeCrossFitFixtureRollouts({ clusterCount: 24 });
+  const scaleResult = captureR369CrossFitTrainingSets(scaleFixture.rows, scaleFixture.policy);
+  assert.equal(scaleResult.calibration.foldCount, 4);
+  assert.equal(scaleResult.calibration.modelBinding.foldCount, 4);
+  assert.equal(scaleResult.calibration.modelBinding.foldAssignments.length, 24);
+  assert.deepEqual(scaleResult.fitCalls.map(row => row.clusters.length), [18, 18, 18, 18]);
+
+  const isotonic = fitR369CrossFitFixture(initial, { method: 'isotonic' });
+  assert.equal(isotonic.modelBinding.calibrationMethod, 'isotonic');
+  assert.equal(Pipeline.validateWprCalibrationArtifact(isotonic), true);
 
   for (let foldIndex = 0; foldIndex < expectedFolds.length; foldIndex++) {
     const heldClusters = expectedFolds[foldIndex];
