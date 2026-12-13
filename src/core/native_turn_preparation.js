@@ -1295,7 +1295,7 @@ function createNativeTurnLifecycle({
           fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
             'Chaos Eruption returned a missing, duplicate or unbound recipient ID', {
               eventIndex,
-              expectedRecipientCount: liveEnemyIds.size,
+              expectedEventCount: liveEnemyIds.size,
               observedEventCount: result.events.length,
               identityIssue
             });
@@ -1306,9 +1306,8 @@ function createNativeTurnLifecycle({
       if (seenTargetIds.size !== liveEnemyIds.size) {
         fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
           'Chaos Eruption did not return an outcome for every living enemy recipient', {
-            expectedRecipientCount: liveEnemyIds.size,
-            observedRecipientCount: seenTargetIds.size,
-            observedEventCount: result.events.length
+            expectedEventCount: liveEnemyIds.size,
+            observedEventCount: seenTargetIds.size
           });
       }
       ownerStartEvents.push(...chaosEruptionEvents);
