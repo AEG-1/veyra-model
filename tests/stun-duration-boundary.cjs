@@ -362,4 +362,153 @@ for (const [name, overrides, expectedCode] of [
     'active Mana Shield overlap must fail during preflight before any exchange participant mutates');
 }
 
+
+{
+  const eventKey = 'stun-oathshield-black-sky-immediate-rain';
+  const baselineAttacker = fighter(eventKey + '-baseline-attacker', 'ally');
+  const baselineDefender = fighter(eventKey + '-baseline-defender', 'enemy');
+  const baselineAlly = fighter(eventKey + '-baseline-recipient', 'ally');
+  const baseline = api.engine.resolveAttack({
+    attacker: baselineAttacker,
+    defender: baselineDefender,
+    skill: { name: 'Black Sky Volley' },
+    eventKey: eventKey + '-baseline',
+    rng: new api.triggers.RandomStream(55120),
+    procConfig: [],
+    combatants: [baselineAttacker, baselineDefender, baselineAlly],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  const primaryDamage = baseline.damage.target.dealt;
+  const baselineRain = baseline.riderEvents.find(row => row.effect === 'black_sky_rain');
+  assert.ok(primaryDamage > 0);
+  assert.ok(baselineRain?.immediate?.dealt > 0,
+    'Black Sky Volley must apply immediate rain damage in the baseline');
+  const defenderHpBeforeRain = primaryDamage
+    + Math.max(1, Math.floor(baselineRain.immediate.dealt / 2));
+
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  defender.hp = defenderHpBeforeRain;
+  defender.alive = true;
+  assert.equal(effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+  const manaBefore = structuredClone(ally.manaShieldLayer);
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Black Sky Volley' }, eventKey,
+    rng: new api.triggers.RandomStream(55120),
+    procConfig: [{
+      name: 'stun-oathshield-black-sky-rain',
+      chance: 1, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: ally.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  const proc = result.procs.find(row => row.effect === 'stun');
+  const rain = result.riderEvents.find(row => row.effect === 'black_sky_rain');
+  assert.equal(result.damage.target.dealt, primaryDamage,
+    'the target must survive the primary hit before immediate rain');
+  assert.ok(rain?.immediate?.dealt > 0);
+  assert.equal(defender.alive, false,
+    'immediate Black Sky rain kills the target before the Stun proc consumer');
+  assert.equal(proc.triggered, true);
+  assert.equal(proc.applied, null);
+  assert.equal(defender.stunTurns, 0);
+  assert.deepEqual(ally.manaShieldLayer, manaBefore);
+  assert.equal(ally.oathShieldLayer, null);
+  assert.equal(attacker.oathShieldCooldown, 0);
+}
+
+function runNonTriggeringSelfShieldOutcomeCase(eventKey, skillName, className, outcomeKey,
+  resourceTransition = null, resourceState = null) {
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  attacker.class = className;
+  if (resourceState) Object.assign(attacker, resourceState);
+  const riderOutcomes = outcomeKey ? { [outcomeKey]: { recipientId: attacker.id } } : {};
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: skillName }, eventKey,
+    rng: new api.triggers.RandomStream(55132),
+    procConfig: [{
+      name: 'stun-oathshield-non-triggering-' + outcomeKey,
+      chance: 0, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: attacker.id
+    }],
+    combatants: skillName === 'Divine Barrier'
+      ? [attacker, defender] : [attacker, defender, ally],
+    resourceTransition,
+    riderOutcomes
+  });
+  assert.equal(result.procs[0].triggered, false);
+  assert.equal(result.procs[0].applied, null);
+  assert.equal(defender.stunTurns, 0);
+  assert.equal(attacker.oathShieldCooldown, 0);
+  assert.equal(attacker.oathShieldLayer, null);
+  return { attacker, result };
+}
+
+function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  configure({ attacker, defender, ally });
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: skillName }, eventKey,
+    rng: new api.triggers.RandomStream(55133),
+    procConfig: [{
+      name: 'stun-oathshield-non-triggering-' + skillName.toLowerCase().replace(/\s+/g, '-'),
+      chance: 0, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: attacker.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs[0].triggered, false);
+  assert.equal(result.procs[0].applied, null);
+  assert.equal(defender.stunTurns, 0);
+  assert.equal(attacker.oathShieldCooldown, 0);
+  assert.equal(attacker.oathShieldLayer, null);
+  return { attacker, result };
+}
+
+{
+  const outcome = runNonTriggeringSelfShieldOutcomeCase(
+    'stun-oathshield-divine-barrier-does-not-count-zero-chance',
+    'Divine Barrier', 'Saint', 'divineBarrierShield'
+  );
+  assert.ok(outcome.attacker.divineBarrierLayer?.remaining > 0,
+    'Divine Barrier applies because a zero-chance Stun is not a competing shield grant');
+}
+{
+  const outcome = runNonTriggeringStunOverlapCase(
+    'stun-oathshield-runebound-does-not-count-zero-chance',
+    'Runebound Slash',
+    ({ attacker }) => { attacker.class = 'Magic Knight'; }
+  );
+  assert.ok(outcome.attacker.runeboundSlashLayer?.remaining > 0,
+    'Runebound Slash applies because a zero-chance Stun is not a competing shield grant');
+}
+{
+  const outcome = runNonTriggeringSelfShieldOutcomeCase(
+    'stun-oathshield-runic-does-not-count-zero-chance',
+    'Eclipse Sever', 'Magic Knight', null,
+    { gain: 25 },
+    { advanced_resource_name: 'Runic Energy', resource: 100, resourceMax: 100 }
+  );
+  assert.ok(outcome.result.riderEvents.some(row => row.effect === 'runic_skill_shield_cogrant_bundle'),
+    'Runic Momentum/Eclipse Sever co-grant applies because a zero-chance Stun is not a competing shield grant');
+}
+{
+  const outcome = runNonTriggeringSelfShieldOutcomeCase(
+    'stun-oathshield-radiant-guard-does-not-count-zero-chance',
+    'Radiant Guard', 'Paladin', 'radiantGuardShield'
+  );
+  assert.ok(outcome.attacker.radiantGuardShieldLayer?.remaining > 0,
+    'Radiant Guard applies because a zero-chance Stun is not a competing shield grant');
+}
+
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');
