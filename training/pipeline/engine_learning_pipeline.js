@@ -445,7 +445,8 @@ function currentWprCalibrationEvaluatorIdentity() {
       apply: Function.prototype.toString.call(applyWprCalibration),
       evaluate: Function.prototype.toString.call(evaluateCalibratedWpr),
       validateArtifact: Function.prototype.toString.call(validateWprCalibrationArtifact),
-      validateModelBinding: Function.prototype.toString.call(validateWprCalibrationModelBindingArtifact),
+      validateModelBindingArtifact: Function.prototype.toString.call(validateWprCalibrationModelBindingArtifact),
+      validateModelBinding: Function.prototype.toString.call(validateWprCalibrationModelBinding),
       buildModelBinding: Function.prototype.toString.call(buildWprCalibrationModelBinding)
     })
   };
