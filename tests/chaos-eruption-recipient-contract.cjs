@@ -115,6 +115,26 @@ function evasionRolls() {
   assert.equal(enemies[2].hp, 0);
 }
 
+// Duplicate live IDs are just as ambiguous as missing IDs and must reject
+// atomically before the owner starts its Recovery chain.
+{
+  const owner = combatant('chaos-owner-duplicate-id', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const before = structuredClone(owner);
+  const duplicateTargets = [
+    combatant('enemy-duplicate-id', 'enemy'),
+    combatant('enemy-duplicate-id', 'enemy', { className: 'Assassin' })
+  ];
+  assert.throws(
+    () => api.effects.resolveChaosEruption(owner, duplicateTargets, 10, 1),
+    error => error && error.code === 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID'
+  );
+  assert.deepEqual(owner, before,
+    'duplicate recipient identities must reject before resetting marks or appending Recovery state');
+}
+
 // Recipient IDs must be available before owner marks or Recovery state mutates.
 {
   const owner = combatant('chaos-owner-missing-id', 'ally', {
