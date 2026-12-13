@@ -142,6 +142,50 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
   assert.equal(result.rankedCandidates.every(row => row.worstCaseScore === null), true);
   assert.equal(result.rankedCandidates.every(row => Number.isFinite(row.evaluatedMinimumScore)), true);
   assert.equal(result.liveSubmissionAuthorized, false);
+
+ 
+// Status-only observations retain an unchanged baseline diagnostic when no
+// other hypothesis group exists. One world is not a comparison and cannot
+// produce a conditional candidate or worst-case score.
+{
+  const diagnosticSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: [],
+    unmodeledMechanics: [{
+      mechanic: 'Poison',
+      recipientId: 'recipient',
+      disposition: 'unbounded_application_or_refresh_clock',
+      rationale: 'A refresh may preserve a longer prior clock.',
+      eventLogIds: [41],
+      evidenceRefs: ['live-response:7001:log:41']
+    }]
+  });
+  assert.equal(diagnosticSet.coverage.hypothesisGroupCount, 0);
+  assert.equal(diagnosticSet.coverage.generatedScenarioCount, 1);
+  assert.equal(diagnosticSet.coverage.mechanicCoverageComplete, false);
+  assert.equal(diagnosticSet.scenarios[0].hypothesisTrace.length, 0);
+  const result = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: diagnosticSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.8 : 0.2
+      })) };
+    }
+  });
+  assert.equal(result.worldCount, 1);
+  assert.equal(result.hypothesisSet.scenarioCoverage.complete, true);
+  assert.equal(result.hypothesisSet.mechanicCoverage.complete, false);
+  assert.equal(result.recommendation.status, 'withheld_unmodeled_mechanic_state');
+  assert.equal(result.recommendation.candidateHandle, null);
+  assert.equal(result.rankedCandidates.every(row => row.worstCaseScore === null), true);
+  assert.equal(result.liveSubmissionAuthorized, false);
+}
 }
 
 assert.equal(ranking.probabilitiesAssigned, false);
