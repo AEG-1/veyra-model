@@ -40,8 +40,7 @@ function validateCounter(unit, key) {
       { field: key, reason: 'accessor' });
   }
   const value = descriptor.value;
-  if (typeof value !== 'number' || !Number.isFinite(value)
-      || value < 0 || !Number.isInteger(value)) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID',
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'invalid_value' });
