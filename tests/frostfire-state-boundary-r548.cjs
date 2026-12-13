@@ -5,6 +5,255 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const skillRiders = require('../data/skill_riders.json');
 
 const { makeCombatant, addFrostfire, tickFrostfireWhenDue } = api.effects;
+
+function makeStatusProcExchange() {
+  const attacker=makeCombatant({
+    id:'frostfire-proc-attacker',side:'ally',maxHP:10000000,hp:10000000,shield:0,
+    class:'Archer',attackCore:1600,attackEquipment:320,defenseCore:500,defenseEquipment:100,
+    critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,
+    evadeChance:0,chaosMarks:0,resource:0,resourceMax:100,
+    advancedResourceName:'Focus'
+  });
+  const defender=makeCombatant({
+    id:'frostfire-proc-defender',side:'enemy',maxHP:10000000,hp:10000000,shield:0,
+    class:'Paladin',attackCore:800,attackEquipment:100,defenseCore:500,defenseEquipment:100,
+    critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,
+    evadeChance:0,chaosMarks:0,resource:25,resourceMax:100,
+    advancedResourceName:'Oath'
+  });
+  const before=JSON.stringify({attacker,defender});
+  return {
+    attacker,defender,before,
+    run(procConfig) {
+      return api.engine.resolveAttack({
+        attacker,defender,skill:{name:'__frostfire_proc_contract__'},
+        eventKey:'frostfire-proc-preflight',rng:new api.triggers.RandomStream(54802),procConfig
+      });
+    },
+    assertUnchanged() {
+      assert.equal(JSON.stringify({attacker,defender}),before,
+        'invalid Frostfire/proc inputs must reject before exchange state mutates');
+    }
+  };
+}
+
+for(const proc of [
+  {effect:'frostfire',name:'bad-total-fraction',chance:1,recipient:'defender',totalDamage:1.5},
+  {effect:'frostfire',name:'bad-total-negative',chance:1,recipient:'defender',totalDamage:-1},
+  {effect:'frostfire',name:'bad-duration-zero',chance:1,recipient:'defender',totalDamage:100,duration:0},
+  {effect:'frostfire',name:'bad-rate-type',chance:1,recipient:'defender',rate:'0.1'}
+]) {
+  const exchange=makeStatusProcExchange();
+  assert.throws(()=>exchange.run([proc]),
+    error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID');
+  exchange.assertUnchanged();
+}
+
+{
+  const exchange=makeStatusProcExchange();
+  assert.throws(()=>exchange.run([{
+    effect:'frostfire',name:'unsafe-total-damage',chance:1,recipient:'defender',
+    totalDamage:Number.MAX_SAFE_INTEGER+1
+  }]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='totalDamage');
+  exchange.assertUnchanged();
+}
+
+// An explicit total wins over rate calculation, but rate is still surfaced in
+// the result metadata. An object-valued rate must not escape that result.
+let explicitTotalRateGetterCalls=0;
+let explicitTotalRateCoercions=0;
+const hostileExplicitTotalRate={};
+Object.defineProperty(hostileExplicitTotalRate,'nested',{
+  enumerable:true,get(){explicitTotalRateGetterCalls+=1;return 'not-read';}
+});
+Object.defineProperty(hostileExplicitTotalRate,Symbol.toPrimitive,{
+  get(){
+    explicitTotalRateGetterCalls+=1;
+    return ()=>{explicitTotalRateCoercions+=1;throw new Error('explicit-total rate coercion must not execute');};
+  }
+});
+const explicitTotalRateExchange=makeStatusProcExchange();
+assert.throws(()=>explicitTotalRateExchange.run([{
+  effect:'frostfire',name:'explicit-total-hostile-rate',chance:1,recipient:'defender',
+  totalDamage:100,rate:hostileExplicitTotalRate
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='rate');
+assert.equal(explicitTotalRateGetterCalls,0,'explicit-total rate objects must not be inspected');
+assert.equal(explicitTotalRateCoercions,0,'explicit-total rate objects must not be coerced');
+explicitTotalRateExchange.assertUnchanged();
+
+// A finite nonnegative rate remains valid alongside an authoritative explicit
+// total; explicit-total precedence and numeric metadata remain unchanged.
+const explicitTotalNumericRateExchange=makeStatusProcExchange();
+const explicitTotalNumericRateResult=explicitTotalNumericRateExchange.run([{
+  effect:'frostfire',name:'explicit-total-with-numeric-rate',chance:1,recipient:'defender',
+  totalDamage:100,rate:0.1
+}]);
+assert.equal(explicitTotalNumericRateResult.procs[0].applied.rate,0.1);
+assert.equal(explicitTotalNumericRateResult.procs[0].applied.rateSource,'explicit_total');
+assert.equal(explicitTotalNumericRateExchange.defender.frostfireEffects[0].remainingDamage,100);
+
+let rateGetterCalls=0;
+const accessorRate={effect:'frostfire',name:'accessor-rate',chance:1,recipient:'defender',duration:2};
+Object.defineProperty(accessorRate,'rate',{enumerable:true,get(){rateGetterCalls+=1;return 0.1;}});
+const accessorRateExchange=makeStatusProcExchange();
+assert.throws(()=>accessorRateExchange.run([accessorRate]),
+  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID' && error.field==='rate');
+assert.equal(rateGetterCalls,0,'Frostfire proc accessors must never execute');
+accessorRateExchange.assertUnchanged();
+
+const inheritedDuration=Object.create({duration:2});
+Object.assign(inheritedDuration,{effect:'frostfire',name:'inherited-duration',chance:1,recipient:'defender',totalDamage:100});
+const inheritedDurationExchange=makeStatusProcExchange();
+assert.throws(()=>inheritedDurationExchange.run([inheritedDuration]),
+  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
+inheritedDurationExchange.assertUnchanged();
+
+let unitIdCoercions=0;
+const hostileUnitId={
+  [Symbol.toPrimitive]() { unitIdCoercions+=1; throw new Error('unitId coercion must not execute'); }
+};
+const hostileUnitIdExchange=makeStatusProcExchange();
+assert.throws(()=>hostileUnitIdExchange.run([{
+  effect:'frostfire',name:'hostile-unit-id',chance:1,recipient:'defender',
+  duration:2,useObservedProfile:true,unitId:hostileUnitId
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='unitId');
+assert.equal(unitIdCoercions,0,'Frostfire unitId coercion hooks must never execute');
+hostileUnitIdExchange.assertUnchanged();
+
+const invalidProfileFlagExchange=makeStatusProcExchange();
+assert.throws(()=>invalidProfileFlagExchange.run([{
+  effect:'frostfire',name:'invalid-profile-flag',chance:1,recipient:'defender',
+  duration:2,useObservedProfile:'true'
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='useObservedProfile');
+invalidProfileFlagExchange.assertUnchanged();
+
+const nullProfileFlagExchange=makeStatusProcExchange();
+assert.throws(()=>nullProfileFlagExchange.run([{
+  effect:'frostfire',name:'null-profile-flag',chance:1,recipient:'defender',
+  duration:2,useObservedProfile:null
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='useObservedProfile');
+nullProfileFlagExchange.assertUnchanged();
+
+// Primitive identifiers retain the strict historical/current-loadout gate.
+// The historical profile exists, but without current confirmation its rate
+// remains unavailable to Engine damage application.
+const historicalProfileExchange=makeStatusProcExchange();
+const historicalProfileResult=historicalProfileExchange.run([{
+  effect:'frostfire',name:'historical-profile-remains-unresolved',chance:1,
+  recipient:'defender',useObservedProfile:true,unitId:'12484'
+}]);
+assert.equal(historicalProfileResult.procs[0].applied.status,'historical_profile_not_currently_confirmed');
+assert.equal(historicalProfileResult.procs[0].applied.profile.unitId,'12484');
+assert.equal(Object.hasOwn(historicalProfileResult.procs[0].applied.profile,'rate'),false);
+assert.deepEqual(historicalProfileExchange.defender.frostfireEffects,[]);
+
+// A finite numeric unit identity is also accepted. Explicit null keeps the
+// existing nullish fallback to the attacking unit identity.
+const numericUnitIdExchange=makeStatusProcExchange();
+const numericUnitIdResult=numericUnitIdExchange.run([{
+  effect:'frostfire',name:'numeric-unit-id',chance:1,recipient:'defender',
+  useObservedProfile:true,unitId:12484
+}]);
+assert.equal(numericUnitIdResult.procs[0].applied.status,'historical_profile_not_currently_confirmed');
+assert.equal(numericUnitIdResult.procs[0].applied.profile.unitId,'12484');
+
+const nullUnitIdExchange=makeStatusProcExchange();
+const nullUnitIdResult=nullUnitIdExchange.run([{
+  effect:'frostfire',name:'null-unit-id-falls-back-to-attacker',chance:1,
+  recipient:'defender',useObservedProfile:true,unitId:null
+}]);
+assert.equal(nullUnitIdResult.procs[0].applied.status,'not_observed');
+assert.equal(nullUnitIdResult.procs[0].applied.profile.unitId,nullUnitIdExchange.attacker.id);
+
+let criticalSourceCoercions=0;
+const hostileCriticalSource={
+  [Symbol.toPrimitive]() { criticalSourceCoercions+=1; throw new Error('critical source coercion must not execute'); }
+};
+const criticalSourceExchange=makeStatusProcExchange();
+assert.throws(()=>criticalSourceExchange.run([{
+  effect:'crit_curse',name:'hostile-critical-source',chance:1,recipient:'defender',
+  source:hostileCriticalSource
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='source');
+assert.equal(criticalSourceCoercions,0,'critical curse source must be a primitive label before mutation');
+criticalSourceExchange.assertUnchanged();
+
+let varkhorynSourceCoercions=0;
+const hostileVarkhorynSource={
+  [Symbol.toPrimitive]() { varkhorynSourceCoercions+=1; throw new Error('Varkhoryn source coercion must not execute'); }
+};
+const varkhorynSourceExchange=makeStatusProcExchange();
+assert.throws(()=>varkhorynSourceExchange.run([{
+  effect:'varkhoryn_curse',name:'hostile-varkhoryn-source',chance:1,recipient:'defender',
+  curse:'attack_down',source:hostileVarkhorynSource
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='source');
+assert.equal(varkhorynSourceCoercions,0,'Varkhoryn source must be a primitive label before mutation');
+varkhorynSourceExchange.assertUnchanged();
+
+let varkhorynCurseCoercions=0;
+const hostileCurse={
+  [Symbol.toPrimitive]() { varkhorynCurseCoercions+=1; throw new Error('Varkhoryn curse coercion must not execute'); }
+};
+const varkhorynCurseExchange=makeStatusProcExchange();
+assert.throws(()=>varkhorynCurseExchange.run([{
+  effect:'varkhoryn_curse',name:'hostile-varkhoryn-curse',chance:1,recipient:'defender',
+  curse:hostileCurse
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='curse');
+assert.equal(varkhorynCurseCoercions,0,'Varkhoryn curse labels must be primitive strings before mutation');
+varkhorynCurseExchange.assertUnchanged();
+
+// Unknown primitive curse labels retain the existing explicit unknown-outcome
+// disposition and never synthesize a curse application.
+const unknownCurseExchange=makeStatusProcExchange();
+const unknownCurseResult=unknownCurseExchange.run([{
+  effect:'varkhoryn_curse',name:'unknown-primitive-curse',chance:1,recipient:'defender',
+  curse:'not_in_the_captured_outcome_set'
+}]);
+assert.equal(unknownCurseResult.procs[0].applied.status,'unknown_curse_outcome');
+assert.equal(unknownCurseResult.procs[0].applied.applied,false);
+assert.equal(unknownCurseExchange.defender.effects.some(x=>x.key==='attack_core'),false);
+
+let manaGetterCalls=0;
+const accessorManaShield={effect:'mana_shield',name:'accessor-mana-shield',chance:1,recipient:'defender',
+  rate:0.1,coreAttackUsed:100};
+Object.defineProperty(accessorManaShield,'flatBonus',{enumerable:true,get(){manaGetterCalls+=1;return 1;}});
+const accessorManaExchange=makeStatusProcExchange();
+const accessorManaResult=accessorManaExchange.run([accessorManaShield]);
+assert.equal(manaGetterCalls,0,'Mana Shield helper inputs must be snapshotted without getter execution');
+assert.equal(accessorManaResult.procs[0].applied.status,'unknown_shield_flat_bonus',
+  'an accessor-backed flatBonus retains the existing unknown-input disposition');
+assert.equal(accessorManaExchange.defender.shield,0);
+
+const elementAccessorExchange=makeStatusProcExchange();
+let elementGetterCalls=0;
+const elementArray=[];
+Object.defineProperty(elementArray,'0',{enumerable:true,configurable:true,get(){elementGetterCalls+=1;return {effect:'frostfire'};}});
+elementArray.length=1;
+assert.throws(()=>elementAccessorExchange.run(elementArray),
+  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
+assert.equal(elementGetterCalls,0,'proc array accessors must never execute');
+elementAccessorExchange.assertUnchanged();
+
+// Explicit aggregate damage remains the only admitted Frostfire application
+// input here; absent duration still uses the existing nullish default of two.
+const validExchange=makeStatusProcExchange();
+const validResult=validExchange.run([{
+  effect:'frostfire',name:'explicit-total-default-duration',chance:1,
+  recipient:'defender',totalDamage:100
+}]);
+assert.equal(validResult.procs[0].applied.applied,true);
+assert.equal(validExchange.defender.frostfireEffects.length,1);
+assert.equal(validExchange.defender.frostfireEffects[0].remainingDamage,100);
+assert.equal(validExchange.defender.frostfireEffects[0].turnsRemaining,2);
+
+// An explicit zero total remains a no-op rather than an invalid helper call.
+const zeroTotalExchange=makeStatusProcExchange();
+const zeroTotalResult=zeroTotalExchange.run([{
+  effect:'frostfire',name:'explicit-zero-total',chance:1,recipient:'defender',totalDamage:0
+}]);
+assert.equal(zeroTotalResult.procs[0].applied.status,'no_frostfire_damage');
+assert.deepEqual(zeroTotalExchange.defender.frostfireEffects,[]);
+
+console.log('R548 real resolveAttack Frostfire proc boundary passed: own-data/accessor/inherited/element validation precedes all mutation; explicit totals and nullish two-turn default remain intact without source-formula inference');
 const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
 
 assert.equal(typeof makeCombatant, 'function');
