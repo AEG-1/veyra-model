@@ -1,0 +1,298 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+global.__require = id => require(path.resolve(__dirname, '..', id));
+
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+
+function battlePayload() {
+  return {
+    ok: true,
+    match_id: 7001,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: {
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      skills: [{
+        id: 'live-skill-1',
+        name: 'Slash',
+        target: 'enemy',
+        cost: 0,
+        resource_cost: 0,
+        requires_full_resource: 0
+      }]
+    },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
+    teams: {
+      ally: {
+        players_by_num: {
+          '1': {
+            key: 'ally:1',
+            user_id: 'u-1',
+            alive: true,
+            hp: 100,
+            hp_max: 100,
+            tokens: 0,
+            tokens_max: 40,
+            advanced_resource: 0,
+            advanced_resource_max: 100,
+            advanced_class_name: 'Warrior',
+            advanced_resource_name: 'Rage',
+            effects: []
+          }
+        }
+      },
+      enemy: {
+        players_by_num: {
+          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, role: 'Mage' }
+        }
+      }
+    },
+    last_log_id: 12,
+    new_logs: []
+  };
+}
+
+function normalize(payload) {
+  return gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+}
+
+function assertRefused(payload, path, expectedValueType, expectedCode = 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID') {
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === expectedCode
+      && error.path === path
+      && (expectedValueType == null || error.valueType === expectedValueType),
+    path + ' must be rejected by its fixed own-data diagnostic'
+  );
+}
+
+function attachGetter(record, field, counter, value = undefined) {
+  Object.defineProperty(record, field, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      counter.count += 1;
+      return value;
+    }
+  });
+}
+
+function coercionSentinel(counter, label) {
+  return {
+    [Symbol.toPrimitive]() {
+      counter.count += 1;
+      throw new Error(label + ' coercion must not execute');
+    },
+    toString() {
+      counter.count += 1;
+      throw new Error(label + ' string conversion must not execute');
+    },
+    valueOf() {
+      counter.count += 1;
+      throw new Error(label + ' numeric conversion must not execute');
+    }
+  };
+}
+
+// A normal JSON-shaped roster keeps the existing normalized values and
+// source-presence distinctions; the adapter does not mutate the response.
+{
+  const payload = battlePayload();
+  const before = structuredClone(payload);
+  payload.teams.ally.players_by_num['1'].effects = [{
+    key: 'poison',
+    kind: 'status',
+    label: 'Poison',
+    turns: 0,
+    value: '0',
+    extra: true
+  }];
+  const sourceBefore = structuredClone(payload);
+  const state = normalize(payload);
+  const actor = state.teams.ally[0];
+
+  assert.equal(actor.key, 'ally:1');
+  assert.equal(actor.alive, true);
+  assert.equal(actor.hp, 100);
+  assert.equal(actor.hpMax, 100);
+  assert.equal(actor.tokens, 0);
+  assert.equal(actor.tokensFieldPresent, true);
+  assert.equal(actor.tokensFieldState, 'number_zero');
+  assert.equal(actor.tokensMax, 40);
+  assert.equal(actor.tokensMaxFieldState, 'number_positive');
+  assert.equal(actor.advancedResource, 0);
+  assert.equal(actor.advancedResourceMax, 100);
+  assert.deepEqual(actor.effects, [{
+    key: 'poison', kind: 'status', label: 'Poison', turns: 0, value: '0'
+  }]);
+  assert.deepEqual(actor.effectMemberFieldObservations, [{
+    sourceFieldStates: {
+      key: 'nonempty_string',
+      kind: 'nonempty_string',
+      label: 'nonempty_string',
+      turns: 'number_zero',
+      value: 'number_zero'
+    },
+    unmodeledMemberCount: 1
+  }]);
+  assert.deepEqual(payload, sourceBefore);
+  assert.ok(before, 'the fixture is a JSON-shaped response');
+}
+
+// Slot accessors previously executed in Object.entries(players_by_num).
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const row = payload.teams.ally.players_by_num['1'];
+  delete payload.teams.ally.players_by_num['1'];
+  attachGetter(payload.teams.ally.players_by_num, '1', counter, row);
+  assertRefused(payload, 'teams.ally.players_by_num.1', 'accessor');
+  assert.equal(counter.count, 0);
+}
+
+// Required row identity and life state are read from descriptors, never
+// through ordinary property access.
+for (const field of ['key', 'alive']) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  attachGetter(payload.teams.ally.players_by_num['1'], field, counter,
+    field === 'key' ? 'ally:1' : true);
+  assertRefused(payload, 'teams.ally.players_by_num.1.' + field, 'accessor');
+  assert.equal(counter.count, 0, field + ' own getter must not execute');
+}
+
+// An inherited optional field is not treated as an observed value or as a
+// trustworthy absence; prototype inspection must not evaluate the getter.
+for (const field of ['hp', 'role', 'effects']) {
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  const inheritedValue = row[field];
+  delete row[field];
+  const prototype = Object.create(Object.getPrototypeOf(row));
+  const counter = { count: 0 };
+  attachGetter(prototype, field, counter, inheritedValue);
+  Object.setPrototypeOf(row, prototype);
+  assertRefused(payload, 'teams.ally.players_by_num.1.' + field, 'inherited');
+  assert.equal(counter.count, 0, field + ' inherited getter must not execute');
+}
+
+// Own optional accessors and effect-member accessors are refused before the
+// normalized value can be consumed.
+for (const field of ['hp', 'username', 'advanced_resource', 'effects']) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  attachGetter(payload.teams.enemy.players_by_num['1'], field, counter,
+    field === 'effects' ? [] : 7);
+  assertRefused(payload, 'teams.enemy.players_by_num.1.' + field, 'accessor');
+  assert.equal(counter.count, 0, field + ' own getter must not execute');
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].effects = [{
+    key: 'poison',
+    kind: 'status',
+    label: 'Poison',
+    value: '2'
+  }];
+  attachGetter(payload.teams.enemy.players_by_num['1'].effects[0],
+    'turns', counter, 2);
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'accessor');
+  assert.equal(counter.count, 0, 'effect member getter must not execute');
+}
+
+// Array index accessors and holes cannot be evaluated or silently projected
+// as partial effect rows.
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const effects = new Array(1);
+  attachGetter(effects, '0', counter, { key: 'poison' });
+  payload.teams.enemy.players_by_num['1'].effects = effects;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0]', 'accessor');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = new Array(1);
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0]', 'sparse_array');
+}
+
+// Object-valued source fields cannot run caller-controlled string/numeric
+// coercion while constructing the current-viewer roster.
+for (const [field, path] of [
+  ['key', 'teams.ally.players_by_num.1.key'],
+  ['hp', 'teams.enemy.players_by_num.1.hp'],
+  ['alive', 'teams.enemy.players_by_num.1.alive'],
+  ['role', 'teams.enemy.players_by_num.1.role']
+]) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams[field === 'key' ? 'ally' : 'enemy'].players_by_num['1'][field] =
+    coercionSentinel(counter, field);
+  assertRefused(payload, path, 'object');
+  assert.equal(counter.count, 0, field + ' coercion hook must not execute');
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].effects = [{
+    label: coercionSentinel(counter, 'effect label')
+  }];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'object');
+  assert.equal(counter.count, 0, 'effect label coercion hook must not execute');
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].effects = [{
+    turns: coercionSentinel(counter, 'effect turns')
+  }];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'object');
+  assert.equal(counter.count, 0, 'effect turns coercion hook must not execute');
+}
+
+// Required alive presence keeps its established diagnostic, while genuinely
+// absent optional fields and the effects presence states retain their meaning.
+{
+  const missingAlive = battlePayload();
+  delete missingAlive.teams.enemy.players_by_num['1'].alive;
+  assertRefused(missingAlive, null, null, 'GAME_CLIENT_UNIT_LIFE_STATE_MISSING');
+
+  const missingOptional = battlePayload();
+  const row = missingOptional.teams.enemy.players_by_num['1'];
+  delete row.hp;
+  delete row.hp_max;
+  delete row.role;
+  delete row.effects;
+  const state = normalize(missingOptional);
+  const enemy = state.teams.enemy[0];
+  assert.equal(enemy.hp, null);
+  assert.equal(enemy.hpMax, null);
+  assert.equal(enemy.role, null);
+  assert.equal(enemy.effects, null);
+  assert.equal(enemy.effectsFieldPresent, false);
+  assert.equal(enemy.effectsFieldState, 'missing');
+}
+for (const [value, expectedState, expectedEffects] of [
+  [null, 'null', null],
+  [[], 'empty_array', []],
+  ['malformed', 'malformed_type', null]
+]) {
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].effects = value;
+  const enemy = normalize(payload).teams.enemy[0];
+  assert.equal(enemy.effectsFieldState, expectedState);
+  assert.deepEqual(enemy.effects, expectedEffects);
+}
+
+console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
