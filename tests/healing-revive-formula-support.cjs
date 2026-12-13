@@ -412,12 +412,15 @@ async function main() {
     className: 'Paladin', poisoned: false
   });
   malformedRainTarget.poisonTurns = 1;
-  const queuedRainBefore = structuredClone(malformedRainOwner.blackSkyRainQueue || []);
+  malformedRainOwner.blackSkyRainQueue = [{
+    targetId: 'preexisting-rain', damage: 40, turnsRemaining: 1, poisonedMultiplier: 1.5
+  }];
+  const queuedRainBefore = structuredClone(malformedRainOwner.blackSkyRainQueue);
   assert.throws(
     () => api.effects.addRain(malformedRainOwner, malformedRainTarget, 100),
     error => error.code === 'STRATEGY_POISON_STATUS_STATE_CONFLICT'
   );
-  assert.deepEqual(malformedRainOwner.blackSkyRainQueue || [], queuedRainBefore,
+  assert.deepEqual(malformedRainOwner.blackSkyRainQueue, queuedRainBefore,
     'invalid target Poison state must reject before mutating the caster rain queue');
 
   // Missing state-derived multiplier fails closed before the caller's roster
