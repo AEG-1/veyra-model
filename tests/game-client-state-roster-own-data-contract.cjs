@@ -772,4 +772,35 @@ for (const [label, configure, path] of [
   assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
 }
 
+
+// Reflection failures while reading either Bleed counter are normalized
+// without inspecting the thrown value or leaving an incomplete roster.
+{
+  const payload = battlePayload();
+  let thrownCodeReads = 0;
+  const hostileThrown = {};
+  Object.defineProperty(hostileThrown, 'code', {
+    get() {
+      thrownCodeReads += 1;
+      throw new Error('status reflection thrown-value getter must not execute');
+    }
+  });
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'bleedStacks') throw hostileThrown;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }),
+    error => error?.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.bleedStacks'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(thrownCodeReads, 0);
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
