@@ -479,7 +479,22 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(calibration.calibration.modelBinding.foldAssignmentsSha256,
     Learning.digest(calibration.calibration.modelBinding.foldAssignments));
   assert.match(calibration.calibration.modelBinding.evaluatorIdentity.identitySha256, /^[a-f0-9]{64}$/);
+  assert.equal(calibration.calibration.modelBinding.evaluatorIdentity.version, 2);
   assert.equal(calibration.calibration.modelBinding.calibrationMethod, 'platt');
+
+  const originalPredictWpr = Learning.predictWpr;
+  try {
+    Learning.predictWpr = function alteredWprPredictorForEvaluatorIdentity(model, features) {
+      return originalPredictWpr(model, features);
+    };
+    assert.throws(() => Pipeline.validateWprCalibrationArtifact(calibration.calibration),
+      error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+      'a calibration receipt is rejected when a callable imported prediction dependency changes');
+  } finally {
+    Learning.predictWpr = originalPredictWpr;
+  }
+  assert.equal(Pipeline.validateWprCalibrationArtifact(calibration.calibration), true,
+    'restoring the exact imported learner function restores the original evaluator identity');
   assert.equal(calibration.trainingRowsSha256, model.trainingRowsSha256);
   assert.equal(calibration.featureNamesSha256, Learning.digest(model.featureNames));
   assert.equal(calibration.populationContractSha256, populationContractSha256);

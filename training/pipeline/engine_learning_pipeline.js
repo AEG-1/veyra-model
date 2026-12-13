@@ -407,7 +407,7 @@ function probabilityLogit(value) {
 }
 
 const WPR_CALIBRATION_MODEL_BINDING_SCHEMA = 'veyra.r369.wpr_calibration_model_binding.v1';
-const WPR_CALIBRATION_EVALUATOR_SCHEMA = 'veyra.r369.wpr_calibration_evaluator_identity.v1';
+const WPR_CALIBRATION_EVALUATOR_SCHEMA = 'veyra.r369.wpr_calibration_evaluator_identity.v2';
 
 function normalizedWprCalibrationTrainerOptions(options = {}) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
@@ -466,20 +466,48 @@ function buildWprCalibrationFoldAssignments(clusters, foldCount) {
 }
 
 function currentWprCalibrationEvaluatorIdentity() {
+  const localFunctions = {
+    fail, logisticSigmoid, probabilityLogit, meanWpr,
+    reliabilityBinsFixedWpr, reliabilityBinsAdaptiveWpr, summarizeLogitCalibrationWpr,
+    summarizeWprPredictionRows, clusterBootstrapIntervalsWpr,
+    normalizeTrainerOptions: normalizedWprCalibrationTrainerOptions,
+    buildFoldAssignments: buildWprCalibrationFoldAssignments,
+    fit: fitCrossFittedWprCalibration,
+    apply: applyWprCalibration,
+    evaluate: evaluateCalibratedWpr,
+    validateArtifact: validateWprCalibrationArtifact,
+    validateModelBindingArtifact: validateWprCalibrationModelBindingArtifact,
+    validateModelBinding: validateWprCalibrationModelBinding,
+    buildModelBinding: buildWprCalibrationModelBinding
+  };
+  const localImplementation = Object.fromEntries(Object.entries(localFunctions).map(([name, fn]) => [
+    name, Function.prototype.toString.call(fn)
+  ]));
+  const learnerApiFunctions = {
+    digest: Learning.digest,
+    validateRollout: Learning.validateRollout,
+    validateRolloutFeatureProviderIdentity: Learning.validateRolloutFeatureProviderIdentity,
+    validateWprModel: Learning.validateWprModel,
+    trainWpr: Learning.trainWpr,
+    predictWpr: Learning.predictWpr,
+    evaluateWpr: Learning.evaluateWpr
+  };
+  const learnerApiImplementation = Object.fromEntries(Object.entries(learnerApiFunctions).map(([name, fn]) => [
+    name, Function.prototype.toString.call(fn)
+  ]));
+  const learnerDependencyManifest = Learning.getWprCalibrationDependencyImplementationIdentity();
   const core = {
     schema: WPR_CALIBRATION_EVALUATOR_SCHEMA,
     id: 'engine_learning_pipeline.r369.cross_fitted_wpr_calibration',
-    version: 1,
+    version: 2,
     implementationSha256: Learning.digest({
-      normalizeTrainerOptions: Function.prototype.toString.call(normalizedWprCalibrationTrainerOptions),
-      buildFoldAssignments: Function.prototype.toString.call(buildWprCalibrationFoldAssignments),
-      fit: Function.prototype.toString.call(fitCrossFittedWprCalibration),
-      apply: Function.prototype.toString.call(applyWprCalibration),
-      evaluate: Function.prototype.toString.call(evaluateCalibratedWpr),
-      validateArtifact: Function.prototype.toString.call(validateWprCalibrationArtifact),
-      validateModelBindingArtifact: Function.prototype.toString.call(validateWprCalibrationModelBindingArtifact),
-      validateModelBinding: Function.prototype.toString.call(validateWprCalibrationModelBinding),
-      buildModelBinding: Function.prototype.toString.call(buildWprCalibrationModelBinding)
+      evaluatorIdentityBuilder: Function.prototype.toString.call(currentWprCalibrationEvaluatorIdentity),
+      learnerDependencyManifestGetter: Function.prototype.toString.call(
+        Learning.getWprCalibrationDependencyImplementationIdentity
+      ),
+      learnerDependencyManifest,
+      learnerApiImplementation,
+      localImplementation
     })
   };
   return Object.freeze({ ...core, identitySha256: Learning.digest(core) });

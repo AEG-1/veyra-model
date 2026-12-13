@@ -1163,5 +1163,26 @@ function splitByInitialStateCluster(rollouts,holdoutFraction=.2,splitSeed='veyra
   return {train:rollouts.filter(r=>!holdout.has(r.initialStateCluster)),holdout:rollouts.filter(r=>holdout.has(r.initialStateCluster)),
     trainClusters,holdoutClusters,holdoutFraction,splitSeed};
 }
-module.exports={digest,validateActionState,trainActionValueModel,validateActionValueModel,validateWprModel,validateRollout,validateRolloutFeatureProviderIdentity,predictActionValue,predictActionUtility,evaluateActionPolicy,trainWpr,predictWpr,evaluateWpr,createWprOutcomeEvaluator,splitByInitialStateCluster};
+function getWprCalibrationDependencyImplementationIdentity() {
+  const functions = {
+    fail, digest, stableValue, stable, finiteVector,
+    validateWprTrainerOptions, validateRolloutFeatureProviderIdentity, validateRollout,
+    validateWprModel, countWprOutcomes, sigmoid, trainWpr, predictWpr, evaluateWpr
+  };
+  const implementation = Object.fromEntries(Object.entries(functions).map(([name, fn]) => [
+    name, Function.prototype.toString.call(fn)
+  ]));
+  const core = {
+    schema: 'veyra.engine_selfplay_wpr_dependency_implementation.r369.v1',
+    functions: implementation,
+    constants: {
+      wprOutcomeTarget: WPR_OUTCOME_TARGET,
+      wprDrawTreatment: WPR_DRAW_TREATMENT,
+      featureProviderIdentitySchema: R273_WPR_FEATURE_PROVIDER_IDENTITY_SCHEMA
+    }
+  };
+  return Object.freeze({ ...core, implementationSha256: digest(core) });
+}
+
+module.exports={digest,validateActionState,trainActionValueModel,validateActionValueModel,validateWprModel,validateRollout,validateRolloutFeatureProviderIdentity,predictActionValue,predictActionUtility,evaluateActionPolicy,trainWpr,predictWpr,evaluateWpr,getWprCalibrationDependencyImplementationIdentity,createWprOutcomeEvaluator,splitByInitialStateCluster};
 
