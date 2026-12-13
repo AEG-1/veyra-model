@@ -1386,9 +1386,10 @@ async function main() {
     payload.teams.ally.players_by_num['2'] = nonActorRow;
     assert.throws(
       () => buildRequest(payload),
-      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
-        && error.path === 'teams.ally.players_by_num.2.key',
-      'target roster projection must refuse an inherited non-actor battle key'
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.key'
+        && error.valueType === 'inherited',
+      'current-turn roster identity must reject an inherited non-actor battle key before target projection'
     );
     assert.equal(getterCalls, 0,
       'target roster projection must not read an inherited key getter on a non-actor row');
