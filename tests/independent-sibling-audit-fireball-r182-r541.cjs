@@ -191,6 +191,11 @@ for(const event of splash){
  assert.ok(event.dealt>0);
 }
 const secondaryLiving=hit.enemies.slice(1,4);
+assert.deepEqual(
+ splash.map(event=>event.targetId),
+ secondaryLiving.map(unit=>String(unit.id)),
+ 'each splash outcome must identify the exact living secondary recipient'
+);
 for(let i=0;i<secondaryLiving.length;i++){
  assert.equal(secondaryLiving[i].hp, [90000,85000,80000][i]-splash[i].dealt);
 }

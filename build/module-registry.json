@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 165379,
-      "sha256": "3be6bdeeb40be1c9d91e3479abfb4b85c31e09c4014c94e5cfc0c7540f4bc54e"
+      "bytes": 165422,
+      "sha256": "7e299203551b2533b3e7c35ec2a6a64b18b2ffcdb3ecc749dbeaa981440e777e"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 94332,
-      "sha256": "dc9b39150fc93013f68abf1106fb4a7e99494df06d9a24a2ffb60063650280e2"
+      "bytes": 94385,
+      "sha256": "523ef5efa3f3512639605b24629f62cd8f5e0f3e1c9e68632f53f7362cd93fef"
     },
     {
       "id": "src/core/frostfire_profiles.js",

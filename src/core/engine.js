@@ -1165,7 +1165,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         || activeModifier(u, 'attack_core') < 1
         || liveMods.some(x => x && (x.debuff === true || x.kind === 'debuff'));
       const splashAmount = aBase.targetBase * (sk.exchangeMultiplier || 1) * (debuffed ? (riders.debuffedSplashMultiplier || 1) : 1);
-      riderEvents.push(applyDamage(u, splashAmount, { source: sk.name, tag: 'astral_splash' }));
+      riderEvents.push({
+        ...applyDamage(u, splashAmount, { source: sk.name, tag: 'astral_splash' }),
+        targetId: String(u.id)
+      });
     }
   }
   if (riders.poisonAllEnemiesTurns) {

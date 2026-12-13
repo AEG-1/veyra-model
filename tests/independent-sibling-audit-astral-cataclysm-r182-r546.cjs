@@ -163,15 +163,14 @@ assert.equal(lowSplash.length, lowGlobal.secondary.length,
 const baseSplash = lowGlobal.result.damage.stages.afterSkill;
 assert.ok(baseSplash > 0);
 
-// applyDamage() returns source/tag/input/dealt but no targetId, matching the
-// existing Fireball splash event contract. The Engine traverses the eligible
-// secondary roster in order, so correlate each event with that exact ordered
-// fixture list and verify the recipient's resulting HP independently.
+// Splash outcomes carry the exact secondary recipient identity so
+// downstream traces do not need to infer recipients from event ordering.
 for (let index = 0; index < lowGlobal.secondary.length; index += 1) {
   const unit = lowGlobal.secondary[index];
   const event = lowSplash[index];
   assert.equal(event.source, SKILL);
   assert.equal(event.tag, 'astral_splash');
+  assert.equal(event.targetId, String(unit.id), 'splash outcome must identify its exact recipient');
   const expectsDebuff = [
     'secondary-poison',
     'secondary-bleed',
@@ -196,6 +195,7 @@ assert.equal(lowGlobal.deadSecondary.hp, 0, 'a dead enemy is excluded');
 const highGlobal = resolve({ globalDamageMultiplier: 0.85 });
 const highSplash = splashEvents(highGlobal.result);
 assert.equal(highSplash.length, lowSplash.length);
+assert.deepEqual(highSplash.map(event => event.targetId), lowSplash.map(event => event.targetId));
 for (let index = 0; index < highSplash.length; index += 1) {
   assert.equal(highSplash[index].input, lowSplash[index].input,
     'global damage changes the primary lane, not the pre-global Astral splash input');
