@@ -770,13 +770,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         'Blood Frenzy retaliation cannot be combined with a same-action actor HP cost until that ordering is captured',
         { skill: sk.name });
     }
-    if (typeof defender.poisonTurns !== 'number' || !Number.isSafeInteger(defender.poisonTurns)
-        || defender.poisonTurns < 0 || !Number.isInteger(defender.miracleThreadHealCut)
+    const hasExplicitPoisonState = Object.prototype.hasOwnProperty.call(defender, 'poisonTurns')
+      || Object.prototype.hasOwnProperty.call(defender, 'poisoned');
+    if (!hasExplicitPoisonState
+        || (Object.prototype.hasOwnProperty.call(defender, 'poisonTurns')
+          && (!Number.isSafeInteger(defender.poisonTurns) || defender.poisonTurns < 0))
+        || !Number.isInteger(defender.miracleThreadHealCut)
         || defender.miracleThreadHealCut !== 0) {
       rejectBloodFrenzy('STRATEGY_BLOOD_FRENZY_HEAL_MODIFIER_OVERLAP_UNRESOLVED',
         'Blood Frenzy requires explicit pre-exchange Poison state and no active Miracle Thread heal cut',
         { recipientId: String(defender.id), poisonTurns: defender.poisonTurns,
-          miracleThreadHealCut: defender.miracleThreadHealCut });
+          poisoned: defender.poisoned, miracleThreadHealCut: defender.miracleThreadHealCut });
     }
     if (!incomingAegisPreview?.recipientResult || incomingAegisPreview.recipientResult.killed === true
         || !(incomingAegisPreview.recipientResult.hpAfter > 0)) {
