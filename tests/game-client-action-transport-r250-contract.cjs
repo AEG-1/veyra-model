@@ -7144,7 +7144,9 @@ async function main() {
     let roleGetterCalls = 0;
     Object.defineProperty(row, 'role', {
       configurable: true,
-      enumerable: true,
+      // Keep the hostile display field outside the candidate's own-key
+      // metadata snapshot; this canary targets a direct R246 fallback read.
+      enumerable: false,
       get() {
         roleGetterCalls += 1;
         throw new Error('event-only R246 extraction must not reread the unused role field');
