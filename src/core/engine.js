@@ -264,8 +264,8 @@ function snapshotStatusProcConfig(procConfig) {
         reject('unitId', 'Frostfire unitId must be a string or finite number when supplied');
       }
       const turns = snapshot.duration ?? 2;
-      if (!Number.isInteger(turns) || turns < 1) {
-        reject('duration', 'Frostfire requires a positive integer duration');
+      if (!Number.isSafeInteger(turns) || turns < 1) {
+        reject('duration', 'Frostfire requires a positive safe integer duration');
       }
       if (snapshot.totalDamage != null
           && (!Number.isSafeInteger(snapshot.totalDamage) || snapshot.totalDamage < 0)) {
