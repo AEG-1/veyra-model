@@ -29,7 +29,6 @@ const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_pr
 const { skillBook } = require('../src/core/skill_rules.js');
 const NativeTransition = require('../src/core/native_transition.js');
 const StrategicPolicyRuntime = require('../src/strategy/policy_runtime.js');
-const { buildHypothesisCompletionSetR267 } = require('../src/strategy/strategic_observable_counterfactual.js');
 
 // Keep the existing R459 control self-test suite on the registered action-runtime
 // path. The suite is an exported diagnostic, so without this call its readiness,
@@ -6025,74 +6024,22 @@ async function main() {
   // hypothesis chooser receive one immutable captured resolver table, and the
   // exact provider-issued candidate object survives both scoring paths.
   {
-    const roster = currentGetRevive.bridge.roster;
-    const actorId = currentGetRevive.bridge.actorId;
-    const nativeIdForBattleKey = battleKey => Object.entries(currentGetRevive.bridge.nativeIdToBattleKey)
-      .find(([, key]) => key === battleKey)?.[0] || null;
-    const allyTwoNativeId = nativeIdForBattleKey('ally:2');
-    const allyThreeNativeId = nativeIdForBattleKey('ally:3');
-    assert.ok(allyTwoNativeId && allyThreeNativeId,
-      'the two hypothesis recipient rows must resolve through the same-response native-ID bridge');
-    const baselineScenario = {
-      scenarioId: 'current-viewer-revive-default-resolver',
-      sourceMatchId: 'fixture-current-viewer-revive',
-      sourceMatchStartedAtMs: 100,
-      sourceMatchFinalAtMs: 200,
-      scenarioStartedAtMs: 110,
-      randomSeed: 17,
-      initialActorId: actorId,
-      initiativeOrder: roster.map(unit => String(unit.id)),
-      syntheticOnly: false,
-      sourceEvidenceRef: 'fixture://current-viewer-revive-action',
-      initialStateEvidenceRef: 'fixture://current-viewer-revive-roster',
-      sourceEvidenceSha256: 'a'.repeat(64),
-      initialState: structuredClone(roster)
-    };
-    const hypothesisSet = buildHypothesisCompletionSetR267({
-      hypothesisSetId: 'current-viewer-revive-resolver-worlds',
-      baselineScenario,
-      hypothesisGroups: [{
-        id: 'unobserved-aegis-recipient',
-        rationale: 'Bounded test alternatives ensure the same captured Revive candidate is scored in multiple Engine states.',
-        evidenceRefs: ['fixture://current-viewer-revive/hypothesis'],
-        options: [
-          {
-            id: 'ally-two-protected',
-            assumption: 'Explore the maintained action under an alternative ally-two Aegis state.',
-            evidenceClass: 'cross_source_inference',
-            patches: [{
-              unitId: allyTwoNativeId,
-              path: ['aegisProtections'],
-              op: 'set',
-              value: [{
-                protectorId: actorId,
-                actionsRemaining: 1,
-                sacredOathExtended: false,
-                source: 'Aegis Intervention'
-              }]
-            }]
-          },
-          {
-            id: 'ally-three-protected',
-            assumption: 'Explore the same maintained action under an alternative ally-three Aegis state.',
-            evidenceClass: 'simulator_assumption',
-            patches: [{
-              unitId: allyThreeNativeId,
-              path: ['aegisProtections'],
-              op: 'set',
-              value: [{
-                protectorId: actorId,
-                actionsRemaining: 1,
-                sacredOathExtended: false,
-                source: 'Aegis Intervention'
-              }]
-            }]
-          }
-        ]
-      }]
-    });
+    const revivePayload = structuredClone(currentGetRevive.payload);
+    revivePayload.last_log_id = 13;
+    revivePayload.new_logs = [{
+      id: 13,
+      datetime: 'current-response-revive-resolver-event',
+      details: {
+        kind: 'support',
+        actor: { key: 'ally:1', side: 'ally' },
+        target: { key: 'ally:2', side: 'ally' },
+        skill: { name: 'Aegis Intervention' },
+        formula: { applied: true, effect: 'Aegis Protection' }
+      }
+    }];
     let providerResolverTable = null;
     let baselineResolverTable = null;
+    let capturedHypothesisSet = null;
     const hypothesisResolverTables = [];
     let rankedLegalActions = null;
     const currentViewerProvider = currentGetRevive.provider;
@@ -6106,11 +6053,11 @@ async function main() {
       enumerable: false
     });
     const result = await actionTransport.runGameClientEngineTurn({
-      payload: currentGetRevive.payload,
+      payload: revivePayload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 12,
+      lastLogId: 13,
       sinceLogId: 12,
       expectedTurnNo: 4,
       engineInputProvider: () => currentGetRevive.bridge,
@@ -6124,7 +6071,13 @@ async function main() {
         return StrategicPolicyRuntime.chooseMechanicsMove(input);
       },
       hypothesisScoreBasis: 'deterministic_engine_state_utility_reference',
-      hypothesisAnalysisProvider: () => hypothesisSet,
+      hypothesisAnalysisProvider: options => {
+        capturedHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
+        return capturedHypothesisSet;
+      },
       transport: {
         async submit() {
           throw new Error('the production release lock must prevent this resolver-path test from submitting');
@@ -6132,6 +6085,8 @@ async function main() {
       }
     });
     assert.equal(result.status, 'shadow_only');
+    assert.ok(capturedHypothesisSet?.scenarios?.length >= 2,
+      'same-response Aegis evidence must provide the bounded worlds for the resolver test');
     assert.equal(result.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
       'the live transport marks the bounded scenario comparison as evaluated');
     assert.ok(result.decision.liveHypothesisAnalysis,
@@ -6166,8 +6121,8 @@ async function main() {
       'resolver composition must reject inherited resolver tables');
     assert.equal(baselineResolverTable, providerResolverTable,
       'the R455 baseline chooser receives the exact immutable resolver table passed to legal enumeration');
-    assert.equal(hypothesisResolverTables.length, 3,
-      'the observed baseline and both hypothesis alternatives invoke the mechanics-sensitive chooser');
+    assert.equal(hypothesisResolverTables.length, capturedHypothesisSet.scenarios.length,
+      'the observed baseline and every bounded alternative invoke the mechanics-sensitive chooser');
     assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
       'every hypothesis world receives the same resolver table as the provider and R455 baseline');
     assert.equal(rankedLegalActions.length, 1);
