@@ -195,6 +195,38 @@ async function main() {
     'forwarding cancellation must retain the strict GET-only boundary');
   assert.equal(fetchRequests[0].options.credentials, 'same-origin');
 
+  // A fetch rejection is an untrusted value, not diagnostic material. Fixed
+  // normalization must not read message, invoke coercion hooks, or retain it.
+  const rejectedValueReads = [];
+  const rejectedFetchValue = new Proxy(Object.create(null), {
+    get(_target, key) {
+      rejectedValueReads.push(typeof key === 'symbol' ? key.toString() : key);
+      if (key === 'message') return 'private transport detail';
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        return () => 'private transport detail';
+      }
+      return undefined;
+    }
+  });
+  const rejectedFetch = createSameOriginStateFetch({
+    pageHref, matchId:7001, URLCtor:URL,
+    fetchImpl:async()=>{ throw rejectedFetchValue; }
+  });
+  let normalizedFetchError;
+  try {
+    await rejectedFetch(stateUrl.href, { method:'GET' });
+  } catch (error) {
+    normalizedFetchError = error;
+  }
+  assert.equal(normalizedFetchError?.code, 'VEYRA_BROWSER_STATE_FETCH_FAILED',
+    'rejected fetch values map to the fixed state-fetch failure code');
+  assert.equal(normalizedFetchError?.message, 'same-origin state read failed',
+    'the normalized failure retains only its fixed public message');
+  assert.equal(Object.prototype.hasOwnProperty.call(normalizedFetchError || {}, 'cause'), false,
+    'the normalized failure does not retain caller-controlled rejection text');
+  assert.deepEqual(rejectedValueReads, [],
+    'fetch rejection normalization never reads or coerces the caller-thrown object');
+
   const redirectFetch = createSameOriginStateFetch({
     pageHref,matchId:7001,URLCtor:URL,
     fetchImpl:async url=>({ok:false,status:0,redirected:true,type:'opaqueredirect',url})
