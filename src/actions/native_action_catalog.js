@@ -2359,10 +2359,11 @@ function createNativeCatalogStochasticSearchRuntime({
     runtimeSkillInventoryProvider, runtimeSkillInventoryProviderId, runtimeSkillInventoryProviderConfigHash,
     requireDecisionBindingEcho, unresolvedAvailabilityPolicy
   });
+  const effectiveActionResolvers = legalActionsProvider.resolveActionResolvers();
   return createNativeStochasticSearchRuntime({
     ...runtimeOptions,
     legalActionsProvider,
-    actionResolvers
+    actionResolvers: effectiveActionResolvers
   });
 }
 
