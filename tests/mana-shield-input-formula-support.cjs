@@ -93,6 +93,132 @@ assert.deepEqual(defaultActivationOwner.manaShieldLayer, {
   remaining: 31, grantedTotal: 31, turnsRemaining: 5
 });
 
+// Exercise the real Engine proc consumer. The recipient's general attackCore
+// is not a substitute for the required event-time coreAttackUsed operand.
+function runManaShieldEngineProc(proc) {
+  const attacker = api.effects.makeCombatant({
+    id: 'mana-shield-proc-attacker',
+    side: 'ally',
+    maxHP: 1000,
+    hp: 1000,
+    shield: 0,
+    resource: 0,
+    resourceMax: 100,
+    class: 'Warrior',
+    attackCore: 120,
+    attackEquipment: 0,
+    defenseCore: 20,
+    defenseEquipment: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    tokens: 100,
+    tokensMax: 100
+  });
+  const defender = api.effects.makeCombatant({
+    id: 'mana-shield-proc-defender',
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000,
+    shield: 0,
+    resource: 0,
+    resourceMax: 100,
+    class: 'Paladin',
+    attackCore: 20,
+    attackEquipment: 0,
+    defenseCore: 20,
+    defenseEquipment: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    tokens: 100,
+    tokensMax: 100
+  });
+  const result = api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Fireball' },
+    eventKey: 'mana-shield-explicit-proc-input',
+    rng: new api.triggers.RandomStream(70201),
+    procConfig: [proc],
+    combatants: [attacker, defender]
+  });
+  return { attacker, defender, applied: result.procs.find(row => row.effect === 'mana_shield')?.applied };
+}
+function manaShieldProc(extra = {}) {
+  return {
+    name: 'mana-shield-required-input-contract',
+    chance: 1,
+    effect: 'mana_shield',
+    recipient: 'attacker',
+    rate: 0.25,
+    ...extra
+  };
+}
+{
+  const missing = runManaShieldEngineProc(manaShieldProc());
+  assert.equal(missing.applied.status, 'unknown_shield_core_attack_used');
+  assert.equal(missing.attacker.shield, 0);
+  assert.equal(missing.attacker.manaShieldLayer, null,
+    'missing event-time core input must not synthesize the flat-bonus shield grant');
+
+  const explicit = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120 }));
+  assert.equal(explicit.applied.status, 'activated');
+  assert.equal(explicit.applied.grantAmount, 31,
+    'an explicit event-time operand preserves the documented flatBonus=1 default');
+  assert.equal(explicit.attacker.shield, 31);
+  assert.deepEqual(explicit.attacker.manaShieldLayer, {
+    remaining: 31, grantedTotal: 31, turnsRemaining: 5
+  });
+
+  const inheritedProc = Object.assign(Object.create({ coreAttackUsed: 120 }), manaShieldProc());
+  const inherited = runManaShieldEngineProc(inheritedProc);
+  assert.equal(inherited.applied.status, 'unknown_shield_core_attack_used');
+  assert.equal(inherited.attacker.shield, 0);
+
+  let coreGetterCalls = 0;
+  const accessorProc = manaShieldProc();
+  Object.defineProperty(accessorProc, 'coreAttackUsed', {
+    get() { coreGetterCalls += 1; return 120; }
+  });
+  const accessor = runManaShieldEngineProc(accessorProc);
+  assert.equal(accessor.applied.status, 'unknown_shield_core_attack_used');
+  assert.equal(coreGetterCalls, 0, 'accessor-backed event inputs must not be invoked');
+  assert.equal(accessor.attacker.shield, 0);
+
+  const missingRate = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, rate: undefined }));
+  assert.equal(missingRate.applied.status, 'unknown_shield_rate');
+  assert.equal(missingRate.attacker.shield, 0);
+
+  let rateGetterCalls = 0;
+  const accessorRateProc = manaShieldProc({ coreAttackUsed: 120 });
+  Object.defineProperty(accessorRateProc, 'rate', {
+    get() { rateGetterCalls += 1; return 0.25; }
+  });
+  const accessorRate = runManaShieldEngineProc(accessorRateProc);
+  assert.equal(accessorRate.applied.status, 'unknown_shield_rate');
+  assert.equal(rateGetterCalls, 0);
+  assert.equal(accessorRate.attacker.shield, 0);
+
+  let flatBonusGetterCalls = 0;
+  const accessorBonusProc = manaShieldProc({ coreAttackUsed: 120 });
+  Object.defineProperty(accessorBonusProc, 'flatBonus', {
+    get() { flatBonusGetterCalls += 1; return 7.5; }
+  });
+  const accessorBonus = runManaShieldEngineProc(accessorBonusProc);
+  assert.equal(accessorBonus.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(flatBonusGetterCalls, 0);
+  assert.equal(accessorBonus.attacker.shield, 0);
+
+  const nullBonus = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, flatBonus: null }));
+  assert.equal(nullBonus.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(nullBonus.attacker.shield, 0);
+}
+
 for (const field of ['coreAttackUsed', 'rate', 'flatBonus']) {
   for (const value of invalidManaShieldValues) {
     const args = { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 };
