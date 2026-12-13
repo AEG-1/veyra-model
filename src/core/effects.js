@@ -69,6 +69,13 @@ function makeCombatant({ id, side, maxHP, hp = maxHP, shield = 0, resource, reso
     radiantGuardSacredOathBundle: radiantGuardSacredOathBundle == null ? null : { ...radiantGuardSacredOathBundle, components: radiantGuardSacredOathBundle.components?.map(component => ({ ...component })) },
     aegisProtections: Array.isArray(aegisProtections) ? aegisProtections.map(link => ({ ...link })) : aegisProtections,
     partyArmorPenSkipNextOwnerEnd: false, partyArmorPenApplierId: null, effects: [], ...rest };
+  // Preserve a caller's legacy boolean-only Poison representation. The
+  // constructor's default zero turn counter is useful when no Poison field
+  // was supplied, but must not make a boolean-only input appear contradictory.
+  if (Object.prototype.hasOwnProperty.call(rest, 'poisoned')
+      && !Object.prototype.hasOwnProperty.call(rest, 'poisonTurns')) {
+    delete unit.poisonTurns;
+  }
   unit.alive = unit.hp > 0;
   validateTauntState(unit, `combatant ${unit.id}`);
   validateOathShieldLayerState(unit);

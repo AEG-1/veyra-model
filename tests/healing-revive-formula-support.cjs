@@ -57,7 +57,9 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
-function makeCombatant(id, side, { hp = 1000, maxHP = 1000, tokens = 100, shield = 0, className = 'Cleric' } = {}) {
+function makeCombatant(id, side, {
+  hp = 1000, maxHP = 1000, tokens = 100, shield = 0, className = 'Cleric', ...additionalFields
+} = {}) {
   return api.effects.makeCombatant({
     id,
     side,
@@ -66,7 +68,8 @@ function makeCombatant(id, side, { hp = 1000, maxHP = 1000, tokens = 100, shield
     maxHP,
     tokens,
     tokensMax: 100,
-    shield
+    shield,
+    ...additionalFields
   });
 }
 
@@ -277,13 +280,16 @@ async function main() {
     'matching dual explicit unpoisoned state retains full amplified Heal'
   );
 
+  // Exercise the real makeCombatant() compatibility path: supplying only
+  // the legacy boolean must not inherit a fabricated zero-turn counter.
   for (const [index, poisoned] of [false, true].entries()) {
     const actor = makeCombatant('boolean-only-poison-actor-' + index, 'ally', { className: 'Cleric' });
     const target = makeCombatant('boolean-only-poison-target-' + index, 'ally', {
-      hp: 200, className: 'Paladin'
+      hp: 200, className: 'Paladin', poisoned
     });
-    delete target.poisonTurns;
-    target.poisoned = poisoned;
+    assert.equal(Object.hasOwn(target, 'poisonTurns'), false,
+      'boolean-only constructor input must preserve the single supplied representation');
+    assert.equal(target.poisoned, poisoned);
     const action = baseAction({
       actorId: actor.id, targetId: target.id, name: 'Heal', kind: 'heal', cost: 5
     });
