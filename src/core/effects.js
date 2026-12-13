@@ -2954,15 +2954,14 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   if (!owner || !target || !target.id) throw new TypeError('Black Sky rain requires an owner and a target');
   if (!(amount >= 0) || !Number.isFinite(amount) || !Number.isInteger(turns) || turns < 1
       || !(poisonedMultiplier >= 0) || !Number.isFinite(poisonedMultiplier)) throw new TypeError('Invalid rain input');
+  // Reject invalid target status before mutating the caster's queued effects.
+  const targetPoisoned = isPoisonActive(target);
   owner.blackSkyRainQueue = Array.isArray(owner.blackSkyRainQueue) ? owner.blackSkyRainQueue : [];
   const targetId = String(target.id);
   const prior = owner.blackSkyRainQueue.find(effect => effect.targetId === targetId);
   const effect = { targetId, damage: amount, turnsRemaining: turns, poisonedMultiplier };
   if (prior) Object.assign(prior, effect);
   else owner.blackSkyRainQueue.push(effect);
-  // Validate status before mutating the owner's queued effects. A malformed
-  // target must not leave behind a partially applied caster-side rain entry.
-  const targetPoisoned = isPoisonActive(target);
   const immediate = applyImmediately
     ? applyDamage(target, amount * (targetPoisoned ? poisonedMultiplier : 1), { source: 'Black Sky Volley', tag: 'rain' })
     : null;
