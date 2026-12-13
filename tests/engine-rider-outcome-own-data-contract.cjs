@@ -42,7 +42,7 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   assert.equal(result.error.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
     label + ': all unsafe object shapes use the fixed rider-outcome contract code');
   assert.equal(result.error.message,
-    'riderOutcomes must be a bounded own-data record/array graph',
+    'riderOutcomes must be a bounded JSON-like own-data record/array graph',
     label + ': caller-controlled values are not reflected in the rejection message');
   assert.equal(readCount(), 0, label + ': accessors must never be invoked');
   assert.deepEqual([result.attacker, result.defender], result.before,
@@ -135,6 +135,75 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   let nested = { value: true };
   for (let index = 0; index < 10; index += 1) nested = { next: nested };
   expectSnapshotRejection('excessive nesting', { futureOutcome: nested });
+}
+
+{
+  expectSnapshotRejection('nested undefined value', {
+    futureOutcome: { amount: undefined }
+  });
+  for (const [label, value] of [
+    ['NaN', NaN],
+    ['positive infinity', Infinity],
+    ['negative infinity', -Infinity]
+  ]) {
+    expectSnapshotRejection('non-finite numeric value: ' + label, {
+      futureOutcome: { amount: value }
+    });
+  }
+}
+
+// Reflection on a Proxy can execute traps; that behavior cannot be made
+// getter-free. A thrown reflection trap must nevertheless collapse to the
+// same fixed input error, before any exchange participant mutates.
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    getPrototypeOf() {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled prototype trap');
+    }
+  });
+  expectSnapshotRejection('proxy prototype reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1,
+    'prototype reflection traps are not generically suppressible or detectable');
+}
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    ownKeys() {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled ownKeys trap');
+    }
+  });
+  expectSnapshotRejection('proxy ownKeys reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1);
+}
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({ radiantGuardReduction: null }, {
+    getOwnPropertyDescriptor(target, key) {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled descriptor trap');
+    }
+  });
+  expectSnapshotRejection('proxy descriptor reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1);
+}
+
+// Deeply frozen ordinary records and arrays are valid snapshot inputs. The
+// immutable graph reaches the existing semantic key validator unchanged.
+{
+  const nestedRows = Object.freeze([Object.freeze({ flag: true })]);
+  const nestedOutcome = Object.freeze({ nestedRows });
+  const outcomes = Object.freeze({ futureOutcome: nestedOutcome });
+  const before = structuredClone(outcomes);
+  const result = runAttack(outcomes);
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED',
+    'a well-formed frozen graph reaches the existing unsupported-outcome validator');
+  assert.deepEqual(outcomes, before,
+    'snapshotting leaves caller-owned frozen records and arrays unchanged');
+  assert.strictEqual(outcomes.futureOutcome, nestedOutcome);
+  assert.strictEqual(outcomes.futureOutcome.nestedRows, nestedRows);
 }
 
 {
