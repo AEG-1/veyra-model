@@ -331,7 +331,6 @@ export function createVeyraBrowserShadowHost({
     'viewer_match_membership_state_unavailable', 'account_identity_mismatch',
     'not_viewer_user_turn_strict_identity', 'turn_roster_user_identity_mismatch', 'turn_side_mismatch',
     'turn_key_roster_membership_missing_or_ambiguous', 'turn_key_side_mismatch',
-    'turn_roster_user_identity_mismatch',
     'viewer_not_alive', 'viewer_alive_state_unavailable', 'not_match_leader',
     'match_leader_status_unavailable', 'turn_number_changed'
   ]);
