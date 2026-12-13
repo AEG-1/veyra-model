@@ -131,7 +131,26 @@ function readOwnClientStateField(record, field, path) {
         path + ' prototype chain could not be inspected',
         { path, valueType: 'reflection_error' });
     }
+    // Proxy getPrototypeOf traps may return a cycle (including the
+    // original Proxy itself) even when the target is otherwise extensible.
+    // Bound both identity traversal and depth so a malformed source cannot
+    // hang response normalization.
+    const seenPrototypes = new Set([record]);
+    let prototypeDepth = 0;
     while (prototype !== null) {
+      if (seenPrototypes.has(prototype)) {
+        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+          path + ' prototype chain contains a cycle',
+          { path, valueType: 'prototype_cycle' });
+      }
+      if (prototypeDepth >= 128) {
+        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+          path + ' prototype chain exceeds the inspection limit',
+          { path, valueType: 'prototype_depth_limit' });
+      }
+      seenPrototypes.add(prototype);
+      prototypeDepth += 1;
+
       let inherited;
       try {
         inherited = Object.getOwnPropertyDescriptor(prototype, field);
