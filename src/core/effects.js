@@ -966,14 +966,67 @@ function addPoison(target, turns = 3) {
   const currentTurns = status.hasTurnCounter ? status.turns : 0;
   writePoisonTurns(target, Math.max(currentTurns, turns), status);
 }
+function bleedStatusFailure(reason, field, message) {
+  const error = new TypeError(message || 'Bleed counters must be own writable data properties');
+  error.code = 'STRATEGY_BLEED_STATUS_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function inspectBleedStatus(target) {
+  let stacksDescriptor, turnsDescriptor;
+  try {
+    stacksDescriptor = Object.getOwnPropertyDescriptor(target, 'bleedStacks');
+    turnsDescriptor = Object.getOwnPropertyDescriptor(target, 'bleedTurns');
+  } catch (_reflectionError) {
+    bleedStatusFailure('reflection_failure', 'bleedStacks/bleedTurns');
+  }
+  if (!stacksDescriptor) bleedStatusFailure('missing_own_data', 'bleedStacks');
+  if (!turnsDescriptor) bleedStatusFailure('missing_own_data', 'bleedTurns');
+  if (!Object.prototype.hasOwnProperty.call(stacksDescriptor, 'value')) {
+    bleedStatusFailure('accessor', 'bleedStacks');
+  }
+  if (!Object.prototype.hasOwnProperty.call(turnsDescriptor, 'value')) {
+    bleedStatusFailure('accessor', 'bleedTurns');
+  }
+
+  const stacks = stacksDescriptor.value;
+  const turns = turnsDescriptor.value;
+  if (!Number.isInteger(stacks) || stacks < 0 || stacks > 3) {
+    bleedStatusFailure('invalid_value', 'bleedStacks');
+  }
+  if (!Number.isInteger(turns) || turns < 0) {
+    bleedStatusFailure('invalid_value', 'bleedTurns');
+  }
+  if ((stacks === 0) !== (turns === 0)) {
+    bleedStatusFailure('inconsistent_pair', 'bleedStacks/bleedTurns',
+      'Bleed stacks and owner-turn duration must both be zero or both be positive');
+  }
+  if (stacksDescriptor.writable !== true) {
+    bleedStatusFailure('not_writable', 'bleedStacks');
+  }
+  if (turnsDescriptor.writable !== true) {
+    bleedStatusFailure('not_writable', 'bleedTurns');
+  }
+  return { stacks, turns };
+}
+
 function addBleed(target, stacks = 1, turns = 2) {
   assertRealCombatantTarget(target, 'Bleed');
   if (!Number.isInteger(stacks) || stacks < 1) throw new TypeError('Bleed stacks must be a positive integer');
   if (!Number.isInteger(turns) || turns < 1) {
     throw new TypeError('Bleed duration must be a positive integer number of owner turns');
   }
-  target.bleedStacks = clamp(target.bleedStacks + stacks, 0, 3);
-  target.bleedTurns = Math.max(target.bleedTurns, turns);
+  const current = inspectBleedStatus(target);
+  const nextStacks = clamp(current.stacks + stacks, 0, 3);
+  const nextTurns = Math.max(current.turns, turns);
+
+  // Validate both counter descriptors and compute the complete next pair
+  // before writing either property; an invalid duration cannot leave stacks
+  // partially incremented.
+  target.bleedStacks = nextStacks;
+  target.bleedTurns = nextTurns;
 }
 function addBurn(target, turns) {
   assertRealCombatantTarget(target, 'Burn');
