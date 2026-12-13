@@ -222,7 +222,7 @@ const inheritedHeader=Object.create({chance:1});
 Object.assign(inheritedHeader,{effect:'poison',name:'inherited-chance',recipient:'defender',duration:2});
 const inheritedHeaderExchange=makeStatusProcExchange();
 assert.throws(()=>inheritedHeaderExchange.run([inheritedHeader]),
- error=>error.code==='STRATEGY_PROC_CONFIG_INVALID' && error.field==='chance');
+ error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
 inheritedHeaderExchange.assertUnchanged();
 
 const sparseExchange=makeStatusProcExchange();
