@@ -510,11 +510,96 @@ function applyLoggedDamage(target, options = {}) {
   return applyDamage(target, amount, { ignoreShield: false, source, tag });
 }
 
-function applyHeal(target, amount, { poisoned = target.poisonTurns > 0, source = 'heal' } = {}) {
+function poisonStatusFailure(code, message) {
+  const error = new TypeError(message);
+  error.code = code;
+  throw error;
+}
+
+// The client may expose only the legacy boolean status. Preserve it as an
+// active/inactive observation without inventing a duration clock. When the
+// Engine does own a duration counter, the boolean is a compatibility
+// projection of that counter and must move with it.
+function inspectPoisonStatus(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison status requires a combatant object');
+  }
+  const readOwnData = field => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    if (!descriptor) {
+      if (field in unit) {
+        poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+          `Poison ${field} must be an own data property; inherited status is not accepted`);
+      }
+      return null;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+        `Poison ${field} must be an own data property; accessors are not accepted`);
+    }
+    return descriptor;
+  };
+  const turnsDescriptor = readOwnData('poisonTurns');
+  const poisonedDescriptor = readOwnData('poisoned');
+  const turns = turnsDescriptor ? turnsDescriptor.value : undefined;
+  const poisoned = poisonedDescriptor ? poisonedDescriptor.value : undefined;
+  if (turnsDescriptor && (!Number.isInteger(turns) || turns < 0)) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison turns must be an own nonnegative integer counter');
+  }
+  if (poisonedDescriptor && typeof poisoned !== 'boolean') {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Legacy poisoned status must be an own boolean');
+  }
+  if (turnsDescriptor && poisonedDescriptor && ((turns > 0) !== poisoned)) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_CONFLICT',
+      'Poison turn counter and legacy boolean status disagree');
+  }
+  return {
+    hasTurnCounter: Boolean(turnsDescriptor),
+    turns,
+    hasLegacyFlag: Boolean(poisonedDescriptor),
+    poisoned,
+    turnsDescriptor,
+    poisonedDescriptor
+  };
+}
+
+function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
+  if (!Number.isInteger(turns) || turns < 0) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison turns must be a nonnegative integer');
+  }
+  if (status.turnsDescriptor && status.turnsDescriptor.writable !== true) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison turn counter must be writable for an Engine status transition');
+  }
+  if (!status.turnsDescriptor && !Object.isExtensible(unit)) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Poison turn counter cannot be added to a non-extensible combatant');
+  }
+  if (status.poisonedDescriptor && status.poisonedDescriptor.writable !== true) {
+    poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
+      'Legacy poisoned status must be writable when its Engine clock changes');
+  }
+  unit.poisonTurns = turns;
+  if (status.hasLegacyFlag) unit.poisoned = turns > 0;
+  return turns;
+}
+
+function isPoisonActive(unit) {
+  const status = inspectPoisonStatus(unit);
+  return status.hasTurnCounter ? status.turns > 0
+    : status.hasLegacyFlag && status.poisoned === true;
+}
+
+function applyHeal(target, amount, { poisoned, source = 'heal' } = {}) {
   assertRealCombatantTarget(target, 'healing');
   if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Heal must be finite and non-negative');
   if (!target.alive) return { source, input: amount, healed: 0, ignored: true };
-  const effective = amount * (poisoned ? 0.5 : 1) * (target.miracleThreadHealCut > 0 ? 0.5 : 1);
+  const poisonReductionActive = poisoned === undefined ? isPoisonActive(target) : poisoned;
+  const effective = amount * (poisonReductionActive ? 0.5 : 1) * (target.miracleThreadHealCut > 0 ? 0.5 : 1);
   const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + effective);
   return { source, input: amount, healed: target.hp - before, hpBefore: before, hpAfter: target.hp };
 }
@@ -631,7 +716,9 @@ function addPoison(target, turns = 3) {
   if (!Number.isInteger(turns) || turns < 1) {
     throw new TypeError('Poison duration must be a positive integer number of owner turns');
   }
-  target.poisonTurns = Math.max(Number(target.poisonTurns) || 0, turns);
+  const status = inspectPoisonStatus(target);
+  const currentTurns = status.hasTurnCounter ? status.turns : 0;
+  writePoisonTurns(target, Math.max(currentTurns, turns), status);
 }
 function addBleed(target, stacks = 1, turns = 2) {
   assertRealCombatantTarget(target, 'Bleed');
@@ -744,21 +831,21 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   const recipientId = String(recipient.id);
   switch (effectName) {
     case 'Poison': {
-      if (!Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns')
-          || !Number.isInteger(recipient.poisonTurns) || recipient.poisonTurns < 0) {
+      const poisonStatus = inspectPoisonStatus(recipient);
+      if (!poisonStatus.hasTurnCounter) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
           `${recipient.id}.poisonTurns must be an explicit nonnegative integer`, {
             recipientId, effectName, value: recipient.poisonTurns
           });
       }
-      if (recipient.poisonTurns === 0) {
+      if (poisonStatus.turns === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
           `Cannot replay a Poison cleanse for ${recipient.id} without active Poison`, {
             recipientId, effectName
           });
       }
-      const turnsBefore = recipient.poisonTurns;
-      recipient.poisonTurns = 0;
+      const turnsBefore = poisonStatus.turns;
+      writePoisonTurns(recipient, 0, poisonStatus);
       return { type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
         recipientId, effectName, removed: { turns: turnsBefore }, stateAfter: 0 };
     }
@@ -904,13 +991,14 @@ function tickFrostfireWhenDue(unit) {
 function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {}) {
   const events = [];
   if (!unit.alive) return events;
+  const poisonStatus = inspectPoisonStatus(unit);
   // R338 explicit phase marker; owner-end consumes this exact prepared turn.
   unit.dotOwnerStartTicksApplied = true;
   // Captured target-owned DOT order: Frostfire → Poison → Burn → Bleed.
   // Black Sky rain is caster-owned and is resolved separately by
   // tickBlackSkyRainWhenDue(owner, combatants), not on this target's turn.
   events.push(...tickFrostfireWhenDue(unit));
-  if (unit.alive && unit.poisonTurns > 0) {
+  if (unit.alive && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     // R338: damage resolves at owner-start; duration is consumed at owner-end.
     events.push(applyDamage(unit, jsRound(unit.maxHP * 0.01), { source: 'poison', tag: 'poison_tick' }));
   }
@@ -943,7 +1031,7 @@ function tickBurnWhenDue(unit, { outgoingPenaltyForAction = false } = {}) {
 
 function finalWishBurst(target, { evaded = false } = {}) {
   if (evaded) return { triggered: false, reason: 'attack_evaded' };
-  if (target.poisonTurns <= 0) return { triggered: false, reason: 'target_not_poisoned' };
+  if (!isPoisonActive(target)) return { triggered: false, reason: 'target_not_poisoned' };
   return { triggered: true, ...applyDamage(target, target.maxHP * 0.02, { ignoreShield: true, source: 'Final Wish', tag: 'poison_burst' }) };
 }
 
@@ -1043,7 +1131,7 @@ function chaosRecoveryTicks(owner, rate = null, { healMultipliers = null } = {})
 
     const rawHeal = jsRound(owner.maxHP * selectedRate);
     const amplifiedHeal = jsRound(rawHeal * selectedMultiplier);
-    const poisonReduced = owner.poisonTurns > 0;
+    const poisonReduced = isPoisonActive(owner);
     const afterPoison = poisonReduced ? jsRound(amplifiedHeal * 0.5) : amplifiedHeal;
     const miracleThreadReduced = owner.miracleThreadHealCut > 0;
     const appliedInput = miracleThreadReduced ? jsRound(afterPoison * 0.5) : afterPoison;
@@ -2502,15 +2590,19 @@ function advanceOwnerTurn(unit) {
     error.code = 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'; error.unitId = unit.id;
     error.manaShieldRemaining = mana.remaining; throw error;
   }
+  const poisonStatus = inspectPoisonStatus(unit);
   const dotDurationBefore = {
-    poisonTurns: Number(unit.poisonTurns) || 0,
+    poisonTurns: poisonStatus.hasTurnCounter ? poisonStatus.turns : 0,
     burnTurns: Number(unit.burnTurns) || 0,
     bleedTurns: Number(unit.bleedTurns) || 0,
     bleedStacks: Number(unit.bleedStacks) || 0
   };
   const dotOwnerTurnWasPrepared = unit.dotOwnerStartTicksApplied === true;
-  unit.burnActionPending = false;
   const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
+  if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
+    writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
+  }
+  unit.burnActionPending = false;
   if (tauntStateBefore.turns > 0) {
     if (tauntStateBefore.skip) {
       // Preserve the freshly applied aura through the casting action's end.
@@ -2521,7 +2613,6 @@ function advanceOwnerTurn(unit) {
     }
   }
   if (dotOwnerTurnWasPrepared) {
-    if (unit.poisonTurns > 0) unit.poisonTurns = Math.max(0, unit.poisonTurns - 1);
     if (unit.burnTurns > 0) unit.burnTurns = Math.max(0, unit.burnTurns - 1);
     if (unit.bleedTurns > 0) {
       unit.bleedTurns = Math.max(0, unit.bleedTurns - 1);
@@ -2531,7 +2622,7 @@ function advanceOwnerTurn(unit) {
   }
   if (!(Number(unit.burnTurns) > 0)) unit.burnDamagePenaltyActive = false;
   const dotDurationAfter = {
-    poisonTurns: Number(unit.poisonTurns) || 0,
+    poisonTurns: poisonStatus.hasTurnCounter ? unit.poisonTurns : 0,
     burnTurns: Number(unit.burnTurns) || 0,
     bleedTurns: Number(unit.bleedTurns) || 0,
     bleedStacks: Number(unit.bleedStacks) || 0
@@ -2870,7 +2961,7 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   if (prior) Object.assign(prior, effect);
   else owner.blackSkyRainQueue.push(effect);
   const immediate = applyImmediately
-    ? applyDamage(target, amount * (target.poisonTurns > 0 ? poisonedMultiplier : 1), { source: 'Black Sky Volley', tag: 'rain' })
+    ? applyDamage(target, amount * (isPoisonActive(target) ? poisonedMultiplier : 1), { source: 'Black Sky Volley', tag: 'rain' })
     : null;
   return { rainDamage: amount, turns, queued: true, refreshed: Boolean(prior), immediate };
 }
@@ -2883,7 +2974,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
     if (!(effect.turnsRemaining > 0)) continue;
     const target = byId.get(String(effect.targetId));
     if (target && target.alive) {
-      const input = effect.damage * (target.poisonTurns > 0 ? effect.poisonedMultiplier : 1);
+      const input = effect.damage * (isPoisonActive(target) ? effect.poisonedMultiplier : 1);
       events.push({ ...applyDamage(target, input, { source: 'Black Sky Volley', tag: 'rain_tick' }),
         actorId: owner.id, targetId: target.id, turnsRemaining: effect.turnsRemaining - 1 });
     } else {
