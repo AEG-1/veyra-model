@@ -100,7 +100,61 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function validateBleedStatePatch({ roster, unitId, path, op, value }) {
+  if (!Array.isArray(path) || path.length !== 2
+      || path[0] !== 'bleedStacks' || path[1] !== 'bleedTurns' || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Bleed hypothesis patches must set bleedStacks and bleedTurns together');
+  }
+  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  if (!recipient) throw new TypeError('Bleed hypothesis patch requires an existing recipient');
+  const sourceFieldStates = recipient.sourceFieldStates;
+  const bleedSourcePresent = ['bleedStacks', 'bleedTurns'].some(field =>
+    Object.prototype.hasOwnProperty.call(recipient, field)
+    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+      && sourceFieldStates[field] !== 'absent'));
+  if (bleedSourcePresent) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Bleed hypothesis may not overwrite either source-present bleedStacks or bleedTurns field');
+  }
+  let descriptors;
+  let isArray;
+  try {
+    isArray = Array.isArray(value);
+    if (value && typeof value === 'object' && !isArray) {
+      descriptors = Object.getOwnPropertyDescriptors(value);
+    }
+  } catch (_reflectionError) {
+    throw new TypeError('Bleed hypothesis patch value descriptors must be safely readable');
+  }
+  if (!value || typeof value !== 'object' || isArray || !descriptors) {
+    throw new TypeError('Bleed hypothesis patch value must be an own-data state pair');
+  }
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 2 || keys.some(key => typeof key !== 'string')) {
+    throw new TypeError('Bleed hypothesis patch value requires exactly two own data fields');
+  }
+  keys.sort();
+  if (keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
+      || !Object.prototype.hasOwnProperty.call(descriptors.bleedStacks, 'value')
+      || !Object.prototype.hasOwnProperty.call(descriptors.bleedTurns, 'value')) {
+    throw new TypeError('Bleed hypothesis patch value requires exactly two own data fields');
+  }
+  const stacks = descriptors.bleedStacks.value;
+  const turns = descriptors.bleedTurns.value;
+  if (!Number.isSafeInteger(stacks) || stacks < 0 || stacks > 3
+      || !Number.isSafeInteger(turns) || turns < 0 || turns > 20
+      || !((stacks === 0 && turns === 0) || (stacks > 0 && turns > 0))) {
+    throw new TypeError('Bleed hypothesis state must be expired (0,0) or active with 1-3 stacks and 1-20 turns');
+  }
+}
+
 function validateHypothesisPatch(patch) {
+  if (Array.isArray(patch.path) && patch.path.length === 2
+      && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns'
+      && patch.op === 'set') {
+    return validateBleedStatePatch(patch);
+  }
   if (!Array.isArray(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
       'live hypothesis patches permit only explicitly modeled single-field set operations');
@@ -108,7 +162,7 @@ function validateHypothesisPatch(patch) {
   if (patch.path[0] === 'aegisProtections') return validateAegisPatch(patch);
   if (patch.path[0] === 'poisonTurns') return validatePoisonTurnsPatch(patch);
   fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-    'live hypothesis patches permit only aegisProtections or a missing poisonTurns counter');
+    'live hypothesis patches permit only aegisProtections, missing poisonTurns, or a paired missing Bleed state');
 }
 
 function buildLiveHypothesisSet({
@@ -184,7 +238,20 @@ function buildLiveHypothesisSet({
     for (const row of selected) {
       for (const patch of row.option.patches) {
         const recipient = initialState.find(unit => String(unit.id) === String(patch.unitId));
-        recipient[patch.path[0]] = clone(patch.value);
+        if (patch.path.length === 2
+            && patch.path[0] === 'bleedStacks' && patch.path[1] === 'bleedTurns') {
+          const bleedState = clone(patch.value);
+          Object.defineProperties(recipient, {
+            bleedStacks: {
+              value: bleedState.bleedStacks, enumerable: true, writable: true, configurable: true
+            },
+            bleedTurns: {
+              value: bleedState.bleedTurns, enumerable: true, writable: true, configurable: true
+            }
+          });
+        } else {
+          recipient[patch.path[0]] = clone(patch.value);
+        }
       }
     }
     const trace = selected.map(row => ({

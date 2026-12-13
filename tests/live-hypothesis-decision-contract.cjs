@@ -344,4 +344,163 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   'hypotheses may set only the missing poisonTurns counter, never the legacy boolean');
 }
 
+// Bleed is a coupled Engine state: stack count and owner-turn duration must
+// be introduced together, and an observed/source-present member blocks both.
+{
+  const bleedBaseline = structuredClone(baselineState);
+  const bleedGroups = [{
+    id: 'bleed-recipient-state',
+    rationale: 'A same-response Bleed event has no exposed current stack/clock pair.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'baseline-unresolved',
+        assumption: 'Preserve both source fields as missing because current state is not observed.',
+        evidenceClass: 'observed_context',
+        patches: []
+      },
+      {
+        id: 'expired',
+        assumption: 'Simulator alternative: the Bleed state is expired.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set',
+          value: { bleedStacks: 0, bleedTurns: 0 }
+        }]
+      },
+      {
+        id: 'active',
+        assumption: 'Simulator alternative: two stacks with one owner turn remain.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{
+          unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set',
+          value: { bleedStacks: 2, bleedTurns: 1 }
+        }]
+      }
+    ]
+  }];
+  const bleedSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+    sourceCursor, hypothesisGroups: bleedGroups
+  });
+  assert.equal(bleedSet.coverage.generatedScenarioCount, 3);
+  assert.equal(bleedSet.hiddenStateSet.complete, false);
+  assert.equal(bleedSet.hiddenStateSet.probabilitiesAssigned, false);
+  assert.deepEqual(bleedSet.scenarios.map(row => {
+    const recipient = row.initialState.find(unit => unit.id === 'recipient');
+    return Object.hasOwn(recipient, 'bleedStacks')
+      ? [recipient.bleedStacks, recipient.bleedTurns] : 'source-baseline-unchanged';
+  }), ['source-baseline-unchanged', [0, 0], [2, 1]]);
+  assert.equal(Object.hasOwn(bleedBaseline[1], 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(bleedBaseline[1], 'bleedTurns'), false,
+    'atomic Bleed patching never mutates the source baseline');
+
+  for (const [field, value] of [
+    ['bleedStacks', 0], ['bleedStacks', null], ['bleedStacks', 'bad'],
+    ['bleedTurns', 0], ['bleedTurns', null], ['bleedTurns', 'bad']
+  ]) {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient')[field] = value;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: sourceRoster,
+      sourceCursor, hypothesisGroups: bleedGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT');
+  }
+
+  for (const field of ['bleedStacks', 'bleedTurns']) {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient').sourceFieldStates = { [field]: 'number_zero' };
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: sourceRoster,
+      sourceCursor, hypothesisGroups: bleedGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'a non-absent sourceFieldStates entry also blocks the entire paired patch');
+  }
+
+  const invalidPairs = [
+    null, [], { bleedStacks: -1, bleedTurns: 1 },
+    { bleedStacks: 4, bleedTurns: 1 }, { bleedStacks: 1.5, bleedTurns: 1 },
+    { bleedStacks: 1, bleedTurns: -1 }, { bleedStacks: 1, bleedTurns: 1.5 },
+    { bleedStacks: 1, bleedTurns: 21 }, { bleedStacks: 1, bleedTurns: 0 },
+    { bleedStacks: 0, bleedTurns: 1 }, { bleedStacks: 1 },
+    { bleedStacks: 0, bleedTurns: 0, extra: true }
+  ];
+  for (const pair of invalidPairs) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+      sourceCursor, hypothesisGroups: [{
+        ...bleedGroups[0],
+        options: [{
+          ...bleedGroups[0].options[0],
+          patches: [{
+            unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set', value: pair
+          }]
+        }, bleedGroups[0].options[1]]
+      }]
+    }), TypeError, 'malformed or incoherent Bleed pairs must be refused');
+  }
+
+  const accessorPair = {};
+  Object.defineProperty(accessorPair, 'bleedStacks', { enumerable: true, get() { throw new Error('must not run'); } });
+  Object.defineProperty(accessorPair, 'bleedTurns', { enumerable: true, value: 1 });
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+    sourceCursor, hypothesisGroups: [{
+      ...bleedGroups[0],
+      options: [{
+        ...bleedGroups[0].options[0],
+        patches: [{
+          unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set', value: accessorPair
+        }]
+      }, bleedGroups[0].options[1]]
+    }]
+  }), TypeError, 'paired patch validation must not execute caller accessors');
+
+  const revokedPair = Proxy.revocable({}, {});
+  revokedPair.revoke();
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+    sourceCursor, hypothesisGroups: [{
+      ...bleedGroups[0],
+      options: [{
+        ...bleedGroups[0].options[0],
+        patches: [{
+          unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set', value: revokedPair.proxy
+        }]
+      }, bleedGroups[0].options[1]]
+    }]
+  }), TypeError, 'revoked Proxy state pairs fail with a fixed type error');
+
+  const symbolPair = { bleedStacks: 1, bleedTurns: 1, [Symbol('extra')]: true };
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+    sourceCursor, hypothesisGroups: [{
+      ...bleedGroups[0],
+      options: [{
+        ...bleedGroups[0].options[0],
+        patches: [{
+          unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set', value: symbolPair
+        }]
+      }, bleedGroups[0].options[1]]
+    }]
+  }), TypeError, 'symbol-keyed extension fields are not accepted in the paired state');
+
+  for (const path of [['bleedStacks'], ['bleedTurns'], ['bleedTurns', 'bleedStacks'], ['bleedStacks', 'bleedTurns', 'extra']]) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+      sourceCursor, hypothesisGroups: [{
+        ...bleedGroups[0],
+        options: [{
+          ...bleedGroups[0].options[0],
+          patches: [{
+            unitId: 'recipient', path, op: 'set',
+            value: { bleedStacks: 0, bleedTurns: 0 }
+          }]
+        }, bleedGroups[0].options[1]]
+      }]
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+    'a single-field or differently ordered Bleed patch is never allowed');
+  }
+}
+
 console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');

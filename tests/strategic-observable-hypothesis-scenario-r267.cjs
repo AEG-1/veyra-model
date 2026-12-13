@@ -271,6 +271,146 @@ assert.equal(empty.scenarios.length, 0);
 assert.equal(empty.coverage.unmodeledGroups[0].disposition, 'not_modeled_no_valid_options');
 assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtections, undefined);
 
+// R267 keeps the coupled Bleed state as one supported patch operation.
+{
+  const bleedWorlds = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'bleed-paired-state',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'bleed-recipient',
+      rationale: 'Current Bleed stack and duration are not observed by the baseline.',
+      evidenceRefs: ['fixture://r246-bleed-log'],
+      options: [
+        {
+          id: 'baseline-unresolved',
+          assumption: 'Preserve both missing Bleed fields in the source baseline.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'expired',
+          assumption: 'Simulator alternative: both Bleed fields are zero.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['bleedStacks', 'bleedTurns'],
+            op: 'set',
+            value: { bleedStacks: 0, bleedTurns: 0 }
+          }]
+        },
+        {
+          id: 'active',
+          assumption: 'Simulator alternative: two stacks and one remaining owner turn.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['bleedStacks', 'bleedTurns'],
+            op: 'set',
+            value: { bleedStacks: 2, bleedTurns: 1 }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(bleedWorlds.coverage.generatedScenarioCount, 3);
+  assert.equal(bleedWorlds.hiddenStateSet.complete, false);
+  assert.equal(bleedWorlds.coverage.probabilitiesAssigned, false);
+  const bleedStateInventory = bleedWorlds.scenarios.map(world => {
+    const unit = world.initialState.find(row => row.id === 'ally-2');
+    return Object.hasOwn(unit, 'bleedStacks') ? [unit.bleedStacks, unit.bleedTurns] : 'baseline';
+  });
+  assert.deepEqual(
+    bleedStateInventory.map(state => JSON.stringify(state)).sort(),
+    ['baseline', [0, 0], [2, 1]].map(state => JSON.stringify(state)).sort(),
+    'baseline, expired and active Bleed worlds must all be present; R267 option sorting is deterministic but not semantically ordered'
+  );
+  assert.equal(Object.hasOwn(baseline.initialState.find(row => row.id === 'ally-2'), 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(baseline.initialState.find(row => row.id === 'ally-2'), 'bleedTurns'), false);
+}
+
+// R267 must reject independent Bleed-field writes and any attempt to
+// overwrite one source-present member of the pair.
+{
+  const baselineOption = {
+    id: 'baseline',
+    assumption: 'Leave the source baseline unchanged.',
+    evidenceClass: 'observed_context',
+    patches: []
+  };
+  const invalidPairOptions = [
+    {
+      id: 'single-stack',
+      assumption: 'Invalid one-field Bleed mutation.',
+      evidenceClass: 'simulator_assumption',
+      patches: [{ unitId: 'ally-2', path: ['bleedStacks'], op: 'set', value: 2 }]
+    },
+    {
+      id: 'single-clock',
+      assumption: 'Invalid one-field Bleed mutation.',
+      evidenceClass: 'simulator_assumption',
+      patches: [{ unitId: 'ally-2', path: ['bleedTurns'], op: 'set', value: 1 }]
+    },
+    {
+      id: 'reversed-pair',
+      assumption: 'Invalid path order.',
+      evidenceClass: 'simulator_assumption',
+      patches: [{
+        unitId: 'ally-2', path: ['bleedTurns', 'bleedStacks'], op: 'set',
+        value: { bleedStacks: 2, bleedTurns: 1 }
+      }]
+    },
+    {
+      id: 'incoherent-pair',
+      assumption: 'Invalid zero-stack positive-clock pair.',
+      evidenceClass: 'simulator_assumption',
+      patches: [{
+        unitId: 'ally-2', path: ['bleedStacks', 'bleedTurns'], op: 'set',
+        value: { bleedStacks: 0, bleedTurns: 1 }
+      }]
+    }
+  ];
+  const rejectedBleed = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'bleed-pair-rejections',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'invalid-bleed-patches',
+      rationale: 'Bleed state must remain one bounded paired Engine value.',
+      evidenceRefs: ['fixture://r246-bleed-log'],
+      options: [baselineOption, ...invalidPairOptions]
+    }]
+  });
+  assert.equal(rejectedBleed.coverage.generatedScenarioCount, 1);
+  assert.equal(rejectedBleed.coverage.rejectedCombinations.length, 4);
+  assert.equal(rejectedBleed.hiddenStateSet.complete, false);
+
+  const observedBleedBaseline = structuredClone(baseline);
+  observedBleedBaseline.initialState.find(row => row.id === 'ally-2').bleedStacks = 0;
+  const rejectedSourcePair = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'bleed-pair-source-presence',
+    baselineScenario: observedBleedBaseline,
+    hypothesisGroups: [{
+      id: 'source-present-bleed',
+      rationale: 'A source-present stack field blocks both values.',
+      evidenceRefs: ['fixture://r246-bleed-log'],
+      options: [
+        baselineOption,
+        {
+          id: 'attempt-overwrite',
+          assumption: 'Must be rejected.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2', path: ['bleedStacks', 'bleedTurns'], op: 'set',
+            value: { bleedStacks: 2, bleedTurns: 1 }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(rejectedSourcePair.coverage.generatedScenarioCount, 1);
+  assert.equal(rejectedSourcePair.coverage.rejectedCombinations.length, 1);
+  assert.equal(rejectedSourcePair.hiddenStateSet.complete, false);
+}
+
 console.log('R267 hypothesis scenario contract passed');
 
 
