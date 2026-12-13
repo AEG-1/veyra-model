@@ -1255,7 +1255,14 @@ function buildGameClientNativeEngineInput({
 
       const poisonTurnsSource = inspectOwnPoisonSourceField(rawRow, 'poisonTurns');
       const poisonedSource = inspectOwnPoisonSourceField(rawRow, 'poisoned');
-      const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
+      // role is outside this row's consumed source set when the
+      // advanced class supplies the class label. In that case, do not inspect
+      // its descriptor or value as diagnostic metadata either.
+      const unitObservedFields = unit.advancedClassName != null
+          && String(unit.advancedClassName).trim() !== ''
+        ? observedFields.filter(([rawField]) => rawField !== 'role')
+        : observedFields;
+      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => [
         rawField,
         ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
           ? classifySourceFieldState(rawRow, rawField)
@@ -1285,7 +1292,7 @@ function buildGameClientNativeEngineInput({
       }
       nativeUnit.position = numericSlot;
 
-      for (const [rawField, normalizedField, nativeField] of observedFields) {
+      for (const [rawField, normalizedField, nativeField] of unitObservedFields) {
         const state = sourceFieldStates[rawField];
         if (state === 'absent') continue;
         if (state === 'null') nativeUnit[nativeField] = null;
