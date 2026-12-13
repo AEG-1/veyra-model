@@ -271,7 +271,8 @@ assert.equal(empty.scenarios.length, 0);
 assert.equal(empty.coverage.unmodeledGroups[0].disposition, 'not_modeled_no_valid_options');
 assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtections, undefined);
 
-// R267 keeps the coupled Bleed state as one supported patch operation.
+// R267 retains a generic, future-facing atomic Bleed-pair patch contract.
+// This fixture is not produced by the current R246 application/refresh adapter.
 {
   const bleedWorlds = buildHypothesisCompletionSetR267({
     hypothesisSetId: 'bleed-paired-state',
@@ -279,7 +280,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     hypothesisGroups: [{
       id: 'bleed-recipient',
       rationale: 'Current Bleed stack and duration are not observed by the baseline.',
-      evidenceRefs: ['fixture://r246-bleed-log'],
+      evidenceRefs: ['fixture://r267-bleed-paired-state'],
       options: [
         {
           id: 'baseline-unresolved',
@@ -375,7 +376,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     hypothesisGroups: [{
       id: 'invalid-bleed-patches',
       rationale: 'Bleed state must remain one bounded paired Engine value.',
-      evidenceRefs: ['fixture://r246-bleed-log'],
+      evidenceRefs: ['fixture://r267-bleed-paired-state'],
       options: [baselineOption, ...invalidPairOptions]
     }]
   });
@@ -391,7 +392,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     hypothesisGroups: [{
       id: 'source-present-bleed',
       rationale: 'A source-present stack field blocks both values.',
-      evidenceRefs: ['fixture://r246-bleed-log'],
+      evidenceRefs: ['fixture://r267-bleed-paired-state'],
       options: [
         baselineOption,
         {
