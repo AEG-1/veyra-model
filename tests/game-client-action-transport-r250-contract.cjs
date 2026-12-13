@@ -6278,8 +6278,10 @@ async function main() {
     'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
   }
 
-  // An independently supported current-viewer Heal remains rankable while
+  // An independently supported current-viewer Slash remains rankable while
   // the Revive target domain is unresolved for lack of prior-clock evidence.
+  // Narrow deterministic chooser stubs isolate the resolver-plumbing contract
+  // from unrelated attack-preview state requirements.
   // The legal provider, R455 baseline chooser and mechanics hypothesis chooser
   // receive one immutable captured resolver table and preserve the provider's
   // exact candidate object across both scoring paths.
@@ -6298,11 +6300,11 @@ async function main() {
       }
     }];
     revivePayload.me.skills = [{
-      id: 'live-heal-0',
-      name: 'Heal',
-      type: 'heal',
-      target: 'self',
-      cost: 5,
+      id: 'live-slash-0',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
       resource_cost: 0,
       requires_full_resource: 0
     }];
@@ -6336,11 +6338,20 @@ async function main() {
       legalActionsProvider: observingLegalActionsProvider,
       chooseMove(input) {
         baselineResolverTable = input.actionResolvers;
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+        return {
+          chosenAction: input.legalActions[0],
+          chosenScore: 0.5,
+          chosenDecisionBasis: 'resolver-plumbing-contract-fixture'
+        };
       },
       hypothesisChooseMove(input) {
         hypothesisResolverTables.push(input.actionResolvers);
-        return StrategicPolicyRuntime.chooseMechanicsMove(input);
+        return {
+          rankedActions: input.legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? 0.6 : 0.4
+          }))
+        };
       },
       hypothesisScoreBasis: 'deterministic_engine_state_utility_reference',
       hypothesisAnalysisProvider: options => {
@@ -6418,7 +6429,7 @@ async function main() {
     assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
       'every hypothesis world receives the same resolver table as the provider and R455 baseline');
     assert.equal(rankedLegalActions.length, 1);
-    assert.equal(rankedLegalActions[0].skill.name, 'Heal');
+    assert.equal(rankedLegalActions[0].skill.name, 'Slash');
     assert.equal(result.chosenAction, rankedLegalActions[0],
       'hypothesis ranking must map back to the exact independently supported current-viewer Heal candidate object');
     assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
