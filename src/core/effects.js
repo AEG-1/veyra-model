@@ -788,6 +788,43 @@ function applyHeal(target, amount, { poisoned, source = 'heal' } = {}) {
   const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + effective);
   return { source, input: amount, healed: target.hp - before, hpBefore: before, hpAfter: target.hp };
 }
+
+function invalidHealOption(code, operation, field) {
+  const error = new TypeError(operation + ' ' + field + ' must be an own data property');
+  error.code = code;
+  error.field = field;
+  throw error;
+}
+
+function getOwnHealOptionDescriptor(options, field, code, operation) {
+  try {
+    return Object.getOwnPropertyDescriptor(options, field);
+  } catch (_reflectionError) {
+    // A Proxy descriptor trap may execute, but its exception is normalized
+    // without reading properties from the caller-controlled thrown value.
+    invalidHealOption(code, operation, field);
+  }
+}
+
+function readOwnHealOption(options, field, code, operation) {
+  const descriptor = getOwnHealOptionDescriptor(options, field, code, operation);
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = field in options;
+    } catch (_reflectionError) {
+      // Proxy has traps may execute; normalize thrown reflection failures.
+      invalidHealOption(code, operation, field);
+    }
+    if (inherited) invalidHealOption(code, operation, field);
+    return { present: false, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    invalidHealOption(code, operation, field);
+  }
+  return { present: true, value: descriptor.value };
+}
+
 function applyLoggedHeal(target, options = {}) {
   const failLoggedHealInput = (code, message) => {
     const error = new TypeError(message);
@@ -800,9 +837,14 @@ function applyLoggedHeal(target, options = {}) {
       'Logged heal requires an explicit input or already-applied healed amount');
   }
 
-  const owns = key => Object.prototype.hasOwnProperty.call(options, key);
-  const hasInput = owns('input');
-  const hasHealed = owns('healed');
+  // Preserve the mutually exclusive representations without reading caller
+  // properties. Both own descriptors are inspected before ambiguity checks.
+  const inputDescriptor = getOwnHealOptionDescriptor(
+    options, 'input', 'STRATEGY_LOGGED_HEAL_INPUT_INVALID', 'Logged heal option');
+  const healedDescriptor = getOwnHealOptionDescriptor(
+    options, 'healed', 'STRATEGY_LOGGED_HEAL_INPUT_INVALID', 'Logged heal option');
+  const hasInput = Boolean(inputDescriptor);
+  const hasHealed = Boolean(healedDescriptor);
   if (hasInput && hasHealed) {
     failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_AMBIGUOUS',
       'Logged heal must use exactly one input representation: input or healed');
@@ -812,17 +854,39 @@ function applyLoggedHeal(target, options = {}) {
       'Logged heal requires exactly one explicit input or healed amount');
   }
 
-  const { input, healed, source = 'logged-heal' } = options;
-  const amount = hasInput ? input : healed;
-  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
-    failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INVALID',
-      `Logged ${hasInput ? 'input' : 'already-applied healed'} amount must be a finite non-negative number`);
+  const selectedField = hasInput ? 'input' : 'healed';
+  const selectedDescriptor = hasInput ? inputDescriptor : healedDescriptor;
+  if (!Object.prototype.hasOwnProperty.call(selectedDescriptor, 'value')) {
+    invalidHealOption('STRATEGY_LOGGED_HEAL_INPUT_INVALID', 'Logged heal option', selectedField);
   }
 
-  if (hasInput) return applyHeal(target, input, { source });
-  if (!target.alive) return { source, input: healed, healed: 0, ignored: true };
-  const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + healed);
-  return { source, input: healed, healed: target.hp - before, hpBefore: before, hpAfter: target.hp, observedAppliedAmount: true };
+  // The old destructuring also read the unused alternate field. Do not let an
+  // inherited data value or getter supply that otherwise-ignored field.
+  const alternateField = hasInput ? 'healed' : 'input';
+  let inheritedAlternate;
+  try {
+    inheritedAlternate = alternateField in options;
+  } catch (_reflectionError) {
+    invalidHealOption('STRATEGY_LOGGED_HEAL_INPUT_INVALID', 'Logged heal option', alternateField);
+  }
+  if (inheritedAlternate) {
+    invalidHealOption('STRATEGY_LOGGED_HEAL_INPUT_INVALID', 'Logged heal option', alternateField);
+  }
+
+  const amount = selectedDescriptor.value;
+  const sourceOption = readOwnHealOption(
+    options, 'source', 'STRATEGY_LOGGED_HEAL_INPUT_INVALID', 'Logged heal option');
+  const source = sourceOption.value === undefined ? 'logged-heal' : sourceOption.value;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0) {
+    failLoggedHealInput('STRATEGY_LOGGED_HEAL_INPUT_INVALID',
+      'Logged ' + (hasInput ? 'input' : 'already-applied healed')
+        + ' amount must be a finite non-negative number');
+  }
+
+  if (hasInput) return applyHeal(target, amount, { source });
+  if (!target.alive) return { source, input: amount, healed: 0, ignored: true };
+  const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + amount);
+  return { source, input: amount, healed: target.hp - before, hpBefore: before, hpAfter: target.hp, observedAppliedAmount: true };
 }
 
 // Captured Heal skill formula has a stable 5% target-max-HP base, but the
@@ -831,7 +895,31 @@ function applyLoggedHeal(target, options = {}) {
 // the native caller must supply a complete state-derived composite multiplier;
 // the engine must never silently assume 1.0. Generic passive/lifesteal healing
 // continues to use applyHeal instead.
-function applySkillHeal(target, { rate = 0.05, healMultiplier, healMultiplierComplete = false, healMultiplierStage, source = 'Heal' } = {}) {
+function applySkillHeal(target, options = {}) {
+  if (options === null) {
+    invalidHealOption('STRATEGY_SKILL_HEAL_OPTIONS_INVALID', 'Skill Heal option', 'options');
+  }
+  // Object() preserves destructuring's boxed-primitive behavior while letting
+  // each consumed field be read through an own data descriptor.
+  options = Object(options);
+  const rateOption = readOwnHealOption(
+    options, 'rate', 'STRATEGY_SKILL_HEAL_OPTIONS_INVALID', 'Skill Heal option');
+  const multiplierOption = readOwnHealOption(
+    options, 'healMultiplier', 'STRATEGY_SKILL_HEAL_OPTIONS_INVALID', 'Skill Heal option');
+  const multiplierCompleteOption = readOwnHealOption(
+    options, 'healMultiplierComplete', 'STRATEGY_SKILL_HEAL_OPTIONS_INVALID', 'Skill Heal option');
+  const multiplierStageOption = readOwnHealOption(
+    options, 'healMultiplierStage', 'STRATEGY_SKILL_HEAL_OPTIONS_INVALID', 'Skill Heal option');
+  const sourceOption = readOwnHealOption(
+    options, 'source', 'STRATEGY_SKILL_HEAL_OPTIONS_INVALID', 'Skill Heal option');
+
+  const rate = rateOption.value === undefined ? 0.05 : rateOption.value;
+  const healMultiplier = multiplierOption.value;
+  const healMultiplierComplete = multiplierCompleteOption.value === undefined
+    ? false : multiplierCompleteOption.value;
+  const healMultiplierStage = multiplierStageOption.value;
+  const source = sourceOption.value === undefined ? 'Heal' : sourceOption.value;
+
   assertRealCombatantTarget(target, 'skill healing');
   if (!target || typeof target !== 'object') throw new TypeError('Skill Heal requires a target');
   if (!(target.maxHP > 0) || !Number.isFinite(target.maxHP) || !Number.isFinite(target.hp)
