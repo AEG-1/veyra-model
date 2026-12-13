@@ -11,6 +11,7 @@ const identity = {
 const actorId = 'ally-1';
 const OMIT_REVIVE_SHIELD_CLOCK = Symbol('omit-revive-shield-clock');
 let reviveShieldClockGetterCalls = 0;
+let reviveShieldClockDescriptorTrapCalls = 0;
 
 function makeRoster({
   seed = 51701,
@@ -62,6 +63,16 @@ function makeRoster({
           }
         });
         Object.setPrototypeOf(unit, prototype);
+      } else if (reviveShieldClockMode === 'proxy_descriptor_trap') {
+        return new Proxy(unit, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'reviveShieldTurns') {
+              reviveShieldClockDescriptorTrapCalls += 1;
+              throw new Error('Revive clock descriptor reflection must be isolated');
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
       } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
         unit.reviveShieldTurns = reviveShieldClock;
       }
@@ -249,6 +260,29 @@ for (const [index, reviveShieldClockMode] of [
     reviveShieldClockMode + ': independently supported Slash remains legal');
 }
 
+// A Proxy descriptor trap that fails only for the optional clock must be
+// observed once. The pre-clone snapshot must exclude that key before asking
+// for any remaining descriptors, preserving the independent legal sibling.
+const proxySeed = 51730;
+const proxyBaselineRoot = makeRoot({ seed: proxySeed, includeSlash: true });
+reviveShieldClockDescriptorTrapCalls = 0;
+const proxyClockRoot = makeRoot({
+  seed: proxySeed,
+  reviveShieldClockMode: 'proxy_descriptor_trap',
+  includeSlash: true
+});
+assert.equal(reviveShieldClockDescriptorTrapCalls, 1,
+  'a failed clock descriptor is not queried a second time during the safe snapshot');
+assert.equal(proxyClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+  'a reflection-failing clock descriptor quarantines Revive');
+assert.deepEqual(
+  nonReviveDispositions(proxyClockRoot.receipt),
+  nonReviveDispositions(proxyBaselineRoot.receipt),
+  'a reflection-failing clock descriptor leaves all non-Revive skill dispositions unchanged'
+);
+assert.equal(proxyClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
+  'the independent Slash sibling remains legal when the optional clock descriptor fails');
+
 // Explicit zero is distinct from an omitted clock and is accepted by the
 // current native contract because it proves there is no active prior clock.
 const zeroClockRoot = makeRoot({ seed: 51705, reviveShieldClock: 0 });
@@ -274,4 +308,4 @@ for (const [index, reviveShieldClock] of [
   assert.equal(invalidClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
 }
 
-console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero, own/inherited accessor, reflection-failure and skill-local sibling canaries; Tier 1 only');
+console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero, own/inherited accessor, Proxy descriptor-failure and skill-local sibling canaries; Tier 1 only');
