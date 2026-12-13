@@ -1171,16 +1171,83 @@ function addStun(target, turns = 1) {
   const nextTurns = Math.max(current.turns, turns);
   target.stunTurns = nextTurns;
 }
+function frostfireCounterStateError(index, field, reason) {
+  const error = new TypeError('Frostfire status counters must be own nonnegative safe-integer data');
+  error.code = 'FROSTFIRE_STATUS_STATE_INVALID';
+  error.index = index;
+  error.field = field;
+  error.reason = reason;
+  return error;
+}
+
+function inspectFrostfireCounterPair(effect, index) {
+  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+    throw frostfireCounterStateError(index, 'effect', 'invalid_record');
+  }
+  const values = {};
+  for (const field of ['remainingDamage', 'turnsRemaining']) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(effect, field);
+    } catch {
+      throw frostfireCounterStateError(index, field, 'reflection_failure');
+    }
+    if (!descriptor) throw frostfireCounterStateError(index, field, 'missing_own_data');
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw frostfireCounterStateError(index, field, 'accessor');
+    }
+    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+      throw frostfireCounterStateError(index, field, 'invalid_value');
+    }
+    values[field] = descriptor.value;
+    values[field + 'Writable'] = descriptor.writable === true;
+  }
+  return values;
+}
+
 function addFrostfire(target, totalDamage, turns = 2) {
   assertRealCombatantTarget(target, 'Frostfire');
-  if (!Number.isInteger(totalDamage) || !(totalDamage > 0) || !Number.isInteger(turns) || turns < 1) {
-    throw new TypeError('Frostfire requires a positive integer total and a positive integer duration');
+  if (!Number.isSafeInteger(totalDamage) || !(totalDamage > 0)
+      || !Number.isSafeInteger(turns) || turns < 1) {
+    throw new TypeError('Frostfire requires a positive safe-integer total and duration');
   }
-  target.frostfireEffects = Array.isArray(target.frostfireEffects) ? target.frostfireEffects : [];
-  const isActive = effect => effect && Number.isFinite(effect.remainingDamage) && effect.remainingDamage > 0
-    && Number.isInteger(effect.turnsRemaining) && effect.turnsRemaining > 0;
-  const activeIndexes = target.frostfireEffects
-    .map((effect, index) => isActive(effect) ? index : -1).filter(index => index >= 0);
+  const originalEffects = target.frostfireEffects;
+  const existingEffects = Array.isArray(originalEffects) ? originalEffects : [];
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(existingEffects, 'length');
+  } catch {
+    throw frostfireCounterStateError(null, 'length', 'reflection_failure');
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    throw frostfireCounterStateError(null, 'length', 'invalid_value');
+  }
+  const effectRecords = [];
+  const activeIndexes = [];
+
+  // Capture every retained row through its own array-slot descriptor. The
+  // detached record list is reused for refresh so a later [[Get]] cannot
+  // replace a row after its counters have been validated.
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(existingEffects, String(index));
+    } catch {
+      throw frostfireCounterStateError(index, 'effect', 'reflection_failure');
+    }
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
+    }
+    const record = slot.value;
+    const counters = inspectFrostfireCounterPair(record, index);
+    effectRecords.push(record);
+    if (counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
+      activeIndexes.push(index);
+    }
+  }
+
   const effect = { remainingDamage: totalDamage, turnsRemaining: turns, totalDamage, turns };
   const refreshed = activeIndexes.length > 0;
   if (refreshed) {
@@ -1191,17 +1258,21 @@ function addFrostfire(target, totalDamage, turns = 2) {
     const firstActiveIndex = activeIndexes[0];
     const activeSet = new Set(activeIndexes);
     const next = [];
-    for (let index = 0; index < target.frostfireEffects.length; index += 1) {
+    for (let index = 0; index < effectRecords.length; index += 1) {
       if (index === firstActiveIndex) next.push(effect);
-      if (!activeSet.has(index)) next.push(target.frostfireEffects[index]);
+      if (!activeSet.has(index)) next.push(effectRecords[index]);
     }
     target.frostfireEffects = next;
   } else {
-    target.frostfireEffects.push(effect);
+    existingEffects.push(effect);
+    if (existingEffects !== originalEffects) target.frostfireEffects = existingEffects;
   }
-  const activeEffects = target.frostfireEffects.filter(isActive).length;
-  return { applied: true, refreshed, replacedActiveCount: activeIndexes.length, totalDamage, turns, activeEffects };
+  return {
+    applied: true, refreshed, replacedActiveCount: activeIndexes.length,
+    totalDamage, turns, activeEffects: 1
+  };
 }
+
 function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   // This is a deterministic outcome primitive, not a proc or target selector.
   // Capture rows explicitly name the same-side recipient and named status;
@@ -1390,26 +1461,104 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
 }
 
 function tickFrostfireWhenDue(unit) {
-  if (!unit.alive || !Array.isArray(unit.frostfireEffects) || !unit.frostfireEffects.length) return [];
-  const activeCount = unit.frostfireEffects.filter(fx => fx && fx.turnsRemaining > 0 && fx.remainingDamage > 0).length;
+  const effects = unit.frostfireEffects;
+  if (!unit.alive || !Array.isArray(effects)) return [];
+
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(effects, 'length');
+  } catch {
+    throw frostfireCounterStateError(null, 'length', 'reflection_failure');
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    throw frostfireCounterStateError(null, 'length', 'invalid_value');
+  }
+  if (lengthDescriptor.value === 0) return [];
+
+  const records = [];
+  const counterSnapshots = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(effects, String(index));
+    } catch {
+      throw frostfireCounterStateError(index, 'effect', 'reflection_failure');
+    }
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
+    }
+    const record = slot.value;
+    const counters = inspectFrostfireCounterPair(record, index);
+    let totalDamage;
+    // Event metadata is captured before damage; a late accessor must not run
+    // after the combatant's HP has already changed.
+    if (index === 0 && counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
+      let metadata;
+      try {
+        metadata = Object.getOwnPropertyDescriptor(record, 'totalDamage');
+      } catch {
+        throw frostfireCounterStateError(index, 'totalDamage', 'reflection_failure');
+      }
+      if (metadata && !Object.prototype.hasOwnProperty.call(metadata, 'value')) {
+        throw frostfireCounterStateError(index, 'totalDamage', 'accessor');
+      }
+      totalDamage = metadata ? metadata.value : undefined;
+    }
+    records.push(record);
+    counterSnapshots.push({ ...counters, totalDamage });
+  }
+
+  const activeCount = counterSnapshots.filter(row =>
+    row.turnsRemaining > 0 && row.remainingDamage > 0).length;
   if (activeCount > 1) {
     const error = new Error('Cannot resolve Frostfire owner-start with multiple active effects');
     error.code = 'FROSTFIRE_ACTIVE_STACK_STATE_UNSUPPORTED';
     error.activeEffects = activeCount;
     throw error;
   }
+  if (counterSnapshots[0].remainingDamage > 0 && counterSnapshots[0].turnsRemaining > 0) {
+    // The legacy loop stops at the first inactive row, so only row zero can be
+    // written by this tick. Inactive historical entries need not be writable.
+    if (!counterSnapshots[0].remainingDamageWritable) {
+      throw frostfireCounterStateError(0, 'remainingDamage', 'not_writable');
+    }
+    if (!counterSnapshots[0].turnsRemainingWritable) {
+      throw frostfireCounterStateError(0, 'turnsRemaining', 'not_writable');
+    }
+  }
+
+  const updatedSnapshots = counterSnapshots.map(row => ({ ...row }));
   const events = [];
-  for (const fx of unit.frostfireEffects) {
-    if (!unit.alive || !(fx.turnsRemaining > 0) || !(fx.remainingDamage > 0)) break;
+  for (let index = 0; index < records.length; index += 1) {
+    const fx = records[index];
+    const counters = counterSnapshots[index];
+    if (!unit.alive || !(counters.turnsRemaining > 0) || !(counters.remainingDamage > 0)) break;
     // Captured split: round the remaining integer total over remaining ticks,
     // carrying any rounding remainder forward (22,375 -> 11,188 + 11,187).
-    const amount = fx.turnsRemaining === 1 ? fx.remainingDamage : jsRound(fx.remainingDamage / fx.turnsRemaining);
-    events.push({ ...applyDamage(unit, amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' }),
-      totalDamage: fx.totalDamage, tickTurnsRemaining: fx.turnsRemaining - 1 });
-    fx.remainingDamage = Math.max(0, fx.remainingDamage - amount);
-    fx.turnsRemaining--;
+    const amount = counters.turnsRemaining === 1
+      ? counters.remainingDamage : jsRound(counters.remainingDamage / counters.turnsRemaining);
+    const damageEvent = applyDamage(unit, amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' });
+    events.push({ ...damageEvent,
+      totalDamage: counters.totalDamage, tickTurnsRemaining: counters.turnsRemaining - 1 });
+    const remainingDamage = Math.max(0, counters.remainingDamage - amount);
+    const turnsRemaining = counters.turnsRemaining - 1;
+    fx.remainingDamage = remainingDamage;
+    fx.turnsRemaining = turnsRemaining;
+    updatedSnapshots[index] = { remainingDamage, turnsRemaining };
   }
-  unit.frostfireEffects = unit.frostfireEffects.filter(fx => fx.turnsRemaining > 0 && fx.remainingDamage > 0);
+
+  // Build the retained list from descriptor-captured rows; avoid Array#filter
+  // over caller-owned slots, which would invoke indexed [[Get]] operations.
+  const retainedEffects = [];
+  for (let index = 0; index < records.length; index += 1) {
+    if (updatedSnapshots[index].turnsRemaining > 0
+        && updatedSnapshots[index].remainingDamage > 0) {
+      retainedEffects.push(records[index]);
+    }
+  }
+  unit.frostfireEffects = retainedEffects;
   return events;
 }
 
@@ -1417,14 +1566,15 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   const events = [];
   if (!unit.alive) return events;
   const poisonStatus = inspectPoisonStatus(unit);
-  // The marker is a phase boundary, not a convenience flag: validate the
-  // own Boolean data descriptor and its destination before any DOT damage.
+  // The phase marker and the full Frostfire counter snapshot are both
+  // preflighted before the first owner-start mutation. A malformed Frostfire
+  // row must not leave the phase marked as consumed.
   inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
+  events.push(...tickFrostfireWhenDue(unit));
   unit.dotOwnerStartTicksApplied = true;
   // Captured target-owned DOT order: Frostfire → Poison → Burn → Bleed.
   // Black Sky rain is caster-owned and is resolved separately by
   // tickBlackSkyRainWhenDue(owner, combatants), not on this target's turn.
-  events.push(...tickFrostfireWhenDue(unit));
   if (unit.alive && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     // R338: damage resolves at owner-start; duration is consumed at owner-end.
     events.push(applyDamage(unit, jsRound(unit.maxHP * 0.01), { source: 'poison', tag: 'poison_tick' }));
