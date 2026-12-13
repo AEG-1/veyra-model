@@ -157,17 +157,21 @@ for (const field of ['noBarBonus', 'pierce', 'fullBarMultiplier']) {
 // The Proxy descriptor reflection trap may execute, but its exception is
 // normalized to the fixed field contract before participant mutation.
 {
-  let trapCalls = 0;
+  const trappedFields = [];
   const proxy = new Proxy({}, {
     getOwnPropertyDescriptor(_target, key) {
-      trapCalls += 1;
+      trappedFields.push(key);
       if (key === 'bonusWhenBuffRemoved') throw new Error('caller-controlled proxy descriptor trap');
       return undefined;
     }
   });
   const exchange = makeExchange('Slash', proxy);
   expectInvalid(exchange, 'bonusWhenBuffRemoved');
-  assert.equal(trapCalls, 1, 'descriptor reflection trap count is explicit');
+  assert.deepEqual(
+    trappedFields,
+    ['noBarBonus', 'pierce', 'fullBarMultiplier', 'bonusWhenBuffRemoved'],
+    'early getSkill snapshot validates its derived flags before the requested late rider'
+  );
 }
 
 // The has-reflection path is separately guarded when an own descriptor is
