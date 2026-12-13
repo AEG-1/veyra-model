@@ -4694,6 +4694,16 @@ async function main() {
       },
       hypothesisAnalysisProvider(options) {
         capturedPoisonEventEvidence = options.eventEvidence;
+        assert.deepEqual(options.currentLegalActions, capturedPoisonLegalActions,
+          'R245 must pass the exact verified candidate contents alongside typed event evidence');
+        assert.deepEqual(options.sourceCursor, options.eventEvidence.cursor,
+          'R245 must bind the event evidence and provider cursor to the same response boundary');
+        const currentRecipient = options.currentRoster.find(unit =>
+          options.nativeIdToBattleKey[unit.id] === 'ally:2');
+        assert.ok(currentRecipient, 'R245 must preserve the mapped Poison recipient');
+        assert.equal(Object.hasOwn(currentRecipient, 'poisonTurns'), false);
+        assert.equal(Object.hasOwn(currentRecipient, 'poisoned'), false,
+          'the observed baseline must remain unchanged when no Poison clock/flag is source-present');
         capturedPoisonHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
           ...options,
           decisionModule: LiveHypothesisDecision
@@ -4723,6 +4733,12 @@ async function main() {
     assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
     assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 5,
       'the R245 projection must produce baseline plus expired/1/2/3-turn worlds');
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 5);
+    assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
+    assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
+    assert.equal(capturedPoisonHypothesisSet.scenarios[0].initialState.find(unit =>
+      unit.id === 'native-ally-2')?.poisonTurns, undefined,
+      'the unchanged baseline world must not synthesize a remaining Poison counter');
     assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
