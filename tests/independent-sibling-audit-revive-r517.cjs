@@ -9,8 +9,16 @@ const identity = {
   initialStateCluster: 'r517-revive-target-domain'
 };
 const actorId = 'ally-1';
+const OMIT_REVIVE_SHIELD_CLOCK = Symbol('omit-revive-shield-clock');
+let reviveShieldClockGetterCalls = 0;
+let reviveShieldClockDescriptorTrapCalls = 0;
 
-function makeRoster({ seed = 51701, shieldOverlap = false } = {}) {
+function makeRoster({
+  seed = 51701,
+  shieldOverlap = false,
+  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK,
+  reviveShieldClockMode = 'data'
+} = {}) {
   const makeUnit = (side, index) => {
     const id = `${side}-${index + 1}`;
     const isActor = id === actorId;
@@ -33,11 +41,46 @@ function makeRoster({ seed = 51701, shieldOverlap = false } = {}) {
       resource: 0,
       resourceMax: 100
     };
+    if (deadReviveTarget && index === 1) {
+      // Test-only native Engine state. The current R244 page projection does
+      // not supply reviveShieldTurns and this fixture does not infer it.
+      if (reviveShieldClockMode === 'own_accessor') {
+        Object.defineProperty(unit, 'reviveShieldTurns', {
+          configurable: true,
+          enumerable: false,
+          get() {
+            reviveShieldClockGetterCalls += 1;
+            throw new Error('Revive clock getter must never execute');
+          }
+        });
+      } else if (reviveShieldClockMode === 'inherited_accessor') {
+        const prototype = Object.create(Object.getPrototypeOf(unit));
+        Object.defineProperty(prototype, 'reviveShieldTurns', {
+          configurable: true,
+          get() {
+            reviveShieldClockGetterCalls += 1;
+            throw new Error('Inherited Revive clock getter must never execute');
+          }
+        });
+        Object.setPrototypeOf(unit, prototype);
+      } else if (reviveShieldClockMode === 'proxy_descriptor_trap') {
+        return new Proxy(unit, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'reviveShieldTurns') {
+              reviveShieldClockDescriptorTrapCalls += 1;
+              throw new Error('Revive clock descriptor reflection must be isolated');
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
+      } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
+        unit.reviveShieldTurns = reviveShieldClock;
+      }
+    }
     if (isActor) {
       unit.skillMarker = 'synthetic_revive_actor';
-      delete unit.advancedResourceName;
-      delete unit.resource;
-      delete unit.resourceMax;
+      // Oath 0/100 supplies the exact R182 5v5 Slash resource scope for
+      // the independent sibling canary; Revive itself is R189 no-resource.
     }
     return unit;
   };
@@ -47,8 +90,14 @@ function makeRoster({ seed = 51701, shieldOverlap = false } = {}) {
   ];
 }
 
-function makeRoot({ seed = 51701, shieldOverlap = false } = {}) {
-  const roster = makeRoster({ seed, shieldOverlap });
+function makeRoot({
+  seed = 51701,
+  shieldOverlap = false,
+  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK,
+  reviveShieldClockMode = 'data',
+  includeSlash = false
+} = {}) {
+  const roster = makeRoster({ seed, shieldOverlap, reviveShieldClock, reviveShieldClockMode });
   const manifests = roster.map(unit => provider.actorLoadoutManifestFactory({
     actorId: unit.id,
     className: unit.class,
@@ -56,7 +105,9 @@ function makeRoot({ seed = 51701, shieldOverlap = false } = {}) {
     mode: '5v5',
     ...identity,
     seed,
-    skillNames: unit.id === actorId ? ['Revive'] : ['Judgment Bash'],
+    skillNames: unit.id === actorId
+      ? (includeSlash ? ['Revive', 'Slash'] : ['Revive'])
+      : ['Judgment Bash'],
     assumption: 'Tier 1 synthetic R517 roster/loadout assumption; not an authenticated current game loadout or live state'
   }));
   const livingActorIds = roster.filter(unit => unit.alive === true && unit.hp > 0).map(unit => unit.id);
@@ -72,6 +123,35 @@ function makeRoot({ seed = 51701, shieldOverlap = false } = {}) {
     initialCycleEligibleActorIds: livingActorIds
   });
   return { roster, manifests, receipt };
+}
+
+function makeDirectNativeResult({
+  seed = 51730,
+  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK,
+  reviveShieldClockMode = 'data',
+  includeSlash = true
+} = {}) {
+  const roster = makeRoster({ seed, reviveShieldClock, reviveShieldClockMode });
+  const manifests = roster.map(unit => provider.actorLoadoutManifestFactory({
+    actorId: unit.id,
+    className: unit.class,
+    side: unit.side,
+    mode: '5v5',
+    ...identity,
+    seed,
+    skillNames: unit.id === actorId
+      ? (includeSlash ? ['Revive', 'Slash'] : ['Revive'])
+      : ['Judgment Bash'],
+    assumption: 'Tier 1 synthetic R517 roster/loadout assumption; not an authenticated current game loadout or live state'
+  }));
+  // Bypass the turn-scheduler root factory only for reflection-boundary cases:
+  // its initial-state clone necessarily rejects Proxies before the native
+  // legal-action provider can snapshot the optional Revive clock.
+  const legalActions = provider(roster, actorId, {
+    mode: '5v5',
+    offlineActorLoadoutManifests: manifests
+  });
+  return { roster, manifests, legalActions };
 }
 
 const exactRoot = makeRoot();
@@ -131,4 +211,130 @@ assert.equal(shieldAudit.summary.missingCandidateCount, 0);
 assert.equal(shieldAudit.summary.unverifiedCandidateCount, 0);
 assert.equal(shieldAudit.summary.allLegalSiblingsProven, false);
 
-console.log('R517 Revive sibling audit passed: R189 no-resource/10-token envelope and two defeated same-side targets independently reproduced; missing-sibling and shield-overlap canaries passed; Tier 1 only');
+// A depleted prior Revive shield still owns its recipient-turn clock. Its
+// aggregate shield and Revive shield amount are both zero, but the maintained
+// reviveUnit() rejects the regrant until that clock expires.
+const baselineClockRoot = makeRoot({ seed: 51703, includeSlash: true });
+const depletedClockRoot = makeRoot({
+  seed: 51703,
+  reviveShieldClock: 1,
+  includeSlash: true
+});
+const depletedClockTarget = depletedClockRoot.roster.find(unit => unit.id === 'ally-2');
+assert.equal(depletedClockTarget.shield, 0);
+assert.equal(depletedClockTarget.reviveShieldAmount, 0);
+assert.equal(depletedClockTarget.reviveShieldTurns, 1);
+assert.equal(baselineClockRoot.receipt.legalActions.filter(action => action.skill.name === 'Revive').length, 2);
+assert.equal(depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+  'an active depleted Revive clock must quarantine the native Revive candidate set');
+
+const nonReviveDispositions = value => (value.skillDispositionReport || value)
+  .filter(row => row.skillName !== 'Revive')
+  .map(row => ({
+    skillName: row.skillName,
+    status: row.status,
+    reasonCode: row.reasonCode || null,
+    unresolvedGates: row.unresolvedGates || []
+  }));
+assert.deepEqual(
+  nonReviveDispositions(depletedClockRoot.receipt),
+  nonReviveDispositions(baselineClockRoot.receipt),
+  'a Revive-only clock conflict must not change other skills’ independent dispositions'
+);
+assert.equal(
+  depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'),
+  true,
+  'the independent supported Slash sibling remains legal while Revive is quarantined'
+);
+
+// A malformed supplied clock cannot silently become an inactive/zero clock.
+const malformedClockRoot = makeRoot({
+  seed: 51704,
+  reviveShieldClock: '1',
+  includeSlash: true
+});
+assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+  'a malformed prior Revive clock must fail closed');
+assert.deepEqual(
+  nonReviveDispositions(malformedClockRoot.receipt),
+  nonReviveDispositions(makeRoot({ seed: 51704, includeSlash: true }).receipt),
+  'malformed Revive clock state leaves every non-Revive skill disposition unchanged'
+);
+assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
+
+// Own and inherited accessors are rejected from descriptor metadata before the
+// R517 provider clones/normalizes the roster. Neither getter may execute.
+for (const [index, reviveShieldClockMode] of [
+  [0, 'own_accessor'],
+  [1, 'inherited_accessor']
+]) {
+  const seed = 51720 + index;
+  const baselineAccessorRoot = makeRoot({ seed, includeSlash: true });
+  reviveShieldClockGetterCalls = 0;
+  const accessorRoot = makeRoot({
+    seed,
+    reviveShieldClockMode,
+    includeSlash: true
+  });
+  assert.equal(reviveShieldClockGetterCalls, 0,
+    reviveShieldClockMode + ': no caller-supplied getter executes');
+  assert.equal(accessorRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+    reviveShieldClockMode + ': Revive is quarantined');
+  assert.deepEqual(
+    nonReviveDispositions(accessorRoot.receipt),
+    nonReviveDispositions(baselineAccessorRoot.receipt),
+    reviveShieldClockMode + ': other skill dispositions remain unchanged'
+  );
+  assert.equal(accessorRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
+    reviveShieldClockMode + ': independently supported Slash remains legal');
+}
+
+// A Proxy descriptor trap that fails only for the optional clock must be
+// observed once. The pre-clone snapshot must exclude that key before asking
+// for any remaining descriptors, preserving the independent legal sibling.
+const proxySeed = 51730;
+const proxyBaseline = makeDirectNativeResult({ seed: proxySeed, includeSlash: true });
+reviveShieldClockDescriptorTrapCalls = 0;
+const proxyClock = makeDirectNativeResult({
+  seed: proxySeed,
+  reviveShieldClockMode: 'proxy_descriptor_trap',
+  includeSlash: true
+});
+assert.equal(reviveShieldClockDescriptorTrapCalls, 1,
+  'a failed clock descriptor is not queried a second time during the safe snapshot');
+assert.equal(proxyClock.legalActions.some(action => action.skill.name === 'Revive'), false,
+  'a reflection-failing clock descriptor quarantines Revive');
+assert.deepEqual(
+  nonReviveDispositions(proxyClock.legalActions._nativeDecisionMetadata),
+  nonReviveDispositions(proxyBaseline.legalActions._nativeDecisionMetadata),
+  'a reflection-failing clock descriptor leaves all non-Revive skill dispositions unchanged'
+);
+assert.equal(proxyClock.legalActions.some(action => action.skill.name === 'Slash'), true,
+  'the independent Slash sibling remains legal when the optional clock descriptor fails');
+
+// Explicit zero is distinct from an omitted clock and is accepted by the
+// current native contract because it proves there is no active prior clock.
+const zeroClockRoot = makeRoot({ seed: 51705, reviveShieldClock: 0 });
+assert.deepEqual(
+  zeroClockRoot.receipt.legalActions.filter(action => action.skill.name === 'Revive')
+    .map(action => action.targetId).sort(),
+  ['ally-2', 'ally-3']
+);
+
+// Null, negative and fractional clock values are
+// malformed; never coerce them into an inactive clock.
+for (const [index, reviveShieldClock] of [
+  [0, null],
+  [1, -1],
+  [2, 1.5]
+]) {
+  const invalidClockRoot = makeRoot({
+    seed: 51710 + index,
+    reviveShieldClock,
+    includeSlash: true
+  });
+  assert.equal(invalidClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false);
+  assert.equal(invalidClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
+}
+
+console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero, own/inherited accessor, Proxy descriptor-failure and skill-local sibling canaries; Tier 1 only');
