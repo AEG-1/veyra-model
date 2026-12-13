@@ -270,7 +270,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(refreshSession({
     ...input, turnNo: 6, eventEvidence: afterRefreshProtectorAction
   }).coverage.generatedScenarioCount, 2,
-  'the refreshed pair's clock starts from the same-protector refresh event');
+  "the refreshed pair's clock starts from the same-protector refresh event");
 }
 
 // Match-scoped session memory retains a logged Aegis relation across
