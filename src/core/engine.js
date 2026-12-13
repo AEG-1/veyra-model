@@ -118,8 +118,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
       return { data: false, invalidDescriptor: true, value: undefined };
     }
-    const value = isSnapshotPrimitive(descriptor.value) ? descriptor.value : undefined;
-    return { data: true, invalidDescriptor: false, value };
+    const primitive = isSnapshotPrimitive(descriptor.value);
+    return { data: true, invalidDescriptor: false, invalidValue: !primitive,
+      value: primitive ? descriptor.value : undefined };
   };
   if (!Array.isArray(procConfig)) {
     throw new TypeError('procConfig must be an array of own-data proc records');
@@ -180,7 +181,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         rateValid: rate.data && typeof rate.value === 'number'
           && Number.isFinite(rate.value) && rate.value >= 0,
         rate: rate.value,
-        flatBonusInvalid: flatBonus.invalidDescriptor
+        flatBonusInvalid: flatBonus.invalidDescriptor || flatBonus.invalidValue
           || (flatBonus.data && flatBonus.value !== undefined
             && (typeof flatBonus.value !== 'number' || !Number.isFinite(flatBonus.value) || flatBonus.value < 0)),
         flatBonus: flatBonus.value
@@ -318,8 +319,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const possibleTotal = proc.totalDamage != null ? proc.totalDamage : rate;
       if (possibleTotal != null && possibleTotal > 0) {
         const duration = proc.duration ?? 2;
-        runStatusProcPreview(proc, 'duration', () => addFrostfire(target(),
-          proc.totalDamage != null ? proc.totalDamage : Math.max(1, Math.floor(rate)), duration));
+        if (!Number.isInteger(duration) || duration < 1) {
+          throw procInputError(proc.effect, 'duration', 'payload',
+            'Frostfire proc duration must resolve to a positive integer');
+        }
+        if (proc.totalDamage != null && !Number.isInteger(proc.totalDamage)) {
+          throw procInputError(proc.effect, 'totalDamage', 'payload',
+            'Frostfire proc totalDamage must resolve to a positive integer');
+        }
+        const previewAmount = proc.totalDamage != null ? proc.totalDamage : Math.max(1, Math.floor(rate));
+        runStatusProcPreview(proc, 'duration', () => addFrostfire(target(), previewAmount, duration));
       }
     } else if (proc.effect === 'crit_curse') {
       const chancePenalty = proc.chancePenalty ?? 0.30;
