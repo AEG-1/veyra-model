@@ -12,7 +12,13 @@ const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision
 
 const roster = [
   { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
-  { id: 'warrior-2', side: 'ally', position: 2, hp: 70, alive: true },
+  {
+    id: 'warrior-2', side: 'ally', position: 2, hp: 70, alive: true,
+    sourceFieldStates: {
+      poisonTurns: 'absent', poisoned: 'absent',
+      bleedStacks: 'absent', bleedTurns: 'absent'
+    }
+  },
   { id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true }
 ];
 const nativeIdToBattleKey = {
@@ -910,6 +916,10 @@ for (const invalid of [
   assert.equal(Object.hasOwn(input.currentRoster[1], 'poisonTurns'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedStacks'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedTurns'), false);
+  assert.equal(ranking.recommendation.mechanicCoverageComplete, false);
+  assert.deepEqual(ranking.recommendation.unmodeledMechanics, combined.coverage.unmodeledMechanics);
+  assert.equal(Object.hasOwn(ranking.recommendation, 'worstCaseScore'), false,
+    'the conditional modeled-world recommendation must not claim global worst-case coverage');
 
   const legalActions = [
     { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
@@ -928,8 +938,10 @@ for (const invalid of [
   assert.equal(ranking.hypothesisSet.scenarioCoverage.complete, true,
     'all emitted Aegis scenarios remain fully enumerated');
   assert.equal(ranking.hypothesisSet.mechanicCoverage.complete, false);
-  assert.equal(ranking.recommendation.status, 'withheld_unmodeled_mechanic_state');
-  assert.equal(ranking.recommendation.candidateHandle, null);
+  assert.equal(ranking.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
+  assert.equal(ranking.recommendation.candidateHandle, 'candidate:0');
+  assert.equal(ranking.recommendation.conditionalModeledScore, 0.6);
+  assert.equal(ranking.recommendation.liveSubmissionAuthorized, false);
   assert.equal(ranking.rankedCandidates.every(row => row.worstCaseScore === null), true,
     'an incomplete mechanic inventory cannot be reported as a worst-case score');
   assert.equal(ranking.rankedCandidates.every(row => Number.isFinite(row.evaluatedMinimumScore)), true,
