@@ -146,8 +146,8 @@
       "id": "runtime/adapters/game_client_observation_transport.js",
       "oldId": "runtime/adapters/game_client_observation_transport_research249.js",
       "type": "js",
-      "bytes": 12433,
-      "sha256": "e421538bffcc22dc822014e90a3357d3b9ff1610091c1ef6823d410ff2b34512",
+      "bytes": 12465,
+      "sha256": "46776c704c85173e6f3522971a794078c81c534f4f639d0422f707d695992a24",
       "added": true
     },
     {
@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 173112,
-      "sha256": "a63913b82079625dac2b4e605f9c6d0f860a0db68e84e1e8ea128d92a04abd12"
+      "bytes": 172525,
+      "sha256": "c9dd98d4f5e02b9fff6b176e2bedb239b32339d30931e7a9334708ed08f386ca"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 95931,
-      "sha256": "268f2552d585300b8b63257a37ec0f0dbc2d04588e598a7f318a2005977c3b94"
+      "bytes": 94576,
+      "sha256": "3eb6393bd229168fbd5f1f90803ad90e3e1de98927241e0bc9aa40a75468f68d"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -369,8 +369,8 @@
       "id": "src/entry/player_decision_kernel.js",
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
-      "bytes": 3514,
-      "sha256": "9ba0757690a2fe78573aae836d17abf4d615344a19c343149b8b1e907d8c00ee",
+      "bytes": 3752,
+      "sha256": "b173bd9921c834cdda544e8790e635ff204ab8970962ae0cd3f5b6f85dec6c5c",
       "added": true
     },
     {
