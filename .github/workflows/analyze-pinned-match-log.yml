@@ -233,7 +233,7 @@ jobs:
       - name: Upload aggregate-only counter/splash co-occurrence receipt
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-pinned-counter-splash-formula-cooccurrence
+          name: veyra-pinned-counter-splash-formula-context-v2
           path: |
             ${{ runner.temp }}/counter-splash-cooccurrence.json
             ${{ runner.temp }}/counter-splash-cooccurrence.md
