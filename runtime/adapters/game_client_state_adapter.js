@@ -758,15 +758,38 @@ function normalizeFormationLayout(rawLayout, side) {
 
 function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, allyLayout, enemyLayout, isSoloBattle } = {}) {
   objectAt(payload, 'battleState');
-  if (payload.ok !== true) {
-    fail('GAME_CLIENT_STATE_NOT_OK', 'battle-state payload must have ok:true', { ok: payload.ok });
+
+  // Snapshot the response containers once. The subsequent R244 projection
+  // must not invoke a getter on the top-level response or any consumed
+  // match/actor/turn/viewer/team field before the actor and roster are bound.
+  const payloadSource = snapshotOwnClientStateFields(payload, [
+    'ok', 'season_match', 'match_id', 'match', 'me', 'turn', 'viewer',
+    'teams', 'last_log_id', 'new_logs'
+  ], 'battleState').values;
+  if (payloadSource.ok !== true) {
+    fail('GAME_CLIENT_STATE_NOT_OK', 'battle-state payload must have ok:true', { ok: payloadSource.ok });
   }
   const matchIdentity = resolveGameClientMatchIdentity(payload);
-  const match = objectAt(payload.match, 'match');
-  const me = objectAt(payload.me, 'me');
-  const turn = objectAt(payload.turn, 'turn');
-  const viewer = payload.viewer && typeof payload.viewer === 'object' && !Array.isArray(payload.viewer) ? payload.viewer : {};
-  const teams = objectAt(payload.teams, 'teams');
+  const match = objectAt(payloadSource.match, 'match');
+  const me = objectAt(payloadSource.me, 'me');
+  const turn = objectAt(payloadSource.turn, 'turn');
+  const viewerValue = payloadSource.viewer;
+  const viewer = viewerValue && typeof viewerValue === 'object' && !Array.isArray(viewerValue)
+    ? viewerValue : {};
+  const teams = objectAt(payloadSource.teams, 'teams');
+
+  const matchSource = snapshotOwnClientStateFields(match,
+    ['ended', 'auto_play', 'turn_no', 'winner_side'], 'match').values;
+  const meSource = snapshotOwnClientStateFields(me, [
+    'user_id', 'in_match', 'alive', 'skills', 'tokens',
+    'advanced_resource', 'advanced_resource_max', 'advanced_resource_name'
+  ], 'me').values;
+  const turnSource = snapshotOwnClientStateFields(turn,
+    ['user_id', 'side', 'key'], 'turn').values;
+  const viewerSource = snapshotOwnClientStateFields(viewer,
+    ['is_party_leader', 'can_act', 'is_spectator', 'can_toggle_auto'], 'viewer').values;
+  const teamsSource = snapshotOwnClientStateFields(teams,
+    ['ally', 'enemy'], 'teams').values;
   if (!SIDES.has(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
   if (pageUserId === undefined || pageUserId === null) {
     fail('GAME_CLIENT_PAGE_USER_ID_REQUIRED', 'pageUserId must be supplied from the page-injected USER_ID constant; the client compares turn.user_id with strict equality');
@@ -786,36 +809,40 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     && allyLayoutDiagnostic.error === null && enemyLayoutDiagnostic.error === null;
   const formationLayoutErrors = { ally: allyLayoutDiagnostic.error, enemy: enemyLayoutDiagnostic.error };
   const pageModeDiagnosticAvailable = typeof isSoloBattle === 'boolean';
-  for (const [parent, field, code, path] of [
-    [match, 'ended', 'GAME_CLIENT_MATCH_END_STATE_MISSING', 'match.ended'],
-    [me, 'in_match', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.in_match'],
-    [me, 'alive', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.alive']
+  for (const [source, field, code, path] of [
+    [matchSource, 'ended', 'GAME_CLIENT_MATCH_END_STATE_MISSING', 'match.ended'],
+    [meSource, 'in_match', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.in_match'],
+    [meSource, 'alive', 'GAME_CLIENT_ACTOR_STATE_MISSING', 'me.alive']
   ]) {
-    if (!Object.prototype.hasOwnProperty.call(parent, field)) {
+    if (!Object.prototype.hasOwnProperty.call(source, field)) {
       fail(code, `${path} must be present because the frontend consumes it`);
     }
-    requireBoolean(parent[field], path);
+    requireBoolean(source[field], path);
   }
-  if (!Array.isArray(me.skills)) fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
-  const meUserId = nonEmpty(me.user_id, 'me.user_id');
-  const turnUserId = nonEmpty(turn.user_id, 'turn.user_id');
-  const turnSide = nonEmpty(turn.side, 'turn.side');
-  const turnKey = nonEmpty(turn.key, 'turn.key');
+  if (!Array.isArray(meSource.skills)) {
+    fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
+  }
+  const meUserId = nonEmpty(clientStateText(meSource.user_id, 'me.user_id'), 'me.user_id');
+  const turnUserId = nonEmpty(clientStateText(turnSource.user_id, 'turn.user_id'), 'turn.user_id');
+  const turnSide = nonEmpty(clientStateText(turnSource.side, 'turn.side'), 'turn.side');
+  const turnKey = nonEmpty(clientStateText(turnSource.key, 'turn.key'), 'turn.key');
   if (!SIDES.has(turnSide)) fail('GAME_CLIENT_TURN_SIDE_INVALID', 'turn.side must be ally or enemy', { turnSide });
 
-  const allyRaw = objectAt(teams.ally, 'teams.ally');
-  const enemyRaw = objectAt(teams.enemy, 'teams.enemy');
-  const ally = normalizeClientUnitMap(allyRaw.players_by_num, 'ally');
-  const enemy = normalizeClientUnitMap(enemyRaw.players_by_num, 'enemy');
-  const skillInventory = me.skills.map(normalizeSkill);
+  const allyRaw = objectAt(teamsSource.ally, 'teams.ally');
+  const enemyRaw = objectAt(teamsSource.enemy, 'teams.enemy');
+  const allyPlayers = readOwnClientStateField(allyRaw, 'players_by_num', 'teams.ally.players_by_num');
+  const enemyPlayers = readOwnClientStateField(enemyRaw, 'players_by_num', 'teams.enemy.players_by_num');
+  const ally = normalizeClientUnitMap(allyPlayers.value, 'ally');
+  const enemy = normalizeClientUnitMap(enemyPlayers.value, 'enemy');
+  const skillInventory = readOwnArrayValues(meSource.skills, 'me.skills').map(normalizeSkill);
   const ids = skillInventory.map(skill => skill.id);
   if (new Set(ids).size !== ids.length) {
     fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
   }
 
-  const matchEnded = requireBoolean(match.ended, 'match.ended');
+  const matchEnded = requireBoolean(matchSource.ended, 'match.ended');
   const isPartyMatch = ally.length > 1 || enemy.length > 1;
-  const partyLeaderValue = viewer.is_party_leader;
+  const partyLeaderValue = viewerSource.is_party_leader;
   // Team leadership is an authorization fact, not a truthy UI hint. Only the
   // server's exact boolean true is positive evidence; all other encodings stay unknown.
   const isPartyLeader = booleanOrNull(partyLeaderValue);
@@ -829,18 +856,18 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   // page-injected account. Do not let a matching turn owner promote a
   // contradictory `me` identity into a submit-eligible normalized decision.
   const meUserIdMatchesPageUserId = meUserId === String(pageUserId);
-  const isViewerTurn = me.in_match === true
+  const isViewerTurn = meSource.in_match === true
     && meUserIdMatchesPageUserId
-    && turn.user_id === pageUserId
+    && turnSource.user_id === pageUserId
     && turnSide === myBattleSide
     && matchEnded === false;
-  const autoPlayEnabled = booleanOrNull(match.auto_play);
+  const autoPlayEnabled = booleanOrNull(matchSource.auto_play);
   // Personal character actions are limited to this account's fresh living turn.
   // Party leadership and can_toggle_auto belong to separate team-wide controls;
   // neither authorizes acting for another player nor gates the owner's own turn.
-  const canSubmitServerRequest = isViewerTurn && me.alive === true;
+  const canSubmitServerRequest = isViewerTurn && meSource.alive === true;
   // Kept only as a diagnostic of the page's visible-control flag.
-  const canUseTurn = viewer.can_act === true && isViewerTurn && me.alive === true;
+  const canUseTurn = viewerSource.can_act === true && isViewerTurn && meSource.alive === true;
   const opponentSide = myBattleSide === 'ally' ? 'enemy' : 'ally';
   const unitsBySide = { ally, enemy };
   const visibleSlotSets = {
@@ -868,9 +895,9 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       turnKey, myBattleSide
     });
   }
-  if (isViewerTurn && currentTurnUnit && currentTurnUnit.alive !== Boolean(me.alive)) {
+  if (isViewerTurn && currentTurnUnit && currentTurnUnit.alive !== Boolean(meSource.alive)) {
     fail('GAME_CLIENT_ACTOR_ALIVE_MISMATCH', 'me.alive must agree with the current turn unit alive state', {
-      meAlive: me.alive, unitAlive: currentTurnUnit.alive, turnKey
+      meAlive: meSource.alive, unitAlive: currentTurnUnit.alive, turnKey
     });
   }
   const targetPools = skillInventory.map(skill => {
@@ -902,9 +929,9 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
 
   // Reproduce only the client-side button-disable checks visible in the page.
   // These are candidate affordances, not server-authoritative legality.
-  const uiTokens = Number(me.tokens || 0);
-  const uiAdvancedResource = Number(me.advanced_resource || 0);
-  const uiAdvancedResourceMax = Math.max(1, Number(me.advanced_resource_max || 100));
+  const uiTokens = clientStateNumber(meSource.tokens || 0, 'me.tokens');
+  const uiAdvancedResource = clientStateNumber(meSource.advanced_resource || 0, 'me.advanced_resource');
+  const uiAdvancedResourceMax = Math.max(1, clientStateNumber(meSource.advanced_resource_max || 100, 'me.advanced_resource_max'));
   const clientActionCandidates = [];
   for (const skill of skillInventory) {
     if (!['enemy', 'self', 'ally_alive', 'ally_dead'].includes(skill.targetType)) continue;
@@ -971,25 +998,25 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     match: {
       matchId: matchIdentity.matchId,
       matchIdentity,
-      turnNo: match.turn_no == null ? null : finiteNumber(match.turn_no, 'match.turn_no', { integer: true, min: 0 }),
+      turnNo: matchSource.turn_no == null ? null : clientStateNumber(matchSource.turn_no, 'match.turn_no', { integer: true, min: 0 }),
       ended: matchEnded,
-      winnerSide: match.winner_side == null ? null : String(match.winner_side),
+      winnerSide: clientStateText(matchSource.winner_side, 'match.winner_side'),
       autoPlayEnabled
     },
     viewer: {
-      canAct: booleanOrNull(viewer.can_act),
-      isSpectator: booleanOrNull(viewer.is_spectator),
-      canToggleAuto: booleanOrNull(viewer.can_toggle_auto),
+      canAct: booleanOrNull(viewerSource.can_act),
+      isSpectator: booleanOrNull(viewerSource.is_spectator),
+      canToggleAuto: booleanOrNull(viewerSource.can_toggle_auto),
       isPartyLeader
     },
     me: {
       userId: meUserId,
-      inMatch: me.in_match,
-      alive: me.alive,
-      tokens: me.tokens == null ? null : finiteNumber(me.tokens, 'me.tokens', { min: 0 }),
-      advancedResource: me.advanced_resource == null ? null : finiteNumber(me.advanced_resource, 'me.advanced_resource', { min: 0 }),
-      advancedResourceMax: me.advanced_resource_max == null ? null : finiteNumber(me.advanced_resource_max, 'me.advanced_resource_max', { min: 0 }),
-      advancedResourceName: me.advanced_resource_name == null ? null : String(me.advanced_resource_name),
+      inMatch: meSource.in_match,
+      alive: meSource.alive,
+      tokens: meSource.tokens == null ? null : clientStateNumber(meSource.tokens, 'me.tokens', { min: 0 }),
+      advancedResource: meSource.advanced_resource == null ? null : clientStateNumber(meSource.advanced_resource, 'me.advanced_resource', { min: 0 }),
+      advancedResourceMax: meSource.advanced_resource_max == null ? null : clientStateNumber(meSource.advanced_resource_max, 'me.advanced_resource_max', { min: 0 }),
+      advancedResourceName: clientStateText(meSource.advanced_resource_name, 'me.advanced_resource_name'),
       skills: skillInventory
     },
     turn: { userId: turnUserId, side: turnSide, key: turnKey },
@@ -1007,8 +1034,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       isViewerTurn,
       pageUserId: String(pageUserId),
       pageUserIdType: typeof pageUserId,
-      turnUserIdType: typeof turn.user_id,
-      userIdStrictlyMatches: turn.user_id === pageUserId,
+      turnUserIdType: typeof turnSource.user_id,
+      userIdStrictlyMatches: turnSource.user_id === pageUserId,
       meUserIdMatchesPageUserId,
       canUseTurn,
       isPartyMatch,
@@ -1017,10 +1044,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       partyLeaderEligible,
       canSubmitServerRequest,
       requestBlockReason: matchEnded === true ? 'match_ended'
-        : me.in_match === false ? 'viewer_not_in_match'
+        : meSource.in_match === false ? 'viewer_not_in_match'
           : !meUserIdMatchesPageUserId ? 'account_identity_mismatch'
-            : me.alive === false ? 'viewer_not_alive'
-              : turn.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
+            : meSource.alive === false ? 'viewer_not_alive'
+              : turnSource.user_id !== pageUserId ? 'not_viewer_user_turn_strict_identity'
                 : turnSide !== myBattleSide ? 'turn_side_mismatch' : null,
       requestBlockMessage: !meUserIdMatchesPageUserId
         ? 'The account identity in this state response does not match the page account. No action will be submitted.'
@@ -1033,15 +1060,16 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       clientActionChecks: {
         turnPermission: canUseTurn,
         autoPlayDisabled: autoPlayEnabled === false,
-        tokenBalance: me.tokens == null ? null : finiteNumber(me.tokens, 'me.tokens', { min: 0 })
+        tokenBalance: meSource.tokens == null ? null : clientStateNumber(meSource.tokens, 'me.tokens', { min: 0 })
       }
     },
     ruleDerivedTargetPools: targetPools,
     clientSelectableTargetPools: targetPools,
     clientActionCandidates,
     stream: {
-      lastLogId: payload.last_log_id == null ? null : finiteNumber(payload.last_log_id, 'last_log_id', { integer: true, min: 0 }),
-      newLogsCount: Array.isArray(payload.new_logs) ? payload.new_logs.length : null
+      lastLogId: payloadSource.last_log_id == null ? null : clientStateNumber(payloadSource.last_log_id, 'last_log_id', { integer: true, min: 0 }),
+      newLogsCount: Array.isArray(payloadSource.new_logs)
+        ? readOwnClientStateField(payloadSource.new_logs, 'length', 'new_logs.length').value : null
     }
   };
 }
