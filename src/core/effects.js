@@ -1036,7 +1036,10 @@ function burnStatusFailure(reason, field) {
   throw error;
 }
 
-function inspectBurnStatus(target) {
+function inspectBurnStatus(target, {
+  failure = burnStatusFailure,
+  writableFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+} = {}) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   const descriptors = Object.create(null);
   for (const field of fields) {
@@ -1044,23 +1047,25 @@ function inspectBurnStatus(target) {
     try {
       descriptor = Object.getOwnPropertyDescriptor(target, field);
     } catch (_reflectionError) {
-      burnStatusFailure('reflection_failure', field);
+      failure('reflection_failure', field);
     }
-    if (!descriptor) burnStatusFailure('missing_own_data', field);
+    if (!descriptor) failure('missing_own_data', field);
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      burnStatusFailure('accessor', field);
+      failure('accessor', field);
     }
-    if (descriptor.writable !== true) burnStatusFailure('not_writable', field);
+    if (writableFields.includes(field) && descriptor.writable !== true) {
+      failure('not_writable', field);
+    }
     descriptors[field] = descriptor;
   }
 
   const turns = descriptors.burnTurns.value;
   if (!Number.isSafeInteger(turns) || turns < 0) {
-    burnStatusFailure('invalid_value', 'burnTurns');
+    failure('invalid_value', 'burnTurns');
   }
   for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     if (typeof descriptors[field].value !== 'boolean') {
-      burnStatusFailure('invalid_value', field);
+      failure('invalid_value', field);
     }
   }
   return {
@@ -1068,6 +1073,21 @@ function inspectBurnStatus(target) {
     outgoingDamagePenaltyActive: descriptors.burnDamagePenaltyActive.value,
     actionPending: descriptors.burnActionPending.value
   };
+}
+
+function burnCleanseStatusFailure(reason, field) {
+  if (field !== 'burnTurns') {
+    // Latch failures keep the shared Burn status diagnostic; only the clock
+    // preserves the long-standing cleanse-specific error contract.
+    burnStatusFailure(reason, field);
+  }
+  const error = new Error(
+    'Burn damage-penalty cleanse requires an explicit nonnegative burnTurns counter'
+  );
+  error.code = 'STRATEGY_BURN_CLEANSE_STATE_INVALID';
+  error.field = 'burnTurns';
+  error.reason = reason;
+  throw error;
 }
 
 function addBurn(target, turns) {
@@ -1089,29 +1109,17 @@ function addBurn(target, turns) {
 
 function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   if (!target || typeof target !== 'object') throw new TypeError('Burn damage-penalty cleanse requires a combatant');
-  let current;
-  try {
-    current = inspectBurnStatus(target);
-  } catch (error) {
-    // Preserve the long-standing cleanse-specific code for every invalid
-    // owner-turn clock shape. Other Burn latch failures keep the shared
-    // status-state code so callers can distinguish the malformed field.
-    if (error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID' && error.field === 'burnTurns') {
-      const cleanseError = new Error(
-        'Burn damage-penalty cleanse requires an explicit nonnegative burnTurns counter'
-      );
-      cleanseError.code = 'STRATEGY_BURN_CLEANSE_STATE_INVALID';
-      cleanseError.field = 'burnTurns';
-      cleanseError.reason = error.reason;
-      throw cleanseError;
-    }
-    throw error;
-  }
+  const current = inspectBurnStatus(target, {
+    failure: burnCleanseStatusFailure,
+    writableFields: ['burnDamagePenaltyActive', 'burnActionPending']
+  });
   const burnTurns = current.turns;
   const beforeActive = burnTurns > 0
     ? current.outgoingDamagePenaltyActive
     : current.actionPending;
   const pendingBefore = current.actionPending;
+  // Both latch destinations have been proven writable own data properties
+  // before either state update; the clock remains unchanged by a cleanse.
   target.burnDamagePenaltyActive = false;
   target.burnActionPending = false;
   return {
