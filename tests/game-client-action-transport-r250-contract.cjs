@@ -4640,7 +4640,7 @@ async function main() {
     // The current-viewer transport must preserve the typed R246 event identity
     // that the Poison provider uses to bind a same-response row. The projection
     // carries only bounded source/cursor/field-state metadata, never raw details.
-    payload.last_log_id = 14;
+    payload.last_log_id = 15;
     payload.new_logs = [{
       id: 14,
       datetime: 'private-event-datetime',
@@ -4656,6 +4656,21 @@ async function main() {
           privateFormulaField: 'PRIVATE_FORMULA_VALUE'
         }
       }
+    }, {
+      id: 15,
+      datetime: 'private-unknown-effect-datetime',
+      content: 'private-unknown-effect-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_UNKNOWN_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_UNKNOWN_TARGET' },
+        skill: { name: 'PRIVATE_UNKNOWN_SKILL' },
+        formula: {
+          effect: 'PRIVATE_UNKNOWN_EFFECT_SENTINEL',
+          duration_full_turns: 2,
+          privateFormulaField: 'PRIVATE_UNKNOWN_FORMULA'
+        }
+      }
     }];
     let capturedPoisonEventEvidence = null;
     let poisonSubmitCalls = 0;
@@ -4664,7 +4679,7 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 14,
+      lastLogId: 15,
       sinceLogId: 13,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
@@ -4691,8 +4706,8 @@ async function main() {
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
-    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 1);
-    const [poisonEvent] = capturedPoisonEventEvidence.effectObservations;
+    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 2);
+    const poisonEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 14);
     assert.deepEqual({
       source: poisonEvent.source,
       kind: poisonEvent.kind,
@@ -4743,6 +4758,30 @@ async function main() {
       assert.equal(poisonProjectionText.includes(secret), false,
         'the effect-observation transport projection must not retain ' + secret);
     }
+    const unknownEffectEvent = capturedPoisonEventEvidence.effectObservations.find(row => row.logId === 15);
+    assert.ok(unknownEffectEvent);
+    assert.equal(unknownEffectEvent.effect, null,
+      'only the exact supported Poison label is projected into the current live hypothesis input');
+    assert.deepEqual(unknownEffectEvent.effectSource, {
+      status: 'single_field',
+      field: 'effect',
+      fieldState: 'nonempty_string',
+      fieldStates: {
+        effect: 'nonempty_string',
+        curse: 'absent',
+        status: 'absent'
+      }
+    });
+    const unknownEffectText = JSON.stringify(unknownEffectEvent);
+    for (const secret of [
+      'PRIVATE_UNKNOWN_EFFECT_SENTINEL', 'PRIVATE_UNKNOWN_ACTOR',
+      'PRIVATE_UNKNOWN_TARGET', 'PRIVATE_UNKNOWN_SKILL',
+      'PRIVATE_UNKNOWN_FORMULA', 'private-unknown-effect-content',
+      'private-unknown-effect-datetime'
+    ]) {
+      assert.equal(unknownEffectText.includes(secret), false,
+        'unknown effect projection must omit arbitrary server values: ' + secret);
+    }
     assert.equal(poisonTransportResult.submission.requestSent, false);
     assert.equal(poisonTransportResult.submission.status, 'disabled');
     assert.equal(poisonSubmitCalls, 0);
@@ -4750,9 +4789,9 @@ async function main() {
     // Conflicting alias fields remain visible as finite source-state enums,
     // while the convenience identity/duration stay unresolved. That prevents
     // the live Poison hypothesis consumer from guessing an alias precedence.
-    payload.last_log_id = 15;
+    payload.last_log_id = 16;
     payload.new_logs = [{
-      id: 15,
+      id: 16,
       datetime: 'private-ambiguous-event-datetime',
       content: 'private-ambiguous-event-content',
       details: {
@@ -4776,8 +4815,8 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 15,
-      sinceLogId: 14,
+      lastLogId: 16,
+      sinceLogId: 15,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
         gameClientState.buildGameClientNativeEngineInput({
