@@ -1,0 +1,46 @@
+name: VEYRA temporary branch build refresh
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/strategy/live_mechanics_hypothesis_provider.js'
+      - 'runtime/adapters/game_client_action_transport.js'
+      - '.github/workflows/temporary-build-refresh.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    name: Refresh deterministic manifests and focused contracts
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Refresh source and build manifests
+        run: npm run build:refresh
+      - name: Print refreshed manifest evidence
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const registry = JSON.parse(fs.readFileSync('build/module-registry.json', 'utf8'));
+          const paths = [
+            'src/strategy/live_mechanics_hypothesis_provider.js',
+            'runtime/adapters/game_client_action_transport.js'
+          ];
+          console.log('UPDATED_MODULE_ROWS=' + JSON.stringify(registry.modules.filter(row => paths.includes(row.id))));
+          const sourceSums = fs.readFileSync('SHA256SUMS_SOURCE.txt', 'utf8').split(/\\r?\\n/);
+          console.log('UPDATED_SOURCE_SUM_ROWS=' + JSON.stringify(sourceSums.filter(row => paths.some(path => row.endsWith('  ' + path)))));
+          console.log('UPDATED_DIST_CHECKSUMS_BEGIN');
+          console.log(fs.readFileSync('build/SHA256SUMS_DIST.txt', 'utf8'));
+          console.log('UPDATED_DIST_CHECKSUMS_END');
+          NODE
+      - name: Run focused mechanics and action-runtime suites
+        run: |
+          npm run test:mechanics
+          npm run test:action-runtime
