@@ -813,6 +813,48 @@ async function main() {
   assert.equal(reviveClockTarget.reviveShieldAmount, 0);
   assert.equal(reviveClockTarget.reviveShieldTurns, 0);
 
+  // Revive is cast during the Cleric's turn, but its one-full-turn shield
+  // belongs to the recipient. Ending the caster's turn must not consume the
+  // recipient's duration; only the recipient's own completed turn may expire it.
+  const casterTurnLifecycle = NativeTurnPreparation.createNativeTurnLifecycle();
+  const reviveCaster = makeCombatant('revive-clock-caster', 'ally', {
+    hp: 1000, maxHP: 1000, className: 'Cleric'
+  });
+  const castRecipient = makeCombatant('revive-clock-cast-recipient', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const castRoster = [reviveCaster, castRecipient];
+  const casterPreparation = casterTurnLifecycle.prepareActorTurn(castRoster, reviveCaster.id);
+  assert.equal(casterPreparation.skip, false);
+  const castResult = api.effects.reviveUnit(castRecipient);
+  assert.equal(castResult.revived, true);
+  assert.equal(castRecipient.reviveShieldTurns, 1);
+  const casterFinalized = casterTurnLifecycle.finalizeActorTurn(castRoster, reviveCaster.id);
+  assert.equal(casterFinalized.finalized, true);
+  assert.equal(casterFinalized.ownerTurnEnd.reviveShieldExpired, 0);
+  assert.equal(castRecipient.shield, 100,
+    'ending the Revive caster turn must not expire the recipient-owned shield');
+  assert.equal(castRecipient.reviveShieldAmount, 100);
+  assert.equal(castRecipient.reviveShieldTurns, 1);
+  assert.equal(castRecipient.dotOwnerStartTicksApplied, false,
+    'the recipient owner-turn clock has not started merely because the caster ended a turn');
+
+  const recipientPreparation = casterTurnLifecycle.prepareActorTurn(castRoster, castRecipient.id);
+  assert.equal(recipientPreparation.skip, false);
+  assert.equal(castRecipient.dotOwnerStartTicksApplied, true);
+  const recipientAbsorption = api.effects.applyDamage(
+    castRecipient, 25, { source: 'revive-clock-test', tag: 'incoming_damage' }
+  );
+  assert.equal(recipientAbsorption.blocked, 25);
+  assert.equal(castRecipient.shield, 75);
+  assert.equal(castRecipient.reviveShieldAmount, 75);
+  assert.equal(castRecipient.reviveShieldTurns, 1);
+  const recipientFinalized = casterTurnLifecycle.finalizeActorTurn(castRoster, castRecipient.id);
+  assert.equal(recipientFinalized.ownerTurnEnd.reviveShieldExpired, 75);
+  assert.equal(castRecipient.shield, 0);
+  assert.equal(castRecipient.reviveShieldAmount, 0);
+  assert.equal(castRecipient.reviveShieldTurns, 0);
+
   // A fully depleted Revive shield still owns its duration clock. A later
   // independent shield can be granted after depletion; when the recipient
   // finishes the turn, Revive expiry must remove zero and preserve that grant.
