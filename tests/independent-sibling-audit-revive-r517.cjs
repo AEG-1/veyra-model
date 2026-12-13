@@ -9,8 +9,13 @@ const identity = {
   initialStateCluster: 'r517-revive-target-domain'
 };
 const actorId = 'ally-1';
+const OMIT_REVIVE_SHIELD_CLOCK = Symbol('omit-revive-shield-clock');
 
-function makeRoster({ seed = 51701, shieldOverlap = false, depletedShieldClock = false, malformedShieldClock = false } = {}) {
+function makeRoster({
+  seed = 51701,
+  shieldOverlap = false,
+  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK
+} = {}) {
   const makeUnit = (side, index) => {
     const id = `${side}-${index + 1}`;
     const isActor = id === actorId;
@@ -33,12 +38,11 @@ function makeRoster({ seed = 51701, shieldOverlap = false, depletedShieldClock =
       resource: 0,
       resourceMax: 100
     };
-    if (deadReviveTarget && depletedShieldClock && index === 1) {
-      // The shield is empty, but the prior Revive recipient clock is still live.
-      unit.reviveShieldTurns = 1;
-    }
-    if (deadReviveTarget && malformedShieldClock && index === 1) {
-      unit.reviveShieldTurns = '1';
+    if (deadReviveTarget && index === 1
+        && reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
+      // Test-only native Engine state. The current R244 page projection does
+      // not supply reviveShieldTurns and this fixture does not infer it.
+      unit.reviveShieldTurns = reviveShieldClock;
     }
     if (isActor) {
       unit.skillMarker = 'synthetic_revive_actor';
@@ -54,8 +58,13 @@ function makeRoster({ seed = 51701, shieldOverlap = false, depletedShieldClock =
   ];
 }
 
-function makeRoot({ seed = 51701, shieldOverlap = false, depletedShieldClock = false, malformedShieldClock = false, includeSlash = false } = {}) {
-  const roster = makeRoster({ seed, shieldOverlap, depletedShieldClock, malformedShieldClock });
+function makeRoot({
+  seed = 51701,
+  shieldOverlap = false,
+  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK,
+  includeSlash = false
+} = {}) {
+  const roster = makeRoster({ seed, shieldOverlap, reviveShieldClock });
   const manifests = roster.map(unit => provider.actorLoadoutManifestFactory({
     actorId: unit.id,
     className: unit.class,
@@ -145,7 +154,7 @@ assert.equal(shieldAudit.summary.allLegalSiblingsProven, false);
 // reviveUnit() rejects the regrant until that clock expires.
 const depletedClockRoot = makeRoot({
   seed: 51703,
-  depletedShieldClock: true,
+  reviveShieldClock: 1,
   includeSlash: true
 });
 const depletedClockTarget = depletedClockRoot.roster.find(unit => unit.id === 'ally-2');
@@ -160,7 +169,7 @@ assert.equal(depletedClockRoot.receipt.legalActions.some(action => action.skill.
 // A malformed supplied clock cannot silently become an inactive/zero clock.
 const malformedClockRoot = makeRoot({
   seed: 51704,
-  malformedShieldClock: true,
+  reviveShieldClock: '1',
   includeSlash: true
 });
 assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
@@ -168,4 +177,29 @@ assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill
 assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
   'malformed Revive clock state must not suppress a separately legal sibling');
 
-console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, depleted-clock and malformed-clock canaries; Tier 1 only');
+// Explicit zero is distinct from an omitted clock and is accepted by the
+// current native contract because it proves there is no active prior clock.
+const zeroClockRoot = makeRoot({ seed: 51705, reviveShieldClock: 0 });
+assert.deepEqual(
+  zeroClockRoot.receipt.legalActions.filter(action => action.skill.name === 'Revive')
+    .map(action => action.targetId).sort(),
+  ['ally-2', 'ally-3']
+);
+
+// Null, negative, fractional and undefined-as-an-own-value clock states are
+// malformed; never coerce them into an inactive clock.
+for (const [index, reviveShieldClock] of [
+  [0, null],
+  [1, -1],
+  [2, 1.5]
+]) {
+  const invalidClockRoot = makeRoot({
+    seed: 51710 + index,
+    reviveShieldClock,
+    includeSlash: true
+  });
+  assert.equal(invalidClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false);
+  assert.equal(invalidClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
+}
+
+console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero and independent-Slash canaries; Tier 1 only');
