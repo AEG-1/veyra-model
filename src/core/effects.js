@@ -42,7 +42,44 @@ function applyTaunt(unit, { source = 'Taunt', turns = 1 } = {}) {
   return { recipientId: String(unit.id), source, turns, expiryClock: 'caster_owner_action_end_after_full_opposing_turn' };
 }
 
-function makeCombatant({ id, side, maxHP, hp = maxHP, shield = 0, resource, resourceMax, oathShieldLayer = null, manaShieldLayer = null, divineBarrierLayer = null, runicMomentumLayer = null, runeboundSlashLayer = null, coGrantShieldBundle = null, radiantGuardShieldLayer = null, sacredOathShieldLayer = null, radiantGuardSacredOathBundle = null, aegisProtections = [], ...rest }) {
+function makeCombatant(options = {}) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('Combatant options must be an object');
+  }
+  const aegisDescriptor = Object.getOwnPropertyDescriptor(options, 'aegisProtections');
+  if (!aegisDescriptor && 'aegisProtections' in options) {
+    const error = new TypeError('aegisProtections must be an own data property');
+    error.code = 'STRATEGY_AEGIS_STATE_INVALID';
+    throw error;
+  }
+  if (aegisDescriptor && !Object.prototype.hasOwnProperty.call(aegisDescriptor, 'value')) {
+    const error = new TypeError('aegisProtections must be an own data property');
+    error.code = 'STRATEGY_AEGIS_STATE_INVALID';
+    throw error;
+  }
+  // Preserve the legacy option defaults while substituting the validated
+  // ledger as a data property before object destructuring/rest collection.
+  // This avoids invoking a getter on the original options record.
+  const safeOptions = Object.create(Object.getPrototypeOf(options));
+  for (const key of Reflect.ownKeys(options)) {
+    if (key === 'aegisProtections') continue;
+    const descriptor = Object.getOwnPropertyDescriptor(options, key);
+    if (descriptor) Object.defineProperty(safeOptions, key, descriptor);
+  }
+  Object.defineProperty(safeOptions, 'aegisProtections', {
+    value: aegisDescriptor ? aegisDescriptor.value : [],
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+  const {
+    id, side, maxHP, hp = maxHP, shield = 0, resource, resourceMax,
+    oathShieldLayer = null, manaShieldLayer = null, divineBarrierLayer = null,
+    runicMomentumLayer = null, runeboundSlashLayer = null, coGrantShieldBundle = null,
+    radiantGuardShieldLayer = null, sacredOathShieldLayer = null,
+    radiantGuardSacredOathBundle = null, aegisProtections = [], ...rest
+  } = safeOptions;
+  const clonedAegisProtections = cloneAegisProtectionLinks(aegisProtections);
   if (!id || !side || !(maxHP > 0) || !Number.isFinite(maxHP)) throw new TypeError('Combatant requires id, side and positive maxHP');
   const initialResource = resource ?? rest.advancedResource ?? rest.advanced_resource ?? 0;
   const initialResourceMax = resourceMax ?? rest.resource_max ?? rest.advancedResourceMax ?? rest.advanced_resource_max ?? 100;
@@ -67,7 +104,7 @@ function makeCombatant({ id, side, maxHP, hp = maxHP, shield = 0, resource, reso
     radiantGuardShieldLayer: radiantGuardShieldLayer == null ? null : { ...radiantGuardShieldLayer },
     sacredOathShieldLayer: sacredOathShieldLayer == null ? null : { ...sacredOathShieldLayer },
     radiantGuardSacredOathBundle: radiantGuardSacredOathBundle == null ? null : { ...radiantGuardSacredOathBundle, components: radiantGuardSacredOathBundle.components?.map(component => ({ ...component })) },
-    aegisProtections: Array.isArray(aegisProtections) ? aegisProtections.map(link => ({ ...link })) : aegisProtections,
+    aegisProtections: clonedAegisProtections,
     partyArmorPenSkipNextOwnerEnd: false, partyArmorPenApplierId: null, effects: [], ...rest };
   // Preserve a caller's legacy boolean-only Poison representation. The
   // constructor's default zero turn counter is useful when no Poison field
@@ -337,35 +374,117 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
 /**
  * Validate a combatant's source-owned Aegis link ledger. Links live on the
  * protected recipient so they naturally survive that recipient's death/Revive.
+ * Every consumed field is read from an own data descriptor: construction,
+ * validation, and action-clock advancement never execute ledger getters.
  */
-function validateAegisProtectionState(recipient) {
-  if (!recipient || typeof recipient !== 'object') throw new TypeError('Aegis recipient must be a combatant');
-  if (recipient.aegisProtections == null) return [];
-  if (!Array.isArray(recipient.aegisProtections)) {
-    const error = new TypeError(`${recipient.id || 'recipient'}.aegisProtections must be an array`);
-    error.code = 'STRATEGY_AEGIS_STATE_INVALID';
-    throw error;
+function aegisProtectionStateError(recipient, index, detail) {
+  const error = new TypeError(detail || 'Aegis protection state is invalid');
+  error.code = 'STRATEGY_AEGIS_STATE_INVALID';
+  if (Number.isInteger(index)) error.index = index;
+  const idDescriptor = recipient && typeof recipient === 'object'
+    ? Object.getOwnPropertyDescriptor(recipient, 'id') : null;
+  if (idDescriptor && Object.prototype.hasOwnProperty.call(idDescriptor, 'value')
+      && (typeof idDescriptor.value === 'string' || typeof idDescriptor.value === 'number')) {
+    error.recipientId = String(idDescriptor.value);
   }
-  const seen = new Set();
-  for (const [index, link] of recipient.aegisProtections.entries()) {
-    if (!link || typeof link !== 'object' || Array.isArray(link)
-        || link.protectorId == null || String(link.protectorId).trim() === ''
-        || !Number.isInteger(link.actionsRemaining) || link.actionsRemaining < 0 || link.actionsRemaining > 2
-        || typeof link.sacredOathExtended !== 'boolean'
-        || link.actionsRemaining > (link.sacredOathExtended ? 2 : 1)) {
-      const error = new TypeError(`${recipient.id || 'recipient'}.aegisProtections[${index}] is invalid`);
-      error.code = 'STRATEGY_AEGIS_STATE_INVALID'; error.recipientId = recipient.id; error.index = index;
-      throw error;
+  return error;
+}
+
+function readOwnAegisLinkField(link, field, index) {
+  const descriptor = Object.getOwnPropertyDescriptor(link, field);
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw aegisProtectionStateError(null, index,
+      'aegisProtections[' + index + '].' + field + ' must be an own data property');
+  }
+  return descriptor.value;
+}
+
+function validateAegisProtectionState(recipient) {
+  if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
+    throw new TypeError('Aegis recipient must be a combatant');
+  }
+  const ledgerDescriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+  if (!ledgerDescriptor) {
+    if ('aegisProtections' in recipient) {
+      throw aegisProtectionStateError(recipient, null, 'aegisProtections must not be inherited');
     }
-    const protectorId = String(link.protectorId);
+    return [];
+  }
+  if (!Object.prototype.hasOwnProperty.call(ledgerDescriptor, 'value')) {
+    throw aegisProtectionStateError(recipient, null, 'aegisProtections must be an own data property');
+  }
+  const ledger = ledgerDescriptor.value;
+  if (ledger == null) return [];
+  if (!Array.isArray(ledger)) {
+    throw aegisProtectionStateError(recipient, null, 'aegisProtections must be an array');
+  }
+
+  const seen = new Set();
+  for (let index = 0; index < ledger.length; index += 1) {
+    const slotDescriptor = Object.getOwnPropertyDescriptor(ledger, String(index));
+    if (!slotDescriptor || !Object.prototype.hasOwnProperty.call(slotDescriptor, 'value')) {
+      throw aegisProtectionStateError(recipient, index,
+        'aegisProtections[' + index + '] must be an own data element');
+    }
+    const link = slotDescriptor.value;
+    if (!link || typeof link !== 'object' || Array.isArray(link)) {
+      throw aegisProtectionStateError(recipient, index,
+        'aegisProtections[' + index + '] must be a record');
+    }
+    const protectorValue = readOwnAegisLinkField(link, 'protectorId', index);
+    const actionsRemaining = readOwnAegisLinkField(link, 'actionsRemaining', index);
+    const sacredOathExtended = readOwnAegisLinkField(link, 'sacredOathExtended', index);
+    if (!((typeof protectorValue === 'string' && protectorValue.trim() !== '')
+        || (typeof protectorValue === 'number' && Number.isFinite(protectorValue))
+        || typeof protectorValue === 'bigint')) {
+      throw aegisProtectionStateError(recipient, index,
+        'aegisProtections[' + index + '].protectorId must be a nonempty primitive identity');
+    }
+    if (!Number.isInteger(actionsRemaining) || actionsRemaining < 0 || actionsRemaining > 2
+        || typeof sacredOathExtended !== 'boolean'
+        || actionsRemaining > (sacredOathExtended ? 2 : 1)) {
+      throw aegisProtectionStateError(recipient, index,
+        'aegisProtections[' + index + '] has invalid duration or Sacred Oath state');
+    }
+    const sourceDescriptor = Object.getOwnPropertyDescriptor(link, 'source');
+    if (sourceDescriptor && (!Object.prototype.hasOwnProperty.call(sourceDescriptor, 'value')
+        || (sourceDescriptor.value != null && typeof sourceDescriptor.value !== 'string'))) {
+      throw aegisProtectionStateError(recipient, index,
+        'aegisProtections[' + index + '].source must be an own string data property when supplied');
+    }
+    if (!sourceDescriptor && 'source' in link) {
+      throw aegisProtectionStateError(recipient, index,
+        'aegisProtections[' + index + '].source must not be inherited');
+    }
+    const protectorId = String(protectorValue);
     if (seen.has(protectorId)) {
-      const error = new Error(`duplicate Aegis link from protector ${protectorId} on ${recipient.id}`);
-      error.code = 'STRATEGY_AEGIS_STATE_DUPLICATE_LINK'; error.recipientId = recipient.id; error.protectorId = protectorId;
+      const error = new Error('duplicate Aegis link from protector ' + protectorId);
+      error.code = 'STRATEGY_AEGIS_STATE_DUPLICATE_LINK';
+      error.index = index;
       throw error;
     }
     seen.add(protectorId);
   }
-  return recipient.aegisProtections;
+  return ledger;
+}
+
+function cloneAegisProtectionLinks(ledger) {
+  if (ledger == null) return ledger;
+  const wrapper = Object.create(null);
+  Object.defineProperty(wrapper, 'aegisProtections', {
+    value: ledger, enumerable: true
+  });
+  validateAegisProtectionState(wrapper);
+  return ledger.map((link, index) => {
+    const clone = {
+      protectorId: readOwnAegisLinkField(link, 'protectorId', index),
+      actionsRemaining: readOwnAegisLinkField(link, 'actionsRemaining', index),
+      sacredOathExtended: readOwnAegisLinkField(link, 'sacredOathExtended', index)
+    };
+    const sourceDescriptor = Object.getOwnPropertyDescriptor(link, 'source');
+    if (sourceDescriptor) clone.source = sourceDescriptor.value;
+    return clone;
+  });
 }
 
 /** Apply or refresh exactly one protector→recipient relation. */
@@ -433,15 +552,36 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   for (const recipient of units || []) {
-    if (recipient?.aegisProtections == null) continue;
+    if (!recipient || typeof recipient !== 'object') continue;
+    const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+    if (!descriptor) {
+      if ('aegisProtections' in recipient) validateAegisProtectionState(recipient);
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      validateAegisProtectionState(recipient);
+    }
+    if (descriptor.value == null) continue;
     const links = validateAegisProtectionState(recipient);
     for (const link of links) {
-      if (link.actionsRemaining > 0 && String(link.protectorId) === String(protectorId)) {
-        link.actionsRemaining--;
-        if (link.actionsRemaining === 0) expired.push({ recipientId: String(recipient.id), protectorId: String(protectorId), source: 'Aegis Intervention' });
+      const remaining = Object.getOwnPropertyDescriptor(link, 'actionsRemaining').value;
+      const linkProtectorId = String(Object.getOwnPropertyDescriptor(link, 'protectorId').value);
+      if (remaining > 0 && linkProtectorId === String(protectorId)) {
+        const nextRemaining = remaining - 1;
+        Object.defineProperty(link, 'actionsRemaining', {
+          value: nextRemaining, enumerable: true, configurable: true, writable: true
+        });
+        if (nextRemaining === 0) {
+          const recipientIdDescriptor = Object.getOwnPropertyDescriptor(recipient, 'id');
+          const recipientId = recipientIdDescriptor
+            && Object.prototype.hasOwnProperty.call(recipientIdDescriptor, 'value')
+            ? String(recipientIdDescriptor.value) : null;
+          expired.push({ recipientId, protectorId: String(protectorId), source: 'Aegis Intervention' });
+        }
       }
     }
-    recipient.aegisProtections = links.filter(link => link.actionsRemaining > 0);
+    recipient.aegisProtections = links.filter(link =>
+      Object.getOwnPropertyDescriptor(link, 'actionsRemaining').value > 0);
   }
   return expired;
 }
