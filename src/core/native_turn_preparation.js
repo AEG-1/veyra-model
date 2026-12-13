@@ -575,11 +575,6 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
       targetSide = target.side;
       targetId = target.id;
       alive = target.alive;
-      hp = target.hp;
-      maxHP = target.maxHP;
-      shield = target.shield;
-      reviveShieldTurns = target.reviveShieldTurns;
-      reviveShieldAmount = target.reviveShieldAmount;
     } catch (_) {
       failChaosEruptionPreflight('recipientState', 'reflection_error', targetIndex);
     }
@@ -597,6 +592,18 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
       failChaosEruptionPreflight('alive', chaosEruptionValueType(alive), targetIndex);
     }
     if (!alive) continue;
+
+    // Dead recipients are excluded before any HP/shield ledger is inspected.
+    // These fields are irrelevant to this action for a non-living target.
+    try {
+      hp = target.hp;
+      maxHP = target.maxHP;
+      shield = target.shield;
+      reviveShieldTurns = target.reviveShieldTurns;
+      reviveShieldAmount = target.reviveShieldAmount;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientState', 'reflection_error', targetIndex);
+    }
 
     if (typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
         || typeof maxHP !== 'number' || !Number.isFinite(maxHP)
@@ -619,19 +626,25 @@ function validateChaosEruptionInput(actor, roster, context, provider) {
     }
 
     let targetClass;
-    let miracleThreadUsed;
     try {
       targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
-      miracleThreadUsed = target.miracleThreadUsed;
     } catch (_) {
       failChaosEruptionPreflight('class', 'reflection_error', targetIndex);
     }
     if (typeof targetClass !== 'string' || !targetClass.trim()) {
       failChaosEruptionPreflight('class', chaosEruptionValueType(targetClass), targetIndex);
     }
-    if (targetClass === 'Saint' && typeof miracleThreadUsed !== 'boolean') {
-      failChaosEruptionPreflight('miracleThreadUsed',
-        chaosEruptionValueType(miracleThreadUsed), targetIndex);
+    if (targetClass === 'Saint') {
+      let miracleThreadUsed;
+      try {
+        miracleThreadUsed = target.miracleThreadUsed;
+      } catch (_) {
+        failChaosEruptionPreflight('miracleThreadUsed', 'reflection_error', targetIndex);
+      }
+      if (typeof miracleThreadUsed !== 'boolean') {
+        failChaosEruptionPreflight('miracleThreadUsed',
+          chaosEruptionValueType(miracleThreadUsed), targetIndex);
+      }
     }
     if (targetClass === 'Assassin') {
       let evasionOutcome;
