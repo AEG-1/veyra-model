@@ -481,6 +481,112 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   assert.equal(targetWithProxyRows.frostfireEffects[1].remainingDamage, 300);
 }
 
+// The application entry snapshots the parent array through an own descriptor.
+// Own/inherited accessors and descriptor failures must not execute getters.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-own-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  let getterCalls = 0;
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return []; }
+  });
+  assert.throws(() => addFrostfire(unit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-inherited-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  delete unit.frostfireEffects;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(unit));
+  Object.defineProperty(prototype, 'frostfireEffects', {
+    configurable: true,
+    get() { getterCalls += 1; return []; }
+  });
+  Object.setPrototypeOf(unit, prototype);
+  assert.throws(() => addFrostfire(unit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'missing_own_data');
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-proxy-get',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  addFrostfire(unit, 100, 2);
+  let getCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'frostfireEffects') {
+        getCalls += 1;
+        return [];
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  addFrostfire(proxy, 300, 2);
+  assert.equal(getCalls, 0, 'application must not reread frostfireEffects through Proxy [[Get]]');
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 300,
+    'application refresh must use the descriptor-validated parent array');
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-proxy-descriptor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  let descriptorCalls = 0;
+  let getCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'frostfireEffects') {
+        descriptorCalls += 1;
+        throw new Error('private Frostfire parent descriptor detail');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'frostfireEffects') getCalls += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(() => addFrostfire(proxy, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'reflection_failure');
+  assert.equal(descriptorCalls, 1);
+  assert.equal(getCalls, 0, 'a descriptor failure must not fall back to ordinary parent-field access');
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-non-writable-refresh',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  addFrostfire(unit, 100, 2);
+  const effectsArray = Object.getOwnPropertyDescriptor(unit, 'frostfireEffects').value;
+  const before = structuredClone(effectsArray);
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true, writable: false, value: effectsArray
+  });
+  assert.throws(() => addFrostfire(unit, 300, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'not_writable');
+  assert.strictEqual(unit.frostfireEffects, effectsArray);
+  assert.deepEqual(effectsArray, before,
+    'refresh destination must be preflighted before parent-array replacement');
+}
+
 {
   const unit = makeCombatant({
     id: 'frostfire-tick-proxy-array',

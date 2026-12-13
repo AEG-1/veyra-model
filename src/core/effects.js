@@ -1211,7 +1211,22 @@ function addFrostfire(target, totalDamage, turns = 2) {
       || !Number.isSafeInteger(turns) || turns < 1) {
     throw new TypeError('Frostfire requires a positive safe-integer total and duration');
   }
-  const originalEffects = target.frostfireEffects;
+  // Read the target-owned status container only through its own data
+  // descriptor. An accessor or inherited array must not execute or become
+  // mutable application state through an ordinary [[Get]].
+  let effectsDescriptor;
+  try {
+    effectsDescriptor = Object.getOwnPropertyDescriptor(target, 'frostfireEffects');
+  } catch {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+  }
+  if (!effectsDescriptor) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'missing_own_data');
+  }
+  if (!Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'accessor');
+  }
+  const originalEffects = effectsDescriptor.value;
   const existingEffects = Array.isArray(originalEffects) ? originalEffects : [];
   let lengthDescriptor;
   try {
@@ -1246,6 +1261,14 @@ function addFrostfire(target, totalDamage, turns = 2) {
     if (counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
       activeIndexes.push(index);
     }
+  }
+
+  // Refresh and non-array initialization replace the parent property. Check
+  // that destination before creating a replacement so a read-only field
+  // cannot fail after any status mutation.
+  const replacesParentEffects = activeIndexes.length > 0 || existingEffects !== originalEffects;
+  if (replacesParentEffects && effectsDescriptor.writable !== true) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'not_writable');
   }
 
   const effect = { remainingDamage: totalDamage, turnsRemaining: turns, totalDamage, turns };
