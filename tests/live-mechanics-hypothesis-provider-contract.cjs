@@ -649,10 +649,20 @@ const bleedEvidence = {
   supportObservations: [],
   effectObservations: [bleedObservation]
 };
-assert.equal(buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence }), null,
-  'a Poison application/refresh with no current counter must not create a duration-bounded hypothesis');
-assert.equal(buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: bleedEvidence }), null,
-  'a Bleed application/refresh with no paired current state must not create a duration-bounded hypothesis');
+const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
+assert.equal(poisonOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(poisonOnly.coverage.generatedScenarioCount, 1);
+assert.equal(poisonOnly.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(poisonOnly.coverage.unmodeledMechanics.map(row => row.mechanic), ['Poison'],
+  'an observed Poison application/refresh is explicitly carried as unmodeled coverage');
+const bleedOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: bleedEvidence });
+assert.equal(bleedOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(bleedOnly.coverage.generatedScenarioCount, 1);
+assert.equal(bleedOnly.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(bleedOnly.coverage.unmodeledMechanics.map(row => row.mechanic), ['Bleed'],
+  'an observed Bleed application/refresh is explicitly carried as unmodeled coverage');
+assert.equal(poisonOnly.scenarios[0].hypothesisTrace.length, 0);
+assert.equal(bleedOnly.scenarios[0].hypothesisTrace.length, 0);
 
 // Regression against the maintained Engine transition: a shorter refresh
 // preserves the pre-existing eight-turn counter for both mechanics.
