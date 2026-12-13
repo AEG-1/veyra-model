@@ -136,6 +136,36 @@ function sourceNumericStateAllows(unit, field, allowedStates) {
     && allowedStates.includes(states[field]);
 }
 
+// A prior Revive shield clock is an optional native-state observation. Read
+// only an own data descriptor: never invoke a getter or accept inherited
+// state. Missing remains unobserved and is not synthesized as zero.
+function inspectOptionalReviveShieldTurns(unit) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, 'reviveShieldTurns');
+  } catch (_reflectionError) {
+    return { status: 'invalid' };
+  }
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = 'reviveShieldTurns' in unit;
+    } catch (_reflectionError) {
+      return { status: 'invalid' };
+    }
+    return inherited ? { status: 'invalid' } : { status: 'absent' };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { status: 'invalid' };
+  }
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !Number.isFinite(value)
+      || !Number.isSafeInteger(value) || value < 0) {
+    return { status: 'invalid' };
+  }
+  return { status: 'valid', value };
+}
+
 function unitMap(roster) {
   const map = new Map();
   for (const [index, unit] of roster.entries()) {
@@ -1759,8 +1789,9 @@ function createNativeLegalActionProvider({
           unit, 'hp_max', ['number_positive']);
         const validReviveShieldWireType = unit => sourceNumericStateAllows(
           unit, 'shield', ['number_zero', 'number_positive']);
-        const invalidReviveShieldClockState = unit => Object.prototype.hasOwnProperty.call(unit, 'reviveShieldTurns')
-          && (!Number.isSafeInteger(unit.reviveShieldTurns) || unit.reviveShieldTurns < 0);
+        const reviveShieldClockStates = new Map(deadAllies.map(unit => [
+          unit, inspectOptionalReviveShieldTurns(unit)
+        ]));
         const invalidDeadTargetState = deadAllies.filter(unit => typeof unit.maxHP !== 'number'
           || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
           || !validReviveMaxHpWireType(unit)
@@ -1768,7 +1799,7 @@ function createNativeLegalActionProvider({
           || !validReviveShieldWireType(unit)
           || (unit.reviveShieldAmount != null && (typeof unit.reviveShieldAmount !== 'number'
             || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0))
-          || invalidReviveShieldClockState(unit));
+          || reviveShieldClockStates.get(unit).status === 'invalid');
         if (invalidDeadTargetState.length) {
           const unresolvedInputs = [
             ...(deadAllies.some(unit => typeof unit.maxHP !== 'number' || !Number.isFinite(unit.maxHP) || unit.maxHP <= 0
@@ -1780,7 +1811,7 @@ function createNativeLegalActionProvider({
             ...(deadAllies.some(unit => unit.reviveShieldAmount != null
               && (typeof unit.reviveShieldAmount !== 'number' || !Number.isFinite(unit.reviveShieldAmount) || unit.reviveShieldAmount < 0))
               ? ['sameSideRoster.reviveShieldAmount'] : []),
-            ...(deadAllies.some(invalidReviveShieldClockState)
+            ...(deadAllies.some(unit => reviveShieldClockStates.get(unit).status === 'invalid')
               ? ['sameSideRoster.reviveShieldTurns'] : [])
           ];
           skillDispositionByName.set(skillName, {
@@ -1793,7 +1824,7 @@ function createNativeLegalActionProvider({
             targetCandidateCountKnown: false,
             evidence: {
               policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
-              requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; R244 current-viewer rows additionally require number_positive hp_max and number_zero/number_positive shield source states; offline/simulator rows without sourceFieldStates retain the numeric contract; supplied reviveShieldAmount must be finite and nonnegative, and any supplied reviveShieldTurns must be a finite nonnegative safe integer'
+              requiredState: 'every defeated same-side Revive candidate needs finite positive maxHP and explicit finite nonnegative shield; R244 current-viewer rows additionally require number_positive hp_max and number_zero/number_positive shield source states; offline/simulator rows without sourceFieldStates retain the numeric contract; supplied reviveShieldAmount must be finite and nonnegative; any supplied reviveShieldTurns must be an own finite nonnegative safe integer data property; inherited/accessor/malformed values are invalid and omission remains unobserved rather than zero'
             },
             ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
             ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
@@ -1908,16 +1939,25 @@ function createNativeLegalActionProvider({
       const targetCoverage = validateTargetCoverage(targetSet, validatedSpecs, skill, roster, actor);
       if (skill.kind === 'revive') {
         const shieldRejections = validatedSpecs.map(spec => byId.get(spec.targetId))
-          .filter(target => Number(target.shield) > 0 || Number(target.reviveShieldAmount) > 0
-            || Number(target.reviveShieldTurns) > 0)
-          .map(target => ({
-            targetId: String(target.id),
-            shield: Number(target.shield),
-            reviveShieldAmount: Number(target.reviveShieldAmount || 0),
-            reviveShieldTurns: Number(target.reviveShieldTurns || 0),
-            reasonCode: 'revive_target_existing_shield_unresolved',
-            evidence: 'target is an exhaustively enumerated defeated same-side Revive candidate, but existing aggregate/Revive shield state or an active prior recipient-owner-turn Revive clock prevents proving a safe regrant'
-          }));
+          .filter(target => {
+            const clock = reviveShieldClockStates.get(target);
+            return Number(target.shield) > 0
+              || Number(target.reviveShieldAmount) > 0
+              || (clock?.status === 'valid' && clock.value > 0);
+          })
+          .map(target => {
+            const clock = reviveShieldClockStates.get(target);
+            return {
+              targetId: String(target.id),
+              shield: Number(target.shield),
+              reviveShieldAmount: Number(target.reviveShieldAmount || 0),
+              reviveShieldClockState: clock?.status === 'valid'
+                ? (clock.value > 0 ? 'active' : 'zero')
+                : 'unobserved',
+              reasonCode: 'revive_target_existing_shield_unresolved',
+              evidence: 'target is an exhaustively enumerated defeated same-side Revive candidate, but existing aggregate/Revive shield state or an active prior recipient-owner-turn Revive clock prevents proving a safe regrant'
+            };
+          });
         if (shieldRejections.length) {
           const unresolvedTargetIds = shieldRejections.map(row => row.targetId).sort();
           skillDispositionByName.set(skillName, {
