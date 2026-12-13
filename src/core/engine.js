@@ -3,7 +3,7 @@
 
 const { effectivePenetration, armorChannels, exchangeBase, deterministicDamage, resolveCrit, clashScore, barFactor, jsRound } = __require("src/core/combat_math.js");
 const { RandomStream, trigger } = __require("src/core/random_triggers.js");
-const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
+const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, validateOathshieldOnStun, stripShield, assertShieldDamageResolvable,
   assertNoActiveReviveShieldLayer, assertDivineBarrierGrantReady, applyDivineBarrierShield,
   applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
   applyRuneboundSlashShield, validateRuneboundSlashLayerState, assertRuneboundSlashGrantReady,
@@ -16,6 +16,90 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, valid
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
+
+function readOwnStunProcField(proc, field) {
+  const invalid = message => {
+    const error = new TypeError(message);
+    error.code = 'STRATEGY_STUN_PROC_INPUT_INVALID';
+    error.field = field;
+    throw error;
+  };
+  const descriptor = Object.getOwnPropertyDescriptor(proc, field);
+  if (!descriptor) {
+    if (field in proc) invalid(`Stun proc ${field} must be an own data property`);
+    return { present: false, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    invalid(`Stun proc ${field} must be an own data property`);
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function prepareStunProcOperands(proc, attacker, allCombatants) {
+  const durationField = readOwnStunProcField(proc, 'duration');
+  const duration = durationField.value;
+  if (duration !== undefined && (!Number.isInteger(duration) || duration < 1)) {
+    throw new TypeError('Stun duration must be a positive integer');
+  }
+
+  const rateField = readOwnStunProcField(proc, 'oathshieldRate');
+  const rate = rateField.value;
+  if (rate == null) return { duration, oathshield: null };
+  if (typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0.10 || rate > 0.15) {
+    const error = new TypeError('Oathshield pre-adjustment rate must be an observed per-unit value between 0.10 and 0.15');
+    error.code = 'STRATEGY_OATHSHIELD_RATE_INVALID';
+    error.field = 'oathshieldRate';
+    throw error;
+  }
+
+  const recipientField = readOwnStunProcField(proc, 'oathshieldRecipientId');
+  const recipientIdValue = recipientField.value;
+  if (recipientIdValue != null
+      && !((typeof recipientIdValue === 'string' && recipientIdValue.length > 0)
+        || (typeof recipientIdValue === 'number' && Number.isFinite(recipientIdValue)))) {
+    const error = new TypeError('Oathshield recipient id must be a nonempty string or finite number');
+    error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
+    error.field = 'oathshieldRecipientId';
+    throw error;
+  }
+
+  const profileField = readOwnStunProcField(proc, 'oathshieldBalanceProfile');
+  const profileValue = profileField.value;
+  const balanceProfileInput = profileValue == null ? 'capture_era' : profileValue;
+  if (!['capture_era', 'current'].includes(balanceProfileInput)) {
+    const error = new TypeError('Oathshield balance profile must be capture_era or current');
+    error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
+    error.field = 'oathshieldBalanceProfile';
+    throw error;
+  }
+
+  const maxLevelField = readOwnStunProcField(proc, 'oathshieldMaxLevel');
+  const maxLevelValue = maxLevelField.value;
+  const maxLevel = maxLevelValue == null ? false : maxLevelValue;
+  if (typeof maxLevel !== 'boolean') {
+    const error = new TypeError('Oathshield max-level option must be a boolean');
+    error.code = 'STRATEGY_OATHSHIELD_OPTIONS_INVALID';
+    error.field = 'oathshieldMaxLevel';
+    throw error;
+  }
+
+  // Preserve the existing explicit rule: maxLevel selects the current profile;
+  // otherwise only an explicit current profile selects it.
+  const balanceProfile = maxLevel || balanceProfileInput === 'current' ? 'current' : 'capture_era';
+  const options = { balanceProfile, maxLevel };
+  const requestedId = recipientIdValue == null ? null : String(recipientIdValue);
+  const oathRecipient = requestedId == null
+    ? null : allCombatants.find(unit => String(unit.id) === requestedId);
+
+  // Validate every Oathshield state/rate/profile condition without mutation
+  // before the Stun is applied. Recipient-required and wrong-side dispositions
+  // remain ordinary non-activating outcomes, not inferred recipients.
+  const preflight = validateOathshieldOnStun(attacker, oathRecipient, rate, 3, options);
+  return {
+    duration,
+    oathshield: { rate, recipient: oathRecipient, options, preflight }
+  };
+}
 
 
 // Final Wish's poison burst is a separate, shield-piercing post-hit damage
@@ -1371,21 +1455,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
       }
       else if (proc.effect === 'stun') {
-        addStun(procTarget, proc.duration);
+        // Capture every optional operand as an own data property, validate
+        // duration/rate/profile and preflight the named Oathshield recipient
+        // before either the Stun layer or Oathshield layer is mutated.
+        const stunInputs = prepareStunProcOperands(proc, attacker, allCombatants);
+        addStun(procTarget, stunInputs.duration);
         applied = { turns: procTarget.stunTurns };
-        // Captures show that Oathshield may protect an ally other than the
-        // stunner. Never guess the recipient from the proc owner or stun target.
-        if (proc.oathshieldRate != null) {
-          const requestedId = proc.oathshieldRecipientId == null ? null : String(proc.oathshieldRecipientId);
-          const oathRecipient = requestedId == null ? null : allCombatants.find(unit => String(unit.id) === requestedId);
-          const oathshield = !oathRecipient
-            ? { activated: false, reason: 'recipient_required' }
-            : (oathRecipient.side !== attacker.side
-              ? { activated: false, reason: 'recipient_must_be_ally' }
-              : oathshieldOnStun(attacker, oathRecipient, proc.oathshieldRate, 3, {
-                balanceProfile: proc.oathshieldMaxLevel === true || proc.oathshieldBalanceProfile === 'current' ? 'current' : 'capture_era',
-                maxLevel: proc.oathshieldMaxLevel === true
-              }));
+        if (stunInputs.oathshield) {
+          const { rate, recipient: oathRecipient, options, preflight } = stunInputs.oathshield;
+          const oathshield = preflight.activated === true
+            ? oathshieldOnStun(attacker, oathRecipient, rate, 3, options)
+            : preflight;
           applied.oathshield = { ...oathshield, recipientId: oathRecipient?.id ?? null };
         }
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
