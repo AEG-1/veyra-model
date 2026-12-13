@@ -9,6 +9,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/retaliation-formula-support.cjs',
     'tests/cost-resource-formula-support.cjs',
     'tests/engine-resource-transition-own-data-contract.cjs',
+    'tests/engine-skill-riders-own-data-contract.cjs',
     'tests/mana-shield-input-formula-support.cjs',
     'tests/engine-rider-outcome-own-data-contract.cjs',
     'tests/exchange-participant-snapshot-formula-support.cjs',
