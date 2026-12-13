@@ -650,6 +650,11 @@
     // average precision. Qualification thresholds remain unchanged: AP has no
     // point/CI threshold entry and is descriptive rather than a new gate.
     const V2_WPR_BOOTSTRAP_METRIC_KEYS = Object.freeze(V2_WPR_METRIC_KEYS.slice());
+    // AP intervals are descriptive evidence. Preserve the exact pre-existing
+    // qualification-bound set so AP interval availability cannot add a gate.
+    const V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS = Object.freeze(
+      V2_WPR_BOOTSTRAP_METRIC_KEYS.filter(key => key !== 'averagePrecision')
+    );
     const V2_WPR_NULLABLE_METRIC_KEYS = new Set([
       'maxAbsCalibrationGap50', 'brierSkillScore', 'logLossSkillScore',
       'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
@@ -1681,7 +1686,7 @@
       const bootstrap = clusterBootstrapWprV2(evidence.rows, { replicates: bootstrapReplicates, seed: bootstrapSeed });
       const bootstrapComplete = bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
         && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
-        && V2_WPR_BOOTSTRAP_METRIC_KEYS.every(key => bootstrap.intervals[key]
+        && V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS.every(key => bootstrap.intervals[key]
           && Number.isFinite(bootstrap.intervals[key].lower99) && Number.isFinite(bootstrap.intervals[key].upper99));
       if (!bootstrapComplete) fail('V2 WPR bootstrap did not produce all required finite confidence bounds', 'WPR_V2_BOOTSTRAP_INCOMPLETE');
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,

@@ -657,6 +657,17 @@ test('V2 WPR average precision is nullable only when prevalence is zero', () => 
     mixedBootstrap.samples.averagePrecision.length,
     averagePrecisionInterval.validReplicates
   );
+  for (const outcome of [0, 1]) {
+    const oneClassRows = makeRows(() => outcome, () => outcome === 1 ? 0.8 : 0.2);
+    const oneClassBootstrap = R419.clusterBootstrapWprV2(oneClassRows, {
+      replicates: 200,
+      seed: 'v2-average-precision-one-class-' + String(outcome)
+    });
+    assert.equal(oneClassBootstrap.validReplicates, 0);
+    assert.equal(oneClassBootstrap.samples.averagePrecision.length, 0);
+    assert.equal(oneClassBootstrap.intervals.averagePrecision, null,
+      'one-class bootstrap samples are not estimable and must not be coerced to AP zero');
+  }
   assert.equal(Object.hasOwn(R419.v2Thresholds.point, 'averagePrecision'), false,
     'reporting AP uncertainty must not introduce a new point qualification threshold');
   assert.equal(Object.hasOwn(R419.v2Thresholds.confidence, 'averagePrecision'), false,
