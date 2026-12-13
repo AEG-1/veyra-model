@@ -245,6 +245,38 @@ async function main() {
   );
   assert.equal(matchingDualResult.afterState.find(unit => unit.id === matchingDualTarget.id).hp, 233);
 
+  const matchingDualUnpoisonedActor = makeCombatant('matching-dual-unpoisoned-actor', 'ally', {
+    className: 'Cleric'
+  });
+  const matchingDualUnpoisonedTarget = makeCombatant('matching-dual-unpoisoned-target', 'ally', {
+    hp: 200, className: 'Paladin'
+  });
+  matchingDualUnpoisonedTarget.poisonTurns = 0;
+  matchingDualUnpoisonedTarget.poisoned = false;
+  const matchingDualUnpoisonedAction = baseAction({
+    actorId: matchingDualUnpoisonedActor.id,
+    targetId: matchingDualUnpoisonedTarget.id,
+    name: 'Heal',
+    kind: 'heal',
+    cost: 5
+  });
+  matchingDualUnpoisonedAction.skill.healRate = 0.05;
+  Object.assign(matchingDualUnpoisonedAction, {
+    healMultiplier: 1.3,
+    healMultiplierComplete: true,
+    healMultiplierStage: 'pre_poison'
+  });
+  const matchingDualUnpoisonedResult = execute(
+    [matchingDualUnpoisonedActor, matchingDualUnpoisonedTarget],
+    matchingDualUnpoisonedAction,
+    61014
+  );
+  assert.equal(
+    matchingDualUnpoisonedResult.afterState.find(unit => unit.id === matchingDualUnpoisonedTarget.id).hp,
+    265,
+    'matching dual explicit unpoisoned state retains full amplified Heal'
+  );
+
   for (const [index, poisoned] of [false, true].entries()) {
     const actor = makeCombatant('boolean-only-poison-actor-' + index, 'ally', { className: 'Cleric' });
     const target = makeCombatant('boolean-only-poison-target-' + index, 'ally', {
