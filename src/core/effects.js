@@ -972,7 +972,10 @@ function resolveMeteorAtTurnStart(owner, units) {
 
 function fireballSplash(mainDamage, secondaryTargets) {
   const perTarget = mainDamage * 0.10;
-  return secondaryTargets.filter(u => u.alive).map(u => applyDamage(u, perTarget, { source: 'Fireball', tag: 'splash' }));
+  return secondaryTargets.filter(u => u.alive).map(u => ({
+    ...applyDamage(u, perTarget, { source: 'Fireball', tag: 'splash' }),
+    targetId: String(u.id)
+  }));
 }
 
 // Chaos Eruption is marked by the owner's non-evaded attack count. Once nine
