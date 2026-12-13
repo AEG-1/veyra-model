@@ -4710,6 +4710,27 @@ async function main() {
       durationFullTurns: 3,
       temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
     }, 'Poison event projection retains endpoint, event, match, cursor and event-time duration binding');
+    assert.deepEqual(poisonEvent.effectSource, {
+      status: 'single_field',
+      field: 'effect',
+      fieldState: 'nonempty_string',
+      fieldStates: {
+        effect: 'nonempty_string',
+        curse: 'absent',
+        status: 'absent'
+      }
+    });
+    assert.deepEqual(poisonEvent.durationFullTurnsSource, {
+      status: 'single_field',
+      field: 'duration_full_turns',
+      fieldState: 'number_positive',
+      fieldStates: {
+        duration_full_turns: 'number_positive',
+        duration_turns: 'absent'
+      }
+    });
+    assert.equal(Object.hasOwn(poisonEvent.effectSource, 'value'), false);
+    assert.equal(Object.hasOwn(poisonEvent.durationFullTurnsSource, 'value'), false);
     assert.deepEqual(poisonEvent.actor, { key: 'enemy:1', side: 'enemy' });
     assert.deepEqual(poisonEvent.target, { key: 'ally:2', side: 'ally' });
     assert.equal(Object.hasOwn(poisonEvent, 'formula'), false);
@@ -4725,6 +4746,120 @@ async function main() {
     assert.equal(poisonTransportResult.submission.requestSent, false);
     assert.equal(poisonTransportResult.submission.status, 'disabled');
     assert.equal(poisonSubmitCalls, 0);
+
+    // Conflicting alias fields remain visible as finite source-state enums,
+    // while the convenience identity/duration stay unresolved. That prevents
+    // the live Poison hypothesis consumer from guessing an alias precedence.
+    payload.last_log_id = 15;
+    payload.new_logs = [{
+      id: 15,
+      datetime: 'private-ambiguous-event-datetime',
+      content: 'private-ambiguous-event-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_AMBIGUOUS_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_AMBIGUOUS_TARGET' },
+        skill: { name: 'PRIVATE_AMBIGUOUS_SKILL' },
+        formula: {
+          effect: null,
+          curse: 'Poison',
+          duration_full_turns: 0,
+          duration_turns: 3,
+          privateFormulaField: 'PRIVATE_AMBIGUOUS_FORMULA'
+        }
+      }
+    }];
+    let ambiguousPoisonEventEvidence = null;
+    let ambiguousPoisonSubmitCalls = 0;
+    const ambiguousPoisonTransportResult = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 15,
+      sinceLogId: 14,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        }),
+      legalActionsProvider: (roster, actorId, context) => provider(roster, actorId, context),
+      hypothesisAnalysisProvider(options) {
+        ambiguousPoisonEventEvidence = options.eventEvidence;
+        return null;
+      },
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          ambiguousPoisonSubmitCalls += 1;
+          throw new Error('the development-shadow release lock must prevent submit()');
+        }
+      }
+    });
+    assert.equal(ambiguousPoisonTransportResult.status, 'shadow_only');
+    assert.ok(ambiguousPoisonEventEvidence);
+    assert.equal(ambiguousPoisonEventEvidence.effectObservations.length, 1);
+    const [ambiguousPoisonEvent] = ambiguousPoisonEventEvidence.effectObservations;
+    assert.equal(ambiguousPoisonEvent.effect, null);
+    assert.equal(ambiguousPoisonEvent.durationFullTurns, null);
+    assert.deepEqual(ambiguousPoisonEvent.effectSource, {
+      status: 'ambiguous_multiple_fields',
+      field: null,
+      fieldState: null,
+      fieldStates: {
+        effect: 'null',
+        curse: 'nonempty_string',
+        status: 'absent'
+      }
+    });
+    assert.deepEqual(ambiguousPoisonEvent.durationFullTurnsSource, {
+      status: 'ambiguous_multiple_fields',
+      field: null,
+      fieldState: null,
+      fieldStates: {
+        duration_full_turns: 'number_zero',
+        duration_turns: 'number_positive'
+      }
+    });
+    assert.equal(Object.hasOwn(ambiguousPoisonEvent.effectSource, 'value'), false);
+    assert.equal(Object.hasOwn(ambiguousPoisonEvent.durationFullTurnsSource, 'value'), false);
+    assert.deepEqual(Object.keys(ambiguousPoisonEvent.effectSource).sort(),
+      ['field', 'fieldState', 'fieldStates', 'status']);
+    assert.deepEqual(Object.keys(ambiguousPoisonEvent.durationFullTurnsSource).sort(),
+      ['field', 'fieldState', 'fieldStates', 'status']);
+    const noPoisonHypothesis = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'self',
+      currentRoster: [
+        { id: 'self', side: 'ally', position: 1, hp: 100, alive: true },
+        { id: 'recipient', side: 'ally', position: 2, hp: 80, alive: true },
+        { id: 'attacker', side: 'enemy', position: 1, hp: 100, alive: true }
+      ],
+      nativeIdToBattleKey: {
+        self: 'ally:1',
+        recipient: 'ally:2',
+        attacker: 'enemy:1'
+      },
+      eventEvidence: ambiguousPoisonEventEvidence,
+      decisionModule: LiveHypothesisDecision
+    });
+    assert.equal(noPoisonHypothesis, null,
+      'ambiguous event identity/duration cannot create a Poison hypothesis world');
+    const ambiguousProjectionText = JSON.stringify(ambiguousPoisonEvent);
+    for (const secret of [
+      'PRIVATE_AMBIGUOUS_ACTOR', 'PRIVATE_AMBIGUOUS_TARGET', 'PRIVATE_AMBIGUOUS_SKILL',
+      'PRIVATE_AMBIGUOUS_FORMULA', 'private-ambiguous-event-content',
+      'private-ambiguous-event-datetime'
+    ]) {
+      assert.equal(ambiguousProjectionText.includes(secret), false,
+        'ambiguous event projection must omit ' + secret);
+    }
+    assert.equal(ambiguousPoisonTransportResult.submission.requestSent, false);
+    assert.equal(ambiguousPoisonTransportResult.submission.status, 'disabled');
+    assert.equal(ambiguousPoisonSubmitCalls, 0);
   }
 
   // End-to-end current-viewer Revive composition. This is a synthetic same-response
