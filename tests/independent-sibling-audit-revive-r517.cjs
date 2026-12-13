@@ -125,6 +125,35 @@ function makeRoot({
   return { roster, manifests, receipt };
 }
 
+function makeDirectNativeResult({
+  seed = 51730,
+  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK,
+  reviveShieldClockMode = 'data',
+  includeSlash = true
+} = {}) {
+  const roster = makeRoster({ seed, reviveShieldClock, reviveShieldClockMode });
+  const manifests = roster.map(unit => provider.actorLoadoutManifestFactory({
+    actorId: unit.id,
+    className: unit.class,
+    side: unit.side,
+    mode: '5v5',
+    ...identity,
+    seed,
+    skillNames: unit.id === actorId
+      ? (includeSlash ? ['Revive', 'Slash'] : ['Revive'])
+      : ['Judgment Bash'],
+    assumption: 'Tier 1 synthetic R517 roster/loadout assumption; not an authenticated current game loadout or live state'
+  }));
+  // Bypass the turn-scheduler root factory only for reflection-boundary cases:
+  // its initial-state clone necessarily rejects Proxies before the native
+  // legal-action provider can snapshot the optional Revive clock.
+  const legalActions = provider(roster, actorId, {
+    mode: '5v5',
+    offlineActorLoadoutManifests: manifests
+  });
+  return { roster, manifests, legalActions };
+}
+
 const exactRoot = makeRoot();
 const reviveCandidates = exactRoot.receipt.legalActions.filter(action => action.skill.name === 'Revive');
 assert.deepEqual(reviveCandidates.map(action => action.targetId).sort(), ['ally-2', 'ally-3']);
@@ -199,7 +228,7 @@ assert.equal(baselineClockRoot.receipt.legalActions.filter(action => action.skil
 assert.equal(depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
   'an active depleted Revive clock must quarantine the native Revive candidate set');
 
-const nonReviveDispositions = receipt => receipt.skillDispositionReport
+const nonReviveDispositions = value => (value.skillDispositionReport || value)
   .filter(row => row.skillName !== 'Revive')
   .map(row => ({
     skillName: row.skillName,
@@ -264,23 +293,23 @@ for (const [index, reviveShieldClockMode] of [
 // observed once. The pre-clone snapshot must exclude that key before asking
 // for any remaining descriptors, preserving the independent legal sibling.
 const proxySeed = 51730;
-const proxyBaselineRoot = makeRoot({ seed: proxySeed, includeSlash: true });
+const proxyBaseline = makeDirectNativeResult({ seed: proxySeed, includeSlash: true });
 reviveShieldClockDescriptorTrapCalls = 0;
-const proxyClockRoot = makeRoot({
+const proxyClock = makeDirectNativeResult({
   seed: proxySeed,
   reviveShieldClockMode: 'proxy_descriptor_trap',
   includeSlash: true
 });
 assert.equal(reviveShieldClockDescriptorTrapCalls, 1,
   'a failed clock descriptor is not queried a second time during the safe snapshot');
-assert.equal(proxyClockRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+assert.equal(proxyClock.legalActions.some(action => action.skill.name === 'Revive'), false,
   'a reflection-failing clock descriptor quarantines Revive');
 assert.deepEqual(
-  nonReviveDispositions(proxyClockRoot.receipt),
-  nonReviveDispositions(proxyBaselineRoot.receipt),
+  nonReviveDispositions(proxyClock.legalActions._nativeDecisionMetadata),
+  nonReviveDispositions(proxyBaseline.legalActions._nativeDecisionMetadata),
   'a reflection-failing clock descriptor leaves all non-Revive skill dispositions unchanged'
 );
-assert.equal(proxyClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
+assert.equal(proxyClock.legalActions.some(action => action.skill.name === 'Slash'), true,
   'the independent Slash sibling remains legal when the optional clock descriptor fails');
 
 // Explicit zero is distinct from an omitted clock and is accepted by the
