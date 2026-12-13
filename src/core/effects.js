@@ -1162,7 +1162,6 @@ function addFrostfire(target, totalDamage, turns = 2) {
   const originalEffects = target.frostfireEffects;
   const existingEffects = Array.isArray(originalEffects) ? originalEffects : [];
   const activeIndexes = [];
-  const activeRecords = new Set();
 
   // Inspect every retained record before changing the array. Owner-turn state
   // and the direct tick helper use the same nonnegative safe-integer pair.
@@ -1179,7 +1178,6 @@ function addFrostfire(target, totalDamage, turns = 2) {
     const counters = inspectFrostfireCounterPair(slot.value, index);
     if (counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
       activeIndexes.push(index);
-      activeRecords.add(slot.value);
     }
   }
 
@@ -1395,26 +1393,53 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
 }
 
 function tickFrostfireWhenDue(unit) {
-  if (!unit.alive || !Array.isArray(unit.frostfireEffects) || !unit.frostfireEffects.length) return [];
-  const activeCount = unit.frostfireEffects.filter(fx => fx && fx.turnsRemaining > 0 && fx.remainingDamage > 0).length;
+  const effects = unit.frostfireEffects;
+  if (!unit.alive || !Array.isArray(effects) || !effects.length) return [];
+
+  // Snapshot and validate every counter pair before the first damage mutation.
+  // This keeps an unsafe later row from partially ticking an earlier effect.
+  const counterSnapshots = [];
+  for (let index = 0; index < effects.length; index += 1) {
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(effects, String(index));
+    } catch {
+      throw frostfireCounterStateError(index, 'effect', 'reflection_failure');
+    }
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
+    }
+    counterSnapshots.push(inspectFrostfireCounterPair(slot.value, index, { requireWritable: true }));
+  }
+
+  const activeCount = counterSnapshots.filter(row =>
+    row.turnsRemaining > 0 && row.remainingDamage > 0).length;
   if (activeCount > 1) {
     const error = new Error('Cannot resolve Frostfire owner-start with multiple active effects');
     error.code = 'FROSTFIRE_ACTIVE_STACK_STATE_UNSUPPORTED';
     error.activeEffects = activeCount;
     throw error;
   }
+  const updatedSnapshots = counterSnapshots.map(row => ({ ...row }));
   const events = [];
-  for (const fx of unit.frostfireEffects) {
-    if (!unit.alive || !(fx.turnsRemaining > 0) || !(fx.remainingDamage > 0)) break;
+  for (let index = 0; index < effects.length; index += 1) {
+    const fx = effects[index];
+    const counters = counterSnapshots[index];
+    if (!unit.alive || !(counters.turnsRemaining > 0) || !(counters.remainingDamage > 0)) break;
     // Captured split: round the remaining integer total over remaining ticks,
     // carrying any rounding remainder forward (22,375 -> 11,188 + 11,187).
-    const amount = fx.turnsRemaining === 1 ? fx.remainingDamage : jsRound(fx.remainingDamage / fx.turnsRemaining);
+    const amount = counters.turnsRemaining === 1
+      ? counters.remainingDamage : jsRound(counters.remainingDamage / counters.turnsRemaining);
     events.push({ ...applyDamage(unit, amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' }),
-      totalDamage: fx.totalDamage, tickTurnsRemaining: fx.turnsRemaining - 1 });
-    fx.remainingDamage = Math.max(0, fx.remainingDamage - amount);
-    fx.turnsRemaining--;
+      totalDamage: fx.totalDamage, tickTurnsRemaining: counters.turnsRemaining - 1 });
+    const remainingDamage = Math.max(0, counters.remainingDamage - amount);
+    const turnsRemaining = counters.turnsRemaining - 1;
+    fx.remainingDamage = remainingDamage;
+    fx.turnsRemaining = turnsRemaining;
+    updatedSnapshots[index] = { remainingDamage, turnsRemaining };
   }
-  unit.frostfireEffects = unit.frostfireEffects.filter(fx => fx.turnsRemaining > 0 && fx.remainingDamage > 0);
+  unit.frostfireEffects = effects.filter((_, index) =>
+    updatedSnapshots[index].turnsRemaining > 0 && updatedSnapshots[index].remainingDamage > 0);
   return events;
 }
 
