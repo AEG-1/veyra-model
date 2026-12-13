@@ -1448,6 +1448,66 @@ async function main() {
     'Heal quarantine must preserve the independently validated Slash sibling'
   );
 
+  // Complete the option matrix for the two fields not covered by the
+  // existing own-accessor loop, plus inherited rate/completion/stage/source.
+  const remainingSkillHealOptionFields = ['healMultiplierComplete', 'healMultiplierStage'];
+  for (const field of remainingSkillHealOptionFields) {
+    const target = makeCombatant('skill-heal-option-own-' + field, 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    const options = {
+      rate: 0.05,
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison',
+      source: 'synthetic-option-coverage'
+    };
+    delete options[field];
+    let getterCalls = 0;
+    Object.defineProperty(options, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'healMultiplierComplete' ? true : 'pre_poison';
+      }
+    });
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applySkillHeal(target, options),
+      error => error.code === 'STRATEGY_HEAL_OPTIONS_INVALID' && error.field === field);
+    assert.equal(getterCalls, 0, field + ' own accessor must not execute');
+    assert.deepEqual(target, before, field + ' own accessor rejects before HP mutation');
+  }
+
+  for (const field of ['rate', 'healMultiplierComplete', 'healMultiplierStage', 'source']) {
+    const target = makeCombatant('skill-heal-option-inherited-' + field, 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    let getterCalls = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, field, {
+      get() {
+        getterCalls += 1;
+        return field === 'rate' ? 0.05
+          : field === 'healMultiplierComplete' ? true
+            : field === 'healMultiplierStage' ? 'pre_poison' : 'synthetic-inherited-source';
+      }
+    });
+    const options = Object.assign(Object.create(prototype), {
+      rate: 0.05,
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison',
+      source: 'synthetic-own-source'
+    });
+    delete options[field];
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applySkillHeal(target, options),
+      error => error.code === 'STRATEGY_HEAL_OPTIONS_INVALID' && error.field === field);
+    assert.equal(getterCalls, 0, field + ' inherited accessor must not execute');
+    assert.deepEqual(target, before, field + ' inherited accessor rejects before HP mutation');
+  }
+
   console.log('Healing/revive formula support contract passed: R447 multiplier evidence and whole-set Heal quarantine verified;  13 raw-only fields preserved; native Heal/Revive resolver boundaries, status reductions, explicit multiplier and shield fail-closed behavior verified');
 }
 
