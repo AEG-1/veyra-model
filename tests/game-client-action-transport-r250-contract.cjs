@@ -5939,16 +5939,41 @@ async function main() {
   {
     const payload = hostileRosterPayload();
     let coercions = 0;
+    let legalProviderCalls = 0;
+    let chooserCalls = 0;
+    let submitCalls = 0;
+    const intentionalStop = new Error('stop after the live roster comparison');
     function hostileRole() {}
     hostileRole.toString = () => { coercions += 1; return 'Cleric'; };
     payload.teams.ally.players_by_num['1'].role = hostileRole;
-    // A nonempty advanced_class_name means role is not consumed. The future
-    // field must remain unobserved for the actor row.
-    await assertLiveRosterProjectionRejected(payload,
-      'teams.ally.players_by_num.2.key', 'independent missing required-key control',
-      () => coercions);
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: () => {
+        legalProviderCalls += 1;
+        throw intentionalStop;
+      },
+      chooseMove() {
+        chooserCalls += 1;
+        return null;
+      },
+      transport: {
+        async submit() { submitCalls += 1; }
+      }
+    }), error => error === intentionalStop,
+    'a row role value is not consumed when advanced_class_name is present');
+    assert.equal(legalProviderCalls, 1,
+      'the live-roster projection completes and reaches the intentional downstream stop');
     assert.equal(coercions, 0,
-      'unconsumed fallback role data must not be stringified when advanced_class_name is present');
+      'unconsumed fallback role data is never stringified when advanced_class_name is present');
+    assert.equal(chooserCalls, 0);
+    assert.equal(submitCalls, 0);
   }
 
   // Enumeration and descriptor traps may run, but thrown values are not read
