@@ -220,4 +220,99 @@ assert.equal(deadEnemy.poisonTurns,7);
 assert.equal(allies[1].poisonTurns,1);
 assert.equal(allies[2].poisonTurns,2);
 
+
+// Caller-supplied status procs are snapshotted and helper-preflighted before
+// the primary exchange. A malformed late payload must not commit damage,
+// retaliation, resource gain, or status to either participant.
+function rejectsProcWithoutPartialExchange(proc, expectedField, expectedCode = 'STRATEGY_STATUS_PROC_INPUT_INVALID') {
+ const attacker=fighter({id:'r537-proc-preflight-attacker',side:'ally',className:'Archer',resource:0});
+ const defender=fighter({id:'r537-proc-preflight-defender',side:'enemy',className:'Paladin',resource:25});
+ const before=structuredClone({attacker,defender});
+ assert.throws(()=>api.engine.resolveAttack({
+  attacker,defender,skill:{name:'Slash'},eventKey:'r537-proc-preflight',
+  rng:new api.triggers.RandomStream(53740),
+  resourceTransition:{gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true},
+  riderOutcomes:{},procConfig:[proc],combatants:[attacker,defender]
+ }),error=>{
+  assert.equal(error.code,expectedCode);
+  assert.equal(error.field,expectedField);
+  return true;
+ });
+ assert.deepEqual({attacker,defender},before);
+}
+
+rejectsProcWithoutPartialExchange({
+ name:'r537-invalid-poison-duration',chance:1,effect:'poison',duration:1.5
+ },'duration');
+rejectsProcWithoutPartialExchange({
+ name:'r537-invalid-bleed-stacks',chance:1,effect:'bleed',stacks:1.5,duration:2
+ },'stacks');
+rejectsProcWithoutPartialExchange({
+ name:'r537-invalid-frostfire-total',chance:1,effect:'frostfire',totalDamage:10.5,duration:2
+ },'totalDamage');
+rejectsProcWithoutPartialExchange({
+ name:'r537-invalid-critical-curse',chance:1,effect:'crit_curse',chancePenalty:1.5
+ },'chancePenalty');
+rejectsProcWithoutPartialExchange({
+ name:'r537-invalid-varkhoryn-duration',chance:1,effect:'varkhoryn_curse',curse:'burn',duration:0
+ },'duration');
+
+let statusGetterCalls=0;
+const accessorPoisonProc={name:'r537-accessor-poison-duration',chance:1,effect:'poison'};
+Object.defineProperty(accessorPoisonProc,'duration',{
+ enumerable:true,configurable:true,
+ get(){statusGetterCalls+=1;return 3;}
+});
+rejectsProcWithoutPartialExchange(accessorPoisonProc,'duration');
+assert.equal(statusGetterCalls,0,'status proc snapshot must not invoke payload getters');
+
+const inheritedPoisonProc=Object.assign(Object.create({duration:3}),{
+ name:'r537-inherited-poison-duration',chance:1,effect:'poison'
+});
+rejectsProcWithoutPartialExchange(inheritedPoisonProc,'duration');
+
+let headerGetterCalls=0;
+const accessorHeaderProc={name:'r537-accessor-proc-chance',effect:'poison',duration:3};
+Object.defineProperty(accessorHeaderProc,'chance',{
+ enumerable:true,configurable:true,
+ get(){headerGetterCalls+=1;return 1;}
+});
+rejectsProcWithoutPartialExchange(accessorHeaderProc,'chance','STRATEGY_PROC_HEADER_INPUT_INVALID');
+assert.equal(headerGetterCalls,0,'proc header snapshot must not invoke accessors');
+rejectsProcWithoutPartialExchange({
+ name:'r537-out-of-range-proc-chance',chance:1.2,effect:'poison',duration:3
+ },'chance','STRATEGY_PROC_CHANCE_INVALID');
+
+// Preserve the live consumer's exact historical fallback operators:
+// Poison duration || 3; Bleed stacks || 1 / duration || 2;
+// Crit Curse nullish penalties plus duration || 1; Varkhoryn duration ?? 1.
+const defaultProcAttacker=fighter({id:'r537-default-proc-attacker',side:'ally',className:'Archer',resource:0});
+const defaultProcDefender=fighter({id:'r537-default-proc-defender',side:'enemy',className:'Paladin',resource:25});
+const defaultProcResult=api.engine.resolveAttack({
+ attacker:defaultProcAttacker,defender:defaultProcDefender,skill:{name:'Slash'},
+ eventKey:'r537-status-proc-defaults',rng:new api.triggers.RandomStream(53741),
+ resourceTransition:{gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true},
+ riderOutcomes:{},combatants:[defaultProcAttacker,defaultProcDefender],
+ procConfig:[
+  {name:'r537-default-poison',chance:1,effect:'poison',duration:0},
+  {name:'r537-default-bleed',chance:1,effect:'bleed',stacks:0,duration:0},
+  {name:'r537-default-critical-curse',chance:1,effect:'crit_curse',
+   chancePenalty:null,damagePenalty:null,duration:0,source:''},
+  {name:'r537-default-varkhoryn',chance:1,effect:'varkhoryn_curse',
+   curse:'burn',duration:null,source:''}
+ ]
+});
+const defaultProcByEffect=effect=>defaultProcResult.procs.find(proc=>proc.effect===effect);
+assert.equal(defaultProcByEffect('poison').applied.turns,3);
+assert.equal(defaultProcByEffect('bleed').applied.stacks,1);
+assert.equal(defaultProcByEffect('bleed').applied.turns,2);
+assert.deepEqual(defaultProcByEffect('crit_curse').applied,{
+ applied:true,chancePenalty:0.30,damagePenalty:0.60,turns:1,source:'critical curse'
+});
+assert.equal(defaultProcByEffect('varkhoryn_curse').applied.turns,1);
+assert.equal(defaultProcDefender.poisonTurns,3);
+assert.equal(defaultProcDefender.bleedStacks,1);
+assert.equal(defaultProcDefender.bleedTurns,2);
+assert.equal(defaultProcDefender.burnTurns,1);
+
 console.log('R537 Poison Bloom R182 audit passed: 15 exact Focus 5v5 candidates; wrong Oath and 1v1 quarantined; connected casts poison all five living enemies for at least three turns, preserve longer counters, do not affect allies or dead enemies, and reapply without stacking; Tier 1 only');
