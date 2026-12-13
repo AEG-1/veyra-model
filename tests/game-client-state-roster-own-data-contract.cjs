@@ -571,4 +571,66 @@ for (const [label, configure, expectedPath] of [
   assert.equal(counter.count, 0);
 }
 
+// Every remaining array-shape decision on consumed response data uses
+// descriptor-safe normalization. A revoked Proxy must not leak a native
+// Array.isArray TypeError from viewer, skills, identity, or log fields.
+for (const [label, configure, path] of [
+  ['viewer', payload => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    payload.viewer = revoked.proxy;
+  }, 'battleState.viewer'],
+  ['skills', payload => {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    payload.me.skills = revoked.proxy;
+  }, 'me.skills'],
+  ['season_match', payload => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    payload.season_match = revoked.proxy;
+  }, 'battle-state response.season_match'],
+  ['match', payload => {
+    const revoked = Proxy.revocable({}, {});
+    revoked.revoke();
+    payload.match = revoked.proxy;
+  }, 'battle-state response.match'],
+  ['new_logs', payload => {
+    const revoked = Proxy.revocable([], {});
+    revoked.revoke();
+    payload.new_logs = revoked.proxy;
+  }, 'battleState.new_logs']
+]) {
+  const payload = battlePayload();
+  configure(payload);
+  assertRefused(payload, path, 'reflection_error');
+}
+
+// Symbols nested inside arrays would throw during Array#join coercion even
+// after object members are canonicalized. Reject them at their own path.
+{
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].role = ['safe', Symbol('hostile-array-value')];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.role[1]', 'symbol');
+}
+{
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].hp = [Symbol('hostile-number-value')];
+  assertRefused(payload, 'teams.enemy.players_by_num.1.hp[0]', 'symbol');
+}
+
+// Optional layouts remain diagnostics only: revoked proxies degrade to an
+// unavailable-layout diagnostic without blocking the same-response roster.
+{
+  const payload = battlePayload();
+  const revoked = Proxy.revocable([], {});
+  revoked.revoke();
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally', allyLayout: revoked.proxy, enemyLayout: [1]
+  });
+  assert.equal(state.formationLayoutAvailable, false);
+  assert.equal(state.formationLayoutErrors.ally, 'reflection_error');
+  assert.equal(state.teams.enemy.length, 1);
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
