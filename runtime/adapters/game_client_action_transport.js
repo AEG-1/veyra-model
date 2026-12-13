@@ -322,9 +322,24 @@ function objectAt(value, path) {
 
 // Read only own data properties at the R245 trust boundary. Missing/inherited
 // values remain unavailable; accessors fail before a value can execute code.
-function readOwnActionStateField(record, key, path) {
+function readOwnActionStateField(record, key, path, { rejectInherited = false } = {}) {
   const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  if (!descriptor) return undefined;
+  if (!descriptor) {
+    if (rejectInherited) {
+      // A genuinely absent field retains the documented legacy fallback.
+      // A value supplied anywhere on the prototype chain is not absence:
+      // reject it using descriptors so an inherited getter never executes.
+      let prototype = Object.getPrototypeOf(record);
+      while (prototype !== null) {
+        if (Object.getOwnPropertyDescriptor(prototype, key)) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' must be an own data property', { path });
+        }
+        prototype = Object.getPrototypeOf(prototype);
+      }
+    }
+    return undefined;
+  }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
     fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
       path + ' must be an own data property', { path });
@@ -636,8 +651,10 @@ function targetLookupFromState(payload) {
         fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
           rowPath + '.key must be a nonempty string', { path: rowPath + '.key' });
       }
-      const aliveValue = readOwnActionStateField(unit, 'alive', rowPath + '.alive');
-      const hpValue = readOwnActionStateField(unit, 'hp', rowPath + '.hp');
+      const aliveValue = readOwnActionStateField(unit, 'alive', rowPath + '.alive',
+        { rejectInherited: true });
+      const hpValue = readOwnActionStateField(unit, 'hp', rowPath + '.hp',
+        { rejectInherited: true });
       let hp = null;
       if (hpValue !== null && hpValue !== undefined) {
         const hpType = typeof hpValue;
