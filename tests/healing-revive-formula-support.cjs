@@ -516,6 +516,39 @@ async function main() {
     assert.deepEqual(target, before, 'Proxy reflection failure rejects before target mutation');
   }
 
+  {
+    const target = makeCombatant('skill-heal-rate-coercion', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    let coercionCalls = 0;
+    const hostileRate = {
+      [Symbol.toPrimitive]() { coercionCalls += 1; throw new Error('Heal rate must not be coerced'); }
+    };
+    const before = structuredClone(target);
+    assert.throws(() => api.effects.applySkillHeal(target, {
+      rate: hostileRate,
+      healMultiplier: 1.3,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    }), error => error instanceof TypeError && /Skill Heal rate must be in \(0,1\]/.test(error.message));
+    assert.equal(coercionCalls, 0, 'non-numeric rate values are rejected without coercion');
+    assert.deepEqual(target, before, 'invalid coercion-capable rate rejects before HP mutation');
+  }
+
+  {
+    // Legacy destructuring accepted boxed primitives/functions/arrays as
+    // option containers; fields remain subject to own-data rules.
+    const target = makeCombatant('skill-heal-default-rate', 'ally', {
+      hp: 200, className: 'Paladin', poisonTurns: 0
+    });
+    const result = api.effects.applySkillHeal(target, Object.assign([], {
+      healMultiplier: 1,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison'
+    }));
+    assert.equal(result.rate, 0.05, 'the default Skill Heal rate is unchanged for object-like option containers');
+  }
+
   // A named cleanse clears both clock and compatibility projection.
   const poisonCleanseOwner = makeCombatant('poison-cleanse-owner', 'ally', {
     className: 'Saint'
