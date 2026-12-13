@@ -1770,7 +1770,6 @@ async function runGameClientEngineTurn({
             chosenDecisionBasis: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
               ? 'live_hypothesis_conditional_modeled_world_min_score'
               : 'live_hypothesis_robust_min_score',
-            chosenDecisionBasis: 'live_hypothesis_robust_min_score',
             liveHypothesisAnalysis: rankedAnalysis,
             liveHypothesisEvidence: liveEventSummary
           };
