@@ -1122,7 +1122,104 @@ async function testStopDuringAsyncSubmitBoundary() {
     clearInterval: () => {}
   });
 
-  vm.runInContext(async function main() {
+  const hostApiStart = bundle.indexOf('var hostApi = ');
+  const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
+  assert.ok(hostApiStart > 0 && wrappersStart > 0,
+    'the installed artifact keeps the decision kernel separate from its browser wrapper');
+  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
+
+  const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
+  assert.ok(canonicalEngineApi, 'the installed artifact exposes the maintained browser kernel');
+  const killSwitchCalls = [];
+  const killSwitch = {
+    engage(reason) {
+      killSwitchCalls.push(reason);
+      return true;
+    },
+    snapshot() {
+      return { engaged: true, canSubmit: false };
+    }
+  };
+  let releaseSubmitGap;
+  const submitGap = new Promise(resolve => {
+    releaseSubmitGap = resolve;
+  });
+  let capturedTransport = null;
+
+  // This fake transport models an asynchronous continuation inside submit()
+  // without inventing a POST contract. It attempts only a same-origin GET
+  // sentinel after the await, through the host-owned injected fetch seam.
+  const instrumentedEngineApi = Object.create(canonicalEngineApi);
+  Object.defineProperty(instrumentedEngineApi, 'createGameClientActionTransport', {
+    value: ({ fetchImpl }) => ({
+      killSwitch,
+      readBattleState() {
+        throw new Error('the submit-boundary fixture must not poll');
+      },
+      reconcileFreshState() {
+        return { status: 'no_pending_submission' };
+      },
+      async submit() {
+        await submitGap;
+        return fetchImpl(
+          'https://demonicscans.org/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
+          { method: 'GET' }
+        );
+      }
+    })
+  });
+  Object.defineProperty(instrumentedEngineApi, 'createGameClientAutoPlayer', {
+    value: ({ transport }) => {
+      capturedTransport = transport;
+      return {
+        start() { return true; },
+        stop() { return true; },
+        tickNow() { return false; }
+      };
+    }
+  });
+  Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
+    value: instrumentedEngineApi,
+    configurable: true,
+    enumerable: true,
+    writable: false
+  });
+
+  vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(installed, 'the installable userscript bootstrap is active');
+  assert.equal(installed.getStatus().productionSubmissionEnabled, false);
+  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(installed.startShadow({
+    pageUserId: '4401',
+    myBattleSide: 'ally'
+  }), true, 'the explicit shadow session starts with pinned identity');
+  assert.ok(capturedTransport, 'the host supplies its guarded transport to the poller');
+  assert.equal(fetchCalls.length, 0, 'starting the fake poller sends no request');
+
+  const pendingSubmit = capturedTransport.submit();
+  assert.equal(fetchCalls.length, 0, 'the simulated submit remains suspended before the fetch seam');
+  assert.equal(installed.stop(), true, 'explicit Stop invalidates the live host session');
+  releaseSubmitGap();
+
+  await assert.rejects(pendingSubmit, error => {
+    assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
+      'the stale submit continuation is rejected by the host session-generation guard');
+    return true;
+  });
+  assert.equal(fetchCalls.length, 0,
+    'the delayed continuation cannot reach even the non-mutating GET sentinel');
+  assert.deepEqual(killSwitchCalls, ['browser_shadow_stop'],
+    'Stop engages the transport kill switch before the delayed continuation resumes');
+  assert.equal(installed.getStatus().shadowRunning, false);
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().productionSubmissionEnabled, false);
+  assert.equal(installed.getStatus().activationAuthorized, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0, 'the installed controller tears down after the boundary test');
+}
+
+async function main() {
   testBootstrapFailureVisibility();
   await testStopDuringAsyncSubmitBoundary();
 
