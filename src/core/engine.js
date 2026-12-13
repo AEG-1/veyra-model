@@ -220,16 +220,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     throw error;
   }
   const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
-  // Validate Oathshield against isolated snapshots before live exchange mutation.
-  for (const input of stunProcInputs.values()) {
-    if (input.oathshieldRate == null || input.recipientId == null) continue;
-    const recipient = allCombatants.find(unit => String(unit.id) === input.recipientId);
-    if (!recipient || recipient.side !== attacker.side) continue;
-    const [previewOwner, previewRecipient] = structuredClone([attacker, recipient]);
-    oathshieldOnStun(previewOwner, previewRecipient, input.oathshieldRate, 3, {
-      balanceProfile: input.balanceProfile, maxLevel: input.maxLevel
-    });
-  }
   const hasBlessedRecoveryCleanse = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecoveryCleanse');
   const blessedRecoveryCleanse = hasBlessedRecoveryCleanse ? riderOutcomes.blessedRecoveryCleanse : null;
   const hasBlessedRecoveryOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecovery');
@@ -750,6 +740,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
     retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
   const evaded = evade.triggered === true;
+  // Cache Stun trigger outcomes after evasion is known. Each uses the same
+  // fork label and probability as the later proc consumer; no parent-stream
+  // draw is added, and the exact cached result is reused below.
+  const stunProcTriggerOutcomes = new Map();
+  for (const proc of procConfig) {
+    if (!stunProcInputs.has(proc) || stunProcTriggerOutcomes.has(proc)) continue;
+    stunProcTriggerOutcomes.set(proc,
+      trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name));
+  }
   const blessedRecoveryHasAppliedOutcome = hasBlessedRecoveryOutcome
     && (blessedRecoveryOutcome.cleanse !== null || blessedRecoveryOutcome.recipientHeals.length > 0);
   if ((hasBlessedRecoveryCleanse || blessedRecoveryHasAppliedOutcome) && evade.triggered !== false) {
@@ -975,6 +974,63 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     Math.max(0, targetDamageInputPreflight - targetShieldBeforePreflight));
   const predictedTargetBlocked = sk.pierce ? 0
     : Math.min(targetShieldBeforePreflight, Math.max(0, targetDamageInputPreflight));
+
+  // Match the proc consumer's live-target gate before validating a stateful
+  // Oathshield transition. A Stun proc is skipped unless its exact sampled
+  // outcome is true, the attack was not evaded, and its recipient survives
+  // the primary hit (or retaliation when the recipient is the attacker).
+  const previewDefender = structuredClone(targetBeforeHitPreview);
+  let defenderSurvivesPrimary;
+  if (incomingAegisPreview) {
+    const recipientResult = incomingAegisPreview.recipientResult;
+    defenderSurvivesPrimary = recipientResult?.killed !== true
+      && Number.isFinite(recipientResult?.hpAfter) && recipientResult.hpAfter > 0;
+  } else {
+    applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
+      ignoreShield: !!sk.pierce, source: attacker.id || 'attacker',
+      tag: sk.name || 'attack_preflight'
+    });
+    defenderSurvivesPrimary = previewDefender.alive === true;
+  }
+
+  // Retaliation applies even to an evaded attack. Include the action HP-cost
+  // adjustment before previewing it so attacker-recipient Stun uses the same
+  // survival predicate as the later proc loop.
+  const previewAttackerAfterExchange = structuredClone(attacker);
+  if (riders.hpCostRate && previewAttackerAfterExchange.maxHP > 0) {
+    const beforeCost = Number(previewAttackerAfterExchange.hp || 0);
+    const afterCost = Math.max(1, beforeCost
+      - previewAttackerAfterExchange.maxHP * riders.hpCostRate);
+    previewAttackerAfterExchange.hp = afterCost;
+    previewAttackerAfterExchange.alive = afterCost > 0;
+  }
+  applyDamage(previewAttackerAfterExchange, retaliationCritDamage, {
+    source: defender.id || 'defender', tag: 'retaliation_preflight'
+  });
+  const attackerSurvivesExchange = previewAttackerAfterExchange.alive === true;
+
+  // Static input validity was checked before exchange processing. Only
+  // preflight the stateful shield transition for a Stun that will actually
+  // reach the real consumer; chance 0/unknown, evades and lethal hits must not
+  // be rejected for a layer that will never be granted.
+  for (const [proc, input] of stunProcInputs) {
+    if (input.oathshieldRate == null || input.recipientId == null) continue;
+    const outcome = stunProcTriggerOutcomes.get(proc);
+    if (outcome?.triggered !== true || evaded) continue;
+    const procTargetIsAttacker = proc.recipient === 'attacker';
+    const procTargetSurvives = procTargetIsAttacker
+      ? attackerSurvivesExchange : defenderSurvivesPrimary;
+    if (!procTargetSurvives) continue;
+    const recipient = allCombatants.find(unit => String(unit.id) === input.recipientId);
+    if (!recipient || recipient.side !== attacker.side) continue;
+    const previewPair = recipient === attacker
+      ? structuredClone([previewAttackerAfterExchange, previewAttackerAfterExchange])
+      : structuredClone([previewAttackerAfterExchange, recipient]);
+    const [previewOwner, previewRecipient] = previewPair;
+    oathshieldOnStun(previewOwner, previewRecipient, input.oathshieldRate, 3, {
+      balanceProfile: input.balanceProfile, maxLevel: input.maxLevel
+    });
+  }
   // Damage-derived shield riders on the captured Aegis cases use the actual
   // post-shield HP damage across both split participants. Keep the original
   // recipient-only preview available for recipient-scoped effects such as
@@ -1415,7 +1471,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Unregistered effects are not given a default chance.
   const procs = [];
   for (const proc of procConfig) {
-    const out = trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name);
+    const out = stunProcTriggerOutcomes.has(proc)
+      ? stunProcTriggerOutcomes.get(proc)
+      : trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name);
     const procTarget = proc.recipient === 'attacker' ? attacker : defender;
     let applied = null;
     if (out.triggered === true && !evaded && procTarget.alive) {
