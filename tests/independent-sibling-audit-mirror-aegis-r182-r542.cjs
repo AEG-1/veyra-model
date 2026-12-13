@@ -172,12 +172,12 @@ assert.deepEqual(scaled.formula,{
 });
 assert.equal(scaledTarget.hp,3680);
 
-// Helper defaults are explicit implementation behavior. Missing optional
-// factors receive their maintained defaults; a present zero remains a valid
-// zero factor and is not conflated with an absent or malformed base.
+// The counter-specific multiplier is caller-supplied; only the separate
+// outgoing/target/global interaction factors retain their declared defaults.
 const defaultTarget = damageTarget({ id: 'default-factor-target', hp: 100, maxHP: 100 });
 const defaultFactors = api.effects.mirrorAegisCounter({
  balancedDamageBase: 2,
+ counterMultiplier: 10,
  target: defaultTarget
 });
 assert.equal(defaultFactors.input, 10);
@@ -191,15 +191,14 @@ assert.deepEqual(defaultFactors.formula, {
 });
 assert.equal(defaultTarget.hp, 90);
 
-// Destructuring defaults intentionally apply to explicitly undefined optional
-// factors as well as omitted properties. This differs from the required
-// balancedDamageBase, for which an explicitly undefined value rejects below.
+// The standard interaction modifiers keep their explicit helper defaults,
+// while the unknown counter-specific multiplier is now mandatory.
 const undefinedOptionalTarget = damageTarget({
  id: 'undefined-optional-factors-target', hp: 100, maxHP: 100
 });
 const undefinedOptionalFactors = api.effects.mirrorAegisCounter({
  balancedDamageBase: 2,
- counterMultiplier: undefined,
+ counterMultiplier: 10,
  outgoingMultiplier: undefined,
  targetDamageTakenMultiplier: undefined,
  globalDamageMultiplier: undefined,
@@ -208,6 +207,56 @@ const undefinedOptionalFactors = api.effects.mirrorAegisCounter({
 assert.equal(undefinedOptionalFactors.input, 10);
 assert.deepEqual(undefinedOptionalFactors.formula, defaultFactors.formula);
 assert.equal(undefinedOptionalTarget.hp, 90);
+
+// Missing, inherited, accessor-backed or undefined counterMultiplier is not
+// interpreted as the old 10 default, and invalid contexts leave the recipient unchanged.
+const missingCounterTarget = damageTarget({ id: 'missing-counter-target', hp: 100, maxHP: 100 });
+const missingCounterBefore = structuredClone(missingCounterTarget);
+assert.throws(
+ () => api.effects.mirrorAegisCounter({ balancedDamageBase: 100, target: missingCounterTarget }),
+ error => error.code === 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_REQUIRED'
+);
+assert.deepEqual(missingCounterTarget, missingCounterBefore);
+
+const undefinedCounterTarget = damageTarget({ id: 'undefined-counter-target', hp: 100, maxHP: 100 });
+const undefinedCounterBefore = structuredClone(undefinedCounterTarget);
+assert.throws(
+ () => api.effects.mirrorAegisCounter({
+  balancedDamageBase: 100, counterMultiplier: undefined, target: undefinedCounterTarget
+ }),
+ error => error.code === 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID'
+);
+assert.deepEqual(undefinedCounterTarget, undefinedCounterBefore);
+
+const inheritedCounterTarget = damageTarget({ id: 'inherited-counter-target', hp: 100, maxHP: 100 });
+const inheritedCounterBefore = structuredClone(inheritedCounterTarget);
+const inheritedCounterOptions = Object.assign(
+ Object.create({ counterMultiplier: 10 }),
+ { balancedDamageBase: 100, target: inheritedCounterTarget }
+);
+assert.throws(
+ () => api.effects.mirrorAegisCounter(inheritedCounterOptions),
+ error => error.code === 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_REQUIRED'
+);
+assert.deepEqual(inheritedCounterTarget, inheritedCounterBefore);
+
+const accessorCounterTarget = damageTarget({ id: 'accessor-counter-target', hp: 100, maxHP: 100 });
+const accessorCounterBefore = structuredClone(accessorCounterTarget);
+let counterGetterReads = 0;
+const accessorCounterOptions = { balancedDamageBase: 100, target: accessorCounterTarget };
+Object.defineProperty(accessorCounterOptions, 'counterMultiplier', {
+ enumerable: true,
+ get() {
+  counterGetterReads += 1;
+  return 10;
+ }
+});
+assert.throws(
+ () => api.effects.mirrorAegisCounter(accessorCounterOptions),
+ error => error.code === 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID'
+);
+assert.equal(counterGetterReads, 0, 'counter multiplier accessor must not execute during input validation');
+assert.deepEqual(accessorCounterTarget, accessorCounterBefore);
 
 const zeroTarget = damageTarget({ id: 'explicit-zero-target', hp: 100, maxHP: 100 });
 const zeroBefore = structuredClone(zeroTarget);
@@ -224,7 +273,7 @@ assert.deepEqual(zeroTarget, zeroBefore,
 const missingBaseTarget = damageTarget({ id: 'missing-base-target', hp: 100, maxHP: 100 });
 const missingBaseBefore = structuredClone(missingBaseTarget);
 assert.throws(
- () => api.effects.mirrorAegisCounter({ target: missingBaseTarget }),
+ () => api.effects.mirrorAegisCounter({ counterMultiplier: 10, target: missingBaseTarget }),
  TypeError,
  'an absent balanced base must not be silently treated as zero'
 );
@@ -252,6 +301,7 @@ const shieldTarget = api.effects.makeCombatant({
 });
 const shieldedCounter = api.effects.mirrorAegisCounter({
  balancedDamageBase: 2,
+ counterMultiplier: 10,
  target: shieldTarget
 });
 assert.equal(shieldedCounter.input, 10);
@@ -273,6 +323,7 @@ const invalidFactorCases = [
  ['balancedDamageBase', Infinity],
  ['balancedDamageBase', -Infinity],
  ['balancedDamageBase', {}],
+ ['counterMultiplier', undefined],
  ['counterMultiplier', true],
  ['counterMultiplier', '10'],
  ['counterMultiplier', null],
@@ -301,6 +352,7 @@ for (const [index, [factor, value]] of invalidFactorCases.entries()) {
  assert.throws(
   () => api.effects.mirrorAegisCounter({
    balancedDamageBase: 100,
+   counterMultiplier: 10,
    target,
    [factor]: value
   }),
@@ -325,6 +377,8 @@ assert.throws(
 assert.deepEqual(overflowTarget, overflowBefore,
  'overflow rejection must leave the target unchanged');
 
-assert.throws(()=>api.effects.mirrorAegisCounter({balancedDamageBase:100,target:null}),TypeError);
+assert.throws(()=>api.effects.mirrorAegisCounter({
+ balancedDamageBase: 100, counterMultiplier: 10, target: null
+}),TypeError);
 
-console.log('R542 Mirror Aegis R182 audit passed: 15 exact Runic Energy 5v5 target siblings; Arcane Charge and 1v1 quarantined; standalone helper default/zero/half-up/shield and malformed-factor/overflow boundaries pass; no attack Engine integration or historical source-field mapping, trigger, activation or target-selection claim; Tier 1 only');
+console.log('R542 Mirror Aegis R182 audit passed: 15 exact Runic Energy 5v5 target siblings; Arcane Charge and 1v1 quarantined; standalone helper explicit counter-factor/zero/half-up/shield and malformed-factor/overflow boundaries pass; no attack Engine integration or historical source-field mapping, trigger, activation or target-selection claim; Tier 1 only');

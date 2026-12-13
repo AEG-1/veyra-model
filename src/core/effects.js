@@ -1353,8 +1353,42 @@ function decimalProductRoundHalfUp(...factors) {
   return Number(rounded);
 }
 
-function mirrorAegisCounter({ balancedDamageBase, counterMultiplier = 10, outgoingMultiplier = 1,
-  targetDamageTakenMultiplier = 1, globalDamageMultiplier = 0.5, target }) {
+function mirrorAegisCounter(options) {
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('Mirror Aegis requires an options object with an explicit counterMultiplier');
+  }
+  // Historical counter_multiplier observations are only a candidate helper
+  // analogue. Do not silently substitute the previous model default (10) when
+  // a caller has no value, inherits one, or supplies it through an accessor.
+  const counterMultiplierDescriptor = Object.getOwnPropertyDescriptor(options, 'counterMultiplier');
+  if (!counterMultiplierDescriptor) {
+    const error = new TypeError('Mirror Aegis requires an explicit own counterMultiplier data property');
+    error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_REQUIRED';
+    error.field = 'counterMultiplier';
+    throw error;
+  }
+  if (!Object.prototype.hasOwnProperty.call(counterMultiplierDescriptor, 'value')) {
+    const error = new TypeError('Mirror Aegis counterMultiplier must be an own data property');
+    error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID';
+    error.field = 'counterMultiplier';
+    throw error;
+  }
+  const counterMultiplier = counterMultiplierDescriptor.value;
+  if (typeof counterMultiplier !== 'number' || !Number.isFinite(counterMultiplier)
+      || counterMultiplier < 0) {
+    const error = new TypeError('Mirror Aegis counterMultiplier must be a finite nonnegative number');
+    error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID';
+    error.field = 'counterMultiplier';
+    throw error;
+  }
+
+  const {
+    balancedDamageBase,
+    outgoingMultiplier = 1,
+    targetDamageTakenMultiplier = 1,
+    globalDamageMultiplier = 0.5,
+    target
+  } = options;
   if (!target || typeof target !== 'object') throw new TypeError('Mirror Aegis requires a target combatant');
   const damageInput = decimalProductRoundHalfUp(
     balancedDamageBase, counterMultiplier, outgoingMultiplier,
