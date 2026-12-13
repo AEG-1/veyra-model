@@ -126,7 +126,7 @@ assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
 // R420 rich descriptor metadata may preserve numeric strings for diagnostics,
 // but object/function values must never reach Number(), where they can execute
 // caller-controlled Symbol.toPrimitive/toString or Proxy get hooks.
-const R420DescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const R420DescriptorMetadata = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 
 for (const [field, path] of [
   ['rate', 'me.skills[3].rate'],
