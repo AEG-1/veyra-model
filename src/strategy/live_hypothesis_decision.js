@@ -477,15 +477,35 @@ function scoreLiveCandidatesAcrossHypotheses({
   const second = rankedCandidates[1] || null;
   const uniqueMaximin = robustCoverageComplete
     && Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
+  const uniqueModeledMaximin = Boolean(best
+    && (!second || best.evaluatedMinimumScore > second.evaluatedMinimumScore));
   const bestAcrossWorlds = worldBestHandles.length === hypothesisSet.scenarios.length
     && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0]);
   const recommendation = !scenarioCoverageComplete ? {
     status: 'withheld_incomplete_hypothesis_scenario_coverage',
     candidateHandle: null,
     liveSubmissionAuthorized: false
-  } : !mechanicCoverageComplete ? {
-    status: 'withheld_unmodeled_mechanic_state',
+  } : !mechanicCoverageComplete && hypothesisSet.scenarios.length < 2 ? {
+    status: 'baseline_diagnostic_only_unmodeled_mechanics',
     candidateHandle: null,
+    modeledWorldCount: hypothesisSet.scenarios.length,
+    unmodeledMechanics: coverage.unmodeledMechanics || [],
+    liveSubmissionAuthorized: false
+  } : !mechanicCoverageComplete && !uniqueModeledMaximin ? {
+    status: 'withheld_conditional_maximin_tie_with_unmodeled_mechanics',
+    candidateHandle: null,
+    modeledWorldCount: hypothesisSet.scenarios.length,
+    unmodeledMechanics: coverage.unmodeledMechanics || [],
+    liveSubmissionAuthorized: false
+  } : !mechanicCoverageComplete ? {
+    status: 'conditional_candidate_with_unmodeled_mechanics',
+    candidateHandle: best.candidateHandle,
+    conditionalModeledScore: best.evaluatedMinimumScore,
+    uniquelyBestInEveryModeledWorld: bestAcrossWorlds,
+    mechanicCoverageComplete: false,
+    modeledWorldCount: hypothesisSet.scenarios.length,
+    unmodeledMechanics: coverage.unmodeledMechanics || [],
+    qualification: 'conditional_on_enumerated_mechanics_unmodeled_states_remain',
     liveSubmissionAuthorized: false
   } : !uniqueMaximin ? {
     status: 'withheld_maximin_tie',
@@ -521,6 +541,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       },
       mechanicCoverage: {
         complete: mechanicCoverageComplete,
+        rankingScope: mechanicCoverageComplete ? 'all_enumerated_mechanics' : 'enumerated_mechanics_only_unmodeled_states_remain',
         unmodeledMechanics: coverage.unmodeledMechanics || []
       },
       assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
