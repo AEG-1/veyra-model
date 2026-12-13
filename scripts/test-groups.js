@@ -70,6 +70,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/strategic-observable-hypothesis-scenario-r267.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
+    'tests/game-client-state-roster-own-data-contract.cjs',
     'tests/headless-runtime-smoke.cjs'
   ]),
   'browser-userscript': Object.freeze([
