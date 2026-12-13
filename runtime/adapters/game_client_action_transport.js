@@ -445,9 +445,9 @@ function snapshotLiveRosterRow(row, side, slot) {
   const resourceName = projectLiveRosterText(
     read('advanced_resource_name'), rowPath + '.advanced_resource_name');
   const advancedClassName = read('advanced_class_name');
-  const role = read('role');
   const className = advancedClassName != null && String(advancedClassName).trim() !== ''
-    ? String(advancedClassName) : projectLiveRosterText(role, rowPath + '.role');
+    ? String(advancedClassName)
+    : projectLiveRosterText(read('role'), rowPath + '.role');
   return Object.freeze({
     key, side, alive, hp, maxHP, shield, tokens, resource, resourceMax, resourceName, className
   });
@@ -472,7 +472,7 @@ function snapshotLiveRosterByBattleKey(payload) {
       const live = snapshotLiveRosterRow(row, side, slot);
       if (liveUnitsByKey.has(live.key)) {
         fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY',
-          'a live battle key is duplicated in the same-response roster', { path: slotPath + '.key' });
+          `live battle key ${live.key} is duplicated`, { key: live.key });
       }
       liveUnitsByKey.set(live.key, live);
     }
