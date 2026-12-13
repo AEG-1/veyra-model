@@ -271,6 +271,58 @@ assert.equal(empty.scenarios.length, 0);
 assert.equal(empty.coverage.unmodeledGroups[0].disposition, 'not_modeled_no_valid_options');
 assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtections, undefined);
 
+// R267 keeps the coupled Bleed state as one supported patch operation.
+{
+  const bleedWorlds = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'bleed-paired-state',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'bleed-recipient',
+      rationale: 'Current Bleed stack and duration are not observed by the baseline.',
+      evidenceRefs: ['fixture://r246-bleed-log'],
+      options: [
+        {
+          id: 'baseline-unresolved',
+          assumption: 'Preserve both missing Bleed fields in the source baseline.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'expired',
+          assumption: 'Simulator alternative: both Bleed fields are zero.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['bleedStacks', 'bleedTurns'],
+            op: 'set',
+            value: { bleedStacks: 0, bleedTurns: 0 }
+          }]
+        },
+        {
+          id: 'active',
+          assumption: 'Simulator alternative: two stacks and one remaining owner turn.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['bleedStacks', 'bleedTurns'],
+            op: 'set',
+            value: { bleedStacks: 2, bleedTurns: 1 }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(bleedWorlds.coverage.generatedScenarioCount, 3);
+  assert.equal(bleedWorlds.hiddenStateSet.complete, false);
+  assert.equal(bleedWorlds.coverage.probabilitiesAssigned, false);
+  assert.deepEqual(bleedWorlds.scenarios.map(world => {
+    const unit = world.initialState.find(row => row.id === 'ally-2');
+    return Object.hasOwn(unit, 'bleedStacks') ? [unit.bleedStacks, unit.bleedTurns] : 'baseline';
+  }), ['baseline', [0, 0], [2, 1]]);
+  assert.equal(Object.hasOwn(baseline.initialState.find(row => row.id === 'ally-2'), 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(baseline.initialState.find(row => row.id === 'ally-2'), 'bleedTurns'), false);
+}
+
 console.log('R267 hypothesis scenario contract passed');
 
 
