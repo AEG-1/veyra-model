@@ -229,18 +229,41 @@ for (const field of ['hp', 'username', 'advanced_resource', 'effects']) {
 
 // Object-valued source fields cannot run caller-controlled string/numeric
 // coercion while constructing the current-viewer roster.
-for (const [field, path] of [
-  ['key', 'teams.ally.players_by_num.1.key'],
-  ['hp', 'teams.enemy.players_by_num.1.hp'],
-  ['alive', 'teams.enemy.players_by_num.1.alive'],
-  ['role', 'teams.enemy.players_by_num.1.role']
-]) {
+// Identity objects are rejected by type before any conversion. Numeric
+// object metadata preserves the existing invalid-number diagnostic; ordinary
+// object text values use the legacy "[object Object]" result without invoking
+// the object's coercion hooks.
+{
   const payload = battlePayload();
   const counter = { count: 0 };
-  payload.teams[field === 'key' ? 'ally' : 'enemy'].players_by_num['1'][field] =
-    coercionSentinel(counter, field);
-  assertRefused(payload, path, field === 'alive' ? 'object' : 'custom_coercion');
-  assert.equal(counter.count, 0, field + ' coercion hook must not execute');
+  payload.teams.ally.players_by_num['1'].key = coercionSentinel(counter, 'battle key');
+  assertRefused(payload, 'teams.ally.players_by_num.1.key', 'object');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].hp = coercionSentinel(counter, 'roster hp');
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.hp'
+  );
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].alive = coercionSentinel(counter, 'alive');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.alive', 'object');
+  assert.equal(counter.count, 0);
+}
+{
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  payload.teams.enemy.players_by_num['1'].role = coercionSentinel(counter, 'role');
+  assert.equal(normalize(payload).teams.enemy[0].role, '[object Object]');
+  assert.equal(counter.count, 0);
 }
 {
   const payload = battlePayload();
@@ -248,8 +271,8 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     label: coercionSentinel(counter, 'effect label')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'custom_coercion');
-  assert.equal(counter.count, 0, 'effect label coercion hook must not execute');
+  assert.equal(normalize(payload).teams.enemy[0].effects[0].label, '[object Object]');
+  assert.equal(counter.count, 0);
 }
 {
   const payload = battlePayload();
@@ -257,8 +280,77 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     turns: coercionSentinel(counter, 'effect turns')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'custom_coercion');
-  assert.equal(counter.count, 0, 'effect turns coercion hook must not execute');
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.effects[0].turns'
+  );
+  assert.equal(counter.count, 0);
+}
+
+// A Proxy may claim an ordinary object prototype and expose no coercion
+// descriptors while still trapping [[Get]]. Text and numeric projections
+// canonicalize/reject objects without invoking that trap.
+{
+  const payload = battlePayload();
+  let getTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        getTrapCalls += 1;
+        throw new Error('Proxy coercion get trap must not execute');
+      }
+      return undefined;
+    }
+  });
+  payload.teams.enemy.players_by_num['1'].role = proxy;
+  assert.equal(normalize(payload).teams.enemy[0].role, '[object Object]');
+  assert.equal(getTrapCalls, 0);
+}
+{
+  const payload = battlePayload();
+  let getTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        getTrapCalls += 1;
+        throw new Error('Proxy numeric coercion get trap must not execute');
+      }
+      return undefined;
+    }
+  });
+  payload.teams.enemy.players_by_num['1'].hp = proxy;
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.hp'
+  );
+  assert.equal(getTrapCalls, 0);
+}
+
+// Reflection traps are allowed to execute, but their thrown value is never
+// inspected for fields such as "code" while normalizing the failure.
+{
+  const payload = battlePayload();
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('thrown error code getter must not execute');
+    }
+  });
+  const original = payload.teams.enemy.players_by_num['1'];
+  const proxyRow = new Proxy(original, {
+    getPrototypeOf() { throw thrown; }
+  });
+  payload.teams.enemy.players_by_num['1'] = proxyRow;
+  assertRefused(
+    payload,
+    'teams.enemy.players_by_num.1.effects',
+    'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0);
 }
 
 // An ordinary-looking Proxy cannot smuggle executable coercion through
