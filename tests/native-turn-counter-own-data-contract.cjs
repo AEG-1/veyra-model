@@ -113,4 +113,268 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assertRejectedWithoutOwnerStartMutation(actor, 'oathShieldCooldown', 'invalid_value');
 }
 
+
+// The DoT owner-phase marker is an own Boolean data field, not an inherited
+// or accessor-backed switch that can forge whether durations are consumed.
+function assertPhaseMarkerError(error, code, reason) {
+  assert.equal(error?.code, code);
+  assert.equal(error?.field, 'dotOwnerStartTicksApplied');
+  assert.equal(error?.reason, reason);
+}
+
+for (const [label, define] of [
+  ['own-accessor', actor => {
+    let getterCalls = 0;
+    Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return false; }
+    });
+    return () => getterCalls;
+  }],
+  ['inherited-accessor', actor => {
+    delete actor.dotOwnerStartTicksApplied;
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(actor));
+    Object.defineProperty(prototype, 'dotOwnerStartTicksApplied', {
+      configurable: true,
+      get() { getterCalls += 1; return false; }
+    });
+    Object.setPrototypeOf(actor, prototype);
+    return () => getterCalls;
+  }]
+]) {
+  const actor = makeActor('native-dot-phase-' + label, { poisonTurns: 1 });
+  const getterCalls = define(actor);
+  assert.throws(() => effects.tickStartOfOwnerTurn(actor), error => {
+    assertPhaseMarkerError(error, 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID',
+      label === 'own-accessor' ? 'accessor' : 'missing_own_data');
+    return true;
+  });
+  assert.equal(getterCalls(), 0, label + ': phase-marker getter must not execute');
+  assert.equal(actor.hp, 1000, label + ': invalid phase marker rejects before DOT damage');
+  assert.equal(actor.poisonTurns, 1, label + ': invalid phase marker preserves the Poison clock');
+}
+
+{
+  const actor = makeActor('native-dot-phase-invalid-type', { poisonTurns: 1 });
+  actor.dotOwnerStartTicksApplied = 1;
+  assert.throws(() => effects.tickStartOfOwnerTurn(actor), error => {
+    assertPhaseMarkerError(error, 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID', 'invalid_value');
+    return true;
+  });
+  assert.equal(actor.hp, 1000);
+  assert.equal(actor.poisonTurns, 1);
+}
+
+{
+  const actor = makeActor('native-dot-phase-non-writable-start', { poisonTurns: 1 });
+  Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+    configurable: true, enumerable: true, writable: false, value: false
+  });
+  assert.throws(() => effects.tickStartOfOwnerTurn(actor), error => {
+    assertPhaseMarkerError(error, 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID', 'not_writable');
+    return true;
+  });
+  assert.equal(actor.hp, 1000, 'non-writable marker rejects before the owner-start DOT tick');
+  assert.equal(actor.poisonTurns, 1);
+}
+
+{
+  const actor = makeActor('native-dot-phase-start-proxy', { poisonTurns: 1 });
+  let descriptorCalls = 0, getCalls = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'dotOwnerStartTicksApplied') {
+        descriptorCalls += 1;
+        throw new Error('private owner-start phase descriptor detail');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'dotOwnerStartTicksApplied') getCalls += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(() => effects.tickStartOfOwnerTurn(proxy), error => {
+    assertPhaseMarkerError(error, 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID', 'reflection_failure');
+    return true;
+  });
+  assert.equal(descriptorCalls, 1);
+  assert.equal(getCalls, 0, 'raw phase marker must not be read through Proxy [[Get]]');
+  assert.equal(actor.hp, 1000);
+  assert.equal(actor.poisonTurns, 1);
+}
+
+// Owner-end must capture the same phase value before touching any counter or
+// latch. In particular, a non-writable true marker cannot fail after Poison,
+// Burn or Bleed has already advanced.
+for (const [label, configure, expectedReason] of [
+  ['own-accessor', actor => {
+    let getterCalls = 0;
+    Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return true; }
+    });
+    return () => getterCalls;
+  }, 'accessor'],
+  ['non-writable-true', actor => {
+    Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+      configurable: true, enumerable: true, writable: false, value: true
+    });
+    return () => 0;
+  }, 'not_writable']
+]) {
+  const actor = makeActor('native-dot-owner-end-' + label, {
+    poisonTurns: 1, burnTurns: 1, burnDamagePenaltyActive: true,
+    burnActionPending: true, bleedStacks: 1, bleedTurns: 1,
+    miracleThreadHealCut: 1, oathShieldCooldown: 2,
+    dotOwnerStartTicksApplied: true
+  });
+  const getterCalls = configure(actor);
+  assert.throws(() => effects.advanceOwnerTurn(actor), error => {
+    assertPhaseMarkerError(error, 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID', expectedReason);
+    return true;
+  });
+  assert.equal(getterCalls(), 0, label + ': phase-marker getter must not execute');
+  assert.equal(actor.poisonTurns, 1);
+  assert.equal(actor.burnTurns, 1);
+  assert.equal(actor.burnDamagePenaltyActive, true);
+  assert.equal(actor.burnActionPending, true);
+  assert.equal(actor.bleedStacks, 1);
+  assert.equal(actor.bleedTurns, 1);
+  assert.equal(actor.miracleThreadHealCut, 1);
+  assert.equal(actor.oathShieldCooldown, 2);
+}
+
+{
+  const actor = makeActor('native-dot-owner-end-proxy', {
+    poisonTurns: 1, dotOwnerStartTicksApplied: true
+  });
+  let descriptorCalls = 0, getCalls = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'dotOwnerStartTicksApplied') {
+        descriptorCalls += 1;
+        throw new Error('private owner-end phase descriptor detail');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'dotOwnerStartTicksApplied') getCalls += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error => {
+    assertPhaseMarkerError(error, 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID', 'reflection_failure');
+    return true;
+  });
+  assert.equal(descriptorCalls, 1);
+  assert.equal(getCalls, 0);
+  assert.equal(actor.poisonTurns, 1);
+}
+
+{
+  const actor = makeActor('native-dot-owner-end-false-readonly', {
+    dotOwnerStartTicksApplied: false, oathShieldCooldown: 1
+  });
+  Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+    configurable: true, enumerable: true, writable: false, value: false
+  });
+  const result = effects.advanceOwnerTurn(actor);
+  assert.equal(actor.oathShieldCooldown, 0,
+    'owner-end may advance unrelated owner clocks when the false phase marker is not written');
+  assert.equal(result.dotOwnerStartTicksApplied, false);
+}
+
+// Native prepare/finalize use the shared descriptor reader and a detached
+// Boolean, preserving the phase guard without ordinary property reads.
+for (const [label, configure, expectedReason] of [
+  ['own-accessor', actor => {
+    let getterCalls = 0;
+    Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return false; }
+    });
+    return () => getterCalls;
+  }, 'accessor'],
+  ['inherited-accessor', actor => {
+    delete actor.dotOwnerStartTicksApplied;
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(actor));
+    Object.defineProperty(prototype, 'dotOwnerStartTicksApplied', {
+      configurable: true,
+      get() { getterCalls += 1; return false; }
+    });
+    Object.setPrototypeOf(actor, prototype);
+    return () => getterCalls;
+  }, 'missing_own_data'],
+  ['invalid-type', actor => { actor.dotOwnerStartTicksApplied = 1; return () => 0; }, 'invalid_value'],
+  ['non-writable', actor => {
+    Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+      configurable: true, enumerable: true, writable: false, value: false
+    });
+    return () => 0;
+  }, 'not_writable']
+]) {
+  const actor = makeActor('native-dot-phase-native-' + label, { poisonTurns: 1 });
+  const getterCalls = configure(actor);
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error?.code, 'NATIVE_TURN_DOT_PHASE_STATE_INVALID');
+    assert.equal(error.field, 'dotOwnerStartTicksApplied');
+    assert.equal(error.reason, expectedReason);
+    return true;
+  });
+  assert.equal(getterCalls(), 0, label + ': native lifecycle must not invoke phase-marker getter');
+  assert.equal(actor.hp, 1000, label + ': rejected native phase marker performs no owner-start damage');
+  assert.equal(actor.poisonTurns, 1);
+}
+
+{
+  const actor = makeActor('native-dot-phase-native-proxy', { poisonTurns: 1 });
+  let descriptorCalls = 0, getCalls = 0;
+  const proxy = new Proxy(actor, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'dotOwnerStartTicksApplied') {
+        descriptorCalls += 1;
+        throw new Error('private native owner-start marker descriptor detail');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'dotOwnerStartTicksApplied') getCalls += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(() => prepare(proxy), error => {
+    assert.equal(error?.code, 'NATIVE_TURN_DOT_PHASE_STATE_INVALID');
+    assert.equal(error.field, 'dotOwnerStartTicksApplied');
+    assert.equal(error.reason, 'reflection_failure');
+    return true;
+  });
+  assert.equal(descriptorCalls, 1);
+  assert.equal(getCalls, 0);
+  assert.equal(actor.hp, 1000);
+  assert.equal(actor.poisonTurns, 1);
+}
+
+{
+  const actor = makeActor('native-dot-phase-finalize-accessor', {
+    dotOwnerStartTicksApplied: true, poisonTurns: 1
+  });
+  let getterCalls = 0;
+  Object.defineProperty(actor, 'dotOwnerStartTicksApplied', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return true; }
+  });
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+  assert.throws(() => lifecycle.finalizeActorTurn([actor], actor.id), error => {
+    assert.equal(error?.code, 'NATIVE_TURN_DOT_PHASE_STATE_INVALID');
+    assert.equal(error.field, 'dotOwnerStartTicksApplied');
+    assert.equal(error.reason, 'accessor');
+    return true;
+  });
+  assert.equal(getterCalls, 0);
+  assert.equal(actor.poisonTurns, 1);
+}
+
 console.log('Native turn counter own-data contract passed: own data values validate; own/inherited accessors and Proxy descriptor failures reject without getter execution or owner-start mutation.');

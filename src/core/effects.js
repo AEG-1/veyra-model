@@ -1415,7 +1415,9 @@ function tickStartOfOwnerTurn(unit, { burnOutgoingPenaltyForAction = false } = {
   const events = [];
   if (!unit.alive) return events;
   const poisonStatus = inspectPoisonStatus(unit);
-  // R338 explicit phase marker; owner-end consumes this exact prepared turn.
+  // The marker is a phase boundary, not a convenience flag: validate the
+  // own Boolean data descriptor and its destination before any DOT damage.
+  inspectDotOwnerStartTicksApplied(unit, { requireWritable: true });
   unit.dotOwnerStartTicksApplied = true;
   // Captured target-owned DOT order: Frostfire → Poison → Burn → Bleed.
   // Black Sky rain is caster-owned and is resolved separately by
@@ -3129,6 +3131,35 @@ function consumeStunOnOwnerTurn(unit) {
   unit.stunTurns = Math.max(0, unit.stunTurns - 1);
   return { skipped: true, remaining: unit.stunTurns };
 }
+function inspectDotOwnerStartTicksApplied(unit, {
+  requireWritable = false,
+  requireWritableWhenTrue = false,
+  errorCode = 'STRATEGY_DOT_OWNER_PHASE_STATE_INVALID'
+} = {}) {
+  const field = 'dotOwnerStartTicksApplied';
+  const fail = reason => {
+    const error = new TypeError('DoT owner-start phase marker must be an own boolean data property');
+    error.code = errorCode;
+    error.field = field;
+    error.reason = reason;
+    throw error;
+  };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (!descriptor) fail('missing_own_data');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  const value = descriptor.value;
+  if (typeof value !== 'boolean') fail('invalid_value');
+  const writable = descriptor.writable === true;
+  if ((requireWritable || (requireWritableWhenTrue && value === true)) && !writable) {
+    fail('not_writable');
+  }
+  return { value, writable };
+}
 function inspectMiracleThreadHealCut(unit) {
   const field = 'miracleThreadHealCut';
   const fail = reason => {
@@ -3205,7 +3236,10 @@ function advanceOwnerTurn(unit) {
     bleedTurns: bleedTurnsBefore,
     bleedStacks: bleedStacksBefore
   };
-  const dotOwnerTurnWasPrepared = unit.dotOwnerStartTicksApplied === true;
+  // Owner-end consumes only the detached phase value. A prepared marker also
+  // needs a writable own destination before any counter/latch is changed.
+  const dotOwnerPhase = inspectDotOwnerStartTicksApplied(unit, { requireWritableWhenTrue: true });
+  const dotOwnerTurnWasPrepared = dotOwnerPhase.value;
   const burnTurnsAfter = dotOwnerTurnWasPrepared && burnTurnsBefore > 0
     ? burnTurnsBefore - 1 : burnTurnsBefore;
   const bleedTurnsAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0
@@ -3300,7 +3334,7 @@ function advanceOwnerTurn(unit) {
     oathShieldLayer: unit.oathShieldLayer ? { ...unit.oathShieldLayer } : null,
     burnActionPending: unit.burnActionPending,
     dotDurationClock: dotOwnerTurnWasPrepared ? 'recipient_owner_turn_end' : 'owner_start_not_applied',
-    dotDurationBefore, dotDurationAfter, dotOwnerStartTicksApplied: unit.dotOwnerStartTicksApplied === true,
+    dotDurationBefore, dotDurationAfter, dotOwnerStartTicksApplied: dotOwnerTurnWasPrepared ? false : dotOwnerPhase.value,
     partyArmorPenTurns: unit.partyArmorPenTurns || 0,
     partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd === true,
     partyArmorPenApplierId: unit.partyArmorPenApplierId ?? null,
@@ -3607,7 +3641,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
 module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
-  addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, tickStartOfOwnerTurn, tickBurnWhenDue,
+  addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   finalWishBurst, meteorCast, resolveMeteorAtTurnStart, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
