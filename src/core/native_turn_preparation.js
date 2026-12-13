@@ -402,10 +402,21 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
           actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
         });
     }
-    if (typeof target.poisonTurns !== 'number' || !Number.isInteger(target.poisonTurns) || target.poisonTurns < 0) {
+    const hasPoisonTurns = Object.prototype.hasOwnProperty.call(target, 'poisonTurns');
+    const hasPoisonedFlag = Object.prototype.hasOwnProperty.call(target, 'poisoned');
+    if (!hasPoisonTurns && !hasPoisonedFlag) {
       fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
-        `${target.id}.poisonTurns must be explicit for the poison-sensitive Black Sky rain multiplier`, {
-          actorId: String(actor.id), targetId: String(target.id), field: 'poisonTurns', value: target.poisonTurns
+        `${target.id} requires explicit Poison state for the Black Sky rain multiplier`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'poisonTurns|poisoned'
+        });
+    }
+    try {
+      effects.isPoisonActive(target);
+    } catch (error) {
+      fail('NATIVE_TURN_BLACK_SKY_INPUT_INVALID',
+        `${target.id} has invalid or conflicting Poison state for the Black Sky rain multiplier`, {
+          actorId: String(actor.id), targetId: String(target.id), field: 'poisonTurns|poisoned',
+          causeCode: error && error.code || null
         });
     }
     if (typeof target.shield !== 'number' || !Number.isFinite(target.shield) || target.shield < 0
@@ -1275,8 +1286,6 @@ function createNativeTurnLifecycle({
             actorId: String(actor.id), expectedEvents: liveEnemies.length, result
           });
       }
-      const liveEnemyIds = new Set(liveEnemies.map(target => String(target.id)));
-      const seenTargetIds = new Set();
       chaosEruptionEvents = result.events.map(event => {
         const targetId = typeof event?.targetId === 'string' ? event.targetId : '';
         if (!targetId || !liveEnemyIds.has(targetId) || seenTargetIds.has(targetId)) {

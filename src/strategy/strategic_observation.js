@@ -8,7 +8,7 @@
 
 const PUBLIC_UNIT_FIELDS = Object.freeze([
   'class', 'role', 'hp', 'maxHP', 'alive', 'shield', 'tokens', 'tokensMax', 'resource',
-  'resourceMax', 'damageDealt', 'poisonTurns', 'bleedStacks', 'bleedTurns',
+  'resourceMax', 'damageDealt', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'burnTurns', 'stunTurns', 'tauntTurnsRemaining', 'debuffCount', 'effects', 'frostfireEffects'
 ]);
 

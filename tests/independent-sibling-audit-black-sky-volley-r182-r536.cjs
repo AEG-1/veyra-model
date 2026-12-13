@@ -143,7 +143,8 @@ function cast(rig,seed){
  return {owner,enemies,result,rainEvents:result.riderEvents.filter(e=>e.effect==='black_sky_rain')};
 }
 const rig=makeRosterWithOwner();
-rig[1].poisonTurns=2; // poisoned at cast; later cleared before the first tick
+rig[1].poisoned=true;
+delete rig[1].poisonTurns; // legacy boolean-only status is explicit, but has no DOT clock
 const firstCast=cast(rig,53620);
 assert.equal(firstCast.result.damage.evasion.triggered,false);
 assert.ok(firstCast.result.damage.target.dealt>0);
@@ -175,7 +176,7 @@ assert.ok(secondCast.owner.blackSkyRainQueue.every(x=>x.turnsRemaining===2));
 
 // Poison is read at tick time, not frozen into the stored base damage:
 // enemy-1 is cleansed after cast; enemy-2 becomes poisoned after cast.
-rig[1].poisonTurns=0;
+rig[1].poisoned=false;
 rig[2].poisonTurns=3;
 const lifecycle=api.nativeTurnPreparation.createNativeTurnLifecycle();
 const firstStart=lifecycle.prepareActorTurn(rig,firstCast.owner.id);
@@ -194,6 +195,7 @@ lifecycle.finalizeActorTurn(rig,firstCast.owner.id);
 firstCast.owner.dotOwnerStartTicksApplied=false;
 // Reverse the poison condition before the second owner-start tick.
 rig[1].poisonTurns=2;
+rig[1].poisoned=true;
 rig[2].poisonTurns=0;
 const secondStart=lifecycle.prepareActorTurn(rig,firstCast.owner.id);
 assert.ok(secondStart.statusPhaseOrder.includes('black_sky_rain_tick'));
@@ -227,5 +229,13 @@ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareA
 const missingOwner=makeQueuedOwner('missing-enemy');
 assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn([missingOwner],missingOwner.id),
  error=>error.code==='NATIVE_TURN_BLACK_SKY_TARGET_INVALID');
+const conflictingOwner=makeQueuedOwner('conflicting-enemy');
+const conflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
+conflictingTarget.poisonTurns=1;
+conflictingTarget.poisoned=false;
+assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn(
+ [conflictingOwner,conflictingTarget],conflictingOwner.id),
+ error=>error.code==='NATIVE_TURN_BLACK_SKY_INPUT_INVALID'
+ && error.causeCode==='STRATEGY_POISON_STATUS_STATE_CONFLICT');
 
 console.log('R536 Black Sky Volley R182 audit passed: 15 exact Focus 5v5 action candidates; wrong Oath and 1v1 quarantined; 10% immediate target rain and two caster-owner-start ticks; poison ×1.5 is evaluated at cast/tick time; recast refreshes target entries; native lifecycle rejects DOT overlap and dead/missing target queue expiry; Tier 1 only');

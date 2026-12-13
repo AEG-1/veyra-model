@@ -284,6 +284,27 @@ assert.equal(healEvents.find(x=>x.recipientId==='ally-3').healed,1200);
 assert.equal(saint.hp,saintHpBefore-connected.damage.retaliation.dealt+500);
 assert.equal(ally3.hp,ally3HpBefore+1200);
 
+// The same caller-named cleanse accepts a legacy boolean-only status through
+// the complete Engine outcome path, but explicitly reports its duration as
+// unknown instead of fabricating removed turns.
+const booleanOnlyRoster = makeCombatants();
+const booleanOnlyAlly = booleanOnlyRoster.find(x => x.id === 'ally-2');
+delete booleanOnlyAlly.poisonTurns;
+booleanOnlyAlly.poisoned = true;
+const booleanOnlyOutcome = {
+  cleanse:{effectName:'Poison',recipientId:'ally-2'},
+  evidence:'synthetic explicit boolean-only active status; duration unobserved',
+  recipientHeals:[]
+};
+const booleanOnlyResult = resolve(booleanOnlyRoster,{blessedRecovery:booleanOnlyOutcome},54024);
+const booleanOnlyEvent = booleanOnlyResult.riderEvents.find(x =>
+  x.effect === 'blessed_recovery_cleanse' && x.recipientId === 'ally-2');
+assert.ok(booleanOnlyEvent);
+assert.deepEqual(booleanOnlyEvent.removed,{turns:null,durationKnown:false});
+assert.deepEqual(booleanOnlyEvent.stateAfter,{poisoned:false,poisonTurns:null,durationKnown:false});
+assert.equal(booleanOnlyAlly.poisoned,false);
+assert.equal(Object.hasOwn(booleanOnlyAlly,'poisonTurns'),false);
+
 // An event outcome that claims applied heals/cleanse cannot be committed for an
 // evaded cast. Validation rejects before changing the selected recipient state.
 const evadedRoster=makeCombatants({evaded:true});
