@@ -1438,6 +1438,64 @@ async function main() {
       'targetLookupFromState must reject object HP values before Number()');
   }
 
+  // Genuinely absent life-state fields retain the existing fallback.
+  // Keep the non-actor row out of target selection while proving the whole
+  // roster projection can still complete when both fields are truly absent.
+  {
+    const payload = battlePayload();
+    payload.teams.ally.players_by_num['2'] = {
+      key: 'ally:2', user_id: 'u-2'
+    };
+    const request = buildRequest(payload);
+    assert.equal(request.targetKey, 'enemy:1');
+  }
+
+  // An inherited alive value is not equivalent to an absent observation:
+  // reject its descriptor without executing the getter or building a request.
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'alive', {
+      configurable: true,
+      get() { getterCalls += 1; return false; }
+    });
+    Object.setPrototypeOf(row, prototype);
+    payload.teams.ally.players_by_num['2'] = row;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive',
+      'an inherited alive accessor must not be collapsed into the legacy absent-field fallback'
+    );
+    assert.equal(getterCalls, 0,
+      'the inherited alive getter must not execute during target lookup');
+  }
+
+  // With an own live flag, an inherited hp value could otherwise be
+  // collapsed to null and classify an actually-dead target as alive.
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const row = { key: 'ally:2', user_id: 'u-2', alive: true };
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'hp', {
+      configurable: true,
+      get() { getterCalls += 1; return 0; }
+    });
+    Object.setPrototypeOf(row, prototype);
+    payload.teams.ally.players_by_num['2'] = row;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.hp',
+      'an inherited hp accessor must not be collapsed into an unknown-and-alive state'
+    );
+    assert.equal(getterCalls, 0,
+      'the inherited hp getter must not execute during target lookup');
+  }
+
   // Valid own-data rosters still materialize the exact existing request.
   assert.equal(buildRequest().action, 'use_skill');
 
