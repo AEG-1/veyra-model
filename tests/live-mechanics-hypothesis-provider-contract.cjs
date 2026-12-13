@@ -710,7 +710,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   const poisonSession = createLiveMechanicsHypothesisSession({
     decisionModule: LiveHypothesisDecision
   });
-  assert.equal(poisonSession(poisonInput).coverage.generatedScenarioCount, 3);
+  assert.equal(poisonSession(poisonInput).coverage.generatedScenarioCount, 5);
   assert.equal(poisonSession.getStatus().activeRecipientCount, 0,
     'Poison worlds do not create a retained Aegis relation');
   const nextBatch = {
