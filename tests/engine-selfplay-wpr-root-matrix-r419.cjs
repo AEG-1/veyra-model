@@ -563,6 +563,92 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(singleClassReport.gates.populationWprQualified, false);
 });
 
+test('V2 WPR metrics preserve mathematically undefined one-class metrics without inventing zero skill', () => {
+  const makeRows = (outcome, prediction) => Array.from({ length: 1000 }, (_, index) => ({
+    y: outcome,
+    p: prediction,
+    rawP: prediction,
+    cluster: 'v2-one-class-root-' + String(index % 100).padStart(3, '0')
+  }));
+
+  const allNegative = R419.summarizeWprMetricsV2(makeRows(0, 0.2));
+  assert.equal(allNegative.count, 1000);
+  assert.equal(allNegative.prevalence, 0);
+  assert.ok(Math.abs(allNegative.brier - 0.04) < 1e-12);
+  assert.ok(Math.abs(allNegative.logLoss + Math.log(0.8)) < 1e-12);
+  assert.ok(Math.abs(allNegative.eceFixed20 - 0.2) < 1e-12);
+  assert.ok(Math.abs(allNegative.eceAdaptive20 - 0.2) < 1e-12);
+  assert.equal(allNegative.brierSkillScore, null);
+  assert.equal(allNegative.logLossBaseline, null);
+  assert.equal(allNegative.logLossSkillScore, null);
+  assert.equal(allNegative.rocAuc, null);
+  assert.equal(allNegative.averagePrecision, null);
+  assert.equal(allNegative.averagePrecisionSkill, null,
+    'no positive class means average-precision skill is undefined, not zero');
+  assert.equal(allNegative.calibrationSlope, null);
+  assert.equal(allNegative.calibrationIntercept, null);
+  assert.equal(allNegative.calibrationFitConverged, false);
+
+  const allPositive = R419.summarizeWprMetricsV2(makeRows(1, 0.8));
+  assert.equal(allPositive.prevalence, 1);
+  assert.ok(Math.abs(allPositive.brier - 0.04) < 1e-12);
+  assert.ok(Math.abs(allPositive.logLoss + Math.log(0.8)) < 1e-12);
+  assert.equal(allPositive.logLossBaseline, null);
+  assert.equal(allPositive.logLossSkillScore, null);
+  assert.equal(allPositive.rocAuc, null);
+  assert.equal(allPositive.averagePrecision, 1);
+  assert.equal(allPositive.averagePrecisionSkill, null);
+  assert.equal(allPositive.calibrationSlope, null);
+  assert.equal(allPositive.calibrationIntercept, null);
+});
+
+test('V2 WPR subgroup evaluation returns a non-estimable one-class disposition without aborting strata', () => {
+  const stratumId = 'all-negative-outcomes';
+  const splitSha256 = 'a'.repeat(64);
+  const subgroupRows = Array.from({ length: 5000 }, (_, index) => ({
+    observationId: 'v2-subgroup-observation-' + String(index).padStart(5, '0'),
+    cluster: 'v2-subgroup-root-' + String(Math.floor(index / 10)).padStart(3, '0'),
+    y: 0,
+    p: 0.2,
+    rawP: 0.2
+  }));
+  const manifestCore = {
+    predeclaredStrataIds: [stratumId],
+    finalHoldoutSplitSha256: splitSha256,
+    predeclaredBeforeFinalHoldout: true,
+    allApplicableStrataEnumerated: true,
+    noPostHocMerging: true
+  };
+  const subgroupManifest = {
+    ...manifestCore,
+    sha256: R419.subgroupManifestSha256V2(manifestCore)
+  };
+  const report = R419.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: [stratumId],
+    subgroups: [{ stratumId, rows: subgroupRows }],
+    subgroupManifest,
+    finalHoldoutSplitSha256: splitSha256
+  });
+  assert.equal(report.status, 'complete');
+  assert.equal(report.qualified, false);
+  assert.equal(report.eligibleStrataCount, 1);
+  assert.equal(report.descriptiveOnlyStrataCount, 0);
+  assert.equal(report.strata.length, 1);
+  const stratum = report.strata[0];
+  assert.equal(stratum.status, 'not_estimable');
+  assert.equal(stratum.eligible, true);
+  assert.equal(stratum.qualified, false);
+  assert.equal(stratum.reasonCode, 'single_class_outcomes');
+  assert.equal(stratum.outcomeCount, 5000);
+  assert.equal(stratum.rootClusterCount, 500);
+  assert.equal(stratum.metrics.brier, 0.04);
+  assert.equal(stratum.metrics.logLossSkillScore, null);
+  assert.equal(stratum.metrics.averagePrecisionSkill, null);
+  assert.equal(stratum.metrics.rocAuc, null);
+  assert.equal(stratum.bootstrap, null,
+    'single-class strata do not waste 20,000 bootstrap replicates on undefined skill metrics');
+});
+
 function makeCrossFitFixtureRollouts({ clusterCount = 14, drawOnlyClusters = [], outcomeByCluster = null } = {}) {
   const policy = {
     id: 'r369-cross-fit-contract-policy',
