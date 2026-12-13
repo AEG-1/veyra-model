@@ -130,4 +130,167 @@ for (const [index, defender, source] of [
   assert.deepEqual(defender, before, 'ineligible passive context must not mutate the recipient: ' + index);
 }
 
-console.log('Cleric Passive context contract passed: explicit typed mirror/damage gates, no implicit activation, no mutation on invalid context, and preserved class/Poison behavior');
+
+ 
+// The existing helper contract above is also consumed by maintained
+// resolveAttack(). This verifies the passive changes real Engine state rather
+// than remaining an isolated effects helper.
+function runEnginePassiveAttack({
+  attackerClass = 'Warrior',
+  defenderClass = 'Cleric',
+  skillName = 'Slash',
+  defenderOptions = {},
+  attackerOptions = {},
+  extraCombatants = []
+} = {}) {
+  const engineAttacker = makeCombatant('engine-passive-attacker', 'ally', attackerClass, {
+    hp: 80000, maxHP: 100000,
+    attackCore: 5000, attackEquipment: 100,
+    defenseCore: 100, defenseEquipment: 20,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0,
+    ...attackerOptions
+  });
+  const engineDefender = makeCombatant('engine-passive-defender', 'enemy', defenderClass, {
+    hp: 70000, maxHP: 100000,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0,
+    ...defenderOptions
+  });
+  const combatants = [engineAttacker, engineDefender, ...extraCombatants];
+  const result = api.engine.resolveAttack({
+    attacker: engineAttacker,
+    defender: engineDefender,
+    skill: { name: skillName },
+    eventKey: 'cleric-passive-engine-consumer-contract',
+    rng: new api.triggers.RandomStream(78431),
+    procConfig: [],
+    combatants,
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  return { attacker: engineAttacker, defender: engineDefender, combatants, result };
+}
+
+function passiveEvent(result) {
+  return result.riderEvents.find(event => event.effect === 'cleric_passive_heal') || null;
+}
+
+for (const className of ['Cleric', 'Saint', 'Inquisitor']) {
+  const attack = runEnginePassiveAttack({ defenderClass: className });
+  assert.ok(attack.result.damage.target.dealt > 0,
+    className + ': the test attack must deal primary HP damage');
+  const event = passiveEvent(attack.result);
+  assert.ok(event, className + ': resolveAttack must consume the existing passive helper');
+  assert.equal(event.recipientId, 'engine-passive-defender');
+  assert.equal(event.source, 'Cleric Passive');
+  assert.equal(event.healed, 1500,
+    className + ': passive amount is 1.5% of recipient max HP');
+  assert.equal(event.timing, 'after_primary_before_retaliation');
+  assert.equal(attack.defender.hp,
+    70000 - attack.result.damage.target.dealt + 1500,
+    className + ': Engine HP includes primary damage and passive heal exactly once');
+}
+
+{
+  const attack = runEnginePassiveAttack({
+    defenderOptions: { poisonTurns: 1 }
+  });
+  const event = passiveEvent(attack.result);
+  assert.ok(event, 'a poisoned Cleric still receives its passive when eligible');
+  assert.equal(event.healed, 750,
+    'the existing Poison half-heal rule applies to the passive');
+  assert.equal(attack.defender.hp,
+    70000 - attack.result.damage.target.dealt + 750);
+}
+
+{
+  const attack = runEnginePassiveAttack({ attackerClass: 'Saint' });
+  assert.equal(attack.result.damage.target.dealt > 0, true);
+  assert.equal(passiveEvent(attack.result), null,
+    'a Cleric-line attacker must not activate the recipient Cleric passive');
+  assert.equal(attack.defender.hp, 70000 - attack.result.damage.target.dealt);
+}
+
+{
+  const attack = runEnginePassiveAttack({ defenderClass: 'Mage' });
+  assert.equal(attack.result.damage.target.dealt > 0, true);
+  assert.equal(passiveEvent(attack.result), null,
+    'non-Cleric-line recipients do not receive Cleric Passive');
+}
+
+{
+  const attack = runEnginePassiveAttack({
+    attackerClass: 'Magic Knight',
+    skillName: 'Mirror Aegis'
+  });
+  assert.equal(attack.result.damage.target.dealt > 0, true);
+  assert.equal(passiveEvent(attack.result), null,
+    'Mirror Aegis is excluded from Cleric Passive');
+}
+
+{
+  const attack = runEnginePassiveAttack({
+    defenderOptions: { evadeChance: 1 }
+  });
+  assert.equal(attack.result.damage.target.dealt, 0);
+  assert.equal(passiveEvent(attack.result), null,
+    'an evaded attack does not trigger Cleric Passive');
+}
+
+{
+  const attack = runEnginePassiveAttack({
+    attackerOptions: { attackCore: 50000 },
+    defenderOptions: { hp: 1 }
+  });
+  assert.equal(attack.defender.alive, false,
+    'the primary hit kills the non-Saint Cleric recipient');
+  assert.equal(passiveEvent(attack.result), null,
+    'a defeated passive recipient cannot heal after the lethal primary hit');
+}
+
+{
+  // An Aegis protector can take HP damage while the protected Cleric's full
+  // share is shield-absorbed. The aggregate event is positive, but the
+  // recipient-specific event is zero, so the Cleric passive must not trigger.
+  const attackBase = runEnginePassiveAttack({
+    defenderOptions: { shield: 1000000 }
+  });
+  const protector = makeCombatant('engine-passive-protector', 'enemy', 'Warrior', {
+    hp: 70000, maxHP: 100000,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0
+  });
+  effects.applyAegisProtection(attackBase.defender, protector, {
+    sacredOathExtended: false
+  });
+  const result = api.engine.resolveAttack({
+    attacker: attackBase.attacker,
+    defender: attackBase.defender,
+    skill: { name: 'Slash' },
+    eventKey: 'cleric-passive-aegis-recipient-contract',
+    rng: new api.triggers.RandomStream(78432),
+    procConfig: [],
+    combatants: [attackBase.attacker, attackBase.defender, protector],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.ok(result.damage.target.dealt > 0,
+    'the Aegis protector receives the separate damage share');
+  assert.equal(result.damage.target.aegisRecipientDealt, 0,
+    'the protected Cleric's own shield absorbs its entire share');
+  assert.equal(attackBase.defender.hp, 70000,
+    'the protected Cleric has no HP damage to trigger the passive');
+  assert.equal(passiveEvent(result), null,
+    'protector HP loss is not misattributed to the protected Cleric');
+}
+
+console.log('Cleric Passive Engine consumer contract passed: real resolveAttack applies the deterministic heal once, respects Poison/class/Mirror/evasion/death rules, and uses the protected recipient HP share under Aegis.');
+
