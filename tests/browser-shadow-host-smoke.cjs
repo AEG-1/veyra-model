@@ -741,6 +741,7 @@ async function main() {
   assert.equal(diagnosticStatus.lastResult.localStateReadAgeMs,175);
   assert.deepEqual({...diagnosticStatus.lastResult.hypothesisAnalysis}, {
     status:'conditional_live_analysis',
+    diagnosticCode:'not_observed',
     worldCount:3,
     hypothesisSetComplete:false,
     probabilitiesAssigned:false,
@@ -803,6 +804,104 @@ async function main() {
   assert.deepEqual(diagnosticKillSwitch.calls, ['browser_shadow_stop'],
     'the diagnostic host Stop engages its R245 transport kill switch');
   assert.equal(diagnosticHost.getStatus().killSwitchEngaged, true);
+
+  // An incomplete live-mechanics hypothesis set must remain visible to the
+  // browser UI with a fixed cause category, while hostile lookalike codes are
+  // collapsed and the baseline candidate remains observable.
+  const coverageDiagnosticKillSwitch = createTestKillSwitch();
+  let coverageDiagnosticSubmitCalls = 0;
+  const coverageDiagnosticCallbacks = [];
+  const coverageDiagnosticEngineApi = {
+    productionSubmissionStatus:{enabled:false,code:'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED'},
+    production:{submissionEnabled:false,activationAuthorized:false},
+    createCurrentViewerNativeLegalActionProvider() { return () => []; },
+    createGameClientActionTransport() {
+      return {
+        killSwitch:coverageDiagnosticKillSwitch,
+        async readBattleState() { throw new Error('coverage diagnostic fixture must not poll'); },
+        reconcileFreshState() { return {status:'no_pending_submission'}; },
+        async submit() {
+          coverageDiagnosticSubmitCalls += 1;
+          throw new Error('coverage diagnostic fixture must not submit');
+        }
+      };
+    },
+    createGameClientAutoPlayer(options) {
+      const baselineResult = {
+        status:'shadow_only',
+        turnNo:4,
+        actorId:'private-actor-id',
+        actorBattleKey:'ally:1',
+        legalActionCount:2,
+        chosenAction:{actorId:'private-actor-id',skill:{name:'Slash'},targetId:'private-target-id'},
+        submission:{status:'disabled',requestSent:false,requestId:'private-request-id'}
+      };
+      return {
+        start() {
+          options.onResult({
+            ...baselineResult,
+            decision:{liveHypothesisAnalysisStatus:{
+              status:'incomplete_coverage',
+              code:'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+            }}
+          });
+          options.onResult({
+            ...baselineResult,
+            decision:{liveHypothesisAnalysisStatus:{
+              status:'incomplete_coverage',
+              code:'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE_PRIVATE_ACCOUNT_4401'
+            }}
+          });
+          return true;
+        },
+        stop() { return true; },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const coverageDiagnosticHost = createVeyraBrowserShadowHost({
+    engineApi:coverageDiagnosticEngineApi,
+    locationRef:{href:pageHref},
+    URLCtor:URL,
+    URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async()=>{throw new Error('coverage diagnostic fixture must not fetch');},
+    getStartContext:()=>({
+      matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
+      engineInputProvider:()=>({})
+    }),
+    setTimeoutImpl:timerFn,
+    clearTimeoutImpl:clearTimer,
+    onResult:result=>coverageDiagnosticCallbacks.push(result)
+  });
+  assert.equal(coverageDiagnosticHost.startShadow(),true);
+  assert.equal(coverageDiagnosticCallbacks.length,2,
+    'both controlled hypothesis status results reach the sanitized observer');
+  const trustedCoverageStatus=coverageDiagnosticCallbacks[0].hypothesisAnalysis;
+  assert.equal(trustedCoverageStatus.status,'incomplete_coverage');
+  assert.equal(trustedCoverageStatus.diagnosticCode,'mechanics_coverage_incomplete',
+    'the exact mechanics coverage code maps to a bounded browser diagnostic');
+  assert.equal(trustedCoverageStatus.hypothesisSetComplete,false);
+  assert.equal(trustedCoverageStatus.probabilitiesAssigned,false);
+  assert.equal(coverageDiagnosticCallbacks[0].candidateAvailability,'available',
+    'incomplete hypothesis coverage does not erase the independently verified baseline candidate');
+  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.status,'selected');
+  assert.equal(coverageDiagnosticCallbacks[0].requestOutcome.requestSent,false);
+  assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.status,'incomplete_coverage');
+  assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.diagnosticCode,'not_observed',
+    'lookalike codes cannot smuggle account or other private values into browser diagnostics');
+  const coverageDiagnosticJson=JSON.stringify(coverageDiagnosticHost.getStatus())
+    + JSON.stringify(coverageDiagnosticCallbacks);
+  assert.equal(coverageDiagnosticJson.includes('LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'),false,
+    'internal uppercase failure codes are not forwarded into the page');
+  assert.equal(coverageDiagnosticJson.includes('PRIVATE_ACCOUNT_4401'),false,
+    'caller-controlled diagnostic suffixes are not forwarded');
+  assert.equal(coverageDiagnosticJson.includes('private-actor-id'),false);
+  assert.equal(coverageDiagnosticJson.includes('private-target-id'),false);
+  assert.equal(coverageDiagnosticSubmitCalls,0,
+    'surfacing incomplete hypothesis coverage does not invoke submission');
+  coverageDiagnosticHost.stop();
+  assert.equal(coverageDiagnosticHost.getStatus().killSwitchEngaged,true);
+  assert.deepEqual(coverageDiagnosticKillSwitch.calls,['browser_shadow_stop']);
 
   // Consecutive same-origin state GET failures back off at the host timer
   // boundary. A successful decoded GET resets the delay even if the following
