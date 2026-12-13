@@ -5,6 +5,107 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const skillRiders = require('../data/skill_riders.json');
 
 const { makeCombatant, addFrostfire, tickFrostfireWhenDue } = api.effects;
+
+function makeStatusProcExchange() {
+  const attacker=makeCombatant({
+    id:'frostfire-proc-attacker',side:'ally',maxHP:10000000,hp:10000000,shield:0,
+    class:'Archer',attackCore:1600,attackEquipment:320,defenseCore:500,defenseEquipment:100,
+    critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,
+    evadeChance:0,chaosMarks:0,resource:0,resourceMax:100,
+    advancedResourceName:'Focus'
+  });
+  const defender=makeCombatant({
+    id:'frostfire-proc-defender',side:'enemy',maxHP:10000000,hp:10000000,shield:0,
+    class:'Paladin',attackCore:800,attackEquipment:100,defenseCore:500,defenseEquipment:100,
+    critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,
+    evadeChance:0,chaosMarks:0,resource:25,resourceMax:100,
+    advancedResourceName:'Oath'
+  });
+  const before=JSON.stringify({attacker,defender});
+  return {
+    attacker,defender,before,
+    run(procConfig) {
+      return api.engine.resolveAttack({
+        attacker,defender,skill:{name:'__frostfire_proc_contract__'},
+        eventKey:'frostfire-proc-preflight',rng:new api.triggers.RandomStream(54802),procConfig
+      });
+    },
+    assertUnchanged() {
+      assert.equal(JSON.stringify({attacker,defender}),before,
+        'invalid Frostfire/proc inputs must reject before exchange state mutates');
+    }
+  };
+}
+
+for(const proc of [
+  {effect:'frostfire',name:'bad-total-fraction',chance:1,recipient:'defender',totalDamage:1.5},
+  {effect:'frostfire',name:'bad-total-negative',chance:1,recipient:'defender',totalDamage:-1},
+  {effect:'frostfire',name:'bad-duration-zero',chance:1,recipient:'defender',totalDamage:100,duration:0},
+  {effect:'frostfire',name:'bad-rate-type',chance:1,recipient:'defender',rate:'0.1'}
+]) {
+  const exchange=makeStatusProcExchange();
+  assert.throws(()=>exchange.run([proc]),
+    error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID');
+  exchange.assertUnchanged();
+}
+
+let rateGetterCalls=0;
+const accessorRate={effect:'frostfire',name:'accessor-rate',chance:1,recipient:'defender',duration:2};
+Object.defineProperty(accessorRate,'rate',{enumerable:true,get(){rateGetterCalls+=1;return 0.1;}});
+const accessorRateExchange=makeStatusProcExchange();
+assert.throws(()=>accessorRateExchange.run([accessorRate]),
+  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID' && error.field==='rate');
+assert.equal(rateGetterCalls,0,'Frostfire proc accessors must never execute');
+accessorRateExchange.assertUnchanged();
+
+const inheritedDuration=Object.create({duration:2});
+Object.assign(inheritedDuration,{effect:'frostfire',name:'inherited-duration',chance:1,recipient:'defender',totalDamage:100});
+const inheritedDurationExchange=makeStatusProcExchange();
+assert.throws(()=>inheritedDurationExchange.run([inheritedDuration]),
+  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
+inheritedDurationExchange.assertUnchanged();
+
+let manaGetterCalls=0;
+const accessorManaShield={effect:'mana_shield',name:'accessor-mana-shield',chance:1,recipient:'defender',
+  rate:0.1,coreAttackUsed:100};
+Object.defineProperty(accessorManaShield,'flatBonus',{enumerable:true,get(){manaGetterCalls+=1;return 1;}});
+const accessorManaExchange=makeStatusProcExchange();
+assert.throws(()=>accessorManaExchange.run([accessorManaShield]),
+  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID' && error.field==='flatBonus');
+assert.equal(manaGetterCalls,0,'Mana Shield helper inputs must be snapshotted without getter execution');
+accessorManaExchange.assertUnchanged();
+
+const elementAccessorExchange=makeStatusProcExchange();
+let elementGetterCalls=0;
+const elementArray=[];
+Object.defineProperty(elementArray,'0',{enumerable:true,configurable:true,get(){elementGetterCalls+=1;return {effect:'frostfire'};}});
+elementArray.length=1;
+assert.throws(()=>elementAccessorExchange.run(elementArray),
+  error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
+assert.equal(elementGetterCalls,0,'proc array accessors must never execute');
+elementAccessorExchange.assertUnchanged();
+
+// Explicit aggregate damage remains the only admitted Frostfire application
+// input here; absent duration still uses the existing nullish default of two.
+const validExchange=makeStatusProcExchange();
+const validResult=validExchange.run([{
+  effect:'frostfire',name:'explicit-total-default-duration',chance:1,
+  recipient:'defender',totalDamage:100
+}]);
+assert.equal(validResult.procs[0].applied.applied,true);
+assert.equal(validExchange.defender.frostfireEffects.length,1);
+assert.equal(validExchange.defender.frostfireEffects[0].remainingDamage,100);
+assert.equal(validExchange.defender.frostfireEffects[0].turnsRemaining,2);
+
+// An explicit zero total remains a no-op rather than an invalid helper call.
+const zeroTotalExchange=makeStatusProcExchange();
+const zeroTotalResult=zeroTotalExchange.run([{
+  effect:'frostfire',name:'explicit-zero-total',chance:1,recipient:'defender',totalDamage:0
+}]);
+assert.equal(zeroTotalResult.procs[0].applied.status,'no_frostfire_damage');
+assert.deepEqual(zeroTotalExchange.defender.frostfireEffects,[]);
+
+console.log('R548 real resolveAttack Frostfire proc boundary passed: own-data/accessor/inherited/element validation precedes all mutation; explicit totals and nullish two-turn default remain intact without source-formula inference');
 const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
 
 assert.equal(typeof makeCombatant, 'function');
