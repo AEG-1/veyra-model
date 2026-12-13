@@ -287,6 +287,10 @@ function resolveBloodFrenzyPoisonVariant(worldId, poisoned) {
   });
   const event = result.riderEvents.find(row => row.effect === 'blood_frenzy_retaliation_heal');
   assert.ok(event, 'Blood Frenzy emits its recipient-addressed retaliation heal');
+  assert.ok(event.retaliationDamageDealt > 0,
+    'the sensitivity fixture must exercise positive post-shield retaliation damage');
+  assert.ok(event.baseHealRoundedBeforePoison > 0,
+    'positive retaliation must reach the Blood Frenzy heal formula');
   assert.equal(event.poisonMultiplier, poisoned ? 0.5 : 1);
   assert.equal(event.poisonedBeforeExchange, poisoned);
   assert.equal(event.calculatedHeal, Math.round(event.baseHealRoundedBeforePoison * (poisoned ? 0.5 : 1)));
