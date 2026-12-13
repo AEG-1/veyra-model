@@ -43,14 +43,6 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
-      "added": true
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json",
@@ -64,6 +56,14 @@
       "type": "json",
       "bytes": 5981,
       "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196",
+      "added": true
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
       "added": true
     },
     {
@@ -392,16 +392,16 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 15535,
-      "sha256": "830d9302df0646b30c7843bff151feb7e59f38a57236c9bc233ce06f72892102",
+      "bytes": 19293,
+      "sha256": "5158da76885b1f9f3a6f2681ae3938f64f6ebe7c0f913d30d1f9d862d09d746b",
       "added": true
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 14755,
-      "sha256": "08dc87f223928b5a9cc5cfeca4d701ba70f4840fd4953e68386179a724caf84a",
+      "bytes": 22829,
+      "sha256": "b26015b42e995aa09231fe99d7583f0c0ee3daf4532ff36797d984bd2f4f7ad0",
       "added": true
     },
     {
