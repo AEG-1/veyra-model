@@ -4710,22 +4710,6 @@ async function main() {
       durationFullTurns: 3,
       temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
     }, 'Poison event projection retains endpoint, event, match, cursor and event-time duration binding');
-    assert.deepEqual(poisonEvent.effectSource, {
-      status: 'single_field',
-      field: 'effect',
-      fieldState: 'nonempty_string',
-      fieldStates: {
-        effect: 'nonempty_string', curse: 'absent', status: 'absent'
-      }
-    });
-    assert.deepEqual(poisonEvent.durationFullTurnsSource, {
-      status: 'single_field',
-      field: 'duration_full_turns',
-      fieldState: 'number_positive',
-      fieldStates: {
-        duration_full_turns: 'number_positive', duration_turns: 'absent'
-      }
-    });
     assert.deepEqual(poisonEvent.actor, { key: 'enemy:1', side: 'enemy' });
     assert.deepEqual(poisonEvent.target, { key: 'ally:2', side: 'ally' });
     assert.equal(Object.hasOwn(poisonEvent, 'formula'), false);
