@@ -870,6 +870,18 @@
       });
     }
 
+    // Descriptive report intervals may grow without changing the locked
+    // qualification boundary. AP is intentionally excluded from this exact
+    // pre-existing finite-bound set.
+    function hasCompleteWprQualificationBootstrapV2(bootstrap) {
+      if (!isRecord(bootstrap) || !isRecord(bootstrap.intervals)) return false;
+      return bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
+        && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
+        && V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS.every(key => bootstrap.intervals[key]
+          && Number.isFinite(bootstrap.intervals[key].lower99)
+          && Number.isFinite(bootstrap.intervals[key].upper99));
+    }
+
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters) {
       if (!isRecord(splitManifest)) fail('V2 split manifest is required', 'WPR_V2_SPLIT_MANIFEST_MISSING');
       if (!Array.isArray(observedFinalClusters) || !observedFinalClusters.length
@@ -1684,10 +1696,7 @@
           'WPR_V2_ADAPTIVE_BIN_COUNT_INSUFFICIENT');
       }
       const bootstrap = clusterBootstrapWprV2(evidence.rows, { replicates: bootstrapReplicates, seed: bootstrapSeed });
-      const bootstrapComplete = bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
-        && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
-        && V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS.every(key => bootstrap.intervals[key]
-          && Number.isFinite(bootstrap.intervals[key].lower99) && Number.isFinite(bootstrap.intervals[key].upper99));
+      const bootstrapComplete = hasCompleteWprQualificationBootstrapV2(bootstrap);
       if (!bootstrapComplete) fail('V2 WPR bootstrap did not produce all required finite confidence bounds', 'WPR_V2_BOOTSTRAP_INCOMPLETE');
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze({ status: 'valid', outcomeCount: evidence.outcomeCount,
@@ -1951,6 +1960,9 @@
       summarizeWprMetricsV2,
       validateWprMetricSummaryV2,
       clusterBootstrapWprV2,
+      v2BootstrapMetricKeys: V2_WPR_BOOTSTRAP_METRIC_KEYS,
+      v2QualificationBootstrapMetricKeys: V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS,
+      hasCompleteWprQualificationBootstrapV2,
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       validateCrossPopulationRootClusterManifestV2,
