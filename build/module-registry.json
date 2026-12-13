@@ -130,8 +130,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 103766,
-      "sha256": "89e7d94550e3e6de53991074520b18ade9968e8953420a0bed893bc07b094619",
+      "bytes": 105560,
+      "sha256": "2a6e8833082ef35a62d737b3d173c5adfc13a0eece316d61bac956063ea5e364",
       "added": true
     },
     {
