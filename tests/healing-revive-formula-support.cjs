@@ -16,6 +16,7 @@ const R246 = require('../runtime/adapters/live_combat_stat_observation.js');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const SkillRules = require('../src/core/skill_rules.js');
+const NativeTurnPreparation = require('../src/core/native_turn_preparation.js');
 
 const HISTORICAL_HEAL_REVIVE_FIELDS = [
   'actor_cleric_passive_heal',
@@ -776,6 +777,90 @@ async function main() {
   assert.equal(revivedTarget.alive, true);
   assert.equal(revivedTarget.reviveShieldTurns, 1);
   assert.equal(revived.uncertainty.length, 0);
+
+  // Exercise the captured one-full-recipient-owner-turn Revive shield clock
+  // through the maintained native turn preparation/finalization lifecycle.
+  // Partial absorption must preserve the remaining Revive layer throughout
+  // the owner's turn and expire only that exact residual at owner-turn end.
+  const reviveClockLifecycle = NativeTurnPreparation.createNativeTurnLifecycle();
+  const reviveClockTarget = makeCombatant('revive-clock-owner', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const reviveClockApplied = api.effects.reviveUnit(reviveClockTarget);
+  assert.equal(reviveClockApplied.shieldAdded, 100);
+  assert.equal(reviveClockTarget.reviveShieldTurns, 1);
+  const reviveClockRoster = [reviveClockTarget];
+  const reviveClockPreparation = reviveClockLifecycle.prepareActorTurn(
+    reviveClockRoster, reviveClockTarget.id
+  );
+  assert.equal(reviveClockPreparation.skip, false);
+  assert.equal(reviveClockTarget.dotOwnerStartTicksApplied, true);
+  const reviveClockAbsorption = api.effects.applyDamage(
+    reviveClockTarget, 25, { source: 'revive-clock-test', tag: 'incoming_damage' }
+  );
+  assert.equal(reviveClockAbsorption.blocked, 25);
+  assert.equal(reviveClockTarget.shield, 75);
+  assert.equal(reviveClockTarget.reviveShieldAmount, 75);
+  assert.equal(reviveClockTarget.reviveShieldTurns, 1,
+    'partial shield absorption does not consume the recipient owner-turn clock early');
+  const reviveClockFinalized = reviveClockLifecycle.finalizeActorTurn(
+    reviveClockRoster, reviveClockTarget.id
+  );
+  assert.equal(reviveClockFinalized.finalized, true);
+  assert.equal(reviveClockFinalized.ownerTurnEnd.reviveShieldExpired, 75,
+    'the remaining Revive shield expires only after the recipient completes the full owner turn');
+  assert.equal(reviveClockTarget.shield, 0);
+  assert.equal(reviveClockTarget.reviveShieldAmount, 0);
+  assert.equal(reviveClockTarget.reviveShieldTurns, 0);
+
+  // A fully depleted Revive shield still owns its duration clock. A later
+  // independent shield can be granted after depletion; when the recipient
+  // finishes the turn, Revive expiry must remove zero and preserve that grant.
+  const depletedReviveTarget = makeCombatant('depleted-revive-clock-owner', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  api.effects.reviveUnit(depletedReviveTarget);
+  const depletedReviveRoster = [depletedReviveTarget];
+  const depletedPreparation = reviveClockLifecycle.prepareActorTurn(
+    depletedReviveRoster, depletedReviveTarget.id
+  );
+  assert.equal(depletedPreparation.skip, false);
+  const depletedReviveDamage = api.effects.applyDamage(
+    depletedReviveTarget, 100, { source: 'revive-clock-test', tag: 'incoming_damage' }
+  );
+  assert.equal(depletedReviveDamage.blocked, 100);
+  assert.equal(depletedReviveTarget.shield, 0);
+  assert.equal(depletedReviveTarget.reviveShieldAmount, 0);
+  assert.equal(depletedReviveTarget.reviveShieldTurns, 1);
+  api.effects.addShield(depletedReviveTarget, 25, { source: 'independent_post_depletion_grant' });
+  assert.equal(depletedReviveTarget.shield, 25);
+  const depletedFinalized = reviveClockLifecycle.finalizeActorTurn(
+    depletedReviveRoster, depletedReviveTarget.id
+  );
+  assert.equal(depletedFinalized.ownerTurnEnd.reviveShieldExpired, 0);
+  assert.equal(depletedReviveTarget.reviveShieldTurns, 0);
+  assert.equal(depletedReviveTarget.reviveShieldAmount, 0);
+  assert.equal(depletedReviveTarget.shield, 25,
+    'Revive clock expiry never removes a later independent generic shield');
+
+  // A positive Revive residual plus an unclassified aggregate shield cannot
+  // be allocated safely at expiry. The finalizer must reject before mutating
+  // either the shield balance or any owner-turn duration field.
+  const overlappingReviveTarget = makeCombatant('overlapping-revive-clock-owner', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  api.effects.reviveUnit(overlappingReviveTarget);
+  const overlappingReviveRoster = [overlappingReviveTarget];
+  reviveClockLifecycle.prepareActorTurn(overlappingReviveRoster, overlappingReviveTarget.id);
+  overlappingReviveTarget.shield += 25;
+  const overlappingReviveBefore = structuredClone(overlappingReviveTarget);
+  assert.throws(
+    () => reviveClockLifecycle.finalizeActorTurn(overlappingReviveRoster, overlappingReviveTarget.id),
+    error => error.code === 'STRATEGY_REVIVE_SHIELD_LAYER_OVERLAP_UNRESOLVED'
+  );
+  assert.deepEqual(overlappingReviveTarget, overlappingReviveBefore,
+    'ambiguous overlapping Revive expiry must fail before target or clock mutation');
+
 
   // Direct public-helper rate contract: the 10% defaults apply only when
   // properties are absent. Own finite numeric rates are accepted, while
