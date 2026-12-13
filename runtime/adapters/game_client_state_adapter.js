@@ -198,39 +198,28 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
   }
   seen.add(value);
 
-  // Only arrays have useful source coercion semantics here (for example,
-  // a JSON array value is converted by its ordinary join behavior). Reject
-  // every other object before conversion: descriptor inspection cannot prove
-  // that an ordinary-looking Proxy will not run a custom get trap from
-  // String()/Number().
   let isArray;
+  let prototype;
   try {
     isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
   } catch {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' coercion shape could not be inspected', { path, valueType: 'reflection_error' });
   }
-  if (!isArray) {
-    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + ' must be a primitive or an ordinary array source value',
-      { path, valueType: 'object' });
-  }
 
-  let prototype;
-  try {
-    prototype = Object.getPrototypeOf(value);
-  } catch {
-    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + ' coercion prototype could not be inspected', { path, valueType: 'reflection_error' });
-  }
-  if (prototype !== Array.prototype) {
+  if (isArray && prototype !== Array.prototype) {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + ' array must use the ordinary array prototype', { path, valueType: 'custom_array_prototype' });
   }
+  if (!isArray && prototype !== Object.prototype) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' object must use the ordinary object prototype', { path, valueType: 'custom_object_prototype' });
+  }
 
-  const customCoercionFields = [
-    'toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag
-  ];
+  const customCoercionFields = isArray
+    ? ['toString', 'valueOf', 'join', Symbol.toPrimitive, Symbol.toStringTag]
+    : ['toString', 'valueOf', Symbol.toPrimitive, Symbol.toStringTag];
   for (const field of customCoercionFields) {
     let descriptor;
     try {
@@ -249,10 +238,10 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet()) {
 
   if (!isArray) {
     seen.delete(value);
-    // Ordinary object coercion uses only Object.prototype.valueOf/toString.
-    // A caller-supplied own override or nonstandard prototype was rejected;
-    // unrelated own fields are not read by the standard conversion.
-    return value;
+    // Never pass an external object (especially a Proxy) to String/Number.
+    // The ordinary JSON object's default conversion is preserved using a
+    // fresh inert object with the standard prototype and no source getters.
+    return {};
   }
 
   let lengthDescriptor;
