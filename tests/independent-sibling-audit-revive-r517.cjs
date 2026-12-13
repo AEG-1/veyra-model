@@ -229,9 +229,11 @@ for (const [index, reviveShieldClockMode] of [
   [0, 'own_accessor'],
   [1, 'inherited_accessor']
 ]) {
+  const seed = 51720 + index;
+  const baselineAccessorRoot = makeRoot({ seed, includeSlash: true });
   reviveShieldClockGetterCalls = 0;
   const accessorRoot = makeRoot({
-    seed: 51720 + index,
+    seed,
     reviveShieldClockMode,
     includeSlash: true
   });
@@ -239,6 +241,11 @@ for (const [index, reviveShieldClockMode] of [
     reviveShieldClockMode + ': no caller-supplied getter executes');
   assert.equal(accessorRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
     reviveShieldClockMode + ': Revive is quarantined');
+  assert.deepEqual(
+    nonReviveDispositions(accessorRoot.receipt),
+    nonReviveDispositions(baselineAccessorRoot.receipt),
+    reviveShieldClockMode + ': other skill dispositions remain unchanged'
+  );
   assert.equal(accessorRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
     reviveShieldClockMode + ': independently supported Slash remains legal');
 }
