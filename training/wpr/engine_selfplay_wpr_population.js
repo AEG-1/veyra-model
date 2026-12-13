@@ -644,7 +644,21 @@
     const V2_WPR_METRIC_KEYS = Object.freeze([
       'eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50','maxAbsCalibrationGap50',
       'brier','brierSkillScore','logLoss','logLossSkillScore','rocAuc',
-      'averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
+      'averagePrecision','averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
+    ]);
+    // Bootstrap intervals cover every validated report metric, including
+    // average precision. Qualification thresholds remain unchanged: AP has no
+    // point/CI threshold entry and is descriptive rather than a new gate.
+    const V2_WPR_BOOTSTRAP_METRIC_KEYS = Object.freeze(V2_WPR_METRIC_KEYS.slice());
+    // Preserve the exact pre-existing qualification-bound interval set.
+    // Every other bootstrap interval, including AP, remains descriptive only.
+    const V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS = Object.freeze([
+      'eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'
+    ]);
+    const V2_WPR_NULLABLE_METRIC_KEYS = new Set([
+      'maxAbsCalibrationGap50', 'brierSkillScore', 'logLossSkillScore',
+      'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
+      'calibrationSlope', 'absCalibrationIntercept'
     ]);
     const isV2Sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 
@@ -753,6 +767,21 @@
       });
     }
 
+    function validateWprMetricSummaryV2(metric) {
+      if (!isRecord(metric)) fail('V2 WPR metric summary must be an object', 'WPR_V2_METRIC_UNDEFINED');
+      for (const key of V2_WPR_METRIC_KEYS) {
+        // Average precision is undefined only when there are no positive
+        // outcomes. At prevalence 1 it is 1; at mixed prevalence it must be
+        // finite. Other nullable metrics retain their explicitly defined
+        // single-class/degenerate cases.
+        const nullable = V2_WPR_NULLABLE_METRIC_KEYS.has(key)
+          && (key !== 'averagePrecision' || metric.prevalence === 0);
+        if (metric[key] === null && nullable) continue;
+        if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
+      }
+      return metric;
+    }
+
     function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
       const rows = validateV2WprRows(inputRows, epsilon);
       const s20 = summarizeRows(rows, 20);
@@ -778,7 +807,8 @@
         logLossSkillScore: prevalenceLogLoss > 0 ? 1 - s50.logLoss / prevalenceLogLoss : null,
         rocAuc: s50.auc,
         averagePrecision: s50.averagePrecision,
-        averagePrecisionSkill: prevalence < 1 ? (s50.averagePrecision - prevalence) / (1 - prevalence) : null,
+        averagePrecisionSkill: prevalence > 0 && prevalence < 1
+          ? (s50.averagePrecision - prevalence) / (1 - prevalence) : null,
         calibrationSlope: s50.calibrationSlope,
         calibrationIntercept: s50.calibrationIntercept,
         absCalibrationIntercept: Number.isFinite(s50.calibrationIntercept) ? Math.abs(s50.calibrationIntercept) : null,
@@ -790,10 +820,7 @@
         adaptive20Binning: adaptive20.binning,
         adaptive50Binning: adaptive50.binning
       };
-      for (const key of V2_WPR_METRIC_KEYS) {
-        if (key === 'maxAbsCalibrationGap50' && metric[key] === null) continue;
-        if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
-      }
+      validateWprMetricSummaryV2(metric);
       return Object.freeze(metric);
     }
 
@@ -810,7 +837,7 @@
       const clusters = [...byCluster.keys()].sort();
       if (clusters.length < 2) fail('V2 cluster bootstrap requires at least two independent root clusters', 'WPR_V2_BOOTSTRAP_CLUSTERS_INSUFFICIENT');
       const random = makeRng(seed);
-      const samples = Object.fromEntries(V2_WPR_METRIC_KEYS.map(key => [key, []]));
+      const samples = Object.fromEntries(V2_WPR_BOOTSTRAP_METRIC_KEYS.map(key => [key, []]));
       let validReplicates = 0, invalidReplicates = 0;
       for (let rep = 0; rep < replicates; rep++) {
         const sampledRows = [];
@@ -821,7 +848,7 @@
         try {
           const summary = summarizeWprMetricsV2(sampledRows, { epsilon });
           if (summary.positives === 0 || summary.negatives === 0) { invalidReplicates++; continue; }
-          for (const key of V2_WPR_METRIC_KEYS) {
+          for (const key of V2_WPR_BOOTSTRAP_METRIC_KEYS) {
             if (Number.isFinite(summary[key])) samples[key].push(summary[key]);
           }
           validReplicates++;
@@ -829,7 +856,7 @@
       }
       const requiredValid = Math.ceil(replicates * 0.995);
       const intervals = {};
-      for (const key of V2_WPR_METRIC_KEYS) {
+      for (const key of V2_WPR_BOOTSTRAP_METRIC_KEYS) {
         intervals[key] = samples[key].length >= requiredValid
           ? { lower99: percentile(samples[key], 0.01), upper99: percentile(samples[key], 0.99), validReplicates: samples[key].length }
           : null;
@@ -841,6 +868,18 @@
         oneSidedConfidenceLevel: 0.99, intervals: Object.freeze(intervals),
         samples: Object.freeze(Object.fromEntries(Object.entries(samples).map(([key, values]) => [key, Object.freeze(values)])))
       });
+    }
+
+    // Descriptive report intervals may grow without changing the locked
+    // qualification boundary. AP is intentionally excluded from this exact
+    // pre-existing finite-bound set.
+    function hasCompleteWprQualificationBootstrapV2(bootstrap) {
+      if (!isRecord(bootstrap) || !isRecord(bootstrap.intervals)) return false;
+      return bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
+        && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
+        && V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS.every(key => bootstrap.intervals[key]
+          && Number.isFinite(bootstrap.intervals[key].lower99)
+          && Number.isFinite(bootstrap.intervals[key].upper99));
     }
 
     function validateFinalSplitManifestV2(splitManifest, observedFinalClusters) {
@@ -1657,10 +1696,7 @@
           'WPR_V2_ADAPTIVE_BIN_COUNT_INSUFFICIENT');
       }
       const bootstrap = clusterBootstrapWprV2(evidence.rows, { replicates: bootstrapReplicates, seed: bootstrapSeed });
-      const bootstrapComplete = bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
-        && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
-        && V2_WPR_METRIC_KEYS.every(key => bootstrap.intervals[key]
-          && Number.isFinite(bootstrap.intervals[key].lower99) && Number.isFinite(bootstrap.intervals[key].upper99));
+      const bootstrapComplete = hasCompleteWprQualificationBootstrapV2(bootstrap);
       if (!bootstrapComplete) fail('V2 WPR bootstrap did not produce all required finite confidence bounds', 'WPR_V2_BOOTSTRAP_INCOMPLETE');
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
         matchMode: evidence.matchMode, sampleEvidence: Object.freeze({ status: 'valid', outcomeCount: evidence.outcomeCount,
@@ -1725,13 +1761,26 @@
           eligible: false, qualified: null, outcomeCount: rows.length, rootClusterCount: rootClusters,
           positives, negatives, prevalence: metrics.prevalence, metrics, rawMetrics, bootstrap: null,
           reason: 'stratum is below the 5,000-outcome or 500-root-cluster qualification floor' });
+        if (positives === 0 || negatives === 0) {
+          return Object.freeze({ stratumId: group.stratumId, status: 'not_estimable',
+            eligible: true, qualified: false, pointPass: false, confidencePass: false,
+            outcomeCount: rows.length, rootClusterCount: rootClusters, positives, negatives,
+            prevalence: metrics.prevalence, aucApplicable: false, metrics, rawMetrics, bootstrap: null,
+            reasonCode: 'single_class_outcomes',
+            reason: 'stratum has only one terminal outcome class; prevalence-baseline skill and discrimination cannot be estimated' });
+        }
+        if (!metrics.calibrationFitConverged || !rawMetrics.calibrationFitConverged) {
+          return Object.freeze({ stratumId: group.stratumId, status: 'not_estimable',
+            eligible: true, qualified: false, pointPass: false, confidencePass: false,
+            outcomeCount: rows.length, rootClusterCount: rootClusters, positives, negatives,
+            prevalence: metrics.prevalence, metrics, rawMetrics, bootstrap: null,
+            reasonCode: 'calibration_diagnostic_not_estimable',
+            reason: 'raw or calibrated scores do not support a finite calibration slope/intercept fit; retain descriptive metrics but do not run an uninformative cluster bootstrap' });
+        }
         const aucApplicable = positives >= 500 && negatives >= 500;
         const bootstrap = clusterBootstrapWprV2(rows, { replicates: V2_WPR_THRESHOLDS.bootstrapReplicates,
           seed: `veyra-locked05-wpr-v2-subgroup-${group.stratumId}` });
-        const bootstrapComplete = bootstrap.validReplicates >= bootstrap.minimumValidReplicates
-          && ['eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'].every(key =>
-            bootstrap.intervals[key] && Number.isFinite(bootstrap.intervals[key].lower99)
-              && Number.isFinite(bootstrap.intervals[key].upper99));
+        const bootstrapComplete = hasCompleteWprQualificationBootstrapV2(bootstrap);
         const pointPass = metrics.calibrationFitConverged && rawMetrics.calibrationFitConverged
           && metrics.eceFixed20 <= 0.010
           && metrics.brierSkillScore >= 0.85
@@ -1906,7 +1955,11 @@
       createWprPopulationEvaluator,
       v2Thresholds: V2_WPR_THRESHOLDS,
       summarizeWprMetricsV2,
+      validateWprMetricSummaryV2,
       clusterBootstrapWprV2,
+      v2BootstrapMetricKeys: V2_WPR_BOOTSTRAP_METRIC_KEYS,
+      v2QualificationBootstrapMetricKeys: V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS,
+      hasCompleteWprQualificationBootstrapV2,
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
       validateCrossPopulationRootClusterManifestV2,

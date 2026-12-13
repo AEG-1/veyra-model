@@ -563,6 +563,240 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.equal(singleClassReport.gates.populationWprQualified, false);
 });
 
+test('V2 WPR metrics preserve mathematically undefined one-class metrics without inventing zero skill', () => {
+  const makeRows = (outcome, prediction) => Array.from({ length: 1000 }, (_, index) => ({
+    y: outcome,
+    p: prediction,
+    rawP: prediction,
+    cluster: 'v2-one-class-root-' + String(index % 100).padStart(3, '0')
+  }));
+
+  const allNegative = R419.summarizeWprMetricsV2(makeRows(0, 0.2));
+  assert.equal(allNegative.count, 1000);
+  assert.equal(allNegative.prevalence, 0);
+  assert.ok(Math.abs(allNegative.brier - 0.04) < 1e-12);
+  assert.ok(Math.abs(allNegative.logLoss + Math.log(0.8)) < 1e-12);
+  assert.ok(Math.abs(allNegative.eceFixed20 - 0.2) < 1e-12);
+  assert.ok(Math.abs(allNegative.eceAdaptive20 - 0.2) < 1e-12);
+  assert.equal(allNegative.brierSkillScore, null);
+  assert.equal(allNegative.logLossBaseline, null);
+  assert.equal(allNegative.logLossSkillScore, null);
+  assert.equal(allNegative.rocAuc, null);
+  assert.equal(allNegative.averagePrecision, null);
+  assert.equal(allNegative.averagePrecisionSkill, null,
+    'no positive class means average-precision skill is undefined, not zero');
+  assert.equal(allNegative.calibrationSlope, null);
+  assert.equal(allNegative.calibrationIntercept, null);
+  assert.equal(allNegative.calibrationFitConverged, false);
+
+  const allPositive = R419.summarizeWprMetricsV2(makeRows(1, 0.8));
+  assert.equal(allPositive.prevalence, 1);
+  assert.ok(Math.abs(allPositive.brier - 0.04) < 1e-12);
+  assert.ok(Math.abs(allPositive.logLoss + Math.log(0.8)) < 1e-12);
+  assert.equal(allPositive.logLossBaseline, null);
+  assert.equal(allPositive.logLossSkillScore, null);
+  assert.equal(allPositive.rocAuc, null);
+  assert.equal(allPositive.averagePrecision, 1);
+  assert.equal(allPositive.averagePrecisionSkill, null);
+  assert.equal(allPositive.calibrationSlope, null);
+  assert.equal(allPositive.calibrationIntercept, null);
+
+  const constantScores = makeRows(0, 0.5).map((row, index) => ({
+    ...row, y: index % 2
+  }));
+  const constantScoreMetrics = R419.summarizeWprMetricsV2(constantScores);
+  assert.equal(constantScoreMetrics.prevalence, 0.5);
+  assert.ok(Math.abs(constantScoreMetrics.brier - 0.25) < 1e-12);
+  assert.ok(Math.abs(constantScoreMetrics.logLoss - Math.log(2)) < 1e-12);
+  assert.equal(constantScoreMetrics.rocAuc, 0.5);
+  assert.equal(constantScoreMetrics.averagePrecision, 0.5);
+  assert.equal(constantScoreMetrics.averagePrecisionSkill, 0);
+  assert.equal(constantScoreMetrics.calibrationSlope, null,
+    'constant predictions do not identify a calibration slope');
+  assert.equal(constantScoreMetrics.calibrationIntercept, null);
+  assert.equal(constantScoreMetrics.calibrationFitConverged, false);
+});
+
+test('V2 WPR average precision is nullable only when prevalence is zero', () => {
+  const makeRows = (outcome, prediction) => Array.from({ length: 1000 }, (_, index) => ({
+    y: outcome(index),
+    p: prediction(index),
+    cluster: 'v2-ap-validation-root-' + String(index % 100).padStart(3, '0')
+  }));
+  const allNegative = R419.summarizeWprMetricsV2(makeRows(() => 0, () => 0.2));
+  assert.equal(allNegative.prevalence, 0);
+  assert.equal(allNegative.averagePrecision, null);
+  assert.doesNotThrow(() => R419.validateWprMetricSummaryV2(allNegative));
+
+  const allPositive = R419.summarizeWprMetricsV2(makeRows(() => 1, () => 0.8));
+  assert.equal(allPositive.prevalence, 1);
+  assert.equal(allPositive.averagePrecision, 1);
+  assert.doesNotThrow(() => R419.validateWprMetricSummaryV2(allPositive));
+  assert.throws(
+    () => R419.validateWprMetricSummaryV2({ ...allPositive, averagePrecision: null }),
+    error => error?.code === 'WPR_V2_METRIC_UNDEFINED',
+    'AP must not be null when all outcomes are positive'
+  );
+
+  const mixedRows = makeRows(index => index % 2, index => index % 2 ? 0.8 : 0.2);
+  const mixed = R419.summarizeWprMetricsV2(mixedRows);
+  assert.ok(Number.isFinite(mixed.averagePrecision));
+  assert.doesNotThrow(() => R419.validateWprMetricSummaryV2(mixed));
+
+  const mixedBootstrap = R419.clusterBootstrapWprV2(mixedRows, {
+    replicates: 200,
+    seed: 'v2-average-precision-bootstrap-contract'
+  });
+  const averagePrecisionInterval = mixedBootstrap.intervals.averagePrecision;
+  assert.ok(averagePrecisionInterval,
+    'estimable average precision must receive a root-cluster bootstrap interval');
+  assert.ok(averagePrecisionInterval.validReplicates >= 199);
+  assert.ok(Number.isFinite(averagePrecisionInterval.lower99));
+  assert.ok(Number.isFinite(averagePrecisionInterval.upper99));
+  assert.equal(
+    mixedBootstrap.samples.averagePrecision.length,
+    averagePrecisionInterval.validReplicates
+  );
+  for (const outcome of [0, 1]) {
+    const oneClassRows = makeRows(() => outcome, () => outcome === 1 ? 0.8 : 0.2);
+    const oneClassBootstrap = R419.clusterBootstrapWprV2(oneClassRows, {
+      replicates: 200,
+      seed: 'v2-average-precision-one-class-' + String(outcome)
+    });
+    assert.equal(oneClassBootstrap.validReplicates, 0);
+    assert.equal(oneClassBootstrap.samples.averagePrecision.length, 0);
+    assert.equal(oneClassBootstrap.intervals.averagePrecision, null,
+      'one-class bootstrap samples are not estimable and must not be coerced to AP zero');
+  }
+
+  assert.ok(R419.v2BootstrapMetricKeys.includes('averagePrecision'),
+    'the descriptive bootstrap report includes average precision');
+  assert.deepEqual(R419.v2QualificationBootstrapMetricKeys,
+    ['eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'],
+    'qualification requires exactly the four pre-existing interval metrics, not all descriptive metrics');
+  // Isolate the locked completeness predicate from the small descriptive
+  // AP fixture above (which intentionally cannot populate 1,000-row gap bins).
+  // Every pre-existing required interval is present here; AP is not required.
+  const qualificationIntervals = Object.fromEntries(
+    R419.v2QualificationBootstrapMetricKeys.map(key => [key, { lower99: 0, upper99: 1 }])
+  );
+  const qualificationBootstrapWithoutAp = {
+    replicatesRequested: R419.v2Thresholds.bootstrapReplicates,
+    validReplicates: R419.v2Thresholds.bootstrapReplicates,
+    minimumValidReplicates: Math.ceil(R419.v2Thresholds.bootstrapReplicates * 0.995),
+    intervals: qualificationIntervals
+  };
+  assert.equal(Object.hasOwn(qualificationBootstrapWithoutAp.intervals, 'averagePrecision'), false);
+  assert.equal(R419.hasCompleteWprQualificationBootstrapV2(qualificationBootstrapWithoutAp), true,
+    'an unavailable descriptive AP interval does not change existing qualification-bound completeness');
+  const missingQualificationInterval = {
+    ...qualificationBootstrapWithoutAp,
+    intervals: { ...qualificationBootstrapWithoutAp.intervals }
+  };
+  delete missingQualificationInterval.intervals.brierSkillScore;
+  assert.equal(R419.hasCompleteWprQualificationBootstrapV2(missingQualificationInterval), false,
+    'missing the existing Brier-skill qualification interval remains incomplete');
+  assert.equal(Object.hasOwn(R419.v2Thresholds.point, 'averagePrecision'), false,
+    'reporting AP uncertainty must not introduce a new point qualification threshold');
+  assert.equal(Object.hasOwn(R419.v2Thresholds.confidence, 'averagePrecision'), false,
+    'reporting AP uncertainty must not introduce a new confidence qualification threshold');
+
+  for (const invalid of [null, NaN, Infinity, -Infinity]) {
+    assert.throws(
+      () => R419.validateWprMetricSummaryV2({ ...mixed, averagePrecision: invalid }),
+      error => error?.code === 'WPR_V2_METRIC_UNDEFINED',
+      'AP must be finite for mixed outcomes'
+    );
+  }
+  for (const invalid of [NaN, Infinity, -Infinity]) {
+    assert.throws(
+      () => R419.validateWprMetricSummaryV2({ ...allNegative, averagePrecision: invalid }),
+      error => error?.code === 'WPR_V2_METRIC_UNDEFINED',
+      'no-positive-class AP may be null, but never non-finite'
+    );
+  }
+});
+
+test('V2 WPR subgroup evaluation isolates one-class and constant-score strata without aborting predeclared siblings', () => {
+  const singleClassId = 'all-negative-outcomes';
+  const constantScoreId = 'constant-score-mixed-outcomes';
+  const descriptiveOnlyId = 'below-subgroup-floor';
+  const splitSha256 = 'a'.repeat(64);
+  const makeSubgroupRows = (stratumId, count, clusters, outcomeAndPrediction) =>
+    Array.from({ length: count }, (_, index) => {
+      const { y, p } = outcomeAndPrediction(index);
+      return {
+        observationId: stratumId + '-observation-' + String(index).padStart(5, '0'),
+        cluster: stratumId + '-root-' + String(Math.floor(index / (count / clusters))).padStart(3, '0'),
+        y, p, rawP: p
+      };
+    });
+  const singleClassRows = makeSubgroupRows(singleClassId, 5000, 500,
+    () => ({ y: 0, p: 0.2 }));
+  const constantScoreRows = makeSubgroupRows(constantScoreId, 5000, 500,
+    index => ({ y: index % 2, p: 0.5 }));
+  const descriptiveOnlyRows = makeSubgroupRows(descriptiveOnlyId, 300, 30,
+    index => ({ y: index % 2, p: index % 2 ? 0.8 : 0.2 }));
+  const stratumIds = [singleClassId, constantScoreId, descriptiveOnlyId];
+  const manifestCore = {
+    predeclaredStrataIds: stratumIds.slice().sort(),
+    finalHoldoutSplitSha256: splitSha256,
+    predeclaredBeforeFinalHoldout: true,
+    allApplicableStrataEnumerated: true,
+    noPostHocMerging: true
+  };
+  const subgroupManifest = {
+    ...manifestCore,
+    sha256: R419.subgroupManifestSha256V2(manifestCore)
+  };
+  const report = R419.evaluateWprSubgroupsV2({
+    predeclaredStrataIds: stratumIds,
+    subgroups: [
+      { stratumId: singleClassId, rows: singleClassRows },
+      { stratumId: constantScoreId, rows: constantScoreRows },
+      { stratumId: descriptiveOnlyId, rows: descriptiveOnlyRows }
+    ],
+    subgroupManifest,
+    finalHoldoutSplitSha256: splitSha256
+  });
+  assert.equal(report.status, 'complete');
+  assert.equal(report.qualified, false);
+  assert.equal(report.eligibleStrataCount, 2);
+  assert.equal(report.descriptiveOnlyStrataCount, 1);
+  assert.equal(report.strata.length, 3);
+
+  const singleClass = report.strata.find(row => row.stratumId === singleClassId);
+  assert.equal(singleClass.status, 'not_estimable');
+  assert.equal(singleClass.eligible, true);
+  assert.equal(singleClass.qualified, false);
+  assert.equal(singleClass.reasonCode, 'single_class_outcomes');
+  assert.equal(singleClass.outcomeCount, 5000);
+  assert.equal(singleClass.rootClusterCount, 500);
+  assert.ok(Math.abs(singleClass.metrics.brier - 0.04) < 1e-12);
+  assert.equal(singleClass.metrics.logLossSkillScore, null);
+  assert.equal(singleClass.metrics.averagePrecisionSkill, null);
+  assert.equal(singleClass.metrics.rocAuc, null);
+  assert.equal(singleClass.bootstrap, null,
+    'single-class strata do not waste 20,000 bootstrap replicates on undefined skill metrics');
+
+  const constantScore = report.strata.find(row => row.stratumId === constantScoreId);
+  assert.equal(constantScore.status, 'not_estimable');
+  assert.equal(constantScore.eligible, true);
+  assert.equal(constantScore.qualified, false);
+  assert.equal(constantScore.reasonCode, 'calibration_diagnostic_not_estimable');
+  assert.equal(constantScore.outcomeCount, 5000);
+  assert.equal(constantScore.rootClusterCount, 500);
+  assert.equal(constantScore.metrics.rocAuc, 0.5);
+  assert.equal(constantScore.metrics.calibrationSlope, null);
+  assert.equal(constantScore.rawMetrics.calibrationSlope, null);
+  assert.equal(constantScore.bootstrap, null,
+    'constant-score strata do not waste 20,000 bootstrap replicates without an estimable calibration fit');
+
+  const descriptiveOnly = report.strata.find(row => row.stratumId === descriptiveOnlyId);
+  assert.equal(descriptiveOnly.status, 'descriptive_only');
+  assert.equal(descriptiveOnly.eligible, false);
+  assert.equal(descriptiveOnly.qualified, null);
+});
 function makeCrossFitFixtureRollouts({ clusterCount = 14, drawOnlyClusters = [], outcomeByCluster = null } = {}) {
   const policy = {
     id: 'r369-cross-fit-contract-policy',
