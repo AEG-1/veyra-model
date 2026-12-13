@@ -4767,8 +4767,6 @@ async function main() {
         assert.equal(joinedPoisonEvent.effectSource?.fieldState, 'nonempty_string');
         assert.equal(joinedPoisonEvent.durationFullTurnsSource?.status, 'single_field');
         assert.equal(joinedPoisonEvent.durationFullTurnsSource?.fieldState, 'number_positive');
-        assert.ok(options.nativeIdToBattleKey[options.currentRoster.find(unit =>
-          unit.id === options.nativeIdToBattleKey && false)?.id] === undefined);
         const currentRecipient = options.currentRoster.find(unit =>
           options.nativeIdToBattleKey[unit.id] === 'ally:2');
         assert.ok(currentRecipient, 'R245 must preserve the mapped Poison recipient');
