@@ -1235,7 +1235,26 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 // Bleed observations enumerate the complete bounded paired-state product:
 // baseline + expired (0,0) + every stack 1..3 crossed with remaining turns 1..D.
 {
-  const bleedObservation = { ...poisonObservation, effect: 'Bleed' };
+  const bleedObservation = {
+    matchId: 7001,
+    logId: 41,
+    kind: 'status',
+    source: 'pvp_battle_state.php',
+    actor: { key: 'enemy:1', side: 'enemy' },
+    target: { key: 'ally:2', side: 'ally' },
+    effect: 'Bleed',
+    effectSource: {
+      status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    },
+    durationFullTurns: 3,
+    durationFullTurnsSource: {
+      status: 'single_field', field: 'duration_full_turns', fieldState: 'number_positive',
+      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'absent' }
+    },
+    temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+  };
+  const poisonForCombined = { ...bleedObservation, effect: 'Poison', logId: 41 };
   const bleedEvidence = {
     ...eventEvidence,
     logRows: [{ logId: 41, kind: 'status', hasDetails: true, hasFormula: true }],
@@ -1278,6 +1297,13 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       ...bleedInput, currentRoster: sourceRoster
     }), null, 'source-present ' + field + ' must suppress paired Bleed hypotheses');
   }
+  for (const field of ['bleedStacks', 'bleedTurns']) {
+    const sourceRoster = structuredClone(roster);
+    sourceRoster[1].sourceFieldStates = { [field]: 'number_zero' };
+    assert.equal(buildLiveMechanicsHypothesisSet({
+      ...bleedInput, currentRoster: sourceRoster
+    }), null, 'non-absent sourceFieldStates.' + field + ' suppresses paired Bleed hypotheses');
+  }
 
   const invalidBleedObservations = [
     { ...bleedObservation, effect: 'bleed' },
@@ -1317,7 +1343,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
     logRows: [41, 42].map(logId => ({ logId, kind: 'status', hasDetails: true, hasFormula: true })),
     effectObservations: [
-      { ...poisonObservation, logId: 41 },
+      poisonForCombined,
       { ...bleedObservation, logId: 42, durationFullTurns: 1 }
     ]
   };
