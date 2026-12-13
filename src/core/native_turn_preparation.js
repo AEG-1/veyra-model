@@ -948,11 +948,10 @@ function createNativeTurnLifecycle({
   }
 
   function validateActorState(actor, actorId) {
-    if (typeof actor.dotOwnerStartTicksApplied !== 'boolean') {
-      fail('NATIVE_TURN_DOT_PHASE_STATE_INVALID', `${actor.id}.dotOwnerStartTicksApplied must be an explicit boolean`, {
-        actorId: String(actor.id), field: 'dotOwnerStartTicksApplied'
-      });
-    }
+    const dotOwnerStartTicksApplied = effects.inspectDotOwnerStartTicksApplied(actor, {
+      requireWritable: true,
+      errorCode: 'NATIVE_TURN_DOT_PHASE_STATE_INVALID'
+    }).value;
     if (typeof actor.alive !== 'boolean'
         || typeof actor.hp !== 'number' || !Number.isFinite(actor.hp)
         || typeof actor.maxHP !== 'number' || !Number.isFinite(actor.maxHP) || actor.maxHP <= 0
@@ -983,6 +982,7 @@ function createNativeTurnLifecycle({
         });
     }
     validateOwnerEndState(actor);
+    return dotOwnerStartTicksApplied;
   }
 
   function prepareActorTurn(roster, actorId, context = {}) {
@@ -992,8 +992,8 @@ function createNativeTurnLifecycle({
       fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires unique combatant IDs');
     }
     const actor = byId(roster, actorId);
-    validateActorState(actor, actorId);
-    if (actor.dotOwnerStartTicksApplied === true) {
+    const dotOwnerStartTicksApplied = validateActorState(actor, actorId);
+    if (dotOwnerStartTicksApplied === true) {
       fail('NATIVE_TURN_DOT_OWNER_START_ALREADY_APPLIED',
         `actor ${actorId} already consumed owner-start DOT phase; finalize the current turn before preparing it again`,
         { actorId: String(actorId) });
@@ -1508,8 +1508,8 @@ function createNativeTurnLifecycle({
   function finalizeActorTurn(roster, actorId) {
     if (!Array.isArray(roster)) throw new TypeError('finalizeActorTurn requires a roster array');
     const actor = byId(roster, actorId);
-    validateActorState(actor, actorId);
-    if (actor.dotOwnerStartTicksApplied !== true) {
+    const dotOwnerStartTicksApplied = validateActorState(actor, actorId);
+    if (dotOwnerStartTicksApplied !== true) {
       fail('NATIVE_TURN_DOT_OWNER_START_NOT_APPLIED',
         `actor ${actorId} cannot finalize an owner turn before its owner-start phase`,
         { actorId: String(actorId) });
