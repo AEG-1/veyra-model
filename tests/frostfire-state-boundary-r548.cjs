@@ -122,6 +122,53 @@ const nullUnitIdResult=nullUnitIdExchange.run([{
 assert.equal(nullUnitIdResult.procs[0].applied.status,'not_observed');
 assert.equal(nullUnitIdResult.procs[0].applied.profile.unitId,nullUnitIdExchange.attacker.id);
 
+let criticalSourceCoercions=0;
+const hostileCriticalSource={
+  [Symbol.toPrimitive]() { criticalSourceCoercions+=1; throw new Error('critical source coercion must not execute'); }
+};
+const criticalSourceExchange=makeStatusProcExchange();
+assert.throws(()=>criticalSourceExchange.run([{
+  effect:'crit_curse',name:'hostile-critical-source',chance:1,recipient:'defender',
+  source:hostileCriticalSource
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='source');
+assert.equal(criticalSourceCoercions,0,'critical curse source must be a primitive label before mutation');
+criticalSourceExchange.assertUnchanged();
+
+let varkhorynSourceCoercions=0;
+const hostileVarkhorynSource={
+  [Symbol.toPrimitive]() { varkhorynSourceCoercions+=1; throw new Error('Varkhoryn source coercion must not execute'); }
+};
+const varkhorynSourceExchange=makeStatusProcExchange();
+assert.throws(()=>varkhorynSourceExchange.run([{
+  effect:'varkhoryn_curse',name:'hostile-varkhoryn-source',chance:1,recipient:'defender',
+  curse:'attack_down',source:hostileVarkhorynSource
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='source');
+assert.equal(varkhorynSourceCoercions,0,'Varkhoryn source must be a primitive label before mutation');
+varkhorynSourceExchange.assertUnchanged();
+
+let varkhorynCurseCoercions=0;
+const hostileCurse={
+  [Symbol.toPrimitive]() { varkhorynCurseCoercions+=1; throw new Error('Varkhoryn curse coercion must not execute'); }
+};
+const varkhorynCurseExchange=makeStatusProcExchange();
+assert.throws(()=>varkhorynCurseExchange.run([{
+  effect:'varkhoryn_curse',name:'hostile-varkhoryn-curse',chance:1,recipient:'defender',
+  curse:hostileCurse
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='curse');
+assert.equal(varkhorynCurseCoercions,0,'Varkhoryn curse labels must be primitive strings before mutation');
+varkhorynCurseExchange.assertUnchanged();
+
+// Unknown primitive curse labels retain the existing explicit unknown-outcome
+// disposition and never synthesize a curse application.
+const unknownCurseExchange=makeStatusProcExchange();
+const unknownCurseResult=unknownCurseExchange.run([{
+  effect:'varkhoryn_curse',name:'unknown-primitive-curse',chance:1,recipient:'defender',
+  curse:'not_in_the_captured_outcome_set'
+}]);
+assert.equal(unknownCurseResult.procs[0].applied.status,'unknown_curse_outcome');
+assert.equal(unknownCurseResult.procs[0].applied.applied,false);
+assert.equal(unknownCurseExchange.defender.effects.some(x=>x.key==='attack_core'),false);
+
 let manaGetterCalls=0;
 const accessorManaShield={effect:'mana_shield',name:'accessor-mana-shield',chance:1,recipient:'defender',
   rate:0.1,coreAttackUsed:100};
