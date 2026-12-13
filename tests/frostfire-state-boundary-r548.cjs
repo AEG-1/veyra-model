@@ -261,6 +261,95 @@ assert.equal(typeof addFrostfire, 'function');
 assert.equal(typeof tickFrostfireWhenDue, 'function');
 assert.equal(typeof lifecycle.prepareActorTurn, 'function');
 
+// The application helper reads the parent status field only through its own
+// data descriptor. An own accessor is rejected without executing its getter.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  let getterCalls = 0;
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return []; }
+  });
+  assert.throws(() => addFrostfire(unit, 100, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
+// An inherited parent array is not accepted or mutated, and an inherited
+// getter is not invoked as a fallback for the missing own field.
+{
+  const inheritedArray = [];
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-inherited',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  delete unit.frostfireEffects;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(unit));
+  Object.defineProperty(prototype, 'frostfireEffects', {
+    configurable: true,
+    get() { getterCalls += 1; return inheritedArray; }
+  });
+  Object.setPrototypeOf(unit, prototype);
+  assert.throws(() => addFrostfire(unit, 100, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'missing_own_data');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(inheritedArray, [], 'inherited Frostfire state must never be mutated');
+}
+
+// A Proxy [[Get]] cannot substitute a different parent array after its own
+// descriptor has supplied the array that application will actually update.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-proxy-get',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const descriptorArray = unit.frostfireEffects;
+  const conflictingArray = [];
+  let getCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(target, property, receiver) {
+      if (property === 'frostfireEffects') {
+        getCalls += 1;
+        return conflictingArray;
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const result = addFrostfire(proxy, 100, 2);
+  assert.equal(result.applied, true);
+  assert.equal(getCalls, 0);
+  assert.equal(descriptorArray.length, 1);
+  assert.equal(descriptorArray[0].remainingDamage, 100);
+  assert.deepEqual(conflictingArray, []);
+}
+
+// Refresh replaces the parent array, so a non-writable parent destination is
+// rejected before the old active row or parent identity changes.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-readonly-refresh',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const activeRow = { remainingDamage: 80, turnsRemaining: 2, totalDamage: 80, turns: 2 };
+  const effectsArray = [activeRow];
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true, writable: false, value: effectsArray
+  });
+  assert.throws(() => addFrostfire(unit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'not_writable');
+  assert.strictEqual(unit.frostfireEffects, effectsArray);
+  assert.deepEqual(effectsArray, [activeRow]);
+  assert.equal(activeRow.remainingDamage, 80);
+  assert.equal(activeRow.turnsRemaining, 2);
+}
+
 // The captured damage split is tested only for an explicit aggregate total.
 // The source catalogue still does not contain the inputs needed to construct
 // a Frostfire application total, so this test must not imply formula support.
@@ -283,11 +372,51 @@ for (const [totalDamage, turns] of [
   [1.5, 2],
   [100, 0],
   [100, -1],
-  [100, 1.5]
+  [100, 1.5],
+  [Number.MAX_SAFE_INTEGER + 1, 2],
+  [100, Number.MAX_SAFE_INTEGER + 1]
 ]) {
   assert.throws(() => addFrostfire(target, totalDamage, turns), TypeError);
 }
-assert.deepEqual(target.frostfireEffects, []);
+assert.deepEqual(target.frostfireEffects, [],
+  'unsafe incoming Frostfire totals and durations must not create a status');
+
+// The maximum safe integer remains in-domain, while an existing unsafe active
+// pair cannot be silently treated as expired and stacked beneath a new cast.
+{
+  const maximumSafeTarget = makeCombatant({
+    id: 'frostfire-maximum-safe-counter-target',
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  const accepted = addFrostfire(maximumSafeTarget, Number.MAX_SAFE_INTEGER, 1);
+  assert.equal(accepted.applied, true);
+  assert.equal(maximumSafeTarget.frostfireEffects[0].remainingDamage, Number.MAX_SAFE_INTEGER);
+}
+for (const [field, value] of [
+  ['remainingDamage', Number.MAX_SAFE_INTEGER + 1],
+  ['turnsRemaining', Number.MAX_SAFE_INTEGER + 1]
+]) {
+  const unsafeExisting = makeCombatant({
+    id: 'frostfire-unsafe-existing-' + field,
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  unsafeExisting.frostfireEffects = [{
+    remainingDamage: 100,
+    turnsRemaining: 2,
+    totalDamage: 100,
+    turns: 2
+  }];
+  unsafeExisting.frostfireEffects[0][field] = value;
+  const before = JSON.stringify(unsafeExisting.frostfireEffects);
+  assert.throws(() => addFrostfire(unsafeExisting, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID' && error.field === field);
+  assert.equal(JSON.stringify(unsafeExisting.frostfireEffects), before,
+    'an unsafe existing counter must fail before replacing or appending a Frostfire status');
+}
 
 // Captured target-scoped behavior: reapplication refreshes the one active
 // effect rather than stacking an independent second Frostfire clock.
@@ -320,6 +449,405 @@ assert.equal(secondTick[0].dealt, 11187);
 assert.equal(secondTick[0].tickTurnsRemaining, 0);
 assert.equal(firstTick[0].dealt + secondTick[0].dealt, 22375);
 assert.deepEqual(target.frostfireEffects, []);
+
+// Both the direct tick helper and native owner-turn entry reject unsafe
+// imported counters before damage, clocks, or the owner-start marker change.
+for (const [field, value] of [
+  ['remainingDamage', Number.MAX_SAFE_INTEGER + 1],
+  ['turnsRemaining', Number.MAX_SAFE_INTEGER + 1]
+]) {
+  const invalidTick = makeCombatant({
+    id: 'frostfire-invalid-tick-' + field,
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  invalidTick.frostfireEffects = [{
+    remainingDamage: 100,
+    turnsRemaining: 2,
+    totalDamage: 100,
+    turns: 2
+  }];
+  invalidTick.frostfireEffects[0][field] = value;
+  const hpBefore = invalidTick.hp;
+  const effectsBefore = JSON.stringify(invalidTick.frostfireEffects);
+  assert.throws(() => tickFrostfireWhenDue(invalidTick), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID' && error.field === field);
+  assert.equal(invalidTick.hp, hpBefore);
+  assert.equal(JSON.stringify(invalidTick.frostfireEffects), effectsBefore,
+    'unsafe Frostfire tick counters must fail before any partial damage or decrement');
+  assert.throws(() => lifecycle.prepareActorTurn([invalidTick], invalidTick.id), error =>
+    error?.code === 'NATIVE_TURN_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects[0]');
+  assert.equal(invalidTick.hp, hpBefore);
+  assert.equal(JSON.stringify(invalidTick.frostfireEffects), effectsBefore);
+  assert.equal(invalidTick.dotOwnerStartTicksApplied, false,
+    'native owner-turn validation rejects unsafe Frostfire state before consuming the owner-start marker');
+}
+
+// Application, direct tick and native preflight use the same own-data snapshot.
+// Own/inherited accessors and descriptor failures are rejected without invoking getters.
+for (const field of ['remainingDamage', 'turnsRemaining']) {
+  const accessorUnit = makeCombatant({
+    id: 'frostfire-application-accessor-' + field,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const accessorRow = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  let getterCalls = 0;
+  Object.defineProperty(accessorRow, field, {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return field === 'remainingDamage' ? 100 : 2; }
+  });
+  accessorUnit.frostfireEffects = [accessorRow];
+  const originalArray = accessorUnit.frostfireEffects;
+  assert.throws(() => addFrostfire(accessorUnit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID' && error.field === field);
+  assert.equal(getterCalls, 0);
+  assert.strictEqual(accessorUnit.frostfireEffects, originalArray);
+}
+
+{
+  const inheritedUnit = makeCombatant({
+    id: 'frostfire-application-inherited-counter',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, totalDamage: 100, turns: 2 };
+  delete row.turnsRemaining;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(row));
+  Object.defineProperty(prototype, 'turnsRemaining', {
+    configurable: true, get() { getterCalls += 1; return 2; }
+  });
+  Object.setPrototypeOf(row, prototype);
+  inheritedUnit.frostfireEffects = [row];
+  assert.throws(() => addFrostfire(inheritedUnit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'turnsRemaining' && error.reason === 'missing_own_data');
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const reflectionUnit = makeCombatant({
+    id: 'frostfire-application-proxy-counter',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = new Proxy(
+    { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 },
+    { getOwnPropertyDescriptor(target, key) {
+      if (key === 'turnsRemaining') throw new Error('private Frostfire descriptor detail');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    } }
+  );
+  reflectionUnit.frostfireEffects = [row];
+  assert.throws(() => addFrostfire(reflectionUnit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'turnsRemaining' && error.reason === 'reflection_failure');
+  assert.equal(reflectionUnit.frostfireEffects[0].remainingDamage, 100);
+}
+
+{
+  const rowA = { remainingDamage: 0, turnsRemaining: 0, totalDamage: 1, turns: 1 };
+  const rowB = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  let indexedGetCalls = 0;
+  const proxiedRows = new Proxy([rowA, rowB], {
+    get(target, key, receiver) {
+      if (key === '0' || key === '1') {
+        indexedGetCalls += 1;
+        return { remainingDamage: 999, turnsRemaining: 99, totalDamage: 999 };
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const targetWithProxyRows = makeCombatant({
+    id: 'frostfire-application-proxy-array',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  targetWithProxyRows.frostfireEffects = proxiedRows;
+  addFrostfire(targetWithProxyRows, 300, 2);
+  assert.equal(indexedGetCalls, 0, 'application refresh must use the captured own slot values');
+  assert.equal(targetWithProxyRows.frostfireEffects.length, 2);
+  assert.equal(targetWithProxyRows.frostfireEffects[0], rowA);
+  assert.equal(targetWithProxyRows.frostfireEffects[1].remainingDamage, 300);
+}
+
+// The application entry snapshots the parent array through an own descriptor.
+// Own/inherited accessors and descriptor failures must not execute getters.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-own-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  let getterCalls = 0;
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return []; }
+  });
+  assert.throws(() => addFrostfire(unit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-inherited-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  delete unit.frostfireEffects;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(unit));
+  Object.defineProperty(prototype, 'frostfireEffects', {
+    configurable: true,
+    get() { getterCalls += 1; return []; }
+  });
+  Object.setPrototypeOf(unit, prototype);
+  assert.throws(() => addFrostfire(unit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'missing_own_data');
+  assert.equal(getterCalls, 0);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-proxy-get',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  addFrostfire(unit, 100, 2);
+  let getCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(target, key, receiver) {
+      if (key === 'frostfireEffects') {
+        getCalls += 1;
+        return [];
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  addFrostfire(proxy, 300, 2);
+  assert.equal(getCalls, 0, 'application must not reread frostfireEffects through Proxy [[Get]]');
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 300,
+    'application refresh must use the descriptor-validated parent array');
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-proxy-descriptor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  let descriptorCalls = 0;
+  let getCalls = 0;
+  const proxy = new Proxy(unit, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'frostfireEffects') {
+        descriptorCalls += 1;
+        throw new Error('private Frostfire parent descriptor detail');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (key === 'frostfireEffects') getCalls += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  assert.throws(() => addFrostfire(proxy, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'reflection_failure');
+  assert.equal(descriptorCalls, 1);
+  assert.equal(getCalls, 0, 'a descriptor failure must not fall back to ordinary parent-field access');
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-non-writable-refresh',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  addFrostfire(unit, 100, 2);
+  const effectsArray = Object.getOwnPropertyDescriptor(unit, 'frostfireEffects').value;
+  const before = structuredClone(effectsArray);
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true, writable: false, value: effectsArray
+  });
+  assert.throws(() => addFrostfire(unit, 300, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'not_writable');
+  assert.strictEqual(unit.frostfireEffects, effectsArray);
+  assert.deepEqual(effectsArray, before,
+    'refresh destination must be preflighted before parent-array replacement');
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-proxy-array',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  let indexedGetCalls = 0;
+  unit.frostfireEffects = new Proxy([row], {
+    get(target, key, receiver) {
+      if (key === '0') {
+        indexedGetCalls += 1;
+        return { remainingDamage: 900, turnsRemaining: 90, totalDamage: 900 };
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const hpBefore = unit.hp;
+  const events = tickFrostfireWhenDue(unit);
+  assert.equal(indexedGetCalls, 0, 'tick must mutate the descriptor-captured row, not a later indexed [[Get]]');
+  assert.equal(events[0].dealt, 50);
+  assert.equal(unit.hp, hpBefore - 50);
+  assert.equal(row.remainingDamage, 50);
+  assert.equal(row.turnsRemaining, 1);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-total-damage-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, turns: 2 };
+  let getterCalls = 0;
+  Object.defineProperty(row, 'totalDamage', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 100; }
+  });
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'totalDamage' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+}
+
+for (const field of ['remainingDamage', 'turnsRemaining']) {
+  const unit = makeCombatant({
+    id: 'frostfire-tick-accessor-' + field,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  let getterCalls = 0;
+  Object.defineProperty(row, field, {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return field === 'remainingDamage' ? 100 : 2; }
+  });
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === field && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-proxy-reflection',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = new Proxy(
+    { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100 },
+    { getOwnPropertyDescriptor(target, key) {
+      if (key === 'remainingDamage') throw new Error('private Frostfire descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    } }
+  );
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'remainingDamage' && error.reason === 'reflection_failure');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-non-writable-counter',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100 };
+  Object.defineProperty(row, 'turnsRemaining', {
+    configurable: true, enumerable: true, writable: false, value: 2
+  });
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'turnsRemaining' && error.reason === 'not_writable');
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+}
+
+for (const field of ['remainingDamage', 'turnsRemaining']) {
+  const unit = makeCombatant({
+    id: 'frostfire-native-preflight-accessor-' + field,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100 };
+  let getterCalls = 0;
+  Object.defineProperty(row, field, {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return field === 'remainingDamage' ? 100 : 2; }
+  });
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => lifecycle.prepareActorTurn([unit], unit.id), error =>
+    error?.code === 'NATIVE_TURN_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects[0]');
+  assert.equal(getterCalls, 0);
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
+{
+  const unit = makeCombatant({
+    id: 'frostfire-direct-start-marker-preflight',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100 };
+  let getterCalls = 0;
+  Object.defineProperty(row, 'remainingDamage', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 100; }
+  });
+  unit.frostfireEffects = [row];
+  const hpBefore = unit.hp;
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID');
+  assert.equal(getterCalls, 0);
+  assert.equal(unit.hp, hpBefore);
+  assert.equal(unit.dotOwnerStartTicksApplied, false,
+    'direct owner-start rejection must not consume the owner-start marker');
+}
+
+// The owner-level effects array is replaced after ticking. A read-only
+// destination must fail before any target HP or row counter mutation.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-readonly-effects-array',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  const effectsArray = [row];
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true, writable: false, value: effectsArray
+  });
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'not_writable');
+  assert.equal(unit.hp, hpBefore, 'read-only parent array destination rejects before Frostfire damage');
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.strictEqual(unit.frostfireEffects, effectsArray);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
 
 // Imported duplicate active records are not guessed/combined by the runtime.
 const duplicate = makeCombatant({

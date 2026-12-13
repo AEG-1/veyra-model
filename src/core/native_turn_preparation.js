@@ -963,24 +963,79 @@ function createNativeTurnLifecycle({
     for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) {
       counters[key] = validateCounter(actor, key);
     }
-    const frostfire = actor.frostfireEffects;
-    if (!Array.isArray(frostfire)) {
-      fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.frostfireEffects must be an explicit array`, {
+    let frostfireDescriptor;
+    try {
+      frostfireDescriptor = Object.getOwnPropertyDescriptor(actor, 'frostfireEffects');
+    } catch (_reflectionError) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state is invalid', {
         actorId: String(actor.id), field: 'frostfireEffects'
       });
     }
-    for (const [index, fx] of frostfire.entries()) {
-      if (!fx || !Number.isInteger(fx.remainingDamage) || fx.remainingDamage < 0
-          || !Number.isInteger(fx.turnsRemaining) || fx.turnsRemaining < 0) {
-        fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.frostfireEffects[${index}] is invalid`, {
-          actorId: String(actor.id), field: `frostfireEffects[${index}]`
+    if (!frostfireDescriptor
+        || !Object.prototype.hasOwnProperty.call(frostfireDescriptor, 'value')
+        || !Array.isArray(frostfireDescriptor.value)) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire state must be an own array', {
+        actorId: String(actor.id), field: 'frostfireEffects'
+      });
+    }
+    const frostfire = frostfireDescriptor.value;
+    let frostfireLengthDescriptor;
+    try {
+      frostfireLengthDescriptor = Object.getOwnPropertyDescriptor(frostfire, 'length');
+    } catch (_reflectionError) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
+        actorId: String(actor.id), field: 'frostfireEffects'
+      });
+    }
+    if (!frostfireLengthDescriptor
+        || !Object.prototype.hasOwnProperty.call(frostfireLengthDescriptor, 'value')
+        || !Number.isSafeInteger(frostfireLengthDescriptor.value)
+        || frostfireLengthDescriptor.value < 0) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire array length is invalid', {
+        actorId: String(actor.id), field: 'frostfireEffects'
+      });
+    }
+    const frostfireCounters = [];
+    for (let index = 0; index < frostfireLengthDescriptor.value; index += 1) {
+      let slot;
+      try {
+        slot = Object.getOwnPropertyDescriptor(frostfire, String(index));
+      } catch (_reflectionError) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
+          actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
         });
       }
+      if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')
+          || !slot.value || typeof slot.value !== 'object' || Array.isArray(slot.value)) {
+        fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
+          actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
+        });
+      }
+      const counters = {};
+      for (const field of ['remainingDamage', 'turnsRemaining']) {
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(slot.value, field);
+        } catch (_reflectionError) {
+          fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
+            actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
+          });
+        }
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || !Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+          fail('NATIVE_TURN_STATUS_STATE_INVALID', 'actor Frostfire row is invalid', {
+            actorId: String(actor.id), field: 'frostfireEffects[' + index + ']'
+          });
+        }
+        counters[field] = descriptor.value;
+      }
+      frostfireCounters.push(counters);
     }
-    const activeFrostfireCount = frostfire.filter(fx => fx.turnsRemaining > 0 && fx.remainingDamage > 0).length;
+    const activeFrostfireCount = frostfireCounters.filter(row =>
+      row.turnsRemaining > 0 && row.remainingDamage > 0).length;
     if (activeFrostfireCount > 1) {
       fail('NATIVE_TURN_FROSTFIRE_STACK_STATE_UNSUPPORTED',
-        `${actor.id} has multiple active Frostfire effects; captured reapplication behavior refreshes one target-scoped effect`, {
+        'actor has multiple active Frostfire effects; captured reapplication behavior refreshes one target-scoped effect', {
           actorId: String(actor.id), activeEffects: activeFrostfireCount
         });
     }
