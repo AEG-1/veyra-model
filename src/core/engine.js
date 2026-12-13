@@ -138,8 +138,10 @@ function snapshotStatusProcConfig(procConfig) {
       throw error;
     }
     const effect = effectDescriptor?.value;
-    const fields = [...STATUS_PROC_HEADER_FIELDS,
-      ...(STATUS_PROC_PAYLOAD_FIELDS[effect] || [])];
+    const payloadFields = typeof effect === 'string'
+      && Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
+      ? STATUS_PROC_PAYLOAD_FIELDS[effect] : [];
+    const fields = [...STATUS_PROC_HEADER_FIELDS, ...payloadFields];
     const snapshot = Object.create(null);
     for (const field of fields) {
       const descriptor = Object.getOwnPropertyDescriptor(proc, field);
