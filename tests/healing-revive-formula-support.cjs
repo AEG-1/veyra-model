@@ -396,6 +396,23 @@ async function main() {
     'an accessor-backed Poison flag is rejected before it can execute');
   assert.equal(poisonGetterCalls, 0);
 
+  const skillHealAccessorTarget = makeCombatant('skill-heal-accessor-poison-target', 'ally', {
+    hp: 200, className: 'Paladin'
+  });
+  let skillHealPoisonGetterCalls = 0;
+  Object.defineProperty(skillHealAccessorTarget, 'poisoned', {
+    configurable: true,
+    get() { skillHealPoisonGetterCalls += 1; return false; }
+  });
+  const skillHealAccessorHpBefore = skillHealAccessorTarget.hp;
+  assert.throws(() => api.effects.applySkillHeal(skillHealAccessorTarget, {
+    healMultiplier: 1.3, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+  }), error => error.code === 'STRATEGY_HEAL_STATUS_STATE_INVALID');
+  assert.equal(skillHealAccessorTarget.hp, skillHealAccessorHpBefore,
+    'an accessor-backed Poison field rejects Heal before HP mutation');
+  assert.equal(skillHealPoisonGetterCalls, 0,
+    'Heal validates the Poison property descriptor without invoking its getter');
+
   // A named cleanse clears both clock and compatibility projection.
   const poisonCleanseOwner = makeCombatant('poison-cleanse-owner', 'ally', {
     className: 'Saint'
