@@ -1086,8 +1086,15 @@ async function runScenario({
     assert.equal(result?.actorTurnStatus, 'current_viewer_actor_verified');
     assert.equal(result?.candidateAvailability, 'available',
       'the canonical R385/R423/R447 provider generated a legal candidate');
-    assert.equal(result?.candidateSetStatus, 'completeness_unverified',
-      'the build smoke must not infer completeness from the observed count');
+    assert.equal(result?.candidateSetStatus, 'complete_for_current_viewer_inventory',
+      'the installed userscript exposes the Engine-issued same-response inventory proof, not completeness inferred from a count');
+    const candidateCoverage = result?.candidateSetCoverage;
+    assert.equal(candidateCoverage?.scope, 'same_response_me_skills_inventory');
+    assert.equal(candidateCoverage?.legalActionCount, result?.legalActionCount);
+    assert.equal(candidateCoverage?.inventorySkillCount,
+      candidateCoverage?.legalSkillCount + candidateCoverage?.excludedSkillCount);
+    assert.equal(candidateCoverage?.evaluatedTargetEntries,
+      candidateCoverage?.eligibleTargetEntries + candidateCoverage?.excludedTargetEntries);
     assert.ok(result?.legalActionCount > 0, 'positive fixture generated at least one native candidate');
     assert.equal(result?.selectedAction.status, 'selected',
       'the maintained R455 decision policy selected a generated candidate');
