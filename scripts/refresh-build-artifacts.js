@@ -140,7 +140,6 @@ function main(argv = process.argv.slice(2)) {
   }
   process.stdout.write(
     '\nPASS build refresh: source registry, source checksums, three deterministic targets, '
-'
     + 'generated checksums, CURRENT_ENGINE output identities and syntax\n'
   );
 }
