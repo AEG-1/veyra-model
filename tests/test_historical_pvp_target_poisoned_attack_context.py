@@ -143,7 +143,7 @@ class TargetPoisonedAttackContextTests(unittest.TestCase):
             expected_log_rows=4,
             canonical_skill_aliases={"Fireball": "catalog_skill_001"},
         )
-        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v5")
+        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v6")
         item = report["target_poisoned_attack_context"]
         self.assertEqual(item["raw_attack_event_occurrences_with_signal"], 6)
         self.assertEqual(item["raw_attack_event_occurrences_with_valid_typed_same_match_candidate"], 4)
