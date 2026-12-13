@@ -452,6 +452,211 @@ async function main() {
   assert.deepEqual(unknownResourceRoster, unknownResourceBefore,
     'unknown resource state must fail before the caller roster is committed');
 
+  // The maintained attack Engine consumes exactly these caller modifiers.
+  // Exercise the real resolveAttack path so malformed inputs are proven to
+  // fail before either participant receives damage or retaliation.
+  const attackModifierFields = [
+    'armorPenBuff',
+    'outgoingMultiplier',
+    'outgoingSkillMultiplier',
+    'barMultiplier',
+    'globalDamageMultiplier',
+    'postGlobalTargetMultiplier',
+    'targetGuardMultiplier',
+    'retaliationPostGlobalMultiplier'
+  ];
+  function modifierFighter(id, side) {
+    const unit = api.effects.makeCombatant({
+      id, side, maxHP:100000, hp:100000, shield:0,
+      attackCore:100, attackEquipment:20,
+      defenseCore:50, defenseEquipment:10,
+      critChance:0, critMultiplier:1,
+      retaliationCritChance:0, retaliationCritMultiplier:1,
+      evadeChance:0, class:'Warrior', chaosMarks:0
+    });
+    unit.resource = 0;
+    unit.resourceMax = 100;
+    return unit;
+  }
+  function resolveModifierAttack(modifiers, includeModifiers = true) {
+    const attacker = modifierFighter('modifier-contract-attacker', 'ally');
+    const defender = modifierFighter('modifier-contract-defender', 'enemy');
+    const before = structuredClone([attacker, defender]);
+    const options = {
+      attacker, defender,
+      skill:{name:'Slash'},
+      eventKey:'attack-modifier-own-data-contract',
+      rng:new api.triggers.RandomStream(902184),
+      combatants:[attacker, defender],
+      procConfig:[],
+      resourceTransition:null,
+      riderOutcomes:{}
+    };
+    if (includeModifiers) options.modifiers = modifiers;
+    try {
+      const result = api.engine.resolveAttack(options);
+      return {attacker,defender,before,result,error:null};
+    } catch (error) {
+      return {attacker,defender,before,result:null,error};
+    }
+  }
+  function assertModifierRejected(label, modifiers, field, readCount = () => 0) {
+    const attempt = resolveModifierAttack(modifiers);
+    assert.ok(attempt.error, label + ': malformed modifier must be rejected');
+    assert.equal(attempt.error.code,'STRATEGY_ATTACK_MODIFIERS_INVALID',
+      label + ': malformed modifier has a fixed preflight code');
+    assert.equal(attempt.error.field,field,
+      label + ': error identifies only the consumed modifier field');
+    assert.equal(readCount(),0,label + ': caller getter/coercion must not execute');
+    assert.deepEqual([attempt.attacker,attempt.defender],attempt.before,
+      label + ': rejection must happen before participant mutation');
+  }
+
+  // A complete neutral own-data record is behavior-identical to omitted
+  // modifiers, preserving current defaults and all damage-stage ordering.
+  const defaultModifierAttack = resolveModifierAttack(undefined,false);
+  const neutralModifierAttack = resolveModifierAttack({
+    armorPenBuff:0,
+    outgoingMultiplier:1,
+    outgoingSkillMultiplier:1,
+    barMultiplier:1,
+    globalDamageMultiplier:0.5,
+    postGlobalTargetMultiplier:1,
+    targetGuardMultiplier:1,
+    retaliationPostGlobalMultiplier:1
+  });
+  assert.equal(defaultModifierAttack.error,null);
+  assert.equal(neutralModifierAttack.error,null);
+  assert.deepEqual(neutralModifierAttack.result,defaultModifierAttack.result,
+    'neutral own-data modifiers preserve the existing attack formula');
+  assert.deepEqual([neutralModifierAttack.attacker,neutralModifierAttack.defender],
+    [defaultModifierAttack.attacker,defaultModifierAttack.defender]);
+
+  // Keep field-specific default operators distinct: nullish fields use their
+  // nullish defaults, while existing truthy-fallback fields preserve zero,
+  // false and undefined as the same fallback behavior they had before.
+  const explicitLegacyDefaults = resolveModifierAttack({
+    armorPenBuff:undefined,
+    outgoingMultiplier:null,
+    outgoingSkillMultiplier:undefined,
+    barMultiplier:0,
+    globalDamageMultiplier:null,
+    postGlobalTargetMultiplier:0,
+    targetGuardMultiplier:false,
+    retaliationPostGlobalMultiplier:0
+  });
+  assert.equal(explicitLegacyDefaults.error,null);
+  assert.deepEqual(explicitLegacyDefaults.result,defaultModifierAttack.result,
+    'own undefined/null/zero/false values retain each modifier’s legacy default semantics');
+  assert.deepEqual([explicitLegacyDefaults.attacker,explicitLegacyDefaults.defender],
+    [defaultModifierAttack.attacker,defaultModifierAttack.defender]);
+
+  const zeroGlobalMultiplier = resolveModifierAttack({globalDamageMultiplier:0});
+  assert.equal(zeroGlobalMultiplier.error,null);
+  assert.equal(zeroGlobalMultiplier.result.damage.target.dealt,0,
+    'globalDamageMultiplier zero remains an explicit zero damage multiplier');
+  assert.equal(zeroGlobalMultiplier.result.damage.retaliation.dealt,0,
+    'globalDamageMultiplier zero also applies to the retaliation stage');
+
+  for (const field of attackModifierFields) {
+    let getterCalls = 0;
+    const ownAccessor = {};
+    Object.defineProperty(ownAccessor,field,{
+      enumerable:true,
+      get() {
+        getterCalls += 1;
+        return 1;
+      }
+    });
+    assertModifierRejected('own accessor ' + field,ownAccessor,'modifiers.' + field,
+      () => getterCalls);
+
+    getterCalls = 0;
+    const inheritedPrototype = {};
+    Object.defineProperty(inheritedPrototype,field,{
+      get() {
+        getterCalls += 1;
+        return 1;
+      }
+    });
+    const inheritedAccessor = Object.create(inheritedPrototype);
+    assertModifierRejected('inherited accessor ' + field,inheritedAccessor,'modifiers.' + field,
+      () => getterCalls);
+
+    let coercions = 0;
+    const coercionValue = {
+      [Symbol.toPrimitive]() { coercions += 1; return 1; },
+      valueOf() { coercions += 1; return 1; },
+      toString() { coercions += 1; return '1'; }
+    };
+    assertModifierRejected('object-valued modifier ' + field,
+      {[field]:coercionValue},'modifiers.' + field,() => coercions);
+  }
+
+  let functionCoercions = 0;
+  function coercionFunction() {}
+  coercionFunction.valueOf = () => { functionCoercions += 1; return 1; };
+  assertModifierRejected('function-valued outgoing multiplier',
+    {outgoingMultiplier:coercionFunction},'modifiers.outgoingMultiplier',
+    () => functionCoercions);
+  assertModifierRejected('null modifier container',null,'modifiers');
+
+  // Unknown extension fields are intentionally not enumerated or read.
+  let unknownModifierGetterCalls = 0;
+  const modifiersWithExtension = {};
+  Object.defineProperty(modifiersWithExtension,'futureExtension',{
+    enumerable:true,
+    get() {
+      unknownModifierGetterCalls += 1;
+      throw new Error('unknown modifier extension must remain unobserved');
+    }
+  });
+  const unknownModifierResult = resolveModifierAttack(modifiersWithExtension);
+  assert.equal(unknownModifierResult.error,null);
+  assert.equal(unknownModifierGetterCalls,0,
+    'unknown extension fields remain outside the maintained modifier contract');
+
+  let nestedReflectionCodeGetterCalls = 0;
+  const reflectionError = {};
+  Object.defineProperty(reflectionError,'code',{
+    get() {
+      nestedReflectionCodeGetterCalls += 1;
+      return 'PRIVATE_MODIFIER_REFLECTION_FAILURE';
+    }
+  });
+  let proxyGetCalls = 0;
+  const descriptorThrowingModifiers = new Proxy({},{
+    get() {
+      proxyGetCalls += 1;
+      throw new Error('modifier snapshot must not use ordinary property reads');
+    },
+    getOwnPropertyDescriptor(_target,key) {
+      if (key === 'armorPenBuff') throw reflectionError;
+      return undefined;
+    }
+  });
+  assertModifierRejected('descriptor reflection exception',descriptorThrowingModifiers,
+    'modifiers.armorPenBuff',() => nestedReflectionCodeGetterCalls + proxyGetCalls);
+  assert.equal(nestedReflectionCodeGetterCalls,0,
+    'properties on a descriptor-trap exception are never inspected');
+
+  proxyGetCalls = 0;
+  nestedReflectionCodeGetterCalls = 0;
+  const hasThrowingModifiers = new Proxy({},{
+    get() {
+      proxyGetCalls += 1;
+      throw new Error('modifier snapshot must not use ordinary property reads');
+    },
+    has(_target,key) {
+      if (key === 'armorPenBuff') throw reflectionError;
+      return false;
+    }
+  });
+  assertModifierRejected('inherited-field reflection exception',hasThrowingModifiers,
+    'modifiers.armorPenBuff',() => nestedReflectionCodeGetterCalls + proxyGetCalls);
+  assert.equal(nestedReflectionCodeGetterCalls,0,
+    'properties on a has-trap exception are never inspected');
+
   assert.throws(
     () => runTokenAction({ tokens: 10, cost: 11 }),
     error => error.code === 'STRATEGY_TOKEN_COST_UNAFFORDABLE'

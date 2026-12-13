@@ -470,6 +470,60 @@ function snapshotSkillOverrides(skill) {
   return Object.defineProperties({}, descriptors);
 }
 
+const ATTACK_MODIFIER_FIELDS = Object.freeze([
+  'armorPenBuff',
+  'outgoingMultiplier',
+  'outgoingSkillMultiplier',
+  'barMultiplier',
+  'globalDamageMultiplier',
+  'postGlobalTargetMultiplier',
+  'targetGuardMultiplier',
+  'retaliationPostGlobalMultiplier'
+]);
+
+function rejectAttackModifier(field) {
+  const error = new TypeError('Attack modifier ' + field + ' must be an own primitive data value');
+  error.code = 'STRATEGY_ATTACK_MODIFIERS_INVALID';
+  error.field = field === 'modifiers' ? 'modifiers' : 'modifiers.' + field;
+  throw error;
+}
+
+function snapshotAttackModifiers(modifiers) {
+  if (modifiers == null) rejectAttackModifier('modifiers');
+  // Box primitive containers so their ordinary property-read defaults remain
+  // unchanged; records and functions retain their own descriptor semantics.
+  const source = Object(modifiers);
+  const snapshot = Object.create(null);
+  for (const field of ATTACK_MODIFIER_FIELDS) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(source, field);
+    } catch (_reflectionError) {
+      rejectAttackModifier(field);
+    }
+    if (!descriptor) {
+      let inherited;
+      try {
+        inherited = field in source;
+      } catch (_reflectionError) {
+        rejectAttackModifier(field);
+      }
+      if (inherited) rejectAttackModifier(field);
+      snapshot[field] = undefined;
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      rejectAttackModifier(field);
+    }
+    const value = descriptor.value;
+    if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+      rejectAttackModifier(field);
+    }
+    snapshot[field] = value;
+  }
+  return Object.freeze(snapshot);
+}
+
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
@@ -972,11 +1026,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     petDefenseContribution: (defender.petDefenseContribution || 0) * activeModifier(defender, 'pet_defense') };
   const attackerWins = clashScore(attackerCurrent.attackCore, attackerCurrent.attackEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
   const defenseWins = clashScore(attackerCurrent.defenseCore, attackerCurrent.defenseEquipment) > clashScore(defenderCurrent.defenseCore, defenderCurrent.defenseEquipment);
+  // Caller-supplied damage modifiers are event-time formula inputs. Capture
+  // only the consumed fields before formula construction so accessors,
+  // inherited values and coercion-capable objects cannot change the exchange.
+  const attackModifiers = snapshotAttackModifiers(modifiers);
   const pen = effectivePenetration({
     skillName: sk.name,
     backStabBase: attacker.backStabPenetration || 0,
     poisoned: isPoisonActive(defender),
-    armorPenBuff: (attacker.armorPenBuff || 0) + (modifiers.armorPenBuff || 0)
+    armorPenBuff: (attacker.armorPenBuff || 0) + (attackModifiers.armorPenBuff || 0)
       + activeAdditiveModifier(attacker, 'armor_penetration')
   });
   const defenderPetRaw = (defender.petDefenseRaw != null
@@ -1085,8 +1143,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const combatOutgoingMultiplier = activeOutgoingDamageModifier(attacker);
   // Equipment/passive outgoing contribution is a separate additive rate lane.
   // Example from capture: status lane 0.90 + Kuraihong +0.0875 = 0.9875.
-  let outgoingMultiplier = attacker.outgoingMultiplier ?? modifiers.outgoingMultiplier ?? 1;
-  const explicitOutgoingSkillMultiplier = modifiers.outgoingSkillMultiplier ?? 1;
+  let outgoingMultiplier = attacker.outgoingMultiplier ?? attackModifiers.outgoingMultiplier ?? 1;
+  const explicitOutgoingSkillMultiplier = attackModifiers.outgoingSkillMultiplier ?? 1;
   if (!Number.isFinite(explicitOutgoingSkillMultiplier) || explicitOutgoingSkillMultiplier < 0) {
     throw new TypeError('modifiers.outgoingSkillMultiplier must be a finite nonnegative number');
   }
@@ -1105,21 +1163,21 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     retalBase: rawRetalBase,
     skillMultiplier,
     skillExtraDamage,
-    barMultiplier: classBar * (modifiers.barMultiplier || 1),
+    barMultiplier: classBar * (attackModifiers.barMultiplier || 1),
     outgoingMultiplier,
     combatOutgoingMultiplier,
     outgoingSkillMultiplier,
     turnBonusMultiplier: turnBonus,
     powerSlashMultiplier,
-    globalDamageMultiplier: modifiers.globalDamageMultiplier == null ? 0.5 : modifiers.globalDamageMultiplier,
+    globalDamageMultiplier: attackModifiers.globalDamageMultiplier == null ? 0.5 : attackModifiers.globalDamageMultiplier,
     actorExchangeMultiplier: (attacker.exchangeDamageMultiplier || 1) * activeModifier(attacker, 'exchange_damage'),
     targetExchangeMultiplier: (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
     targetTakenMultiplier: (defender.damageTakenMultiplier || 1) * activeModifier(defender, 'damage_taken') * activeModifierFrom(defender, 'source_damage_taken', attacker.id),
-    postGlobalTargetMultiplier: (modifiers.postGlobalTargetMultiplier || 1) * markMultiplier,
-    targetGuardMultiplier: modifiers.targetGuardMultiplier || 1,
+    postGlobalTargetMultiplier: (attackModifiers.postGlobalTargetMultiplier || 1) * markMultiplier,
+    targetGuardMultiplier: attackModifiers.targetGuardMultiplier || 1,
     retaliationTokenMultiplier: sk.retaliationMultiplier || 1,
     attackerTakenMultiplier: (attacker.damageTakenMultiplier || 1) * activeModifier(attacker, 'damage_taken') * activeModifierFrom(attacker, 'source_damage_taken', defender.id),
-    retaliationPostGlobalMultiplier: (modifiers.retaliationPostGlobalMultiplier || 1) * (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
+    retaliationPostGlobalMultiplier: (attackModifiers.retaliationPostGlobalMultiplier || 1) * (defender.exchangeDamageMultiplier || 1) * activeModifier(defender, 'exchange_damage'),
     armorPenetration: pen,
     targetShield: defender.shield || 0,
     attackerShield: attacker.shield || 0,
