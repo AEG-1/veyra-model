@@ -233,6 +233,8 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
   assert.equal(status.productionSubmissionEnabled, false);
   assert.equal(status.activationAuthorized, false);
   assert.equal(status.turnCycleObservation.status, 'accepted');
+  assert.deepEqual(status.turnCycleObservation, observation,
+    'a second host status read preserves the same immutable sanitized R439 summary');
   assert.equal(status.turnCycleObservation.classificationCounts.timeout_ai_action_observed, 1,
     'the sanitized summary is exposed at host status, independently of the decision result');
 
