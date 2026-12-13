@@ -1036,7 +1036,10 @@ function burnStatusFailure(reason, field) {
   throw error;
 }
 
-function inspectBurnStatus(target) {
+function inspectBurnStatus(target, {
+  failure = burnStatusFailure,
+  writableFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+} = {}) {
   const fields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   const descriptors = Object.create(null);
   for (const field of fields) {
@@ -1044,23 +1047,25 @@ function inspectBurnStatus(target) {
     try {
       descriptor = Object.getOwnPropertyDescriptor(target, field);
     } catch (_reflectionError) {
-      burnStatusFailure('reflection_failure', field);
+      failure('reflection_failure', field);
     }
-    if (!descriptor) burnStatusFailure('missing_own_data', field);
+    if (!descriptor) failure('missing_own_data', field);
     if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      burnStatusFailure('accessor', field);
+      failure('accessor', field);
     }
-    if (descriptor.writable !== true) burnStatusFailure('not_writable', field);
+    if (writableFields.includes(field) && descriptor.writable !== true) {
+      failure('not_writable', field);
+    }
     descriptors[field] = descriptor;
   }
 
   const turns = descriptors.burnTurns.value;
   if (!Number.isSafeInteger(turns) || turns < 0) {
-    burnStatusFailure('invalid_value', 'burnTurns');
+    failure('invalid_value', 'burnTurns');
   }
   for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
     if (typeof descriptors[field].value !== 'boolean') {
-      burnStatusFailure('invalid_value', field);
+      failure('invalid_value', field);
     }
   }
   return {
@@ -1068,6 +1073,21 @@ function inspectBurnStatus(target) {
     outgoingDamagePenaltyActive: descriptors.burnDamagePenaltyActive.value,
     actionPending: descriptors.burnActionPending.value
   };
+}
+
+function burnCleanseStatusFailure(reason, field) {
+  if (field !== 'burnTurns') {
+    // Latch failures keep the shared Burn status diagnostic; only the clock
+    // preserves the long-standing cleanse-specific error contract.
+    burnStatusFailure(reason, field);
+  }
+  const error = new Error(
+    'Burn damage-penalty cleanse requires an explicit nonnegative burnTurns counter'
+  );
+  error.code = 'STRATEGY_BURN_CLEANSE_STATE_INVALID';
+  error.field = 'burnTurns';
+  error.reason = reason;
+  throw error;
 }
 
 function addBurn(target, turns) {
@@ -1089,16 +1109,17 @@ function addBurn(target, turns) {
 
 function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   if (!target || typeof target !== 'object') throw new TypeError('Burn damage-penalty cleanse requires a combatant');
-  const burnTurns = Number(target.burnTurns);
-  if (!Number.isInteger(burnTurns) || burnTurns < 0) {
-    const error = new Error('Burn damage-penalty cleanse requires an explicit nonnegative burnTurns counter');
-    error.code = 'STRATEGY_BURN_CLEANSE_STATE_INVALID';
-    throw error;
-  }
+  const current = inspectBurnStatus(target, {
+    failure: burnCleanseStatusFailure,
+    writableFields: ['burnDamagePenaltyActive', 'burnActionPending']
+  });
+  const burnTurns = current.turns;
   const beforeActive = burnTurns > 0
-    ? target.burnDamagePenaltyActive !== false
-    : target.burnActionPending === true;
-  const pendingBefore = target.burnActionPending === true;
+    ? current.outgoingDamagePenaltyActive
+    : current.actionPending;
+  const pendingBefore = current.actionPending;
+  // Both latch destinations have been proven writable own data properties
+  // before either state update; the clock remains unchanged by a cleanse.
   target.burnDamagePenaltyActive = false;
   target.burnActionPending = false;
   return {
@@ -3108,6 +3129,31 @@ function consumeStunOnOwnerTurn(unit) {
   unit.stunTurns = Math.max(0, unit.stunTurns - 1);
   return { skipped: true, remaining: unit.stunTurns };
 }
+function inspectMiracleThreadHealCut(unit) {
+  const field = 'miracleThreadHealCut';
+  const fail = reason => {
+    const error = new TypeError('Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property');
+    error.code = 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID';
+    error.field = field;
+    error.reason = reason;
+    throw error;
+  };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (!descriptor) fail('missing_own_data');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  if (descriptor.writable !== true) fail('not_writable');
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    fail('invalid_value');
+  }
+  return value;
+}
+
 function advanceOwnerTurn(unit) {
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
@@ -3137,13 +3183,35 @@ function advanceOwnerTurn(unit) {
     error.manaShieldRemaining = mana.remaining; throw error;
   }
   const poisonStatus = inspectPoisonStatus(unit);
+  // Burn is consumed by both its owner-turn countdown and its outgoing-action
+  // penalty latch. Capture all three fields once from own writable data before
+  // any owner-turn mutation; unsafe clocks cannot silently survive decrement.
+  const burnStatus = inspectBurnStatus(unit);
+  const burnTurnsBefore = burnStatus.turns;
+  // Bleed's clock and stack count form one lifecycle pair. Snapshot both
+  // through the shared validator before any owner-end mutation or diagnostics.
+  const bleedStatus = inspectBleedStatus(unit);
+  const bleedTurnsBefore = bleedStatus.turns;
+  const bleedStacksBefore = bleedStatus.stacks;
+  // Miracle Thread is another owner-turn countdown. A safe own-data snapshot
+  // prevents coercive reads and precision-loss decrements before any owner-end
+  // field is mutated.
+  const miracleThreadHealCutBefore = inspectMiracleThreadHealCut(unit);
+  const miracleThreadHealCutAfter = miracleThreadHealCutBefore > 0
+    ? miracleThreadHealCutBefore - 1 : miracleThreadHealCutBefore;
   const dotDurationBefore = {
     poisonTurns: poisonStatus.hasTurnCounter ? poisonStatus.turns : 0,
-    burnTurns: Number(unit.burnTurns) || 0,
-    bleedTurns: Number(unit.bleedTurns) || 0,
-    bleedStacks: Number(unit.bleedStacks) || 0
+    burnTurns: burnTurnsBefore,
+    bleedTurns: bleedTurnsBefore,
+    bleedStacks: bleedStacksBefore
   };
   const dotOwnerTurnWasPrepared = unit.dotOwnerStartTicksApplied === true;
+  const burnTurnsAfter = dotOwnerTurnWasPrepared && burnTurnsBefore > 0
+    ? burnTurnsBefore - 1 : burnTurnsBefore;
+  const bleedTurnsAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0
+    ? bleedTurnsBefore - 1 : bleedTurnsBefore;
+  const bleedStacksAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0 && bleedTurnsAfter === 0
+    ? 0 : bleedStacksBefore;
   const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
@@ -3159,21 +3227,21 @@ function advanceOwnerTurn(unit) {
     }
   }
   if (dotOwnerTurnWasPrepared) {
-    if (unit.burnTurns > 0) unit.burnTurns = Math.max(0, unit.burnTurns - 1);
-    if (unit.bleedTurns > 0) {
-      unit.bleedTurns = Math.max(0, unit.bleedTurns - 1);
-      if (unit.bleedTurns === 0) unit.bleedStacks = 0;
+    if (burnTurnsBefore > 0) unit.burnTurns = burnTurnsAfter;
+    if (bleedTurnsBefore > 0) {
+      unit.bleedTurns = bleedTurnsAfter;
+      if (bleedTurnsAfter === 0) unit.bleedStacks = bleedStacksAfter;
     }
     unit.dotOwnerStartTicksApplied = false;
   }
-  if (!(Number(unit.burnTurns) > 0)) unit.burnDamagePenaltyActive = false;
+  if (burnTurnsAfter === 0) unit.burnDamagePenaltyActive = false;
   const dotDurationAfter = {
     poisonTurns: poisonStatus.hasTurnCounter ? unit.poisonTurns : 0,
-    burnTurns: Number(unit.burnTurns) || 0,
-    bleedTurns: Number(unit.bleedTurns) || 0,
-    bleedStacks: Number(unit.bleedStacks) || 0
+    burnTurns: burnTurnsAfter,
+    bleedTurns: bleedTurnsAfter,
+    bleedStacks: bleedStacksAfter
   };
-  if (unit.miracleThreadHealCut > 0) unit.miracleThreadHealCut--;
+  if (miracleThreadHealCutBefore > 0) unit.miracleThreadHealCut = miracleThreadHealCutAfter;
   if (unit.oathShieldCooldown > 0) unit.oathShieldCooldown--;
   if (mana) {
     mana.layer.turnsRemaining--;

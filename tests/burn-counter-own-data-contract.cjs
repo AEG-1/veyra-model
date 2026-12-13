@@ -143,4 +143,266 @@ for (const [field, invalid] of [['burnDamagePenaltyActive', 1], ['burnActionPend
   assert.equal(target.burnActionPending, false);
 }
 
-console.log('Burn own-data contract passed: safe durations, own-data clock/latches, no getter execution and no partial mutation.');
+// The owner-turn consumer uses the same own-data snapshot and exactly decrements safe clocks.
+{
+  const target = makeTarget('burn-owner-turn-safe-clock', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  const result = effects.advanceOwnerTurn(target);
+  assert.equal(target.burnTurns, 1);
+  assert.equal(target.burnActionPending, false);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(result.dotDurationBefore.burnTurns, 2);
+  assert.equal(result.dotDurationAfter.burnTurns, 1);
+}
+{
+  const target = makeTarget('burn-owner-turn-unsafe-clock', {
+    burnTurns: 2 ** 54,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true,
+    oathShieldCooldown: 2
+  });
+  const before = {
+    burnTurns: target.burnTurns,
+    burnDamagePenaltyActive: target.burnDamagePenaltyActive,
+    burnActionPending: target.burnActionPending,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied,
+    oathShieldCooldown: target.oathShieldCooldown
+  };
+  assert.throws(() => effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'invalid_value');
+  assert.deepEqual({
+    burnTurns: target.burnTurns,
+    burnDamagePenaltyActive: target.burnDamagePenaltyActive,
+    burnActionPending: target.burnActionPending,
+    dotOwnerStartTicksApplied: target.dotOwnerStartTicksApplied,
+    oathShieldCooldown: target.oathShieldCooldown
+  }, before, 'invalid Burn clock must fail before any owner-turn state mutation');
+}
+{
+  const target = makeTarget('burn-owner-turn-accessor', {
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'burnTurns', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 2; }
+  });
+  assert.throws(() => effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.burnActionPending, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+{
+  const target = makeTarget('burn-owner-turn-proxy-reflection', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true,
+    dotOwnerStartTicksApplied: true
+  });
+  let trapCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'burnActionPending') {
+        trapCalls += 1;
+        throw new Error('private Burn descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(() => effects.advanceOwnerTurn(proxy), error =>
+    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+      && error.field === 'burnActionPending' && error.reason === 'reflection_failure');
+  assert.equal(trapCalls, 1);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(target.burnActionPending, true);
+  assert.equal(target.dotOwnerStartTicksApplied, true);
+}
+
+// Cleanse reads the same detached own-data state and cannot coerce an invalid clock.
+{
+  const target = makeTarget('burn-cleanse-valid', {
+    burnTurns: 2,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  const result = effects.cleanseBurnDamagePenalty(target, { source: 'contract' });
+  assert.equal(result.removed, true);
+  assert.equal(result.burnTurnsRemaining, 2);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, false);
+  assert.equal(target.burnActionPending, false);
+}
+{
+  const target = makeTarget('burn-cleanse-unsafe-clock', {
+    burnTurns: 2 ** 54,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  assert.throws(() => effects.cleanseBurnDamagePenalty(target), error =>
+    error?.code === 'STRATEGY_BURN_CLEANSE_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'invalid_value');
+  assert.equal(target.burnTurns, 2 ** 54, 'unsafe clock remains unchanged after rejected cleanse');
+  assert.equal(target.burnDamagePenaltyActive, true, 'cleanse must not partially clear the active penalty');
+  assert.equal(target.burnActionPending, true, 'cleanse must not partially clear the pending latch');
+}
+{
+  const target = makeTarget('burn-cleanse-accessor', {
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'burnTurns', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 1; }
+  });
+  assert.throws(() => effects.cleanseBurnDamagePenalty(target), error =>
+    error?.code === 'STRATEGY_BURN_CLEANSE_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(target.burnActionPending, true);
+}
+
+
+function assertBurnCleanseFailure(target, field, reason) {
+  let error;
+  try {
+    effects.cleanseBurnDamagePenalty(target, { source: 'cleanse-contract' });
+  } catch (caught) {
+    error = caught;
+  }
+  assert.ok(error, field + ' must reject before either Burn latch changes');
+  const expectedCode = field === 'burnTurns'
+    ? 'STRATEGY_BURN_CLEANSE_STATE_INVALID'
+    : 'STRATEGY_BURN_STATUS_STATE_INVALID';
+  assert.equal(error.code, expectedCode);
+  assert.equal(error.field, field);
+  assert.equal(error.reason, reason);
+  return error;
+}
+
+// The last-action latch remains independently cleanable after the DOT clock
+// reaches zero; clearing the latches never changes the remaining clock.
+{
+  const target = makeTarget('burn-cleanse-pending-final-action', {
+    burnTurns: 0, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  const result = effects.cleanseBurnDamagePenalty(target, { source: 'Confession Breaker' });
+  assert.equal(result.source, 'Confession Breaker');
+  assert.equal(result.removed, true);
+  assert.equal(result.burnTurnsRemaining, 0);
+  assert.equal(target.burnTurns, 0);
+  assert.equal(target.burnDamagePenaltyActive, false);
+  assert.equal(target.burnActionPending, false);
+}
+
+// Cleanse checks each latch as own data. Neither own accessor may execute or
+// allow the other latch to be cleared before rejection.
+for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
+  const target = makeTarget('burn-cleanse-own-latch-accessor-' + field, {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true
+  });
+  let getterCalls = 0;
+  const otherField = field === 'burnDamagePenaltyActive'
+    ? 'burnActionPending' : 'burnDamagePenaltyActive';
+  Object.defineProperty(target, field, {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return true; }
+  });
+  assertBurnCleanseFailure(target, field, 'accessor');
+  assert.equal(getterCalls, 0, field + ' getter must never execute');
+  const accessor = Object.getOwnPropertyDescriptor(target, field);
+  assert.equal(Object.prototype.hasOwnProperty.call(accessor, 'value'), false);
+  assert.equal(Object.getOwnPropertyDescriptor(target, otherField).value, true,
+    otherField + ' must remain unchanged');
+  assert.equal(target.burnTurns, 2);
+}
+
+// An inherited cleanse latch is not accepted as an own source of state.
+{
+  const target = makeTarget('burn-cleanse-inherited-latch', {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true
+  });
+  delete target.burnActionPending;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'burnActionPending', {
+    configurable: true, get() { getterCalls += 1; return true; }
+  });
+  Object.setPrototypeOf(target, prototype);
+  assertBurnCleanseFailure(target, 'burnActionPending', 'missing_own_data');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, true);
+}
+
+// A Proxy descriptor failure is normalized once; the ordinary get trap is
+// never used for the source clock or either latch.
+{
+  const target = makeTarget('burn-cleanse-proxy-reflection', {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true
+  });
+  let descriptorTrapCalls = 0;
+  let getTrapCalls = 0;
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'burnActionPending') {
+        descriptorTrapCalls += 1;
+        throw new Error('private Burn cleanse descriptor detail');
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    },
+    get(inner, key, receiver) {
+      if (key === 'burnTurns' || key === 'burnDamagePenaltyActive' || key === 'burnActionPending') {
+        getTrapCalls += 1;
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  assertBurnCleanseFailure(proxy, 'burnActionPending', 'reflection_failure');
+  assert.equal(descriptorTrapCalls, 1);
+  assert.equal(getTrapCalls, 0);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, true);
+  assert.equal(target.burnActionPending, true);
+}
+
+// Both latch destinations are checked before the first assignment.
+{
+  const target = makeTarget('burn-cleanse-non-writable-second-latch', {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true
+  });
+  Object.defineProperty(target, 'burnActionPending', {
+    configurable: true, enumerable: true, writable: false, value: true
+  });
+  assertBurnCleanseFailure(target, 'burnActionPending', 'not_writable');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, true,
+    'active penalty latch is not cleared when the second destination is invalid');
+  assert.equal(target.burnActionPending, true);
+}
+
+// Malformed latch values do not get silently coerced into clean state.
+{
+  const target = makeTarget('burn-cleanse-malformed-penalty-latch', {
+    burnTurns: 2, burnDamagePenaltyActive: 1, burnActionPending: true
+  });
+  assertBurnCleanseFailure(target, 'burnDamagePenaltyActive', 'invalid_value');
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, 1);
+  assert.equal(target.burnActionPending, true);
+}
+console.log('Burn own-data contract passed: safe durations, application, owner-turn and cleanse consumers, no getter execution and no partial mutation.');
