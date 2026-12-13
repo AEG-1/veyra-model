@@ -4751,8 +4751,10 @@ async function main() {
         capturedPoisonEventEvidence = options.eventEvidence;
         assert.deepEqual(options.currentLegalActions, capturedPoisonLegalActions,
           'R245 must pass the exact verified candidate contents alongside typed event evidence');
-        assert.deepEqual(options.sourceCursor, options.eventEvidence.cursor,
-          'R245 must bind the event evidence and provider cursor to the same response boundary');
+        for (const field of ['sinceLogId', 'lastLogId', 'status']) {
+          assert.equal(options.sourceCursor[field], options.eventEvidence.cursor[field],
+            'R245 must bind the minimized provider cursor to the same response boundary: ' + field);
+        }
         assert.equal(options.sourceCursor.status, 'contiguous_response_batch_only');
         assert.equal(Number.isSafeInteger(options.sourceCursor.sinceLogId), true);
         assert.equal(Number.isSafeInteger(options.sourceCursor.lastLogId), true);
