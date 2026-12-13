@@ -570,6 +570,8 @@ function validateWprCalibrationModelBinding({ model, calibration } = {}) {
     && binding.trainingRowsSha256 === model.trainingRowsSha256
     && Learning.digest(binding.trainingInitialStateClusters) === Learning.digest(modelClusters)
     && Learning.digest(binding.trainingInitialStateHashes) === Learning.digest(modelHashes)
+    && Array.isArray(model.trainingRootIdentities)
+    && Learning.digest(binding.trainingRootIdentities) === Learning.digest(model.trainingRootIdentities)
     && binding.featureNamesSha256 === Learning.digest(model.featureNames)
     && Learning.digest(binding.featureNames) === Learning.digest(model.featureNames)
     && binding.policyIdentity.id === model.policyId
@@ -628,6 +630,11 @@ function fitCrossFittedWprCalibration({ model, rollouts, featureNames, policy, t
     .sort((left, right) => left[0].localeCompare(right[0]))
     .map(([initialStateSha256, cluster]) => ({ initialStateSha256, cluster }));
   const trainingInitialStateHashes = trainingRootIdentities.map(row => row.initialStateSha256);
+  if (!Array.isArray(model.trainingRootIdentities)
+      || Learning.digest(trainingRootIdentities) !== Learning.digest(model.trainingRootIdentities)) {
+    fail('WPR calibration root-to-cluster mapping does not reproduce the exact final model provenance',
+      'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH');
+  }
   const simulatorVersions = [...new Set(rollouts.map(row => row.simulatorVersion))];
   const simulatorVersion = simulatorVersions.length === 1 ? simulatorVersions[0] : null;
   const trainingRowsSha256 = Learning.digest(rollouts);

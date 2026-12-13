@@ -441,6 +441,8 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     .map(([initialStateSha256, cluster]) => ({ initialStateSha256, cluster }));
   const expectedTrainingRootHashes = expectedTrainingRootIdentities.map(row => row.initialStateSha256);
   const expectedTrainingClusters = [...new Set(trainingRollouts.map(row => row.initialStateCluster))].sort();
+  assert.deepEqual(model.trainingRootIdentities, expectedTrainingRootIdentities,
+    'the exact root-to-cluster mapping is included in final WPR model provenance');
   assert.equal(calibration.modelSha256, model.modelSha256);
   assert.equal(calibration.calibration.version, 2);
   assert.equal(calibration.calibration.modelBinding.modelSha256, model.modelSha256);
@@ -505,6 +507,22 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.throws(() => Pipeline.validateWprCalibrationArtifact(tamperedRootMap),
     error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
     'rehashed root-map edits cannot assign a root outside the declared clusters');
+
+  const swappedRootMap = structuredClone(calibration.calibration);
+  const swapped = swappedRootMap.modelBinding.trainingRootIdentities.slice();
+  const firstCluster = swapped[0].cluster;
+  const otherIndex = swapped.findIndex(row => row.cluster !== firstCluster);
+  assert.ok(otherIndex > 0);
+  [swapped[0].cluster, swapped[otherIndex].cluster] = [swapped[otherIndex].cluster, swapped[0].cluster];
+  swappedRootMap.modelBinding.trainingRootIdentities = swapped;
+  swappedRootMap.trainingRootIdentities = structuredClone(swapped);
+  swappedRootMap.modelBinding.trainingRootIdentitiesSha256 = Learning.digest(swapped);
+  rehashCalibrationBinding(swappedRootMap);
+  assert.equal(Pipeline.validateWprCalibrationArtifact(swappedRootMap), true,
+    'a rehashed root map can remain structurally valid without the model context');
+  assert.throws(() => Pipeline.validateWprCalibrationModelBinding({ model, calibration: swappedRootMap }),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
+    'the shared R369 evaluator rejects a root-to-cluster mapping swapped between known clusters');
   // R419 wraps the raw R369 calibrator for population binding. The R369
   // evaluator consumes the nested immutable artifact, not that outer wrapper.
   const rawCalibratedEvaluation = Pipeline.evaluateCalibratedWpr({

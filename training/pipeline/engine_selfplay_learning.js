@@ -462,6 +462,22 @@ function validateWprModel(model) {
       ||model.trainingInitialStateHashes.some(value=>! /^[a-f0-9]{64}$/i.test(value))
       ||new Set(model.trainingInitialStateHashes).size!==model.trainingInitialStateHashes.length
       ||!/^([a-f0-9]{64})$/i.test(model.trainingRowsSha256||''))fail('WPR model training provenance is invalid');
+  const rootIdentities = model.trainingRootIdentities;
+  const rootIdentitiesValid = rootIdentities === undefined || (
+    Array.isArray(rootIdentities)
+    && rootIdentities.length === model.trainingInitialStateHashes.length
+    && rootIdentities.every(row => row && /^[a-f0-9]{64}$/i.test(row.initialStateSha256 || '')
+      && typeof row.cluster === 'string' && row.cluster.length > 0
+      && model.trainingInitialStateClusters.includes(row.cluster))
+    && new Set(rootIdentities.map(row => row.initialStateSha256.toLowerCase())).size === rootIdentities.length
+    && JSON.stringify(rootIdentities.map(row => row.initialStateSha256.toLowerCase()))
+      === JSON.stringify(rootIdentities.map(row => row.initialStateSha256.toLowerCase()).sort())
+    && JSON.stringify(rootIdentities.map(row => row.initialStateSha256.toLowerCase()))
+      === JSON.stringify(model.trainingInitialStateHashes.map(value => value.toLowerCase()).sort())
+    && JSON.stringify([...new Set(rootIdentities.map(row => row.cluster))].sort())
+      === JSON.stringify(model.trainingInitialStateClusters.slice().sort())
+  );
+  if(!rootIdentitiesValid) fail('WPR model root-to-cluster identity mapping is invalid','SELFPLAY_WPR_ROOT_IDENTITY_MAP_INVALID');
   if(!Array.isArray(model.featureNames)||!model.featureNames.length||new Set(model.featureNames).size!==model.featureNames.length
       ||!Array.isArray(model.coefficients)||model.coefficients.length!==model.featureNames.length+1
       ||model.coefficients.some(value=>!Number.isFinite(value)))fail('WPR model feature/coefficients are invalid');
@@ -478,6 +494,7 @@ function validateWprModel(model) {
     trainingDecisiveInitialStateClustersSha256:model.trainingDecisiveInitialStateClustersSha256,
     trainingDrawOnlyInitialStateClusterCount:model.trainingDrawOnlyInitialStateClusterCount,
     trainingRowsSha256:model.trainingRowsSha256,trainingInitialStateClusters:model.trainingInitialStateClusters,trainingInitialStateHashes:model.trainingInitialStateHashes,
+    ...(rootIdentities ? { trainingRootIdentities: rootIdentities } : {}),
     ...(trainerOptions ? { trainerOptions } : {})};
   if(!/^[a-f0-9]{64}$/i.test(model.modelSha256||'')||digest(core)!==model.modelSha256)fail('WPR model digest mismatch','SELFPLAY_MODEL_DIGEST_MISMATCH');
   return true;
@@ -1011,8 +1028,16 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
   const trainingInitialStateClusters=[...new Set(rollouts.map(row=>row.initialStateCluster))].sort();
   if(trainingInitialStateClusters.length<5)fail('WPR training requires at least five independent initial-state clusters');
   const rootClusterByHash=new Map();
-  for(const row of rollouts){const prior=rootClusterByHash.get(row.initialStateSha256.toLowerCase());if(prior&&prior!==row.initialStateCluster)fail('the same initial state cannot be represented by multiple WPR training clusters','SELFPLAY_CLUSTER_IDENTITY_MISMATCH');rootClusterByHash.set(row.initialStateSha256.toLowerCase(),row.initialStateCluster);}
-  const trainingInitialStateHashes=[...rootClusterByHash.keys()].sort();
+  for(const row of rollouts){
+    const hash=row.initialStateSha256.toLowerCase();
+    const prior=rootClusterByHash.get(hash);
+    if(prior!==undefined&&prior!==row.initialStateCluster)fail('the same initial state cannot be represented by multiple WPR training clusters','SELFPLAY_CLUSTER_IDENTITY_MISMATCH');
+    rootClusterByHash.set(hash,row.initialStateCluster);
+  }
+  const trainingRootIdentities=[...rootClusterByHash.entries()]
+    .sort((left,right)=>left[0].localeCompare(right[0]))
+    .map(([initialStateSha256,cluster])=>({initialStateSha256,cluster}));
+  const trainingInitialStateHashes=trainingRootIdentities.map(row=>row.initialStateSha256);
   const simulatorVersion=[...simulatorVersions][0];
   if(!Array.isArray(featureNames)||!featureNames.length)fail('featureNames required');
   const trainingOutcomeCounts = countWprOutcomes(rollouts);
@@ -1039,13 +1064,14 @@ function trainWpr({rollouts,featureNames,policyVersion,policyId,policyConfigSha2
     rolloutFeatureProviderIdentity,rolloutFeatureProviderIdentitySha256,featureNames,coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts,
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
-    trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
+    trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,trainingRootIdentities,
     trainerOptions: { epochs, learningRate, lambda }};
   return {kind:'engine_self_play_wpr',version:6,policyId,policyVersion,policyConfigSha256,simulatorVersion,
     rolloutFeatureProviderIdentity,rolloutFeatureProviderIdentitySha256,featureNames:[...featureNames],coefficients:w,
     outcomeTarget:WPR_OUTCOME_TARGET,drawTreatment:WPR_DRAW_TREATMENT,trainingOutcomeCounts:Object.freeze({...trainingOutcomeCounts}),
     trainingDecisiveInitialStateClusterCount,trainingDecisiveInitialStateClustersSha256,trainingDrawOnlyInitialStateClusterCount,
     trainingRolloutCount:rollouts.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
+    trainingRootIdentities,
     trainerOptions,modelSha256:digest(modelCore)};
 }
 function predictWpr(model,features){validateWprModel(model);return sigmoid([1,...finiteVector(features,model.featureNames,'features')].reduce((s,v,i)=>s+v*model.coefficients[i],0));}
