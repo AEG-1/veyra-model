@@ -33,7 +33,7 @@ try:
         sha256_file,
     )
     from .summarize_event_linked_mechanics import (
-        SIGNAL_FIELDS,
+        EVENT_SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
         _signal_is_present,
@@ -54,13 +54,22 @@ except ImportError:
         sha256_file,
     )
     from summarize_event_linked_mechanics import (
-        SIGNAL_FIELDS,
+        EVENT_SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
         _signal_is_present,
     )
 
-SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v4"
+COUNTER_SPLASH_FORMULA_FIELDS = (
+    "balanced_damage_base",
+    "counter_multiplier",
+    "splash_damage_base",
+    "splash_damage_input",
+    "splash_ratio",
+)
+RAW_LINKED_SIGNAL_FIELDS = (*EVENT_RAW_LINKED_SIGNAL_FIELDS, *COUNTER_SPLASH_FORMULA_FIELDS)
+
+SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v5"
 MAX_CONTEXT_SIGNATURES_PER_SIGNAL = 1024
 VALUE_RELATION_BUCKETS = (
     "same_value", "different_value", "type_mismatch",
@@ -199,7 +208,7 @@ def _typed_value_relation(
 def _signal_states(event: dict[str, Any]) -> tuple[str, ...]:
     return tuple(
         _path_state(event, "details.formula." + field)
-        for field in SIGNAL_FIELDS
+        for field in RAW_LINKED_SIGNAL_FIELDS
     )
 
 
@@ -394,31 +403,31 @@ def summarize_raw_linked_mechanics(
     linked_candidate_pairs = 0
     linked_event_occurrences = 0
     signal_state_pairs: dict[str, Counter[tuple[str, str]]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_raw_states: dict[str, Counter[str]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_log_states: dict[str, Counter[str]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_presence_patterns: dict[str, Counter[str]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_context_occurrences: dict[str, Counter[tuple[str, ...]]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_context_pair_memberships: dict[str, Counter[tuple[str, ...]]] = {
-        field: Counter() for field in SIGNAL_FIELDS
+        field: Counter() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_pairs_with_either_field: dict[str, set[tuple[tuple[str, str], tuple[str, str]]]] = {
-        field: set() for field in SIGNAL_FIELDS
+        field: set() for field in RAW_LINKED_SIGNAL_FIELDS
     }
     signal_key_relation_counts: dict[str, dict[str, Counter[str]]] = {
-        field: {"actor": Counter(), "target": Counter()} for field in SIGNAL_FIELDS
+        field: {"actor": Counter(), "target": Counter()} for field in RAW_LINKED_SIGNAL_FIELDS
     }
     skill_descriptor_relation_counts: dict[str, dict[str, Counter[str]]] = {
-        field: {"name": Counter(), "id": Counter(), "cost": Counter()} for field in SIGNAL_FIELDS
+        field: {"name": Counter(), "id": Counter(), "cost": Counter()} for field in RAW_LINKED_SIGNAL_FIELDS
     }
 
     for pair, raw_signatures in raw_candidate_pairs.items():
@@ -443,13 +452,13 @@ def summarize_raw_linked_mechanics(
             standalone_skill_name, standalone_skill_id, standalone_skill_cost,
         ) = log_context_value_tokens_by_pair[pair]
         pair_context_signatures: dict[str, set[tuple[str, ...]]] = {
-            field: set() for field in SIGNAL_FIELDS
+            field: set() for field in RAW_LINKED_SIGNAL_FIELDS
         }
 
         for combined_signature, count in raw_signatures.items():
             raw_context = combined_signature[:len(RAW_CONTEXT_FIELDS)]
             state_start = len(RAW_CONTEXT_FIELDS)
-            raw_states = combined_signature[state_start:state_start + len(SIGNAL_FIELDS)]
+            raw_states = combined_signature[state_start:state_start + len(RAW_LINKED_SIGNAL_FIELDS)]
             (
                 embedded_actor_key, embedded_target_key,
                 embedded_skill_name, embedded_skill_id, embedded_skill_cost,
@@ -459,7 +468,7 @@ def summarize_raw_linked_mechanics(
             skill_name_relation = _typed_value_relation(embedded_skill_name, standalone_skill_name)
             skill_id_relation = _typed_value_relation(embedded_skill_id, standalone_skill_id)
             skill_cost_relation = _typed_value_relation(embedded_skill_cost, standalone_skill_cost)
-            for index, field in enumerate(SIGNAL_FIELDS):
+            for index, field in enumerate(RAW_LINKED_SIGNAL_FIELDS):
                 raw_state = raw_states[index]
                 log_state = log_states[index]
                 signal_raw_states[field][raw_state] += count
@@ -506,7 +515,7 @@ def summarize_raw_linked_mechanics(
     if sum(event_occurrences_by_outcome.values()) != raw_candidate_occurrences:
         raise RawLinkedMechanicsError("candidate event-occurrence join outcomes do not reconcile")
     if sum(event_occurrences_by_outcome.values()) != sum(
-        signal_presence_patterns[SIGNAL_FIELDS[0]].values()
+        signal_presence_patterns[RAW_LINKED_SIGNAL_FIELDS[0]].values()
     ) + (
         event_occurrences_by_outcome["no_log_row"]
         + event_occurrences_by_outcome["ambiguous_multiple_log_rows"]
@@ -519,7 +528,7 @@ def summarize_raw_linked_mechanics(
         raise RawLinkedMechanicsError("unique-link occurrence denominator does not reconcile")
 
     signals: dict[str, Any] = {}
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         if sum(signal_raw_states[field].values()) != linked_event_occurrences:
             raise RawLinkedMechanicsError("embedded source-state counts do not reconcile for " + field)
         if sum(signal_log_states[field].values()) != linked_event_occurrences:
@@ -837,7 +846,11 @@ def summarize_raw_linked_mechanics(
             "uniquely_linked_candidate_pairs": linked_candidate_pairs,
             "uniquely_linked_embedded_event_occurrences": linked_event_occurrences,
         },
-        "signal_fields": list(SIGNAL_FIELDS),
+        "signal_fields": list(RAW_LINKED_SIGNAL_FIELDS),
+        "signal_domains": {
+            "event_linked_mechanics": list(EVENT_SIGNAL_FIELDS),
+            "counter_splash_formula_fields": list(COUNTER_SPLASH_FORMULA_FIELDS),
+        },
         "signals": signals,
         "focused_skill_evidence": {
             "filter_field": "details.skill.name",
@@ -872,6 +885,9 @@ def summarize_raw_linked_mechanics(
             "focused_skill_filter_is_exact_name_only": True,
             "timestamps_or_cursor_values_emitted": False,
             "formula_values_emitted": False,
+            "counter_splash_formula_fields_emitted_as_fixed_signal_categories": True,
+            "counter_splash_formula_values_emitted": False,
+            "counter_splash_same_match_candidate_link_establishes_event_identity": False,
             "semantic_or_rule_equivalence_inferred": False,
             "server_legality_or_permission_inferred": False,
             "path_presence_treats_null_or_malformed_leaf_as_present": True,
@@ -886,6 +902,8 @@ def summarize_raw_linked_mechanics(
             "A same-value skill descriptor relation is serialized-value equality only; it does not establish canonical skill identity, token-cost semantics, readiness, legality or action permission.",
             "Actor/target key, side, skill-name and skill-ID outputs are source-state categories only; their values are never emitted and no participant or skill identity is inferred.",
             "Signal path presence means the JSON leaf exists after parent traversal; null and malformed leaf values count as present and remain distinct in the source-state counts.",
+            "The five counter/splash formula leaves are joined with the same typed match/log candidate contract as the existing event-linked signals; unique linkage remains structural evidence only.",
+            "Counter/splash formula source-state and descriptor relations do not establish Mirror Aegis, Fireball, Astral or any other action identity, trigger causality, arithmetic, helper invocation or formula parity.",
             "Same-candidate linkage does not establish chronology, cursor ordering, trigger causality, owner/recipient clocks, before/after transitions, formula parity or server rule semantics.",
             "Focused skill evidence filters exact names from data/skill_book.json and emits only fixed aliases, event/source-state categories and aggregate counts.",
             "Focused actor/target side relations compare same-row ally/enemy labels only; missing/unknown and invalid/mixed states remain explicit, and no side relation establishes authenticated actor identity or target authorization.",
@@ -968,7 +986,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Signal path | Both present | Embedded only | Standalone only | Neither present | Candidate pairs with either | Context signatures |",
         "|---|---:|---:|---:|---:|---:|---:|",
     ])
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         item = report["signals"][field]
         patterns = item["signal_path_presence_pattern_counts"]
         lines.append(
@@ -984,7 +1002,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Signal | Embedded kind | Embedded actor key state | Embedded target key state | Embedded skill name state | Standalone top kind | Standalone actor key state | Standalone target key state | Actor key relation | Target key relation | Skill name relation | Skill ID relation | Skill cost relation | Signal source states | Occurrences | Candidate-pair memberships |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---:|---:|",
     ])
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         signatures = report["signals"][field]["context_signatures"]
         top = sorted(signatures, key=lambda row: (
             -row["embedded_event_occurrences"],
@@ -1010,7 +1028,7 @@ def render_markdown(report: dict[str, Any]) -> str:
         "| Signal | Skill name relation counts | Skill ID relation counts | Skill cost relation counts |",
         "|---|---|---|---|",
     ])
-    for field in SIGNAL_FIELDS:
+    for field in RAW_LINKED_SIGNAL_FIELDS:
         item = report["signals"][field]["skill_descriptor_value_relation_counts"]
         cells = []
         for descriptor in ("name", "id", "cost"):
