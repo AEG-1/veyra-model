@@ -241,6 +241,14 @@ function snapshotStatusProcConfig(procConfig) {
         reject('duration', 'Bleed duration must be a positive integer number of owner turns');
       }
     } else if (effect === 'frostfire') {
+      if (snapshot.useObservedProfile !== undefined && typeof snapshot.useObservedProfile !== 'boolean') {
+        reject('useObservedProfile', 'Frostfire useObservedProfile must be a boolean when supplied');
+      }
+      if (snapshot.unitId != null
+          && typeof snapshot.unitId !== 'string'
+          && !(typeof snapshot.unitId === 'number' && Number.isFinite(snapshot.unitId))) {
+        reject('unitId', 'Frostfire unitId must be a string or finite number when supplied');
+      }
       const turns = snapshot.duration ?? 2;
       if (!Number.isInteger(turns) || turns < 1) {
         reject('duration', 'Frostfire requires a positive integer duration');
@@ -254,6 +262,9 @@ function snapshotStatusProcConfig(procConfig) {
         reject('rate', 'Frostfire rate must be a finite nonnegative number');
       }
     } else if (effect === 'crit_curse') {
+      if (snapshot.source != null && typeof snapshot.source !== 'string') {
+        reject('source', 'Critical curse source must be a string or nullish');
+      }
       const chancePenalty = snapshot.chancePenalty ?? 0.30;
       const damagePenalty = snapshot.damagePenalty ?? 0.60;
       const turns = snapshot.duration || 1;
@@ -268,6 +279,12 @@ function snapshotStatusProcConfig(procConfig) {
         reject('duration', 'Invalid critical curse');
       }
     } else if (effect === 'varkhoryn_curse') {
+      if (snapshot.curse != null && typeof snapshot.curse !== 'string') {
+        reject('curse', 'Varkhoryn curse outcome must be a string or nullish');
+      }
+      if (snapshot.source != null && typeof snapshot.source !== 'string') {
+        reject('source', 'Varkhoryn curse source must be a string or nullish');
+      }
       const turns = snapshot.duration ?? 1;
       if (!Number.isInteger(turns) || turns < 1) {
         reject('duration', 'Varkhoryn duration must be a positive integer');
