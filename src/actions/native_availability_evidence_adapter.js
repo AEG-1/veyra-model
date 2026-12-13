@@ -12,6 +12,7 @@
  */
 
 const gameClientState = __require('runtime/adapters/game_client_state_adapter.js');
+const currentViewerSkillDescriptorMetadata = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
 const { skillBook, riderBook } = __require('src/core/skill_rules.js');
 
 const AVAILABILITY_GATES = Object.freeze([
@@ -242,6 +243,56 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context }) {
   return { actorId, normalized, descriptor, descriptorId };
 }
 
+// Consume the detached R420 row passed through the native catalog request.
+// This avoids taking another read of a mutable page descriptor after its
+// current-viewer identity and metadata were already bound.
+function resolveBoundCurrentViewerDescriptor(binding, skillName, descriptorId, normalized, context) {
+  if (binding == null) return null;
+  const invalid = field => fail(
+    'R385_AVAILABILITY_DESCRIPTOR_BINDING_INVALID',
+    `current-viewer availability descriptor snapshot is invalid at ${field}`
+  );
+  if (!isRecord(binding) || binding.schema !== currentViewerSkillDescriptorMetadata.SCHEMA
+      || !isRecord(binding.descriptor) || !isRecord(binding.identity)) {
+    invalid('binding');
+  }
+  const row = binding.descriptor;
+  const metadata = row.descriptorMetadata;
+  if (String(row.id ?? '') !== String(descriptorId)
+      || String(row.name ?? '') !== skillName
+      || !isRecord(metadata)
+      || metadata.schema !== currentViewerSkillDescriptorMetadata.METADATA_SCHEMA
+      || !isRecord(metadata.rawDescriptor)) {
+    invalid('descriptorMetadata');
+  }
+  const identity = binding.identity;
+  const identityMatches = String(identity.matchId ?? '') === String(normalized.match.matchId ?? '')
+    && identity.lastLogId === normalized.stream.lastLogId
+    && identity.turnNo === normalized.match.turnNo
+    && String(identity.actorBattleKey ?? '') === String(normalized.turn.key ?? '')
+    && String(identity.viewerUserId ?? '') === String(normalized.me.userId ?? '')
+    && String(identity.viewerSide ?? '') === String(normalized.turn.side ?? '')
+    && String(identity.pageUserId ?? '') === String(context.gameClientPageUserId ?? '')
+    && identity.pageUserIdType === typeof context.gameClientPageUserId;
+  if (!identityMatches) invalid('identity');
+  const snapshot = metadata.rawDescriptor;
+  for (const field of ['id', 'name']) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(snapshot, field);
+    } catch (_reflectionError) {
+      invalid('rawDescriptor.' + field);
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      invalid('rawDescriptor.' + field);
+    }
+    const expected = field === 'id' ? row.id : row.name;
+    if (String(descriptor.value ?? '') !== String(expected ?? '')) {
+      invalid('rawDescriptor.' + field);
+    }
+  }
+  return snapshot;
+}
 function resolveResourceReadiness(descriptor, actor, skill) {
   if (skill.ultimate) {
     return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
@@ -376,12 +427,16 @@ function resolveModeRestrictions(descriptor, skill, context, roster) {
   return gate('not_applicable', 'R384 captured/native skill-rule inventory declares no additional per-skill mode predicate for this skill');
 }
 
-function assessSkillAvailabilityR385({ roster, actor, skill, context = {} }) {
+function assessSkillAvailabilityR385({ roster, actor, skill, context = {}, currentViewerSkillDescriptor = null }) {
   const actorId = String(actor?.id ?? '');
   const skillName = String(skill?.name ?? '');
   if (!actorId || !skillName) fail('R385_AVAILABILITY_REQUEST_INVALID', 'availability request requires actor.id and skill.name');
   const decisionBinding = validateCallbackBinding(context, actorId, skillName);
-  const { descriptor, descriptorId, normalized } = resolveCurrentViewerDescriptor({ roster, actor, skill, context });
+  const resolved = resolveCurrentViewerDescriptor({ roster, actor, skill, context });
+  const descriptor = resolveBoundCurrentViewerDescriptor(
+    currentViewerSkillDescriptor, skillName, resolved.descriptorId, resolved.normalized, context
+  ) || resolved.descriptor;
+  const { descriptorId, normalized } = resolved;
   assertCanonicalSkillActivationGateInventory(skillName);
 
   // Cooldowns/charges on Oathshield are passive effect clocks, not per-skill
