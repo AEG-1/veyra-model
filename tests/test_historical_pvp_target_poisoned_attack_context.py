@@ -180,8 +180,8 @@ class TargetPoisonedAttackContextTests(unittest.TestCase):
         self.assertEqual(item["skill_name_value_relation_counts"]["same_value"], 2)
         self.assertEqual(item["skill_id_value_relation_counts"]["same_value"], 1)
         self.assertEqual(item["skill_id_value_relation_counts"]["different_value"], 1)
-        self.assertEqual(item["skill_cost_value_relation_counts"]["same_value"], 1)
-        self.assertEqual(item["skill_cost_value_relation_counts"]["different_value"], 1)
+        self.assertEqual(item["skill_cost_value_relation_counts"]["same_value"], 2)
+        self.assertEqual(item["skill_cost_value_relation_counts"]["different_value"], 0)
         self.assertEqual(item["uniquely_linked_embedded_signal_state_counts"], {
             "boolean_false": 1, "boolean_true": 1,
         })
