@@ -671,8 +671,9 @@ test('V2 WPR average precision is nullable only when prevalence is zero', () => 
 
   assert.ok(R419.v2BootstrapMetricKeys.includes('averagePrecision'),
     'the descriptive bootstrap report includes average precision');
-  assert.equal(R419.v2QualificationBootstrapMetricKeys.includes('averagePrecision'), false,
-    'average precision interval is excluded from the existing qualification-bound set');
+  assert.deepEqual(R419.v2QualificationBootstrapMetricKeys,
+    ['eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'],
+    'qualification requires exactly the four pre-existing interval metrics, not all descriptive metrics');
   const qualificationBootstrapWithoutAp = {
     ...mixedBootstrap,
     replicatesRequested: R419.v2Thresholds.bootstrapReplicates,
