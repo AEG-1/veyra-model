@@ -6024,6 +6024,12 @@ async function main() {
   {
     const roster = currentGetRevive.bridge.roster;
     const actorId = currentGetRevive.bridge.actorId;
+    const nativeIdForBattleKey = battleKey => Object.entries(currentGetRevive.bridge.nativeIdToBattleKey)
+      .find(([, key]) => key === battleKey)?.[0] || null;
+    const allyTwoNativeId = nativeIdForBattleKey('ally:2');
+    const allyThreeNativeId = nativeIdForBattleKey('ally:3');
+    assert.ok(allyTwoNativeId && allyThreeNativeId,
+      'the two hypothesis recipient rows must resolve through the same-response native-ID bridge');
     const baselineScenario = {
       scenarioId: 'current-viewer-revive-default-resolver',
       sourceMatchId: 'fixture-current-viewer-revive',
@@ -6052,7 +6058,7 @@ async function main() {
             assumption: 'Explore the maintained action under an alternative ally-two Aegis state.',
             evidenceClass: 'cross_source_inference',
             patches: [{
-              unitId: 'native-ally-2',
+              unitId: allyTwoNativeId,
               path: ['aegisProtections'],
               op: 'set',
               value: [{
@@ -6068,7 +6074,7 @@ async function main() {
             assumption: 'Explore the same maintained action under an alternative ally-three Aegis state.',
             evidenceClass: 'simulator_assumption',
             patches: [{
-              unitId: 'native-ally-3',
+              unitId: allyThreeNativeId,
               path: ['aegisProtections'],
               op: 'set',
               value: [{
