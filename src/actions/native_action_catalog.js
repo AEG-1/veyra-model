@@ -189,22 +189,26 @@ function snapshotReviveShieldClockBeforeRosterClone(rosterInput) {
       'Revive shield clock state could not be safely inspected before native roster cloning',
       { unitIndex }
     );
-    let keys;
+    // Enumerate keys without asking the Proxy for property descriptors.
+    // The optional clock descriptor was already inspected and may have failed;
+    // exclude that key before any later descriptor lookup so the failure is
+    // quarantined to Revive rather than retried by Object.keys().
+    let ownKeys;
     try {
-      keys = Object.keys(unit);
+      ownKeys = Reflect.ownKeys(unit);
     } catch (_reflectionError) {
       failSnapshot();
     }
     const safeUnit = {};
-    for (const key of keys) {
-      if (key === 'reviveShieldTurns') continue;
+    for (const key of ownKeys) {
+      if (key === 'reviveShieldTurns' || typeof key !== 'string') continue;
       let propertyDescriptor;
       try {
         propertyDescriptor = Object.getOwnPropertyDescriptor(unit, key);
       } catch (_reflectionError) {
         failSnapshot();
       }
-      if (!propertyDescriptor) continue;
+      if (!propertyDescriptor || propertyDescriptor.enumerable !== true) continue;
       try {
         Object.defineProperty(safeUnit, key, propertyDescriptor);
       } catch (_reflectionError) {
