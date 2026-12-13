@@ -40,11 +40,11 @@ The existing synthetic contract `tests/independent-sibling-audit-mirror-aegis-r1
 
 ### Fireball splash
 
-`data/skill_riders.json` records Fireball's current `splashRate` as 0.1. In `src/core/engine.js`, the Fireball rider is applied only when the primary attack was not evaded and the primary post-critical target damage is positive. `src/core/effects.js` `fireballSplash()` sends 10% of that primary post-critical amount to each living secondary target; the Engine excludes the primary target and ally side when building the secondary-target set.
+`data/skill_riders.json` records Fireball's current `splashRate` as 0.1. In `src/core/engine.js`, the Fireball rider is applied only when the primary attack was not evaded and the primary post-critical target damage is positive; the configured `riders.splashRate` is passed directly to `fireballSplash()`. The helper requires an explicit finite nonnegative rate, applies that rate to the primary post-critical amount for each living secondary target, and treats zero as a no-op. The Engine excludes the primary target and ally side when building the secondary-target set.
 
 The existing synthetic contract `tests/independent-sibling-audit-fireball-r182-r541.cjs` verifies this current modeled lane: three secondary living enemies are hit, the primary and allies are excluded, dead targets are skipped, and evasion suppresses splash. This test is Tier 1 synthetic evidence, not authenticated historical replay.
 
-The historical `splash_ratio` is a **candidate rate input**; `splash_damage_base` and `splash_damage_input` are **candidate stage/input observations**. The current Fireball helper supplies a fixed 0.10 rate and derives each secondary input from primary post-critical damage, but there is no source-linked event join demonstrating that these historical fields belong to Fireball or identify those exact stages. Do not backfill the fixed 0.10 into historical rows, infer target count, or promote these paths to current Engine inputs.
+The historical `splash_ratio` remains a **candidate rate input**; `splash_damage_base` and `splash_damage_input` remain **candidate stage/input observations**. The current Engine rate comes from the maintained Fireball rider catalog (`splashRate: 0.1`), not from those historical fields. There is no source-linked event join demonstrating that these historical fields belong to Fireball or identify those exact stages. Do not backfill the catalog value into historical rows, infer target count, or promote these paths to current Engine inputs.
 
 ## Same-object co-occurrence evidence increment
 

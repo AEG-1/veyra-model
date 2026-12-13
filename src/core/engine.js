@@ -1149,9 +1149,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const shieldAdded = targetEvent.dealt * shieldRate; addShield(attacker, shieldAdded, { source: sk.name || 'skill_damage_shield' });
     riderEvents.push({ effect: 'skill_damage_shield', shieldAdded, rate: shieldRate });
   }
-  if (riders.splashRate && !evaded && targetCritDamage > 0) {
+  if (Object.prototype.hasOwnProperty.call(riders, 'splashRate')
+      && !evaded && targetCritDamage > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
-    riderEvents.push(...fireballSplash(targetCritDamage, secondary));
+    riderEvents.push(...fireballSplash(targetCritDamage, secondary, riders.splashRate));
   }
   if (riders.splashSkillDamageMultiplier && !evaded && damage.stages.afterSkill > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
