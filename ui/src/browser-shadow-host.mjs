@@ -166,69 +166,330 @@ export function createSameOriginStateFetch({
   };
 }
 
-function readStartContextActionResolvers(context) {
-  const descriptor = Object.getOwnPropertyDescriptor(context, 'actionResolvers');
-  if (!descriptor) {
-    if ('actionResolvers' in context) {
-      fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
-        'startContext.actionResolvers must not be inherited');
+function readStartContextFieldDescriptor(context, field, errorCode) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(context, field);
+  } catch {
+    fail(errorCode, 'startContext.' + field + ' could not be inspected', { field });
+  }
+  if (descriptor) return descriptor;
+
+  // An absent own field is not permission to consume a prototype value.
+  // Walk descriptors rather than using property lookup so inherited getters
+  // are never invoked. Reflection failures are a rejected context.
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(context);
+  } catch {
+    fail(errorCode, 'startContext prototype could not be inspected', { field });
+  }
+  const visited = new Set();
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 32 || visited.has(prototype)) {
+      fail(errorCode, 'startContext prototype chain is invalid', { field });
     }
+    visited.add(prototype);
+    depth += 1;
+    let inherited;
+    try {
+      inherited = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch {
+      fail(errorCode, 'startContext prototype field could not be inspected', { field });
+    }
+    if (inherited) {
+      fail(errorCode, 'startContext.' + field + ' must not be inherited', { field });
+    }
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch {
+      fail(errorCode, 'startContext prototype chain could not be inspected', { field });
+    }
+  }
+  return undefined;
+}
+
+function readStartContextDataField(context, field, errorCode, required = false) {
+  const descriptor = readStartContextFieldDescriptor(context, field, errorCode);
+  if (!descriptor) {
+    if (required) fail(errorCode, 'startContext.' + field + ' is required', { field });
     return undefined;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
-      'startContext.actionResolvers must be an own data property');
+    fail(errorCode, 'startContext.' + field + ' must be an own data property', { field });
   }
-  const value = descriptor.value;
+  return descriptor.value;
+}
+
+function assertStartContextFieldAbsent(context, field) {
+  const descriptor = readStartContextFieldDescriptor(
+    context, field, 'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED'
+  );
+  if (descriptor) {
+    fail('VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED',
+      field + ' cannot override the host-owned transport or legality boundary', { field });
+  }
+}
+
+function snapshotStartContextValue(value, path, errorCode, state, depth) {
+  if (value === null || typeof value !== 'object') return value;
+  if (depth > 12 || state.nodes >= 2048 || state.seen.has(value)) {
+    fail(errorCode, path + ' contains an over-deep, oversized or cyclic value', { field: path });
+  }
+  state.nodes += 1;
+  state.seen.add(value);
+
+  let snapshot;
+  if (Array.isArray(value)) {
+    let lengthDescriptor;
+    let keys;
+    try {
+      lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      keys = Reflect.ownKeys(value);
+    } catch {
+      fail(errorCode, path + ' array could not be inspected', { field: path });
+    }
+    const length = lengthDescriptor && lengthDescriptor.value;
+    if (!lengthDescriptor
+        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(length) || length < 0 || length > 256) {
+      fail(errorCode, path + ' array must have a bounded own length', { field: path });
+    }
+    snapshot = new Array(length);
+    for (let index = 0; index < length; index += 1) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      } catch {
+        fail(errorCode, path + '[' + index + '] could not be inspected', { field: path });
+      }
+      if (!descriptor) {
+        snapshot[index] = undefined;
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        fail(errorCode, path + '[' + index + '] must be an own data property', { field: path });
+      }
+      snapshot[index] = snapshotStartContextValue(
+        descriptor.value, path + '[' + index + ']', errorCode, state, depth + 1
+      );
+    }
+    for (const key of keys) {
+      if (key === 'length') continue;
+      const numericIndex = typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)
+        ? Number(key) : -1;
+      if (numericIndex >= 0 && numericIndex < length) continue;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch {
+        fail(errorCode, path + ' contains an uninspectable field', { field: path });
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        fail(errorCode, path + ' fields must be own data properties', { field: path });
+      }
+      Object.defineProperty(snapshot, key, {
+        value: snapshotStartContextValue(
+          descriptor.value, path + '.' + String(key), errorCode, state, depth + 1
+        ),
+        enumerable: descriptor.enumerable,
+        writable: true,
+        configurable: true
+      });
+    }
+  } else {
+    let prototype;
+    let keys;
+    try {
+      prototype = Object.getPrototypeOf(value);
+      keys = Reflect.ownKeys(value);
+    } catch {
+      fail(errorCode, path + ' could not be inspected', { field: path });
+    }
+    if (prototype !== Object.prototype && prototype !== null) {
+      fail(errorCode, path + ' must not inherit configuration fields', { field: path });
+    }
+    snapshot = Object.create(prototype);
+    for (const key of keys) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch {
+        fail(errorCode, path + ' contains an uninspectable field', { field: path });
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        fail(errorCode, path + ' fields must be own data properties', { field: path });
+      }
+      Object.defineProperty(snapshot, key, {
+        value: snapshotStartContextValue(
+          descriptor.value, path + '.' + String(key), errorCode, state, depth + 1
+        ),
+        enumerable: descriptor.enumerable,
+        writable: true,
+        configurable: true
+      });
+    }
+  }
+  state.seen.delete(value);
+  return snapshot;
+}
+
+function snapshotStartContextRecord(value, path, errorCode) {
+  if (value === undefined || value === null) return value;
+  if (typeof value !== 'object' || Array.isArray(value)) {
+    fail(errorCode, path + ' must be a plain object when supplied', { field: path });
+  }
+  return snapshotStartContextValue(value, path, errorCode, {
+    seen: new Set(),
+    nodes: 0
+  }, 0);
+}
+
+function snapshotStartContextLayoutArray(value, path) {
+  if (value === undefined || value === null || !Array.isArray(value)) return value;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+  } catch {
+    fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID', path + ' length could not be inspected', { field: path });
+  }
+  const length = lengthDescriptor && lengthDescriptor.value;
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(length) || length < 0 || length > 64) {
+    fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID', path + ' must have a bounded own array length', { field: path });
+  }
+
+  const snapshot = new Array(length);
+  for (let index = 0; index < length; index += 1) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+    } catch {
+      fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
+        path + '[' + index + '] could not be inspected', { field: path });
+    }
+    if (!descriptor) {
+      // Materialize holes as own undefined values so inherited numeric
+      // properties can never leak into Array#filter during layout diagnostics.
+      snapshot[index] = undefined;
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
+        path + '[' + index + '] must be an own data property', { field: path });
+    }
+    if (typeof descriptor.value !== 'number' && typeof descriptor.value !== 'string') {
+      fail('VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
+        path + '[' + index + '] must be a primitive slot value', { field: path });
+    }
+    snapshot[index] = descriptor.value;
+  }
+  return snapshot;
+}
+
+function snapshotStartContextPageLayout(value) {
+  if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const ally = readStartContextDataField(
+    value, 'ally', 'VEYRA_BROWSER_PAGE_LAYOUT_INVALID'
+  );
+  const enemy = readStartContextDataField(
+    value, 'enemy', 'VEYRA_BROWSER_PAGE_LAYOUT_INVALID'
+  );
+  return {
+    ally: snapshotStartContextLayoutArray(ally, 'pageLayout.ally'),
+    enemy: snapshotStartContextLayoutArray(enemy, 'pageLayout.enemy')
+  };
+}
+
+function readStartContextActionResolvers(context) {
+  const value = readStartContextDataField(
+    context, 'actionResolvers', 'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID'
+  );
   if (value === undefined) return undefined;
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (value === null) {
     fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
       'startContext.actionResolvers must be a plain object when supplied');
   }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) {
-    fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
-      'startContext.actionResolvers must not inherit resolver entries');
-  }
-  return value;
+  return snapshotStartContextRecord(
+    value, 'startContext.actionResolvers', 'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID'
+  );
 }
 
 function normalizeStartContext(value) {
   const context = validRecord(value, 'startContext');
+
+  // Pin all host-controlled identity, adapter and option fields from own data
+  // descriptors once. Neither accessors nor inherited values participate in
+  // the browser session's account, match, turn-side or transport context.
+  const matchIdValue = readStartContextDataField(
+    context, 'matchId', 'VEYRA_BROWSER_MATCH_ID_INVALID', true
+  );
+  const pageUserId = readStartContextDataField(
+    context, 'pageUserId', 'VEYRA_BROWSER_PAGE_USER_REQUIRED', true
+  );
+  const myBattleSide = readStartContextDataField(
+    context, 'myBattleSide', 'VEYRA_BROWSER_SIDE_INVALID', true
+  );
+  const engineInputProvider = readStartContextDataField(
+    context, 'engineInputProvider', 'VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_INVALID'
+  );
+  const initialSinceLogId = readStartContextDataField(
+    context, 'initialSinceLogId', 'VEYRA_BROWSER_CURSOR_INVALID'
+  );
+  const pageLayoutValue = readStartContextDataField(
+    context, 'pageLayout', 'VEYRA_BROWSER_PAGE_LAYOUT_INVALID'
+  );
+  const isSoloBattleValue = readStartContextDataField(
+    context, 'isSoloBattle', 'VEYRA_BROWSER_START_CONTEXT_INVALID'
+  );
+  const strategyOptionsValue = readStartContextDataField(
+    context, 'strategyOptions', 'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID'
+  );
   const actionResolvers = readStartContextActionResolvers(context);
-  const matchId = positiveMatchId(context.matchId);
+
+  const matchId = positiveMatchId(matchIdValue);
   if (!matchId) fail('VEYRA_BROWSER_MATCH_ID_INVALID', 'startContext.matchId must be a positive safe integer');
-  const pageUserId = context.pageUserId;
   if ((typeof pageUserId !== 'string' && typeof pageUserId !== 'number')
       || String(pageUserId).trim() === '' || typeof pageUserId === 'boolean'
       || (typeof pageUserId === 'number' && !Number.isSafeInteger(pageUserId))) {
     fail('VEYRA_BROWSER_PAGE_USER_REQUIRED', 'startContext.pageUserId must be the explicit page account identity');
   }
-  if (!['ally', 'enemy'].includes(context.myBattleSide)) {
+  if (!['ally', 'enemy'].includes(myBattleSide)) {
     fail('VEYRA_BROWSER_SIDE_INVALID', 'startContext.myBattleSide must be ally or enemy');
   }
-  if (context.engineInputProvider != null && typeof context.engineInputProvider !== 'function') {
-    fail('VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_INVALID', 'engineInputProvider must be a function when a custom page adapter is supplied');
+  if (engineInputProvider != null && typeof engineInputProvider !== 'function') {
+    fail('VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_INVALID',
+      'engineInputProvider must be a function when a custom page adapter is supplied');
   }
-  const sinceLogId = safeCursor(context.initialSinceLogId ?? 0);
+  const sinceLogId = safeCursor(initialSinceLogId ?? 0);
   if (sinceLogId == null) fail('VEYRA_BROWSER_CURSOR_INVALID', 'initialSinceLogId must be a nonnegative safe integer');
 
   // Do not accept caller-supplied transport/fetch/endpoints: the host owns the
-  // read-only transport and its one-route allowlist.
+  // read-only transport and its one-route allowlist. Check the prototype chain
+  // as well as own properties without invoking lookup or property access traps.
   for (const forbidden of ['transport', 'fetchImpl', 'endpoints', 'submit', 'actionEndpoint', 'legalActionsProvider']) {
-    if (Object.prototype.hasOwnProperty.call(context, forbidden)) {
-      fail('VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED', forbidden + ' cannot override the host-owned transport or legality boundary', { field: forbidden });
-    }
+    assertStartContextFieldAbsent(context, forbidden);
   }
+
+  const pageLayout = snapshotStartContextPageLayout(pageLayoutValue);
+  const strategyOptions = strategyOptionsValue && typeof strategyOptionsValue === 'object'
+    ? snapshotStartContextRecord(
+      strategyOptionsValue, 'startContext.strategyOptions', 'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID'
+    )
+    : {};
   return Object.freeze({
     matchId,
     pageUserId,
-    myBattleSide: context.myBattleSide,
-    pageLayout: context.pageLayout && typeof context.pageLayout === 'object' ? context.pageLayout : undefined,
-    isSoloBattle: typeof context.isSoloBattle === 'boolean' ? context.isSoloBattle : undefined,
-    engineInputProvider: context.engineInputProvider,
+    myBattleSide,
+    pageLayout,
+    isSoloBattle: typeof isSoloBattleValue === 'boolean' ? isSoloBattleValue : undefined,
+    engineInputProvider,
     actionResolvers,
-    strategyOptions: context.strategyOptions && typeof context.strategyOptions === 'object' ? context.strategyOptions : {},
+    strategyOptions,
     initialSinceLogId: sinceLogId
   });
 }
@@ -323,6 +584,11 @@ export function createVeyraBrowserShadowHost({
   // smuggle IDs, URLs or tokens inside a syntactically valid symbolic string.
   const SAFE_RUNTIME_ERROR_CODES = new Set([
     'VEYRA_BROWSER_CONTEXT_INVALID',
+    'VEYRA_BROWSER_START_CONTEXT_INVALID',
+    'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
+    'VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_INVALID',
+    'VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
+    'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID',
     'VEYRA_BROWSER_MATCH_ID_INVALID',
     'VEYRA_BROWSER_FETCH_REQUIRED',
     'VEYRA_BROWSER_URL_REQUIRED',
