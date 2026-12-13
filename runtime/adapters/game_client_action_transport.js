@@ -1488,10 +1488,12 @@ async function runGameClientEngineTurn({
       // and contiguous-cursor checks above. Reuse its R246 projection; do not
       // poll again or retain raw detail/content/account fields in the scorer.
       const observed = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
-      const actorTarget = row => ({
+      const actorTarget = (row, { includeSkill = true } = {}) => ({
         actor: row.actor ? { key: row.actor.key ?? null, side: row.actor.side ?? null } : null,
         target: row.target ? { key: row.target.key ?? null, side: row.target.side ?? null } : null,
-        skill: row.skill ? { name: row.skill.name ?? null } : null,
+        ...(includeSkill ? {
+          skill: row.skill ? { name: row.skill.name ?? null } : null
+        } : {}),
         logId: row.logId,
         temporalScope: row.temporalScope ?? null
       });
@@ -1509,11 +1511,17 @@ async function runGameClientEngineTurn({
           temporalScope: row.temporalScope
         })),
         effectObservations: observed.effectObservations.map(row => ({
-          ...actorTarget(row),
+          ...actorTarget(row, { includeSkill: false }),
+          // Preserve only the typed event identity needed by the same-match
+          // hypothesis consumer. Raw details, formulas, names and account
+          // fields remain out of provider input.
+          source: row.source === 'pvp_battle_state.php' ? row.source : null,
+          kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
+          matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
           effect: typeof row.effect === 'string' ? row.effect : null,
-          durationFullTurns: Number.isFinite(row.durationFullTurns) ? row.durationFullTurns : null
+          durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null
         })),
-        resourceObservations: observed.resourceObservations.map(row => ({
+      resourceObservations: observed.resourceObservations.map(row => ({
           ...actorTarget(row),
           resource: typeof row.resource === 'string' ? row.resource : null,
           before: Number.isFinite(row.before) ? row.before : null,
