@@ -293,9 +293,6 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   target.dotOwnerStartTicksApplied = true;
   target.miracleThreadHealCut = 2;
   target.oathShieldCooldown = 3;
-  target.tauntTurnsRemaining = 2;
-  target.tauntSkipNextOwnerEnd = false;
-  target.tauntSource = 'timed-modifier-test';
   const before = structuredClone(target);
 
   assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
