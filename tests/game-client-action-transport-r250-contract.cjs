@@ -25,6 +25,7 @@ const R249 = require('../runtime/adapters/game_client_observation_transport.js')
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const { skillBook } = require('../src/core/skill_rules.js');
+const NativeTransition = require('../src/core/native_transition.js');
 const StrategicPolicyRuntime = require('../src/strategy/policy_runtime.js');
 const { buildHypothesisCompletionSetR267 } = require('../src/strategy/strategic_observable_counterfactual.js');
 
@@ -6135,6 +6136,29 @@ async function main() {
     assert.equal(typeof providerResolverTable.Heal, 'function');
     assert.equal(typeof providerResolverTable.Revive, 'function');
     assert.equal(typeof providerResolverTable['Sanctified Breach'], 'function');
+    const callerOverride = () => ({ afterState: [], uncertainty: [], mutations: [] });
+    const overriddenResolverTable = NativeTransition.composeCaptureBackedActionResolvers({
+      Revive: callerOverride
+    });
+    assert.equal(overriddenResolverTable.Revive, callerOverride,
+      'explicit caller resolver overrides retain precedence over the captured default');
+    assert.equal(typeof overriddenResolverTable.Heal, 'function');
+    assert.equal(typeof overriddenResolverTable['Sanctified Breach'], 'function');
+    let resolverGetterCalls = 0;
+    const accessorResolverTable = {};
+    Object.defineProperty(accessorResolverTable, 'Revive', {
+      enumerable: true,
+      get() { resolverGetterCalls += 1; return callerOverride; }
+    });
+    assert.throws(() => NativeTransition.composeCaptureBackedActionResolvers(accessorResolverTable),
+      /own data property containing a function/,
+      'resolver composition must reject accessors without reading them');
+    assert.equal(resolverGetterCalls, 0,
+      'resolver-table validation must never execute caller getters');
+    const inheritedResolverTable = Object.create({ Revive: callerOverride });
+    assert.throws(() => NativeTransition.composeCaptureBackedActionResolvers(inheritedResolverTable),
+      /must not inherit resolver entries/,
+      'resolver composition must reject inherited resolver tables');
     assert.equal(baselineResolverTable, providerResolverTable,
       'the R455 baseline chooser receives the exact immutable resolver table passed to legal enumeration');
     assert.equal(hypothesisResolverTables.length, 2,
