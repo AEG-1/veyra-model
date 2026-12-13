@@ -33,6 +33,20 @@ function evaluateTerminalState({ combatants, matchEnded = false, winnerSide = nu
       throw new TypeError(`combatants[${index}] requires boolean alive and finite nonnegative hp`);
     }
     if (unit.alive !== (unit.hp > 0)) throw new RangeError(`combatants[${index}] alive flag conflicts with HP`);
+    if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant')
+        && typeof unit.slotVacant !== 'boolean') {
+      const error = new TypeError(`combatants[${index}].slotVacant must be boolean when supplied`);
+      error.code = 'ENGINE_TERMINAL_VACANCY_STATE_INVALID';
+      throw error;
+    }
+    if (unit.slotVacant === true) {
+      if (unit.alive !== false || unit.hp !== 0) {
+        const error = new TypeError('vacant initiative slots must remain inert with alive=false and hp=0');
+        error.code = 'ENGINE_TERMINAL_VACANCY_STATE_INVALID';
+        throw error;
+      }
+      continue;
+    }
     representedSides.add(unit.side);
     if (unit.alive) aliveBySide[unit.side] += 1;
   }

@@ -8,6 +8,7 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const { evaluateTerminalState } = require('../src/core/terminal_state.js');
+const { createVacantSlot } = require('../src/core/roster_slots.js');
 const Counterfactual = require('../src/strategy/strategic_counterfactual_runner.js');
 
 function knownOutcome(terminal) {
@@ -157,6 +158,72 @@ for (const incompleteRoster of [
   assert.throws(
     () => evaluateTerminalState({ combatants: incompleteRoster }),
     error => error.code === 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING'
+  );
+}
+
+// Vacant initiative slots are not real participants and cannot stand in
+// for an eliminated or missing team. A side must contain at least one real
+// combatant before terminal elimination can be inferred.
+const vacantSide = side => Array.from({ length: 5 }, (_, index) =>
+  createVacantSlot(side, index + 1));
+const realSide = (side, alive) => Array.from({ length: 5 }, (_, index) => ({
+  id: side + '-real-' + (index + 1),
+  side,
+  position: index + 1,
+  alive,
+  hp: alive ? 10 : 0
+}));
+for (const roster of [
+  [...vacantSide('ally'), ...realSide('enemy', true)],
+  [...realSide('ally', true), ...vacantSide('enemy')]
+]) {
+  assert.throws(
+    () => evaluateTerminalState({ combatants: roster }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING'
+  );
+}
+
+// A padded 5v5 roster with one genuine defeated combatant and one genuine
+// survivor still resolves elimination; the remaining empty positions are
+// inert and do not alter the winner or alive counts.
+const paddedElimination = evaluateTerminalState({
+  combatants: [
+    { id: 'ally-defeated', side: 'ally', position: 1, alive: false, hp: 0 },
+    ...[2, 3, 4, 5].map(position => createVacantSlot('ally', position)),
+    { id: 'enemy-survivor', side: 'enemy', position: 1, alive: true, hp: 10 },
+    ...[2, 3, 4, 5].map(position => createVacantSlot('enemy', position))
+  ]
+});
+assert.deepEqual(paddedElimination, {
+  terminal: true,
+  reason: 'elimination',
+  winnerSide: 'enemy',
+  draw: false,
+  outcomeKnown: true,
+  aliveBySide: { ally: 0, enemy: 1 }
+});
+
+// A malformed placeholder that carries live HP cannot be reclassified as a
+// real combatant or accepted as an inert vacancy.
+const liveVacancy = { ...createVacantSlot('ally', 1), alive: true, hp: 1 };
+assert.throws(
+  () => evaluateTerminalState({ combatants: [
+    liveVacancy,
+    { id: 'enemy-survivor', side: 'enemy', alive: true, hp: 10 }
+  ] }),
+  error => error.code === 'ENGINE_TERMINAL_VACANCY_STATE_INVALID'
+);
+
+// A supplied vacancy marker is a typed contract, not a truthy flag. Reject
+// string, numeric and null marker values even when the remaining row looks inert.
+for (const slotVacant of ['true', 1, null]) {
+  const malformedMarker = { ...createVacantSlot('ally', 1), slotVacant };
+  assert.throws(
+    () => evaluateTerminalState({ combatants: [
+      malformedMarker,
+      { id: 'enemy-survivor', side: 'enemy', alive: true, hp: 10 }
+    ] }),
+    error => error.code === 'ENGINE_TERMINAL_VACANCY_STATE_INVALID'
   );
 }
 
