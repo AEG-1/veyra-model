@@ -13,6 +13,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/true-critical-observation-formula-support.cjs',
     'tests/advanced-retaliation-score-formula-support.cjs',
     'tests/healing-revive-formula-support.cjs',
+    'tests/cleric-passive-explicit-context.cjs',
     'tests/armor-penetration-formula-support.cjs',
     'tests/advanced-resource-alias-consistency.cjs',
     'tests/auxiliary-formula-observation-support.cjs',
