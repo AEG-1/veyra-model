@@ -361,12 +361,14 @@ function buildDetailedEventObservations(logRows, matchId) {
       rawDetails: details
     };
     if (['passive', 'status'].includes(row.kind)) {
+      const effectSource = projectSingleSourceField(formula, ['effect', 'curse', 'status']);
       const durationFullTurnsSource = projectSingleSourceField(
         formula, ['duration_full_turns', 'duration_turns']);
       effectObservations.push({
         ...event,
-        effect: formula.effect ?? formula.curse ?? formula.status ?? null,
-        // Preserve the convenience value only when exactly one wire field
+        effect: effectSource.value,
+        effectSource,
+        // Preserve the convenience duration only when exactly one wire field
         // supplied it. Multiple aliases are ambiguous even when one is null
         // or both values happen to agree; consumers must not infer precedence.
         durationFullTurns: durationFullTurnsSource.value,
