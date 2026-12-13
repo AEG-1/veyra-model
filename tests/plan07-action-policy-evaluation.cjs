@@ -122,6 +122,107 @@ function trainModel(
   'high-branching input is rejected by the aggregate preflight before pair allocation or ranking epochs');
 }
 
+// Non-tied utility pairs with identical feature vectors carry no learnable
+// preference. They must not dilute the ranking gradient or turn an all-zero
+// ranking fit into a valid-looking structural-order selector.
+{
+  const baseRows = Array.from({ length: 5 }, (_, index) => makeRow('uninformative-mixed-root-' + index));
+  const baselineModel = Learning.trainActionValueModel({
+    rows: baseRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  const mixedRows = baseRows.map(row => {
+    const sameFeature = row.actions[0];
+    row.actions.push({
+      ...sameFeature,
+      actionId: 'same-feature-mid-utility',
+      meanUtility: 5,
+      scenarioUtilities: sameFeature.scenarioUtilities.map(sample => ({ ...sample, utility: 5 }))
+    });
+    return row;
+  });
+  const mixedModel = Learning.trainActionValueModel({
+    rows: mixedRows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  });
+  assert.equal(mixedModel.trainingPairComparisonCount, 10,
+    'two informative non-tied comparisons per root contribute to the ranking objective');
+  assert.equal(mixedModel.rankingPairBudget.potentialPairComparisonCount, 15,
+    'the conservative preflight still includes all three possible pairs per root');
+  assert.equal(mixedModel.rankingPairBudget.uninformativePairComparisonCount, 5,
+    'one non-tied but feature-identical pair per root is separately counted');
+  assert.deepEqual(mixedModel.rankingCoefficients, baselineModel.rankingCoefficients,
+    'adding feature-identical labels does not dilute or otherwise change informative ranking updates');
+  assert.equal(Learning.validateActionValueModel(mixedModel), true);
+
+  assert.throws(() => Learning.validateActionValueModel({
+    ...mixedModel,
+    rankingPairBudget: {
+      ...mixedModel.rankingPairBudget,
+      uninformativePairComparisonCount: 4
+    }
+  }), error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'the excluded-pair count is bound into the fitted model digest');
+  assert.throws(() => Learning.validateActionValueModel({
+    ...mixedModel,
+    rankingPairBudget: {
+      potentialPairComparisonCount: 15,
+      pairEpochOperations: 18000
+    }
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'new models require the excluded-pair accounting field');
+}
+
+{
+  const rows = Array.from({ length: 5 }, (_, rootIndex) => {
+    const row = makeRow('uninformative-only-root-' + rootIndex);
+    const template = row.actions[0];
+    row.actions = [10, 5, 0].map((utility, actionIndex) => ({
+      ...template,
+      actionId: 'same-feature-action-' + actionIndex,
+      features: { score: 0.5 },
+      meanUtility: utility,
+      scenarioUtilities: template.scenarioUtilities.map(sample => ({ ...sample, utility }))
+    }));
+    return row;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_NO_INFORMATIVE_COMPARISONS',
+  'an all-uninformative ranking dataset must fail instead of emitting zero coefficients');
+}
+
+{
+  const rows = Array.from({ length: 5 }, (_, rootIndex) => {
+    const row = makeRow('ranking-delta-overflow-root-' + rootIndex);
+    row.actions[0].features = { score: 1e308 };
+    row.actions[1].features = { score: -1e308 };
+    return row;
+  });
+  assert.throws(() => Learning.trainActionValueModel({
+    rows,
+    featureNames: ['score'],
+    policyVersion: CONTINUATION.version,
+    continuationPolicyId: CONTINUATION.id,
+    continuationPolicyConfigSha256: CONTINUATION.configSha256,
+    candidateSetMode: 'known_subset_diagnostic'
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_FEATURE_DELTA_INVALID',
+  'finite feature inputs whose pairwise difference overflows must be rejected before optimization');
+}
+
 // A diagnostic model is allowed to consume a known subset, but evaluation must
 // never turn that subset into a global-optimal decision label.
 const model = trainModel();
@@ -144,6 +245,8 @@ assert.equal(model.rankingPairBudget.potentialPairComparisonCount, 5,
   'the fit records its conservative whole-input pair upper bound');
 assert.equal(model.rankingPairBudget.pairEpochOperations, 6000,
   'the fit records the corresponding epoch-operation upper bound');
+assert.equal(model.rankingPairBudget.uninformativePairComparisonCount, 0,
+  'new ranking models persist the count of non-tied pairs excluded for identical model features');
 assert.equal(Object.isFrozen(model.rankingTrainerOptions), true,
   'the persisted ranking trainer configuration is immutable');
 
