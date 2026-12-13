@@ -1663,6 +1663,8 @@ function createNativeLegalActionProvider({
       let targetSet;
       let targetCallbackBinding = null;
       let reviveRecipientStateProjection = null;
+      // Shared with the post-enumeration shield-rejection check below.
+      let reviveShieldClockStates = new Map();
       let reviveTargetSetUnresolved = null;
       let reviveTargetProviderInvoked = false;
       const invokeReviveTargetProvider = () => {
@@ -1789,7 +1791,7 @@ function createNativeLegalActionProvider({
           unit, 'hp_max', ['number_positive']);
         const validReviveShieldWireType = unit => sourceNumericStateAllows(
           unit, 'shield', ['number_zero', 'number_positive']);
-        const reviveShieldClockStates = new Map(deadAllies.map(unit => [
+        reviveShieldClockStates = new Map(deadAllies.map(unit => [
           unit, inspectOptionalReviveShieldTurns(unit)
         ]));
         const invalidDeadTargetState = deadAllies.filter(unit => typeof unit.maxHP !== 'number'
