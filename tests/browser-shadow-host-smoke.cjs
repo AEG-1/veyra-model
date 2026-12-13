@@ -782,7 +782,7 @@ async function main() {
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.assumptions.length,8,
     'the browser status bounds visible assumption traces to eight');
   assert.equal(diagnosticStatus.lastResult.hypothesisAnalysis.rankedCandidates.some(
-    row=>row.candidateHandle==='candidate:5'),false,
+    row=>row.candidateHandle==='candidate:4'),false,
     'candidates beyond the diagnostic display cap are not emitted');
   assert.equal(submitCalls,0,'the diagnostic transport is never asked to submit in shadow mode');
   const serializedDiagnostics=JSON.stringify(diagnosticStatus);
