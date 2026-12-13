@@ -802,7 +802,7 @@ function normalizeFormationLayout(rawLayout, side) {
   return slots;
 }
 
-function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, allyLayout, enemyLayout, isSoloBattle } = {}) {
+function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, allyLayout, enemyLayout, isSoloBattle, includeSkillInventory = true } = {}) {
   objectAt(payload, 'battleState');
 
   // Snapshot the response containers once. The subsequent R244 projection
@@ -826,10 +826,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
 
   const matchSource = snapshotOwnClientStateFields(match,
     ['ended', 'auto_play', 'turn_no', 'winner_side'], 'match').values;
-  const meSource = snapshotOwnClientStateFields(me, [
-    'user_id', 'in_match', 'alive', 'skills', 'tokens',
-    'advanced_resource', 'advanced_resource_max', 'advanced_resource_name'
-  ], 'me').values;
+  const meFields = ['user_id', 'in_match', 'alive'];
+  if (includeSkillInventory) meFields.push('skills');
+  meFields.push('tokens', 'advanced_resource', 'advanced_resource_max', 'advanced_resource_name');
+  const meSource = snapshotOwnClientStateFields(me, meFields, 'me').values;
   const turnSource = snapshotOwnClientStateFields(turn,
     ['user_id', 'side', 'key'], 'turn').values;
   const viewerSource = snapshotOwnClientStateFields(viewer,
@@ -872,7 +872,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     }
     requireBoolean(source[field], path);
   }
-  if (!safeClientStateIsArray(meSource.skills, 'me.skills')) {
+  if (includeSkillInventory && !safeClientStateIsArray(meSource.skills, 'me.skills')) {
     fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
   }
   const meUserId = nonEmpty(clientStateIdentityText(meSource.user_id, 'me.user_id'), 'me.user_id');
@@ -887,10 +887,13 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const enemyPlayers = readOwnClientStateField(enemyRaw, 'players_by_num', 'teams.enemy.players_by_num');
   const ally = normalizeClientUnitMap(allyPlayers.value, 'ally');
   const enemy = normalizeClientUnitMap(enemyPlayers.value, 'enemy');
-  const skillInventory = readOwnArrayValues(meSource.skills, 'me.skills').map(normalizeSkill);
-  const ids = skillInventory.map(skill => skill.id);
-  if (new Set(ids).size !== ids.length) {
-    fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
+  const skillInventory = includeSkillInventory
+    ? readOwnArrayValues(meSource.skills, 'me.skills').map(normalizeSkill) : [];
+  if (includeSkillInventory) {
+    const ids = skillInventory.map(skill => skill.id);
+    if (new Set(ids).size !== ids.length) {
+      fail('GAME_CLIENT_SKILL_DUPLICATE_ID', 'me.skills contains duplicate client skill IDs', { ids });
+    }
   }
 
   const matchEnded = requireBoolean(matchSource.ended, 'match.ended');
