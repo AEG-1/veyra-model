@@ -92,4 +92,71 @@ assert.throws(
   error => error.code === 'FROSTFIRE_ACTIVE_STACK_STATE_UNSUPPORTED'
 );
 
+
+// The Engine proc path preserves the nullish duration fallback exactly:
+// an explicit null duration resolves to the helper's two-turn default.
+const procCaster = makeCombatant({
+  id: 'frostfire-proc-caster',
+  side: 'ally',
+  maxHP: 100000,
+  hp: 100000,
+  attackCore: 1600,
+  attackEquipment: 320,
+  defenseCore: 500,
+  defenseEquipment: 100,
+  critChance: 0,
+  critMultiplier: 1,
+  retaliationCritChance: 0,
+  retaliationCritMultiplier: 1,
+  evadeChance: 0,
+  resource: 0,
+  resourceMax: 100,
+  advancedResourceName: 'Focus',
+  tokens: 100,
+  tokensMax: 100,
+  chaosMarks: 0
+});
+const procRecipient = makeCombatant({
+  id: 'frostfire-proc-recipient',
+  side: 'enemy',
+  maxHP: 100000,
+  hp: 100000,
+  attackCore: 1600,
+  attackEquipment: 320,
+  defenseCore: 500,
+  defenseEquipment: 100,
+  critChance: 0,
+  critMultiplier: 1,
+  retaliationCritChance: 0,
+  retaliationCritMultiplier: 1,
+  evadeChance: 0,
+  resource: 25,
+  resourceMax: 100,
+  advancedResourceName: 'Oath',
+  tokens: 100,
+  tokensMax: 100,
+  chaosMarks: 0
+});
+const engineProcResult = api.engine.resolveAttack({
+  attacker: procCaster,
+  defender: procRecipient,
+  skill: { name: 'Slash' },
+  eventKey: 'frostfire-proc-null-duration-default',
+  rng: new api.triggers.RandomStream(54808),
+  procConfig: [{
+    name: 'frostfire-proc-null-duration-default',
+    chance: 1,
+    effect: 'frostfire',
+    totalDamage: 120,
+    duration: null
+  }],
+  combatants: [procCaster, procRecipient],
+  riderOutcomes: {}
+});
+assert.equal(engineProcResult.procs.length, 1);
+assert.equal(engineProcResult.procs[0].applied.turns, 2);
+assert.equal(procRecipient.frostfireEffects.length, 1);
+assert.equal(procRecipient.frostfireEffects[0].turnsRemaining, 2);
+assert.equal(procRecipient.frostfireEffects[0].remainingDamage, 120);
+
 console.log('Frostfire state boundary passed: explicit aggregate only, one refreshed target status, conserved split ticks, duplicate-state fail-closed; source formula remains unresolved');
