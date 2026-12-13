@@ -5,30 +5,46 @@ function liveRef(matchId, logId) {
 }
 
 
+const PROJECTED_SOURCE_FIELD_STATES = new Set([
+  'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
+  'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
+  'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
+  'empty_object', 'nonempty_object', 'malformed_type', 'accessor', 'inherited'
+]);
+
 function inspectProjectedOwnField(unit, field) {
   try {
-    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
-    if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    const valueDescriptor = Object.getOwnPropertyDescriptor(unit, field);
+    if (valueDescriptor && !Object.prototype.hasOwnProperty.call(valueDescriptor, 'value')) {
       return { valid: false, present: true, value: undefined };
     }
-    const states = unit?.sourceFieldStates;
-    if (states != null) {
-      if (typeof states !== 'object' || Array.isArray(states)) {
-        return { valid: false, present: Boolean(descriptor), value: descriptor?.value };
-      }
-      const stateDescriptor = Object.getOwnPropertyDescriptor(states, field);
-      if (stateDescriptor) {
-        if (!Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
-            || typeof stateDescriptor.value !== 'string' || !stateDescriptor.value) {
-          return { valid: false, present: Boolean(descriptor), value: descriptor?.value };
-        }
-        const sourceSaysAbsent = stateDescriptor.value === 'absent';
-        if (sourceSaysAbsent === Boolean(descriptor)) {
-          return { valid: false, present: Boolean(descriptor), value: descriptor?.value };
-        }
-      }
+    const stateMapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+    if (!stateMapDescriptor
+        || !Object.prototype.hasOwnProperty.call(stateMapDescriptor, 'value')) {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
     }
-    return { valid: true, present: Boolean(descriptor), value: descriptor?.value };
+    const stateMap = stateMapDescriptor.value;
+    if (!stateMap || typeof stateMap !== 'object' || Array.isArray(stateMap)) {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+    }
+    const stateDescriptor = Object.getOwnPropertyDescriptor(stateMap, field);
+    if (!stateDescriptor
+        || !Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+        || typeof stateDescriptor.value !== 'string'
+        || !PROJECTED_SOURCE_FIELD_STATES.has(stateDescriptor.value)) {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+    }
+    const sourceState = stateDescriptor.value;
+    if (sourceState === 'accessor' || sourceState === 'inherited') {
+      return { valid: false, present: Boolean(valueDescriptor), value: valueDescriptor?.value };
+    }
+    const present = Boolean(valueDescriptor);
+    if ((sourceState === 'absent') === present) {
+      // A source "absent" state with a projected own value, or a source-present
+      // state without its safely captured own data value, is inconsistent.
+      return { valid: false, present, value: valueDescriptor?.value };
+    }
+    return { valid: true, present, value: valueDescriptor?.value };
   } catch (_) {
     // Proxies or reflection failures are not evidence that a field was absent.
     return { valid: false, present: false, value: undefined };
