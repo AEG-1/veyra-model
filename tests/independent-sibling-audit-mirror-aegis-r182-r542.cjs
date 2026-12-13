@@ -155,6 +155,8 @@ const halfUp=api.effects.mirrorAegisCounter({
 });
 assert.equal(halfUp.source,'Mirror Aegis');
 assert.equal(halfUp.tag,'counter');
+assert.equal(halfUp.targetId,'half-up-target',
+ 'the standalone counter outcome identifies the exact preflighted recipient');
 assert.equal(halfUp.input,6); // 5.5 rounds half-up to 6
 assert.equal(halfUp.formula.damageInput,6);
 assert.equal(halfUp.dealt,6);
@@ -166,6 +168,7 @@ const scaled=api.effects.mirrorAegisCounter({
  targetDamageTakenMultiplier:1.1,globalDamageMultiplier:0.5,target:scaledTarget
 });
 assert.equal(scaled.input,1320);
+assert.equal(scaled.targetId,'scaled-target');
 assert.deepEqual(scaled.formula,{
  balancedDamageBase:200,counterMultiplier:10,outgoingMultiplier:1.2,
  targetDamageTakenMultiplier:1.1,globalDamageMultiplier:0.5,damageInput:1320
@@ -266,6 +269,8 @@ const zeroFactor = api.effects.mirrorAegisCounter({
  target: zeroTarget
 });
 assert.equal(zeroFactor.input, 0);
+assert.equal(zeroFactor.targetId,'explicit-zero-target',
+ 'an explicit zero no-op still returns the target identity');
 assert.equal(zeroFactor.formula.counterMultiplier, 0);
 assert.deepEqual(zeroTarget, zeroBefore,
  'an explicit zero counter factor is a valid no-op, not a missing/default factor');
@@ -348,7 +353,7 @@ const invalidFactorCases = [
 ];
 for (const [index, [factor, value]] of invalidFactorCases.entries()) {
  const target = damageTarget({ id: 'invalid-factor-target-' + index, hp: 100, maxHP: 100 });
- const before = structuredClone(target);
+ const before = mirrorAegisHpShield(target);
  assert.throws(
   () => api.effects.mirrorAegisCounter({
    balancedDamageBase: 100,
@@ -359,7 +364,7 @@ for (const [index, [factor, value]] of invalidFactorCases.entries()) {
   TypeError,
   factor + ' must reject malformed factor value ' + String(value)
  );
- assert.deepEqual(target, before,
+ assert.deepEqual(mirrorAegisHpShield(target), before,
   factor + ' rejection must occur before target damage or shield mutation');
 }
 
@@ -380,5 +385,145 @@ assert.deepEqual(overflowTarget, overflowBefore,
 assert.throws(()=>api.effects.mirrorAegisCounter({
  balancedDamageBase: 100, counterMultiplier: 10, target: null
 }),TypeError);
+
+
+function mirrorAegisHpShield(target) {
+ return { hp: target.hp, shield: target.shield };
+}
+function assertInvalidMirrorAegisTargetId(target, label) {
+ const before = mirrorAegisHpShield(target);
+ assert.throws(
+  () => api.effects.mirrorAegisCounter({
+   balancedDamageBase: 100, counterMultiplier: 10, target
+  }),
+  error => error?.code === 'STRATEGY_MIRROR_AEGIS_TARGET_ID_INVALID'
+    && error.field === 'target.id',
+  label + ' must reject an unaddressable target before damage'
+ );
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  label + ' must reject before HP/shield mutation');
+}
+
+{
+ const missingIdTarget = damageTarget({id:'remove-this-id',hp:100,maxHP:100});
+ delete missingIdTarget.id;
+ assertInvalidMirrorAegisTargetId(missingIdTarget,'missing own target id');
+}
+{
+ const inheritedIdTarget = damageTarget({id:'remove-this-id',hp:100,maxHP:100});
+ delete inheritedIdTarget.id;
+ Object.setPrototypeOf(inheritedIdTarget,{id:'inherited-counter-target'});
+ assertInvalidMirrorAegisTargetId(inheritedIdTarget,'inherited target id');
+}
+{
+ const accessorIdTarget = damageTarget({id:'replace-this-id',hp:100,maxHP:100});
+ delete accessorIdTarget.id;
+ let getterCalls = 0;
+ Object.defineProperty(accessorIdTarget,'id',{
+  enumerable:true, configurable:true,
+  get(){ getterCalls += 1; return 'accessor-counter-target'; }
+ });
+ const before = mirrorAegisHpShield(accessorIdTarget);
+ assert.throws(
+  () => api.effects.mirrorAegisCounter({
+   balancedDamageBase:100,counterMultiplier:10,target:accessorIdTarget
+  }),
+  error => error?.code === 'STRATEGY_MIRROR_AEGIS_TARGET_ID_INVALID'
+    && error.field === 'target.id'
+ );
+ assert.equal(getterCalls,0,'target identity accessor must not execute');
+ assert.deepEqual(mirrorAegisHpShield(accessorIdTarget),before,
+  'accessor-backed target identity rejects before HP/shield mutation');
+}
+{
+ const objectIdTarget = damageTarget({id:'replace-this-id',hp:100,maxHP:100});
+ let coercionCalls = 0;
+ objectIdTarget.id = new Proxy({},{
+  get(_target,key) {
+   if(key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+    coercionCalls += 1;
+    return ()=>'object-counter-target';
+   }
+   return undefined;
+  }
+ });
+ const before = mirrorAegisHpShield(objectIdTarget);
+ assert.throws(
+  () => api.effects.mirrorAegisCounter({
+   balancedDamageBase:100,counterMultiplier:10,target:objectIdTarget
+  }),
+  error => error?.code === 'STRATEGY_MIRROR_AEGIS_TARGET_ID_INVALID'
+    && error.field === 'target.id'
+ );
+ assert.equal(coercionCalls,0,'object-valued target id must not be coerced');
+ assert.deepEqual(mirrorAegisHpShield(objectIdTarget),before,
+  'object-valued target identity rejects before HP/shield mutation');
+}
+{
+ const target = damageTarget({id:'proxy-counter-target',hp:100,maxHP:100});
+ const before = mirrorAegisHpShield(target);
+ const nestedThrown = {};
+ let nestedCodeGetterCalls = 0;
+ Object.defineProperty(nestedThrown,'code',{
+  get(){ nestedCodeGetterCalls += 1; return 'unexpected'; }
+ });
+ let descriptorTrapCalls = 0;
+ const targetProxy = new Proxy(target,{
+  getOwnPropertyDescriptor(inner,key) {
+   if(key === 'id') {
+    descriptorTrapCalls += 1;
+    throw nestedThrown;
+   }
+   return Reflect.getOwnPropertyDescriptor(inner,key);
+  }
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter({
+   balancedDamageBase:100,counterMultiplier:10,target:targetProxy
+  }),
+  error => error?.code === 'STRATEGY_MIRROR_AEGIS_TARGET_ID_INVALID'
+    && error.field === 'target.id'
+ );
+ assert.equal(descriptorTrapCalls,1,
+  'the target ID descriptor is inspected before damage');
+ assert.equal(nestedCodeGetterCalls,0,
+  'reflection-thrown values are not inspected during error normalization');
+ assert.deepEqual(mirrorAegisHpShield(target),before,
+  'a target ID reflection failure rejects before HP/shield mutation');
+}
+{
+ const target = damageTarget({id:'descriptor-only-proxy-target',hp:100,maxHP:100});
+ const before = mirrorAegisHpShield(target);
+ let idGetCalls = 0;
+ const targetProxy = new Proxy(target,{
+  get(inner,key,receiver) {
+   if(key === 'id') {
+    idGetCalls += 1;
+    throw new Error('captured recipient ID must not be read through Proxy get');
+   }
+   return Reflect.get(inner,key,receiver);
+  }
+ });
+ const result = api.effects.mirrorAegisCounter({
+  balancedDamageBase:2,counterMultiplier:0,target:targetProxy
+ });
+ assert.equal(result.targetId,'descriptor-only-proxy-target',
+  'the no-op outcome uses the ID captured through its own data descriptor');
+ assert.equal(idGetCalls,0,
+  'the helper constructs the outcome identity without an ordinary target.id read');
+ assert.deepEqual(mirrorAegisHpShield(target),before,
+  'the explicit zero counter remains a no-mutation control');
+}
+
+{
+ const numericIdTarget = damageTarget({id:'replace-with-number',hp:100,maxHP:100});
+ numericIdTarget.id = 542001;
+ const result = api.effects.mirrorAegisCounter({
+  balancedDamageBase:2,counterMultiplier:10,target:numericIdTarget
+ });
+ assert.equal(result.targetId,'542001',
+  'a safe-integer primitive target ID is normalized to the string event identity');
+ assert.equal(numericIdTarget.hp,90);
+}
 
 console.log('R542 Mirror Aegis R182 audit passed: 15 exact Runic Energy 5v5 target siblings; Arcane Charge and 1v1 quarantined; standalone helper explicit counter-factor/zero/half-up/shield and malformed-factor/overflow boundaries pass; no attack Engine integration or historical source-field mapping, trigger, activation or target-selection claim; Tier 1 only');
