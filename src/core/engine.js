@@ -313,6 +313,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // exchange. Accessors and inherited values are not event-time observations.
   const stunProcInputs = new Map();
   const readOwnStunProcData = (proc, field) => {
+    if (STATUS_PROC_INVALID_FIELDS.get(proc)?.includes(field)) {
+      const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
+      error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+      error.field = field;
+      throw error;
+    }
     const descriptor = Object.getOwnPropertyDescriptor(proc, field);
     if (!descriptor) {
       if (field in proc) {
@@ -333,6 +339,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   };
   for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
     if (!proc || typeof proc !== 'object' || proc.effect !== 'stun') continue;
+    if (STATUS_PROC_INVALID_FIELDS.get(proc)?.includes('duration')) {
+      throw new TypeError('Stun duration must be a positive integer');
+    }
     const durationDescriptor = Object.getOwnPropertyDescriptor(proc, 'duration');
     if ((!durationDescriptor && 'duration' in proc)
         || (durationDescriptor && !Object.prototype.hasOwnProperty.call(durationDescriptor, 'value'))) {
