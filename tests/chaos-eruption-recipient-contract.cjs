@@ -196,27 +196,12 @@ function evasionRolls() {
   const actorId = 'PRIVATE_CHAOS_NATIVE_ACTOR';
   const targetId = 'PRIVATE_CHAOS_NATIVE_TARGET';
   const rogueEventTargetId = 'PRIVATE_CHAOS_UNBOUND_EVENT_TARGET';
-  const owner = combatant(actorId, 'ally', {
-    chaosMarks: 9,
-    chaosRecoveryRate: 0.1
-  });
-  const enemy = combatant(targetId, 'enemy');
+  let fakeResult = null;
   const sourceEffects = require('../src/core/effects.js');
   const fakeEffects = {
     ...sourceEffects,
     resolveChaosEruption() {
-      return {
-        fired: true,
-        events: [{
-          source: 'Chaos Eruption',
-          tag: 'eruption',
-          input: 50,
-          blocked: 0,
-          dealt: 50,
-          evaded: false,
-          targetId: rogueEventTargetId
-        }]
-      };
+      return fakeResult;
     }
   };
   const nativeModulePath = require.resolve('../src/core/native_turn_preparation.js');
@@ -231,26 +216,69 @@ function evasionRolls() {
     global.__require = sourceRequire;
     delete require.cache[nativeModulePath];
   }
-  const lifecycle = nativePreparation.createNativeTurnLifecycle({
-    chaosEruptionInputsProvider() {
-      return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+  const cases = [
+    {
+      name: 'null resolver result',
+      result: null,
+      observedEventCount: null,
+      resolutionFired: false
     },
-    chaosRecoveryHealMultiplierProvider() {
-      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    {
+      name: 'resolver result without events',
+      result: { fired: true },
+      observedEventCount: null,
+      resolutionFired: true
+    },
+    {
+      name: 'unbound recipient event',
+      result: {
+        fired: true,
+        events: [{
+          source: 'Chaos Eruption',
+          tag: 'eruption',
+          input: 50,
+          blocked: 0,
+          dealt: 50,
+          evaded: false,
+          targetId: rogueEventTargetId
+        }]
+      },
+      observedEventCount: 1,
+      resolutionFired: true,
+      eventIndex: 0,
+      identityIssue: 'unbound'
     }
-  });
-  assert.throws(
-    () => lifecycle.prepareActorTurn([owner, enemy], owner.id),
-    error => {
-      assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT');
-      assert.equal(error.eventIndex, 0);
-      assert.equal(error.expectedRecipientCount, 1);
-      assert.equal(error.observedEventCount, 1);
-      assert.equal(error.identityIssue, 'unbound');
-      assertIdentityFreeError(error, [actorId, targetId, rogueEventTargetId]);
-      return true;
-    }
-  );
+  ];
+  for (const scenario of cases) {
+    fakeResult = scenario.result;
+    const owner = combatant(actorId, 'ally', {
+      chaosMarks: 9,
+      chaosRecoveryRate: 0.1
+    });
+    const enemy = combatant(targetId, 'enemy');
+    const lifecycle = nativePreparation.createNativeTurnLifecycle({
+      chaosEruptionInputsProvider() {
+        return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+      },
+      chaosRecoveryHealMultiplierProvider() {
+        return { complete: true, stage: 'pre_poison', multiplier: 1 };
+      }
+    });
+    assert.throws(
+      () => lifecycle.prepareActorTurn([owner, enemy], owner.id),
+      error => {
+        assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+          scenario.name + ' must fail with the stable invariant code');
+        assert.equal(error.expectedEventCount, 1);
+        assert.equal(error.observedEventCount, scenario.observedEventCount);
+        assert.equal(error.resolutionFired, scenario.resolutionFired);
+        assert.equal(error.eventIndex, scenario.eventIndex);
+        assert.equal(error.identityIssue, scenario.identityIssue);
+        assertIdentityFreeError(error, [actorId, targetId, rogueEventTargetId]);
+        return true;
+      }
+    );
+  }
 }
 
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');
