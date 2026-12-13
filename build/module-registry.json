@@ -130,8 +130,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 99551,
-      "sha256": "1aa9a08cf65d65e92bc9127b0a5b13518827ab890b3131e9b787951837e8cd3e",
+      "bytes": 96563,
+      "sha256": "204fa433d1514d8040e0f5366ef36f515214edf1996db67f9aa9d934f16582dd",
       "added": true
     },
     {
@@ -146,16 +146,16 @@
       "id": "runtime/adapters/game_client_observation_transport.js",
       "oldId": "runtime/adapters/game_client_observation_transport_research249.js",
       "type": "js",
-      "bytes": 12433,
-      "sha256": "e421538bffcc22dc822014e90a3357d3b9ff1610091c1ef6823d410ff2b34512",
+      "bytes": 12465,
+      "sha256": "46776c704c85173e6f3522971a794078c81c534f4f639d0422f707d695992a24",
       "added": true
     },
     {
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 49394,
-      "sha256": "cd2309aa8daf153c029a3079c53232e6b707d9369713d5b99054ce5010c49742",
+      "bytes": 47886,
+      "sha256": "be0d0645e0d6641427dcaec722bcd02b8861db9ac1a69b6a35124c62feffc322",
       "added": true
     },
     {
@@ -202,8 +202,8 @@
       "id": "src/actions/current_viewer_action_envelope_provider.js",
       "oldId": "src/actions/current_viewer_action_envelope_provider_r445.js",
       "type": "js",
-      "bytes": 31299,
-      "sha256": "d611828950429fa3defe47c8d8218194bd1195a6883a10c361de28fd75e385a2",
+      "bytes": 32765,
+      "sha256": "c3bf1c91f330fa03313944d4b8e3ac9d38d5fb8a57b9843f7bd6d6e45a929028",
       "added": true
     },
     {
@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 170711,
-      "sha256": "b3e2a320e5fcdfa49dfd33e2e8fdad886b1b7df0567a0593832c75b3f109b005"
+      "bytes": 173112,
+      "sha256": "a63913b82079625dac2b4e605f9c6d0f860a0db68e84e1e8ea128d92a04abd12"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 94576,
-      "sha256": "3eb6393bd229168fbd5f1f90803ad90e3e1de98927241e0bc9aa40a75468f68d"
+      "bytes": 97789,
+      "sha256": "0e9616b47e0798fba84eaad0568eeafe4b235da89ebe297a984c55ecb8d588a4"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -369,8 +369,8 @@
       "id": "src/entry/player_decision_kernel.js",
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
-      "bytes": 3514,
-      "sha256": "9ba0757690a2fe78573aae836d17abf4d615344a19c343149b8b1e907d8c00ee",
+      "bytes": 3752,
+      "sha256": "b173bd9921c834cdda544e8790e635ff204ab8970962ae0cd3f5b6f85dec6c5c",
       "added": true
     },
     {
@@ -392,16 +392,16 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 19511,
-      "sha256": "901e5c550fb9649d9f0558457af61c0870e2e0d54a651b240b5b015022373ba2",
+      "bytes": 15535,
+      "sha256": "830d9302df0646b30c7843bff151feb7e59f38a57236c9bc233ce06f72892102",
       "added": true
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 27522,
-      "sha256": "d96b78255772f81757d3cccd41c460ed30b6c0c9338619c3b803c1d40f3215f7",
+      "bytes": 14755,
+      "sha256": "08dc87f223928b5a9cc5cfeca4d701ba70f4840fd4953e68386179a724caf84a",
       "added": true
     },
     {

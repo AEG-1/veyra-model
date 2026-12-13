@@ -149,6 +149,35 @@ function fighter({id,side,className='Paladin',resource=25,hp=100000,maxHP=100000
  });
 }
 const transition={gain:25,max:100,consumeAtMax:false,gainOnlyIfAlive:true};
+
+// The Engine helper consumes the configured rider value; it does not carry an
+// independent hardcoded 10% formula. A non-default rate proves that plumbing.
+{
+ const target=fighter({id:'configurable-splash-target',side:'enemy',hp:500,maxHP:500});
+ const [event]=api.effects.fireballSplash(100,[target],0.25);
+ assert.equal(event.input,25);
+ assert.equal(event.targetId,'configurable-splash-target');
+ assert.equal(target.hp,475);
+
+ const zeroTarget=fighter({id:'zero-splash-target',side:'enemy',hp:500,maxHP:500});
+ assert.deepEqual(api.effects.fireballSplash(100,[zeroTarget],0),[]);
+ assert.equal(zeroTarget.hp,500);
+
+ for(const [index,rate] of [
+  [0,undefined],[1,null],[2,'0.1'],[3,NaN],[4,Infinity],[5,-0.1]
+ ]) {
+  const invalidTarget=fighter({id:'invalid-splash-target-'+index,side:'enemy',hp:500,maxHP:500});
+  const before=structuredClone(invalidTarget);
+  assert.throws(
+   ()=>api.effects.fireballSplash(100,[invalidTarget],rate),
+   error=>error.code===(rate===undefined
+     ?'STRATEGY_FIREBALL_SPLASH_RATE_REQUIRED'
+     :'STRATEGY_FIREBALL_SPLASH_RATE_INVALID')
+  );
+  assert.deepEqual(invalidTarget,before,
+   'invalid configured splash rate must be rejected before recipient mutation');
+ }
+}
 function combatRoster({evaded=false,deadSecondary=false}={}){
  const actor=fighter({id:'fireball-caster',side:'ally',className:'Grand Mage',resource:0,attackCore:2200,attackEquipment:440});
  const allies=[
@@ -168,10 +197,12 @@ function combatRoster({evaded=false,deadSecondary=false}={}){
  if(deadSecondary){enemies[4].alive=false;}
  return {actor,allies,enemies,roster:[...allies,...enemies]};
 }
-function fire({evaded=false,deadSecondary=false,seed=54120}={}){
+function fire({evaded=false,deadSecondary=false,seed=54120,riderOverride}={}){
  const fixture=combatRoster({evaded,deadSecondary});
+ const skill={name:SKILL};
+ if(riderOverride!==undefined)skill.riders=riderOverride;
  const result=api.engine.resolveAttack({
-  attacker:fixture.actor,defender:fixture.enemies[0],skill:{name:SKILL},
+  attacker:fixture.actor,defender:fixture.enemies[0],skill,
   eventKey:'r541-fireball-'+seed,rng:new api.triggers.RandomStream(seed),
   resourceTransition:transition,riderOutcomes:{},procConfig:[],combatants:fixture.roster
  });
@@ -187,7 +218,7 @@ assert.ok(mainDamage>0);
 const splash=hit.result.riderEvents.filter(event=>event.source==='Fireball'&&event.tag==='splash');
 assert.equal(splash.length,3);
 for(const event of splash){
- assert.equal(event.input,mainDamage*0.10);
+ assert.equal(event.input,mainDamage*riders.skills[SKILL].splashRate);
  assert.ok(event.dealt>0);
 }
 const secondaryLiving=hit.enemies.slice(1,4);
@@ -208,10 +239,81 @@ assert.equal(hit.allies[4].hp,100000);
 
 // The direct splash lane does not run when the primary Fireball is evaded,
 // even though the opponent roster contains other living enemies.
+// The configured rider value must survive getSkill() and the real
+// resolveAttack() consumer, not only the standalone effects helper.
+const customRate=0.25;
+const customRateHit=fire({riderOverride:{splashRate:customRate},seed:54122});
+const customMainDamage=customRateHit.result.damage.targetPostCrit;
+assert.ok(customMainDamage>0);
+const customSplash=customRateHit.result.riderEvents.filter(event=>event.source==='Fireball'&&event.tag==='splash');
+assert.equal(customSplash.length,3);
+for(const event of customSplash)assert.equal(event.input,customMainDamage*customRate);
+
+const zeroRateHit=fire({riderOverride:{splashRate:0},seed:54123});
+assert.ok(zeroRateHit.result.damage.target.dealt>0,
+ 'zero splash rate must not suppress the primary Fireball hit');
+assert.equal(zeroRateHit.result.riderEvents.filter(event=>event.source==='Fireball'&&event.tag==='splash').length,0);
+for(const unit of zeroRateHit.enemies.slice(1,4))assert.equal(unit.hp,[90000,85000,80000][zeroRateHit.enemies.indexOf(unit)-1]);
+
+// Malformed Fireball rider input is rejected during Engine preflight, before
+// the primary hit can partially mutate the roster. Inherited/accessor values
+// are not source observations and accessors are never invoked.
+const invalidEngineRates=[
+ {splashRate:undefined},
+ {splashRate:true},
+ {splashRate:'0.1'},
+ {splashRate:-0.1},
+ {splashRate:NaN},
+ {splashRate:Infinity}
+];
+for(const [index,riderOverride] of invalidEngineRates.entries()){
+ const fixture=combatRoster();
+ const before=structuredClone(fixture.roster);
+ assert.throws(
+  ()=>api.engine.resolveAttack({
+   attacker:fixture.actor,defender:fixture.enemies[0],skill:{name:SKILL,riders:riderOverride},
+   eventKey:'r541-invalid-fireball-rate-'+index,rng:new api.triggers.RandomStream(54130+index),
+   resourceTransition:transition,riderOutcomes:{},procConfig:[],combatants:fixture.roster
+  }),
+  error=>error.code==='STRATEGY_FIREBALL_SPLASH_RATE_INVALID'
+ );
+ assert.deepEqual(fixture.roster,before,
+  'invalid Engine splash configuration must reject before any combatant is mutated');
+}
+const inheritedRiders=Object.assign(Object.create({splashRate:0.1}),{});
+{
+ const fixture=combatRoster(),before=structuredClone(fixture.roster);
+ assert.throws(
+  ()=>api.engine.resolveAttack({
+   attacker:fixture.actor,defender:fixture.enemies[0],skill:{name:SKILL,riders:inheritedRiders},
+   eventKey:'r541-inherited-fireball-rate',rng:new api.triggers.RandomStream(54140),
+   resourceTransition:transition,riderOutcomes:{},procConfig:[],combatants:fixture.roster
+  }),
+  error=>error.code==='STRATEGY_FIREBALL_SPLASH_RATE_INVALID'
+ );
+ assert.deepEqual(fixture.roster,before);
+}
+{
+ const fixture=combatRoster(),before=structuredClone(fixture.roster);
+ let getterReads=0;
+ const accessorRiders={};
+ Object.defineProperty(accessorRiders,'splashRate',{enumerable:true,get(){getterReads++;return 0.1;}});
+ assert.throws(
+  ()=>api.engine.resolveAttack({
+   attacker:fixture.actor,defender:fixture.enemies[0],skill:{name:SKILL,riders:accessorRiders},
+   eventKey:'r541-accessor-fireball-rate',rng:new api.triggers.RandomStream(54141),
+   resourceTransition:transition,riderOutcomes:{},procConfig:[],combatants:fixture.roster
+  }),
+  error=>error.code==='STRATEGY_FIREBALL_SPLASH_RATE_INVALID'
+ );
+ assert.equal(getterReads,0);
+ assert.deepEqual(fixture.roster,before);
+}
+
 const evaded=fire({evaded:true,seed:54121});
 assert.equal(evaded.result.damage.evasion.triggered,true);
 assert.equal(evaded.result.riderEvents.filter(event=>event.source==='Fireball'&&event.tag==='splash').length,0);
 for(const unit of evaded.enemies.slice(1,4))assert.ok(unit.hp===90000||unit.hp===85000||unit.hp===80000);
 assert.equal(evaded.actor.resource,25);
 
-console.log('R541 Fireball R182 audit passed: 15 exact 5v5 target siblings across Arcane Charge and Runic Energy pairs; wrong Focus and 1v1 quarantined; connected cast splashes 10% of primary post-crit damage to each other living enemy only; primary target, allies and dead enemies are excluded; evasion suppresses all splash; Tier 1 only');
+console.log('R541 Fireball R182 audit passed: 15 exact 5v5 target siblings across Arcane Charge and Runic Energy pairs; wrong Focus and 1v1 quarantined; connected cast uses the configured splashRate on primary post-crit damage to each other living enemy only; primary target, allies and dead enemies are excluded; evasion suppresses all splash; Tier 1 only');

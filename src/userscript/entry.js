@@ -116,18 +116,16 @@
     if (!turn || typeof turn !== 'object' || Array.isArray(turn)
         || !['ally', 'enemy'].includes(side)
         || typeof turnKey !== 'string' || turnKey.trim() === ''
-        || !['string', 'number'].includes(typeof turnUserId)
-        || (typeof turnUserId === 'string' && turnUserId.trim() === '')
-        || (typeof turnUserId === 'number' && !Number.isSafeInteger(turnUserId))) {
+        || typeof turnUserId !== 'number'
+        || !Number.isSafeInteger(turnUserId)) {
       invalid();
     }
-    // The receipt observes me.user_id as a JSON number. Do not let the
-    // later R244 string-normalized account comparison turn a malformed or
-    // contradictory same-response me actor into trusted skill inventory.
+    // The current-client receipt records me.user_id, turn.user_id and the
+    // matching roster user_id as JSON numbers. Enforce that observed wire type
+    // before R244 can normalize IDs to strings for the later page-pin check.
     if (!me || typeof me !== 'object' || Array.isArray(me)
         || !Object.prototype.hasOwnProperty.call(me, 'user_id')
-        || meUserId === null || meUserId === undefined
-        || typeof meUserId !== typeof turnUserId
+        || typeof meUserId !== 'number' || !Number.isSafeInteger(meUserId)
         || meUserId !== turnUserId) {
       invalid();
     }
@@ -140,8 +138,7 @@
     );
     if (matchingRows.length !== 1) invalid();
     const rosterUserId = matchingRows[0].user_id;
-    if (rosterUserId === null || rosterUserId === undefined
-        || typeof rosterUserId !== typeof turnUserId
+    if (typeof rosterUserId !== 'number' || !Number.isSafeInteger(rosterUserId)
         || rosterUserId !== turnUserId) {
       invalid();
     }

@@ -105,6 +105,40 @@ assert.equal(sideSelect.value,'','successful Start clears the side pin from the 
 buttons.Stop.click();
 assert.equal(calls.stop,1,'Stop remains operable while production is locked');
 
+const turnCycleSummary = {
+  status:'accepted',
+  accepted:true,
+  observedOwnerTurnCount:1,
+  actionCount:1,
+  timeoutMarkerCount:1,
+  explicitSkipCount:0,
+  unassignedEventCount:0,
+  observedOrderCycleCount:0,
+  classificationCounts:{
+    owner_unresolved:0,
+    owner_actor_mismatch:0,
+    owner_action_actor_unresolved:0,
+    timeout_ai_multiple_actions_observed:0,
+    multiple_actions_observed:0,
+    timeout_ai_action_observed:1,
+    action_observed:0,
+    explicit_skip_observed:0,
+    timeout_no_action_observed:0,
+    no_action_observed:0
+  },
+  historyBeginsAtLogZero:true,
+  fullMatchHistoryCertified:false,
+  observationOnly:true,
+  extraNetworkRequests:0,
+  strategicDecisionAuthorized:false,
+  schedulerOrderCertified:false,
+  blankRotationInferred:false,
+  rotationPredictionAuthorized:false,
+  futureOpponentActionPredictionAuthorized:false,
+  serverLegalActionsEstablished:false,
+  trainingEligible:false,
+  realMatchQualified:false
+};
 status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRunning:true,
   productionSubmissionEnabled:false,activationAuthorized:false,killSwitchEngaged:true,requestSent:false,
   localStateReadAgeMs:175,
@@ -114,6 +148,8 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
   serverTimestampUsed:false,
   lastStateReadTurnNo:4,
   lastReconciliation:{status:'no_pending_submission'},
+  turnCycleObservation:turnCycleSummary,
+  turnCycleObservationError:null,
   // These are the already-sanitized host diagnostics. The panel should make
   // their important distinctions visible without inventing server evidence.
   lastResult:{
@@ -262,6 +298,30 @@ assert.equal(renderedStatus.lastResult.hypothesisAnalysis.rankedCandidates[4].ca
 assert.equal(renderedStatus.lastError,'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   'the rendered panel exposes the fixed diagnostic code, not the underlying exception');
 assert.equal(renderedStatus.policy,'R455');
+assert.deepEqual(renderedStatus.turnCycleObservation,turnCycleSummary,
+  'the mounted panel renders only the bounded, pre-sanitized R439 turn-cycle summary');
+assert.equal(renderedStatus.turnCycleObservation.classificationCounts.timeout_ai_action_observed,1);
+assert.equal(renderedStatus.turnCycleObservation.schedulerOrderCertified,false,
+  'the panel does not promote an observed turn-cycle order to scheduler authority');
+assert.equal(renderedStatus.turnCycleObservationError,null);
+
+status={...status,turnCycleObservationError:{
+  status:'rejected_observation_only',
+  phase:'r439_turn_cycle',
+  requestSent:false
+}};
+const readsBeforeTurnCycleErrorRefresh=statusReads;
+scheduledRefresh();
+assert.ok(statusReads>readsBeforeTurnCycleErrorRefresh,
+  'the panel refreshes a later R439 observation error without user interaction');
+const renderedTurnCycleError=JSON.parse(host.children[3].textContent);
+assert.deepEqual(renderedTurnCycleError.turnCycleObservation,turnCycleSummary,
+  'an observation error does not discard the last accepted aggregate summary');
+assert.deepEqual(renderedTurnCycleError.turnCycleObservationError,{
+  status:'rejected_observation_only',
+  phase:'r439_turn_cycle',
+  requestSent:false
+},'the panel projects only the fixed phase/status error contract');
 const renderedText = JSON.stringify(renderedStatus);
 for (const privateValue of ['PRIVATE_ACCOUNT_DETAIL','private-match-id','private-actor-id']) {
   assert.equal(renderedText.includes(privateValue),false,

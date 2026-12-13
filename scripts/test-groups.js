@@ -20,6 +20,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
     'tests/stun-duration-boundary.cjs',
     'tests/chaos-eruption-recipient-contract.cjs',
+    'tests/cleric-passive-explicit-context.cjs',
     'tests/independent-sibling-audit-r514.cjs',
     'tests/independent-sibling-audit-5v5-r515.cjs',
     'tests/independent-sibling-audit-revive-r517.cjs',
@@ -72,6 +73,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/browser-decision-kernel-smoke.cjs',
     'tests/ui-panel-smoke.cjs',
     'tests/browser-shadow-host-smoke.cjs',
+    'tests/browser-r249-turn-cycle-observation-contract.cjs',
     'tests/userscript-shadow-build-smoke.cjs',
     'tests/userscript-page-context-boundary-smoke.cjs'
   ]),

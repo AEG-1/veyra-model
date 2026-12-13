@@ -116,7 +116,33 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     ? applyResourceTransition({ ...attacker }, resourceTransition)
     : null;
   const sk = getSkill(skill.name, skill);
-  const riders = sk.riders || {};
+  const riders = sk.riders ?? {};
+  if (typeof riders !== 'object' || Array.isArray(riders)) {
+    const error = new TypeError('Skill riders must be an object');
+    error.code = 'STRATEGY_SKILL_RIDERS_INVALID';
+    throw error;
+  }
+  // Validate configured Fireball rate provenance before the attack can mutate
+  // the primary target. The source catalogue supplies an own JSON data field;
+  // inherited/accessor/malformed overrides must not become partial exchanges.
+  const splashRateDescriptor = Object.getOwnPropertyDescriptor(riders, 'splashRate');
+  if (!splashRateDescriptor && 'splashRate' in riders) {
+    const error = new TypeError('Fireball splashRate must be an own data property');
+    error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
+    error.field = 'splashRate';
+    throw error;
+  }
+  if (splashRateDescriptor) {
+    if (!Object.prototype.hasOwnProperty.call(splashRateDescriptor, 'value')
+        || typeof splashRateDescriptor.value !== 'number'
+        || !Number.isFinite(splashRateDescriptor.value) || splashRateDescriptor.value < 0) {
+      const error = new TypeError('Fireball splashRate must be an own finite nonnegative numeric data property');
+      error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
+      error.field = 'splashRate';
+      throw error;
+    }
+  }
+  const configuredSplashRate = splashRateDescriptor?.value;
   // Some captured support riders are conditional outcomes, not deterministic
   // skill defaults. Require an explicit, identity-bound observation from the
   // caller rather than inventing a proc chance or recipient.
@@ -1149,9 +1175,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const shieldAdded = targetEvent.dealt * shieldRate; addShield(attacker, shieldAdded, { source: sk.name || 'skill_damage_shield' });
     riderEvents.push({ effect: 'skill_damage_shield', shieldAdded, rate: shieldRate });
   }
-  if (riders.splashRate && !evaded && targetCritDamage > 0) {
+  if (splashRateDescriptor && !evaded && targetCritDamage > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
-    riderEvents.push(...fireballSplash(targetCritDamage, secondary));
+    riderEvents.push(...fireballSplash(targetCritDamage, secondary, configuredSplashRate));
   }
   if (riders.splashSkillDamageMultiplier && !evaded && damage.stages.afterSkill > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
@@ -1364,8 +1390,38 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         }
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {
-        if (proc.rate == null) applied = { status: 'unknown_shield_rate' };
-        else applied = activateManaShield(procTarget, proc.coreAttackUsed ?? procTarget.attackCore ?? 0, proc.rate, proc.flatBonus ?? 1);
+        // Mana Shield's amount helper requires an explicitly supplied
+        // coreAttackUsed operand. Do not replace that event-time input with the
+        // recipient's general attack stat (or zero): neither proves what core
+        // attack was used for this proc.
+        const coreAttackUsedDescriptor = Object.getOwnPropertyDescriptor(proc, 'coreAttackUsed');
+        const rateDescriptor = Object.getOwnPropertyDescriptor(proc, 'rate');
+        const flatBonusDescriptor = Object.getOwnPropertyDescriptor(proc, 'flatBonus');
+        const isDataProperty = descriptor => descriptor
+          && Object.prototype.hasOwnProperty.call(descriptor, 'value');
+        const coreAttackUsed = isDataProperty(coreAttackUsedDescriptor)
+          ? coreAttackUsedDescriptor.value : undefined;
+        const rate = isDataProperty(rateDescriptor) ? rateDescriptor.value : undefined;
+        const flatBonusInheritedOrAccessor = !isDataProperty(flatBonusDescriptor)
+          && 'flatBonus' in proc;
+        const flatBonus = isDataProperty(flatBonusDescriptor)
+          ? flatBonusDescriptor.value : undefined;
+        if (!isDataProperty(rateDescriptor)
+            || typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) {
+          applied = { status: 'unknown_shield_rate' };
+        } else if (!isDataProperty(coreAttackUsedDescriptor)
+            || typeof coreAttackUsed !== 'number' || !Number.isFinite(coreAttackUsed)
+            || coreAttackUsed < 0) {
+          applied = { status: 'unknown_shield_core_attack_used' };
+        } else if (flatBonusInheritedOrAccessor
+            || (flatBonusDescriptor && flatBonus !== undefined
+              && (typeof flatBonus !== 'number' || !Number.isFinite(flatBonus) || flatBonus < 0))) {
+          applied = { status: 'unknown_shield_flat_bonus' };
+        } else {
+          // Absence or an own data-property value of undefined intentionally
+          // preserves the helper's documented flatBonus=1 default.
+          applied = activateManaShield(procTarget, coreAttackUsed, rate, flatBonus);
+        }
       } else if (proc.effect === 'crit_curse') {
         applied = applyCritCurse(procTarget, { chancePenalty: proc.chancePenalty ?? 0.30,
           damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse' });

@@ -1075,8 +1075,21 @@ function resolveMeteorAtTurnStart(owner, units) {
   return events;
 }
 
-function fireballSplash(mainDamage, secondaryTargets) {
-  const perTarget = mainDamage * 0.10;
+function fireballSplash(mainDamage, secondaryTargets, splashRate) {
+  if (splashRate === undefined) {
+    const error = new TypeError('Fireball splash requires an explicit configured splashRate');
+    error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_REQUIRED';
+    error.field = 'splashRate';
+    throw error;
+  }
+  if (typeof splashRate !== 'number' || !Number.isFinite(splashRate) || splashRate < 0) {
+    const error = new TypeError('Fireball splashRate must be a finite nonnegative number');
+    error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
+    error.field = 'splashRate';
+    throw error;
+  }
+  if (splashRate === 0) return [];
+  const perTarget = mainDamage * splashRate;
   return secondaryTargets.filter(u => u.alive).map(u => ({
     ...applyDamage(u, perTarget, { source: 'Fireball', tag: 'splash' }),
     targetId: String(u.id)
@@ -1237,7 +1250,48 @@ function witchHuntOwnerTurn(owner, enemies) {
   return { events, marks };
 }
 
-function clericPassive(defender, attacker, { mirror = false, incomingDamage = 1 } = {}) {
+function clericPassive(defender, attacker, options) {
+  const failContext = (code, message, field = null) => {
+    const error = new TypeError(message);
+    error.code = code;
+    if (field != null) error.field = field;
+    throw error;
+  };
+  if (options == null) {
+    failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INCOMPLETE',
+      'Cleric Passive requires explicit mirror and incomingDamage context');
+  }
+  if (typeof options !== 'object' || Array.isArray(options)) {
+    failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+      'Cleric Passive context must be an object with own mirror and incomingDamage values');
+  }
+  const readOwnData = field => {
+    const descriptor = Object.getOwnPropertyDescriptor(options, field);
+    if (!descriptor) {
+      if (field in options) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} must be an own data property; inherited values are not accepted`, field);
+      }
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INCOMPLETE',
+        `Cleric Passive requires an explicit ${field} value`, field);
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+        `Cleric Passive ${field} must be an own data property; accessors are not accepted`, field);
+    }
+    return descriptor.value;
+  };
+  const mirror = readOwnData('mirror');
+  const incomingDamage = readOwnData('incomingDamage');
+  if (typeof mirror !== 'boolean') {
+    failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+      'Cleric Passive mirror must be an explicit boolean', 'mirror');
+  }
+  if (typeof incomingDamage !== 'number' || !Number.isFinite(incomingDamage) || incomingDamage < 0) {
+    failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+      'Cleric Passive incomingDamage must be a finite nonnegative number', 'incomingDamage');
+  }
+
   const role = resolveCombatClass(defender);
   const attackerRole = resolveCombatClass(attacker);
   if (incomingDamage <= 0 || mirror || !['Cleric', 'Saint', 'Inquisitor'].includes(role)
