@@ -1,7 +1,6 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-require('../scripts/test-support/register-source-loader.cjs');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 
 function assertIdentityFreeError(error, identifiers) {
@@ -189,34 +188,16 @@ function evasionRolls() {
     'missing recipient identity must reject before resetting marks or appending a Recovery chain');
 }
 
-// Exercise the defensive native resolver-projection boundary with an injected
-// malformed resolver result. The error must retain only counts/index/classification,
-// not the private actor, roster or offending event identities.
+// Exercise the defensive native resolver-projection boundary through the
+// same built module graph used by the shipped headless/browser artifacts. The
+// exported effects object and native lifecycle share one module instance, so
+// replacing its resolver exercises the actual consumer without source-loader
+// cache mutation or a second implementation path.
 {
   const actorId = 'PRIVATE_CHAOS_NATIVE_ACTOR';
   const targetId = 'PRIVATE_CHAOS_NATIVE_TARGET';
   const rogueEventTargetId = 'PRIVATE_CHAOS_UNBOUND_EVENT_TARGET';
-  let fakeResult = null;
-  const sourceEffects = require('../src/core/effects.js');
-  const fakeEffects = {
-    ...sourceEffects,
-    resolveChaosEruption() {
-      return fakeResult;
-    }
-  };
-  const nativeModulePath = require.resolve('../src/core/native_turn_preparation.js');
-  const sourceRequire = global.__require;
-  let nativePreparation;
-  try {
-    global.__require = moduleId => moduleId === 'src/core/effects.js'
-      ? fakeEffects : sourceRequire(moduleId);
-    delete require.cache[nativeModulePath];
-    nativePreparation = require('../src/core/native_turn_preparation.js');
-  } finally {
-    global.__require = sourceRequire;
-    delete require.cache[nativeModulePath];
-  }
-  const cases = [
+  const scenarios = [
     {
       name: 'null resolver result',
       result: null,
@@ -249,35 +230,40 @@ function evasionRolls() {
       identityIssue: 'unbound'
     }
   ];
-  for (const scenario of cases) {
-    fakeResult = scenario.result;
-    const owner = combatant(actorId, 'ally', {
-      chaosMarks: 9,
-      chaosRecoveryRate: 0.1
-    });
-    const enemy = combatant(targetId, 'enemy');
-    const lifecycle = nativePreparation.createNativeTurnLifecycle({
-      chaosEruptionInputsProvider() {
-        return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
-      },
-      chaosRecoveryHealMultiplierProvider() {
-        return { complete: true, stage: 'pre_poison', multiplier: 1 };
-      }
-    });
-    assert.throws(
-      () => lifecycle.prepareActorTurn([owner, enemy], owner.id),
-      error => {
-        assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
-          scenario.name + ' must fail with the stable invariant code');
-        assert.equal(error.expectedEventCount, 1);
-        assert.equal(error.observedEventCount, scenario.observedEventCount);
-        assert.equal(error.resolutionFired, scenario.resolutionFired);
-        assert.equal(error.eventIndex, scenario.eventIndex);
-        assert.equal(error.identityIssue, scenario.identityIssue);
-        assertIdentityFreeError(error, [actorId, targetId, rogueEventTargetId]);
-        return true;
-      }
-    );
+  const originalResolver = api.effects.resolveChaosEruption;
+  try {
+    for (const scenario of scenarios) {
+      const owner = combatant(actorId, 'ally', {
+        chaosMarks: 9,
+        chaosRecoveryRate: 0.1
+      });
+      const enemy = combatant(targetId, 'enemy');
+      api.effects.resolveChaosEruption = () => scenario.result;
+      const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+        chaosEruptionInputsProvider() {
+          return { slashBase: 10, turnBonus: 1, evasionRolls: {} };
+        },
+        chaosRecoveryHealMultiplierProvider() {
+          return { complete: true, stage: 'pre_poison', multiplier: 1 };
+        }
+      });
+      assert.throws(
+        () => lifecycle.prepareActorTurn([owner, enemy], owner.id),
+        error => {
+          assert.equal(error.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+            scenario.name + ' must fail with the stable invariant code');
+          assert.equal(error.expectedEventCount, 1);
+          assert.equal(error.observedEventCount, scenario.observedEventCount);
+          assert.equal(error.resolutionFired, scenario.resolutionFired);
+          assert.equal(error.eventIndex, scenario.eventIndex);
+          assert.equal(error.identityIssue, scenario.identityIssue);
+          assertIdentityFreeError(error, [actorId, targetId, rogueEventTargetId]);
+          return true;
+        }
+      );
+    }
+  } finally {
+    api.effects.resolveChaosEruption = originalResolver;
   }
 }
 
