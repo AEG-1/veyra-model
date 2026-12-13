@@ -588,9 +588,6 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
         'Chaos Eruption projection is missing its validated inputs', { actorId: String(actor.id) });
     }
     const projectedEnemies = projectedRoster.filter(unit => unit.side !== projectedActor.side);
-    const result = effects.resolveChaosEruption(projectedActor, projectedEnemies,
-      chaosEruptionInput.slashBase, chaosEruptionInput.turnBonus,
-      { evasionRolls: chaosEruptionInput.evasionRolls });
     const expectedEventCount = projectedEnemies.filter(unit => unit.alive === true).length;
     const result = effects.resolveChaosEruption(projectedActor, projectedEnemies,
       chaosEruptionInput.slashBase, chaosEruptionInput.turnBonus,
