@@ -134,16 +134,18 @@ function buildLiveMechanicsHypothesisSet({
     .filter(Boolean);
 
   // R246 passive/status events report application or refresh duration, not a
-  // proven current remaining clock. Bind the typed row to the log row in this
-  // exact contiguous response, and require unambiguous source aliases.
+  // proven current remaining clock. Bind each typed row to its source log in
+  // this exact contiguous response; do not infer a cross-poll lifecycle.
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const latestPoisonByRecipient = new Map();
+  const latestBleedByRecipient = new Map();
+  const modeledStatusEffects = new Set(['Poison', 'Bleed']);
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
     const sourceLog = row && Number.isSafeInteger(row.logId)
       ? sourceLogById.get(row.logId) : null;
-    const potentialPoisonRow = row
+    const potentialModeledStatusRow = row
       && row.source === 'pvp_battle_state.php'
       && ['passive', 'status'].includes(row.kind)
       && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
@@ -151,8 +153,9 @@ function buildLiveMechanicsHypothesisSet({
       && Number.isSafeInteger(row.logId)
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
-      && (row.effect === 'Poison' || effectSource?.status === 'ambiguous_multiple_fields');
-    if (potentialPoisonRow) {
+      && (modeledStatusEffects.has(row.effect)
+        || effectSource?.status === 'ambiguous_multiple_fields');
+    if (potentialModeledStatusRow) {
       const actorId = typeof row.actor?.key === 'string'
         ? nativeByBattleKey.get(row.actor.key) : null;
       const recipientId = typeof row.target?.key === 'string'
@@ -180,12 +183,11 @@ function buildLiveMechanicsHypothesisSet({
         || typeof row.target?.key !== 'string' || !row.target.key.trim()
         || !['ally', 'enemy'].includes(row.target.side)) continue;
 
-    // An ambiguous source-field identity may represent Poison, but the
-    // privacy-preserving projection intentionally omits the raw alias values.
-    // Do not score another recipient/mechanic from a partial response world
-    // when this status event could be an additional Poison application.
+    // An ambiguous source-field identity may represent either supported
+    // status. The privacy projection intentionally omits the raw alias values;
+    // never construct a partial Poison/Bleed world set beside that row.
     if (effectSource?.status === 'ambiguous_multiple_fields') return null;
-    if (row.effect !== 'Poison') continue;
+    if (!modeledStatusEffects.has(row.effect)) continue;
     if (effectSource?.status !== 'single_field'
         || !['effect', 'curse', 'status'].includes(effectSource.field)
         || effectSource.fieldState !== 'nonempty_string'
@@ -194,9 +196,8 @@ function buildLiveMechanicsHypothesisSet({
         || durationSource.fieldState !== 'number_positive'
         || !Number.isSafeInteger(row.durationFullTurns)
         || row.durationFullTurns < 1) {
-      // A recognized Poison application with ambiguous/malformed duration
-      // cannot be combined with other observations without omitting a
-      // possible recipient clock.
+      // A recognized effect with ambiguous or malformed duration cannot be
+      // omitted beside another row without losing a possible recipient clock.
       return null;
     }
     const actorId = nativeByBattleKey.get(row.actor.key);
@@ -206,33 +207,50 @@ function buildLiveMechanicsHypothesisSet({
     if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
       return null;
     }
+
     const sourceFieldStates = recipient.sourceFieldStates;
-    const poisonStateObserved = ['poisonTurns', 'poisoned'].some(field =>
-      Object.prototype.hasOwnProperty.call(recipient, field)
-      || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
-        && sourceFieldStates[field] !== 'absent'));
-    if (poisonStateObserved) continue;
-    const prior = latestPoisonByRecipient.get(recipientId);
-    if (prior) {
-      // Multiple same-response Poison applications need a lifecycle/refresh
-      // reducer to establish the remaining clock. Selecting only the latest
-      // row can omit a longer earlier application; combining durations would
-      // invent stack/refresh semantics. Refuse the entire hypothesis set.
-      return null;
+    if (row.effect === 'Poison') {
+      const poisonStateObserved = ['poisonTurns', 'poisoned'].some(field =>
+        Object.prototype.hasOwnProperty.call(recipient, field)
+        || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+          && sourceFieldStates[field] !== 'absent'));
+      if (poisonStateObserved) continue;
+      const prior = latestPoisonByRecipient.get(recipientId);
+      if (prior) {
+        // Multiple applications need a lifecycle/refresh reducer to establish
+        // the current clock. Never select only the latest event row.
+        return null;
+      }
+      latestPoisonByRecipient.set(recipientId, {
+        logId: row.logId,
+        recipientId,
+        durationFullTurns: row.durationFullTurns
+      });
+    } else {
+      const bleedStateObserved = ['bleedStacks', 'bleedTurns'].some(field =>
+        Object.prototype.hasOwnProperty.call(recipient, field)
+        || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+          && sourceFieldStates[field] !== 'absent'));
+      if (bleedStateObserved) continue;
+      const prior = latestBleedByRecipient.get(recipientId);
+      if (prior) {
+        // Bleed applications add stacks (up to three) and refresh the maximum
+        // duration. Without a lifecycle reducer, repeated same-recipient rows
+        // cannot be collapsed to the latest event.
+        return null;
+      }
+      latestBleedByRecipient.set(recipientId, {
+        logId: row.logId,
+        recipientId,
+        durationFullTurns: row.durationFullTurns
+      });
     }
-    latestPoisonByRecipient.set(recipientId, {
-      logId: row.logId,
-      recipientId,
-      durationFullTurns: row.durationFullTurns
-    });
   }
   const poisonRows = [...latestPoisonByRecipient.values()]
     .sort((a, b) => a.logId - b.logId);
-  // The event-time duration is an upper bound, not a current remaining clock.
-  // Preserve every eligible recipient and every discrete remaining-counter
-  // alternative from expired (0) through the full observed duration, plus the
-  // unchanged source baseline. Refuse a product that exceeds the global
-  // 64-world ceiling; never sample or silently omit a recipient or clock state.
+  // The event-time duration is an upper bound, not a proven remaining clock.
+  // Keep the unchanged baseline and every integer remaining counter; refuse
+  // products over the global 64-world ceiling rather than sampling or truncating.
   if (poisonRows.some(row => row.durationFullTurns > 62)) return null;
   const poisonHypothesisGroups = poisonRows.map(row => {
     const evidenceRef = liveRef(matchId, row.logId);
@@ -258,7 +276,7 @@ function buildLiveMechanicsHypothesisSet({
     );
     return {
       id: 'poison-recipient-' + row.recipientId + '-' + row.logId,
-      rationale: 'A contiguous same-response R246 status event names Poison and its positive event-time duration for this mapped recipient. The current remaining counter and lifecycle are not established, so preserve the source baseline and enumerate every bounded integer remaining-duration alternative.',
+      rationale: 'A contiguous same-response R246 status event names Poison and its positive event-time duration for this mapped recipient. The current remaining counter and lifecycle are not established, so preserve the observed Engine baseline and enumerate every bounded integer remaining-duration alternative.',
       evidenceRefs: [evidenceRef],
       options: [
         {
@@ -272,7 +290,59 @@ function buildLiveMechanicsHypothesisSet({
       ]
     };
   });
-  const hypothesisGroups = [...aegisHypothesisGroups, ...poisonHypothesisGroups];
+
+  const bleedRows = [...latestBleedByRecipient.values()]
+    .sort((a, b) => a.logId - b.logId);
+  // Each Bleed group has baseline + expired + 3 stack alternatives for every
+  // possible positive remaining clock. At duration 20 this is 62 options;
+  // longer rows are refused before the global Cartesian-product check.
+  const MAX_BLEED_HYPOTHESIS_TURNS = 20;
+  if (bleedRows.some(row => row.durationFullTurns > MAX_BLEED_HYPOTHESIS_TURNS)) return null;
+  const bleedHypothesisGroups = bleedRows.map(row => {
+    const evidenceRef = liveRef(matchId, row.logId);
+    const bleedPatch = (stacks, turns) => [{
+      unitId: row.recipientId,
+      path: ['bleedState'],
+      op: 'set',
+      value: { stacks, turns }
+    }];
+    const options = [
+      {
+        id: 'bleed-current-baseline-unresolved',
+        assumption: 'A same-response Bleed event is observed, but current stack/clock state is unknown; preserve the source baseline unchanged.',
+        evidenceClass: 'observed_context',
+        evidenceRefs: [evidenceRef],
+        patches: []
+      },
+      {
+        id: 'bleed-expired-at-current-cursor',
+        assumption: 'Simulator alternative: the Bleed application may have expired before the current response cursor.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: [evidenceRef],
+        patches: bleedPatch(0, 0)
+      }
+    ];
+    for (let remainingTurns = 1; remainingTurns <= row.durationFullTurns; remainingTurns += 1) {
+      for (let stacks = 1; stacks <= 3; stacks += 1) {
+        options.push({
+          id: 'bleed-' + stacks + '-stacks-' + remainingTurns + '-turns',
+          assumption: 'Simulator alternative: the Bleed event may leave ' + stacks
+            + ' stack(s) and ' + remainingTurns
+            + ' recipient-owner turn(s) remaining. The log exposes event duration, not the current clock or stack count.',
+          evidenceClass: 'simulator_assumption',
+          evidenceRefs: [evidenceRef],
+          patches: bleedPatch(stacks, remainingTurns)
+        });
+      }
+    }
+    return {
+      id: 'bleed-recipient-' + row.recipientId + '-' + row.logId,
+      rationale: 'A contiguous same-response R246 status event identifies Bleed and an unambiguous positive event-time duration for this mapped recipient. R246 does not expose stack count or the current remaining clock; enumerate all bounded Engine-valid stack/clock pairs alongside the unchanged baseline.',
+      evidenceRefs: [evidenceRef],
+      options
+    };
+  });
+  const hypothesisGroups = [...aegisHypothesisGroups, ...poisonHypothesisGroups, ...bleedHypothesisGroups];
 
   if (hypothesisGroups.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
