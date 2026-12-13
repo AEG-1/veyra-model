@@ -18,7 +18,7 @@ const roster = [
   {
     id: actorId, side: 'ally', position: 1, class: 'Paladin', role: 'tank',
     alive: true, hp: 100, maxHP: 100, shield: 10, tokens: 100, tokensMax: 100,
-    resource: 100, resourceMax: 100, damageDealt: 0, stunTurns: 0, attackCore: 17,
+    resource: 100, resourceMax: 100, damageDealt: 0, poisoned: true, stunTurns: 0, attackCore: 17,
     username: secretValues[0], futureModelInput: secretValues[1],
     staticEquipmentBuild: secretValues[5], accountProfile: { secret: secretValues[0] }
   },
@@ -108,7 +108,23 @@ const valueFeatures = api.strategicValueFeatures.buildStrategicValueFeatures(val
 const valueFeatureJson = JSON.stringify(valueFeatures);
 for (const secret of secretValues) assert.equal(valueFeatureJson.includes(secret), false);
 assert.equal(valueFeatures['context.phase.other'], 1);
+assert.equal(valueFeatures['self.units_with_poison'], 1,
+  'the public value projection must retain an explicit boolean-only active Poison status');
+assert.equal(valueFeatures['self.poison_turns_sum'], 0,
+  'boolean-only status must not invent a remaining-duration counter');
 assert.equal(Object.keys(valueFeatures).some(key => key.includes('CANARY')), false);
+
+const conflictingPoisonRoster = structuredClone(roster);
+conflictingPoisonRoster[0].poisonTurns = 2;
+conflictingPoisonRoster[0].poisoned = false;
+const conflictingPoisonObservation = api.strategicValueObservation.buildPublicStateValueObservation(
+  conflictingPoisonRoster, 'ally'
+);
+assert.throws(
+  () => api.strategicValueFeatures.buildStrategicValueFeatures(conflictingPoisonObservation),
+  error => error.code === 'STRATEGIC_VALUE_POISON_STATE_CONFLICT',
+  'public strategic features reject contradictory Poison counter and compatibility status'
+);
 
 assert.throws(() => api.strategicObservation.projectVeyraDecisionObservation({
   roster, actorId, legalActions, publicUnitFields: ['class', 'futureModelInput']

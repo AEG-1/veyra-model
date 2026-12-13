@@ -12,7 +12,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, valid
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   applyTimedModifier, activeModifier, activeOutgoingDamageModifier, activeAdditiveModifier, activeModifierFrom, advanceApplierAction,
   applyTaunt,
-  cleanseBurnDamagePenalty, resolveCombatClass, markChaos } = __require("src/core/effects.js");
+  cleanseBurnDamagePenalty, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
@@ -23,7 +23,7 @@ const { readAdvancedResource, applyResourceTransition } = __require("src/core/ad
 // the primary hit: floor(amount / 2) remains on the protected recipient and
 // the remainder is redirected to the live protector.
 function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
-  if (evaded || !target || target.alive !== true || Number(target.poisonTurns || 0) <= 0) {
+  if (evaded || !target || target.alive !== true || !isPoisonActive(target)) {
     return finalWishBurst(target, { evaded });
   }
   // A protector defeated by the primary exchange is dormant for subsequent
@@ -473,7 +473,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const pen = effectivePenetration({
     skillName: sk.name,
     backStabBase: attacker.backStabPenetration || 0,
-    poisoned: !!defender.poisonTurns,
+    poisoned: isPoisonActive(defender),
     armorPenBuff: (attacker.armorPenBuff || 0) + (modifiers.armorPenBuff || 0)
       + activeAdditiveModifier(attacker, 'armor_penetration')
   });
@@ -545,9 +545,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // example, 2356.9 -> 2357 -> 1166, not 2356.9 -> 1165).
   const rawRetalBase = jsRound(unroundedRetalBase);
   if (sk.kind !== 'atk') throw new TypeError(`resolveAttack cannot resolve ${sk.kind} skill ${sk.name}`);
-  const poisonedTarget = Number(defender.poisonTurns || 0) > 0 || defender.poisoned === true;
+  const poisonedTarget = isPoisonActive(defender);
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
-    (Number(defender.poisonTurns || 0) > 0 ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
+    (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
     + (Number(defender.stunTurns || 0) > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
     + (Array.isArray(defender.effects) ? defender.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
   const hasBuff = defender.hasBuff === true || Number(defender.shield || 0) > 0
@@ -770,13 +770,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         'Blood Frenzy retaliation cannot be combined with a same-action actor HP cost until that ordering is captured',
         { skill: sk.name });
     }
-    if (typeof defender.poisonTurns !== 'number' || !Number.isSafeInteger(defender.poisonTurns)
-        || defender.poisonTurns < 0 || !Number.isInteger(defender.miracleThreadHealCut)
+    const hasExplicitPoisonState = Object.prototype.hasOwnProperty.call(defender, 'poisonTurns')
+      || Object.prototype.hasOwnProperty.call(defender, 'poisoned');
+    if (!hasExplicitPoisonState
+        || (Object.prototype.hasOwnProperty.call(defender, 'poisonTurns')
+          && (!Number.isSafeInteger(defender.poisonTurns) || defender.poisonTurns < 0))
+        || !Number.isInteger(defender.miracleThreadHealCut)
         || defender.miracleThreadHealCut !== 0) {
       rejectBloodFrenzy('STRATEGY_BLOOD_FRENZY_HEAL_MODIFIER_OVERLAP_UNRESOLVED',
         'Blood Frenzy requires explicit pre-exchange Poison state and no active Miracle Thread heal cut',
         { recipientId: String(defender.id), poisonTurns: defender.poisonTurns,
-          miracleThreadHealCut: defender.miracleThreadHealCut });
+          poisoned: defender.poisoned, miracleThreadHealCut: defender.miracleThreadHealCut });
     }
     if (!incomingAegisPreview?.recipientResult || incomingAegisPreview.recipientResult.killed === true
         || !(incomingAegisPreview.recipientResult.hpAfter > 0)) {
@@ -1155,7 +1159,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       // Capture rule: stun alone is not an Astral splash debuff. Count explicit
       // debuff state, poison/bleed/burn, vulnerability and negative live modifiers.
       const liveMods = u.effects || [];
-      const debuffed = Number(u.poisonTurns || 0) > 0 || Number(u.bleedStacks || 0) > 0 || Number(u.burnTurns || 0) > 0
+      const debuffed = isPoisonActive(u) || Number(u.bleedStacks || 0) > 0 || Number(u.burnTurns || 0) > 0
         || Number(u.debuffCount || 0) > 0 || (Array.isArray(u.debuffs) && u.debuffs.length > 0)
         || Number(u.damageTakenMultiplier || 1) > 1
         || activeModifier(u, 'damage_taken') > 1
