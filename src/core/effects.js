@@ -491,17 +491,16 @@ function cloneAegisProtectionLinks(ledger) {
   return clones;
 }
 
-function writeAegisProtectionState(recipient, links) {
+function prepareAegisProtectionStateWrite(recipient, links) {
   const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
   if (!descriptor) {
     if ('aegisProtections' in recipient || !Object.isExtensible(recipient)) {
       throw aegisProtectionStateError(recipient, null,
         'aegisProtections cannot be safely replaced on this combatant');
     }
-    Object.defineProperty(recipient, 'aegisProtections', {
+    return () => Object.defineProperty(recipient, 'aegisProtections', {
       value: links, enumerable: true, configurable: true, writable: true
     });
-    return;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
       || (descriptor.writable !== true && descriptor.configurable !== true)) {
@@ -509,12 +508,15 @@ function writeAegisProtectionState(recipient, links) {
       'aegisProtections must be replaceable before its lifecycle can advance');
   }
   if (descriptor.configurable) {
-    Object.defineProperty(recipient, 'aegisProtections', {
+    return () => Object.defineProperty(recipient, 'aegisProtections', {
       value: links, enumerable: descriptor.enumerable, configurable: true, writable: true
     });
-  } else {
-    Object.defineProperty(recipient, 'aegisProtections', { value: links });
   }
+  return () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
+}
+
+function writeAegisProtectionState(recipient, links) {
+  prepareAegisProtectionStateWrite(recipient, links)();
 }
 
 /** Apply or refresh exactly one protector→recipient relation. */
@@ -582,11 +584,15 @@ function applyAegisProtection(recipient, protector, options = {}) {
 /** Decrement links after the protector completes an action, like other applier-owned effects. */
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
+  const pendingWrites = [];
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
     ? String(protectorId) : null;
   if (protectorKey === null) throw new TypeError('Aegis protector identity must be a string or finite number');
+  // Stage and preflight every recipient ledger before replacing any of them.
+  // A read-only or malformed later recipient must not leave earlier clocks
+  // decremented by a partially completed protector action.
   for (const recipient of units || []) {
     if (!recipient || typeof recipient !== 'object') continue;
     const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
@@ -619,8 +625,9 @@ function advanceAegisProtectionAction(units, protectorId) {
       }
     }
     const retained = links.filter(link => link.actionsRemaining > 0);
-    if (changed) writeAegisProtectionState(recipient, retained);
+    if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
   }
+  for (const write of pendingWrites) write();
   return expired;
 }
 
