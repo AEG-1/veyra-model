@@ -21,13 +21,29 @@ function byId(roster, id) {
 }
 
 function validateCounter(unit, key) {
-  const value = unit[key];
-  if (!Object.prototype.hasOwnProperty.call(unit, key)
-      || typeof value !== 'number' || !Number.isFinite(value)
-      || value < 0 || !Number.isInteger(value)) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${unit.id}.${key} must be an explicit nonnegative integer`, {
-      actorId: String(unit.id), field: key, value
-    });
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, key);
+  } catch (_reflectionError) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      'Native turn status counter must be an own nonnegative integer data property',
+      { field: key, reason: 'reflection_failure' });
+  }
+  if (!descriptor) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      'Native turn status counter must be an own nonnegative integer data property',
+      { field: key, reason: 'missing_own_data' });
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      'Native turn status counter must be an own nonnegative integer data property',
+      { field: key, reason: 'accessor' });
+  }
+  const value = descriptor.value;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      'Native turn status counter must be an own nonnegative integer data property',
+      { field: key, reason: 'invalid_value' });
   }
   return value;
 }
