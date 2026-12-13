@@ -210,9 +210,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Some captured support riders are conditional outcomes, not deterministic
   // skill defaults. Require an explicit, identity-bound observation from the
   // caller rather than inventing a proc chance or recipient.
-  if (!riderOutcomes || typeof riderOutcomes !== 'object' || Array.isArray(riderOutcomes)) {
-    throw new TypeError('riderOutcomes must be an object');
-  }
+  riderOutcomes = snapshotRiderOutcomes(riderOutcomes);
   const unsupportedOutcomeKeys = Object.keys(riderOutcomes).filter(key => !['radiantGuardReduction', 'divineBarrierShield', 'radiantGuardShield', 'sacredOathShield', 'aegisProtection', 'heavenMercy', 'bloodFrenzyRetaliation', 'blessedRecoveryCleanse', 'blessedRecovery', 'spellbreakerCut'].includes(key));
   if (unsupportedOutcomeKeys.length) {
     const error = new Error(`Unsupported explicit rider outcome(s): ${unsupportedOutcomeKeys.join(', ')}`);
@@ -1758,6 +1756,109 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     // fully deterministic, while only the future dormant-link lifecycle is not.
     lifecycleUncertainty: aegisLifecycleUncertainty
   };
+}
+
+const RIDER_OUTCOME_SNAPSHOT_FAILURE = Symbol('riderOutcomeSnapshotFailure');
+
+function rejectRiderOutcomeSnapshot() {
+  throw RIDER_OUTCOME_SNAPSHOT_FAILURE;
+}
+
+function snapshotRiderOutcomeNode(value, state, depth) {
+  if (typeof value === 'string') {
+    state.stringUnits += value.length;
+    if (value.length > 8192 || state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
+    return value;
+  }
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) rejectRiderOutcomeSnapshot();
+    return value;
+  }
+  if (value === undefined) rejectRiderOutcomeSnapshot();
+  if (typeof value !== 'object' || depth > 8) rejectRiderOutcomeSnapshot();
+  state.nodes += 1;
+  if (state.nodes > 128 || state.ancestors.has(value)) rejectRiderOutcomeSnapshot();
+
+  state.ancestors.add(value);
+  try {
+    // Descriptor inspection does not invoke ordinary own getters. Proxy
+    // inputs are different: prototype/key/descriptor reflection may execute
+    // their traps, which cannot be identified or suppressed portably.
+    const prototype = Object.getPrototypeOf(value);
+    if (Array.isArray(value)) {
+      if (prototype !== Array.prototype) rejectRiderOutcomeSnapshot();
+      const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      const length = lengthDescriptor && Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        ? lengthDescriptor.value : null;
+      if (!Number.isSafeInteger(length) || length < 0 || length > 16) {
+        rejectRiderOutcomeSnapshot();
+      }
+
+      const keys = Reflect.ownKeys(value);
+      for (const key of keys) {
+        if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
+        state.stringUnits += key.length;
+        if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
+        if (key === 'length') continue;
+        if (!/^(0|[1-9][0-9]*)$/.test(key)) rejectRiderOutcomeSnapshot();
+        const index = Number(key);
+        if (!Number.isSafeInteger(index) || index >= length) rejectRiderOutcomeSnapshot();
+        const descriptor = Object.getOwnPropertyDescriptor(value, key);
+        if (!descriptor || !descriptor.enumerable
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          rejectRiderOutcomeSnapshot();
+        }
+      }
+
+      const copy = new Array(length);
+      for (let index = 0; index < length; index += 1) {
+        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        if (!descriptor || !descriptor.enumerable
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          rejectRiderOutcomeSnapshot();
+        }
+        copy[index] = snapshotRiderOutcomeNode(descriptor.value, state, depth + 1);
+      }
+      return Object.freeze(copy);
+    }
+
+    if (prototype !== Object.prototype && prototype !== null) rejectRiderOutcomeSnapshot();
+    const keys = Reflect.ownKeys(value);
+    if (keys.length > 32) rejectRiderOutcomeSnapshot();
+    const copy = Object.create(null);
+    for (const key of keys) {
+      if (typeof key !== 'string' || key.length > 256) rejectRiderOutcomeSnapshot();
+      state.stringUnits += key.length;
+      if (state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
+      const descriptor = Object.getOwnPropertyDescriptor(value, key);
+      if (!descriptor || !descriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        rejectRiderOutcomeSnapshot();
+      }
+      copy[key] = snapshotRiderOutcomeNode(descriptor.value, state, depth + 1);
+    }
+    return Object.freeze(copy);
+  } finally {
+    state.ancestors.delete(value);
+  }
+}
+
+function snapshotRiderOutcomes(value) {
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) {
+      rejectRiderOutcomeSnapshot();
+    }
+    return snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: new Set() }, 0);
+  } catch (error) {
+    const invalid = new TypeError('riderOutcomes must be a bounded JSON-like own-data record/array graph');
+    invalid.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
+    if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) throw invalid;
+    // Proxy reflection traps may already have executed; this boundary cannot
+    // detect arbitrary Proxy behavior. Any reflection exception is normalized
+    // without reading caller-controlled fields from the thrown value.
+    throw invalid;
+  }
 }
 
 module.exports = { resolveAttack, clashScore };

@@ -1,0 +1,260 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+
+function fighter(id, side) {
+  return api.effects.makeCombatant({
+    id, side, maxHP: 100000, hp: 100000, shield: 0,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, class: 'Warrior', chaosMarks: 0
+  });
+}
+
+function runAttack(riderOutcomes, skillName = 'Slash') {
+  const attacker = fighter('rider-outcome-attacker', 'ally');
+  const defender = fighter('rider-outcome-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  try {
+    const result = api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: skillName },
+      eventKey: 'rider-outcome-own-data-contract',
+      rng: new api.triggers.RandomStream(55481),
+      procConfig: [],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes
+    });
+    return { attacker, defender, before, result, error: null };
+  } catch (error) {
+    return { attacker, defender, before, result: null, error };
+  }
+}
+
+function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
+  const result = runAttack(riderOutcomes);
+  assert.ok(result.error, label + ': malformed outcome graph must be rejected');
+  assert.equal(result.error.code, 'STRATEGY_RIDER_OUTCOMES_INVALID',
+    label + ': all unsafe object shapes use the fixed rider-outcome contract code');
+  assert.equal(result.error.message,
+    'riderOutcomes must be a bounded JSON-like own-data record/array graph',
+    label + ': caller-controlled values are not reflected in the rejection message');
+  assert.equal(readCount(), 0, label + ': accessors must never be invoked');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    label + ': rejection must occur before any exchange participant mutates');
+}
+
+{
+  let getterReads = 0;
+  const outcomes = {};
+  Object.defineProperty(outcomes, 'radiantGuardReduction', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('private top-level rider outcome getter');
+    }
+  });
+  expectSnapshotRejection('own top-level accessor', outcomes, () => getterReads);
+}
+
+{
+  let getterReads = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'aegisProtection', {
+    get() {
+      getterReads += 1;
+      throw new Error('private inherited rider outcome getter');
+    }
+  });
+  expectSnapshotRejection('inherited supported outcome', Object.create(prototype), () => getterReads);
+}
+
+{
+  let getterReads = 0;
+  const nested = { reductionPct: 30 };
+  Object.defineProperty(nested, 'recipientId', {
+    enumerable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('private nested rider outcome getter');
+    }
+  });
+  expectSnapshotRejection('nested record accessor', { radiantGuardReduction: nested }, () => getterReads);
+}
+
+{
+  let getterReads = 0;
+  const recipientIds = new Array(1);
+  Object.defineProperty(recipientIds, '0', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterReads += 1;
+      throw new Error('private recipient array getter');
+    }
+  });
+  expectSnapshotRejection('nested array-slot accessor', {
+    divineBarrierShield: { recipientIds }
+  }, () => getterReads);
+}
+
+{
+  expectSnapshotRejection('sparse recipient array', {
+    divineBarrierShield: { recipientIds: new Array(1) }
+  });
+}
+
+{
+  const outcomes = {};
+  Object.defineProperty(outcomes, 'aegisProtection', {
+    configurable: true,
+    enumerable: false,
+    value: null
+  });
+  expectSnapshotRejection('non-enumerable hidden outcome', outcomes);
+}
+
+{
+  const outcomes = { radiantGuardReduction: { recipientId: 'ally-1', reductionPct: 30 } };
+  outcomes[Symbol('private-outcome')] = true;
+  expectSnapshotRejection('symbol outcome key', outcomes);
+}
+
+{
+  const outcomes = {};
+  outcomes.radiantGuardReduction = outcomes;
+  expectSnapshotRejection('cyclic outcome graph', outcomes);
+}
+
+{
+  let nested = { value: true };
+  for (let index = 0; index < 10; index += 1) nested = { next: nested };
+  expectSnapshotRejection('excessive nesting', { futureOutcome: nested });
+}
+
+{
+  expectSnapshotRejection('over-limit individual string value', {
+    futureOutcome: { value: 'x'.repeat(8193) }
+  });
+}
+{
+  expectSnapshotRejection('over-limit cumulative string data', {
+    futureOutcome: {
+      first: 'a'.repeat(6000),
+      second: 'b'.repeat(6000),
+      third: 'c'.repeat(6000)
+    }
+  });
+}
+{
+  const oversizedKey = 'k'.repeat(257);
+  expectSnapshotRejection('over-limit property key', {
+    futureOutcome: { [oversizedKey]: true }
+  });
+}
+
+{
+  expectSnapshotRejection('nested undefined value', {
+    futureOutcome: { amount: undefined }
+  });
+  for (const [label, value] of [
+    ['NaN', NaN],
+    ['positive infinity', Infinity],
+    ['negative infinity', -Infinity]
+  ]) {
+    expectSnapshotRejection('non-finite numeric value: ' + label, {
+      futureOutcome: { amount: value }
+    });
+  }
+}
+
+// Reflection on a Proxy can execute traps; that behavior cannot be made
+// getter-free. A thrown reflection trap must nevertheless collapse to the
+// same fixed input error, before any exchange participant mutates.
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    getPrototypeOf() {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled prototype trap');
+    }
+  });
+  expectSnapshotRejection('proxy prototype reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1,
+    'prototype reflection traps are not generically suppressible or detectable');
+}
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    ownKeys() {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled ownKeys trap');
+    }
+  });
+  expectSnapshotRejection('proxy ownKeys reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1);
+}
+{
+  let reflectionTrapCalls = 0;
+  const proxy = new Proxy({ radiantGuardReduction: null }, {
+    getOwnPropertyDescriptor(target, key) {
+      reflectionTrapCalls += 1;
+      throw new Error('caller-controlled descriptor trap');
+    }
+  });
+  expectSnapshotRejection('proxy descriptor reflection exception', proxy);
+  assert.equal(reflectionTrapCalls, 1);
+}
+
+// Deeply frozen ordinary records and arrays are valid snapshot inputs. The
+// immutable graph reaches the existing semantic key validator unchanged.
+{
+  const nestedRows = Object.freeze([Object.freeze({ flag: true })]);
+  const nestedOutcome = Object.freeze({ nestedRows });
+  const outcomes = Object.freeze({ futureOutcome: nestedOutcome });
+  const before = structuredClone(outcomes);
+  const result = runAttack(outcomes);
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED',
+    'a well-formed frozen graph reaches the existing unsupported-outcome validator');
+  assert.deepEqual(outcomes, before,
+    'snapshotting leaves caller-owned frozen records and arrays unchanged');
+  assert.strictEqual(outcomes.futureOutcome, nestedOutcome);
+  assert.strictEqual(outcomes.futureOutcome.nestedRows, nestedRows);
+}
+
+{
+  expectSnapshotRejection('top-level array', []);
+  expectSnapshotRejection('null outcome container', null);
+  expectSnapshotRejection('primitive outcome container', 'private-outcome');
+}
+
+{
+  const outcomes = Object.freeze(Object.create(null));
+  const result = runAttack(outcomes);
+  assert.equal(result.error, null,
+    'a frozen null-prototype own-data record remains a valid empty outcome set');
+  assert.ok(result.result.damage.target.dealt > 0,
+    'the immutable empty outcome snapshot preserves the ordinary Engine attack path');
+}
+
+{
+  const result = runAttack({ radiantGuardReduction: { recipientId: 'not-the-actor', reductionPct: 30 } });
+  assert.equal(result.error?.code, 'STRATEGY_RADIANT_GUARD_REDUCTION_OUTCOME_UNRESOLVED',
+    'valid own-data values continue through the existing semantic outcome validator');
+  assert.deepEqual([result.attacker, result.defender], result.before,
+    'semantic outcome rejection also remains fail-before-mutation');
+}
+
+{
+  const result = runAttack({ unknownOutcome: { flag: true } });
+  assert.equal(result.error?.code, 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED',
+    'a well-formed but unsupported outcome retains the existing unsupported-key disposition');
+  assert.deepEqual([result.attacker, result.defender], result.before);
+}
+
+console.log('Engine rider-outcome own-data contract passed: top-level/nested accessors, inherited values, sparse arrays, symbols, cycles and unbounded graphs fail before participant mutation; valid data continues through existing semantic guards.');
