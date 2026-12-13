@@ -251,8 +251,8 @@ function snapshotStatusProcConfig(procConfig) {
       if (!Number.isInteger(stacks) || stacks < 1) {
         reject('stacks', 'Bleed stacks must be a positive integer');
       }
-      if (!Number.isInteger(turns) || turns < 1) {
-        reject('duration', 'Bleed duration must be a positive integer number of owner turns');
+      if (!Number.isSafeInteger(turns) || turns < 1) {
+        reject('duration', 'Bleed duration must be a positive safe integer number of owner turns');
       }
     } else if (effect === 'frostfire') {
       if (snapshot.useObservedProfile !== undefined && typeof snapshot.useObservedProfile !== 'boolean') {
