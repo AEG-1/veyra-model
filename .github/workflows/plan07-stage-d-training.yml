@@ -132,7 +132,7 @@ jobs:
       - name: Exercise live mechanics, Engine action and browser lifecycle contracts
         run: npm run test:action-runtime
       - name: Verify generated source and build artifacts are committed
-        run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
+        run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt work/CURRENT_ENGINE.json
       - name: Export generated outputs when the committed manifest is stale
         if: failure()
         uses: actions/upload-artifact@v4
@@ -142,6 +142,7 @@ jobs:
             build/module-registry.json
             SHA256SUMS_SOURCE.txt
             build/SHA256SUMS_DIST.txt
+            work/CURRENT_ENGINE.json
             dist/veyra-engine-kernel-r508.cjs
             dist/veyra-player-decision-kernel-r508.js
             dist/veyra-headless-runtime-r508.cjs
