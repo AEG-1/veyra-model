@@ -194,8 +194,94 @@ const invalidContexts = [
   }
 ];
 
+
+{
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL, URLSearchParams, TextEncoder, AbortController,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('sentinel conflict must not issue a request'); },
+    setInterval: () => 1, clearInterval: () => {},
+    setTimeout: () => 1, clearTimeout: () => {}
+  };
+  Object.defineProperty(sandbox, '__VEYRA_SHADOW_CONTROLLER_R508__', {
+    configurable: true,
+    get() { getterCalls += 1; return null; }
+  });
+  const context = vm.createContext(sandbox);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0,
+    'a page-defined install-sentinel getter must not execute during duplicate-install detection');
+  assert.equal(body.children.length, 0,
+    'an existing accessor sentinel is left untouched rather than replaced or invoked');
+}
+
+function exerciseInjectedGlobalAccessor(globalName, expectedCode) {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const fetchCalls = [];
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL, URLSearchParams, TextEncoder, AbortController,
+    performance: { now: () => 1000 },
+    fetch: async (...args) => {
+      fetchCalls.push(args);
+      throw new Error('bootstrap dependency accessor must not start a request');
+    },
+    setInterval: () => 1, clearInterval: () => {},
+    setTimeout: () => 1, clearTimeout: () => {}
+  });
+
+  // The built artifact installs its three runtime dependencies synchronously
+  // before entry.js executes. Replace one descriptor at that exact seam with
+  // a hostile page-style accessor; the bootstrap must reject it by inspecting
+  // the descriptor, not by invoking it.
+  vm.runInContext(`
+    (() => {
+      const define = Object.defineProperty;
+      Object.defineProperty = function(target, key, descriptor) {
+        const result = define(target, key, descriptor);
+        if (target === globalThis && key === ${JSON.stringify(globalName)}) {
+          define(target, key, {
+            configurable: true,
+            enumerable: false,
+            get() {
+              globalThis.__VEYRA_TEST_GLOBAL_GETTER_CALLS =
+                (globalThis.__VEYRA_TEST_GLOBAL_GETTER_CALLS || 0) + 1;
+              return undefined;
+            }
+          });
+        }
+        return result;
+      };
+    })();
+  `, context);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+
+  assert.equal(context.__VEYRA_TEST_GLOBAL_GETTER_CALLS, undefined,
+    globalName + ': bootstrap must not invoke an injected global accessor');
+  assert.equal(body.children.length, 1,
+    globalName + ': malformed injected API produces a fixed bootstrap diagnostic');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'], expectedCode);
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode, expectedCode);
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+
+exerciseInjectedGlobalAccessor('VEYRA_DECISION_KERNEL_R508', 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE');
+exerciseInjectedGlobalAccessor('__VEYRA_BROWSER_SHADOW_HOST_R508', 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE');
+exerciseInjectedGlobalAccessor('__VEYRA_STATUS_PANEL_R508', 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE');
+
 for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 process.stdout.write(
-  'Installed userscript page-context boundary passed (' + invalidContexts.length + ' fail-closed cases)\n'
-);
+  'Installed userscript page-context boundary passed (' + invalidContexts.length
+    + ' URL fail-closed cases + 4 getter-safety cases)\n');
