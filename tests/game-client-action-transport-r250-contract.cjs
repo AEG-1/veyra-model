@@ -8,6 +8,8 @@ const path = require('node:path');
 
 const repositoryRoot = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(repositoryRoot, id));
+global.__nativeRequire = require;
+global.nativeRequire = require;
 
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
@@ -6130,7 +6132,10 @@ async function main() {
       }
     });
     assert.equal(result.status, 'shadow_only');
-    assert.equal(result.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.ok(result.decision.liveHypothesisAnalysis,
+      'the decision carries the complete multi-world analysis result');
+    assert.equal(result.decision.liveHypothesisAnalysis.worldCount, 3,
+      'the bounded scenario set includes its observed baseline plus two hypothesis alternatives');
     assert.ok(providerResolverTable && Object.isFrozen(providerResolverTable));
     assert.equal(Object.getPrototypeOf(providerResolverTable), null);
     assert.equal(typeof providerResolverTable.Heal, 'function');
@@ -6161,8 +6166,8 @@ async function main() {
       'resolver composition must reject inherited resolver tables');
     assert.equal(baselineResolverTable, providerResolverTable,
       'the R455 baseline chooser receives the exact immutable resolver table passed to legal enumeration');
-    assert.equal(hypothesisResolverTables.length, 2,
-      'both hypothesis worlds invoke the mechanics-sensitive chooser');
+    assert.equal(hypothesisResolverTables.length, 3,
+      'the observed baseline and both hypothesis alternatives invoke the mechanics-sensitive chooser');
     assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
       'every hypothesis world receives the same resolver table as the provider and R455 baseline');
     assert.equal(rankedLegalActions.length, 1);
