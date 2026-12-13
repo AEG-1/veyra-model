@@ -130,8 +130,12 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   if (!value || typeof value !== 'object' || isArray || !descriptors) {
     throw new TypeError('Bleed hypothesis patch value must be an own-data state pair');
   }
-  const keys = Reflect.ownKeys(descriptors).sort();
-  if (keys.length !== 2 || keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 2 || keys.some(key => typeof key !== 'string')) {
+    throw new TypeError('Bleed hypothesis patch value requires exactly two own data fields');
+  }
+  keys.sort();
+  if (keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
       || !Object.prototype.hasOwnProperty.call(descriptors.bleedStacks, 'value')
       || !Object.prototype.hasOwnProperty.call(descriptors.bleedTurns, 'value')) {
     throw new TypeError('Bleed hypothesis patch value requires exactly two own data fields');
