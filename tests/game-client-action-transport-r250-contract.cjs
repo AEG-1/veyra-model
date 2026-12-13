@@ -25,6 +25,8 @@ const R249 = require('../runtime/adapters/game_client_observation_transport.js')
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const { skillBook } = require('../src/core/skill_rules.js');
+const StrategicPolicyRuntime = require('../src/strategy/policy_runtime.js');
+const { buildHypothesisCompletionSetR267 } = require('../src/strategy/strategic_observable_counterfactual.js');
 
 // Keep the existing R459 control self-test suite on the registered action-runtime
 // path. The suite is an exported diagnostic, so without this call its readiness,
@@ -5468,7 +5470,7 @@ async function main() {
     assert.equal(deadTargetNativeIds.every(Boolean), true,
       'every defeated same-side fixture row must bind to one native roster identity');
     return {
-      payload, state, bridge, legalActions,
+      payload, state, bridge, legalActions, provider,
       deadTargetNativeId: deadTargetNativeIds[0],
       deadTargetNativeIds
     };
@@ -6013,6 +6015,132 @@ async function main() {
       excludedTargetEntries: targetCoverage.excludedUnits.length
     },
     'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
+  }
+
+  // Current-viewer Revive candidates must remain rankable without a caller
+  // resolver table. The legal provider, R455 baseline chooser and mechanics
+  // hypothesis chooser receive one immutable captured resolver table, and the
+  // exact provider-issued candidate object survives both scoring paths.
+  {
+    const roster = currentGetRevive.bridge.roster;
+    const actorId = currentGetRevive.bridge.actorId;
+    const baselineScenario = {
+      scenarioId: 'current-viewer-revive-default-resolver',
+      sourceMatchId: 'fixture-current-viewer-revive',
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 200,
+      scenarioStartedAtMs: 110,
+      randomSeed: 17,
+      initialActorId: actorId,
+      initiativeOrder: roster.map(unit => String(unit.id)),
+      syntheticOnly: false,
+      sourceEvidenceRef: 'fixture://current-viewer-revive-action',
+      initialStateEvidenceRef: 'fixture://current-viewer-revive-roster',
+      sourceEvidenceSha256: 'a'.repeat(64),
+      initialState: structuredClone(roster)
+    };
+    const hypothesisSet = buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'current-viewer-revive-resolver-worlds',
+      baselineScenario,
+      hypothesisGroups: [{
+        id: 'unobserved-aegis-recipient',
+        rationale: 'Bounded test alternatives ensure the same captured Revive candidate is scored in multiple Engine states.',
+        evidenceRefs: ['fixture://current-viewer-revive/hypothesis'],
+        options: [
+          {
+            id: 'ally-two-protected',
+            assumption: 'Explore the maintained action under an alternative ally-two Aegis state.',
+            evidenceClass: 'cross_source_inference',
+            patches: [{
+              unitId: 'native-ally-2',
+              path: ['aegisProtections'],
+              op: 'set',
+              value: [{
+                protectorId: actorId,
+                actionsRemaining: 1,
+                sacredOathExtended: false,
+                source: 'Aegis Intervention'
+              }]
+            }]
+          },
+          {
+            id: 'ally-three-protected',
+            assumption: 'Explore the same maintained action under an alternative ally-three Aegis state.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: 'native-ally-3',
+              path: ['aegisProtections'],
+              op: 'set',
+              value: [{
+                protectorId: actorId,
+                actionsRemaining: 1,
+                sacredOathExtended: false,
+                source: 'Aegis Intervention'
+              }]
+            }]
+          }
+        ]
+      }]
+    });
+    let providerResolverTable = null;
+    let baselineResolverTable = null;
+    const hypothesisResolverTables = [];
+    let rankedLegalActions = null;
+    const currentViewerProvider = currentGetRevive.provider;
+    const observingLegalActionsProvider = (...args) => {
+      providerResolverTable = args[3];
+      rankedLegalActions = currentViewerProvider(...args);
+      return rankedLegalActions;
+    };
+    Object.defineProperty(observingLegalActionsProvider, 'resolveActionResolvers', {
+      value: overrides => currentViewerProvider.resolveActionResolvers(overrides),
+      enumerable: false
+    });
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload: currentGetRevive.payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: observingLegalActionsProvider,
+      chooseMove(input) {
+        baselineResolverTable = input.actionResolvers;
+        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      },
+      hypothesisChooseMove(input) {
+        hypothesisResolverTables.push(input.actionResolvers);
+        return StrategicPolicyRuntime.chooseMechanicsMove(input);
+      },
+      hypothesisScoreBasis: 'deterministic_engine_state_utility_reference',
+      hypothesisAnalysisProvider: () => hypothesisSet,
+      transport: {
+        async submit() {
+          throw new Error('the production release lock must prevent this resolver-path test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.ok(providerResolverTable && Object.isFrozen(providerResolverTable));
+    assert.equal(Object.getPrototypeOf(providerResolverTable), null);
+    assert.equal(typeof providerResolverTable.Heal, 'function');
+    assert.equal(typeof providerResolverTable.Revive, 'function');
+    assert.equal(typeof providerResolverTable['Sanctified Breach'], 'function');
+    assert.equal(baselineResolverTable, providerResolverTable,
+      'the R455 baseline chooser receives the exact immutable resolver table passed to legal enumeration');
+    assert.equal(hypothesisResolverTables.length, 2,
+      'both hypothesis worlds invoke the mechanics-sensitive chooser');
+    assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
+      'every hypothesis world receives the same resolver table as the provider and R455 baseline');
+    assert.equal(rankedLegalActions.length, 1);
+    assert.equal(rankedLegalActions[0].skill.name, 'Revive');
+    assert.equal(result.chosenAction, rankedLegalActions[0],
+      'hypothesis ranking must map back to the exact current-viewer Revive candidate object');
+    assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
+    assert.equal(result.submission.requestSent, false);
   }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
