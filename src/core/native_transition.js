@@ -537,8 +537,10 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
     });
   }
   for (const table of resolverTables) {
-    if (table == null) continue;
-    if (typeof table !== 'object' || Array.isArray(table)) {
+    // Omitted resolver tables use the canonical defaults. Explicit null is a
+    // malformed caller override and must not silently erase that distinction.
+    if (table === undefined) continue;
+    if (table === null || typeof table !== 'object' || Array.isArray(table)) {
       throw new TypeError('actionResolvers must be a plain object or null');
     }
     const prototype = Object.getPrototypeOf(table);
