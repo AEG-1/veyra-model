@@ -219,16 +219,29 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   if (skill.ultimate) {
     return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
   }
+  // Reject own accessors before an alias reader performs ordinary property
+  // access. An accessor is present source but not a JSON data value; reading
+  // it here could execute caller-controlled code. Keep data-value validation
+  // below the numeric parser so its established malformed-value errors (for
+  // example, explicit null) remain unchanged.
+  const presentCostFields = RESOURCE_COST_FIELDS.filter(field => own(descriptor, field));
+  const accessorCostFields = presentCostFields.filter(field => {
+    const fieldDescriptor = Object.getOwnPropertyDescriptor(descriptor, field);
+    return !fieldDescriptor || !own(fieldDescriptor, 'value');
+  });
+  if (accessorCostFields.length) {
+    return gate('unknown',
+      `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require JSON-number wire types`,
+      `resource readiness for ${skill.name} is unresolved because ${accessorCostFields.join(', ')} is not a JSON-number field`);
+  }
   const cost = readNumericAlias(descriptor, RESOURCE_COST_FIELDS, 'me.skills resource cost');
   const full = readBooleanLikeAlias(descriptor, REQUIRE_FULL_FIELDS, 'me.skills full-resource requirement');
   if (!cost.present || !full.present) {
     return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; resource requirement fields must be explicit together`,
       `resource readiness for ${skill.name} is unresolved because ${!cost.present ? 'resource_cost/resCost' : 'requires_full_resource/full'} is absent`);
   }
-  // R420 retains rawDescriptor and normalizes numeric observations for
-  // diagnostics, but the current source contract observes resource_cost as a
-  // JSON number. Do not let Number("5") turn an unverified string into an
-  // availability gate; keep this skill unresolved while preserving siblings.
+  // R420 may normalize numeric strings for diagnostics; R385 requires the
+  // original own data values to be JSON numbers before they can gate readiness.
   const nonJsonNumberCostFields = cost.fields.filter(field =>
     typeof Object.getOwnPropertyDescriptor(descriptor, field)?.value !== 'number');
   if (nonJsonNumberCostFields.length) {

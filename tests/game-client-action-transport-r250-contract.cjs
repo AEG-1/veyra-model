@@ -2972,7 +2972,13 @@ async function main() {
     descriptorFields = {},
     actorFields = {},
     skillName = 'Slash',
-    { actorClass = skillName === 'Judgment Bash' ? 'Paladin' : 'Warrior', allyCount = 1, enemyCount = 1 } = {}
+    {
+      actorClass = skillName === 'Judgment Bash' ? 'Paladin' : 'Warrior',
+      allyCount = 1,
+      enemyCount = 1,
+      descriptorSetup = null,
+      isolateR385DescriptorBoundary = false
+    } = {}
   ) {
     const payload = battlePayload();
     payload.me.skills = [{
@@ -3023,10 +3029,22 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally'
     });
+    const normalizedSnapshotForR385 = isolateR385DescriptorBoundary
+      ? gameClientState.normalizeGameClientBattleState(payload, {
+        myBattleSide: 'ally',
+        pageUserId: 'u-1',
+        isSoloBattle: allyCount === 1 && enemyCount === 1
+      })
+      : null;
+    // Mutate only after R244 has accepted and projected the original own data
+    // descriptor. This isolates the R385 consumer boundary from R244's
+    // separate accessor rejection and proves R385 rechecks the raw response.
+    if (typeof descriptorSetup === 'function') descriptorSetup(payload.me.skills[0]);
     // Snapshot R422 metadata only after R244 has applied its established
     // source-normalization order, preserving the existing malformed-field
     // diagnostics while proving these values remain observable.
-    const descriptorMetadata = R420.normalizeDescriptorMetadata(payload.me.skills[0]);
+    const descriptorMetadata = isolateR385DescriptorBoundary
+      ? null : R420.normalizeDescriptorMetadata(payload.me.skills[0]);
     const actor = bridged.roster.find(unit => unit.id === bridged.actorId);
     const enemy = bridged.roster.find(unit => unit.side === 'enemy');
     assert.ok(actor, 'R244 must produce the current-viewer native actor');
@@ -3073,12 +3091,28 @@ async function main() {
         requestSha256: 'c'.repeat(64)
       }
     };
-    const result = R385.assessSkillAvailabilityR385({
+    const assess = () => R385.assessSkillAvailabilityR385({
       roster: bridged.roster,
       actor,
       skill: { ...skillBook().skills[skillName], name: skillName },
       context
     });
+    let result;
+    if (isolateR385DescriptorBoundary) {
+      // R244 separately rejects accessors during normal ingestion. For this
+      // white-box R385 check, retain that already-validated normalized view and
+      // let R385 re-read only the now-mutated raw response descriptor.
+      const originalNormalize = gameClientState.normalizeGameClientBattleState;
+      gameClientState.normalizeGameClientBattleState = rawPayload =>
+        rawPayload === payload ? normalizedSnapshotForR385 : originalNormalize(rawPayload);
+      try {
+        result = assess();
+      } finally {
+        gameClientState.normalizeGameClientBattleState = originalNormalize;
+      }
+    } else {
+      result = assess();
+    }
     return { ...result, actor, descriptorMetadata };
   }
 
@@ -3131,6 +3165,31 @@ async function main() {
     assert.match(result.gates.resourceReadiness.evidence, /JSON-number wire types/);
     assert.match(result.gates.resourceReadiness.reason, /JSON-number field/);
   }
+
+  // R385 must inspect own property descriptors before reading descriptor
+  // costs. An own getter is not a JSON number and must never be invoked to
+  // decide whether the skill is affordable.
+  let resourceCostGetterCalls = 0;
+  const accessorCost = assessR385Resource({
+    resource_cost: 5,
+    requires_full_resource: 0
+  }, { resource: 5, resourceMax: 100 }, 'Slash', {
+    isolateR385DescriptorBoundary: true,
+    descriptorSetup(descriptor) {
+      Object.defineProperty(descriptor, 'resource_cost', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          resourceCostGetterCalls += 1;
+          return 5;
+        }
+      });
+    }
+  });
+  assert.equal(accessorCost.gates.resourceReadiness.status, 'unknown',
+    'an accessor-backed resource_cost is not decision-time JSON-number evidence');
+  assert.equal(resourceCostGetterCalls, 0,
+    'R385 must reject an accessor-backed resource_cost without invoking its getter');
 
   // R422 retains these same-response descriptor fields as observations, but
   // R385 must not promote page UI affordances into canonical legality gates.
