@@ -744,4 +744,105 @@ for (const [label, configure, path] of [
     'match-identity reflection failure must not inspect the thrown value');
 }
 
+
+
+// R246 Poison and Bleed counters are preserved as same-response own-data
+// source state. A paired Bleed projection remains atomic for hypothesis use.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.poisonTurns = 2;
+  enemyRow.poisoned = true;
+  enemyRow.bleedStacks = 2;
+  enemyRow.bleedTurns = 8;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.poisonTurns, 2);
+  assert.equal(enemy.poisoned, true);
+  assert.equal(enemy.bleedStacks, 2);
+  assert.equal(enemy.bleedTurns, 8);
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'number_positive');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'number_positive');
+}
+
+// Truly absent status counters stay absent in the native baseline; the
+// source-field map records absence rather than manufacturing inactive zeros.
+{
+  const payload = battlePayload();
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'absent');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'absent');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
+}
+
+// Accessor/inherited Bleed members are represented in sourceFieldStates and
+// never invoked or copied into the native roster as own state.
+{
+  const payload = battlePayload();
+  const row = payload.teams.enemy.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(row, 'bleedTurns', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('Bleed source accessor must not execute');
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedTurns, 'accessor');
+  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
+  assert.equal(getterCalls, 0);
+}
+{
+  const payload = battlePayload();
+  const row = payload.teams.enemy.players_by_num['1'];
+  Object.setPrototypeOf(row, { bleedStacks: 2 });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'inherited');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+}
+
+// Reflection failures reading either Bleed member produce a fixed safe
+// diagnostic. The adapter does not inspect properties on the thrown value.
+{
+  const payload = battlePayload();
+  let thrownCodeReads = 0;
+  const hostileThrown = {};
+  Object.defineProperty(hostileThrown, 'code', {
+    get() {
+      thrownCodeReads += 1;
+      throw new Error('status reflection thrown-value getter must not execute');
+    }
+  });
+  const row = payload.teams.enemy.players_by_num['1'];
+  payload.teams.enemy.players_by_num['1'] = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'bleedStacks') throw hostileThrown;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    }),
+    error => error?.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID'
+      && error.path === 'teams.enemy.players_by_num.1.bleedStacks'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(thrownCodeReads, 0);
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
