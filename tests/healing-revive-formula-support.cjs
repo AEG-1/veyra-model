@@ -380,6 +380,21 @@ async function main() {
     error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID');
   assert.equal(Object.hasOwn(malformedLegacyPoison, 'poisonTurns'), false);
   assert.equal(malformedLegacyPoison.poisoned, 'true');
+  const inheritedPoisonStatus = Object.create({ poisoned: true });
+  inheritedPoisonStatus.poisonTurns = 0;
+  assert.throws(() => api.effects.isPoisonActive(inheritedPoisonStatus),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID',
+    'an inherited Poison flag is not accepted as a source-backed observation');
+  let poisonGetterCalls = 0;
+  const accessorPoisonStatus = { poisonTurns: 0 };
+  Object.defineProperty(accessorPoisonStatus, 'poisoned', {
+    configurable: true,
+    get() { poisonGetterCalls += 1; return false; }
+  });
+  assert.throws(() => api.effects.isPoisonActive(accessorPoisonStatus),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID',
+    'an accessor-backed Poison flag is rejected before it can execute');
+  assert.equal(poisonGetterCalls, 0);
 
   // A named cleanse clears both clock and compatibility projection.
   const poisonCleanseOwner = makeCombatant('poison-cleanse-owner', 'ally', {
