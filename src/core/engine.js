@@ -77,9 +77,160 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
   };
 }
 
+const STATUS_PROC_HEADER_FIELDS = Object.freeze(['effect', 'name', 'chance', 'recipient']);
+const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
+  poison: Object.freeze(['duration']),
+  frostfire: Object.freeze(['rate', 'totalDamage', 'duration', 'useObservedProfile', 'unitId']),
+  stun: Object.freeze(['duration', 'oathshieldRate', 'oathshieldRecipientId',
+    'oathshieldMaxLevel', 'oathshieldBalanceProfile']),
+  bleed: Object.freeze(['stacks', 'duration']),
+  mana_shield: Object.freeze(['coreAttackUsed', 'rate', 'flatBonus']),
+  crit_curse: Object.freeze(['chancePenalty', 'damagePenalty', 'duration', 'source']),
+  varkhoryn_curse: Object.freeze(['curse', 'duration', 'source']),
+  varkhoryn_crit_curse: Object.freeze([])
+});
+
+function snapshotStatusProcConfig(procConfig) {
+  if (!Array.isArray(procConfig) || Object.getPrototypeOf(procConfig) !== Array.prototype) {
+    const error = new TypeError('procConfig must be a plain array of observed proc records');
+    error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+    throw error;
+  }
+  const snapshots = [];
+  for (let index = 0; index < procConfig.length; index += 1) {
+    const entryDescriptor = Object.getOwnPropertyDescriptor(procConfig, String(index));
+    if (!entryDescriptor || !Object.prototype.hasOwnProperty.call(entryDescriptor, 'value')) {
+      const error = new TypeError('procConfig[' + index + '] must be an own data-property entry');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      throw error;
+    }
+    const proc = entryDescriptor.value;
+    if (!proc || typeof proc !== 'object' || Array.isArray(proc)) {
+      const error = new TypeError('procConfig[' + index + '] must be a plain proc record');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      throw error;
+    }
+    const prototype = Object.getPrototypeOf(proc);
+    if (prototype !== Object.prototype && prototype !== null) {
+      const error = new TypeError('procConfig[' + index + '] must not inherit proc fields');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      throw error;
+    }
+
+    // Read the effect discriminator through its descriptor so even selecting
+    // the payload schema cannot execute caller-provided code.
+    const effectDescriptor = Object.getOwnPropertyDescriptor(proc, 'effect');
+    if (effectDescriptor && !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) {
+      const error = new TypeError('procConfig[' + index + '].effect must be an own data property');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      error.field = 'effect';
+      throw error;
+    }
+    if (!effectDescriptor && 'effect' in proc) {
+      const error = new TypeError('procConfig[' + index + '].effect must not be inherited');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      error.field = 'effect';
+      throw error;
+    }
+    const effect = effectDescriptor?.value;
+    const fields = [...STATUS_PROC_HEADER_FIELDS,
+      ...(STATUS_PROC_PAYLOAD_FIELDS[effect] || [])];
+    const snapshot = Object.create(null);
+    for (const field of fields) {
+      const descriptor = Object.getOwnPropertyDescriptor(proc, field);
+      if (!descriptor) {
+        if (field in proc) {
+          const error = new TypeError('procConfig[' + index + '].' + field + ' must not be inherited');
+          error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+          error.index = index;
+          error.field = field;
+          throw error;
+        }
+        continue;
+      }
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        const error = new TypeError('procConfig[' + index + '].' + field + ' must be an own data property');
+        error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+        error.index = index;
+        error.field = field;
+        throw error;
+      }
+      Object.defineProperty(snapshot, field, {
+        value: descriptor.value, enumerable: true, writable: false, configurable: false
+      });
+    }
+
+    // Validate every helper-bound value before the first HP, shield, status or
+    // resource mutation. Keep the historical logical-OR and nullish defaults unchanged.
+    const reject = (field, message) => {
+      const error = new TypeError(message);
+      error.code = 'STRATEGY_STATUS_PROC_INPUT_INVALID';
+      error.index = index;
+      error.effect = effect ?? null;
+      error.field = field;
+      throw error;
+    };
+    if (effect === 'poison') {
+      const turns = snapshot.duration || 3;
+      if (!Number.isSafeInteger(turns) || turns < 1) {
+        reject('duration', 'Poison duration must be a positive safe integer number of owner turns');
+      }
+    } else if (effect === 'bleed') {
+      const stacks = snapshot.stacks || 1;
+      const turns = snapshot.duration || 2;
+      if (!Number.isInteger(stacks) || stacks < 1) {
+        reject('stacks', 'Bleed stacks must be a positive integer');
+      }
+      if (!Number.isInteger(turns) || turns < 1) {
+        reject('duration', 'Bleed duration must be a positive integer number of owner turns');
+      }
+    } else if (effect === 'frostfire') {
+      const turns = snapshot.duration ?? 2;
+      if (!Number.isInteger(turns) || turns < 1) {
+        reject('duration', 'Frostfire requires a positive integer duration');
+      }
+      if (snapshot.totalDamage != null
+          && (!Number.isSafeInteger(snapshot.totalDamage) || snapshot.totalDamage < 0)) {
+        reject('totalDamage', 'Frostfire totalDamage must be a nonnegative safe integer');
+      }
+      if (snapshot.totalDamage == null && snapshot.rate != null
+          && (typeof snapshot.rate !== 'number' || !Number.isFinite(snapshot.rate) || snapshot.rate < 0)) {
+        reject('rate', 'Frostfire rate must be a finite nonnegative number');
+      }
+    } else if (effect === 'crit_curse') {
+      const chancePenalty = snapshot.chancePenalty ?? 0.30;
+      const damagePenalty = snapshot.damagePenalty ?? 0.60;
+      const turns = snapshot.duration || 1;
+      if (typeof chancePenalty !== 'number' || !Number.isFinite(chancePenalty)
+          || chancePenalty < 0 || chancePenalty > 1) {
+        reject('chancePenalty', 'Invalid critical curse');
+      }
+      if (typeof damagePenalty !== 'number' || !Number.isFinite(damagePenalty) || damagePenalty < 0) {
+        reject('damagePenalty', 'Invalid critical curse');
+      }
+      if (!Number.isInteger(turns) || turns < 1) {
+        reject('duration', 'Invalid critical curse');
+      }
+    } else if (effect === 'varkhoryn_curse') {
+      const turns = snapshot.duration ?? 1;
+      if (!Number.isInteger(turns) || turns < 1) {
+        reject('duration', 'Varkhoryn duration must be a positive integer');
+      }
+    }
+    snapshots.push(Object.freeze(snapshot));
+  }
+  return Object.freeze(snapshots);
+}
+
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
+  procConfig = snapshotStatusProcConfig(procConfig);
   // Snapshot Stun/Oathshield proc inputs as own data properties before the
   // exchange. Accessors and inherited values are not event-time observations.
   const stunProcInputs = new Map();
