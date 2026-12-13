@@ -523,6 +523,7 @@ class CounterSplashCooccurrenceTests(unittest.TestCase):
                 "workflow_run_id": 47816824681,
                 "source_archive_sha256": "a" * 64,
                 "parser_manifest_sha256": "b" * 64,
+                "skill_book_sha256": "c" * 64,
             },
             "standalone_logs": report,
             "embedded_raw": {
