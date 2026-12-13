@@ -17,16 +17,113 @@ function runNode(label, args) {
   }
 }
 
-function refreshDistChecksums() {
-  const rows = BUILD_TARGETS.map(target => {
-    const absolutePath = path.join(ROOT, target.output);
-    if (!fs.existsSync(absolutePath) || !fs.statSync(absolutePath).isFile()) {
-      throw new Error(`Expected generated build output is missing: ${target.output}`);
+function writeAtomic(filePath, content) {
+  const temporaryPath = `${filePath}.tmp-${process.pid}`;
+  try {
+    fs.writeFileSync(temporaryPath, content, 'utf8');
+    fs.renameSync(temporaryPath, filePath);
+  } finally {
+    if (fs.existsSync(temporaryPath)) fs.rmSync(temporaryPath, { force: true });
+  }
+}
+
+function collectBuildIdentities(repositoryRoot, buildTargets) {
+  if (!Array.isArray(buildTargets) || buildTargets.length === 0) {
+    throw new Error('The maintained build target list must be nonempty');
+  }
+  const root = path.resolve(repositoryRoot);
+  const seenPaths = new Set();
+
+  return buildTargets.map(target => {
+    if (!target || typeof target.output !== 'string' || !target.output.startsWith('dist/')) {
+      throw new Error('Every maintained build target must name a dist/ output');
     }
-    const sha256 = crypto.createHash('sha256').update(fs.readFileSync(absolutePath)).digest('hex');
-    return `${sha256}  ${target.output}`;
+    if (seenPaths.has(target.output)) {
+      throw new Error(`Duplicate maintained build target: ${target.output}`);
+    }
+    seenPaths.add(target.output);
+
+    const absolutePath = path.resolve(root, target.output);
+    if (!absolutePath.startsWith(`${root}${path.sep}`)) {
+      throw new Error(`Generated build target escapes the repository: ${target.output}`);
+    }
+    const stat = fs.lstatSync(absolutePath);
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      throw new Error(`Expected generated build output to be a regular file: ${target.output}`);
+    }
+    const bytes = fs.readFileSync(absolutePath);
+    return {
+      name: target.name,
+      path: target.output,
+      bytes: bytes.byteLength,
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex')
+    };
   });
-  fs.writeFileSync(path.join(ROOT, 'build/SHA256SUMS_DIST.txt'), `${rows.join('\n')}\n`, 'utf8');
+}
+
+function refreshedManifestText(repositoryRoot, identities) {
+  const manifestPath = path.join(repositoryRoot, 'work/CURRENT_ENGINE.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const outputs = manifest?.engine?.outputs;
+  if (!outputs || typeof outputs !== 'object' || Array.isArray(outputs)) {
+    throw new Error('work/CURRENT_ENGINE.json must contain engine.outputs');
+  }
+
+  const targetPaths = new Set(identities.map(identity => identity.path));
+  const outputByPath = new Map();
+  for (const output of Object.values(outputs)) {
+    if (!output || typeof output !== 'object' || Array.isArray(output)
+        || typeof output.path !== 'string') {
+      throw new Error('Every CURRENT_ENGINE output entry must name a generated path');
+    }
+    if (!targetPaths.has(output.path)) {
+      throw new Error(`CURRENT_ENGINE contains an output outside the maintained build targets: ${output.path}`);
+    }
+    if (outputByPath.has(output.path)) {
+      throw new Error(`CURRENT_ENGINE contains a duplicate output path: ${output.path}`);
+    }
+    outputByPath.set(output.path, output);
+  }
+  if (outputByPath.size !== identities.length) {
+    throw new Error('CURRENT_ENGINE output inventory must match the maintained build targets exactly');
+  }
+
+  for (const identity of identities) {
+    const output = outputByPath.get(identity.path);
+    if (!output) {
+      throw new Error(`CURRENT_ENGINE is missing the maintained build output: ${identity.path}`);
+    }
+    output.bytes = identity.bytes;
+    output.sha256 = identity.sha256;
+  }
+
+  return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+/**
+ * Rebuild identity metadata from the actual generated files.
+ *
+ * The Engine manifest and dist checksum inventory are one provenance contract:
+ * refreshing only the checksum file leaves build-release-plan07-contract.cjs
+ * correctly failing on stale CURRENT_ENGINE byte/hash identities. Validate the
+ * entire output map before writing either file, then replace both atomically
+ * at the file level. A rerun safely repairs an interrupted refresh.
+ */
+function refreshBuildMetadata(repositoryRoot = ROOT, buildTargets = BUILD_TARGETS) {
+  const root = path.resolve(repositoryRoot);
+  const identities = collectBuildIdentities(root, buildTargets);
+  const manifestText = refreshedManifestText(root, identities);
+  const checksumText = `${identities.map(identity => `${identity.sha256}  ${identity.path}`).join('\n')}\n`;
+
+  writeAtomic(path.join(root, 'build/SHA256SUMS_DIST.txt'), checksumText);
+  writeAtomic(path.join(root, 'work/CURRENT_ENGINE.json'), manifestText);
+  return identities;
+}
+
+// Keep the previous helper name for callers while making the full provenance
+// synchronization its behavior; a checksum-only refresh is no longer valid.
+function refreshDistChecksums(repositoryRoot = ROOT, buildTargets = BUILD_TARGETS) {
+  return refreshBuildMetadata(repositoryRoot, buildTargets);
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -37,13 +134,13 @@ function main(argv = process.argv.slice(2)) {
   for (const target of BUILD_TARGETS) {
     runNode(`Rebuild ${target.name}`, ['scripts/build-headless-runtime.js', target.name]);
   }
-  refreshDistChecksums();
+  refreshBuildMetadata();
   for (const target of BUILD_TARGETS) {
     runNode(`Syntax check ${target.output}`, ['--check', target.output]);
   }
   process.stdout.write(
     '\nPASS build refresh: source registry, source checksums, three deterministic targets, '
-    + 'generated checksums and syntax\n'
+    + 'generated checksums, CURRENT_ENGINE output identities and syntax\n'
   );
 }
 
@@ -56,4 +153,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { refreshDistChecksums };
+module.exports = { refreshBuildMetadata, refreshDistChecksums };
