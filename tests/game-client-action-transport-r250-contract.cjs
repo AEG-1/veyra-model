@@ -4429,8 +4429,51 @@ async function main() {
     skill: { name: 'Heal', kind: 'heal', cost: 5 },
     context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
   };
-  assert.equal(healProvider(healArgs).tokenTransition.max, 40,
+  const validHealEnvelope = healProvider(healArgs);
+  assert.equal(validHealEnvelope.tokenTransition.max, 40,
     'a numeric token ledger remains eligible for the fixed Heal envelope');
+  assert.equal(validHealEnvelope.healMultiplier, 1);
+  assert.equal(validHealEnvelope.evidence.healMultiplier,
+    'synthetic same-response event-time test evidence',
+    'the accepted path echoes the single captured own data-property evidence value');
+
+  // Event-time Heal inputs are source claims, not ordinary configuration
+  // lookups. Each must be an own data property; inherited and accessor-backed
+  // values must be refused without invoking a getter.
+  const healInputCases = [
+    ['healMultiplier', 'eventTimeHealMultiplier'],
+    ['healMultiplierComplete', 'healMultiplierCompleteness'],
+    ['healMultiplierStage', 'healMultiplierStagePrePoison'],
+    ['healMultiplierEvidence', 'healMultiplierSourceEvidence']
+  ];
+  for (const [field, reason] of healInputCases) {
+    const inheritedActor = { ...healArgs.actor };
+    const inheritedValue = inheritedActor[field];
+    delete inheritedActor[field];
+    Object.setPrototypeOf(inheritedActor, { [field]: inheritedValue });
+    const inheritedResult = healProvider({ ...healArgs, actor: inheritedActor });
+    assert.equal(inheritedResult.status, 'unresolved',
+      field + ' inherited from a prototype cannot establish the current Heal envelope');
+    assert.ok(inheritedResult.unresolvedInputs.includes(reason));
+
+    const accessorActor = { ...healArgs.actor };
+    const accessorValue = accessorActor[field];
+    let getterReads = 0;
+    Object.defineProperty(accessorActor, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterReads += 1;
+        return accessorValue;
+      }
+    });
+    const accessorResult = healProvider({ ...healArgs, actor: accessorActor });
+    assert.equal(accessorResult.status, 'unresolved',
+      field + ' supplied by an accessor cannot establish the current Heal envelope');
+    assert.ok(accessorResult.unresolvedInputs.includes(reason));
+    assert.equal(getterReads, 0,
+      field + ' accessor must not execute during source-evidence validation');
+  }
   const healStringMax = healProvider({
     ...healArgs,
     actor: tokenActor('number_positive', 'nonempty_string')
