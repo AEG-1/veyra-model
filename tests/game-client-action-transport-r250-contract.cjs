@@ -2985,7 +2985,9 @@ async function main() {
       id: 'r385-skill-0',
       name: skillName,
       target: 'enemy',
-      cost: 0,
+      // Keep the R385 baseline descriptor aligned with the canonical skill-book cost;
+      // individual tests may override it to exercise contradictory or malformed wire values.
+      cost: skillBook().skills[skillName]?.cost ?? 0,
       ...descriptorFields
     }];
     payload.teams.ally.players_by_num['1'].advanced_class_name = actorClass;
@@ -3217,8 +3219,8 @@ async function main() {
     'raw charges_remaining is an observation, not a per-skill charge rule');
   assert.equal(contradictoryUiBlockHints.gates.modeRestrictions.status, 'not_applicable',
     'raw allowed_modes does not create a canonical per-skill mode predicate');
-  assert.equal(contradictoryUiBlockHints.gates.skillSpecificRestrictions.status, 'not_applicable',
-    'raw available does not create a canonical skill-specific activation predicate');
+  assert.equal(contradictoryUiBlockHints.gates.skillSpecificRestrictions.status, 'satisfied',
+    'the exact same-response JSON-number token cost is checked independently; raw available does not create an activation predicate');
   assert.equal(contradictoryUiBlockHints.status, 'available',
     'contradictory UI-only unavailable hints must not block a canonically eligible skill');
 
