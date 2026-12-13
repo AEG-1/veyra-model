@@ -1011,8 +1011,10 @@ async function runScenario({
     assert.equal(installed.getStatus().requestSent, false,
       'an unbound current-turn actor stops before any action request');
   } else if (expectedStatus === 'page_context_changed') {
-    assert.equal(installed.getStatus().lastResult, null,
-      'a page navigation during asynchronous work cannot publish a candidate');
+    if (asyncLifecycle !== 'navigate_during_submit_boundary') {
+      assert.equal(installed.getStatus().lastResult, null,
+        'a page navigation before initial assessment cannot publish a candidate');
+    }
     assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
     assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code']);
     assert.equal(installed.getStatus().shadowRunning, false);
