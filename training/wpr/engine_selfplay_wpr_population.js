@@ -646,12 +646,10 @@
       'brier','brierSkillScore','logLoss','logLossSkillScore','rocAuc',
       'averagePrecision','averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
     ]);
-    // Bootstrap/qualification intervals intentionally retain their previous
-    // metric set. Average precision is now validated as a report metric, but
-    // adding its interval must not silently add a new final qualification gate.
-    const V2_WPR_BOOTSTRAP_METRIC_KEYS = Object.freeze(
-      V2_WPR_METRIC_KEYS.filter(key => key !== 'averagePrecision')
-    );
+    // Bootstrap intervals cover every validated report metric, including
+    // average precision. Qualification thresholds remain unchanged: AP has no
+    // point/CI threshold entry and is descriptive rather than a new gate.
+    const V2_WPR_BOOTSTRAP_METRIC_KEYS = Object.freeze(V2_WPR_METRIC_KEYS.slice());
     const V2_WPR_NULLABLE_METRIC_KEYS = new Set([
       'maxAbsCalibrationGap50', 'brierSkillScore', 'logLossSkillScore',
       'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
