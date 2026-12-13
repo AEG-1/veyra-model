@@ -249,6 +249,14 @@ export function createVeyraBrowserShadowHost({
       ? value : fallback;
   }
 
+  // The mechanics session publishes one fixed coverage failure category.
+  // Map only that exact internal code to a bounded browser diagnostic; never
+  // reflect arbitrary error.code values from providers into the page.
+  function safeHypothesisDiagnosticCode(value) {
+    return value === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      ? 'mechanics_coverage_incomplete' : 'not_observed';
+  }
+
   // Runtime errors can originate in the page-supplied Engine input provider.
   // Forward only bounded symbolic codes from maintained internal contracts;
   // arbitrary caller-provided strings may contain account IDs, URLs or tokens.
@@ -383,9 +391,12 @@ export function createVeyraBrowserShadowHost({
       && typeof result?.actorBattleKey === 'string' && result.actorBattleKey.length > 0;
     const rawHypothesis = result?.decision?.liveHypothesisAnalysis;
     const rawHypothesisStatus = result?.decision?.liveHypothesisAnalysisStatus;
+    const hypothesisDiagnosticCode = rawHypothesis && typeof rawHypothesis === 'object'
+      ? 'not_observed' : safeHypothesisDiagnosticCode(rawHypothesisStatus?.code);
     const hypothesisAnalysis = rawHypothesis && typeof rawHypothesis === 'object'
       ? Object.freeze({
         status: safeDiagnosticCode(rawHypothesis.status, 'not_observed'),
+        diagnosticCode: hypothesisDiagnosticCode,
         worldCount: Number.isSafeInteger(rawHypothesis.worldCount) ? rawHypothesis.worldCount : null,
         hypothesisSetComplete: rawHypothesis.hypothesisSet?.complete === true,
         probabilitiesAssigned: rawHypothesis.probabilitiesAssigned === true,
@@ -415,6 +426,7 @@ export function createVeyraBrowserShadowHost({
       })
       : Object.freeze({
         status: safeDiagnosticCode(rawHypothesisStatus?.status, 'not_configured'),
+        diagnosticCode: hypothesisDiagnosticCode,
         worldCount: null,
         hypothesisSetComplete: false,
         probabilitiesAssigned: false,
