@@ -268,10 +268,13 @@ function snapshotStatusProcConfig(procConfig) {
         reject('duration', 'Frostfire requires a positive integer duration');
       }
       if (snapshot.totalDamage != null
-          && (!Number.isInteger(snapshot.totalDamage) || snapshot.totalDamage < 0)) {
+          && (!Number.isSafeInteger(snapshot.totalDamage) || snapshot.totalDamage < 0)) {
         reject('totalDamage', 'Frostfire totalDamage must be a nonnegative safe integer');
       }
-      if (snapshot.totalDamage == null && snapshot.rate != null
+      // An explicit total controls damage calculation, but a supplied rate is
+      // still returned in the proc result. Never let an unchecked caller object
+      // escape through that metadata field.
+      if (snapshot.rate != null
           && (typeof snapshot.rate !== 'number' || !Number.isFinite(snapshot.rate) || snapshot.rate < 0)) {
         reject('rate', 'Frostfire rate must be a finite nonnegative number');
       }
