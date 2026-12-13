@@ -343,6 +343,61 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   assert.equal(Object.hasOwn(poisonInput.currentRoster[1], 'poisonTurns'), false,
     'same-response Poison hypotheses must not mutate the observed baseline');
 
+  // Four mapped recipients with a duration-one event each create 3^4 = 81
+  // complete worlds (baseline plus remaining counters 0 and 1). The provider
+  // must pass all four groups to the global 64-world guard and refuse the set;
+  // truncating to the last three groups would incorrectly yield 27 worlds.
+  {
+    const fourRecipientRoster = [
+      ...structuredClone(roster),
+      { id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true },
+      { id: 'warrior-4', side: 'ally', position: 4, hp: 75, alive: true },
+      { id: 'cleric-5', side: 'ally', position: 5, hp: 75, alive: true }
+    ];
+    const fourRecipientMap = {
+      ...nativeIdToBattleKey,
+      'warrior-3': 'ally:3',
+      'warrior-4': 'ally:4',
+      'cleric-5': 'ally:5'
+    };
+    const fourRecipients = [
+      { id: 'warrior-2', key: 'ally:2' },
+      { id: 'warrior-3', key: 'ally:3' },
+      { id: 'warrior-4', key: 'ally:4' },
+      { id: 'cleric-5', key: 'ally:5' }
+    ];
+    const fourRecipientEvidence = {
+      ...poisonEvidence,
+      cursor: { ...poisonEvidence.cursor, lastLogId: 44 },
+      logRows: [41, 42, 43, 44].map(logId => ({
+        logId, kind: 'status', hasDetails: true, hasFormula: true
+      })),
+      effectObservations: fourRecipients.map((recipient, index) => ({
+        ...poisonObservation,
+        logId: 41 + index,
+        target: { key: recipient.key, side: 'ally' },
+        durationFullTurns: 1
+      }))
+    };
+    let observedRecipientGroupCount = 0;
+    const refusedFourRecipientSet = buildLiveMechanicsHypothesisSet({
+      ...poisonInput,
+      currentRoster: fourRecipientRoster,
+      nativeIdToBattleKey: fourRecipientMap,
+      eventEvidence: fourRecipientEvidence,
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          observedRecipientGroupCount = options.hypothesisGroups.length;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.equal(observedRecipientGroupCount, 4,
+      'all four eligible recipients must reach the global world-count guard');
+    assert.equal(refusedFourRecipientSet, null,
+      'the full 81-world Poison set must be refused instead of ranking a truncated subset');
+  }
+
   // Two same-response applications to one recipient cannot be collapsed to
   // the latest event: an earlier longer application may still bound the
   // remaining clock, and stack/refresh ordering has no verified reducer.
