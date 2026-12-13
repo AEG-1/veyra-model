@@ -312,6 +312,126 @@ function snapshotStatusProcConfig(procConfig) {
   return Object.freeze(snapshots);
 }
 
+const SKILL_RIDER_FIELD_TYPES = Object.freeze({
+  bonusWhenBuffRemoved: 'number',
+  selfShieldDamageMultiplier: 'number',
+  damageVsShieldMultiplier: 'number',
+  damageVsBuffMultiplier: 'number',
+  baseDamageMultiplier: 'number',
+  perDebuffMultiplier: 'number',
+  maxDebuffStacks: 'number',
+  targetMaxHpDamage: 'number',
+  poisonedTargetMaxHpDamage: 'number',
+  preCostHpRamp: 'boolean',
+  forceCrit: 'boolean',
+  critChanceBonus: 'number',
+  focusScaling: 'boolean',
+  critDamageBonus: 'number',
+  poisonedCritDamageBonus: 'number',
+  shieldStripRate: 'number',
+  postHit: 'string',
+  hpCostRate: 'number',
+  shieldRate: 'number',
+  splashRate: 'number',
+  splashSkillDamageMultiplier: 'number',
+  fullBarShieldBonus: 'number',
+  poisonAllEnemiesTurns: 'number',
+  rainRate: 'number',
+  rainOwnerTurns: 'number',
+  poisonedTargetRainMultiplier: 'number',
+  debuffedSplashMultiplier: 'number',
+  applyNextCasterActionMark: 'number'
+});
+
+function rejectSkillRiderInput(field, message) {
+  if (field === 'splashRate') {
+    const error = new TypeError(message === 'descriptor'
+      ? 'Fireball splashRate must be an own data property'
+      : 'Fireball splashRate must be an own finite nonnegative numeric data property');
+    error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
+    error.field = field;
+    throw error;
+  }
+  const error = new TypeError('Skill rider ' + field + ' must be an own data value of its catalog type');
+  error.code = 'STRATEGY_SKILL_RIDERS_INVALID';
+  error.field = field;
+  throw error;
+}
+
+function snapshotSkillRiders(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    const error = new TypeError('Skill riders must be an object');
+    error.code = 'STRATEGY_SKILL_RIDERS_INVALID';
+    throw error;
+  }
+  const snapshot = Object.create(null);
+  for (const [field, expectedType] of Object.entries(SKILL_RIDER_FIELD_TYPES)) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(value, field);
+    } catch (_reflectionError) {
+      rejectSkillRiderInput(field, 'descriptor');
+    }
+    if (!descriptor) {
+      let inherited;
+      try {
+        inherited = field in value;
+      } catch (_reflectionError) {
+        rejectSkillRiderInput(field, 'descriptor');
+      }
+      if (inherited) rejectSkillRiderInput(field, 'descriptor');
+      continue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      rejectSkillRiderInput(field, 'descriptor');
+    }
+
+    const riderValue = descriptor.value;
+    if (riderValue !== undefined && riderValue !== null) {
+      if (expectedType === 'number') {
+        if (typeof riderValue !== 'number' || !Number.isFinite(riderValue)) {
+          rejectSkillRiderInput(field, 'value');
+        }
+      } else if (typeof riderValue !== expectedType) {
+        rejectSkillRiderInput(field, 'value');
+      }
+    }
+
+    // Mirror helper/consumer preconditions that would otherwise throw or
+    // create a negative resource/effect after the exchange's primary hit.
+    if (riderValue != null) {
+      if (['shieldRate', 'fullBarShieldBonus', 'rainRate', 'poisonedTargetRainMultiplier',
+        'splashSkillDamageMultiplier', 'debuffedSplashMultiplier'].includes(field)
+          && riderValue < 0) {
+        rejectSkillRiderInput(field, 'value');
+      }
+      if (field === 'shieldStripRate' && (riderValue < 0 || riderValue > 1)) {
+        rejectSkillRiderInput(field, 'value');
+      }
+      if (field === 'poisonAllEnemiesTurns' && riderValue !== 0
+          && (!Number.isSafeInteger(riderValue) || riderValue < 1)) {
+        rejectSkillRiderInput(field, 'value');
+      }
+      if (field === 'rainOwnerTurns' && riderValue !== 0
+          && (!Number.isInteger(riderValue) || riderValue < 1)) {
+        rejectSkillRiderInput(field, 'value');
+      }
+      if (field === 'maxDebuffStacks' && riderValue !== 0
+          && (!Number.isSafeInteger(riderValue) || riderValue < 1)) {
+        rejectSkillRiderInput(field, 'value');
+      }
+    }
+
+    Object.defineProperty(snapshot, field, {
+      value: riderValue,
+      enumerable: true,
+      writable: false,
+      configurable: false
+    });
+  }
+  return Object.freeze(snapshot);
+}
+
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
@@ -439,12 +559,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     ? applyResourceTransition({ ...attacker }, resourceTransition)
     : null;
   const sk = getSkill(skill.name, skill);
-  const riders = sk.riders ?? {};
-  if (typeof riders !== 'object' || Array.isArray(riders)) {
-    const error = new TypeError('Skill riders must be an object');
-    error.code = 'STRATEGY_SKILL_RIDERS_INVALID';
-    throw error;
-  }
+  const riders = snapshotSkillRiders(sk.riders ?? {});
   // Validate configured Fireball rate provenance before the attack can mutate
   // the primary target. The source catalogue supplies an own JSON data field;
   // inherited/accessor/malformed overrides must not become partial exchanges.
