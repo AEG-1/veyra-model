@@ -214,6 +214,35 @@ function manaShieldProc(extra = {}) {
   assert.equal(flatBonusGetterCalls, 0);
   assert.equal(accessorBonus.attacker.shield, 0);
 
+  const inheritedRateProc = Object.assign(
+    Object.create({ rate: 0.25 }),
+    manaShieldProc({ coreAttackUsed: 120 })
+  );
+  delete inheritedRateProc.rate;
+  const inheritedRate = runManaShieldEngineProc(inheritedRateProc);
+  assert.equal(inheritedRate.applied.status, 'unknown_shield_rate');
+  assert.equal(inheritedRate.attacker.shield, 0);
+
+  const inheritedBonusProc = Object.assign(
+    Object.create({ flatBonus: 7.5 }),
+    manaShieldProc({ coreAttackUsed: 120 })
+  );
+  const inheritedBonus = runManaShieldEngineProc(inheritedBonusProc);
+  assert.equal(inheritedBonus.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(inheritedBonus.attacker.shield, 0);
+
+  const malformedCore = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: '120' }));
+  assert.equal(malformedCore.applied.status, 'unknown_shield_core_attack_used');
+  assert.equal(malformedCore.attacker.shield, 0);
+
+  const negativeRate = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, rate: -0.25 }));
+  assert.equal(negativeRate.applied.status, 'unknown_shield_rate');
+  assert.equal(negativeRate.attacker.shield, 0);
+
+  const malformedBonus = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, flatBonus: '7.5' }));
+  assert.equal(malformedBonus.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(malformedBonus.attacker.shield, 0);
+
   const nullBonus = runManaShieldEngineProc(manaShieldProc({ coreAttackUsed: 120, flatBonus: null }));
   assert.equal(nullBonus.applied.status, 'unknown_shield_flat_bonus');
   assert.equal(nullBonus.attacker.shield, 0);
