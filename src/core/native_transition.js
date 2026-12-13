@@ -525,6 +525,44 @@ function createCaptureBackedActionResolvers() {
   };
 }
 
+// Compose the one maintained captured resolver set with explicit caller
+// overrides. Inspect own descriptors rather than reading properties so
+// accessors, inherited resolver entries and non-function values fail closed.
+function composeCaptureBackedActionResolvers(...resolverTables) {
+  const effective = Object.create(null);
+  const defaults = createCaptureBackedActionResolvers();
+  for (const [name, resolver] of Object.entries(defaults)) {
+    Object.defineProperty(effective, name, {
+      value: resolver, enumerable: true, writable: false, configurable: false
+    });
+  }
+  for (const table of resolverTables) {
+    if (table == null) continue;
+    if (typeof table !== 'object' || Array.isArray(table)) {
+      throw new TypeError('actionResolvers must be a plain object or null');
+    }
+    const prototype = Object.getPrototypeOf(table);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError('actionResolvers must not inherit resolver entries');
+    }
+    for (const key of Reflect.ownKeys(table)) {
+      if (typeof key !== 'string' || !key.trim()) {
+        throw new TypeError('actionResolvers keys must be nonempty strings');
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(table, key);
+      if (!descriptor || !descriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || typeof descriptor.value !== 'function') {
+        throw new TypeError(`actionResolvers.${key} must be an enumerable own data property containing a function`);
+      }
+      Object.defineProperty(effective, key, {
+        value: descriptor.value, enumerable: true, writable: false, configurable: false
+      });
+    }
+  }
+  return Object.freeze(effective);
+}
+
 function validateTokenTransition(actor, transition, skillName) {
   if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
@@ -897,6 +935,7 @@ module.exports = {
   createNativeStochasticSearchRuntime,
   defaultPublicOutcome,
   createCaptureBackedActionResolvers,
+  composeCaptureBackedActionResolvers,
   validateNativeCombatant,
   validateResolverMutation,
   REQUIRED_NATIVE_STAT_FIELDS
