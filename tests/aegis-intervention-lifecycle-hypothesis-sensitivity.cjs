@@ -1181,6 +1181,40 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
 }
 
 {
+  const writableFirst = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-writable-first',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 2,
+      sacredOathExtended: true,
+      source: AEGIS
+    }]
+  }));
+  const readonlyLater = { id: 'aegis-batch-readonly-later' };
+  Object.defineProperty(readonlyLater, 'aegisProtections', {
+    value: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }],
+    enumerable: true,
+    configurable: false,
+    writable: false
+  });
+  const writableBefore = structuredClone(writableFirst.aegisProtections);
+  const readonlyBefore = structuredClone(readonlyLater.aegisProtections);
+  assert.throws(() => SourceEffects.advanceAegisProtectionAction(
+    [writableFirst, readonlyLater], 'aegis-batch-protector'
+  ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.deepEqual(writableFirst.aegisProtections, writableBefore,
+    'a later non-replaceable recipient must not leave an earlier recipient clock decremented');
+  assert.deepEqual(readonlyLater.aegisProtections, readonlyBefore,
+    'a non-replaceable recipient ledger remains unchanged after a rejected batch action');
+}
+
+
+{
   const inputLink = {
     protectorId: 'aegis-readonly-protector',
     actionsRemaining: 1,
