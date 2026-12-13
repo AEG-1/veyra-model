@@ -682,12 +682,23 @@ function normalizeClientUnitMap(rawMap, side) {
     }
     const raw = objectAt(rowField.value, rowPath);
     const snapshot = snapshotOwnClientStateFields(raw, [
-      'key', 'alive', 'effects', 'username', 'role', 'hp', 'hp_max',
+      'key', 'alive', 'effects', 'username', 'hp', 'hp_max',
       'shield', 'tokens', 'tokens_max', 'advanced_class_name',
       'advanced_resource_name', 'advanced_resource', 'advanced_resource_max'
     ], rowPath);
     const source = snapshot.values;
     const reads = snapshot.reads;
+    const advancedClassName = clientStateText(
+      source.advanced_class_name, rowPath + '.advanced_class_name'
+    );
+    // role is only the fallback class label. Do not inspect its descriptor
+    // when a nonblank advanced_class_name already supplies the consumed class.
+    let role = null;
+    if (advancedClassName === null || advancedClassName.trim() === '') {
+      const roleField = readOwnClientStateField(raw, 'role', rowPath + '.role');
+      role = roleField.present
+        ? clientStateText(roleField.value, rowPath + '.role') : null;
+    }
     const keyPath = rowPath + '.key';
     const key = nonEmpty(clientStateIdentityText(source.key, keyPath), keyPath);
     if (!reads.alive.present) {
@@ -737,7 +748,7 @@ function normalizeClientUnitMap(rawMap, side) {
       aliveSourceType: typeof source.alive,
       aliveSourceState: sourceAliveFlagState(source, 'alive'),
       username: clientStateText(source.username, rowPath + '.username'),
-      role: clientStateText(source.role, rowPath + '.role'),
+      role,
       hp,
       hpMax,
       // Aggregate shield is display evidence only, not an owner/layer ledger.
@@ -751,7 +762,7 @@ function normalizeClientUnitMap(rawMap, side) {
       tokensMax,
       tokensMaxFieldPresent: reads.tokens_max.present,
       tokensMaxFieldState: classifySourceFieldState(source, 'tokens_max'),
-      advancedClassName: clientStateText(source.advanced_class_name, rowPath + '.advanced_class_name'),
+      advancedClassName,
       advancedResourceName: clientStateText(source.advanced_resource_name, rowPath + '.advanced_resource_name'),
       advancedResource,
       advancedResourceMax,
