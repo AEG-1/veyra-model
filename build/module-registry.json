@@ -130,8 +130,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 104084,
-      "sha256": "ea652fc822563a115984efcb3041eed9d7c7177877a42ca8ec7c6638a64b342f",
+      "bytes": 104377,
+      "sha256": "909261c7b17c38717872eab793710e40d7b48c1bf02c21e21492b1fa34470805",
       "added": true
     },
     {
@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 62811,
-      "sha256": "821a0ade85f7e22793cd02d2127a2ba9d000f86b47e09a121c0b8aa1e46d0045",
+      "bytes": 63709,
+      "sha256": "a5facdeeb9dfcfd61c52b6bee80503b63831076ad36f463874b79b13ec5a54d1",
       "added": true
     },
     {
@@ -392,16 +392,16 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 25275,
-      "sha256": "91c1b628c2a309a7385a3c168cad07dce0804b3a6b9d4bd542690083e4487b2e",
+      "bytes": 26526,
+      "sha256": "a5ba51b322f0d36fc6d858df8720e2558600c0d535714ca9c552599a78918cae",
       "added": true
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 28682,
-      "sha256": "6c58352d11e023f43c491638e45695a0cc4a5c374e5e29d6a694494f020344bf",
+      "bytes": 29671,
+      "sha256": "390fea5807e7fa2a0270ec900674614c7e45eaea761d09e37dc4e0dba692c9cc",
       "added": true
     },
     {
