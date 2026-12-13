@@ -654,30 +654,22 @@ function applySkillHeal(target, { rate = 0.05, healMultiplier, healMultiplierCom
     throw new TypeError('Skill Heal requires valid target HP state');
   }
   if (!(rate > 0) || !Number.isFinite(rate) || rate > 1) throw new TypeError('Skill Heal rate must be in (0,1]');
-  // Active Heal consumes recipient-side status state after the complete
-  // pre-Poison multiplier. Missing status fields are not evidence that a
-  // reduction is inactive; makeCombatant supplies explicit zero defaults.
-  const hasPoisonTurns = Object.prototype.hasOwnProperty.call(target, 'poisonTurns');
-  const hasPoisonedFlag = Object.prototype.hasOwnProperty.call(target, 'poisoned');
-  if (!hasPoisonTurns && !hasPoisonedFlag) {
+  // Use the shared descriptor-safe reader so own accessors and inherited
+  // Poison fields fail closed without executing caller-controlled getters.
+  // Preserve Heal's public error contract at this boundary.
+  let poisonStatus;
+  try {
+    poisonStatus = inspectPoisonStatus(target);
+  } catch (error) {
+    const mapped = new Error('Skill Heal requires valid recipient Poison state');
+    mapped.code = error?.code === 'STRATEGY_POISON_STATUS_STATE_CONFLICT'
+      ? 'STRATEGY_HEAL_STATUS_STATE_CONFLICT' : 'STRATEGY_HEAL_STATUS_STATE_INVALID';
+    mapped.field = 'poisonTurns|poisoned';
+    throw mapped;
+  }
+  if (!poisonStatus.hasTurnCounter && !poisonStatus.hasLegacyFlag) {
     const error = new Error('Skill Heal requires explicit recipient Poison state (poisonTurns or poisoned)');
     error.code = 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE';
-    error.field = 'poisonTurns|poisoned';
-    throw error;
-  }
-  if ((hasPoisonTurns && (!Number.isInteger(target.poisonTurns) || target.poisonTurns < 0))
-      || (hasPoisonedFlag && typeof target.poisoned !== 'boolean')) {
-    const error = new Error('Skill Heal requires valid nonnegative integer poisonTurns and/or a boolean poisoned flag');
-    error.code = 'STRATEGY_HEAL_STATUS_STATE_INVALID';
-    error.field = 'poisonTurns|poisoned';
-    throw error;
-  }
-  // When both representations are explicitly present they describe the same
-  // recipient status. Reject disagreement rather than silently selecting one.
-  if (hasPoisonTurns && hasPoisonedFlag
-      && ((target.poisonTurns > 0) !== target.poisoned)) {
-    const error = new Error('Skill Heal requires consistent recipient Poison state when both representations are present');
-    error.code = 'STRATEGY_HEAL_STATUS_STATE_CONFLICT';
     error.field = 'poisonTurns|poisoned';
     throw error;
   }
@@ -702,7 +694,8 @@ function applySkillHeal(target, { rate = 0.05, healMultiplier, healMultiplierCom
   if (!target.alive) return { source, status: 'target_not_alive', rawHeal: 0, healed: 0, ignored: true };
   const rawHeal = jsRound(target.maxHP * rate);
   const amplifiedHeal = jsRound(rawHeal * healMultiplier);
-  const poisoned = hasPoisonTurns ? target.poisonTurns > 0 : target.poisoned === true;
+  const poisoned = poisonStatus.hasTurnCounter
+    ? poisonStatus.turns > 0 : poisonStatus.poisoned === true;
   const miracleThreadReduced = Number(target.miracleThreadHealCut || 0) > 0;
   const afterPoison = poisoned ? jsRound(amplifiedHeal * 0.5) : amplifiedHeal;
   const appliedInput = miracleThreadReduced ? jsRound(afterPoison * 0.5) : afterPoison;
