@@ -230,6 +230,33 @@ for (const [field, invalid] of [['burnDamagePenaltyActive', 1], ['burnActionPend
   assert.equal(target.dotOwnerStartTicksApplied, true);
 }
 
+// The Burn clock is read-only in a cleanse; only the two penalty latches need writes.
+{
+  const target = makeTarget('burn-cleanse-readonly-clock', {
+    burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false
+  });
+  Object.defineProperty(target, 'burnTurns', {
+    configurable: true, enumerable: true, writable: false, value: 2
+  });
+  const result = effects.cleanseBurnDamagePenalty(target, { source: 'Purifying Flame' });
+  assert.equal(result.removed, true);
+  assert.equal(result.burnTurnsRemaining, 2);
+  assert.equal(target.burnTurns, 2);
+  assert.equal(target.burnDamagePenaltyActive, false);
+  assert.equal(target.burnActionPending, false);
+}
+
+// An inactive status is a safe no-op and preserves the established result shape.
+{
+  const target = makeTarget('burn-cleanse-inactive');
+  const result = effects.cleanseBurnDamagePenalty(target);
+  assert.deepEqual(result, {
+    type: 'cleanse', source: 'unknown', effect: 'burn_outgoing_damage_penalty',
+    recipientId: 'burn-cleanse-inactive', removed: false, burnTurnsRemaining: 0,
+    stateAfter: { burnDamagePenaltyActive: false, burnActionPending: false }
+  });
+}
+
 // Cleanse reads the same detached own-data state and cannot coerce an invalid clock.
 {
   const target = makeTarget('burn-cleanse-valid', {
