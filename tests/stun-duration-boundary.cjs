@@ -225,4 +225,32 @@ for (const [name, overrides, expectedCode] of [
   assert.equal(attacker.oathShieldCooldown, 0);
 }
 
+
+{
+  const eventKey = 'stun-oathshield-active-mana-overlap';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const mana = api.effects.activateManaShield(ally, 120, 0.25, 1);
+  assert.equal(mana.status, 'activated');
+  assert.deepEqual(ally.manaShieldLayer, {
+    remaining: 31, grantedTotal: 31, turnsRemaining: 5
+  });
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55009),
+    procConfig: [{
+      name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
+      duration: 2, oathshieldRate: 0.12, oathshieldRecipientId: ally.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null, riderOutcomes: {}
+  }), error => error.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+    && error.unitId === ally.id
+    && error.layers.includes('mana_shield'));
+  assert.deepEqual([attacker, defender, ally], before,
+    'active Mana Shield overlap must fail during preflight before any exchange participant mutates');
+}
+
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');
