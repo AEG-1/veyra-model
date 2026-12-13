@@ -31,6 +31,38 @@ const DEFAULT_ENDPOINTS = Object.freeze({
   action: 'pvp_battle_action.php'
 });
 
+const SOURCE_FIELD_SUMMARY_STATUSES = new Set([
+  'absent', 'single_field', 'ambiguous_multiple_fields'
+]);
+const SOURCE_FIELD_STATE_CLASSES = new Set([
+  'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
+  'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
+  'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
+  'empty_object', 'nonempty_object', 'malformed_type'
+]);
+const EFFECT_SOURCE_FIELD_NAMES = Object.freeze(['effect', 'curse', 'status']);
+const DURATION_SOURCE_FIELD_NAMES = Object.freeze(['duration_full_turns', 'duration_turns']);
+
+function projectSourceFieldSummary(summary, allowedFieldNames) {
+  const rawStatus = summary?.status;
+  const rawField = summary?.field;
+  const status = SOURCE_FIELD_SUMMARY_STATUSES.has(rawStatus)
+    && (rawStatus !== 'single_field' || allowedFieldNames.includes(rawField))
+    ? rawStatus : 'unavailable';
+  const field = status === 'single_field' ? rawField : null;
+  const safeState = value => SOURCE_FIELD_STATE_CLASSES.has(value) ? value : 'unavailable';
+  const fieldStates = Object.fromEntries(allowedFieldNames.map(name => [
+    name,
+    safeState(summary?.fieldStates?.[name])
+  ]));
+  return Object.freeze({
+    status,
+    field,
+    fieldState: field === null ? null : safeState(summary?.fieldState),
+    fieldStates: Object.freeze(fieldStates)
+  });
+}
+
 function requireRelativeEndpoint(value, label) {
   const isString = typeof value === 'string';
   const containsUnsafeCharacter = isString && Array.from(value).some(character => {
@@ -1488,10 +1520,12 @@ async function runGameClientEngineTurn({
       // and contiguous-cursor checks above. Reuse its R246 projection; do not
       // poll again or retain raw detail/content/account fields in the scorer.
       const observed = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
-      const actorTarget = row => ({
+      const actorTarget = (row, { includeSkill = true } = {}) => ({
         actor: row.actor ? { key: row.actor.key ?? null, side: row.actor.side ?? null } : null,
         target: row.target ? { key: row.target.key ?? null, side: row.target.side ?? null } : null,
-        skill: row.skill ? { name: row.skill.name ?? null } : null,
+        ...(includeSkill ? {
+          skill: row.skill ? { name: row.skill.name ?? null } : null
+        } : {}),
         logId: row.logId,
         temporalScope: row.temporalScope ?? null
       });
@@ -1509,11 +1543,20 @@ async function runGameClientEngineTurn({
           temporalScope: row.temporalScope
         })),
         effectObservations: observed.effectObservations.map(row => ({
-          ...actorTarget(row),
-          effect: typeof row.effect === 'string' ? row.effect : null,
-          durationFullTurns: Number.isFinite(row.durationFullTurns) ? row.durationFullTurns : null
+          ...actorTarget(row, { includeSkill: false }),
+          // Preserve only the typed event identity needed by the same-match
+          // hypothesis consumer. Raw details, formulas, names and account
+          // fields remain out of provider input.
+          source: row.source === 'pvp_battle_state.php' ? row.source : null,
+          kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
+          matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
+          effect: row.effect === 'Poison' ? 'Poison' : null,
+          effectSource: projectSourceFieldSummary(row.effectSource, EFFECT_SOURCE_FIELD_NAMES),
+          durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null,
+          durationFullTurnsSource: projectSourceFieldSummary(
+            row.durationFullTurnsSource, DURATION_SOURCE_FIELD_NAMES)
         })),
-        resourceObservations: observed.resourceObservations.map(row => ({
+      resourceObservations: observed.resourceObservations.map(row => ({
           ...actorTarget(row),
           resource: typeof row.resource === 'string' ? row.resource : null,
           before: Number.isFinite(row.before) ? row.before : null,
