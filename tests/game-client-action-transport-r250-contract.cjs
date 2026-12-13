@@ -70,8 +70,8 @@ function battlePayload(overrides = {}) {
     },
     turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
     teams: {
-      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
-      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100 } } }
+      ally: { players_by_num: { '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } },
+      enemy: { players_by_num: { '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100 } } }
     },
     last_log_id: 12,
     new_logs: []
@@ -209,12 +209,12 @@ async function main() {
     viewer,
     teams: {
       ally: { players_by_num: {
-        '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' },
-        '2': { key: 'ally:2', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
+        '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' },
+        '2': { key: 'ally:2', user_id: 'u-2', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
       } },
       enemy: { players_by_num: {
-        '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' },
-        '2': { key: 'enemy:2', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
+        '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' },
+        '2': { key: 'enemy:2', user_id: 'enemy-2', alive: true, hp: 100, hp_max: 100, role: 'Warrior' }
       } }
     }
   });
@@ -1208,6 +1208,62 @@ async function main() {
     matchId: 7001,
     lastLogId: 12
   }), 'GAME_CLIENT_ACTION_NOT_CURRENT_ACTOR_TURN');
+  // The current-turn proof is a same-response identity chain, not a string-coerced
+  // account comparison: page pin, me.user_id, turn.user_id and the unique
+  // turn-key roster row must all name the same supported value and type.
+  const numericIdentityPayload = battlePayload();
+  numericIdentityPayload.me.user_id = 4401;
+  numericIdentityPayload.turn.user_id = 4401;
+  numericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
+  assert.equal(actionTransport.currentManualTurn(numericIdentityPayload, {
+    pageUserId: 4401, myBattleSide: 'ally', expectedMatchId: 7001
+  }).eligible, true, 'matching JSON-number identity fields retain the eligible path');
+
+  const mixedMeIdentityPayload = structuredClone(numericIdentityPayload);
+  mixedMeIdentityPayload.me.user_id = '4401';
+  const mixedMeIdentity = actionTransport.currentManualTurn(mixedMeIdentityPayload, {
+    pageUserId: 4401, myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(mixedMeIdentity.eligible, false,
+    'a text-identical but differently typed me.user_id cannot pass the canonical R245 gate');
+  assert.ok(mixedMeIdentity.reasons.includes('account_identity_mismatch'));
+
+  const mismatchedRosterIdentityPayload = structuredClone(numericIdentityPayload);
+  mismatchedRosterIdentityPayload.teams.ally.players_by_num['1'].user_id = 4402;
+  const mismatchedRosterIdentity = actionTransport.currentManualTurn(mismatchedRosterIdentityPayload, {
+    pageUserId: 4401, myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(mismatchedRosterIdentity.eligible, false,
+    'the row mapped by turn.key must also identify the pinned viewer');
+  assert.ok(mismatchedRosterIdentity.reasons.includes('turn_roster_user_identity_mismatch'));
+
+  const mixedRosterIdentityPayload = structuredClone(numericIdentityPayload);
+  mixedRosterIdentityPayload.teams.ally.players_by_num['1'].user_id = '4401';
+  const mixedRosterIdentity = actionTransport.currentManualTurn(mixedRosterIdentityPayload, {
+    pageUserId: 4401, myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(mixedRosterIdentity.eligible, false,
+    'a text-identical but differently typed roster user_id cannot pass R245');
+
+  const unsafeNumericIdentityPayload = structuredClone(numericIdentityPayload);
+  const unsafeUserId = Number.MAX_SAFE_INTEGER + 1;
+  unsafeNumericIdentityPayload.me.user_id = unsafeUserId;
+  unsafeNumericIdentityPayload.turn.user_id = unsafeUserId;
+  unsafeNumericIdentityPayload.teams.ally.players_by_num['1'].user_id = unsafeUserId;
+  const unsafeNumericIdentity = actionTransport.currentManualTurn(unsafeNumericIdentityPayload, {
+    pageUserId: unsafeUserId, myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(unsafeNumericIdentity.eligible, false,
+    'unsafe JavaScript integers cannot be used as current-viewer account identities');
+
+  const missingRosterIdentityPayload = structuredClone(numericIdentityPayload);
+  delete missingRosterIdentityPayload.teams.ally.players_by_num['1'].user_id;
+  const missingRosterIdentity = actionTransport.currentManualTurn(missingRosterIdentityPayload, {
+    pageUserId: 4401, myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(missingRosterIdentity.eligible, false,
+    'a missing mapped roster identity cannot complete the current-turn proof');
+
   const missingTurnKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'missing:1' }
   });
@@ -1512,8 +1568,8 @@ async function main() {
 
   const teamRoster = {
     ally: { players_by_num: {
-      '1': { key: 'ally:1', alive: true, hp: 100 },
-      '2': { key: 'ally:2', alive: true, hp: 100 }
+      '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100 },
+      '2': { key: 'ally:2', user_id: 'u-2', alive: true, hp: 100 }
     } },
     enemy: { players_by_num: {
       '1': { key: 'enemy:1', alive: true, hp: 100 }
