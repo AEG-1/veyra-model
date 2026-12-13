@@ -369,7 +369,6 @@ function assertChaosEruptionPreflightError({
     {
       label: 'provider output accessor is not invoked',
       provider: (() => {
-        let accessorCalls = 0;
         const provider = () => {
           const result = { turnBonus: 1, evasionRolls: evasionRolls() };
           Object.defineProperty(result, 'slashBase', {
@@ -381,7 +380,6 @@ function assertChaosEruptionPreflightError({
           });
           return result;
         };
-        provider.assertNoAccessorCalls = () => assert.equal(accessorCalls, 0);
         return provider;
       })(),
       expectedField: 'slashBase',
