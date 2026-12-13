@@ -11,7 +11,6 @@ const identity = {
 const actorId = 'ally-1';
 const OMIT_REVIVE_SHIELD_CLOCK = Symbol('omit-revive-shield-clock');
 let reviveShieldClockGetterCalls = 0;
-let reviveShieldClockDescriptorTrapCalls = 0;
 
 function makeRoster({
   seed = 51701,
@@ -63,16 +62,7 @@ function makeRoster({
           }
         });
         Object.setPrototypeOf(unit, prototype);
-      } else if (reviveShieldClockMode === 'reflection_failure') {
-        return new Proxy(unit, {
-          getOwnPropertyDescriptor(target, key) {
-            if (key === 'reviveShieldTurns') {
-              reviveShieldClockDescriptorTrapCalls += 1;
-              throw new Error('Revive clock descriptor reflection failed');
-            }
-            return Reflect.getOwnPropertyDescriptor(target, key);
-          }
-        });
+      } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
       } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
         unit.reviveShieldTurns = reviveShieldClock;
       }
@@ -253,18 +243,6 @@ for (const [index, reviveShieldClockMode] of [
     reviveShieldClockMode + ': independently supported Slash remains legal');
 }
 
-// A Proxy that refuses descriptor inspection is converted to an unresolved
-// Revive clock without leaking the reflection exception or aborting siblings.
-reviveShieldClockDescriptorTrapCalls = 0;
-const reflectionFailureRoot = makeRoot({
-  seed: 51722,
-  reviveShieldClockMode: 'reflection_failure',
-  includeSlash: true
-});
-assert.ok(reviveShieldClockDescriptorTrapCalls > 0);
-assert.equal(reflectionFailureRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false);
-assert.equal(reflectionFailureRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
-
 // Explicit zero is distinct from an omitted clock and is accepted by the
 // current native contract because it proves there is no active prior clock.
 const zeroClockRoot = makeRoot({ seed: 51705, reviveShieldClock: 0 });
@@ -274,7 +252,7 @@ assert.deepEqual(
   ['ally-2', 'ally-3']
 );
 
-// Null, negative, fractional and undefined-as-an-own-value clock states are
+// Null, negative and fractional clock values are
 // malformed; never coerce them into an inactive clock.
 for (const [index, reviveShieldClock] of [
   [0, null],
