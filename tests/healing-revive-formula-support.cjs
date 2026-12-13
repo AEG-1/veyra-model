@@ -1493,14 +1493,15 @@ async function main() {
             : field === 'healMultiplierStage' ? 'pre_poison' : 'synthetic-inherited-source';
       }
     });
-    const options = Object.assign(Object.create(prototype), {
+    const options = {
       rate: 0.05,
       healMultiplier: 1.3,
       healMultiplierComplete: true,
       healMultiplierStage: 'pre_poison',
       source: 'synthetic-own-source'
-    });
+    };
     delete options[field];
+    Object.setPrototypeOf(options, prototype);
     const before = structuredClone(target);
     assert.throws(() => api.effects.applySkillHeal(target, options),
       error => error.code === 'STRATEGY_HEAL_OPTIONS_INVALID' && error.field === field);
