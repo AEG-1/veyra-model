@@ -67,7 +67,7 @@ function battlePayload(logs, lastLogId) {
 
 function timeoutThenActionRows() {
   return [
-    { id: 1, kind: 'system', content: 'Hero Alpha takes the turn.' },
+    { id: 1, kind: 'turn', content: 'Hero Alpha takes the turn.' },
     { id: 2, kind: 'system', content: 'Hero Alpha runs out of time and lets the battle AI act.' },
     {
       id: 3,
