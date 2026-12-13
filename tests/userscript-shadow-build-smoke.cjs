@@ -342,6 +342,7 @@ async function runScenario({
   const intervals = new Map();
   let rejectedStateReads = 0;
   let capturedBoundaryTransport = null;
+  const capturedBoundaryBaseTransports = [];
   let releaseSubmitBoundary = null;
   let signalSubmitBoundaryReached = null;
   const submitBoundaryGate = new Promise(resolve => {
@@ -483,7 +484,9 @@ async function runScenario({
         return builtInput;
       }
     });
-    if (asyncLifecycle === 'stop_during_submit_boundary') {
+    if (asyncLifecycle === 'stop_during_submit_boundary'
+        || asyncLifecycle === 'navigate_during_submit_boundary'
+        || asyncLifecycle === 'stop_restart_submit_boundary') {
       const realTransportFactory = canonicalEngineApi.createGameClientActionTransport
         .bind(canonicalEngineApi);
       const realAutoPlayerFactory = canonicalEngineApi.createGameClientAutoPlayer
@@ -491,6 +494,7 @@ async function runScenario({
       Object.defineProperty(syntheticEngineApi, 'createGameClientActionTransport', {
         value: options => {
           const baseTransport = realTransportFactory(options);
+          capturedBoundaryBaseTransports.push(baseTransport);
           const transport = Object.create(baseTransport);
           Object.defineProperty(transport, 'submit', {
             value: async () => {
@@ -585,31 +589,108 @@ async function runScenario({
         'the replacement shadow session has its own active generation');
     };
 
-    if (asyncLifecycle === 'stop_during_submit_boundary') {
+    if (asyncLifecycle === 'stop_during_submit_boundary'
+        || asyncLifecycle === 'navigate_during_submit_boundary'
+        || asyncLifecycle === 'stop_restart_submit_boundary') {
+      const navigationDuringSubmit = asyncLifecycle === 'navigate_during_submit_boundary';
+      const restartDuringSubmit = asyncLifecycle === 'stop_restart_submit_boundary';
       await waitFor(() => installed.getStatus().lastResult?.status === 'shadow_only',
         'the existing installed-userscript scenario must complete its ordinary GET-only shadow assessment');
       assert.ok(capturedBoundaryTransport,
         'the maintained Engine poller receives the host-owned wrapped transport');
       const stateReadCountBeforeSubmit = fetchCalls.length;
-      const pendingSubmit = capturedBoundaryTransport.submit();
+      const resultBeforeSubmit = installed.getStatus().lastResult;
+      const oldTransport = capturedBoundaryTransport;
+      const oldBaseTransport = capturedBoundaryBaseTransports[0];
+      assert.ok(oldBaseTransport && oldBaseTransport.killSwitch,
+        'the first real R245 transport and its kill switch are captured');
+      const pendingSubmit = oldTransport.submit();
       await submitBoundaryReached;
       assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
         'the simulated async submit gap has not reached the injected fetch seam');
-      stopButton.click();
-      assert.equal(installed.getStatus().shadowRunning, false,
-        'the real installed panel Stop control invalidates the session during the submit gap');
-      assert.equal(installed.getStatus().killSwitchEngaged, true,
-        'the real R245 transport kill switch is engaged before the delayed continuation resumes');
-      releaseSubmitBoundary();
-      await assert.rejects(pendingSubmit, error => {
-        assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
-          'the host session-generation guard rejects the stale submit continuation');
-        return true;
-      });
-      assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
-        'the resumed continuation cannot reach even the same-origin GET sentinel');
-      assert.equal(installed.getStatus().requestSent, false,
-        'the stopped continuation reports no action request sent');
+      if (navigationDuringSubmit) {
+        location.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
+        releaseSubmitBoundary();
+        await assert.rejects(pendingSubmit, error => {
+          assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
+            'the host page-context guard rejects the stale submit continuation');
+          return true;
+        });
+        await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+          'navigation during the submit gap publishes only the fixed page-context diagnostic');
+      } else if (restartDuringSubmit) {
+        stopAndRestart();
+        const replacementTransport = capturedBoundaryTransport;
+        const replacementBaseTransport = capturedBoundaryBaseTransports[1];
+        assert.ok(replacementTransport && replacementBaseTransport,
+          'the replacement generation constructs a fresh host transport');
+        assert.notEqual(replacementTransport, oldTransport,
+          'the new shadow generation does not reuse the stopped host transport');
+        assert.notEqual(replacementBaseTransport, oldBaseTransport,
+          'the new shadow generation owns a distinct R245 transport');
+        assert.equal(oldBaseTransport.killSwitch.snapshot().engaged, true,
+          'Stop leaves the old generation transport kill switch engaged');
+        assert.equal(installed.getStatus().shadowRunning, true,
+          'the replacement generation is active while the old submit remains suspended');
+        assert.equal(installed.getStatus().lastResult, null,
+          'the replacement generation clears the previous generation assessment');
+        assert.equal(fetchCalls.length, stateReadCountBeforeSubmit + 1,
+          'the replacement generation performs exactly one independent state GET');
+        await waitFor(() => installed.getStatus().lastResult?.status === 'shadow_only'
+          || installed.getStatus().lastError,
+        'the replacement generation completes its own state assessment');
+        assert.equal(installed.getStatus().lastError, null,
+          'the replacement generation completes without inheriting the old submit error');
+        releaseSubmitBoundary();
+        await assert.rejects(pendingSubmit, error => {
+          assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
+            'the old generation submit is rejected after the replacement generation is already running');
+          return true;
+        });
+        assert.equal(fetchCalls.length, stateReadCountBeforeSubmit + 1,
+          'the stale old continuation cannot reach its GET sentinel after restart');
+        assert.equal(oldBaseTransport.killSwitch.snapshot().engaged, true);
+        assert.equal(replacementBaseTransport.killSwitch.snapshot().engaged, true,
+          'the replacement R245 transport remains independently fail-closed');
+        assert.equal(installed.getStatus().shadowRunning, true,
+          'the old continuation cannot stop the replacement shadow generation');
+        assert.equal(installed.getStatus().lastError, null,
+          'the old continuation cannot publish an error into the replacement generation');
+        assert.equal(installed.getStatus().lastResult?.status, 'shadow_only',
+          'the replacement generation keeps its own completed assessment');
+      } else {
+        stopButton.click();
+        assert.equal(installed.getStatus().shadowRunning, false,
+          'the real installed panel Stop control invalidates the session during the submit gap');
+        assert.equal(installed.getStatus().killSwitchEngaged, true,
+          'the real R245 kill switch is engaged before the delayed continuation resumes');
+        releaseSubmitBoundary();
+        await assert.rejects(pendingSubmit, error => {
+          assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
+            'the host session-generation guard rejects the stale submit continuation');
+          return true;
+        });
+      }
+      if (!restartDuringSubmit) {
+        assert.equal(installed.getStatus().shadowRunning, false,
+          'Stop or navigation invalidates the live session before the async continuation settles');
+        assert.equal(installed.getStatus().killSwitchEngaged, true,
+          'Stop or navigation engages and retains the real R245 transport kill switch');
+        assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
+          'the resumed continuation cannot reach even the same-origin GET sentinel');
+        assert.equal(installed.getStatus().requestSent, false,
+          'the invalidated continuation reports no action request sent');
+      } else {
+        assert.equal(installed.getStatus().requestSent, false,
+          'the replacement generation still reports no action request sent');
+      }
+      if (navigationDuringSubmit) {
+        assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+        assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
+          'navigation diagnostics disclose no page URL, match or account values');
+        assert.deepEqual(installed.getStatus().lastResult, resultBeforeSubmit,
+          'navigation during the submit gap cannot replace the prior assessment with a stale continuation result');
+      }
     } else if (asyncLifecycle === 'stop_restart_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the first session must have an unresolved state GET before Stop');
@@ -842,13 +923,16 @@ async function runScenario({
       assert.fail(`unknown async lifecycle scenario: ${asyncLifecycle}`);
     }
 
-    if (asyncLifecycle === 'navigate_during_get' || asyncLifecycle === 'navigate_during_engine_input') {
+    if (asyncLifecycle === 'navigate_during_get' || asyncLifecycle === 'navigate_during_engine_input'
+        || asyncLifecycle === 'navigate_during_submit_boundary') {
       await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
         'the installed host must publish its fixed navigation diagnostic');
       assert.equal(installed.getStatus().shadowRunning, false,
         'the navigated pinned session remains stopped');
-      assert.equal(installed.getStatus().lastResult, null,
-        'no candidate or result is published from a different page context');
+      if (asyncLifecycle !== 'navigate_during_submit_boundary') {
+        assert.equal(installed.getStatus().lastResult, null,
+          'no candidate or result is published from a different page context before the initial assessment completes');
+      }
     } else if (asyncLifecycle === 'timeout_abort_after_stop') {
       assert.equal(installed.getStatus().shadowRunning, false);
       assert.equal(installed.getStatus().lastError, null,
@@ -875,7 +959,8 @@ async function runScenario({
   const expectedStateReadCount = asyncLifecycle === 'retry_backoff'
     ? stateReadFailures + 1
     : asyncLifecycle === 'timeout_abort_retry' || asyncLifecycle === 'stop_restart_get'
-      || asyncLifecycle === 'stop_restart_engine_input' ? 2 : 1;
+      || asyncLifecycle === 'stop_restart_engine_input'
+      || asyncLifecycle === 'stop_restart_submit_boundary' ? 2 : 1;
   assert.equal(fetchCalls.length, expectedStateReadCount,
     asyncLifecycle === 'retry_backoff'
       ? 'the installed reconnect scenario performs the declared failures plus one successful recovery read'
@@ -905,8 +990,10 @@ async function runScenario({
         'the surfaced actor-mapping status never discloses raw identity values');
     }
   } else if (expectedStatus === 'page_context_changed') {
-    assert.equal(observedStatus.lastResult, null,
-      'a changed pinned page cannot produce a decision');
+    if (asyncLifecycle !== 'navigate_during_submit_boundary') {
+      assert.equal(observedStatus.lastResult, null,
+        'a changed pinned page cannot produce a decision before initial assessment completes');
+    }
     assert.equal(observedStatus.lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
       'navigation produces the fixed page-context diagnostic');
     assert.deepEqual(Object.keys(observedStatus.lastError || {}).sort(), ['code'],
@@ -980,8 +1067,10 @@ async function runScenario({
     assert.equal(installed.getStatus().requestSent, false,
       'an unbound current-turn actor stops before any action request');
   } else if (expectedStatus === 'page_context_changed') {
-    assert.equal(installed.getStatus().lastResult, null,
-      'a page navigation during asynchronous work cannot publish a candidate');
+    if (asyncLifecycle !== 'navigate_during_submit_boundary') {
+      assert.equal(installed.getStatus().lastResult, null,
+        'a page navigation before initial assessment cannot publish a candidate');
+    }
     assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
     assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code']);
     assert.equal(installed.getStatus().shadowRunning, false);
@@ -1481,6 +1570,34 @@ async function main() {
   });
   assert.equal(stopDuringSubmitBoundary.fetchCalls.length, 1,
     'the test observes only the real initial battle-state GET; the post-Stop sentinel never fetches');
+
+  // Navigation during the same async gap must trip the page/match pin at the
+  // host-owned fetch seam before even a read-only GET sentinel can run.
+  const navigateDuringSubmitBoundary = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    expectedStatus: 'page_context_changed',
+    asyncLifecycle: 'navigate_during_submit_boundary'
+  });
+  assert.equal(navigateDuringSubmitBoundary.fetchCalls.length, 1,
+    'navigation during submit observes only the initial state GET; the stale continuation never fetches');
+
+  // A stale submit continuation from an old generation must remain invalid
+  // even after a replacement shadow session has started and completed a new GET.
+  const stopRestartDuringSubmitBoundary = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    expectedStatus: 'shadow_only',
+    asyncLifecycle: 'stop_restart_submit_boundary'
+  });
+  assert.equal(stopRestartDuringSubmitBoundary.fetchCalls.length, 2,
+    'the old submit sentinel is blocked while the replacement generation issues exactly one state GET');
 
   // Power Slash is in every canonical class kit. R182 directly covers its
   // 5v5 readiness pairing for the explicitly supplied Rage resource; the
