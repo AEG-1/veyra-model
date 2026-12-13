@@ -143,6 +143,26 @@ const truthyFlagOnly = evaluateTerminalState({
 });
 assert.equal(truthyFlagOnly.winnerSide, 'enemy');
 
+// A side absent from the roster is missing input, not an eliminated side.
+// Preserve a terminal winner only when both side partitions are represented,
+// including defeated rows for a side that has been eliminated.
+for (const incompleteRoster of [
+  [{ side: 'ally', alive: true, hp: 10 }],
+  [{ side: 'enemy', alive: true, hp: 10 }],
+  [
+    { side: 'ally', alive: true, hp: 10 },
+    { side: 'ally', alive: false, hp: 0 }
+  ]
+]) {
+  assert.throws(
+    () => evaluateTerminalState({ combatants: incompleteRoster }),
+    error => error.code === 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING'
+  );
+}
+
+// Captured terminal outcomes remain independently authoritative.
+assert.equal(knownOutcome(capturedWinner).winnerSide, 'enemy');
+
 assert.throws(() => evaluateTerminalState({ combatants: [] }), /nonempty array/);
 assert.throws(() => evaluateTerminalState({ combatants: null }), /nonempty array/);
 assert.throws(() => evaluateTerminalState({ combatants: [{ side: 'spectator', alive: true, hp: 1 }] }), /side ally\|enemy/);
