@@ -189,7 +189,7 @@ function summarizeSide(units, prefix) {
     [`${prefix}.stun_turns_sum`]: units.reduce((sum, unit) => sum + unit.stunTurns, 0),
     [`${prefix}.debuff_count_sum`]: units.reduce((sum, unit) => sum + unit.debuffCount, 0),
     [`${prefix}.frostfire_remaining_sum`]: units.reduce((sum, unit) => sum + unit.frostfireRemaining, 0),
-    [`${prefix}.units_with_poison`]: count(unit => unit.poisonTurns > 0),
+    [`${prefix}.units_with_poison`]: count(unit => unit.poisonActive),
     [`${prefix}.units_with_bleed`]: count(unit => unit.bleedStackTurns > 0),
     [`${prefix}.units_with_burn`]: count(unit => unit.burnTurns > 0),
     [`${prefix}.units_with_stun`]: count(unit => unit.stunTurns > 0),
@@ -269,7 +269,37 @@ function normalizeUnit(unit, index) {
   }
   const tokens = finiteNonnegative(unit.tokens, `observation.units[${index}].tokens`, { optional: true });
   const damageDealt = finiteNonnegative(unit.damageDealt, `observation.units[${index}].damageDealt`, { optional: true });
-  const poisonTurns = finiteNonnegative(unit.poisonTurns ?? 0, `observation.units[${index}].poisonTurns`);
+  const hasPoisonTurns = Object.prototype.hasOwnProperty.call(unit, 'poisonTurns');
+  const hasPoisonedFlag = Object.prototype.hasOwnProperty.call(unit, 'poisoned');
+  const turnsDescriptor = Object.getOwnPropertyDescriptor(unit, 'poisonTurns');
+  const poisonedDescriptor = Object.getOwnPropertyDescriptor(unit, 'poisoned');
+  if ((!turnsDescriptor && 'poisonTurns' in unit) || (turnsDescriptor
+      && !Object.prototype.hasOwnProperty.call(turnsDescriptor, 'value'))
+      || (!poisonedDescriptor && 'poisoned' in unit) || (poisonedDescriptor
+        && !Object.prototype.hasOwnProperty.call(poisonedDescriptor, 'value'))) {
+    const error = new TypeError(`observation.units[${index}] Poison state must use own data properties`);
+    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
+    throw error;
+  }
+  const poisonTurns = finiteNonnegative(hasPoisonTurns ? turnsDescriptor.value : 0,
+    `observation.units[${index}].poisonTurns`);
+  if (hasPoisonTurns && !Number.isSafeInteger(poisonTurns)) {
+    const error = new TypeError(`observation.units[${index}].poisonTurns must be a nonnegative integer`);
+    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
+    throw error;
+  }
+  const poisoned = hasPoisonedFlag ? poisonedDescriptor.value : undefined;
+  if (hasPoisonedFlag && typeof poisoned !== 'boolean') {
+    const error = new TypeError(`observation.units[${index}].poisoned must be boolean`);
+    error.code = 'STRATEGIC_VALUE_POISON_STATE_INVALID';
+    throw error;
+  }
+  if (hasPoisonTurns && hasPoisonedFlag && ((poisonTurns > 0) !== poisoned)) {
+    const error = new TypeError(`observation.units[${index}] Poison counter and boolean state disagree`);
+    error.code = 'STRATEGIC_VALUE_POISON_STATE_CONFLICT';
+    throw error;
+  }
+  const poisonActive = hasPoisonTurns ? poisonTurns > 0 : hasPoisonedFlag && poisoned;
   const bleedStacks = finiteNonnegative(unit.bleedStacks ?? 0, `observation.units[${index}].bleedStacks`);
   const bleedTurns = finiteNonnegative(unit.bleedTurns ?? 0, `observation.units[${index}].bleedTurns`);
   const burnTurns = finiteNonnegative(unit.burnTurns ?? 0, `observation.units[${index}].burnTurns`);
@@ -289,6 +319,7 @@ function normalizeUnit(unit, index) {
     tokens,
     damageDealt,
     poisonTurns,
+    poisonActive,
     bleedStackTurns: bleedStacks * bleedTurns,
     burnTurns,
     stunTurns,
