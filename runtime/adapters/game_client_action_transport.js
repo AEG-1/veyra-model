@@ -1250,12 +1250,16 @@ function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
   const skillNames = metadata?.runtimeInventory?.skillNames;
   const dispositions = metadata?.skillDispositionReport;
   if (!Array.isArray(skillNames) || !Array.isArray(dispositions)
-      || skillNames.length === 0 || dispositions.length !== skillNames.length) return null;
+      || skillNames.length === 0 || new Set(skillNames).size !== skillNames.length) return null;
 
-  const legalRows = dispositions.filter(row => row?.status === 'legal_candidates');
-  const excludedRows = dispositions.filter(row => row?.status === 'excluded');
-  if (legalRows.length + excludedRows.length !== dispositions.length
-      || legalRows.length === 0 || legalRows.length + excludedRows.length !== skillNames.length) return null;
+  // Disposition reports can include catalog rows outside the live me.skills
+  // inventory. Only the exact inventory names participate in this receipt.
+  const dispositionByName = new Map(dispositions.map(row => [String(row?.skillName ?? ''), row]));
+  const inventoryRows = skillNames.map(name => dispositionByName.get(String(name)));
+  if (inventoryRows.some(row => !row)) return null;
+  const legalRows = inventoryRows.filter(row => row?.status === 'legal_candidates');
+  const excludedRows = inventoryRows.filter(row => row?.status === 'excluded');
+  if (legalRows.length + excludedRows.length !== inventoryRows.length || legalRows.length === 0) return null;
 
   let candidateActionCount = 0;
   let evaluatedTargetEntries = 0;
