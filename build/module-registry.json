@@ -348,8 +348,8 @@
       "id": "src/core/terminal_state.js",
       "oldId": "src/terminal_state.js",
       "type": "js",
-      "bytes": 2356,
-      "sha256": "fdce24515eae4e8d93a2306cdce8b05b6279b5d123a8afd6e75a82ec29e2300d"
+      "bytes": 2685,
+      "sha256": "0d205d16384ecd3e0288fb0e322e58a88668dabeb652467de5f0e9019b2432ae"
     },
     {
       "id": "src/core/turn_scheduler.js",
