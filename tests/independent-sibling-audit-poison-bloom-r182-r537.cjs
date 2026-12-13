@@ -222,6 +222,51 @@ assert.equal(unknownEffectResult.procs[0].applied.status,'unsupported_proc_effec
 assert.equal(unknownEffectResult.procs[0].applied.effect,'future_unmodelled_proc');
 assert.equal(unknownEffectResult.procs[0].effect,'future_unmodelled_proc');
 
+for (const invalidRecipient of ['defedner', '']) {
+ const exchange=makeStatusProcExchange();
+ assert.throws(()=>exchange.run([{
+  effect:'poison',name:'invalid-recipient-string',chance:1,
+  recipient:invalidRecipient,duration:2
+ }]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='recipient');
+ exchange.assertUnchanged();
+}
+
+let recipientGetterCalls=0;
+let recipientCoercionCalls=0;
+const hostileRecipient={};
+Object.defineProperty(hostileRecipient,'nested',{
+ enumerable:true,get(){recipientGetterCalls+=1;return 'not-read';}
+});
+Object.defineProperty(hostileRecipient,Symbol.toPrimitive,{
+ get(){
+  recipientGetterCalls+=1;
+  return ()=>{recipientCoercionCalls+=1;throw new Error('recipient coercion must not execute');};
+ }
+});
+const objectRecipientExchange=makeStatusProcExchange();
+assert.throws(()=>objectRecipientExchange.run([{
+ effect:'poison',name:'invalid-object-recipient',chance:1,
+ recipient:hostileRecipient,duration:2
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='recipient');
+assert.equal(recipientGetterCalls,0,'object-valued recipient selectors must not be inspected');
+assert.equal(recipientCoercionCalls,0,'recipient selectors must never coerce caller objects');
+objectRecipientExchange.assertUnchanged();
+
+function assertRecipientRoute(recipientProperty, expectedRecipient) {
+ const exchange=makeStatusProcExchange();
+ const proc={effect:'poison',name:'recipient-route',chance:1,duration:2,...recipientProperty};
+ const result=exchange.run([proc]);
+ assert.equal(result.procs[0].recipientId,expectedRecipient==='attacker'
+  ?exchange.attacker.id:exchange.defender.id);
+ assert.equal(exchange.attacker.poisonTurns,expectedRecipient==='attacker'?2:0);
+ assert.equal(exchange.defender.poisonTurns,expectedRecipient==='defender'?2:0);
+}
+assertRecipientRoute({recipient:'attacker'},'attacker');
+assertRecipientRoute({recipient:'defender'},'defender');
+// Missing and nullish selectors retain the legacy defender fallback.
+assertRecipientRoute({},'defender');
+assertRecipientRoute({recipient:null},'defender');
+
 let effectGetterCalls=0;
 let effectCoercionCalls=0;
 const hostileEffect={};
