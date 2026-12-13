@@ -533,7 +533,7 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
   const defaults = createCaptureBackedActionResolvers();
   for (const [name, resolver] of Object.entries(defaults)) {
     Object.defineProperty(effective, name, {
-      value: resolver, enumerable: true, writable: false, configurable: false
+      value: resolver, enumerable: true, writable: true, configurable: true
     });
   }
   for (const table of resolverTables) {
@@ -556,7 +556,7 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
         throw new TypeError(`actionResolvers.${key} must be an enumerable own data property containing a function`);
       }
       Object.defineProperty(effective, key, {
-        value: descriptor.value, enumerable: true, writable: false, configurable: false
+        value: descriptor.value, enumerable: true, writable: true, configurable: true
       });
     }
   }
