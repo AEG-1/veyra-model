@@ -784,7 +784,12 @@ function applyHeal(target, amount, { poisoned, source = 'heal' } = {}) {
   if (!(amount >= 0) || !Number.isFinite(amount)) throw new TypeError('Heal must be finite and non-negative');
   if (!target.alive) return { source, input: amount, healed: 0, ignored: true };
   const poisonReductionActive = poisoned === undefined ? isPoisonActive(target) : poisoned;
-  const effective = amount * (poisonReductionActive ? 0.5 : 1) * (target.miracleThreadHealCut > 0 ? 0.5 : 1);
+  const miracleThreadHealCut = inspectMiracleThreadHealCut(target, {
+    required: false, writable: false, rejectInherited: true,
+    errorCode: 'STRATEGY_HEAL_STATUS_STATE_INVALID',
+    errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter'
+  });
+  const effective = amount * (poisonReductionActive ? 0.5 : 1) * (miracleThreadHealCut > 0 ? 0.5 : 1);
   const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + effective);
   return { source, input: amount, healed: target.hp - before, hpBefore: before, hpAfter: target.hp };
 }
@@ -926,18 +931,13 @@ function applySkillHeal(target, options = undefined) {
     error.field = 'poisonTurns|poisoned';
     throw error;
   }
-  if (!Object.prototype.hasOwnProperty.call(target, 'miracleThreadHealCut')) {
-    const error = new Error('Skill Heal requires explicit recipient Miracle Thread reduction state');
-    error.code = 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE';
-    error.field = 'miracleThreadHealCut';
-    throw error;
-  }
-  if (!Number.isInteger(target.miracleThreadHealCut) || target.miracleThreadHealCut < 0) {
-    const error = new Error('Skill Heal requires a nonnegative integer miracleThreadHealCut counter');
-    error.code = 'STRATEGY_HEAL_STATUS_STATE_INVALID';
-    error.field = 'miracleThreadHealCut';
-    throw error;
-  }
+  const miracleThreadHealCut = inspectMiracleThreadHealCut(target, {
+    required: true, writable: false, rejectInherited: true,
+    errorCode: 'STRATEGY_HEAL_STATUS_STATE_INVALID',
+    missingCode: 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE',
+    errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter',
+    missingMessage: 'Skill Heal requires explicit recipient Miracle Thread reduction state'
+  });
   if (typeof healMultiplier !== 'number' || !Number.isFinite(healMultiplier) || healMultiplier <= 0
       || healMultiplierComplete !== true || healMultiplierStage !== 'pre_poison') {
     const error = new Error('Skill Heal requires a complete positive state-derived pre_poison healMultiplier; no neutral default is assumed');
@@ -949,7 +949,7 @@ function applySkillHeal(target, options = undefined) {
   const amplifiedHeal = jsRound(rawHeal * healMultiplier);
   const poisoned = poisonStatus.hasTurnCounter
     ? poisonStatus.turns > 0 : poisonStatus.poisoned === true;
-  const miracleThreadReduced = Number(target.miracleThreadHealCut || 0) > 0;
+  const miracleThreadReduced = miracleThreadHealCut > 0;
   const afterPoison = poisoned ? jsRound(amplifiedHeal * 0.5) : amplifiedHeal;
   const appliedInput = miracleThreadReduced ? jsRound(afterPoison * 0.5) : afterPoison;
   const applied = applyLoggedHeal(target, { healed: appliedInput, source });
@@ -1575,6 +1575,8 @@ function chaosRecoveryTicks(owner, rate = null, { healMultipliers = null } = {})
   owner.chaosRecoveryChains = owner.chaosRecoveryChains || [];
   if (!owner.alive || !owner.chaosRecoveryChains.length) return [];
   const events = [];
+  let miracleThreadHealCut = 0;
+  let miracleThreadSnapshotCaptured = false;
   for (const [chainIndex, chain] of owner.chaosRecoveryChains.entries()) {
     if (chain.turns <= 0) continue;
     const selectedRate = rate == null ? chain.rate : rate;
@@ -1598,7 +1600,17 @@ function chaosRecoveryTicks(owner, rate = null, { healMultipliers = null } = {})
     const amplifiedHeal = jsRound(rawHeal * selectedMultiplier);
     const poisonReduced = isPoisonActive(owner);
     const afterPoison = poisonReduced ? jsRound(amplifiedHeal * 0.5) : amplifiedHeal;
-    const miracleThreadReduced = owner.miracleThreadHealCut > 0;
+    // Snapshot the read-only counter before the first HP/chain write and reuse
+    // the detached value across every eligible chain in this tick.
+    if (!miracleThreadSnapshotCaptured) {
+      miracleThreadHealCut = inspectMiracleThreadHealCut(owner, {
+        required: false, writable: false, rejectInherited: true,
+        errorCode: 'STRATEGY_HEAL_STATUS_STATE_INVALID',
+        errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter'
+      });
+      miracleThreadSnapshotCaptured = true;
+    }
+    const miracleThreadReduced = miracleThreadHealCut > 0;
     const appliedInput = miracleThreadReduced ? jsRound(afterPoison * 0.5) : afterPoison;
     const healed = applyLoggedHeal(owner, { healed: appliedInput, source: 'Chaos Recovery' });
     chain.turns--;
@@ -3129,11 +3141,20 @@ function consumeStunOnOwnerTurn(unit) {
   unit.stunTurns = Math.max(0, unit.stunTurns - 1);
   return { skipped: true, remaining: unit.stunTurns };
 }
-function inspectMiracleThreadHealCut(unit) {
+function inspectMiracleThreadHealCut(unit, {
+  required = true,
+  writable = true,
+  rejectInherited = false,
+  errorCode = 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID',
+  missingCode = errorCode,
+  errorMessage = 'Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property',
+  missingMessage = errorMessage
+} = {}) {
   const field = 'miracleThreadHealCut';
   const fail = reason => {
-    const error = new TypeError('Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property');
-    error.code = 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID';
+    const missing = reason === 'missing_own_data' && required;
+    const error = new Error(missing ? missingMessage : errorMessage);
+    error.code = missing ? missingCode : errorCode;
     error.field = field;
     error.reason = reason;
     throw error;
@@ -3144,9 +3165,37 @@ function inspectMiracleThreadHealCut(unit) {
   } catch (_reflectionError) {
     fail('reflection_failure');
   }
-  if (!descriptor) fail('missing_own_data');
+  if (!descriptor && rejectInherited) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(unit);
+    } catch (_prototypeError) {
+      fail('reflection_failure');
+    }
+    const seen = new Set();
+    while (prototype) {
+      if (seen.has(prototype)) fail('reflection_failure');
+      seen.add(prototype);
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_descriptorError) {
+        fail('reflection_failure');
+      }
+      if (inherited) fail('inherited_value');
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_prototypeError) {
+        fail('reflection_failure');
+      }
+    }
+  }
+  if (!descriptor) {
+    if (!required) return 0;
+    fail('missing_own_data');
+  }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
-  if (descriptor.writable !== true) fail('not_writable');
+  if (writable && descriptor.writable !== true) fail('not_writable');
   const value = descriptor.value;
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     fail('invalid_value');
