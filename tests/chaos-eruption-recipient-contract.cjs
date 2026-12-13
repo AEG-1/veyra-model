@@ -198,6 +198,46 @@ function evasionRolls() {
     'non-Saint targets must not have the Saint-only trigger field inspected');
 }
 
+// Only the own-data outcomes for living Assassins are copied. An unrelated
+// enumerable getter is ignored and never invoked by validation or snapshotting.
+{
+  const owner = combatant('chaos-owner-evasion-own-data-snapshot', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const enemies = makeTargets();
+  let irrelevantGetterCalls = 0;
+  const outcomes = {
+    'enemy-assassin-evaded': true,
+    'enemy-assassin-hit': false
+  };
+  Object.defineProperty(outcomes, 'unrelated-enumerable-outcome', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      irrelevantGetterCalls += 1;
+      throw new Error('PRIVATE_UNRELATED_EVASION_OUTCOME');
+    }
+  });
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  const prepared = lifecycle.prepareActorTurn([owner, ...enemies], owner.id);
+  assert.equal(prepared.skip, false);
+  assert.equal(irrelevantGetterCalls, 0,
+    'unused provider evasion fields must not execute during the snapshot');
+  const evasionEvents = prepared.events.filter(event =>
+    event.phase === 'chaos_eruption' && event.source === 'Chaos Eruption');
+  assert.equal(evasionEvents.find(event => event.targetId === 'enemy-assassin-evaded').evaded, true);
+  assert.equal(evasionEvents.find(event => event.targetId === 'enemy-assassin-hit').evaded, false);
+}
+
 // Duplicate live IDs are just as ambiguous as missing IDs and must reject
 // atomically before the owner starts its Recovery chain.
 {
@@ -466,15 +506,61 @@ function assertChaosEruptionPreflightError({
       expectedField: 'slashBase'
     },
     {
-      label: 'evasion outcome getter failure is normalized',
+      label: 'own Assassin evasion getter is rejected without invocation',
+      provider: (() => {
+        let getterCalls = 0;
+        const provider = () => {
+          const outcomes = {};
+          Object.defineProperty(outcomes, 'PRIVATE_CHAOS_PREFLIGHT_TARGET_1', {
+            enumerable: true,
+            get() {
+              getterCalls += 1;
+              return true;
+            }
+          });
+          return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
+        };
+        provider.afterAssert = () => assert.equal(getterCalls, 0,
+          'an own evasion getter returning Boolean must never execute');
+        return provider;
+      })(),
+      expectedField: 'evasionRolls',
+      expectedTargetIndex: 1,
+      afterAssert: () => {}
+    },
+    {
+      label: 'inherited Assassin evasion Boolean is rejected',
       provider: () => {
-        const outcomes = { PRIVATE_CHAOS_PREFLIGHT_TARGET_0: false };
-        Object.defineProperty(outcomes, 'PRIVATE_CHAOS_PREFLIGHT_TARGET_1', {
-          enumerable: true,
-          get() { throw new Error('PRIVATE_CHAOS_PREFLIGHT_TARGET_1'); }
+        const outcomes = Object.create({
+          PRIVATE_CHAOS_PREFLIGHT_TARGET_1: true
         });
         return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
       },
+      expectedField: 'evasionRolls',
+      expectedTargetIndex: 1
+    },
+    {
+      label: 'Assassin evasion descriptor trap failure is normalized once',
+      provider: (() => {
+        let descriptorTrapCalls = 0;
+        const provider = () => {
+          const outcomes = new Proxy({
+            PRIVATE_CHAOS_PREFLIGHT_TARGET_1: true
+          }, {
+            getOwnPropertyDescriptor(target, key) {
+              if (key === 'PRIVATE_CHAOS_PREFLIGHT_TARGET_1') {
+                descriptorTrapCalls += 1;
+                throw new Error('PRIVATE_CHAOS_PREFLIGHT_TARGET_1');
+              }
+              return Reflect.getOwnPropertyDescriptor(target, key);
+            }
+          });
+          return { slashBase: 10, turnBonus: 1, evasionRolls: outcomes };
+        };
+        provider.afterAssert = () => assert.equal(descriptorTrapCalls, 1,
+          'the failing evasion descriptor trap must be called once');
+        return provider;
+      })(),
       expectedField: 'evasionRolls',
       expectedTargetIndex: 1
     },
@@ -542,7 +628,7 @@ function assertChaosEruptionPreflightError({
     const { afterAssert, ...preflightScenario } = scenario;
     assertChaosEruptionPreflightError({
       ...preflightScenario,
-      afterAssert: afterAssert || (() => {})
+      afterAssert: afterAssert || scenario.provider?.afterAssert || (() => {})
     });
   }
 }
