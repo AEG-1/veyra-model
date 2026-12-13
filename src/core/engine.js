@@ -12,7 +12,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, valid
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
   applyTimedModifier, activeModifier, activeOutgoingDamageModifier, activeAdditiveModifier, activeModifierFrom, advanceApplierAction,
   applyTaunt,
-  cleanseBurnDamagePenalty, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
+  cleanseBurnDamagePenalty, resolveCombatClass, markChaos, isPoisonActive, clericPassive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
 const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
@@ -1323,6 +1323,23 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   } else {
     targetEvent = applyDamage(defender, evaded ? 0 : targetCritDamage, {
       ignoreShield: !!sk.pierce, source: attacker.id || 'attacker', tag: sk.name || 'attack'
+    });
+  }
+  // Cleric Passive is recipient-owned: only HP damage delivered to this
+  // defender counts. An Aegis protector's separate HP loss must not trigger
+  // the protected recipient's passive. Mirror Aegis is explicitly excluded.
+  const clericPassiveIncomingDamage = incomingAegis
+    ? targetEvent.aegisRecipientDealt : targetEvent.dealt;
+  const clericPassiveResult = clericPassive(defender, attacker, {
+    mirror: sk.name === 'Mirror Aegis',
+    incomingDamage: clericPassiveIncomingDamage
+  });
+  if (clericPassiveResult) {
+    riderEvents.push({
+      effect: 'cleric_passive_heal',
+      recipientId: String(defender.id),
+      ...clericPassiveResult,
+      timing: 'after_primary_before_retaliation'
     });
   }
   // Captured rule: an evade cancels the hit but not the exchange retaliation.
