@@ -598,10 +598,14 @@ for (const [label, configure, expectedPath] of [
   const payload = battlePayload();
   const original = payload.teams.enemy.players_by_num['1'];
   let calls = 0;
+  let deepPrototype = Object.create(null);
+  for (let index = 0; index < 130; index += 1) {
+    deepPrototype = Object.create(deepPrototype);
+  }
   const proxy = new Proxy(original, {
     getPrototypeOf() {
       calls += 1;
-      return Object.create(null);
+      return deepPrototype;
     }
   });
   payload.teams.enemy.players_by_num['1'] = proxy;
@@ -610,7 +614,7 @@ for (const [label, configure, expectedPath] of [
     'teams.enemy.players_by_num.1.effects',
     'prototype_depth_limit'
   );
-  assert.ok(calls <= 130, 'prototype traversal must have a fixed upper bound');
+  assert.equal(calls, 1, 'only the proxy boundary should be queried before depth refusal');
 }
 
 // Every remaining array-shape decision on consumed response data uses
