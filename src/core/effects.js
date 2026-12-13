@@ -1075,8 +1075,21 @@ function resolveMeteorAtTurnStart(owner, units) {
   return events;
 }
 
-function fireballSplash(mainDamage, secondaryTargets) {
-  const perTarget = mainDamage * 0.10;
+function fireballSplash(mainDamage, secondaryTargets, splashRate) {
+  if (splashRate === undefined) {
+    const error = new TypeError('Fireball splash requires an explicit configured splashRate');
+    error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_REQUIRED';
+    error.field = 'splashRate';
+    throw error;
+  }
+  if (typeof splashRate !== 'number' || !Number.isFinite(splashRate) || splashRate < 0) {
+    const error = new TypeError('Fireball splashRate must be a finite nonnegative number');
+    error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
+    error.field = 'splashRate';
+    throw error;
+  }
+  if (splashRate === 0) return [];
+  const perTarget = mainDamage * splashRate;
   return secondaryTargets.filter(u => u.alive).map(u => ({
     ...applyDamage(u, perTarget, { source: 'Fireball', tag: 'splash' }),
     targetId: String(u.id)

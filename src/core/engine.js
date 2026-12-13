@@ -116,7 +116,33 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     ? applyResourceTransition({ ...attacker }, resourceTransition)
     : null;
   const sk = getSkill(skill.name, skill);
-  const riders = sk.riders || {};
+  const riders = sk.riders ?? {};
+  if (typeof riders !== 'object' || Array.isArray(riders)) {
+    const error = new TypeError('Skill riders must be an object');
+    error.code = 'STRATEGY_SKILL_RIDERS_INVALID';
+    throw error;
+  }
+  // Validate configured Fireball rate provenance before the attack can mutate
+  // the primary target. The source catalogue supplies an own JSON data field;
+  // inherited/accessor/malformed overrides must not become partial exchanges.
+  const splashRateDescriptor = Object.getOwnPropertyDescriptor(riders, 'splashRate');
+  if (!splashRateDescriptor && 'splashRate' in riders) {
+    const error = new TypeError('Fireball splashRate must be an own data property');
+    error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
+    error.field = 'splashRate';
+    throw error;
+  }
+  if (splashRateDescriptor) {
+    if (!Object.prototype.hasOwnProperty.call(splashRateDescriptor, 'value')
+        || typeof splashRateDescriptor.value !== 'number'
+        || !Number.isFinite(splashRateDescriptor.value) || splashRateDescriptor.value < 0) {
+      const error = new TypeError('Fireball splashRate must be an own finite nonnegative numeric data property');
+      error.code = 'STRATEGY_FIREBALL_SPLASH_RATE_INVALID';
+      error.field = 'splashRate';
+      throw error;
+    }
+  }
+  const configuredSplashRate = splashRateDescriptor?.value;
   // Some captured support riders are conditional outcomes, not deterministic
   // skill defaults. Require an explicit, identity-bound observation from the
   // caller rather than inventing a proc chance or recipient.
@@ -1149,9 +1175,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const shieldAdded = targetEvent.dealt * shieldRate; addShield(attacker, shieldAdded, { source: sk.name || 'skill_damage_shield' });
     riderEvents.push({ effect: 'skill_damage_shield', shieldAdded, rate: shieldRate });
   }
-  if (riders.splashRate && !evaded && targetCritDamage > 0) {
+  if (splashRateDescriptor && !evaded && targetCritDamage > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
-    riderEvents.push(...fireballSplash(targetCritDamage, secondary));
+    riderEvents.push(...fireballSplash(targetCritDamage, secondary, configuredSplashRate));
   }
   if (riders.splashSkillDamageMultiplier && !evaded && damage.stages.afterSkill > 0) {
     const secondary = allCombatants.filter(u => u.side !== attacker.side && u.alive && u.id !== defender.id);
