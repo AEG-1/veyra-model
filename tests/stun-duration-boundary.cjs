@@ -81,10 +81,11 @@ for (const invalidDuration of [0, null, false, NaN, 1.5, '2']) {
 }
 
 
-function applyEngineOathshieldStun(eventKey, overrides = {}) {
+function applyEngineOathshieldStun(eventKey, overrides = {}, configureParticipants = null) {
   const attacker = fighter(eventKey + '-attacker', 'ally');
   const defender = fighter(eventKey + '-defender', 'enemy');
   const ally = fighter(eventKey + '-recipient', 'ally');
+  configureParticipants?.({ attacker, defender, ally });
   const proc = {
     name: 'stun-oathshield-atomicity', chance: 1, effect: 'stun',
     duration: 2, oathshieldRate: 0.12, oathshieldRecipientId: ally.id, ...overrides
@@ -227,6 +228,114 @@ for (const [name, overrides, expectedCode] of [
 
 
 {
+  const eventKey = 'stun-oathshield-chance-zero-does-not-preflight';
+  const outcome = applyEngineOathshieldStun(eventKey, { chance: 0 }, ({ ally }) => {
+    assert.equal(effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+  });
+  const proc = outcome.result.procs.find(row => row.effect === 'stun');
+  assert.equal(proc.triggered, false);
+  assert.equal(proc.applied, null);
+  assert.equal(outcome.ally.oathShieldLayer, null);
+  assert.equal(outcome.attacker.oathShieldCooldown, 0);
+}
+
+{
+  const eventKey = 'stun-oathshield-unknown-chance-does-not-preflight';
+  const outcome = applyEngineOathshieldStun(eventKey, { chance: null }, ({ ally }) => {
+    assert.equal(effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+  });
+  const proc = outcome.result.procs.find(row => row.effect === 'stun');
+  assert.equal(proc.status, 'unknown_probability');
+  assert.equal(proc.triggered, null);
+  assert.equal(proc.applied, null);
+  assert.equal(outcome.ally.oathShieldLayer, null);
+  assert.equal(outcome.attacker.oathShieldCooldown, 0);
+}
+
+{
+  const eventKey = 'stun-oathshield-evaded-does-not-preflight';
+  const outcome = applyEngineOathshieldStun(eventKey, { chance: 1 }, ({ defender, ally }) => {
+    defender.class = 'Assassin';
+    defender.evadeChance = 1;
+    assert.equal(effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+  });
+  const proc = outcome.result.procs.find(row => row.effect === 'stun');
+  assert.equal(outcome.result.damage.evasion.triggered, true);
+  assert.equal(proc.triggered, true);
+  assert.equal(proc.applied, null);
+  assert.equal(outcome.defender.stunTurns, 0);
+  assert.equal(outcome.ally.oathShieldLayer, null);
+  assert.equal(outcome.attacker.oathShieldCooldown, 0);
+}
+
+{
+  const eventKey = 'stun-oathshield-lethal-primary-hit-does-not-preflight';
+  const outcome = applyEngineOathshieldStun(eventKey, { chance: 1 }, ({ defender, ally }) => {
+    defender.hp = 1;
+    defender.alive = true;
+    assert.equal(effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+  });
+  const proc = outcome.result.procs.find(row => row.effect === 'stun');
+  assert.equal(outcome.defender.alive, false);
+  assert.equal(proc.triggered, true);
+  assert.equal(proc.applied, null);
+  assert.equal(outcome.ally.oathShieldLayer, null);
+  assert.equal(outcome.attacker.oathShieldCooldown, 0);
+}
+
+{
+  const eventKey = 'stun-oathshield-inherited-duration';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const proc = Object.assign(Object.create({ duration: 2 }), {
+    name: 'stun-oathshield-inherited-duration',
+    chance: 1,
+    effect: 'stun',
+    oathshieldRate: 0.12,
+    oathshieldRecipientId: ally.id
+  });
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey, rng: new api.triggers.RandomStream(55010),
+    procConfig: [proc], combatants: [attacker, defender, ally],
+    resourceTransition: null, riderOutcomes: {}
+  }), error => error instanceof TypeError
+    && /Stun duration must be a positive integer/.test(error.message));
+  assert.deepEqual([attacker, defender, ally], before);
+}
+
+{
+  const eventKey = 'stun-oathshield-accessor-duration';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  const proc = {
+    name: 'stun-oathshield-accessor-duration',
+    chance: 1,
+    effect: 'stun',
+    oathshieldRate: 0.12,
+    oathshieldRecipientId: ally.id
+  };
+  let getterReads = 0;
+  Object.defineProperty(proc, 'duration', {
+    enumerable: true,
+    get() { getterReads += 1; return 2; }
+  });
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey, rng: new api.triggers.RandomStream(55011),
+    procConfig: [proc], combatants: [attacker, defender, ally],
+    resourceTransition: null, riderOutcomes: {}
+  }), error => error instanceof TypeError
+    && /Stun duration must be a positive integer/.test(error.message));
+  assert.equal(getterReads, 0);
+  assert.deepEqual([attacker, defender, ally], before);
+}
+
+{
   const eventKey = 'stun-oathshield-active-mana-overlap';
   const attacker = fighter(eventKey + '-attacker', 'ally');
   const defender = fighter(eventKey + '-defender', 'enemy');
@@ -251,6 +360,231 @@ for (const [name, overrides, expectedCode] of [
     && error.layers.includes('mana_shield'));
   assert.deepEqual([attacker, defender, ally], before,
     'active Mana Shield overlap must fail during preflight before any exchange participant mutates');
+}
+
+
+{
+  const eventKey = 'stun-oathshield-black-sky-immediate-rain';
+  const baselineAttacker = fighter(eventKey + '-baseline-attacker', 'ally');
+  const baselineDefender = fighter(eventKey + '-baseline-defender', 'enemy');
+  const baselineAlly = fighter(eventKey + '-baseline-recipient', 'ally');
+  const baseline = api.engine.resolveAttack({
+    attacker: baselineAttacker,
+    defender: baselineDefender,
+    skill: { name: 'Black Sky Volley' },
+    eventKey: eventKey + '-baseline',
+    rng: new api.triggers.RandomStream(55120),
+    procConfig: [],
+    combatants: [baselineAttacker, baselineDefender, baselineAlly],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  const primaryDamage = baseline.damage.target.dealt;
+  const baselineRain = baseline.riderEvents.find(row => row.effect === 'black_sky_rain');
+  assert.ok(primaryDamage > 0);
+  assert.ok(baselineRain?.immediate?.dealt > 0,
+    'Black Sky Volley must apply immediate rain damage in the baseline');
+  const defenderHpBeforeRain = primaryDamage
+    + Math.max(1, Math.floor(baselineRain.immediate.dealt / 2));
+
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  defender.hp = defenderHpBeforeRain;
+  defender.alive = true;
+  assert.equal(effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+  const manaBefore = structuredClone(ally.manaShieldLayer);
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Black Sky Volley' }, eventKey,
+    rng: new api.triggers.RandomStream(55120),
+    procConfig: [{
+      name: 'stun-oathshield-black-sky-rain',
+      chance: 1, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: ally.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  const proc = result.procs.find(row => row.effect === 'stun');
+  const rain = result.riderEvents.find(row => row.effect === 'black_sky_rain');
+  assert.equal(result.damage.target.dealt, primaryDamage,
+    'the target must survive the primary hit before immediate rain');
+  assert.ok(rain?.immediate?.dealt > 0);
+  assert.equal(defender.alive, false,
+    'immediate Black Sky rain kills the target before the Stun proc consumer');
+  assert.equal(proc.triggered, true);
+  assert.equal(proc.applied, null);
+  assert.equal(defender.stunTurns, 0);
+  assert.deepEqual(ally.manaShieldLayer, manaBefore);
+  assert.equal(ally.oathShieldLayer, null);
+  assert.equal(attacker.oathShieldCooldown, 0);
+}
+
+
+{
+  const eventKey = 'stun-oathshield-final-wish-post-hit-lethal';
+  const baselineAttacker = fighter(eventKey + '-baseline-attacker', 'ally');
+  const baselineDefender = fighter(eventKey + '-baseline-defender', 'enemy');
+  api.effects.addPoison(baselineDefender, 3);
+  const baseline = api.engine.resolveAttack({
+    attacker: baselineAttacker, defender: baselineDefender,
+    skill: { name: 'Final Wish' }, eventKey: eventKey + '-full-health-baseline',
+    rng: new api.triggers.RandomStream(55123), procConfig: [],
+    combatants: [baselineAttacker, baselineDefender],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  const primaryDamage = baseline.damage.target.dealt;
+  const burst = baseline.riderEvents.find(row => row.triggered === true
+    && typeof row.dealt === 'number');
+  assert.ok(primaryDamage > 0 && burst?.dealt > 0,
+    'Final Wish baseline must expose both primary and poison-burst HP damage');
+
+  const targetHp = primaryDamage + burst.dealt - 1;
+  const createFixture = () => {
+    const attacker = fighter(eventKey + '-attacker', 'ally');
+    const defender = fighter(eventKey + '-defender', 'enemy');
+    const ally = fighter(eventKey + '-recipient', 'ally');
+    api.effects.addPoison(defender, 3);
+    defender.hp = targetHp;
+    defender.alive = true;
+    assert.equal(api.effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+    return { attacker, defender, ally };
+  };
+
+  const control = createFixture();
+  const controlResult = api.engine.resolveAttack({
+    attacker: control.attacker, defender: control.defender,
+    skill: { name: 'Final Wish' }, eventKey,
+    rng: new api.triggers.RandomStream(55123), procConfig: [],
+    combatants: [control.attacker, control.defender, control.ally],
+    resourceTransition: null, riderOutcomes: {}
+  });
+
+  const candidate = createFixture();
+  const result = api.engine.resolveAttack({
+    attacker: candidate.attacker, defender: candidate.defender,
+    skill: { name: 'Final Wish' }, eventKey,
+    rng: new api.triggers.RandomStream(55123),
+    procConfig: [{
+      name: 'stun-oathshield-final-wish-post-hit-lethal',
+      chance: 1, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: candidate.ally.id
+    }],
+    combatants: [candidate.attacker, candidate.defender, candidate.ally],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  const proc = result.procs.find(row => row.effect === 'stun');
+  const poisonBurst = result.riderEvents.find(row => row.triggered === true
+    && typeof row.dealt === 'number');
+  assert.equal(result.damage.target.dealt, primaryDamage,
+    'the target must survive primary damage before Final Wish poison burst');
+  assert.ok(poisonBurst?.dealt > 0);
+  assert.equal(candidate.defender.alive, false,
+    'Final Wish poison burst must kill before the Stun proc consumer');
+  assert.equal(proc.triggered, true);
+  assert.equal(proc.applied, null);
+  assert.equal(candidate.defender.stunTurns, control.defender.stunTurns);
+  assert.deepEqual(
+    [candidate.attacker, candidate.defender, candidate.ally],
+    [control.attacker, control.defender, control.ally],
+    'a triggered-but-skipped Stun/Oathshield proc must not mutate any combatant beyond the ordinary Final Wish exchange'
+  );
+  assert.deepEqual(result.damage, controlResult.damage,
+    'Stun trigger capture must not alter the deterministic Final Wish damage transaction');
+  assert.equal(candidate.ally.manaShieldLayer?.remaining, control.ally.manaShieldLayer?.remaining);
+  assert.equal(candidate.ally.oathShieldLayer, null);
+  assert.equal(candidate.attacker.oathShieldCooldown, 0);
+}
+
+function runNonTriggeringSelfShieldOutcomeCase(eventKey, skillName, className, outcomeKey,
+  resourceTransition = null, resourceState = null) {
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  attacker.class = className;
+  if (resourceState) Object.assign(attacker, resourceState);
+  const riderOutcomes = outcomeKey ? { [outcomeKey]: { recipientId: attacker.id } } : {};
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: skillName }, eventKey,
+    rng: new api.triggers.RandomStream(55132),
+    procConfig: [{
+      name: 'stun-oathshield-non-triggering-' + outcomeKey,
+      chance: 0, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: attacker.id
+    }],
+    combatants: skillName === 'Divine Barrier'
+      ? [attacker, defender] : [attacker, defender, ally],
+    resourceTransition,
+    riderOutcomes
+  });
+  assert.equal(result.procs[0].triggered, false);
+  assert.equal(result.procs[0].applied, null);
+  assert.equal(defender.stunTurns, 0);
+  assert.equal(attacker.oathShieldCooldown, 0);
+  assert.equal(attacker.oathShieldLayer, null);
+  return { attacker, result };
+}
+
+function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  configure({ attacker, defender, ally });
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: skillName }, eventKey,
+    rng: new api.triggers.RandomStream(55133),
+    procConfig: [{
+      name: 'stun-oathshield-non-triggering-' + skillName.toLowerCase().replace(/\s+/g, '-'),
+      chance: 0, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: attacker.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs[0].triggered, false);
+  assert.equal(result.procs[0].applied, null);
+  assert.equal(defender.stunTurns, 0);
+  assert.equal(attacker.oathShieldCooldown, 0);
+  assert.equal(attacker.oathShieldLayer, null);
+  return { attacker, result };
+}
+
+{
+  const outcome = runNonTriggeringSelfShieldOutcomeCase(
+    'stun-oathshield-divine-barrier-does-not-count-zero-chance',
+    'Divine Barrier', 'Saint', 'divineBarrierShield'
+  );
+  assert.ok(outcome.attacker.divineBarrierLayer?.remaining > 0,
+    'Divine Barrier applies because a zero-chance Stun is not a competing shield grant');
+}
+{
+  const outcome = runNonTriggeringStunOverlapCase(
+    'stun-oathshield-runebound-does-not-count-zero-chance',
+    'Runebound Slash',
+    ({ attacker }) => { attacker.class = 'Magic Knight'; }
+  );
+  assert.ok(outcome.attacker.runeboundSlashLayer?.remaining > 0,
+    'Runebound Slash applies because a zero-chance Stun is not a competing shield grant');
+}
+{
+  const outcome = runNonTriggeringSelfShieldOutcomeCase(
+    'stun-oathshield-runic-does-not-count-zero-chance',
+    'Eclipse Sever', 'Magic Knight', null,
+    { gain: 25 },
+    { advanced_resource_name: 'Runic Energy', resource: 100, resourceMax: 100 }
+  );
+  assert.ok(outcome.result.riderEvents.some(row => row.effect === 'runic_skill_shield_cogrant_bundle'),
+    'Runic Momentum/Eclipse Sever co-grant applies because a zero-chance Stun is not a competing shield grant');
+}
+{
+  const outcome = runNonTriggeringSelfShieldOutcomeCase(
+    'stun-oathshield-radiant-guard-does-not-count-zero-chance',
+    'Radiant Guard', 'Paladin', 'radiantGuardShield'
+  );
+  assert.ok(outcome.attacker.radiantGuardShieldLayer?.remaining > 0,
+    'Radiant Guard applies because a zero-chance Stun is not a competing shield grant');
 }
 
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');

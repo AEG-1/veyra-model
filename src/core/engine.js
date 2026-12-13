@@ -220,16 +220,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     throw error;
   }
   const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
-  // Validate Oathshield against isolated snapshots before live exchange mutation.
-  for (const input of stunProcInputs.values()) {
-    if (input.oathshieldRate == null || input.recipientId == null) continue;
-    const recipient = allCombatants.find(unit => String(unit.id) === input.recipientId);
-    if (!recipient || recipient.side !== attacker.side) continue;
-    const [previewOwner, previewRecipient] = structuredClone([attacker, recipient]);
-    oathshieldOnStun(previewOwner, previewRecipient, input.oathshieldRate, 3, {
-      balanceProfile: input.balanceProfile, maxLevel: input.maxLevel
-    });
-  }
   const hasBlessedRecoveryCleanse = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecoveryCleanse');
   const blessedRecoveryCleanse = hasBlessedRecoveryCleanse ? riderOutcomes.blessedRecoveryCleanse : null;
   const hasBlessedRecoveryOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecovery');
@@ -426,6 +416,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   const supportShieldOutcome = radiantGuardShield != null || sacredOathShield != null;
   let divineBarrierRecipients = null;
+  let divineBarrierRecipientIds = null;
   let divineBarrierTeamOutcome = false;
   if (radiantGuardReduction != null) {
     const keys = radiantGuardReduction && typeof radiantGuardReduction === 'object' && !Array.isArray(radiantGuardReduction)
@@ -491,12 +482,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       error.code = 'STRATEGY_DIVINE_BARRIER_OUTCOME_UNRESOLVED'; throw error;
     }
     const recipientIds = new Set(divineBarrierRecipients.map(unit => String(unit.id)));
-    const mayAddCompetingShield = (procConfig || []).some(proc => proc && (
-      (proc.effect === 'mana_shield' && proc.recipient === 'attacker' && recipientIds.has(String(attacker.id)))
-      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
-        && stunProcInputs.get(proc)?.recipientId != null
-        && recipientIds.has(stunProcInputs.get(proc).recipientId))
-    ));
+    divineBarrierRecipientIds = recipientIds;
+    const mayAddCompetingShield = (procConfig || []).some(proc => proc
+      && proc.effect === 'mana_shield' && proc.recipient === 'attacker'
+      && recipientIds.has(String(attacker.id)));
     const hasUnresolvedTeamProcInventory = divineBarrierTeamOutcome && (procConfig || []).length > 0;
     if (mayAddCompetingShield || hasUnresolvedTeamProcInventory) {
       const error = new Error('Divine Barrier cannot be combined with a same-exchange proc inventory that could alter a named recipient or its shield state');
@@ -750,6 +739,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
     retaliationCrit.triggered === true, Math.max(1, (defender.retaliationCritMultiplier ?? 1) * activeModifier(defender, 'crit_damage') + activeAdditiveModifier(defender, 'crit_damage_add')));
   const evaded = evade.triggered === true;
+  // Cache Stun trigger outcomes after evasion is known. Each uses the same
+  // fork label and probability as the later proc consumer; no parent-stream
+  // draw is added, and the exact cached result is reused below.
+  const stunProcTriggerOutcomes = new Map();
+  for (const proc of procConfig) {
+    if (!stunProcInputs.has(proc) || stunProcTriggerOutcomes.has(proc)) continue;
+    stunProcTriggerOutcomes.set(proc,
+      trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name));
+  }
   const blessedRecoveryHasAppliedOutcome = hasBlessedRecoveryOutcome
     && (blessedRecoveryOutcome.cleanse !== null || blessedRecoveryOutcome.recipientHeals.length > 0);
   if ((hasBlessedRecoveryCleanse || blessedRecoveryHasAppliedOutcome) && evade.triggered !== false) {
@@ -812,6 +810,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const targetDamageInputPreflight = evaded ? 0 : targetCritDamage;
   let incomingAegis = null;
   let incomingAegisPreview = null;
+  let incomingAegisPreviewTarget = null;
+  let incomingAegisPreviewProtector = null;
   const aegisLifecycleUncertainty = [];
   if (targetDamageInputPreflight > 0) {
     const activeLinks = validateAegisProtectionState(defender).filter(link => link.actionsRemaining > 0);
@@ -847,12 +847,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // before any live participant can be mutated.
         const previewRecipient = structuredClone(targetBeforeHitPreview);
         const previewProtector = structuredClone(protector);
+        incomingAegisPreviewTarget = previewRecipient;
+        incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
           previewRecipient, previewProtector, targetDamageInputPreflight,
           { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce });
-        if (riders.postHit === 'final_wish_burst') {
-          finalWishBurstWithAegis(previewRecipient, previewProtector, { evaded });
-        }
       }
     }
   }
@@ -975,11 +974,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     Math.max(0, targetDamageInputPreflight - targetShieldBeforePreflight));
   const predictedTargetBlocked = sk.pierce ? 0
     : Math.min(targetShieldBeforePreflight, Math.max(0, targetDamageInputPreflight));
-  // Damage-derived shield riders on the captured Aegis cases use the actual
-  // post-shield HP damage across both split participants. Keep the original
-  // recipient-only preview available for recipient-scoped effects such as
-  // Frostfire, but use this complete two-party transaction for these shield
-  // candidates and their zero-damage/connected-hit preflight.
+
+  // Damage-derived shield riders on captured Aegis cases use the complete
+  // two-party transaction. Keep the recipient-only value for recipient-scoped
+  // effects such as Frostfire.
   const predictedPrimaryDamageDealt = incomingAegisPreview
     ? incomingAegisPreview.dealtTotal : predictedTargetDealt;
   const predictedPrimaryDamageBlocked = incomingAegisPreview
@@ -991,6 +989,171 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const runeboundSlashCandidate = sk.name === 'Runebound Slash' && !isRunicMomentumAction
     && !evaded && defender.alive === true
     && (predictedPrimaryDamageDealt > 0 || predictedPrimaryDamageBlocked > 0);
+
+  // Preview the proc target through the complete pre-proc HP timeline. Aegis
+  // uses the retained recipient/protector clones from the primary split.
+  const previewDefender = incomingAegisPreviewTarget || structuredClone(targetBeforeHitPreview);
+  const previewProtector = incomingAegisPreviewProtector;
+  if (!incomingAegisPreviewTarget) {
+    applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
+      ignoreShield: !!sk.pierce,
+      source: attacker.id || 'attacker',
+      tag: sk.name || 'attack_preflight'
+    });
+  }
+  const previewAttackerAfterExchange = structuredClone(attacker);
+  // Keep one identity-preserving clone graph for the whole pre-proc projection.
+  const previewCombatants = structuredClone(allCombatants);
+  const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
+  const replacePreviewUnit = (unit, replacement) => {
+    const index = previewIndexById.get(String(unit.id));
+    if (index !== undefined) previewCombatants[index] = replacement;
+  };
+  replacePreviewUnit(attacker, previewAttackerAfterExchange);
+  replacePreviewUnit(defender, previewDefender);
+  if (incomingAegis?.protector && previewProtector) {
+    replacePreviewUnit(incomingAegis.protector, previewProtector);
+  }
+  const previewById = new Map(previewCombatants.map(unit => [String(unit.id), unit]));
+  if (riders.hpCostRate && previewAttackerAfterExchange.maxHP > 0) {
+    const beforeCost = Number(previewAttackerAfterExchange.hp || 0);
+    const afterCost = Math.max(1, beforeCost
+      - previewAttackerAfterExchange.maxHP * riders.hpCostRate);
+    previewAttackerAfterExchange.hp = afterCost;
+    previewAttackerAfterExchange.alive = afterCost > 0;
+  }
+  applyDamage(previewAttackerAfterExchange, retaliationCritDamage, {
+    source: defender.id || 'defender',
+    tag: 'retaliation_preflight'
+  });
+  // Replay post-exchange heals, then Final Wish, Poison Bloom, and immediate
+  // rain in the same order as the real resolver.
+  if (hasBlessedRecoveryCleanse) {
+    const recipient = previewById.get(String(blessedRecoveryRecipient.id));
+    applyBlessedRecoveryCleanseOutcome(
+      previewAttackerAfterExchange, recipient, blessedRecoveryCleanse.effectName);
+  }
+  if (hasBlessedRecoveryOutcome && !evaded) {
+    const cleanse = blessedRecoveryOutcome.cleanse;
+    if (cleanse) {
+      const recipient = previewById.get(String(cleanse.recipientId));
+      applyBlessedRecoveryCleanseOutcome(previewAttackerAfterExchange, recipient, cleanse.effectName);
+    }
+    for (const row of blessedRecoveryOutcome.recipientHeals) {
+      const recipient = previewById.get(String(row.recipientId));
+      if (recipient === defender) applyLoggedHeal(previewDefender, {
+        healed: row.appliedAmount,
+        source: 'Blessed Recovery event-time applied heal preflight'
+      });
+      else if (recipient === attacker) applyLoggedHeal(previewAttackerAfterExchange, {
+        healed: row.appliedAmount,
+        source: 'Blessed Recovery event-time applied heal preflight'
+      });
+    }
+  }
+  if (bloodFrenzyRetaliation != null) {
+    applyLoggedHeal(previewDefender, {
+      healed: bloodFrenzyRetaliationPreview.calculatedHeal,
+      source: 'Blood Frenzy retaliation preflight'
+    });
+  }
+  const previewSupportShieldConnected = !evaded
+    && (predictedTargetDealt > 0 || predictedTargetBlocked > 0);
+  if (supportShieldOutcome && previewAttackerAfterExchange.alive && previewSupportShieldConnected) {
+    const connectedHit = previewSupportShieldConnected;
+    if (radiantGuardShield && sacredOathShield) {
+      applyRadiantGuardSacredOathBundle(previewAttackerAfterExchange, {
+        applierId: previewAttackerAfterExchange.id, connectedHit
+      });
+    } else if (radiantGuardShield) {
+      applyRadiantGuardShield(previewAttackerAfterExchange, {
+        applierId: previewAttackerAfterExchange.id, connectedHit
+      });
+    } else {
+      applySacredOathShield(previewAttackerAfterExchange, {
+        applierId: previewAttackerAfterExchange.id, connectedHit
+      });
+    }
+  }
+  if (runicMomentumCandidate && previewAttackerAfterExchange.alive) {
+    const connectedHit = predictedPrimaryDamageDealt > 0 || predictedPrimaryDamageBlocked > 0;
+    if (runicSkillCoGrantCandidate) {
+      applyRunicSkillShieldCoGrantBundle(previewAttackerAfterExchange, predictedPrimaryDamageDealt, {
+        skillName: sk.name,
+        applierId: previewAttackerAfterExchange.id,
+        fullRunicEnergyConsumed: resourcePreview?.consumedBeforeGain === true,
+        connectedHit
+      });
+    } else {
+      applyRunicMomentumShield(previewAttackerAfterExchange, predictedPrimaryDamageDealt, {
+        applierId: previewAttackerAfterExchange.id,
+        fullRunicEnergyConsumed: resourcePreview?.consumedBeforeGain === true,
+        connectedHit
+      });
+    }
+  }
+  if (runeboundSlashCandidate && previewAttackerAfterExchange.alive) {
+    applyRuneboundSlashShield(previewAttackerAfterExchange, predictedPrimaryDamageDealt, {
+      applierId: previewAttackerAfterExchange.id,
+      connectedHit: predictedPrimaryDamageDealt > 0 || predictedPrimaryDamageBlocked > 0
+    });
+  }
+  if (riders.postHit === 'final_wish_burst') {
+    if (incomingAegis && previewProtector) {
+      finalWishBurstWithAegis(previewDefender, previewProtector, { evaded });
+    } else {
+      finalWishBurst(previewDefender, { evaded });
+    }
+  }
+  if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate
+      && !evaded && predictedPrimaryDamageDealt > 0 && previewAttackerAfterExchange.alive) {
+    const shieldRate = riders.shieldRate
+      + (riders.fullBarShieldBonus && fullResource ? riders.fullBarShieldBonus : 0);
+    addShield(previewAttackerAfterExchange, predictedPrimaryDamageDealt * shieldRate, {
+      source: sk.name || 'skill_damage_shield'
+    });
+  }
+  if (riders.poisonAllEnemiesTurns && previewDefender.alive === true) {
+    addPoison(previewDefender, riders.poisonAllEnemiesTurns);
+  }
+  if (riders.rainRate && previewDefender.alive === true
+      && previewDefender.side !== attacker.side) {
+    addRain(previewAttackerAfterExchange, previewDefender,
+      damage.stages.preCritTarget * riders.rainRate, {
+        turns: riders.rainOwnerTurns || 2,
+        poisonedMultiplier: riders.poisonedTargetRainMultiplier || 1.5,
+        applyImmediately: true
+      });
+  }
+  if (sk.name === 'Final Sentence' && !evaded && predictedPrimaryDamageDealt > 0
+      && previewAttackerAfterExchange.alive) {
+    const rate = poisonedTarget ? 0.20 : 0.10;
+    applyHeal(previewAttackerAfterExchange, predictedPrimaryDamageDealt * rate, {
+      source: 'Final Sentence lifesteal preflight'
+    });
+  }
+  const defenderSurvivesPreProc = previewDefender.alive === true;
+  const attackerSurvivesPreProc = previewAttackerAfterExchange.alive === true;
+
+  const effectiveStunOathshieldProcs = new Set();
+  for (const [proc, input] of stunProcInputs) {
+    if (input.oathshieldRate == null || input.recipientId == null
+        || stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
+    const procTargetAlive = proc.recipient === 'attacker'
+      ? attackerSurvivesPreProc : defenderSurvivesPreProc;
+    const recipient = previewById.get(input.recipientId);
+    if (procTargetAlive && recipient && recipient.side === attacker.side) {
+      effectiveStunOathshieldProcs.add(proc);
+    }
+  }
+  if (divineBarrierRecipientIds && !divineBarrierTeamOutcome
+      && [...effectiveStunOathshieldProcs].some(proc =>
+        divineBarrierRecipientIds.has(stunProcInputs.get(proc)?.recipientId))) {
+    const error = new Error('Divine Barrier cannot be combined with a same-exchange proc inventory that could alter a named recipient or its shield state');
+    error.code = 'STRATEGY_DIVINE_BARRIER_SHIELD_OVERLAP_UNRESOLVED';
+    throw error;
+  }
+
   if (runicMomentumCandidate) {
     if (attacker.alive !== true || !(attacker.hp > retaliationCritDamage)) {
       const error = new Error('Runic Momentum shield grant requires the Magic Knight to survive the captured retaliation exchange');
@@ -1017,9 +1180,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
-      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
-        && (stunProcInputs.get(proc)?.recipientId == null
-          || stunProcInputs.get(proc).recipientId === String(attacker.id)))
+      || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
+        && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
     ));
     if (sameExchangeShieldProc) {
       const error = new Error('Runic Momentum cannot be combined with a same-exchange shield proc until source overlap is established');
@@ -1040,9 +1202,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     assertRuneboundSlashGrantReady(attacker);
     const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
-      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
-        && (stunProcInputs.get(proc)?.recipientId == null
-          || stunProcInputs.get(proc).recipientId === String(attacker.id)))
+      || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
+        && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
     ));
     if (sameExchangeShieldProc) {
       const error = new Error('Runebound Slash cannot be combined with another same-exchange shield proc until source overlap is established');
@@ -1091,9 +1252,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     assertSupportShieldGrantReady(attacker, 'Radiant Guard/Sacred Oath');
     const competingShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
-      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
-        && (stunProcInputs.get(proc)?.recipientId == null
-          || stunProcInputs.get(proc).recipientId === String(attacker.id)))
+      || (proc.effect === 'stun' && effectiveStunOathshieldProcs.has(proc)
+        && stunProcInputs.get(proc)?.recipientId === String(attacker.id))
     ));
     if (competingShieldProc) {
       const error = new Error('Radiant Guard/Sacred Oath cannot be combined with a same-exchange shield proc until source overlap is established');
@@ -1102,6 +1262,39 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   if (riders.shieldRate && predictedPrimaryDamageDealt > 0 && attacker.alive) {
     assertNoActiveReviveShieldLayer(attacker, sk.name || 'skill_damage_shield');
+  }
+
+  // Advance the clone graph through source-owned expiry and remaining
+  // pre-proc support transitions before validating Oathshield. The shield
+  // grants themselves were replayed earlier in their real action order.
+  advanceApplierAction(previewCombatants, attacker.id);
+  if (aegisRecipients && previewAttackerAfterExchange.alive === true) {
+    const sacredOathExtended = sacredOathShield != null;
+    for (const recipient of aegisRecipients) {
+      applyAegisProtection(previewById.get(String(recipient.id)), previewAttackerAfterExchange,
+        { sacredOathExtended });
+    }
+  }
+  if (sk.name === 'Heaven Mercy' && !evaded) {
+    applyLoggedHeal(previewAttackerAfterExchange, {
+      healed: heavenMercyOutcome.casterHealApplied,
+      source: 'Heaven Mercy caster heal preflight'
+    });
+    for (const row of heavenMercyOutcome.recipientHeals) {
+      applyLoggedHeal(previewById.get(String(row.recipientId)), {
+        healed: row.appliedAmount,
+        source: 'Heaven Mercy team heal preflight'
+      });
+    }
+  }
+  for (const proc of effectiveStunOathshieldProcs) {
+    const input = stunProcInputs.get(proc);
+    const recipient = previewById.get(input.recipientId);
+    if (!recipient || recipient.side !== attacker.side) continue;
+    oathshieldOnStun(previewAttackerAfterExchange, recipient, input.oathshieldRate, 3, {
+      balanceProfile: input.balanceProfile,
+      maxLevel: input.maxLevel
+    });
   }
 
   if (riders.hpCostRate && attacker.maxHP > 0) {
@@ -1415,7 +1608,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Unregistered effects are not given a default chance.
   const procs = [];
   for (const proc of procConfig) {
-    const out = trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name);
+    const out = stunProcTriggerOutcomes.has(proc)
+      ? stunProcTriggerOutcomes.get(proc)
+      : trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name);
     const procTarget = proc.recipient === 'attacker' ? attacker : defender;
     let applied = null;
     if (out.triggered === true && !evaded && procTarget.alive) {
