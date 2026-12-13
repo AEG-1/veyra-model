@@ -556,8 +556,8 @@
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 119688,
-      "sha256": "6fe1b8660605c5daaa9be49d00db27c6298ba851ab8b0c2d26aba45c76de2cbf",
+      "bytes": 123201,
+      "sha256": "027eff8507401523b2feeeb4780beff5f06d56baa5728adcf11b53cd5c63fff9",
       "added": true
     },
     {
