@@ -563,6 +563,30 @@ function composeCaptureBackedActionResolvers(...resolverTables) {
   return Object.freeze(effective);
 }
 
+function assertCaptureBackedActionResolverTable(table) {
+  if (!table || typeof table !== 'object' || Array.isArray(table)
+      || Object.getPrototypeOf(table) !== null || !Object.isFrozen(table)) {
+    throw new TypeError('effective actionResolvers must be a frozen null-prototype resolver table');
+  }
+  for (const required of ['Heal', 'Revive', 'Sanctified Breach']) {
+    const descriptor = Object.getOwnPropertyDescriptor(table, required);
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || typeof descriptor.value !== 'function') {
+      throw new TypeError(`effective actionResolvers must retain the captured ${required} resolver`);
+    }
+  }
+  for (const key of Reflect.ownKeys(table)) {
+    const descriptor = typeof key === 'string' ? Object.getOwnPropertyDescriptor(table, key) : null;
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || typeof descriptor.value !== 'function') {
+      throw new TypeError('effective actionResolvers must contain only own enumerable data-function entries');
+    }
+  }
+  return table;
+}
+
 function validateTokenTransition(actor, transition, skillName) {
   if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
@@ -936,6 +960,7 @@ module.exports = {
   defaultPublicOutcome,
   createCaptureBackedActionResolvers,
   composeCaptureBackedActionResolvers,
+  assertCaptureBackedActionResolverTable,
   validateNativeCombatant,
   validateResolverMutation,
   REQUIRED_NATIVE_STAT_FIELDS
