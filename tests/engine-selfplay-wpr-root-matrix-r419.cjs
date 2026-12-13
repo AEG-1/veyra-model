@@ -638,9 +638,30 @@ test('V2 WPR average precision is nullable only when prevalence is zero', () => 
     'AP must not be null when all outcomes are positive'
   );
 
-  const mixed = R419.summarizeWprMetricsV2(makeRows(index => index % 2, index => index % 2 ? 0.8 : 0.2));
+  const mixedRows = makeRows(index => index % 2, index => index % 2 ? 0.8 : 0.2);
+  const mixed = R419.summarizeWprMetricsV2(mixedRows);
   assert.ok(Number.isFinite(mixed.averagePrecision));
   assert.doesNotThrow(() => R419.validateWprMetricSummaryV2(mixed));
+
+  const mixedBootstrap = R419.clusterBootstrapWprV2(mixedRows, {
+    replicates: 200,
+    seed: 'v2-average-precision-bootstrap-contract'
+  });
+  const averagePrecisionInterval = mixedBootstrap.intervals.averagePrecision;
+  assert.ok(averagePrecisionInterval,
+    'estimable average precision must receive a root-cluster bootstrap interval');
+  assert.ok(averagePrecisionInterval.validReplicates >= 199);
+  assert.ok(Number.isFinite(averagePrecisionInterval.lower99));
+  assert.ok(Number.isFinite(averagePrecisionInterval.upper99));
+  assert.equal(
+    mixedBootstrap.samples.averagePrecision.length,
+    averagePrecisionInterval.validReplicates
+  );
+  assert.equal(Object.hasOwn(R419.v2Thresholds.point, 'averagePrecision'), false,
+    'reporting AP uncertainty must not introduce a new point qualification threshold');
+  assert.equal(Object.hasOwn(R419.v2Thresholds.confidence, 'averagePrecision'), false,
+    'reporting AP uncertainty must not introduce a new confidence qualification threshold');
+
   for (const invalid of [null, NaN, Infinity, -Infinity]) {
     assert.throws(
       () => R419.validateWprMetricSummaryV2({ ...mixed, averagePrecision: invalid }),
