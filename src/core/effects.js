@@ -1117,16 +1117,72 @@ function addStun(target, turns = 1) {
   }
   target.stunTurns = Math.max(target.stunTurns, turns);
 }
+function frostfireCounterStateError(index, field, reason) {
+  const error = new TypeError('Frostfire status counters must be own nonnegative safe-integer data');
+  error.code = 'FROSTFIRE_STATUS_STATE_INVALID';
+  error.index = index;
+  error.field = field;
+  error.reason = reason;
+  return error;
+}
+
+function inspectFrostfireCounterPair(effect, index, { requireWritable = false } = {}) {
+  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+    throw frostfireCounterStateError(index, 'effect', 'invalid_record');
+  }
+  const values = {};
+  for (const field of ['remainingDamage', 'turnsRemaining']) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(effect, field);
+    } catch {
+      throw frostfireCounterStateError(index, field, 'reflection_failure');
+    }
+    if (!descriptor) throw frostfireCounterStateError(index, field, 'missing_own_data');
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw frostfireCounterStateError(index, field, 'accessor');
+    }
+    if (requireWritable && descriptor.writable !== true) {
+      throw frostfireCounterStateError(index, field, 'not_writable');
+    }
+    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+      throw frostfireCounterStateError(index, field, 'invalid_value');
+    }
+    values[field] = descriptor.value;
+  }
+  return values;
+}
+
 function addFrostfire(target, totalDamage, turns = 2) {
   assertRealCombatantTarget(target, 'Frostfire');
-  if (!Number.isInteger(totalDamage) || !(totalDamage > 0) || !Number.isInteger(turns) || turns < 1) {
-    throw new TypeError('Frostfire requires a positive integer total and a positive integer duration');
+  if (!Number.isSafeInteger(totalDamage) || !(totalDamage > 0)
+      || !Number.isSafeInteger(turns) || turns < 1) {
+    throw new TypeError('Frostfire requires a positive safe-integer total and duration');
   }
-  target.frostfireEffects = Array.isArray(target.frostfireEffects) ? target.frostfireEffects : [];
-  const isActive = effect => effect && Number.isFinite(effect.remainingDamage) && effect.remainingDamage > 0
-    && Number.isInteger(effect.turnsRemaining) && effect.turnsRemaining > 0;
-  const activeIndexes = target.frostfireEffects
-    .map((effect, index) => isActive(effect) ? index : -1).filter(index => index >= 0);
+  const originalEffects = target.frostfireEffects;
+  const existingEffects = Array.isArray(originalEffects) ? originalEffects : [];
+  const activeIndexes = [];
+  const activeRecords = new Set();
+
+  // Inspect every retained record before changing the array. Owner-turn state
+  // and the direct tick helper use the same nonnegative safe-integer pair.
+  for (let index = 0; index < existingEffects.length; index += 1) {
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(existingEffects, String(index));
+    } catch {
+      throw frostfireCounterStateError(index, 'effect', 'reflection_failure');
+    }
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
+    }
+    const counters = inspectFrostfireCounterPair(slot.value, index);
+    if (counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
+      activeIndexes.push(index);
+      activeRecords.add(slot.value);
+    }
+  }
+
   const effect = { remainingDamage: totalDamage, turnsRemaining: turns, totalDamage, turns };
   const refreshed = activeIndexes.length > 0;
   if (refreshed) {
@@ -1137,16 +1193,19 @@ function addFrostfire(target, totalDamage, turns = 2) {
     const firstActiveIndex = activeIndexes[0];
     const activeSet = new Set(activeIndexes);
     const next = [];
-    for (let index = 0; index < target.frostfireEffects.length; index += 1) {
+    for (let index = 0; index < existingEffects.length; index += 1) {
       if (index === firstActiveIndex) next.push(effect);
-      if (!activeSet.has(index)) next.push(target.frostfireEffects[index]);
+      if (!activeSet.has(index)) next.push(existingEffects[index]);
     }
     target.frostfireEffects = next;
   } else {
-    target.frostfireEffects.push(effect);
+    existingEffects.push(effect);
+    if (existingEffects !== originalEffects) target.frostfireEffects = existingEffects;
   }
-  const activeEffects = target.frostfireEffects.filter(isActive).length;
-  return { applied: true, refreshed, replacedActiveCount: activeIndexes.length, totalDamage, turns, activeEffects };
+  return {
+    applied: true, refreshed, replacedActiveCount: activeIndexes.length,
+    totalDamage, turns, activeEffects: 1
+  };
 }
 function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
   // This is a deterministic outcome primitive, not a proc or target selector.
