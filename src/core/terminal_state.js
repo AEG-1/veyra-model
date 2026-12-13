@@ -23,6 +23,7 @@ function evaluateTerminalState({ combatants, matchEnded = false, winnerSide = nu
   }
 
   const aliveBySide = { ally: 0, enemy: 0 };
+  const representedSides = new Set();
   for (let index = 0; index < combatants.length; index += 1) {
     const unit = combatants[index];
     if (!unit || typeof unit !== 'object' || !['ally', 'enemy'].includes(unit.side)) {
@@ -32,7 +33,14 @@ function evaluateTerminalState({ combatants, matchEnded = false, winnerSide = nu
       throw new TypeError(`combatants[${index}] requires boolean alive and finite nonnegative hp`);
     }
     if (unit.alive !== (unit.hp > 0)) throw new RangeError(`combatants[${index}] alive flag conflicts with HP`);
+    representedSides.add(unit.side);
     if (unit.alive) aliveBySide[unit.side] += 1;
+  }
+
+  if (!representedSides.has('ally') || !representedSides.has('enemy')) {
+    const error = new TypeError('combatants must include at least one ally and one enemy roster row');
+    error.code = 'ENGINE_TERMINAL_ROSTER_SIDE_MISSING';
+    throw error;
   }
 
   if (aliveBySide.ally > 0 && aliveBySide.enemy > 0) {
