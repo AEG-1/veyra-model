@@ -15,7 +15,7 @@ const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, valid
   cleanseBurnDamagePenalty, resolveCombatClass, markChaos, isPoisonActive } = __require("src/core/effects.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { runtimeFrostfireRate } = __require("src/core/frostfire_profiles.js");
-const { readAdvancedResource, applyResourceTransition } = __require("src/core/advanced_resource.js");
+const { readAdvancedResource, applyResourceTransition, snapshotResourceTransition } = __require("src/core/advanced_resource.js");
 
 
 // Final Wish's poison burst is a separate, shield-piercing post-hit damage
@@ -427,6 +427,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const error = new Error('Cannot resolve a resource-bearing action for an actor who was already dead');
     error.code = 'ACTION_ACTOR_NOT_ALIVE';
     throw error;
+  }
+  // Snapshot event-time resource operands once so preview and the late live
+  // commit cannot observe different caller-owned values.
+  if (resourceTransition != null) {
+    resourceTransition = snapshotResourceTransition(resourceTransition);
   }
   // Validate the optional action-level resource ledger before mutating HP, shields,
   // or effects. A bad captured row must not leave a half-applied action behind.

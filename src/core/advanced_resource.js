@@ -236,6 +236,106 @@ function applyCapturedAdvancedResourceTransition(unit, formula) {
   };
 }
 
+const CAPTURED_RESOURCE_FORMULA_FIELDS = Object.freeze([
+  'before', 'after', 'max', 'consumed_before_gain'
+]);
+
+function invalidResourceTransitionInput(field) {
+  const error = new TypeError('resourceTransition ' + field + ' must be an own data property');
+  error.code = 'STRATEGY_RESOURCE_TRANSITION_INPUT_INVALID';
+  error.field = field;
+  throw error;
+}
+
+function readOwnResourceTransitionField(record, field, path) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, field);
+  } catch (_reflectionError) {
+    // Proxy reflection traps can execute here, but their exceptions are
+    // normalized without reading caller-controlled error properties.
+    invalidResourceTransitionInput(path);
+  }
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = field in record;
+    } catch (_reflectionError) {
+      // The `in` operator can also invoke a Proxy has trap.
+      invalidResourceTransitionInput(path);
+    }
+    if (inherited) invalidResourceTransitionInput(path);
+    return { present: false, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    invalidResourceTransitionInput(path);
+  }
+  return { present: true, value: descriptor.value };
+}
+
+/**
+ * Freeze the exact event-time operands consumed by the Engine resource reducer.
+ * resolveAttack previews and later commits the same transition. Retaining a
+ * caller-owned accessor or nested formula record would let those two reads
+ * disagree after the exchange has mutated participants.
+ */
+function snapshotResourceTransition(transition) {
+  if (transition == null) return transition;
+  if (typeof transition !== 'object' || Array.isArray(transition)) {
+    throw new TypeError('resourceTransition must be an object');
+  }
+
+  const snapshot = Object.create(null);
+  const formulaEntry = readOwnResourceTransitionField(transition, 'formula', 'formula');
+  if (formulaEntry.present) {
+    let formula = formulaEntry.value;
+    // A truthy formula selects the captured replay path. The ordinary action
+    // fields are not consumed by that path, so leave them untouched (including
+    // any accessors) just as applyResourceTransition() did before this boundary.
+    // A truthy non-record is retained for the existing pre-mutation semantic
+    // TypeError; object formulas are copied only across consumed operands.
+    if (formula && typeof formula === 'object') {
+      const formulaSnapshot = Object.create(null);
+      for (const formulaField of CAPTURED_RESOURCE_FORMULA_FIELDS) {
+        const formulaFieldEntry = readOwnResourceTransitionField(
+          formula, formulaField, 'formula.' + formulaField);
+        if (formulaFieldEntry.present) {
+          Object.defineProperty(formulaSnapshot, formulaField, {
+            value: formulaFieldEntry.value,
+            enumerable: true,
+            writable: false,
+            configurable: false
+          });
+        }
+      }
+      formula = Object.freeze(formulaSnapshot);
+    }
+    Object.defineProperty(snapshot, 'formula', {
+      value: formula,
+      enumerable: true,
+      writable: false,
+      configurable: false
+    });
+    if (formula) return Object.freeze(snapshot);
+  }
+
+  // Missing/falsy formula selects applyAdvancedResourceAction(), which only
+  // consumes these four operands and retains its existing destructuring
+  // defaults for absent/undefined values.
+  for (const field of ['gain', 'max', 'consumeAtMax', 'gainOnlyIfAlive']) {
+    const entry = readOwnResourceTransitionField(transition, field, field);
+    if (entry.present) {
+      Object.defineProperty(snapshot, field, {
+        value: entry.value,
+        enumerable: true,
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+  return Object.freeze(snapshot);
+}
+
 function applyResourceTransition(unit, transition) {
   if (transition == null) return null;
   if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
@@ -251,6 +351,7 @@ module.exports = {
   applyInquisitorZealOwnerTurnGain,
   applyAdvancedResourceAction,
   applyCapturedAdvancedResourceTransition,
+  snapshotResourceTransition,
   applyResourceTransition
 };
 

@@ -257,8 +257,8 @@
       "id": "src/core/advanced_resource.js",
       "oldId": "src/advanced_resource.js",
       "type": "js",
-      "bytes": 13535,
-      "sha256": "66199b8cd06faaccfae27939d7537bd7df989d142de10f219f2c5f7b48ea91b8"
+      "bytes": 17343,
+      "sha256": "deeba45a6afea45988204e6b93529f3fa475fb993eae35c09b95157c2ef07397"
     },
     {
       "id": "src/core/combat_math.js",
@@ -285,8 +285,8 @@
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 127195,
-      "sha256": "88dbbd9578b69b18e0143f3df8abb7c1d9d2700f2b89fcde3899ac4d5ca7535d"
+      "bytes": 127471,
+      "sha256": "20366089ee5fd3738543648e69554b060a63e223d02e74cb52c823b18a807268"
     },
     {
       "id": "src/core/frostfire_profiles.js",
