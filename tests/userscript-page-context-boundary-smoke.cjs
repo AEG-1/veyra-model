@@ -280,6 +280,127 @@ exerciseInjectedGlobalAccessor('VEYRA_DECISION_KERNEL_R508', 'VEYRA_BOOTSTRAP_KE
 exerciseInjectedGlobalAccessor('__VEYRA_BROWSER_SHADOW_HOST_R508', 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE');
 exerciseInjectedGlobalAccessor('__VEYRA_STATUS_PANEL_R508', 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE');
 
+// Run the maintained entry module with a minimal host seam. The fake host
+// invokes the actual getStartContext engine-input provider, so these canaries
+// test assertCurrentTurnRosterIdentity itself rather than relying on R245 to
+// reject the same payload first.
+function exerciseBootstrapIdentityOwnDataBoundary() {
+  let activePayload;
+  let engineInputCalls = 0;
+  let client;
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const engineApi = {
+    buildGameClientNativeEngineInput() {
+      engineInputCalls += 1;
+      return Object.freeze({ built: true });
+    }
+  };
+  const browserHostApi = {
+    createVeyraBrowserShadowHost({ getStartContext }) {
+      return {
+        startShadow(pin) {
+          const startContext = getStartContext(pin);
+          return startContext.engineInputProvider({
+            payload: activePayload,
+            pageUserId: startContext.pageUserId,
+            myBattleSide: startContext.myBattleSide
+          });
+        },
+        stop() { return true; },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+        tickNow() { return true; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return { refresh() { return true; }, destroy() {} };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    VEYRA_DECISION_KERNEL_R508: engineApi,
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi
+  });
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.ok(client, 'the maintained entry mounts the panel client against the host');
+  const pin = { pageUserId: '4401', myBattleSide: 'ally' };
+  const validPayload = () => ({
+    me: { user_id: 4401 },
+    turn: { user_id: 4401, side: 'ally', key: 'ally:1' },
+    teams: { ally: { players_by_num: { '1': { key: 'ally:1', user_id: 4401 } } } }
+  });
+
+  activePayload = validPayload();
+  assert.deepEqual(client.startShadow(pin), { built: true });
+  assert.equal(engineInputCalls, 1, 'a valid own-data identity chain reaches the Engine builder');
+
+  const accessorCases = [
+    ['me.user_id', (payload, getter) => Object.defineProperty(payload.me, 'user_id', {
+      configurable: true, enumerable: true, get: getter
+    })],
+    ['turn.side', (payload, getter) => Object.defineProperty(payload.turn, 'side', {
+      configurable: true, enumerable: true, get: getter
+    })],
+    ['turn.key', (payload, getter) => Object.defineProperty(payload.turn, 'key', {
+      configurable: true, enumerable: true, get: getter
+    })],
+    ['turn.user_id', (payload, getter) => Object.defineProperty(payload.turn, 'user_id', {
+      configurable: true, enumerable: true, get: getter
+    })],
+    ['teams.ally', (payload, getter) => Object.defineProperty(payload.teams, 'ally', {
+      configurable: true, enumerable: true, get: getter
+    })],
+    ['players_by_num slot', (payload, getter) => Object.defineProperty(payload.teams.ally.players_by_num, '1', {
+      configurable: true, enumerable: true, get: getter
+    })],
+    ['mapped row key', (payload, getter) => Object.defineProperty(payload.teams.ally.players_by_num['1'], 'key', {
+      configurable: true, enumerable: true, get: getter
+    })],
+    ['mapped row user_id', (payload, getter) => Object.defineProperty(payload.teams.ally.players_by_num['1'], 'user_id', {
+      configurable: true, enumerable: true, get: getter
+    })]
+  ];
+  for (const [label, configure] of accessorCases) {
+    activePayload = validPayload();
+    let getterCalls = 0;
+    const getter = () => { getterCalls += 1; throw new Error(label + ' getter must not execute'); };
+    configure(activePayload, getter);
+    assert.throws(
+      () => client.startShadow(pin),
+      error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH',
+      label + ': accessor-backed identity must fail closed at the bootstrap provider boundary'
+    );
+    assert.equal(getterCalls, 0, label + ': getter remains uninvoked');
+    assert.equal(engineInputCalls, 1, label + ': malformed identity never reaches the Engine builder');
+  }
+
+  activePayload = validPayload();
+  let inheritedGetterCalls = 0;
+  delete activePayload.me.user_id;
+  const inheritedPrototype = Object.create(Object.prototype);
+  Object.defineProperty(inheritedPrototype, 'user_id', {
+    configurable: true,
+    get() { inheritedGetterCalls += 1; return 4401; }
+  });
+  Object.setPrototypeOf(activePayload.me, inheritedPrototype);
+  assert.throws(
+    () => client.startShadow(pin),
+    error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH',
+    'an inherited identity field is unavailable to the bootstrap provider'
+  );
+  assert.equal(inheritedGetterCalls, 0, 'inherited identity getter remains uninvoked');
+  assert.equal(engineInputCalls, 1, 'inherited identity cannot reach the Engine builder');
+  context.__VEYRA_SHADOW_CONTROLLER_R508__?.destroy();
+}
+exerciseBootstrapIdentityOwnDataBoundary();
+
 for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 process.stdout.write(
