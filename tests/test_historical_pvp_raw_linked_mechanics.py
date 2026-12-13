@@ -4,6 +4,8 @@ import json
 import unittest
 
 from scripts.historical_pvp_corpus.summarize_raw_linked_mechanics import (
+    COUNTER_SPLASH_FORMULA_FIELDS,
+    EVENT_SIGNAL_FIELDS,
     RawLinkedMechanicsError,
     render_markdown,
     summarize_raw_linked_mechanics,
@@ -733,7 +735,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
                             "skill": {"name": "Private Counter Skill", "id": 601, "cost": 7},
                             "formula": {
                                 "balanced_damage_base": 987654321,
-                                "counter_multiplier": 7,
+                                "counter_multiplier": 0,
                             },
                         },
                     },
@@ -791,7 +793,7 @@ class RawLinkedMechanicsTests(unittest.TestCase):
                         "skill": {"name": "Private Counter Skill", "id": 601, "cost": 7},
                         "formula": {
                             "balanced_damage_base": 111111111,
-                            "counter_multiplier": 7,
+                            "counter_multiplier": 0,
                         },
                     },
                 },
@@ -850,14 +852,11 @@ class RawLinkedMechanicsTests(unittest.TestCase):
         self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v5")
         self.assertEqual(
             report["signal_domains"]["event_linked_mechanics"],
-            list(__import__(
-                "scripts.historical_pvp_corpus.summarize_event_linked_mechanics",
-                fromlist=["SIGNAL_FIELDS"],
-            ).SIGNAL_FIELDS),
+            list(EVENT_SIGNAL_FIELDS),
         )
         self.assertEqual(
             report["signal_domains"]["counter_splash_formula_fields"],
-            list(counter_fields + splash_fields),
+            list(COUNTER_SPLASH_FORMULA_FIELDS),
         )
         for field in counter_fields + splash_fields:
             self.assertIn(field, report["signal_fields"])
@@ -869,11 +868,14 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             self.assertEqual(patterns["embedded_only"], 0)
             self.assertEqual(patterns["standalone_only"], 0)
             self.assertEqual(signal["candidate_pairs_with_either_signal_path_present"], 1)
+            expected_state = "number_zero" if field == "counter_multiplier" else (
+                "number_positive" if field != "splash_ratio" else "number_positive"
+            )
             self.assertEqual(
                 signal["embedded_vs_standalone_source_state_pairs"],
-                [{"embedded_state": "number_positive", "standalone_state": "number_positive",
+                [{"embedded_state": "missing", "standalone_state": "missing",
                   "embedded_event_occurrences": 1},
-                 {"embedded_state": "missing", "standalone_state": "missing",
+                 {"embedded_state": expected_state, "standalone_state": expected_state,
                   "embedded_event_occurrences": 1}],
             )
             self.assertEqual(
