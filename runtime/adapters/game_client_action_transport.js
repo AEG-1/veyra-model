@@ -1550,7 +1550,7 @@ async function runGameClientEngineTurn({
           source: row.source === 'pvp_battle_state.php' ? row.source : null,
           kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
           matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
-          effect: typeof row.effect === 'string' ? row.effect : null,
+          effect: row.effect === 'Poison' ? 'Poison' : null,
           effectSource: projectSourceFieldSummary(row.effectSource, EFFECT_SOURCE_FIELD_NAMES),
           durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null,
           durationFullTurnsSource: projectSourceFieldSummary(
