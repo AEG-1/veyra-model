@@ -6725,6 +6725,21 @@ async function main() {
       assert.equal(coercionCalls, 0);
     }
 
+    // Numeric Symbols are primitives, but Number(Symbol) throws. Refuse
+    // them with a fixed diagnostic before numeric projection on each field.
+    for (const field of [
+      'hp', 'hp_max', 'shield', 'tokens', 'advanced_resource', 'advanced_resource_max'
+    ]) {
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, field, {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: Symbol('hostile numeric source')
+        });
+      }, field, 'symbol', field + ' Symbol-valued numeric source');
+    }
+
     // Function-valued data properties are executable inputs as well.
     {
       let coercionCalls = 0;
