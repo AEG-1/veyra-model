@@ -217,7 +217,8 @@ function buildLiveHypothesisSet({
       evidenceRefs: [...new Set(item.evidenceRefs)].sort()
     };
   });
-  if (!Array.isArray(hypothesisGroups) || hypothesisGroups.length === 0) return null;
+  if (!Array.isArray(hypothesisGroups)
+      || (hypothesisGroups.length === 0 && normalizedUnmodeledMechanics.length === 0)) return null;
   const groups = hypothesisGroups.map((group, groupIndex) => {
     record(group, 'hypothesisGroups[' + groupIndex + ']');
     if (typeof group.id !== 'string' || !group.id.trim()
@@ -322,7 +323,10 @@ function buildLiveHypothesisSet({
   }));
   const optionCoverageComplete = groups.every(group =>
     group.options.every(option => optionCoverageByGroup[group.id].includes(option.id)));
-  if (scenarios.length < 2) return null;
+  // A single unchanged baseline world is useful only as a diagnostic when a
+  // known mechanic is explicitly unmodeled. The ranker withholds maximin in
+  // that case; it is never promoted as a complete scenario comparison.
+  if (scenarios.length < 2 && normalizedUnmodeledMechanics.length === 0) return null;
   const evidenceRefs = [...new Set([
     ...groups.flatMap(group => group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))),
     ...normalizedUnmodeledMechanics.flatMap(item => item.evidenceRefs)
@@ -360,8 +364,8 @@ function scoreLiveCandidatesAcrossHypotheses({
   legalActions,
   scoreScenario
 } = {}) {
-  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 2) {
-    throw new TypeError('hypothesisSet must contain at least two live decision worlds');
+  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
+    throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
   if (!Array.isArray(legalActions) || legalActions.length === 0) {
     throw new TypeError('legalActions must be the nonempty current-viewer candidate set');
