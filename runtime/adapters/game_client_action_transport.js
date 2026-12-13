@@ -19,6 +19,7 @@
  */
 
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
+const { composeCaptureBackedActionResolvers } = __require("src/core/native_transition.js");
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
@@ -1392,6 +1393,19 @@ async function runGameClientEngineTurn({
     throw new TypeError('hypothesisScoreBasis must be a nonempty string');
   }
   if (!transport || typeof transport.submit !== 'function') throw new TypeError('transport must expose submit()');
+  // Resolve the canonical capture-backed Heal/Revive/support capabilities once
+  // for this decision. The same table is supplied to catalog validation,
+  // baseline ranking and every hypothesis-world scorer. A legal provider may
+  // contribute factory-owned overrides through its own data-method contract.
+  const resolverComposerDescriptor = Object.getOwnPropertyDescriptor(legalActionsProvider, 'resolveActionResolvers');
+  const resolverComposer = resolverComposerDescriptor
+    && Object.prototype.hasOwnProperty.call(resolverComposerDescriptor, 'value')
+    && typeof resolverComposerDescriptor.value === 'function'
+    ? resolverComposerDescriptor.value : null;
+  const composedResolvers = resolverComposer
+    ? resolverComposer.call(legalActionsProvider, actionResolvers)
+    : composeCaptureBackedActionResolvers(actionResolvers);
+  const effectiveActionResolvers = composeCaptureBackedActionResolvers(composedResolvers);
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
@@ -1585,7 +1599,7 @@ async function runGameClientEngineTurn({
     ...(typeof isSoloBattle === 'boolean' ? { gameClientIsSoloBattle: isSoloBattle } : {})
   };
   assertGameClientActionLifecycleActive(shouldContinue);
-  const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
+  const legalActions = legalActionsProvider(engineInput.roster, actorId, context, effectiveActionResolvers);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
   const candidateSetCoverage = summarizeCompleteCandidateSetCoverage(legalActions, nativeDecisionMetadata);
   let decision = chooseMove({
@@ -1593,7 +1607,7 @@ async function runGameClientEngineTurn({
     state: { combatants: engineInput.roster },
     actorId,
     legalActions,
-    actionResolvers
+    actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
   let chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
@@ -1693,7 +1707,7 @@ async function runGameClientEngineTurn({
               state: { combatants: initialState },
               actorId,
               legalActions: worldActions,
-              actionResolvers,
+              actionResolvers: effectiveActionResolvers,
               hypothesisScenario: scenario
             })
           }),
