@@ -3132,6 +3132,31 @@ async function main() {
     assert.match(result.gates.resourceReadiness.reason, /JSON-number field/);
   }
 
+  // R385 must inspect own property descriptors before reading descriptor
+  // costs. An own getter is not a JSON number and must never be invoked to
+  // decide whether the skill is affordable.
+  let resourceCostGetterCalls = 0;
+  const accessorCost = assessR385Resource({
+    resource_cost: 5,
+    requires_full_resource: 0
+  }, { resource: 5, resourceMax: 100 }, 'Slash', {
+    isolateR385DescriptorBoundary: true,
+    descriptorSetup(descriptor) {
+      Object.defineProperty(descriptor, 'resource_cost', {
+        enumerable: true,
+        configurable: true,
+        get() {
+          resourceCostGetterCalls += 1;
+          return 5;
+        }
+      });
+    }
+  });
+  assert.equal(accessorCost.gates.resourceReadiness.status, 'unknown',
+    'an accessor-backed resource_cost is not decision-time JSON-number evidence');
+  assert.equal(resourceCostGetterCalls, 0,
+    'R385 must reject an accessor-backed resource_cost without invoking its getter');
+
   // R422 retains these same-response descriptor fields as observations, but
   // R385 must not promote page UI affordances into canonical legality gates.
   // A contradictory "unavailable / team-only / cooling down / no charges"
