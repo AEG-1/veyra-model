@@ -319,12 +319,37 @@ function createLiveMechanicsHypothesisSession({
     coverageFailure = null;
   }
 
+  // Invalid input cannot silently turn an active session into a fresh one.
+  // The retained Aegis relations describe events before this batch; without a
+  // verifiable contiguous response they cannot be safely carried or expired.
+  function rejectUnverifiableInput(reason, verifiedOwnerChanged = false) {
+    if (verifiedOwnerChanged) {
+      reset();
+      return null;
+    }
+    const hasSessionHistory = activeMatchId !== null || activeActorId !== null
+      || lastCursor !== null || relations.size > 0 || coverageFailure !== null;
+    if (hasSessionHistory) {
+      markCoverageIncomplete(reason);
+      throwIfCoverageIncomplete();
+    }
+    reset();
+    return null;
+  }
+
   function provide(input = {}) {
     const matchId = String(input.matchId ?? '');
     const actorId = typeof input.actorId === 'string' && input.actorId.trim()
       ? input.actorId : null;
     const evidence = input.eventEvidence;
     const cursor = evidence?.cursor;
+    const incomingOwnerIsBound = Boolean(matchId.trim() && actorId
+      && typeof evidence?.matchId === 'string' && evidence.matchId === matchId
+      && Number.isSafeInteger(Number(input.turnNo))
+      && Number(evidence.turnNo) === Number(input.turnNo));
+    const sessionOwnerChanged = activeMatchId !== matchId || activeActorId !== actorId;
+    const verifiedOwnerChanged = activeMatchId !== null && activeActorId !== null
+      && sessionOwnerChanged && incomingOwnerIsBound;
     if (evidence?.cursor?.status !== 'contiguous_response_batch_only'
         || !Number.isSafeInteger(cursor.sinceLogId) || !Number.isSafeInteger(cursor.lastLogId)
         || cursor.sinceLogId > cursor.lastLogId
@@ -334,15 +359,14 @@ function createLiveMechanicsHypothesisSession({
         || !Array.isArray(evidence.supportObservations)
         || !Array.isArray(evidence.attackObservations)
         || (evidence.effectObservations != null && !Array.isArray(evidence.effectObservations))) {
-      reset();
-      return null;
+      return rejectUnverifiableInput('aegis_session_evidence_unverifiable', verifiedOwnerChanged);
     }
-    const sessionOwnerChanged = activeMatchId !== matchId || activeActorId !== actorId;
     const cursorDiscontinuity = !sessionOwnerChanged && lastCursor != null
       && (cursor.sinceLogId !== lastCursor || cursor.lastLogId < lastCursor);
     if (sessionOwnerChanged) {
       relations.clear();
       coverageFailure = null;
+      lastCursor = null;
     } else if (cursorDiscontinuity) {
       // A gap invalidates the action clocks for every retained relation.
       // Do not clear the relations and then rank a misleading remainder.
@@ -359,8 +383,7 @@ function createLiveMechanicsHypothesisSession({
       const battleKey = String(battleKeyValue ?? '');
       if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
           || battleKeyByNativeId.has(String(nativeId))) {
-        reset();
-        return null;
+        return rejectUnverifiableInput('aegis_session_mapping_unverifiable');
       }
       nativeByBattleKey.set(battleKey, String(nativeId));
       battleKeyByNativeId.set(String(nativeId), battleKey);
