@@ -536,6 +536,7 @@ function validateWprCalibrationModelBindingArtifact(calibration) {
       || Learning.digest(clusters) !== Learning.digest(calibration.trainingClusters)
       || Learning.digest(hashes) !== Learning.digest(calibration.trainingInitialStateHashes)
       || Learning.digest(roots) !== Learning.digest(calibration.trainingRootIdentities)
+      || Learning.digest(binding.foldAssignments) !== Learning.digest(calibration.foldAssignments)
       || binding.foldCount !== calibration.foldCount) return false;
 
   const { bindingSha256, ...core } = binding;
