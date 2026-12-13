@@ -447,126 +447,225 @@ function validateBlackSkyRainResolutionInput(actor, roster) {
   return validatedTargets;
 }
 
+function chaosEruptionValueType(value) {
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  try {
+    if (Array.isArray(value)) return 'array';
+  } catch (_) {
+    return 'reflection_error';
+  }
+  return typeof value;
+}
+
+function failChaosEruptionPreflight(field, valueType, targetIndex) {
+  const details = { field, valueType };
+  if (Number.isSafeInteger(targetIndex) && targetIndex >= 0) {
+    details.targetIndex = targetIndex;
+  }
+  fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
+    'Chaos Eruption preflight input is invalid', details);
+}
+
+function readOwnChaosEruptionProviderField(source, field) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, field);
+  } catch (_) {
+    failChaosEruptionPreflight(field, 'reflection_error');
+  }
+  if (!descriptor) failChaosEruptionPreflight(field, 'missing');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    failChaosEruptionPreflight(field, 'accessor');
+  }
+  return descriptor.value;
+}
+
 function validateChaosEruptionInput(actor, roster, context, provider) {
   if (typeof provider !== 'function') {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      'a chaosEruptionInputsProvider is required when chaosMarks reaches nine', {
-        actorId: String(actor.id), field: 'chaosEruptionInputsProvider'
-      });
-  }
-  if (typeof actor.side !== 'string' || !actor.side.trim()) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      `${actor.id}.side must be explicit to identify Chaos Eruption targets`, {
-        actorId: String(actor.id), field: 'side', value: actor.side
-      });
-  }
-  if (typeof actor.chaosRecoveryRate !== 'number' || !Number.isFinite(actor.chaosRecoveryRate)
-      || actor.chaosRecoveryRate <= 0) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      `${actor.id}.chaosRecoveryRate must be explicit, finite and positive when Chaos Eruption creates its Recovery chain`, {
-        actorId: String(actor.id), field: 'chaosRecoveryRate', value: actor.chaosRecoveryRate
-      });
-  }
-  const rawRecoveryInput = actor.maxHP * actor.chaosRecoveryRate;
-  if (!Number.isFinite(rawRecoveryInput) || rawRecoveryInput <= 0) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      `${actor.id} Chaos Recovery chain input must remain finite and positive`, {
-        actorId: String(actor.id), field: 'chaosRecoveryRate', value: rawRecoveryInput
-      });
+    failChaosEruptionPreflight('chaosEruptionInputsProvider', 'missing');
   }
 
-  const supplied = provider({
-    roster: structuredClone(roster),
-    actor: structuredClone(actor),
-    enemies: structuredClone(roster.filter(unit => unit && unit.side !== actor.side)),
-    context: structuredClone(context)
-  });
-  if (!supplied || typeof supplied !== 'object' || Array.isArray(supplied)) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      'chaosEruptionInputsProvider must return an object', { actorId: String(actor.id) });
+  let actorSide;
+  let chaosRecoveryRate;
+  let actorMaxHP;
+  try {
+    actorSide = actor.side;
+    chaosRecoveryRate = actor.chaosRecoveryRate;
+    actorMaxHP = actor.maxHP;
+  } catch (_) {
+    failChaosEruptionPreflight('actorState', 'reflection_error');
   }
-  const { slashBase, turnBonus, evasionRolls } = supplied;
+  if (typeof actorSide !== 'string' || !actorSide.trim()) {
+    failChaosEruptionPreflight('side', chaosEruptionValueType(actorSide));
+  }
+  if (typeof chaosRecoveryRate !== 'number' || !Number.isFinite(chaosRecoveryRate)
+      || chaosRecoveryRate <= 0) {
+    failChaosEruptionPreflight('chaosRecoveryRate', chaosEruptionValueType(chaosRecoveryRate));
+  }
+
+  let rawRecoveryInput;
+  try {
+    rawRecoveryInput = actorMaxHP * chaosRecoveryRate;
+  } catch (_) {
+    failChaosEruptionPreflight('chaosRecoveryRate', 'reflection_error');
+  }
+  if (!Number.isFinite(rawRecoveryInput) || rawRecoveryInput <= 0) {
+    failChaosEruptionPreflight('chaosRecoveryRate', 'invalid_numeric_result');
+  }
+
+  let supplied;
+  try {
+    supplied = provider({
+      roster: structuredClone(roster),
+      actor: structuredClone(actor),
+      enemies: structuredClone(roster.filter(unit => unit && unit.side !== actorSide)),
+      context: structuredClone(context)
+    });
+  } catch (_) {
+    // Provider code and clone failures are caller-controlled. Never retain an
+    // exception, message, stack, cause, or arbitrary property from that path.
+    failChaosEruptionPreflight('chaosEruptionInputsProvider', 'provider_error');
+  }
+  const suppliedType = chaosEruptionValueType(supplied);
+  if (!supplied || typeof supplied !== 'object' || suppliedType === 'array'
+      || suppliedType === 'reflection_error') {
+    failChaosEruptionPreflight('chaosEruptionInputsProvider', suppliedType);
+  }
+
+  // Read only own data fields. A provider getter must not become a second
+  // diagnostic channel or execute as a side effect of input validation.
+  const slashBase = readOwnChaosEruptionProviderField(supplied, 'slashBase');
+  const turnBonus = readOwnChaosEruptionProviderField(supplied, 'turnBonus');
+  const evasionRolls = readOwnChaosEruptionProviderField(supplied, 'evasionRolls');
   if (typeof slashBase !== 'number' || !Number.isFinite(slashBase) || slashBase <= 0) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      'Chaos Eruption requires an explicit positive finite Slash base', {
-        actorId: String(actor.id), field: 'slashBase', value: slashBase
-      });
+    failChaosEruptionPreflight('slashBase', chaosEruptionValueType(slashBase));
   }
   if (typeof turnBonus !== 'number' || !Number.isFinite(turnBonus) || turnBonus <= 0) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      'Chaos Eruption requires an explicit positive finite turn bonus', {
-        actorId: String(actor.id), field: 'turnBonus', value: turnBonus
-      });
+    failChaosEruptionPreflight('turnBonus', chaosEruptionValueType(turnBonus));
   }
-  if (!evasionRolls || typeof evasionRolls !== 'object' || Array.isArray(evasionRolls)) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      'Chaos Eruption requires an explicit evasionRolls object', {
-        actorId: String(actor.id), field: 'evasionRolls', value: evasionRolls
-      });
+  const evasionRollsType = chaosEruptionValueType(evasionRolls);
+  if (!evasionRolls || typeof evasionRolls !== 'object'
+      || evasionRollsType === 'array' || evasionRollsType === 'reflection_error') {
+    failChaosEruptionPreflight('evasionRolls', evasionRollsType);
   }
   const rawDamage = 10 * slashBase * turnBonus * 0.5;
   if (!Number.isFinite(rawDamage) || rawDamage <= 0) {
-    fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-      'Chaos Eruption damage arithmetic must remain finite and positive', {
-        actorId: String(actor.id), field: 'rawDamage', value: rawDamage
-      });
+    failChaosEruptionPreflight('rawDamage', 'invalid_numeric_result');
   }
 
-  const enemies = roster.filter(unit => String(unit.side) !== String(actor.side));
-  for (const target of enemies) {
-    if (typeof target.side !== 'string' || !target.side.trim()
-        || target.id == null || !String(target.id).trim()) {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        'every Chaos Eruption target requires explicit side and ID', {
-          actorId: String(actor.id), targetId: target?.id, field: 'side/id'
-        });
+  let enemies;
+  try {
+    enemies = roster.filter(unit => unit && String(unit.side) !== actorSide);
+  } catch (_) {
+    failChaosEruptionPreflight('recipientRoster', 'reflection_error');
+  }
+
+  for (let targetIndex = 0; targetIndex < enemies.length; targetIndex += 1) {
+    const target = enemies[targetIndex];
+    let targetSide;
+    let targetId;
+    let alive;
+    let hp;
+    let maxHP;
+    let shield;
+    let reviveShieldTurns;
+    let reviveShieldAmount;
+    try {
+      targetSide = target.side;
+      targetId = target.id;
+      alive = target.alive;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientState', 'reflection_error', targetIndex);
     }
-    if (typeof target.alive !== 'boolean') {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        `${target.id}.alive must be explicit for Chaos Eruption`, {
-          actorId: String(actor.id), targetId: String(target.id), field: 'alive', value: target.alive
-        });
+
+    let targetIdKey = '';
+    try {
+      targetIdKey = targetId == null ? '' : String(targetId).trim();
+    } catch (_) {
+      failChaosEruptionPreflight('side/id', 'reflection_error', targetIndex);
     }
-    if (!target.alive) continue;
-    if (typeof target.hp !== 'number' || !Number.isFinite(target.hp) || target.hp <= 0
-        || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
-        || target.maxHP <= 0 || target.hp > target.maxHP) {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        `${target.id} requires consistent positive HP/maxHP for Chaos Eruption`, {
-          actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP'
-        });
+    if (typeof targetSide !== 'string' || !targetSide.trim() || !targetIdKey) {
+      failChaosEruptionPreflight('side/id', 'invalid_identity', targetIndex);
     }
-    if (typeof target.shield !== 'number' || !Number.isFinite(target.shield) || target.shield < 0
-        || !Number.isInteger(target.reviveShieldTurns) || target.reviveShieldTurns < 0
-        || typeof target.reviveShieldAmount !== 'number' || !Number.isFinite(target.reviveShieldAmount)
-        || target.reviveShieldAmount < 0) {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        `${target.id} requires explicit shield and revive-shield ledgers for Chaos Eruption`, {
-          actorId: String(actor.id), targetId: String(target.id), field: 'shield/reviveShield'
-        });
+    if (typeof alive !== 'boolean') {
+      failChaosEruptionPreflight('alive', chaosEruptionValueType(alive), targetIndex);
     }
-    validateTargetShieldDamageState(actor, target, 'Chaos Eruption');
-    const targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
+    if (!alive) continue;
+
+    // Dead recipients are excluded before any HP/shield ledger is inspected.
+    // These fields are irrelevant to this action for a non-living target.
+    try {
+      hp = target.hp;
+      maxHP = target.maxHP;
+      shield = target.shield;
+      reviveShieldTurns = target.reviveShieldTurns;
+      reviveShieldAmount = target.reviveShieldAmount;
+    } catch (_) {
+      failChaosEruptionPreflight('recipientState', 'reflection_error', targetIndex);
+    }
+
+    if (typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
+        || typeof maxHP !== 'number' || !Number.isFinite(maxHP)
+        || maxHP <= 0 || hp > maxHP) {
+      failChaosEruptionPreflight('hp/maxHP', 'invalid_numeric_state', targetIndex);
+    }
+    if (typeof shield !== 'number' || !Number.isFinite(shield) || shield < 0
+        || !Number.isInteger(reviveShieldTurns) || reviveShieldTurns < 0
+        || typeof reviveShieldAmount !== 'number' || !Number.isFinite(reviveShieldAmount)
+        || reviveShieldAmount < 0) {
+      failChaosEruptionPreflight('shield/reviveShield', 'invalid_numeric_state', targetIndex);
+    }
+
+    try {
+      validateTargetShieldDamageState(actor, target, 'Chaos Eruption');
+    } catch (_) {
+      // This shared validator serves other mechanics and includes IDs in its
+      // current diagnostics. Collapse it to the stable recipient index.
+      failChaosEruptionPreflight('shieldDamageState', 'unresolved', targetIndex);
+    }
+
+    let targetClass;
+    try {
+      targetClass = target.advanced_class_name || target.advancedClassName || target.class || target.role;
+    } catch (_) {
+      failChaosEruptionPreflight('class', 'reflection_error', targetIndex);
+    }
     if (typeof targetClass !== 'string' || !targetClass.trim()) {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        `${target.id} requires an explicit combat class for Chaos Eruption`, {
-          actorId: String(actor.id), targetId: String(target.id), field: 'class'
-        });
+      failChaosEruptionPreflight('class', chaosEruptionValueType(targetClass), targetIndex);
     }
-    if (targetClass === 'Saint' && typeof target.miracleThreadUsed !== 'boolean') {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        `${target.id}.miracleThreadUsed must be explicit for a Saint Chaos Eruption target`, {
-          actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed'
-        });
+    if (targetClass === 'Saint') {
+      let miracleThreadUsed;
+      try {
+        miracleThreadUsed = target.miracleThreadUsed;
+      } catch (_) {
+        failChaosEruptionPreflight('miracleThreadUsed', 'reflection_error', targetIndex);
+      }
+      if (typeof miracleThreadUsed !== 'boolean') {
+        failChaosEruptionPreflight('miracleThreadUsed',
+          chaosEruptionValueType(miracleThreadUsed), targetIndex);
+      }
     }
-    if (targetClass === 'Assassin' && typeof evasionRolls[String(target.id)] !== 'boolean') {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        `${target.id} requires an explicit boolean evasion outcome for Chaos Eruption`, {
-          actorId: String(actor.id), targetId: String(target.id), field: `evasionRolls.${target.id}`
-        });
+    if (targetClass === 'Assassin') {
+      let evasionOutcome;
+      try {
+        evasionOutcome = evasionRolls[targetIdKey];
+      } catch (_) {
+        failChaosEruptionPreflight('evasionRolls', 'reflection_error', targetIndex);
+      }
+      if (typeof evasionOutcome !== 'boolean') {
+        failChaosEruptionPreflight('evasionRolls', chaosEruptionValueType(evasionOutcome), targetIndex);
+      }
     }
   }
-  return { slashBase, turnBonus, evasionRolls: structuredClone(evasionRolls), enemies };
+
+  let copiedEvasionRolls;
+  try {
+    copiedEvasionRolls = structuredClone(evasionRolls);
+  } catch (_) {
+    failChaosEruptionPreflight('evasionRolls', 'clone_error');
+  }
+  return { slashBase, turnBonus, evasionRolls: copiedEvasionRolls, enemies };
 }
 
 function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider, {
@@ -584,8 +683,7 @@ function validateChaosRecoveryMultiplierInputs(actor, roster, context, provider,
 
   if (hasChaosEruption) {
     if (!chaosEruptionInput) {
-      fail('NATIVE_TURN_CHAOS_ERUPTION_INPUT_INVALID',
-        'Chaos Eruption projection is missing its validated inputs', { actorId: String(actor.id) });
+      failChaosEruptionPreflight('chaosEruptionInputs', 'missing');
     }
     const projectedEnemies = projectedRoster.filter(unit => unit.side !== projectedActor.side);
     const expectedEventCount = projectedEnemies.filter(unit => unit.alive === true).length;
