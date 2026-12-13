@@ -101,6 +101,10 @@ assert.equal(authorFairness.keep.size, 15);
 assert.equal(authorFairness.deleteCandidates.length, 0);
 
 assert.match(workflow, /schedule:/);
+const triggerBlock = workflow.split(/^on:\s*$/m)[1]?.split(/^[A-Za-z][A-Za-z0-9_-]*:/m)[0] || '';
+const triggerNames = [...triggerBlock.matchAll(/^  ([A-Za-z][A-Za-z0-9_-]*):/gm)].map(match => match[1]);
+assert.deepEqual(triggerNames, ['schedule'],
+  'comment retention permits exactly the scheduled trigger, not manual or push-driven cleanup');
 assert.match(workflow, /cron:\s*'17 \* \* \* \*'/,
   'comment retention runs hourly at minute 17');
 assert.match(workflow, /issues: write/);
