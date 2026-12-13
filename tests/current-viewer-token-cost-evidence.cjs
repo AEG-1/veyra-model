@@ -122,4 +122,316 @@ assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
 
+
+// R420 rich descriptor metadata may preserve numeric strings for diagnostics,
+// but object/function values must never reach Number(), where they can execute
+// caller-controlled Symbol.toPrimitive/toString or Proxy get hooks.
+const R420DescriptorMetadata = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
+
+for (const [field, path] of [
+  ['rate', 'me.skills[3].rate'],
+  ['flat_bonus', 'me.skills[3].flat_bonus'],
+  ['cost_base', 'me.skills[3].cost_base'],
+  ['effect_id', 'me.skills[3].effect_id'],
+  ['advanced_class_id', 'me.skills[3].advanced_class_id'],
+  ['cooldown_remaining', 'me.skills[3].cooldown_remaining']
+]) {
+  const counters = { count: 0 };
+  const hostile = {
+    [Symbol.toPrimitive]() {
+      counters.count += 1;
+      throw new Error('numeric metadata primitive hook must not execute');
+    },
+    toString() {
+      counters.count += 1;
+      throw new Error('numeric metadata string hook must not execute');
+    },
+    valueOf() {
+      counters.count += 1;
+      throw new Error('numeric metadata value hook must not execute');
+    }
+  };
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({ [field]: hostile }, 3),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_NUMBER_INVALID'
+      && error.field === path
+      && error.valueType === 'object',
+    field + ': object-valued numeric metadata must fail with its fixed field diagnostic'
+  );
+  assert.equal(counters.count, 0, field + ': object coercion hooks must not execute');
+}
+
+for (const [field, type, value] of [
+  ['rate', 'symbol', Symbol('rate')],
+  ['flat_bonus', 'function', function hostileNumericValue() {}]
+]) {
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({ [field]: value }, 2),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_NUMBER_INVALID'
+      && error.field === 'me.skills[2].' + field
+      && error.valueType === type,
+    field + ': nonnumeric executable/opaque values must be rejected without conversion'
+  );
+}
+
+// Proxy [[Get]] traps are especially important: even when reflection shows an
+// ordinary object prototype and no own coercion method, Number(proxy) performs
+// a get for Symbol.toPrimitive/toString/valueOf. The new primitive guard
+// rejects based on typeof before any of those operations.
+for (const field of ['rate', 'cost_scaled']) {
+  let getTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        getTrapCalls += 1;
+        throw new Error('numeric metadata Proxy get trap must not execute');
+      }
+      return undefined;
+    }
+  });
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({ [field]: proxy }, 1),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_NUMBER_INVALID'
+      && error.field === 'me.skills[1].' + field
+      && error.valueType === 'object'
+  );
+  assert.equal(getTrapCalls, 0, field + ': Proxy coercion get trap must not execute');
+}
+
+// Existing primitive conversions remain intact for metadata observations.
+const primitiveMetadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
+  rate: '1.25',
+  flat_bonus: 0,
+  effect_id: '17',
+  cooldown_remaining: false
+}, 0);
+assert.equal(primitiveMetadata.rate, 1.25);
+assert.equal(primitiveMetadata.flatBonus, 0);
+assert.equal(primitiveMetadata.effectId, 17);
+assert.equal(primitiveMetadata.cooldownRemaining, 0);
+
+// The R420 descriptor-binding cursor and turn validators share the same
+// primitive-only numeric boundary. They continue to accept prior numeric and
+// numeric-string forms, but do not coerce objects or execute Proxy traps.
+function descriptorBinding(overrides = {}) {
+  return R420DescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    matchId: 7001,
+    lastLogId: 12,
+    turnNo: 4,
+    actorBattleKey: 'ally:1',
+    viewerUserId: 'u-1',
+    viewerSide: 'ally',
+    pageUserId: 'u-1',
+    pageUserIdType: 'string',
+    skills: [{ id: 'live-skill-1', name: 'Slash' }],
+    ...overrides
+  });
+}
+assert.equal(descriptorBinding({ lastLogId: '12', turnNo: '4' }).identity.lastLogId, 12);
+assert.equal(descriptorBinding({ lastLogId: '12', turnNo: '4' }).identity.turnNo, 4);
+for (const field of ['lastLogId', 'turnNo']) {
+  const counters = { count: 0 };
+  const hostile = {
+    [Symbol.toPrimitive]() {
+      counters.count += 1;
+      throw new Error(field + ' coercion must not execute');
+    },
+    toString() {
+      counters.count += 1;
+      throw new Error(field + ' string conversion must not execute');
+    }
+  };
+  assert.throws(
+    () => descriptorBinding({ [field]: hostile }),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_CURSOR_INVALID'
+      && error.field === field
+      && error.valueType === 'object',
+    field + ': object cursor/turn value must use the fixed binding error'
+  );
+  assert.equal(counters.count, 0, field + ': cursor/turn object hooks must not execute');
+}
+{
+  let getTrapCalls = 0;
+  const proxy = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        getTrapCalls += 1;
+        throw new Error('binding cursor Proxy get trap must not execute');
+      }
+      return undefined;
+    }
+  });
+  assert.throws(
+    () => descriptorBinding({ lastLogId: proxy }),
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_CURSOR_INVALID'
+      && error.field === 'lastLogId'
+      && error.valueType === 'object'
+  );
+  assert.equal(getTrapCalls, 0);
+}
+
+
+// R420 skill identity uses the same finite own-data reflection boundary as
+// the R244 roster adapter. A self-returning or cyclic Proxy prototype must
+// fail with a fixed descriptor diagnostic instead of hanging binding.
+{
+  const original = { id: 'live-skill-1', name: 'Slash' };
+  let proxy;
+  proxy = new Proxy(original, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() {
+      return proxy;
+    }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'prototype_cycle'
+  );
+}
+{
+  const original = { id: 'live-skill-1', name: 'Slash' };
+  const other = {};
+  let proxyA;
+  let proxyB;
+  proxyA = new Proxy(original, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { return proxyB; }
+  });
+  proxyB = new Proxy(other, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { return proxyA; }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxyA] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'prototype_cycle'
+  );
+}
+{
+  const original = { id: 'live-skill-1', name: 'Slash' };
+  let calls = 0;
+  let deepPrototype = Object.create(null);
+  for (let index = 0; index < 130; index += 1) {
+    deepPrototype = Object.create(deepPrototype);
+  }
+  const proxy = new Proxy(original, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() {
+      calls += 1;
+      return deepPrototype;
+    }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'prototype_depth_limit'
+  );
+  assert.equal(calls, 1);
+}
+{
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('thrown reflection code getter must not execute');
+    }
+  });
+  const proxy = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+    getOwnPropertyDescriptor(_target, key) {
+      if (key === 'id') throw thrown;
+      return undefined;
+    }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0);
+}
+{
+  let codeGetterCalls = 0;
+  const thrown = {};
+  Object.defineProperty(thrown, 'code', {
+    get() {
+      codeGetterCalls += 1;
+      throw new Error('thrown prototype code getter must not execute');
+    }
+  });
+  const proxy = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'id') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { throw thrown; }
+  });
+  assert.throws(
+    () => descriptorBinding({ skills: [proxy] }),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].id'
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(codeGetterCalls, 0);
+}
+
+// resolveCurrentViewerSkillDescriptorBinding() reuses the same identity
+// reader when it revalidates the exact same-response current-viewer skills.
+{
+  const binding = descriptorBinding();
+  const stateSkill = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'name') return undefined;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf() { return stateSkill; }
+  });
+  const state = {
+    ok: true,
+    last_log_id: 12,
+    match: { match_id: 7001, turn_no: 4, ended: false },
+    me: { user_id: 'u-1', in_match: true, alive: true, skills: [stateSkill] },
+    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' }
+  };
+  const actorId = 'game-client:ally:1';
+  const context = {
+    currentViewerSkillDescriptorBinding: binding,
+    rootConstruction: {
+      matchId: 7001, lastLogId: 12, turnNo: 4,
+      actorBattleKey: 'ally:1', viewerUserId: 'u-1', viewerSide: 'ally'
+    },
+    gameClientState: state,
+    gameClientActorId: actorId,
+    gameClientActorBattleKey: 'ally:1',
+    gameClientActorUserId: 'u-1',
+    gameClientBattleSide: 'ally',
+    gameClientPageUserId: 'u-1'
+  };
+  assert.throws(
+    () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+      context, actorId, 'Slash'
+    ),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[0].name'
+      && error.valueType === 'prototype_cycle'
+  );
+}
+
 console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
