@@ -416,6 +416,7 @@ async function main() {
   const booleanOnlyCleanseTarget = makeCombatant('boolean-only-poison-cleanse-target', 'ally', {
     className: 'Paladin', poisoned: true
   });
+  delete booleanOnlyCleanseTarget.poisonTurns;
   const booleanCleanse = api.effects.applyBlessedRecoveryCleanseOutcome(
     poisonCleanseOwner, booleanOnlyCleanseTarget, 'Poison'
   );
@@ -437,6 +438,7 @@ async function main() {
   assert.equal(Object.hasOwn(inactiveBooleanPoison, 'poisonTurns'), false);
 
   const missingPoisonStatus = makeCombatant('missing-poison-status', 'ally', { className: 'Paladin' });
+  delete missingPoisonStatus.poisonTurns;
   assert.throws(
     () => api.effects.applyBlessedRecoveryCleanseOutcome(poisonCleanseOwner, missingPoisonStatus, 'Poison'),
     error => error.code === 'STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID'
