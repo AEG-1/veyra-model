@@ -307,12 +307,20 @@ assert.equal(bloodFrenzyUnpoisoned.poisonMultiplier, 1);
 
 // Missing both supported representations remains fail-closed, and an active
 // Miracle Thread heal cut remains an unresolved same-exchange overlap.
-for (const overlap of ['missing_poison', 'miracle_thread']) {
+for (const overlap of ['missing_poison', 'malformed_poison', 'conflicting_poison', 'miracle_thread']) {
   const world = cloneWorld('blood-frenzy-' + overlap);
   world.recipient.hp = 100;
   world.recipient.miracleThreadHealCut = overlap === 'miracle_thread' ? 1 : 0;
-  if (overlap === 'miracle_thread') world.recipient.poisoned = true;
-  else {
+  if (overlap === 'miracle_thread') {
+    world.recipient.poisoned = true;
+    delete world.recipient.poisonTurns;
+  } else if (overlap === 'malformed_poison') {
+    world.recipient.poisoned = 'true';
+    delete world.recipient.poisonTurns;
+  } else if (overlap === 'conflicting_poison') {
+    world.recipient.poisonTurns = 2;
+    world.recipient.poisoned = false;
+  } else {
     delete world.recipient.poisonTurns;
     delete world.recipient.poisoned;
   }
@@ -320,9 +328,14 @@ for (const overlap of ['missing_poison', 'miracle_thread']) {
     sacredOathExtended: false
   });
   const before = structuredClone(world.units);
+  const expectedCode = overlap === 'malformed_poison'
+    ? 'STRATEGY_POISON_STATUS_STATE_INVALID'
+    : overlap === 'conflicting_poison'
+      ? 'STRATEGY_POISON_STATUS_STATE_CONFLICT'
+      : 'STRATEGY_BLOOD_FRENZY_HEAL_MODIFIER_OVERLAP_UNRESOLVED';
   assert.throws(() => resolveEngineAction(world, world.incomingEnemy, world.recipient, 'Slash', {
     riderOutcomes: { bloodFrenzyRetaliation: { rate: 0.5 } }
-  }), error => error.code === 'STRATEGY_BLOOD_FRENZY_HEAL_MODIFIER_OVERLAP_UNRESOLVED');
+  }), error => error.code === expectedCode);
   assert.deepEqual(world.units, before, 'rejected Blood Frenzy overlap is mutation-free');
 }
 
