@@ -272,6 +272,10 @@ function resolveSlash(world, attacker) {
 function resolveBloodFrenzyPoisonVariant(worldId, poisoned) {
   const world = cloneWorld(worldId);
   world.recipient.hp = 100;
+  // Blood Frenzy's captured retaliation is derived from the recipient's
+  // defense channels; the shared synthetic R639 root has zero defense, so give
+  // only this local test participant a positive captured-input fixture.
+  world.recipient.defenseCore = 100;
   world.recipient.poisoned = poisoned;
   delete world.recipient.poisonTurns;
   world.recipient.miracleThreadHealCut = 0;
