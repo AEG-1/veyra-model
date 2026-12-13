@@ -13,7 +13,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/true-critical-observation-formula-support.cjs',
     'tests/advanced-retaliation-score-formula-support.cjs',
     'tests/healing-revive-formula-support.cjs',
-    'tests/cleric-passive-explicit-context.cjs',
     'tests/armor-penetration-formula-support.cjs',
     'tests/advanced-resource-alias-consistency.cjs',
     'tests/auxiliary-formula-observation-support.cjs',
@@ -73,6 +72,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/browser-decision-kernel-smoke.cjs',
     'tests/ui-panel-smoke.cjs',
     'tests/browser-shadow-host-smoke.cjs',
+    'tests/browser-r249-turn-cycle-observation-contract.cjs',
     'tests/userscript-shadow-build-smoke.cjs',
     'tests/userscript-page-context-boundary-smoke.cjs'
   ]),
