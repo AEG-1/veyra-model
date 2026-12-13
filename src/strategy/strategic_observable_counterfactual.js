@@ -106,8 +106,12 @@ function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
   if (!patch.value || typeof patch.value !== 'object' || isArray || !descriptors) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} requires an own-data Bleed state pair`);
   }
-  const keys = Reflect.ownKeys(descriptors).sort();
-  if (keys.length !== 2 || keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 2 || keys.some(key => typeof key !== 'string')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires exactly two own data Bleed fields`);
+  }
+  keys.sort();
+  if (keys[0] !== 'bleedStacks' || keys[1] !== 'bleedTurns'
       || !Object.prototype.hasOwnProperty.call(descriptors.bleedStacks, 'value')
       || !Object.prototype.hasOwnProperty.call(descriptors.bleedTurns, 'value')) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} requires exactly two own data Bleed fields`);
