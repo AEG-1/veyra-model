@@ -4636,6 +4636,95 @@ async function main() {
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
+
+    // The current-viewer transport must preserve the typed R246 event identity
+    // that the Poison provider uses to bind a same-response row. The projection
+    // carries only bounded source/cursor/field-state metadata, never raw details.
+    payload.last_log_id = 14;
+    payload.new_logs = [{
+      id: 14,
+      datetime: 'private-event-datetime',
+      content: 'private-event-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_ACTOR_NAME' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_TARGET_NAME' },
+        skill: { name: 'PRIVATE_SKILL_NAME' },
+        formula: {
+          effect: 'Poison',
+          duration_full_turns: 3,
+          privateFormulaField: 'PRIVATE_FORMULA_VALUE'
+        }
+      }
+    }];
+    let capturedPoisonEventEvidence = null;
+    let poisonSubmitCalls = 0;
+    const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 14,
+      sinceLogId: 13,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        }),
+      legalActionsProvider: (roster, actorId, context) => provider(roster, actorId, context),
+      hypothesisAnalysisProvider(options) {
+        capturedPoisonEventEvidence = options.eventEvidence;
+        return null;
+      },
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          poisonSubmitCalls += 1;
+          throw new Error('the development-shadow release lock must prevent submit()');
+        }
+      }
+    });
+    assert.equal(poisonTransportResult.status, 'shadow_only');
+    assert.ok(capturedPoisonEventEvidence);
+    assert.equal(capturedPoisonEventEvidence.matchId, 7001);
+    assert.equal(capturedPoisonEventEvidence.turnNo, 4);
+    assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
+    assert.equal(capturedPoisonEventEvidence.effectObservations.length, 1);
+    const [poisonEvent] = capturedPoisonEventEvidence.effectObservations;
+    assert.deepEqual({
+      source: poisonEvent.source,
+      kind: poisonEvent.kind,
+      matchId: poisonEvent.matchId,
+      logId: poisonEvent.logId,
+      effect: poisonEvent.effect,
+      durationFullTurns: poisonEvent.durationFullTurns,
+      temporalScope: poisonEvent.temporalScope
+    }, {
+      source: 'pvp_battle_state.php',
+      kind: 'status',
+      matchId: 7001,
+      logId: 14,
+      effect: 'Poison',
+      durationFullTurns: 3,
+      temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+    }, 'Poison event projection retains endpoint, event, match, cursor and event-time duration binding');
+    assert.deepEqual(poisonEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(poisonEvent.target, { key: 'ally:2', side: 'ally' });
+    assert.equal(Object.hasOwn(poisonEvent, 'formula'), false);
+    assert.equal(Object.hasOwn(poisonEvent, 'rawDetails'), false);
+    const poisonProjectionText = JSON.stringify(poisonEvent);
+    for (const secret of [
+      'PRIVATE_ACTOR_NAME', 'PRIVATE_TARGET_NAME', 'PRIVATE_SKILL_NAME',
+      'PRIVATE_FORMULA_VALUE', 'private-event-content', 'private-event-datetime'
+    ]) {
+      assert.equal(poisonProjectionText.includes(secret), false,
+        'the effect-observation transport projection must not retain ' + secret);
+    }
+    assert.equal(poisonTransportResult.submission.requestSent, false);
+    assert.equal(poisonTransportResult.submission.status, 'disabled');
+    assert.equal(poisonSubmitCalls, 0);
   }
 
   // End-to-end current-viewer Revive composition. This is a synthetic same-response
