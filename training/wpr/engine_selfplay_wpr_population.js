@@ -644,11 +644,18 @@
     const V2_WPR_METRIC_KEYS = Object.freeze([
       'eceFixed20','eceFixed50','eceAdaptive20','eceAdaptive50','maxAbsCalibrationGap50',
       'brier','brierSkillScore','logLoss','logLossSkillScore','rocAuc',
-      'averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
+      'averagePrecision','averagePrecisionSkill','calibrationSlope','absCalibrationIntercept'
     ]);
+    // Bootstrap/qualification intervals intentionally retain their previous
+    // metric set. Average precision is now validated as a report metric, but
+    // adding its interval must not silently add a new final qualification gate.
+    const V2_WPR_BOOTSTRAP_METRIC_KEYS = Object.freeze(
+      V2_WPR_METRIC_KEYS.filter(key => key !== 'averagePrecision')
+    );
     const V2_WPR_NULLABLE_METRIC_KEYS = new Set([
       'maxAbsCalibrationGap50', 'brierSkillScore', 'logLossSkillScore',
-      'rocAuc', 'averagePrecisionSkill', 'calibrationSlope', 'absCalibrationIntercept'
+      'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
+      'calibrationSlope', 'absCalibrationIntercept'
     ]);
     const isV2Sha256 = value => typeof value === 'string' && /^[a-f0-9]{64}$/i.test(value);
 
@@ -757,6 +764,21 @@
       });
     }
 
+    function validateWprMetricSummaryV2(metric) {
+      if (!isRecord(metric)) fail('V2 WPR metric summary must be an object', 'WPR_V2_METRIC_UNDEFINED');
+      for (const key of V2_WPR_METRIC_KEYS) {
+        // Average precision is undefined only when there are no positive
+        // outcomes. At prevalence 1 it is 1; at mixed prevalence it must be
+        // finite. Other nullable metrics retain their explicitly defined
+        // single-class/degenerate cases.
+        const nullable = V2_WPR_NULLABLE_METRIC_KEYS.has(key)
+          && (key !== 'averagePrecision' || metric.prevalence === 0);
+        if (metric[key] === null && nullable) continue;
+        if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
+      }
+      return metric;
+    }
+
     function summarizeWprMetricsV2(inputRows, { epsilon = 1e-6 } = {}) {
       const rows = validateV2WprRows(inputRows, epsilon);
       const s20 = summarizeRows(rows, 20);
@@ -795,13 +817,7 @@
         adaptive20Binning: adaptive20.binning,
         adaptive50Binning: adaptive50.binning
       };
-      for (const key of V2_WPR_METRIC_KEYS) {
-        // Only metrics whose mathematical definition has a known degenerate
-        // case may be null. A null/non-finite value in every other metric is
-        // still a contract failure, not a silently accepted missing result.
-        if (metric[key] === null && V2_WPR_NULLABLE_METRIC_KEYS.has(key)) continue;
-        if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
-      }
+      validateWprMetricSummaryV2(metric);
       return Object.freeze(metric);
     }
 
@@ -818,7 +834,7 @@
       const clusters = [...byCluster.keys()].sort();
       if (clusters.length < 2) fail('V2 cluster bootstrap requires at least two independent root clusters', 'WPR_V2_BOOTSTRAP_CLUSTERS_INSUFFICIENT');
       const random = makeRng(seed);
-      const samples = Object.fromEntries(V2_WPR_METRIC_KEYS.map(key => [key, []]));
+      const samples = Object.fromEntries(V2_WPR_BOOTSTRAP_METRIC_KEYS.map(key => [key, []]));
       let validReplicates = 0, invalidReplicates = 0;
       for (let rep = 0; rep < replicates; rep++) {
         const sampledRows = [];
@@ -829,7 +845,7 @@
         try {
           const summary = summarizeWprMetricsV2(sampledRows, { epsilon });
           if (summary.positives === 0 || summary.negatives === 0) { invalidReplicates++; continue; }
-          for (const key of V2_WPR_METRIC_KEYS) {
+          for (const key of V2_WPR_BOOTSTRAP_METRIC_KEYS) {
             if (Number.isFinite(summary[key])) samples[key].push(summary[key]);
           }
           validReplicates++;
@@ -837,7 +853,7 @@
       }
       const requiredValid = Math.ceil(replicates * 0.995);
       const intervals = {};
-      for (const key of V2_WPR_METRIC_KEYS) {
+      for (const key of V2_WPR_BOOTSTRAP_METRIC_KEYS) {
         intervals[key] = samples[key].length >= requiredValid
           ? { lower99: percentile(samples[key], 0.01), upper99: percentile(samples[key], 0.99), validReplicates: samples[key].length }
           : null;
@@ -1667,7 +1683,7 @@
       const bootstrap = clusterBootstrapWprV2(evidence.rows, { replicates: bootstrapReplicates, seed: bootstrapSeed });
       const bootstrapComplete = bootstrap.replicatesRequested === V2_WPR_THRESHOLDS.bootstrapReplicates
         && bootstrap.validReplicates >= bootstrap.minimumValidReplicates
-        && V2_WPR_METRIC_KEYS.every(key => bootstrap.intervals[key]
+        && V2_WPR_BOOTSTRAP_METRIC_KEYS.every(key => bootstrap.intervals[key]
           && Number.isFinite(bootstrap.intervals[key].lower99) && Number.isFinite(bootstrap.intervals[key].upper99));
       if (!bootstrapComplete) fail('V2 WPR bootstrap did not produce all required finite confidence bounds', 'WPR_V2_BOOTSTRAP_INCOMPLETE');
       return Object.freeze({ schema: 'veyra.wpr.v2.cell_evaluation.v1', populationId: evidence.populationId,
@@ -1930,6 +1946,7 @@
       createWprPopulationEvaluator,
       v2Thresholds: V2_WPR_THRESHOLDS,
       summarizeWprMetricsV2,
+      validateWprMetricSummaryV2,
       clusterBootstrapWprV2,
       validateFinalSplitManifestV2,
       finalSplitManifestSha256V2,
