@@ -437,7 +437,10 @@ function auditBatchCursor(logIds, sinceLogId, lastLogId) {
   };
 }
 
-function extractLiveCombatStatObservationsResearch246(payload, { sinceLogId = null } = {}) {
+function extractLiveCombatStatObservationsResearch246(payload, {
+  sinceLogId = null,
+  includeRosterState = true
+} = {}) {
   recordAt(payload, 'battleState');
   if (payload.ok !== true) fail('R246_STATE_NOT_OK', 'state response must have ok:true', { ok: payload.ok });
   const match = recordAt(payload.match, 'match');
@@ -490,7 +493,8 @@ function extractLiveCombatStatObservationsResearch246(payload, { sinceLogId = nu
   }
 
   const eventObservations = buildDetailedEventObservations(logRows, matchId);
-  const rosterState = normalizeRosterState(payload, matchId, lastLogId, turnNo);
+  const rosterState = includeRosterState
+    ? normalizeRosterState(payload, matchId, lastLogId, turnNo) : []; 
   return {
     schemaVersion: '1.2.0',
     source: SOURCE,
