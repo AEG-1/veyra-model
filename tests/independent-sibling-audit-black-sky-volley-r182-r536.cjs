@@ -237,5 +237,13 @@ assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareA
  [conflictingOwner,conflictingTarget],conflictingOwner.id),
  error=>error.code==='NATIVE_TURN_BLACK_SKY_INPUT_INVALID'
  && error.causeCode==='STRATEGY_POISON_STATUS_STATE_CONFLICT');
+const conflictingOwner=makeQueuedOwner('conflicting-enemy');
+const conflictingTarget=fighter({id:'conflicting-enemy',side:'enemy',className:'Paladin'});
+conflictingTarget.poisonTurns=1;
+conflictingTarget.poisoned=false;
+assert.throws(()=>api.nativeTurnPreparation.createNativeTurnLifecycle().prepareActorTurn(
+ [conflictingOwner,conflictingTarget],conflictingOwner.id),
+ error=>error.code==='NATIVE_TURN_BLACK_SKY_INPUT_INVALID'
+ && error.causeCode==='STRATEGY_POISON_STATUS_STATE_CONFLICT');
 
 console.log('R536 Black Sky Volley R182 audit passed: 15 exact Focus 5v5 action candidates; wrong Oath and 1v1 quarantined; 10% immediate target rain and two caster-owner-start ticks; poison ×1.5 is evaluated at cast/tick time; recast refreshes target entries; native lifecycle rejects DOT overlap and dead/missing target queue expiry; Tier 1 only');
