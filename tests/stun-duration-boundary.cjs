@@ -421,6 +421,82 @@ for (const [name, overrides, expectedCode] of [
   assert.equal(attacker.oathShieldCooldown, 0);
 }
 
+
+{
+  const eventKey = 'stun-oathshield-final-wish-post-hit-lethal';
+  const baselineAttacker = fighter(eventKey + '-baseline-attacker', 'ally');
+  const baselineDefender = fighter(eventKey + '-baseline-defender', 'enemy');
+  api.effects.addPoison(baselineDefender, 3);
+  const baseline = api.engine.resolveAttack({
+    attacker: baselineAttacker, defender: baselineDefender,
+    skill: { name: 'Final Wish' }, eventKey: eventKey + '-full-health-baseline',
+    rng: new api.triggers.RandomStream(55123), procConfig: [],
+    combatants: [baselineAttacker, baselineDefender],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  const primaryDamage = baseline.damage.target.dealt;
+  const burst = baseline.riderEvents.find(row => row.triggered === true
+    && typeof row.dealt === 'number');
+  assert.ok(primaryDamage > 0 && burst?.dealt > 0,
+    'Final Wish baseline must expose both primary and poison-burst HP damage');
+
+  const targetHp = primaryDamage + burst.dealt - 1;
+  const createFixture = () => {
+    const attacker = fighter(eventKey + '-attacker', 'ally');
+    const defender = fighter(eventKey + '-defender', 'enemy');
+    const ally = fighter(eventKey + '-recipient', 'ally');
+    api.effects.addPoison(defender, 3);
+    defender.hp = targetHp;
+    defender.alive = true;
+    assert.equal(api.effects.activateManaShield(ally, 120, 0.25, 1).status, 'activated');
+    return { attacker, defender, ally };
+  };
+
+  const control = createFixture();
+  const controlResult = api.engine.resolveAttack({
+    attacker: control.attacker, defender: control.defender,
+    skill: { name: 'Final Wish' }, eventKey,
+    rng: new api.triggers.RandomStream(55123), procConfig: [],
+    combatants: [control.attacker, control.defender, control.ally],
+    resourceTransition: null, riderOutcomes: {}
+  });
+
+  const candidate = createFixture();
+  const result = api.engine.resolveAttack({
+    attacker: candidate.attacker, defender: candidate.defender,
+    skill: { name: 'Final Wish' }, eventKey,
+    rng: new api.triggers.RandomStream(55123),
+    procConfig: [{
+      name: 'stun-oathshield-final-wish-post-hit-lethal',
+      chance: 1, effect: 'stun', duration: 2,
+      oathshieldRate: 0.12, oathshieldRecipientId: candidate.ally.id
+    }],
+    combatants: [candidate.attacker, candidate.defender, candidate.ally],
+    resourceTransition: null, riderOutcomes: {}
+  });
+  const proc = result.procs.find(row => row.effect === 'stun');
+  const poisonBurst = result.riderEvents.find(row => row.triggered === true
+    && typeof row.dealt === 'number');
+  assert.equal(result.damage.target.dealt, primaryDamage,
+    'the target must survive primary damage before Final Wish poison burst');
+  assert.ok(poisonBurst?.dealt > 0);
+  assert.equal(candidate.defender.alive, false,
+    'Final Wish poison burst must kill before the Stun proc consumer');
+  assert.equal(proc.triggered, true);
+  assert.equal(proc.applied, null);
+  assert.equal(candidate.defender.stunTurns, control.defender.stunTurns);
+  assert.deepEqual(
+    [candidate.attacker, candidate.defender, candidate.ally],
+    [control.attacker, control.defender, control.ally],
+    'a triggered-but-skipped Stun/Oathshield proc must not mutate any combatant beyond the ordinary Final Wish exchange'
+  );
+  assert.deepEqual(result.damage, controlResult.damage,
+    'Stun trigger capture must not alter the deterministic Final Wish damage transaction');
+  assert.equal(candidate.ally.manaShieldLayer?.remaining, control.ally.manaShieldLayer?.remaining);
+  assert.equal(candidate.ally.oathShieldLayer, null);
+  assert.equal(candidate.attacker.oathShieldCooldown, 0);
+}
+
 function runNonTriggeringSelfShieldOutcomeCase(eventKey, skillName, className, outcomeKey,
   resourceTransition = null, resourceState = null) {
   const attacker = fighter(eventKey + '-attacker', 'ally');
