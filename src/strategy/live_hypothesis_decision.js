@@ -291,7 +291,7 @@ function scoreLiveCandidatesAcrossHypotheses({
   }
   const candidateByKey = new Map(candidateKeys.map((key, index) => [key, { handle: 'candidate:' + index }]));
   const perCandidate = new Map(candidateKeys.map((key, index) => [key, {
-    handle: 'candidate:' + index, scores: [], ranks: []
+    handle: 'candidate:' + index, inputOrder: index, scores: [], ranks: []
   }]));
   const baselineIdentity = rosterIdentity(hypothesisSet.scenarios[0].initialState);
   const baselineActor = baselineIdentity.find(unit => unit.id === actorId);
@@ -361,12 +361,16 @@ function scoreLiveCandidatesAcrossHypotheses({
       bestCaseScore: scoreMax,
       rankRange: { best: rankMin, worst: rankMax },
       worstRank: rankMax,
-      meanScore: row.scores.reduce((sum, value) => sum + value, 0) / row.scores.length,
-      worldCount: row.scores.length
+      worldCount: row.scores.length,
+      // Hypothesis worlds are unweighted alternatives, not a probability
+      // distribution. Equal maximin scores therefore retain the caller's
+      // verified candidate order rather than manufacturing a mean-based
+      // preference across worlds.
+      inputOrder: row.inputOrder
     };
   }).sort((a, b) => b.evaluatedMinimumScore - a.evaluatedMinimumScore
-    || b.meanScore - a.meanScore || a.worstRank - b.worstRank
-    || a.candidateHandle.localeCompare(b.candidateHandle));
+    || a.inputOrder - b.inputOrder)
+    .map(({ inputOrder, ...candidate }) => candidate);
   const best = rankedCandidates[0];
   const second = rankedCandidates[1] || null;
   const uniqueMaximin = scenarioCoverageComplete
