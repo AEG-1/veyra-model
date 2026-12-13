@@ -3167,7 +3167,7 @@ module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInt
   assertSupportShieldGrantReady, radiantGuardShieldAmount, sacredOathShieldAmount,
   applyRadiantGuardShield, expireRadiantGuardShieldAtOwnerTurnStart, applySacredOathShield, applyRadiantGuardSacredOathBundle, expireSacredOathAtOwnerTurnStart,
   expireRadiantGuardSacredOathBundleAtOwnerTurnStart,
-  activateManaShield, oathshieldOnStun, OATHSHIELD_BALANCE_PROFILES, partyArmorPenetration, tickBlackSkyRainWhenDue, keraunionThunderChain,
+  activateManaShield, oathshieldOnStun, validateOathshieldOnStun, OATHSHIELD_BALANCE_PROFILES, partyArmorPenetration, tickBlackSkyRainWhenDue, keraunionThunderChain,
   consumeStunOnOwnerTurn, advanceOwnerTurn, applyTaunt, validateTauntState, applyTimedModifier, activeModifier, activeOutgoingDamageModifier, activeDamageTakenModifier, activeAdditiveModifier, activeModifierFrom, advanceApplierAction,
   reviveUnit, applyCritCurse, applyVarkhorynCurse, addRain, isPoisonActive, stochasticProc };
 
