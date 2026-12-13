@@ -129,7 +129,27 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     legalActionCount:2,
     selectedAction:{status:'selected',actionType:'skill',targetCount:1},
     requestOutcome:{status:'disabled',requestSent:false},
-    reconciliation:{status:'no_pending_submission'}
+    reconciliation:{status:'no_pending_submission'},
+    hypothesisAnalysis:{
+      status:'conditional_live_analysis',
+      worldCount:3,
+      hypothesisSetComplete:false,
+      probabilitiesAssigned:false,
+      recommendation:{
+        status:'conditional_live_candidate_in_incomplete_hypothesis_set',
+        candidateHandle:'candidate:0',
+        liveSubmissionAuthorized:false
+      },
+      rankedCandidates:[{
+        candidateHandle:'candidate:0',
+        scoreRange:{min:-0.25,max:0.75},
+        rankRange:{best:1,worst:2}
+      }],
+      assumptions:[{
+        assumption:'Poison may be absent, expired, or active at this response cursor.',
+        evidenceClass:'simulator_assumption'
+      }]
+    }
   },
   lastError:{code:'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',message:'PRIVATE_ACCOUNT_DETAIL'},
   pinnedMatchId:'private-match-id',
@@ -187,6 +207,26 @@ assert.deepEqual(renderedStatus.lastResult.selectedAction,
 assert.deepEqual(renderedStatus.lastResult.requestOutcome,
   {status:'disabled',requestSent:false});
 assert.deepEqual(renderedStatus.lastResult.reconciliation,{status:'no_pending_submission'});
+assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
+  status:'conditional_live_analysis',
+  worldCount:3,
+  hypothesisSetComplete:false,
+  probabilitiesAssigned:false,
+  recommendation:{
+    status:'conditional_live_candidate_in_incomplete_hypothesis_set',
+    candidateHandle:'candidate:0',
+    liveSubmissionAuthorized:false
+  },
+  rankedCandidates:[{
+    candidateHandle:'candidate:0',
+    scoreRange:{min:-0.25,max:0.75},
+    rankRange:{best:1,worst:2}
+  }],
+  assumptions:[{
+    assumption:'Poison may be absent, expired, or active at this response cursor.',
+    evidenceClass:'simulator_assumption'
+  }]
+}, 'the installed panel visibly preserves conditional rank ranges and assumption traces without inventing probabilities or submission permission');
 assert.equal(renderedStatus.lastError,'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   'the rendered panel exposes the fixed diagnostic code, not the underlying exception');
 assert.equal(renderedStatus.policy,'R455');
