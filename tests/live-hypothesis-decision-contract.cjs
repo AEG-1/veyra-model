@@ -112,12 +112,47 @@ assert.deepEqual(ranking.rankedCandidates.find(row => row.candidateHandle === 'c
 assert.deepEqual(ranking.rankedCandidates.find(row => row.candidateHandle === 'candidate:1').scoreRange,
   { min: 0.4, max: 0.8 });
 
+// Complete Cartesian coverage is mandatory for worst-case labels. A
+// deterministic prefix of a larger mechanic product is not a worst-case set.
+{
+  const overBudgetGroups = Array.from({ length: 4 }, (_, index) => ({
+    ...groups[0],
+    id: 'budget-group-' + String(index)
+  }));
+  assert.equal(LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: overBudgetGroups,
+    maxScenarioCount: 64
+  }), null, 'an 81-world product must be refused rather than truncated at 64');
+  const truncatedSet = {
+    ...set,
+    coverage: {
+      ...set.coverage,
+      theoreticalScenarioCount: 4,
+      truncated: true
+    }
+  };
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: truncatedSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+  'a caller cannot relabel a truncated prefix as worst-case coverage');
+}
+
 assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   matchId: 7001, turnNo: 4, actorId: 'actor', baselineState, sourceCursor,
   hypothesisGroups: [{ ...groups[0], options: groups[0].options.map(row => ({
     ...row, patches: [{ unitId: 'recipient', path: ['hp'], op: 'set', value: 1 }]
   })) }]
-}), /only permits the explicitly modeled aegisProtections ledger/);
+}), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED');
 
 assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: set, actorId: 'actor', legalActions,
@@ -147,5 +182,135 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   matchId: 7001, turnNo: 4, actorId: 'actor', baselineState, sourceCursor,
   hypothesisGroups: [{ ...groups[0], options: groups[0].options.slice(0, 1) }]
 }), /at least two options/);
+
+
+// Poison hypotheses may set only a missing poisonTurns counter. The unchanged
+// baseline remains a first-class option because an application duration is
+// not evidence of the current remaining lifecycle clock.
+{
+  const poisonBaseline = structuredClone(baselineState);
+  const poisonGroups = [{
+    id: 'poison-recipient-duration',
+    rationale: 'A contiguous same-response status event records the application duration, but not the current remaining Poison clock.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'baseline-unresolved',
+        assumption: 'Preserve the observed baseline unchanged while the current Poison counter is unknown.',
+        evidenceClass: 'observed_context',
+        patches: []
+      },
+      {
+        id: 'expired',
+        assumption: 'Simulator alternative: the event duration has elapsed before the current cursor.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'recipient', path: ['poisonTurns'], op: 'set', value: 0 }]
+      },
+      {
+        id: 'active-at-event-duration',
+        assumption: 'Simulator alternative: the event full-turn duration remains as the current counter; this is not a proven remaining clock.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'recipient', path: ['poisonTurns'], op: 'set', value: 3 }]
+      }
+    ]
+  }];
+  const poisonSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: poisonBaseline,
+    sourceCursor,
+    hypothesisGroups: poisonGroups
+  });
+  assert.equal(poisonSet.coverage.generatedScenarioCount, 3);
+  assert.equal(poisonSet.hiddenStateSet.complete, false);
+  assert.equal(poisonSet.hiddenStateSet.probabilitiesAssigned, false);
+  assert.deepEqual(poisonSet.scenarios.map(row => {
+    const recipient = row.initialState.find(unit => unit.id === 'recipient');
+    return Object.hasOwn(recipient, 'poisonTurns') ? recipient.poisonTurns : 'source-baseline-unchanged';
+  }), ['source-baseline-unchanged', 0, 3]);
+  assert.equal(Object.hasOwn(poisonBaseline[1], 'poisonTurns'), false,
+    'Poison scenario generation must not mutate the observed baseline roster');
+
+  for (const sourceField of [
+    ['poisonTurns', 0],
+    ['poisonTurns', null],
+    ['poisonTurns', 'malformed'],
+    ['poisoned', false],
+    ['poisoned', true],
+    ['poisoned', null],
+    ['poisoned', 'malformed']
+  ]) {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient')[sourceField[0]] = sourceField[1];
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: sourceRoster,
+      sourceCursor,
+      hypothesisGroups: poisonGroups
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'source-present ' + sourceField[0] + ' must never be overwritten, including ' + String(sourceField[1]));
+  }
+
+  {
+    const sourceRoster = structuredClone(baselineState);
+    sourceRoster.find(unit => unit.id === 'recipient').poisoned = false;
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: sourceRoster,
+      sourceCursor,
+      hypothesisGroups: [{
+        ...poisonGroups[0],
+        options: [{
+          ...poisonGroups[0].options[0],
+          patches: [{
+            unitId: 'recipient',
+            path: ['poisonTurns'],
+            op: 'set',
+            value: 0,
+            roster: structuredClone(baselineState)
+          }]
+        }, poisonGroups[0].options[1]]
+      }]
+    }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+    'patch metadata cannot replace the observed baseline roster during source-field validation');
+  }
+
+  for (const invalidValue of [-1, 1.5, '3', null, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState: poisonBaseline,
+      sourceCursor,
+      hypothesisGroups: [{
+        ...poisonGroups[0],
+        options: [{
+          ...poisonGroups[0].options[0],
+          patches: [{ unitId: 'recipient', path: ['poisonTurns'], op: 'set', value: invalidValue }]
+        }, poisonGroups[0].options[1]]
+      }]
+    }), TypeError, 'Poison counters must be nonnegative safe integers');
+  }
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState: poisonBaseline,
+    sourceCursor,
+    hypothesisGroups: [{
+      ...poisonGroups[0],
+      options: [{
+        ...poisonGroups[0].options[0],
+        patches: [{ unitId: 'recipient', path: ['poisoned'], op: 'set', value: true }]
+      }, poisonGroups[0].options[1]]
+    }]
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+  'hypotheses may set only the missing poisonTurns counter, never the legacy boolean');
+}
 
 console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');

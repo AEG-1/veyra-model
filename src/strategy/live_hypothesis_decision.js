@@ -56,7 +56,7 @@ function rosterIdentity(roster) {
 function validateAegisPatch({ roster, unitId, path, op, value }) {
   if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'aegisProtections' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
-      'current live hypothesis provider only permits the explicitly modeled aegisProtections ledger');
+      'Aegis hypothesis patches may only set the modeled aegisProtections ledger');
   }
   const recipient = roster.find(unit => String(unit.id) === String(unitId));
   if (!recipient || !Array.isArray(value)) {
@@ -77,6 +77,38 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
       throw new TypeError('Aegis hypothesis link must bind a distinct same-side protector and bounded action clock');
     }
   }
+}
+
+function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
+  if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'poisonTurns' || op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'Poison hypothesis patches may only set the missing poisonTurns counter');
+  }
+  const recipient = roster.find(unit => String(unit.id) === String(unitId));
+  if (!recipient) throw new TypeError('Poison hypothesis patch requires an existing recipient');
+  const sourceFieldStates = recipient.sourceFieldStates;
+  const poisonSourcePresent = ['poisonTurns', 'poisoned'].some(field =>
+    Object.prototype.hasOwnProperty.call(recipient, field)
+    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+      && sourceFieldStates[field] !== 'absent'));
+  if (poisonSourcePresent) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a Poison hypothesis may not overwrite any source-present poisonTurns or legacy poisoned field');
+  }
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new TypeError('Poison hypothesis poisonTurns must be a nonnegative safe integer');
+  }
+}
+
+function validateHypothesisPatch(patch) {
+  if (!Array.isArray(patch.path) || patch.path.length !== 1 || patch.op !== 'set') {
+    fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+      'live hypothesis patches permit only explicitly modeled single-field set operations');
+  }
+  if (patch.path[0] === 'aegisProtections') return validateAegisPatch(patch);
+  if (patch.path[0] === 'poisonTurns') return validatePoisonTurnsPatch(patch);
+  fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
+    'live hypothesis patches permit only aegisProtections or a missing poisonTurns counter');
 }
 
 function buildLiveHypothesisSet({
@@ -125,7 +157,7 @@ function buildLiveHypothesisSet({
       }
       for (const patch of option.patches) {
         record(patch, 'hypothesis patch');
-        validateAegisPatch({ roster: baseline, ...patch });
+        validateHypothesisPatch({ ...patch, roster: baseline });
       }
       return clone(option);
     });
@@ -139,6 +171,12 @@ function buildLiveHypothesisSet({
       break;
     }
   }
+  // Never expose a deterministic Cartesian-product prefix as a
+  // worst-case ranking. A truncated prefix is order-biased across mechanic
+  // groups; callers receive no hypothesis set when complete enumeration
+  // exceeds the fixed live-scenario ceiling.
+  if (theoreticalCount > maxScenarioCount) return null;
+
   const scenarios = [];
   const selected = [];
   function emit() {
@@ -146,7 +184,7 @@ function buildLiveHypothesisSet({
     for (const row of selected) {
       for (const patch of row.option.patches) {
         const recipient = initialState.find(unit => String(unit.id) === String(patch.unitId));
-        recipient.aegisProtections = clone(patch.value);
+        recipient[patch.path[0]] = clone(patch.value);
       }
     }
     const trace = selected.map(row => ({
@@ -157,7 +195,8 @@ function buildLiveHypothesisSet({
       evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs
     }));
     scenarios.push({
-      scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace.map(row => row.optionId).join('+'),
+      scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace
+        .map(row => row.groupId + '=' + row.optionId).join('+'),
       sourceMatchId: 'live-match:' + String(matchId),
       sourceMatchStartedAtMs: 0,
       sourceMatchFinalAtMs: 0,
@@ -172,7 +211,6 @@ function buildLiveHypothesisSet({
     });
   }
   function visit(index) {
-    if (scenarios.length >= maxScenarioCount) return;
     if (index === groups.length) {
       emit();
       return;
@@ -182,10 +220,16 @@ function buildLiveHypothesisSet({
       selected.push({ group, option });
       visit(index + 1);
       selected.pop();
-      if (scenarios.length >= maxScenarioCount) break;
     }
   }
   visit(0);
+  const optionCoverageByGroup = Object.fromEntries(groups.map(group => {
+    const represented = [...new Set(scenarios.flatMap(scenario =>
+      scenario.hypothesisTrace.filter(row => row.groupId === group.id).map(row => row.optionId)))];
+    return [group.id, represented];
+  }));
+  const optionCoverageComplete = groups.every(group =>
+    group.options.every(option => optionCoverageByGroup[group.id].includes(option.id)));
   if (scenarios.length < 2) return null;
   const evidenceRefs = [...new Set(groups.flatMap(group =>
     group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))))].sort();
@@ -206,6 +250,8 @@ function buildLiveHypothesisSet({
       generatedScenarioCount: scenarios.length,
       theoreticalScenarioCount: theoreticalCount,
       truncated: scenarios.length < theoreticalCount,
+      optionCoverageByGroup,
+      optionCoverageComplete,
       probabilitiesAssigned: false
     },
     scenarios
@@ -225,11 +271,20 @@ function scoreLiveCandidatesAcrossHypotheses({
     throw new TypeError('legalActions must be the nonempty current-viewer candidate set');
   }
   if (typeof scoreScenario !== 'function') throw new TypeError('scoreScenario must be the maintained policy scorer');
+  const coverage = hypothesisSet.coverage;
+  if (!coverage || coverage.truncated !== false
+      || coverage.generatedScenarioCount !== hypothesisSet.scenarios.length
+      || coverage.theoreticalScenarioCount !== coverage.generatedScenarioCount) {
+    fail('LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
+      'live candidate ranking refuses truncated or internally inconsistent scenario coverage');
+  }
   const hiddenStateSet = hypothesisSet.hiddenStateSet;
   if (!hiddenStateSet || hiddenStateSet.schema !== 'veyra.research.hidden_state_completion_set.r267.v1'
       || hiddenStateSet.complete !== false || hiddenStateSet.probabilitiesAssigned !== false) {
     throw new TypeError('live hypothesis set must remain explicitly incomplete and probability-free');
   }
+  const scenarioCoverageComplete = coverage.truncated === false
+    && coverage.optionCoverageComplete !== false;
   const candidateKeys = legalActions.map(candidateIdentity);
   if (new Set(candidateKeys).size !== candidateKeys.length) {
     throw new TypeError('live legal-action set contains duplicate stable execution identities');
@@ -298,22 +353,31 @@ function scoreLiveCandidatesAcrossHypotheses({
     return {
       candidateHandle: row.handle,
       scoreRange: { min: scoreMin, max: scoreMax },
-      worstCaseScore: scoreMin,
+      // A minimum over a truncated subset is not a worst-case over the
+      // declared hypothesis set. Keep it visible under an explicit name and
+      // withhold the global worst-case field until every declared world exists.
+      evaluatedMinimumScore: scoreMin,
+      worstCaseScore: scenarioCoverageComplete ? scoreMin : null,
       bestCaseScore: scoreMax,
       rankRange: { best: rankMin, worst: rankMax },
       worstRank: rankMax,
       meanScore: row.scores.reduce((sum, value) => sum + value, 0) / row.scores.length,
       worldCount: row.scores.length
     };
-  }).sort((a, b) => b.worstCaseScore - a.worstCaseScore
+  }).sort((a, b) => b.evaluatedMinimumScore - a.evaluatedMinimumScore
     || b.meanScore - a.meanScore || a.worstRank - b.worstRank
     || a.candidateHandle.localeCompare(b.candidateHandle));
   const best = rankedCandidates[0];
   const second = rankedCandidates[1] || null;
-  const uniqueMaximin = Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
+  const uniqueMaximin = scenarioCoverageComplete
+    && Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
   const bestAcrossWorlds = worldBestHandles.length === hypothesisSet.scenarios.length
     && worldBestHandles.every(handle => handle != null && handle === worldBestHandles[0]);
-  const recommendation = !uniqueMaximin ? {
+  const recommendation = !scenarioCoverageComplete ? {
+    status: 'withheld_incomplete_hypothesis_scenario_coverage',
+    candidateHandle: null,
+    liveSubmissionAuthorized: false
+  } : !uniqueMaximin ? {
     status: 'withheld_maximin_tie',
     candidateHandle: null,
     liveSubmissionAuthorized: false
@@ -336,6 +400,15 @@ function scoreLiveCandidatesAcrossHypotheses({
       complete: false,
       probabilitiesAssigned: false,
       evidenceRefs: hiddenStateSet.evidenceRefs.slice(),
+      scenarioCoverage: {
+        complete: scenarioCoverageComplete,
+        truncated: coverage.truncated === true,
+        theoreticalScenarioCount: Number.isSafeInteger(coverage.theoreticalScenarioCount)
+          ? coverage.theoreticalScenarioCount : hypothesisSet.scenarios.length,
+        generatedScenarioCount: hypothesisSet.scenarios.length,
+        optionCoverageComplete: coverage.optionCoverageComplete !== false,
+        optionCoverageByGroup: coverage.optionCoverageByGroup || {}
+      },
       assumptions: [...new Map(hypothesisSet.scenarios.flatMap(scenario =>
         (scenario.hypothesisTrace || []).map(row => [row.groupId + ':' + row.optionId, {
           assumption: String(row.assumption),

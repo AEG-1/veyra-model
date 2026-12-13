@@ -834,6 +834,19 @@ async function main() {
         actorBattleKey:'ally:1',
         legalActionCount:2,
         chosenAction:{actorId:'private-actor-id',skill:{name:'Slash'},targetId:'private-target-id'},
+        candidateSetCoverage:{
+          status:'complete_for_current_viewer_inventory',
+          scope:'same_response_me_skills_inventory',
+          inventorySkillCount:2,
+          legalSkillCount:1,
+          excludedSkillCount:1,
+          legalActionCount:2,
+          evaluatedTargetEntries:10,
+          eligibleTargetEntries:2,
+          excludedTargetEntries:8,
+          actorId:'private-actor-id',
+          skillNames:['Slash']
+        },
         submission:{status:'disabled',requestSent:false,requestId:'private-request-id'}
       };
       return {
@@ -847,6 +860,12 @@ async function main() {
           });
           options.onResult({
             ...baselineResult,
+            candidateSetCoverage:{
+              ...baselineResult.candidateSetCoverage,
+              status:'complete_for_current_viewer_inventory_PRIVATE_ACCOUNT_4401',
+              actorId:'private-actor-id',
+              skillNames:['Private Skill']
+            },
             decision:{liveHypothesisAnalysisStatus:{
               status:'incomplete_coverage',
               code:'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE_PRIVATE_ACCOUNT_4401'
@@ -884,6 +903,23 @@ async function main() {
   assert.equal(trustedCoverageStatus.probabilitiesAssigned,false);
   assert.equal(coverageDiagnosticCallbacks[0].candidateAvailability,'available',
     'incomplete hypothesis coverage does not erase the independently verified baseline candidate');
+  assert.equal(coverageDiagnosticCallbacks[0].candidateSetStatus,'complete_for_current_viewer_inventory',
+    'the browser exposes the validated same-response current-viewer inventory scope');
+  assert.deepEqual({ ...coverageDiagnosticCallbacks[0].candidateSetCoverage }, {
+    status:'complete_for_current_viewer_inventory',
+    scope:'same_response_me_skills_inventory',
+    inventorySkillCount:2,
+    legalSkillCount:1,
+    excludedSkillCount:1,
+    legalActionCount:2,
+    evaluatedTargetEntries:10,
+    eligibleTargetEntries:2,
+    excludedTargetEntries:8
+  }, 'browser diagnostics retain only the bounded candidate-set receipt fields');
+  assert.equal(coverageDiagnosticCallbacks[1].candidateSetStatus,'completeness_unverified',
+    'malformed or caller-controlled candidate-set proof is not promoted');
+  assert.equal(coverageDiagnosticCallbacks[1].candidateSetCoverage,null);
+
   assert.equal(coverageDiagnosticCallbacks[0].selectedAction.status,'selected');
   assert.equal(coverageDiagnosticCallbacks[0].requestOutcome.requestSent,false);
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.status,'incomplete_coverage');

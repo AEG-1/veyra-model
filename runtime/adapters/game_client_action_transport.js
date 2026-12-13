@@ -1175,14 +1175,26 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   const runtimeInventory = objectAt(metadata.runtimeInventory, 'legalActions._nativeDecisionMetadata.runtimeInventory');
   const dispositions = metadata.skillDispositionReport;
   const runtimeSkillNames = runtimeInventory.skillNames;
-  const dispositionNames = Array.isArray(dispositions) ? dispositions.map(row => String(row?.skillName ?? '')) : [];
-  const dispositionNameSet = new Set(dispositionNames);
-  const duplicateDispositionNames = dispositionNames.filter((name, index) => !name || dispositionNames.indexOf(name) !== index);
+  // The catalog may retain class-kit diagnostics outside the exact
+  // same-response me.skills inventory. Only one disposition per runtime
+  // inventory name is authoritative for this live decision; unrelated rows
+  // cannot make an otherwise complete inventory unresolved or incomplete.
+  const runtimeSkillNameSet = new Set(Array.isArray(runtimeSkillNames)
+    ? runtimeSkillNames.map(String) : []);
+  const inventoryDispositionRows = Array.isArray(dispositions)
+    ? dispositions.filter(row => runtimeSkillNameSet.has(String(row?.skillName ?? '')))
+    : [];
+  const inventoryDispositionNames = inventoryDispositionRows.map(row => String(row?.skillName ?? ''));
+  const duplicateDispositionNames = inventoryDispositionNames.filter((name, index) =>
+    inventoryDispositionNames.indexOf(name) !== index);
+  const dispositionByName = new Map(inventoryDispositionRows.map(row => [String(row.skillName), row]));
   const missingInventoryDispositions = Array.isArray(runtimeSkillNames)
-    ? runtimeSkillNames.map(String).filter(name => !dispositionNameSet.has(name)) : [];
+    ? runtimeSkillNames.map(String).filter(name => !dispositionByName.has(name)) : [];
+  const runtimeDispositions = Array.isArray(runtimeSkillNames)
+    ? runtimeSkillNames.map(name => dispositionByName.get(String(name)) || null) : [];
   const actionsOutsideInventory = Array.isArray(runtimeSkillNames) ? legalActions.filter(action => {
     const name = typeof action?.skill === 'string' ? action.skill : action?.skill?.name;
-    return !runtimeSkillNames.includes(name);
+    return !runtimeSkillNameSet.has(String(name ?? ''));
   }) : legalActions.slice();
   // A target partition can be exhaustive while only a subset of its
   // declared target specs receives a complete action envelope. Such a row is
@@ -1190,13 +1202,12 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   // forValueObservation() completeActionSet contract: partial materialization
   // remains unresolved at the one-turn boundary.
   const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates']);
-  const partialCandidateSkillNames = Array.isArray(dispositions)
-    ? dispositions.filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
-      .map(row => String(row.skillName ?? ''))
-    : [];
-  const unresolvedDispositions = Array.isArray(dispositions)
-    ? dispositions.filter(row => !row || !resolvedDispositionStatuses.has(row.status)) : [];
-  const malformedTargetCoverage = Array.isArray(dispositions) ? dispositions.filter(row => {
+  const partialCandidateSkillNames = runtimeDispositions
+    .filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
+    .map(row => String(row.skillName ?? ''));
+  const unresolvedDispositions = runtimeDispositions
+    .filter(row => !row || !resolvedDispositionStatuses.has(row.status));
+  const malformedTargetCoverage = runtimeDispositions.filter(row => {
     if (!row || !['legal_candidates', 'partial_candidates'].includes(row.status)) return false;
     const coverage = row.targetCoverage;
     if (!coverage || !Array.isArray(coverage.evaluatedUnitIds)
@@ -1211,7 +1222,7 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || new Set(combined).size !== combined.length
       || evaluated.length !== combined.length
       || evaluated.some(id => !combined.includes(id));
-  }) : [];
+  });
   if (runtimeInventory.mode !== 'decision_bound_runtime_inventory'
       || runtimeInventory.evidence?.complete !== true
       || !Array.isArray(runtimeSkillNames) || runtimeSkillNames.length === 0
@@ -1253,6 +1264,58 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
     objectAt(evidence.targetCoverage, `legalActions[${index}].legalityEvidence.targetCoverage`);
   }
   return metadata;
+}
+
+
+/**
+ * Summarize the exact candidate-set proof already enforced by
+ * assertCompleteNativeDecisionSet(). This is scoped to the same-response
+ * me.skills inventory and its per-skill target partitions, not global
+ * mechanics coverage or the accepted R509 census.
+ */
+function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
+  const skillNames = metadata?.runtimeInventory?.skillNames;
+  const dispositions = metadata?.skillDispositionReport;
+  if (!Array.isArray(skillNames) || !Array.isArray(dispositions)
+      || skillNames.length === 0 || new Set(skillNames).size !== skillNames.length) return null;
+
+  // Disposition reports can include catalog rows outside the live me.skills
+  // inventory. Only the exact inventory names participate in this receipt.
+  const dispositionByName = new Map(dispositions.map(row => [String(row?.skillName ?? ''), row]));
+  const inventoryRows = skillNames.map(name => dispositionByName.get(String(name)));
+  if (inventoryRows.some(row => !row)) return null;
+  const legalRows = inventoryRows.filter(row => row?.status === 'legal_candidates');
+  const excludedRows = inventoryRows.filter(row => row?.status === 'excluded');
+  if (legalRows.length + excludedRows.length !== inventoryRows.length || legalRows.length === 0) return null;
+
+  let candidateActionCount = 0;
+  let evaluatedTargetEntries = 0;
+  let eligibleTargetEntries = 0;
+  let excludedTargetEntries = 0;
+  for (const row of legalRows) {
+    if (!Number.isSafeInteger(row.legalActionCount) || row.legalActionCount < 1) return null;
+    const coverage = row.targetCoverage;
+    if (!coverage || !Array.isArray(coverage.evaluatedUnitIds)
+        || !Array.isArray(coverage.eligibleUnitIds) || !Array.isArray(coverage.excludedUnits)) return null;
+    candidateActionCount += row.legalActionCount;
+    evaluatedTargetEntries += coverage.evaluatedUnitIds.length;
+    eligibleTargetEntries += coverage.eligibleUnitIds.length;
+    excludedTargetEntries += coverage.excludedUnits.length;
+  }
+  if (candidateActionCount !== legalActions.length
+      || eligibleTargetEntries + excludedTargetEntries !== evaluatedTargetEntries) return null;
+
+  return Object.freeze({
+    status: 'complete_for_current_viewer_inventory',
+    scope: 'same_response_me_skills_inventory',
+    inventorySkillCount: skillNames.length,
+    legalSkillCount: legalRows.length,
+    excludedSkillCount: excludedRows.length,
+    legalActionCount: legalActions.length,
+    evaluatedTargetEntries,
+    eligibleTargetEntries,
+    excludedTargetEntries
+  });
 }
 
 /**
@@ -1516,6 +1579,7 @@ async function runGameClientEngineTurn({
   assertGameClientActionLifecycleActive(shouldContinue);
   const legalActions = legalActionsProvider(engineInput.roster, actorId, context);
   const nativeDecisionMetadata = assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisionBindingEcho });
+  const candidateSetCoverage = summarizeCompleteCandidateSetCoverage(legalActions, nativeDecisionMetadata);
   let decision = chooseMove({
     ...strategyOptions,
     state: { combatants: engineInput.roster },
@@ -1661,8 +1725,9 @@ async function runGameClientEngineTurn({
     } catch (error) {
       // Hypothesis analysis is additive. It cannot block the verified baseline
       // decision or relax current candidate/permission/release gates.
+      const coverageIncomplete = error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
       liveHypothesisAnalysisStatus = {
-        status: 'unavailable',
+        status: coverageIncomplete ? 'incomplete_coverage' : 'unavailable',
         code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED'
       };
       if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
@@ -1689,6 +1754,7 @@ async function runGameClientEngineTurn({
       actorId,
       actorBattleKey,
       legalActionCount: legalActions.length,
+      candidateSetCoverage,
       legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
       chosenAction: chosen,
       submission: {
@@ -1725,6 +1791,7 @@ async function runGameClientEngineTurn({
     actorId,
     actorBattleKey,
     legalActionCount: legalActions.length,
+    candidateSetCoverage,
     legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
     chosenAction: chosen,
     submission,

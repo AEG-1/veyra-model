@@ -129,6 +129,8 @@ jobs:
           process.stdout.write(JSON.stringify(result) + '\n');
           NODE
           npm run build:refresh
+      - name: Exercise live mechanics, Engine action and browser lifecycle contracts
+        run: npm run test:action-runtime
       - name: Verify generated source and build artifacts are committed
         run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt
       - name: Export generated outputs when the committed manifest is stale

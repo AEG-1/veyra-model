@@ -22,14 +22,21 @@ function buildLiveMechanicsHypothesisSet({
     throw new TypeError('live hypothesis provider requires the current roster, native/page mapping and same-response event evidence');
   }
   if (eventEvidence.cursor?.status !== 'contiguous_response_batch_only'
+      || !Number.isSafeInteger(eventEvidence.cursor.sinceLogId)
+      || !Number.isSafeInteger(eventEvidence.cursor.lastLogId)
+      || eventEvidence.cursor.sinceLogId > eventEvidence.cursor.lastLogId
       || String(eventEvidence.matchId) !== String(matchId)
       || Number(eventEvidence.turnNo) !== Number(turnNo)
-      || !Array.isArray(eventEvidence.supportObservations)) return null;
+      || !Array.isArray(eventEvidence.logRows)
+      || !Array.isArray(eventEvidence.supportObservations)
+      || (eventEvidence.effectObservations != null
+        && !Array.isArray(eventEvidence.effectObservations))) return null;
 
   const nativeByBattleKey = new Map();
   for (const [nativeId, battleKeyValue] of Object.entries(nativeIdToBattleKey)) {
     const battleKey = String(battleKeyValue ?? '');
-    if (!battleKey || nativeByBattleKey.has(battleKey)) {
+    if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
+        || [...nativeByBattleKey.values()].includes(String(nativeId))) {
       throw new TypeError('live hypothesis provider requires a one-to-one native id / page battle-key map');
     }
     nativeByBattleKey.set(battleKey, String(nativeId));
@@ -56,6 +63,10 @@ function buildLiveMechanicsHypothesisSet({
     // overwritten. Only a missing ledger is eligible for a hypothesis patch.
     if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
     const prior = latestAegisByRecipient.get(recipientId);
+    // The Engine permits refresh only for the same protector/recipient pair.
+    // A different protector on an unresolved recipient has no established
+    // replacement priority; never let a later row erase the earlier relation.
+    if (prior && prior.protectorId !== protectorId) return null;
     if (!prior || Number(row.logId) > Number(prior.logId)) {
       latestAegisByRecipient.set(recipientId, {
         logId: Number(row.logId),
@@ -68,18 +79,22 @@ function buildLiveMechanicsHypothesisSet({
     }
   }
 
-  const hypothesisGroups = [...latestAegisByRecipient.values()]
+  const aegisHypothesisGroups = [...latestAegisByRecipient.values()]
     .sort((a, b) => a.logId - b.logId)
-    .slice(-3)
     .map(row => {
+      const evidenceRef = liveRef(matchId, row.logId);
+      const observedActions = row.observedProtectorActions || 0;
+      const isExtendedDuration = actionsRemaining => actionsRemaining > 1
+        || (observedActions > 0 && actionsRemaining > 0);
       const link = actionsRemaining => [{
         protectorId: row.protectorId,
         actionsRemaining,
-        sacredOathExtended: false,
+        // A two-action link is legal only under the Engine's explicit
+        // Sacred Oath extension flag. If one protector action was already
+        // observed, a one-action remainder can still be the extended world.
+        sacredOathExtended: isExtendedDuration(actionsRemaining),
         source: row.skillName
       }];
-      const evidenceRef = liveRef(matchId, row.logId);
-      const observedActions = row.observedProtectorActions || 0;
       const remaining = [...new Set([
         0,
         Math.max(0, 1 - observedActions),
@@ -90,9 +105,15 @@ function buildLiveMechanicsHypothesisSet({
           : 'protector-action-duration-' + actionsRemaining,
         assumption: actionsRemaining === 0
           ? 'The logged intervention has expired or is no longer active at the current state cursor.'
-          : 'The logged actor may protect the logged recipient for ' + actionsRemaining
-            + ' further observed protector-owned action(s); unobserved events may shorten this window.',
-        evidenceClass: actionsRemaining === 1 ? 'cross_source_inference' : 'simulator_assumption',
+          : isExtendedDuration(actionsRemaining)
+            ? 'Simulator alternative: an unobserved Sacred Oath extension may have granted two protector-owned actions; after '
+              + observedActions + ' observed protector action(s), ' + actionsRemaining
+              + ' may remain. Extension eligibility and state are not established.'
+            : 'The logged actor may protect the logged recipient for ' + actionsRemaining
+              + ' further observed protector-owned action(s); unobserved events may shorten this window.',
+        evidenceClass: isExtendedDuration(actionsRemaining)
+          ? 'simulator_assumption'
+          : actionsRemaining === 1 ? 'cross_source_inference' : 'simulator_assumption',
         confidenceBand: 'unrated',
         evidenceRefs: [evidenceRef],
         patches: [{
@@ -112,6 +133,147 @@ function buildLiveMechanicsHypothesisSet({
     })
     .filter(Boolean);
 
+  // R246 passive/status events report application or refresh duration, not a
+  // proven current remaining clock. Bind the typed row to the log row in this
+  // exact contiguous response, and require unambiguous source aliases.
+  const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
+  const latestPoisonByRecipient = new Map();
+  for (const row of eventEvidence.effectObservations || []) {
+    const effectSource = row?.effectSource;
+    const durationSource = row?.durationFullTurnsSource;
+    const sourceLog = row && Number.isSafeInteger(row.logId)
+      ? sourceLogById.get(row.logId) : null;
+    const potentialPoisonRow = row
+      && row.source === 'pvp_battle_state.php'
+      && ['passive', 'status'].includes(row.kind)
+      && row.temporalScope === 'event_application_or_refresh_requires_lifecycle_reducer'
+      && Number.isSafeInteger(row.matchId) && row.matchId === Number(matchId)
+      && Number.isSafeInteger(row.logId)
+      && row.logId > eventEvidence.cursor.sinceLogId
+      && row.logId <= eventEvidence.cursor.lastLogId
+      && (row.effect === 'Poison' || effectSource?.status === 'ambiguous_multiple_fields');
+    if (potentialPoisonRow) {
+      const actorId = typeof row.actor?.key === 'string'
+        ? nativeByBattleKey.get(row.actor.key) : null;
+      const recipientId = typeof row.target?.key === 'string'
+        ? nativeByBattleKey.get(row.target.key) : null;
+      const actor = actorId ? unitsById.get(actorId) : null;
+      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      if (!sourceLog || sourceLog.kind !== row.kind
+          || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+          || !actor || !recipient
+          || row.actor.side !== actor.side || row.target.side !== recipient.side) {
+        return null;
+      }
+    }
+    if (!row || !sourceLog
+        || sourceLog.kind !== row.kind || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+        || row.source !== 'pvp_battle_state.php'
+        || !['passive', 'status'].includes(row.kind)
+        || row.temporalScope !== 'event_application_or_refresh_requires_lifecycle_reducer'
+        || !Number.isSafeInteger(row.matchId) || row.matchId !== Number(matchId)
+        || !Number.isSafeInteger(row.logId)
+        || row.logId <= eventEvidence.cursor.sinceLogId
+        || row.logId > eventEvidence.cursor.lastLogId
+        || typeof row.actor?.key !== 'string' || !row.actor.key.trim()
+        || !['ally', 'enemy'].includes(row.actor.side)
+        || typeof row.target?.key !== 'string' || !row.target.key.trim()
+        || !['ally', 'enemy'].includes(row.target.side)) continue;
+
+    // An ambiguous source-field identity may represent Poison, but the
+    // privacy-preserving projection intentionally omits the raw alias values.
+    // Do not score another recipient/mechanic from a partial response world
+    // when this status event could be an additional Poison application.
+    if (effectSource?.status === 'ambiguous_multiple_fields') return null;
+    if (row.effect !== 'Poison') continue;
+    if (effectSource?.status !== 'single_field'
+        || !['effect', 'curse', 'status'].includes(effectSource.field)
+        || effectSource.fieldState !== 'nonempty_string'
+        || durationSource?.status !== 'single_field'
+        || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+        || durationSource.fieldState !== 'number_positive'
+        || !Number.isSafeInteger(row.durationFullTurns)
+        || row.durationFullTurns < 1) {
+      // A recognized Poison application with ambiguous/malformed duration
+      // cannot be combined with other observations without omitting a
+      // possible recipient clock.
+      return null;
+    }
+    const actorId = nativeByBattleKey.get(row.actor.key);
+    const recipientId = nativeByBattleKey.get(row.target.key);
+    const actor = actorId ? unitsById.get(actorId) : null;
+    const recipient = recipientId ? unitsById.get(recipientId) : null;
+    if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
+      return null;
+    }
+    const sourceFieldStates = recipient.sourceFieldStates;
+    const poisonStateObserved = ['poisonTurns', 'poisoned'].some(field =>
+      Object.prototype.hasOwnProperty.call(recipient, field)
+      || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+        && sourceFieldStates[field] !== 'absent'));
+    if (poisonStateObserved) continue;
+    const prior = latestPoisonByRecipient.get(recipientId);
+    if (prior) {
+      // Multiple same-response Poison applications need a lifecycle/refresh
+      // reducer to establish the remaining clock. Selecting only the latest
+      // row can omit a longer earlier application; combining durations would
+      // invent stack/refresh semantics. Refuse the entire hypothesis set.
+      return null;
+    }
+    latestPoisonByRecipient.set(recipientId, {
+      logId: row.logId,
+      recipientId,
+      durationFullTurns: row.durationFullTurns
+    });
+  }
+  const poisonRows = [...latestPoisonByRecipient.values()]
+    .sort((a, b) => a.logId - b.logId);
+  // The event-time duration is an upper bound, not a current remaining clock.
+  // Preserve every eligible recipient and every discrete remaining-counter
+  // alternative from expired (0) through the full observed duration, plus the
+  // unchanged source baseline. Refuse a product that exceeds the global
+  // 64-world ceiling; never sample or silently omit a recipient or clock state.
+  if (poisonRows.some(row => row.durationFullTurns > 62)) return null;
+  const poisonHypothesisGroups = poisonRows.map(row => {
+    const evidenceRef = liveRef(matchId, row.logId);
+    const remainingTurnOptions = Array.from(
+      { length: row.durationFullTurns + 1 },
+      (_, remainingTurns) => ({
+        id: remainingTurns === 0
+          ? 'poison-expired-at-current-cursor'
+          : 'poison-active-with-' + remainingTurns + '-turns',
+        assumption: remainingTurns === 0
+          ? 'Simulator alternative: the event duration may have elapsed before this response cursor, so no Poison turns remain.'
+          : 'Simulator alternative: Poison may have ' + remainingTurns
+            + ' turn(s) remaining at this response cursor; the event-time duration is not proven to be the current clock.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: [evidenceRef],
+        patches: [{
+          unitId: row.recipientId,
+          path: ['poisonTurns'],
+          op: 'set',
+          value: remainingTurns
+        }]
+      })
+    );
+    return {
+      id: 'poison-recipient-' + row.recipientId + '-' + row.logId,
+      rationale: 'A contiguous same-response R246 status event names Poison and its positive event-time duration for this mapped recipient. The current remaining counter and lifecycle are not established, so preserve the source baseline and enumerate every bounded integer remaining-duration alternative.',
+      evidenceRefs: [evidenceRef],
+      options: [
+        {
+          id: 'poison-current-baseline-unresolved',
+          assumption: 'The event-time Poison application is observed, but its current remaining state is unknown; preserve the observed Engine baseline unchanged.',
+          evidenceClass: 'observed_context',
+          evidenceRefs: [evidenceRef],
+          patches: []
+        },
+        ...remainingTurnOptions
+      ]
+    };
+  });
+  const hypothesisGroups = [...aegisHypothesisGroups, ...poisonHypothesisGroups];
+
   if (hypothesisGroups.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
@@ -129,9 +291,10 @@ function buildLiveMechanicsHypothesisSet({
  
 /**
  * Keep a bounded match-scoped Aegis evidence ledger for one auto-player
- * lifetime. Only typed actor/target/skill/log identities are retained; no raw
- * response bodies, player names, account fields or full log content survive a
- * poll. Subsequent actor-bound attack/support log rows reduce duration worlds.
+ * lifetime. Poison duration alternatives are emitted only from the current
+ * contiguous R246 effect-observation batch and are never retained across polls.
+ * Only typed identities/cursors survive in the Aegis session; no raw response
+ * bodies, player names, account fields or full log content are retained.
  */
 function createLiveMechanicsHypothesisSession({
   decisionModule,
@@ -149,12 +312,44 @@ function createLiveMechanicsHypothesisSession({
   let activeActorId = null;
   let lastCursor = null;
   const relations = new Map();
+  let coverageFailure = null;
+
+  function markCoverageIncomplete(reason) {
+    if (coverageFailure == null) coverageFailure = reason;
+  }
+
+  function throwIfCoverageIncomplete() {
+    if (coverageFailure == null) return;
+    const error = new Error('live mechanics hypothesis session coverage is incomplete: ' + coverageFailure);
+    error.code = 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
+    error.coverageFailure = coverageFailure;
+    throw error;
+  }
 
   function reset() {
     activeMatchId = null;
     activeActorId = null;
     lastCursor = null;
     relations.clear();
+    coverageFailure = null;
+  }
+
+  // Invalid input cannot silently turn an active session into a fresh one.
+  // The retained Aegis relations describe events before this batch; without a
+  // verifiable contiguous response they cannot be safely carried or expired.
+  function rejectUnverifiableInput(reason, verifiedOwnerChanged = false) {
+    if (verifiedOwnerChanged) {
+      reset();
+      return null;
+    }
+    const hasSessionHistory = activeMatchId !== null || activeActorId !== null
+      || lastCursor !== null || relations.size > 0 || coverageFailure !== null;
+    if (hasSessionHistory) {
+      markCoverageIncomplete(reason);
+      throwIfCoverageIncomplete();
+    }
+    reset();
+    return null;
   }
 
   function provide(input = {}) {
@@ -163,6 +358,13 @@ function createLiveMechanicsHypothesisSession({
       ? input.actorId : null;
     const evidence = input.eventEvidence;
     const cursor = evidence?.cursor;
+    const incomingOwnerIsBound = Boolean(matchId.trim() && actorId
+      && typeof evidence?.matchId === 'string' && evidence.matchId === matchId
+      && Number.isSafeInteger(Number(input.turnNo))
+      && Number(evidence.turnNo) === Number(input.turnNo));
+    const sessionOwnerChanged = activeMatchId !== matchId || activeActorId !== actorId;
+    const verifiedOwnerChanged = activeMatchId !== null && activeActorId !== null
+      && sessionOwnerChanged && incomingOwnerIsBound;
     if (evidence?.cursor?.status !== 'contiguous_response_batch_only'
         || !Number.isSafeInteger(cursor.sinceLogId) || !Number.isSafeInteger(cursor.lastLogId)
         || cursor.sinceLogId > cursor.lastLogId
@@ -170,17 +372,24 @@ function createLiveMechanicsHypothesisSession({
         || !actorId
         || Number(evidence.turnNo) !== Number(input.turnNo)
         || !Array.isArray(evidence.supportObservations)
-        || !Array.isArray(evidence.attackObservations)) {
-      reset();
-      return null;
+        || !Array.isArray(evidence.attackObservations)
+        || (evidence.effectObservations != null && !Array.isArray(evidence.effectObservations))) {
+      return rejectUnverifiableInput('aegis_session_evidence_unverifiable', verifiedOwnerChanged);
     }
-    if (activeMatchId !== matchId || activeActorId !== actorId
-        || (lastCursor != null && cursor.sinceLogId !== lastCursor)
-        || (lastCursor != null && cursor.lastLogId < lastCursor)) {
+    const cursorDiscontinuity = !sessionOwnerChanged && lastCursor != null
+      && (cursor.sinceLogId !== lastCursor || cursor.lastLogId < lastCursor);
+    if (sessionOwnerChanged) {
       relations.clear();
-      activeMatchId = matchId;
-      activeActorId = actorId;
+      coverageFailure = null;
+      lastCursor = null;
+    } else if (cursorDiscontinuity) {
+      // A gap invalidates the action clocks for every retained relation.
+      // Do not clear the relations and then rank a misleading remainder.
+      relations.clear();
+      markCoverageIncomplete('aegis_session_cursor_discontinuity');
     }
+    activeMatchId = matchId;
+    activeActorId = actorId;
 
     const roster = Array.isArray(input.currentRoster) ? input.currentRoster : [];
     const nativeByBattleKey = new Map();
@@ -189,8 +398,7 @@ function createLiveMechanicsHypothesisSession({
       const battleKey = String(battleKeyValue ?? '');
       if (!nativeId || !battleKey || nativeByBattleKey.has(battleKey)
           || battleKeyByNativeId.has(String(nativeId))) {
-        reset();
-        return null;
+        return rejectUnverifiableInput('aegis_session_mapping_unverifiable');
       }
       nativeByBattleKey.set(battleKey, String(nativeId));
       battleKeyByNativeId.set(String(nativeId), battleKey);
@@ -225,11 +433,12 @@ function createLiveMechanicsHypothesisSession({
     // protector-owned action rows from the contiguous response batch.
     for (const [recipientId, relation] of relations) {
       const recipient = units.get(recipientId);
-      if (!recipient || Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
-        relations.delete(recipientId);
+      if (!recipient) {
+        markCoverageIncomplete('aegis_relation_recipient_missing');
         continue;
       }
-      if (cursor.lastLogId - relation.eventLogId > maxLogSpan) {
+      if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+        // The exact source field now supersedes the retained hypothesis.
         relations.delete(recipientId);
         continue;
       }
@@ -239,7 +448,7 @@ function createLiveMechanicsHypothesisSession({
           || protectorId === recipientId
           || battleKeyByNativeId.get(recipientId) !== relation.recipientKey
           || protector.side !== recipient.side) {
-        relations.delete(recipientId);
+        markCoverageIncomplete('aegis_relation_identity_lost');
         continue;
       }
       let consumed = 0;
@@ -265,8 +474,27 @@ function createLiveMechanicsHypothesisSession({
       const protector = protectorId ? units.get(protectorId) : null;
       const recipient = recipientId ? units.get(recipientId) : null;
       if (!protector || !recipient || protector.side !== recipient.side
-          || protectorId === recipientId
-          || Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
+          || protectorId === recipientId) {
+        markCoverageIncomplete('aegis_event_identity_unresolved');
+        continue;
+      }
+      if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
+      const prior = relations.get(recipientId);
+      if (prior && prior.protectorId !== protectorId) {
+        // The Engine rejects an active foreign protector and has no
+        // replacement-priority rule. Preserve the original relation and
+        // withhold every hypothesis world instead of choosing the latest cast.
+        markCoverageIncomplete('aegis_multiple_protectors_unresolved');
+        continue;
+      }
+      if (!prior && relations.size >= maxTrackedRecipients) {
+        // Keep the stored set bounded, but never evict an unresolved recipient
+        // or return a ranking over the retained subset.
+        markCoverageIncomplete('aegis_recipient_tracking_limit_exceeded');
+        continue;
+      }
+      // Same-protector refresh is the only replacement the Engine contract
+      // permits. It restarts this pair's event cursor and action clock.
       relations.set(recipientId, {
         protectorId,
         protectorKey: String(row.actor.key),
@@ -295,14 +523,18 @@ function createLiveMechanicsHypothesisSession({
       }
     }
 
-    while (relations.size > maxTrackedRecipients) {
-      const oldest = [...relations.entries()].sort((a, b) =>
-        a[1].eventLogId - b[1].eventLogId)[0];
-      if (!oldest) break;
-      relations.delete(oldest[0]);
+    for (const relation of relations.values()) {
+      if (cursor.lastLogId - relation.eventLogId > maxLogSpan) {
+        // A retention bound is not proof that the modeled two-action clock
+        // expired. The relation remains retained and this session is fail-closed.
+        markCoverageIncomplete('aegis_relation_retention_span_exceeded');
+      }
     }
     lastCursor = cursor.lastLogId;
-    if (relations.size === 0) return null;
+    throwIfCoverageIncomplete();
+    const effectObservations = Array.isArray(evidence.effectObservations)
+      ? evidence.effectObservations : [];
+    if (relations.size === 0 && effectObservations.length === 0) return null;
 
     const rememberedAegis = [...relations.entries()].map(([recipientId, row]) => ({
       logId: row.eventLogId,
@@ -329,7 +561,9 @@ function createLiveMechanicsHypothesisSession({
   provide.getStatus = () => Object.freeze({
     matchId: activeMatchId,
     lastCursor,
-    activeRecipientCount: relations.size
+    activeRecipientCount: relations.size,
+    coverageComplete: coverageFailure == null,
+    coverageFailure
   });
   return provide;
 }

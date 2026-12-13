@@ -459,11 +459,43 @@ export function createVeyraBrowserShadowHost({
     }
   }
 
+
+  function summarizeCandidateSetCoverage(value, legalActionCount) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)
+        || value.status !== 'complete_for_current_viewer_inventory'
+        || value.scope !== 'same_response_me_skills_inventory') return null;
+    const fields = [
+      'inventorySkillCount', 'legalSkillCount', 'excludedSkillCount',
+      'legalActionCount', 'evaluatedTargetEntries', 'eligibleTargetEntries', 'excludedTargetEntries'
+    ];
+    if (fields.some(field => !Number.isSafeInteger(value[field]) || value[field] < 0)
+        || value.inventorySkillCount < 1
+        || value.legalSkillCount < 1
+        || value.legalSkillCount + value.excludedSkillCount !== value.inventorySkillCount
+        || value.legalActionCount !== legalActionCount
+        || value.legalActionCount < 1
+        || value.eligibleTargetEntries + value.excludedTargetEntries !== value.evaluatedTargetEntries) {
+      return null;
+    }
+    return Object.freeze({
+      status: value.status,
+      scope: value.scope,
+      inventorySkillCount: value.inventorySkillCount,
+      legalSkillCount: value.legalSkillCount,
+      excludedSkillCount: value.excludedSkillCount,
+      legalActionCount: value.legalActionCount,
+      evaluatedTargetEntries: value.evaluatedTargetEntries,
+      eligibleTargetEntries: value.eligibleTargetEntries,
+      excludedTargetEntries: value.excludedTargetEntries
+    });
+  }
+
   function summarizeResult(result) {
     const chosenAction = result?.chosenAction != null && typeof result.chosenAction === 'object';
     const selectedSkill = result?.chosenAction?.skill != null;
     const legalActionCount = Number.isSafeInteger(result?.legalActionCount)
       && result.legalActionCount >= 0 ? result.legalActionCount : null;
+    const candidateSetCoverage = summarizeCandidateSetCoverage(result?.candidateSetCoverage, legalActionCount);
     const targetCount = Array.isArray(result?.chosenAction?.targetIds)
       ? result.chosenAction.targetIds.length
       : result?.chosenAction?.targetId == null ? 0 : 1;
@@ -530,10 +562,9 @@ export function createVeyraBrowserShadowHost({
       candidateAvailability: legalActionCount == null ? 'not_observed'
         : legalActionCount > 0 ? 'available' : 'none',
       legalActionCount,
-      // The cycle result carries only a candidate count, not an explicit
-      // completeness receipt. Keep availability observable without upgrading
-      // a count into a proof that every legal candidate was enumerated.
-      candidateSetStatus: legalActionCount == null ? 'not_observed' : 'completeness_unverified',
+      candidateSetStatus: candidateSetCoverage?.status
+        ?? (legalActionCount == null ? 'not_observed' : 'completeness_unverified'),
+      candidateSetCoverage,
       selectedAction: Object.freeze({
         status: chosenAction ? 'selected' : 'not_selected',
         actionType: chosenAction

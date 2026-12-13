@@ -121,6 +121,56 @@ assert.equal(nonAttack.logRows[0].hasFormula, true);
 assert.equal(nonAttack.effectObservations[0].formula.critical_triggered, true,
   'non-attack formula data remains an event observation without resolution interpretation');
 
+// R246 exposes the typed passive/status event's name and application-time
+// duration without claiming this is the current remaining counter.
+{
+  const poisonBatch = extractLiveCombatStatObservationsResearch246(
+    makePayload({
+      effect: 'Poison',
+      duration_full_turns: 3
+    }, 'status'),
+    { sinceLogId: 1 }
+  );
+  assert.equal(poisonBatch.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(poisonBatch.effectObservations.length, 1);
+  const [poison] = poisonBatch.effectObservations;
+  assert.equal(poison.source, 'pvp_battle_state.php');
+  assert.equal(poison.kind, 'status');
+  assert.equal(poison.effect, 'Poison');
+  assert.equal(poison.durationFullTurns, 3);
+  assert.equal(poison.temporalScope,
+    'event_application_or_refresh_requires_lifecycle_reducer');
+  assert.equal(poison.actor.key, 'synthetic-actor');
+  assert.equal(poison.target.key, 'synthetic-target');
+  assert.equal(poison.matchId, 90210);
+  assert.equal(poison.logId, 2);
+}
+
+// A typed passive/status event exposes event-time application duration
+// without promoting it to a current remaining Poison clock.
+{
+  const poisonBatch = extractLiveCombatStatObservationsResearch246(
+    makePayload({
+      effect: 'Poison',
+      duration_full_turns: 3
+    }, 'status'),
+    { sinceLogId: 1 }
+  );
+  assert.equal(poisonBatch.cursor.status, 'contiguous_response_batch_only');
+  assert.equal(poisonBatch.effectObservations.length, 1);
+  const [poison] = poisonBatch.effectObservations;
+  assert.equal(poison.source, 'pvp_battle_state.php');
+  assert.equal(poison.kind, 'status');
+  assert.equal(poison.effect, 'Poison');
+  assert.equal(poison.durationFullTurns, 3);
+  assert.equal(poison.temporalScope,
+    'event_application_or_refresh_requires_lifecycle_reducer');
+  assert.equal(poison.actor.key, 'synthetic-actor');
+  assert.equal(poison.target.key, 'synthetic-target');
+  assert.equal(poison.matchId, 90210);
+  assert.equal(poison.logId, 2);
+}
+
 const { resolveCrit } = require('../src/core/combat_math.js');
 assert.equal(resolveCrit(101, false, 1.5), 101);
 assert.equal(resolveCrit(101, true, 1.5), 152);

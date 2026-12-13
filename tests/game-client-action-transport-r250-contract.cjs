@@ -4531,6 +4531,57 @@ async function main() {
     'R244 must retain the page effects member as diagnostic presence evidence');
   assert.equal(currentGetHealActor.effectsFieldState, 'nonempty_array',
     'the synthetic nonempty page effects array must remain distinguishable from missing state');
+  assert.equal(currentGetHealActor.sourceFieldStates.poisonTurns, 'absent');
+  assert.equal(currentGetHealActor.sourceFieldStates.poisoned, 'absent');
+
+  // Current-viewer Poison fields are preserved as exact own data properties.
+  // This is necessary for hypothesis patches to distinguish genuinely missing
+  // status from already-observed values; neither null nor malformed presence
+  // may be overwritten as if it were absent.
+  const sourcePoisonPayload = structuredClone(currentGetHealPayload);
+  const sourcePoisonRow = sourcePoisonPayload.teams.ally.players_by_num['1'];
+  sourcePoisonRow.poisonTurns = 3;
+  sourcePoisonRow.poisoned = true;
+  const sourcePoisonBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: sourcePoisonPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const sourcePoisonActor = sourcePoisonBridge.roster.find(unit => unit.id === sourcePoisonBridge.actorId);
+  assert.equal(sourcePoisonActor.poisonTurns, 3);
+  assert.equal(sourcePoisonActor.poisoned, true);
+  assert.equal(sourcePoisonActor.sourceFieldStates.poisonTurns, 'number_positive');
+  assert.equal(sourcePoisonActor.sourceFieldStates.poisoned, 'boolean_true');
+
+  const nullPoisonPayload = structuredClone(currentGetHealPayload);
+  const nullPoisonRow = nullPoisonPayload.teams.ally.players_by_num['1'];
+  nullPoisonRow.poisonTurns = null;
+  nullPoisonRow.poisoned = false;
+  const nullPoisonBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: nullPoisonPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nullPoisonActor = nullPoisonBridge.roster.find(unit => unit.id === nullPoisonBridge.actorId);
+  assert.equal(Object.hasOwn(nullPoisonActor, 'poisonTurns'), true);
+  assert.equal(nullPoisonActor.poisonTurns, null);
+  assert.equal(nullPoisonActor.poisoned, false);
+  assert.equal(nullPoisonActor.sourceFieldStates.poisonTurns, 'null');
+  assert.equal(nullPoisonActor.sourceFieldStates.poisoned, 'boolean_false');
+
+  const accessorPoisonPayload = structuredClone(currentGetHealPayload);
+  const accessorPoisonRow = accessorPoisonPayload.teams.ally.players_by_num['1'];
+  let poisonTurnsGetterCalls = 0;
+  Object.defineProperty(accessorPoisonRow, 'poisonTurns', {
+    enumerable: true,
+    configurable: true,
+    get() { poisonTurnsGetterCalls += 1; return 2; }
+  });
+  const accessorPoisonBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: accessorPoisonPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const accessorPoisonActor = accessorPoisonBridge.roster.find(unit => unit.id === accessorPoisonBridge.actorId);
+  assert.equal(poisonTurnsGetterCalls, 0,
+    'R244 must inspect the Poison field descriptor without invoking accessors');
+  assert.equal(accessorPoisonActor.sourceFieldStates.poisonTurns, 'accessor');
+  assert.equal(Object.hasOwn(accessorPoisonActor, 'poisonTurns'), false);
+
   // The current-viewer R244 native roster intentionally has no mapped party
   // Armor Pen duration/value/applier/skip clock. A page effects array is only
   // an observed display shape here; it is not promoted to the Engine's owned
@@ -4739,6 +4790,17 @@ async function main() {
     assert.equal(slashDisposition?.targetCoverage?.evaluatedUnitIds?.length, 10);
     assert.equal(slashDisposition?.targetCoverage?.eligibleUnitIds?.length, 5);
     assert.equal(slashDisposition?.targetCoverage?.excludedUnits?.length, 5);
+    assert.deepEqual({ ...result.candidateSetCoverage }, {
+      status: 'complete_for_current_viewer_inventory',
+      scope: 'same_response_me_skills_inventory',
+      inventorySkillCount: 1,
+      legalSkillCount: 1,
+      excludedSkillCount: 0,
+      legalActionCount: 5,
+      evaluatedTargetEntries: 10,
+      eligibleTargetEntries: 5,
+      excludedTargetEntries: 5
+    }, 'the returned coverage receipt binds the complete same-response skill inventory and exhaustive per-skill target partition');
     assert.strictEqual(result.chosenAction, capturedLegalActions[0],
       'Strategic Move output must remain a member of the exact decision-bound candidate set');
     assert.equal(result.submission.requestSent, false);
@@ -4818,6 +4880,42 @@ async function main() {
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
 
+    const incompleteCoverageResult = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        }),
+      legalActionsProvider(roster, actorId, context) {
+        return provider(roster, actorId, context);
+      },
+      hypothesisAnalysisProvider() {
+        const error = new Error('bounded Aegis session has incomplete hypothesis coverage');
+        error.code = 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
+        error.coverageFailure = 'aegis_recipient_tracking_limit_exceeded';
+        throw error;
+      },
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          throw new Error('the development-shadow release lock must prevent submit()');
+        }
+      }
+    });
+    assert.equal(incompleteCoverageResult.status, 'shadow_only');
+    assert.equal(incompleteCoverageResult.decision.liveHypothesisAnalysisStatus.status, 'incomplete_coverage',
+      'bounded session loss must reach browser diagnostics as an explicit incomplete disposition');
+    assert.equal(incompleteCoverageResult.submission.requestSent, false);
+    assert.equal(incompleteCoverageResult.submission.status, 'disabled');
+
     // The current-viewer transport must preserve the typed R246 event identity
     // that the Poison provider uses to bind a same-response row. The projection
     // carries only bounded source/cursor/field-state metadata, never raw details.
@@ -4854,6 +4952,10 @@ async function main() {
       }
     }];
     let capturedPoisonEventEvidence = null;
+    let capturedPoisonOptions = null;
+    let capturedPoisonHypothesisSet = null;
+    let capturedPoisonProviderError = null;
+    let capturedPoisonLegalActions = null;
     let poisonSubmitCalls = 0;
     const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -4867,13 +4969,91 @@ async function main() {
         gameClientState.buildGameClientNativeEngineInput({
           payload: state, pageUserId, myBattleSide
         }),
-      legalActionsProvider: (roster, actorId, context) => provider(roster, actorId, context),
+      legalActionsProvider(roster, actorId, context) {
+        capturedPoisonLegalActions = provider(roster, actorId, context);
+        return capturedPoisonLegalActions;
+      },
       hypothesisAnalysisProvider(options) {
+        try {
+          capturedPoisonOptions = options;
         capturedPoisonEventEvidence = options.eventEvidence;
-        return null;
+        assert.deepEqual(options.currentLegalActions, capturedPoisonLegalActions,
+          'R245 must pass the exact verified candidate contents alongside typed event evidence');
+        for (const field of ['sinceLogId', 'lastLogId', 'status']) {
+          assert.equal(options.sourceCursor[field], options.eventEvidence.cursor[field],
+            'R245 must bind the minimized provider cursor to the same response boundary: ' + field);
+        }
+        assert.equal(options.sourceCursor.status, 'contiguous_response_batch_only');
+        assert.equal(Number.isSafeInteger(options.sourceCursor.sinceLogId), true);
+        assert.equal(Number.isSafeInteger(options.sourceCursor.lastLogId), true);
+        assert.ok(options.sourceCursor.sinceLogId <= 14);
+        assert.ok(options.sourceCursor.lastLogId >= 14);
+        assert.equal(String(options.eventEvidence.matchId), String(options.matchId));
+        assert.equal(Number(options.eventEvidence.turnNo), Number(options.turnNo));
+        const joinedPoisonEvent = options.eventEvidence.effectObservations.find(row => row.logId === 14);
+        const joinedPoisonLog = options.eventEvidence.logRows.find(row => row.logId === 14);
+        assert.ok(joinedPoisonEvent, 'the same-response Poison event must reach the R245 hypothesis callback');
+        assert.ok(joinedPoisonLog, 'the exact Poison event log row must accompany its typed projection');
+        assert.equal(joinedPoisonLog.kind, joinedPoisonEvent.kind);
+        assert.equal(joinedPoisonLog.hasDetails, true);
+        assert.equal(joinedPoisonLog.hasFormula, true);
+        assert.equal(joinedPoisonEvent.temporalScope,
+          'event_application_or_refresh_requires_lifecycle_reducer');
+        assert.equal(joinedPoisonEvent.matchId, options.matchId);
+        assert.equal(joinedPoisonEvent.source, 'pvp_battle_state.php');
+        assert.equal(joinedPoisonEvent.effect, 'Poison');
+        assert.equal(joinedPoisonEvent.effectSource?.status, 'single_field');
+        assert.equal(joinedPoisonEvent.effectSource?.field, 'effect');
+        assert.equal(joinedPoisonEvent.effectSource?.fieldState, 'nonempty_string');
+        assert.equal(joinedPoisonEvent.durationFullTurnsSource?.status, 'single_field');
+        assert.equal(joinedPoisonEvent.durationFullTurnsSource?.field, 'duration_full_turns');
+        assert.equal(joinedPoisonEvent.durationFullTurnsSource?.fieldState, 'number_positive');
+        assert.equal(Number.isSafeInteger(joinedPoisonEvent.durationFullTurns), true);
+        assert.equal(joinedPoisonEvent.durationFullTurns, 3);
+        const currentRecipient = options.currentRoster.find(unit =>
+          options.nativeIdToBattleKey[unit.id] === 'ally:2');
+        const currentPoisonActor = options.currentRoster.find(unit =>
+          options.nativeIdToBattleKey[unit.id] === joinedPoisonEvent.actor.key);
+        assert.ok(currentRecipient, 'R245 must preserve the mapped Poison recipient');
+        assert.ok(currentPoisonActor, 'R245 must preserve the mapped Poison event actor');
+        assert.equal(currentRecipient.side, joinedPoisonEvent.target.side);
+        assert.equal(currentPoisonActor.side, joinedPoisonEvent.actor.side);
+        assert.equal(currentRecipient.alive, true);
+        assert.equal(currentPoisonActor.alive, true);
+        assert.equal(currentRecipient.sourceFieldStates.poisonTurns, 'absent');
+        assert.equal(currentRecipient.sourceFieldStates.poisoned, 'absent');
+        assert.equal(Object.hasOwn(currentRecipient, 'poisonTurns'), false);
+        assert.equal(Object.hasOwn(currentRecipient, 'poisoned'), false,
+          'the observed baseline must remain unchanged when no Poison clock/flag is source-present');
+        try {
+          capturedPoisonHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+            ...options,
+            decisionModule: LiveHypothesisDecision
+          });
+          return capturedPoisonHypothesisSet;
+        } catch (error) {
+          capturedPoisonProviderError = {
+            code: error?.code || null,
+            message: error?.message || String(error)
+          };
+          throw error;
+          }
+        } catch (error) {
+          capturedPoisonProviderError = {
+            code: error?.code || null,
+            message: error?.message || String(error)
+          };
+          throw error;
+        }
       },
       chooseMove({ legalActions }) {
-        return { chosenAction: legalActions[0] };
+        return {
+          chosenAction: legalActions[0],
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? 0.9 : 0.4
+          }))
+        };
       },
       transport: {
         async submit() {
@@ -4884,6 +5064,30 @@ async function main() {
     });
     assert.equal(poisonTransportResult.status, 'shadow_only');
     assert.ok(capturedPoisonEventEvidence);
+    assert.ok(capturedPoisonHypothesisSet,
+      'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
+        + JSON.stringify(capturedPoisonProviderError)
+        + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
+    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 5,
+      'the R245 projection must produce baseline plus expired/1/2/3-turn worlds');
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 5);
+    assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
+    assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
+    assert.equal(capturedPoisonHypothesisSet.scenarios[0].initialState.find(unit =>
+      unit.id === 'game-client:ally:2')?.poisonTurns, undefined,
+      'the unchanged baseline world must not synthesize a remaining Poison counter');
+    assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+    assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
+      'the R245 callback uses the independently produced current-viewer legal candidate set');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 5);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
+      'caller_verified_current_viewer_legal_action_set');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
+    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
+      'R245 hypothesis ranking maps its result back to the original current-viewer candidate object');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
@@ -4967,11 +5171,62 @@ async function main() {
     assert.equal(poisonTransportResult.submission.status, 'disabled');
     assert.equal(poisonSubmitCalls, 0);
 
+    // Source-present Poison fields, including malformed/null/accessor metadata,
+    // suppress event-time duration hypotheses rather than allowing a patch to
+    // overwrite observed state. The positive baseline above is genuinely absent.
+    for (const sourceVariant of [
+      {
+        turns: 2, poisoned: true,
+        states: { poisonTurns: 'number_positive', poisoned: 'boolean_true' }
+      },
+      {
+        turns: null, poisoned: false,
+        states: { poisonTurns: 'null', poisoned: 'boolean_false' }
+      },
+      {
+        turns: undefined, poisoned: undefined,
+        states: { poisonTurns: 'accessor', poisoned: 'absent' }
+      }
+    ]) {
+      const sourcePresentRoster = structuredClone(capturedPoisonOptions.currentRoster);
+      const sourceRecipient = sourcePresentRoster.find(unit =>
+        capturedPoisonOptions.nativeIdToBattleKey[unit.id] === 'ally:2');
+      assert.ok(sourceRecipient);
+      sourceRecipient.sourceFieldStates = {
+        ...sourceRecipient.sourceFieldStates,
+        ...sourceVariant.states
+      };
+      if (sourceVariant.turns !== undefined) sourceRecipient.poisonTurns = sourceVariant.turns;
+      if (sourceVariant.poisoned !== undefined) sourceRecipient.poisoned = sourceVariant.poisoned;
+      const sourcePresentHypotheses = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+        ...capturedPoisonOptions,
+        currentRoster: sourcePresentRoster,
+        decisionModule: LiveHypothesisDecision
+      });
+      assert.equal(sourcePresentHypotheses, null,
+        'source-present Poison state must not be overwritten by event-duration alternatives');
+    }
+
     // Conflicting alias fields remain visible as finite source-state enums,
     // while the convenience identity/duration stay unresolved. That prevents
     // the live Poison hypothesis consumer from guessing an alias precedence.
     payload.last_log_id = 16;
     payload.new_logs = [{
+      id: 15,
+      datetime: 'private-valid-poison-event-datetime',
+      content: 'private-valid-poison-event-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_VALID_POISON_ACTOR' },
+        target: { key: 'ally:2', side: 'ally', name: 'PRIVATE_VALID_POISON_TARGET' },
+        skill: { name: 'PRIVATE_VALID_POISON_SKILL' },
+        formula: {
+          effect: 'Poison',
+          duration_full_turns: 3,
+          privateFormulaField: 'PRIVATE_VALID_POISON_FORMULA'
+        }
+      }
+    }, {
       id: 16,
       datetime: 'private-ambiguous-event-datetime',
       content: 'private-ambiguous-event-content',
@@ -4990,6 +5245,7 @@ async function main() {
       }
     }];
     let ambiguousPoisonEventEvidence = null;
+    let ambiguousPoisonHypothesisSet = undefined;
     let ambiguousPoisonSubmitCalls = 0;
     const ambiguousPoisonTransportResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -4997,7 +5253,7 @@ async function main() {
       myBattleSide: 'ally',
       matchId: 7001,
       lastLogId: 16,
-      sinceLogId: 15,
+      sinceLogId: 14,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
         gameClientState.buildGameClientNativeEngineInput({
@@ -5006,7 +5262,11 @@ async function main() {
       legalActionsProvider: (roster, actorId, context) => provider(roster, actorId, context),
       hypothesisAnalysisProvider(options) {
         ambiguousPoisonEventEvidence = options.eventEvidence;
-        return null;
+        ambiguousPoisonHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
+        return ambiguousPoisonHypothesisSet;
       },
       chooseMove({ legalActions }) {
         return { chosenAction: legalActions[0] };
@@ -5020,8 +5280,17 @@ async function main() {
     });
     assert.equal(ambiguousPoisonTransportResult.status, 'shadow_only');
     assert.ok(ambiguousPoisonEventEvidence);
-    assert.equal(ambiguousPoisonEventEvidence.effectObservations.length, 1);
-    const [ambiguousPoisonEvent] = ambiguousPoisonEventEvidence.effectObservations;
+    assert.equal(ambiguousPoisonEventEvidence.effectObservations.length, 2);
+    assert.equal(ambiguousPoisonEventEvidence.logRows.length, 2);
+    const validPoisonEvent = ambiguousPoisonEventEvidence.effectObservations
+      .find(row => row.logId === 15);
+    assert.ok(validPoisonEvent);
+    assert.equal(validPoisonEvent.effect, 'Poison');
+    assert.equal(validPoisonEvent.durationFullTurns, 3);
+    assert.equal(validPoisonEvent.effectSource.status, 'single_field');
+    const ambiguousPoisonEvent = ambiguousPoisonEventEvidence.effectObservations
+      .find(row => row.logId === 16);
+    assert.ok(ambiguousPoisonEvent);
     assert.equal(ambiguousPoisonEvent.effect, null);
     assert.equal(ambiguousPoisonEvent.durationFullTurns, null);
     assert.deepEqual(ambiguousPoisonEvent.effectSource, {
@@ -5049,25 +5318,8 @@ async function main() {
       ['field', 'fieldState', 'fieldStates', 'status']);
     assert.deepEqual(Object.keys(ambiguousPoisonEvent.durationFullTurnsSource).sort(),
       ['field', 'fieldState', 'fieldStates', 'status']);
-    const noPoisonHypothesis = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
-      matchId: 7001,
-      turnNo: 4,
-      actorId: 'self',
-      currentRoster: [
-        { id: 'self', side: 'ally', position: 1, hp: 100, alive: true },
-        { id: 'recipient', side: 'ally', position: 2, hp: 80, alive: true },
-        { id: 'attacker', side: 'enemy', position: 1, hp: 100, alive: true }
-      ],
-      nativeIdToBattleKey: {
-        self: 'ally:1',
-        recipient: 'ally:2',
-        attacker: 'enemy:1'
-      },
-      eventEvidence: ambiguousPoisonEventEvidence,
-      decisionModule: LiveHypothesisDecision
-    });
-    assert.equal(noPoisonHypothesis, null,
-      'ambiguous event identity/duration cannot create a Poison hypothesis world');
+    assert.equal(ambiguousPoisonHypothesisSet, null,
+      'the real R245 callback provider must refuse a partial Poison world set when a second same-response event has ambiguous source aliases');
     const ambiguousProjectionText = JSON.stringify(ambiguousPoisonEvent);
     for (const secret of [
       'PRIVATE_AMBIGUOUS_ACTOR', 'PRIVATE_AMBIGUOUS_TARGET', 'PRIVATE_AMBIGUOUS_SKILL',
@@ -5644,6 +5896,100 @@ async function main() {
     assert.deepEqual(targetCoverage.evaluatedUnitIds.slice().sort(),
       partialBridge.roster.map(unit => String(unit.id)).sort(),
       'the negative fixture deliberately has exhaustive target coverage; the incomplete fact is action materialization');
+
+    // Class-kit-only diagnostic rows may be present beside the exact live
+    // me.skills inventory. They must not invalidate a complete inventory
+    // disposition or its coverage receipt; actual actions outside the runtime
+    // inventory remain rejected by the guard above.
+    const completeAction = {
+      ...partialAction,
+      legalityEvidence: {
+        ...partialAction.legalityEvidence,
+        targetCoverage
+      }
+    };
+    const completeActions = [completeAction];
+    Object.defineProperty(completeActions, '_nativeDecisionMetadata', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: {
+        actorId: partialActorId,
+        decisionKey: 'synthetic-r245-runtime-inventory-only-coverage',
+        decisionBinding: { schema: 'synthetic-r245-runtime-inventory-only-coverage' },
+        providerCallbackBindingEchoRequired: true,
+        runtimeInventory: {
+          mode: 'decision_bound_runtime_inventory',
+          skillNames: ['Slash'],
+          evidence: { complete: true }
+        },
+        skillDispositionReport: [
+          {
+            skillName: 'Slash',
+            kind: 'atk',
+            status: 'legal_candidates',
+            legalActionCount: 1,
+            targetCandidateCount: 1,
+            targetCoverage
+          },
+          {
+            skillName: 'Aegis Intervention',
+            kind: 'support',
+            status: 'unresolved',
+            reasonCode: 'not_in_current_viewer_inventory',
+            legalActionCount: 0
+          }
+        ]
+      }
+    });
+    const completeMetadata = actionTransport.assertCompleteNativeDecisionSet(
+      completeActions, partialActorId
+    );
+    assert.deepEqual(completeMetadata.runtimeInventory.skillNames, ['Slash'],
+      'only the exact same-response runtime inventory is authoritative');
+    let completeChooserCalls = 0;
+    let completeSubmitCalls = 0;
+    const completeTurn = await actionTransport.runGameClientEngineTurn({
+      payload: partialPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({
+          payload, pageUserId, myBattleSide
+        }),
+      legalActionsProvider: () => completeActions,
+      chooseMove({ legalActions }) {
+        completeChooserCalls += 1;
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          completeSubmitCalls += 1;
+          throw new Error('the production release lock must prevent custom submission');
+        }
+      }
+    });
+    assert.equal(completeTurn.status, 'shadow_only');
+    assert.equal(completeChooserCalls, 1);
+    assert.equal(completeSubmitCalls, 0,
+      'the production release lock remains authoritative even with a complete inventory');
+    assert.equal(completeTurn.submission.requestSent, false);
+    assert.deepEqual(completeTurn.candidateSetCoverage, {
+      status: 'complete_for_current_viewer_inventory',
+      scope: 'same_response_me_skills_inventory',
+      inventorySkillCount: 1,
+      legalSkillCount: 1,
+      excludedSkillCount: 0,
+      legalActionCount: 1,
+      evaluatedTargetEntries: targetCoverage.evaluatedUnitIds.length,
+      eligibleTargetEntries: targetCoverage.eligibleUnitIds.length,
+      excludedTargetEntries: targetCoverage.excludedUnits.length
+    },
+    'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
   }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
