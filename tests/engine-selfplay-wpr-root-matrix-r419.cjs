@@ -674,12 +674,19 @@ test('V2 WPR average precision is nullable only when prevalence is zero', () => 
   assert.deepEqual(R419.v2QualificationBootstrapMetricKeys,
     ['eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'],
     'qualification requires exactly the four pre-existing interval metrics, not all descriptive metrics');
+  // Isolate the locked completeness predicate from the small descriptive
+  // AP fixture above (which intentionally cannot populate 1,000-row gap bins).
+  // Every pre-existing required interval is present here; AP is not required.
+  const qualificationIntervals = Object.fromEntries(
+    R419.v2QualificationBootstrapMetricKeys.map(key => [key, { lower99: 0, upper99: 1 }])
+  );
   const qualificationBootstrapWithoutAp = {
-    ...mixedBootstrap,
     replicatesRequested: R419.v2Thresholds.bootstrapReplicates,
-    intervals: { ...mixedBootstrap.intervals }
+    validReplicates: R419.v2Thresholds.bootstrapReplicates,
+    minimumValidReplicates: Math.ceil(R419.v2Thresholds.bootstrapReplicates * 0.995),
+    intervals: qualificationIntervals
   };
-  delete qualificationBootstrapWithoutAp.intervals.averagePrecision;
+  assert.equal(Object.hasOwn(qualificationBootstrapWithoutAp.intervals, 'averagePrecision'), false);
   assert.equal(R419.hasCompleteWprQualificationBootstrapV2(qualificationBootstrapWithoutAp), true,
     'an unavailable descriptive AP interval does not change existing qualification-bound completeness');
   const missingQualificationInterval = {
