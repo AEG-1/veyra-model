@@ -1238,6 +1238,35 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
 }
 
 {
+  const first = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-first-recipient',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }]
+  }));
+  const secondLink = {
+    protectorId: 'aegis-batch-protector',
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: AEGIS
+  };
+  const second = { id: 'aegis-batch-readonly-recipient' };
+  Object.defineProperty(second, 'aegisProtections', {
+    value: [secondLink], enumerable: true, configurable: false, writable: false
+  });
+  assert.throws(() => SourceEffects.advanceAegisProtectionAction(
+    [first, second], 'aegis-batch-protector'
+  ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  assert.equal(first.aegisProtections[0].actionsRemaining, 1,
+    'a later recipient write refusal must not commit an earlier staged clock decrement');
+  assert.equal(second.aegisProtections[0].actionsRemaining, 1,
+    'the non-replaceable later ledger remains unchanged');
+}
+
+{
   let sourceGetterCalls = 0;
   const link = {
     protectorId: 'aegis-source-accessor-protector',
