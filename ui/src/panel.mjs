@@ -191,6 +191,8 @@ export function mountVeyraStatusPanel({
       serverTimestampUsed: current.serverTimestampUsed === true,
       lastStateReadTurnNo: Number.isSafeInteger(current.lastStateReadTurnNo) ? current.lastStateReadTurnNo : null,
       lastReconciliation: current.lastReconciliation ?? null,
+      turnCycleObservation: current.turnCycleObservation ?? null,
+      turnCycleObservationError: current.turnCycleObservationError ?? null,
       lastResult: current.lastResult ?? null,
       lastError: current.lastError?.code ?? current.lastError ?? null,
       policy: policy?.id || null
