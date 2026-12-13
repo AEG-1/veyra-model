@@ -430,7 +430,15 @@ function captureGameClientCostFieldEvidence(source, field, index = 0, fieldRead 
 }
 
 function readOwnMatchIdentityField(record, key, field, context) {
-  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    fail('GAME_CLIENT_MATCH_IDENTITY_INVALID',
+      context + ' ' + field + ' descriptor could not be inspected', {
+        field, valueType: 'reflection_error'
+      });
+  }
   if (!descriptor) return undefined;
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
     fail('GAME_CLIENT_MATCH_IDENTITY_INVALID',
