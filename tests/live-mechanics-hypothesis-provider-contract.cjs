@@ -216,6 +216,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     assert.equal(builderCalls, 3, 'no hypothesis builder or partial ranking runs after coverage is incomplete');
   }
 
+  session.reset();
   const restart = session(input);
   assert.equal(restart.coverage.generatedScenarioCount, 3);
   session.reset();
