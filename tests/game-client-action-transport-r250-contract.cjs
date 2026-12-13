@@ -4751,6 +4751,13 @@ async function main() {
           'R245 must pass the exact verified candidate contents alongside typed event evidence');
         assert.deepEqual(options.sourceCursor, options.eventEvidence.cursor,
           'R245 must bind the event evidence and provider cursor to the same response boundary');
+        assert.equal(options.sourceCursor.status, 'contiguous_response_batch_only');
+        assert.equal(Number.isSafeInteger(options.sourceCursor.sinceLogId), true);
+        assert.equal(Number.isSafeInteger(options.sourceCursor.lastLogId), true);
+        assert.ok(options.sourceCursor.sinceLogId <= 14);
+        assert.ok(options.sourceCursor.lastLogId >= 14);
+        assert.equal(String(options.eventEvidence.matchId), String(options.matchId));
+        assert.equal(Number(options.eventEvidence.turnNo), Number(options.turnNo));
         const joinedPoisonEvent = options.eventEvidence.effectObservations.find(row => row.logId === 14);
         const joinedPoisonLog = options.eventEvidence.logRows.find(row => row.logId === 14);
         assert.ok(joinedPoisonEvent, 'the same-response Poison event must reach the R245 hypothesis callback');
@@ -4764,9 +4771,13 @@ async function main() {
         assert.equal(joinedPoisonEvent.source, 'pvp_battle_state.php');
         assert.equal(joinedPoisonEvent.effect, 'Poison');
         assert.equal(joinedPoisonEvent.effectSource?.status, 'single_field');
+        assert.equal(joinedPoisonEvent.effectSource?.field, 'effect');
         assert.equal(joinedPoisonEvent.effectSource?.fieldState, 'nonempty_string');
         assert.equal(joinedPoisonEvent.durationFullTurnsSource?.status, 'single_field');
+        assert.equal(joinedPoisonEvent.durationFullTurnsSource?.field, 'duration_full_turns');
         assert.equal(joinedPoisonEvent.durationFullTurnsSource?.fieldState, 'number_positive');
+        assert.equal(Number.isSafeInteger(joinedPoisonEvent.durationFullTurns), true);
+        assert.equal(joinedPoisonEvent.durationFullTurns, 3);
         const currentRecipient = options.currentRoster.find(unit =>
           options.nativeIdToBattleKey[unit.id] === 'ally:2');
         const currentPoisonActor = options.currentRoster.find(unit =>
