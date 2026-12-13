@@ -123,4 +123,30 @@ function assertBleedRejected(target, field, reason) {
   assert.equal(target.bleedTurns, 0);
 }
 
+{
+  const unsafeTurns = 2 ** 54;
+  const target = makeTarget('bleed-unsafe-current-duration', {
+    bleedStacks: 1,
+    bleedTurns: unsafeTurns
+  });
+  assertBleedRejected(target, 'bleedTurns', 'invalid_value');
+  assert.equal(target.bleedStacks, 1,
+    'unsafe existing duration rejects before stack mutation');
+  assert.equal(target.bleedTurns, unsafeTurns);
+}
+
+{
+  const target = makeTarget('bleed-unsafe-incoming-duration');
+  const unsafeTurns = 2 ** 54;
+  assert.throws(
+    () => api.effects.addBleed(target, 1, unsafeTurns),
+    error => error instanceof TypeError
+      && error.message === 'Bleed duration must be a positive safe integer number of owner turns'
+  );
+  assert.equal(target.bleedStacks, 0,
+    'unsafe incoming duration rejects before creating stacks');
+  assert.equal(target.bleedTurns, 0,
+    'unsafe incoming duration rejects before creating a duration');
+}
+
 console.log('Bleed paired-counter own-data contract passed: normal stack/refresh semantics preserved; own/inherited accessors, malformed pairs, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
