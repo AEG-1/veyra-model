@@ -3157,6 +3157,11 @@ function advanceOwnerTurn(unit) {
   // any owner-turn mutation; unsafe clocks cannot silently survive decrement.
   const burnStatus = inspectBurnStatus(unit);
   const burnTurnsBefore = burnStatus.turns;
+  // Bleed's clock and stack count form one lifecycle pair. Snapshot both
+  // through the shared validator before any owner-end mutation or diagnostics.
+  const bleedStatus = inspectBleedStatus(unit);
+  const bleedTurnsBefore = bleedStatus.turns;
+  const bleedStacksBefore = bleedStatus.stacks;
   // Miracle Thread is another owner-turn countdown. A safe own-data snapshot
   // prevents coercive reads and precision-loss decrements before any owner-end
   // field is mutated.
@@ -3166,12 +3171,16 @@ function advanceOwnerTurn(unit) {
   const dotDurationBefore = {
     poisonTurns: poisonStatus.hasTurnCounter ? poisonStatus.turns : 0,
     burnTurns: burnTurnsBefore,
-    bleedTurns: Number(unit.bleedTurns) || 0,
-    bleedStacks: Number(unit.bleedStacks) || 0
+    bleedTurns: bleedTurnsBefore,
+    bleedStacks: bleedStacksBefore
   };
   const dotOwnerTurnWasPrepared = unit.dotOwnerStartTicksApplied === true;
   const burnTurnsAfter = dotOwnerTurnWasPrepared && burnTurnsBefore > 0
     ? burnTurnsBefore - 1 : burnTurnsBefore;
+  const bleedTurnsAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0
+    ? bleedTurnsBefore - 1 : bleedTurnsBefore;
+  const bleedStacksAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0 && bleedTurnsAfter === 0
+    ? 0 : bleedStacksBefore;
   const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
@@ -3188,9 +3197,9 @@ function advanceOwnerTurn(unit) {
   }
   if (dotOwnerTurnWasPrepared) {
     if (burnTurnsBefore > 0) unit.burnTurns = burnTurnsAfter;
-    if (unit.bleedTurns > 0) {
-      unit.bleedTurns = Math.max(0, unit.bleedTurns - 1);
-      if (unit.bleedTurns === 0) unit.bleedStacks = 0;
+    if (bleedTurnsBefore > 0) {
+      unit.bleedTurns = bleedTurnsAfter;
+      if (bleedTurnsAfter === 0) unit.bleedStacks = bleedStacksAfter;
     }
     unit.dotOwnerStartTicksApplied = false;
   }
@@ -3198,8 +3207,8 @@ function advanceOwnerTurn(unit) {
   const dotDurationAfter = {
     poisonTurns: poisonStatus.hasTurnCounter ? unit.poisonTurns : 0,
     burnTurns: burnTurnsAfter,
-    bleedTurns: Number(unit.bleedTurns) || 0,
-    bleedStacks: Number(unit.bleedStacks) || 0
+    bleedTurns: bleedTurnsAfter,
+    bleedStacks: bleedStacksAfter
   };
   if (miracleThreadHealCutBefore > 0) unit.miracleThreadHealCut = miracleThreadHealCutAfter;
   if (unit.oathShieldCooldown > 0) unit.oathShieldCooldown--;
