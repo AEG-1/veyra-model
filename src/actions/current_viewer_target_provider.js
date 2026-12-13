@@ -255,8 +255,15 @@ function createCurrentViewerR244TargetProviderR423({
       status: 'unresolved',
       reasonCode: 'target_set_input_unknown',
       unresolvedInputs: [...new Set(inputs)].sort(),
-      evidence,
-      ...(reviveRecipientStateProjection ? { reviveRecipientStateProjection } : {})
+      evidence: inputs.includes('sameSideRoster.reviveShieldTurns')
+        ? `${evidence}; R244 does not project the prior Revive recipient-owner-turn clock; absence is unobserved, not zero; regrant candidate enumeration remains unresolved`
+        : evidence,
+      // A projection that proves only HP/life/shield source types is not a
+      // complete Revive candidate-coverage receipt while its separate prior
+      // recipient-owner-turn clock remains unobserved.
+      ...(reviveRecipientStateProjection
+          && reviveRecipientStateProjection.completeness === 'incomplete'
+        ? { reviveRecipientStateProjection } : {})
     });
 
     // The current actor's me.skills inventory is server-returned. Canonical
@@ -298,6 +305,13 @@ function createCurrentViewerR244TargetProviderR423({
         || unit.alive !== (unit.hp > 0);
     });
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
+
+    // Revive regrant safety also depends on the prior recipient-owner-turn
+    // shield clock. The accepted R244 response projection does not expose it;
+    // aggregate shield === 0 cannot establish that the clock is zero.
+    if (skill.kind === 'revive') {
+      return unresolved('sameSideRoster.reviveShieldTurns');
+    }
 
     const targetIds = selfHeal ? [actorId] : roster
       .filter(target => String(target.side) === targetSide
