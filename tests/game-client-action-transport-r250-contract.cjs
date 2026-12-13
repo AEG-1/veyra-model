@@ -6428,10 +6428,11 @@ async function main() {
       'the observed baseline and every bounded alternative invoke the mechanics-sensitive chooser');
     assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
       'every hypothesis world receives the same resolver table as the provider and R455 baseline');
-    assert.equal(rankedLegalActions.length, 1);
-    assert.equal(rankedLegalActions[0].skill.name, 'Slash');
+    assert.equal(rankedLegalActions.length, 5,
+      'one independently supported Slash descriptor enumerates all five opposing recipients');
+    assert.ok(rankedLegalActions.every(action => action.skill.name === 'Slash'));
     assert.equal(result.chosenAction, rankedLegalActions[0],
-      'hypothesis ranking must map back to the exact independently supported current-viewer Heal candidate object');
+      'hypothesis ranking must map back to the exact independently supported current-viewer Slash candidate object');
     assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
     assert.equal(result.submission.requestSent, false);
   }
