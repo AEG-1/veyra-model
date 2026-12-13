@@ -109,6 +109,37 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
 assert.equal(ranking.probabilitiesAssigned, false);
 assert.deepEqual(ranking.rankedCandidates.find(row => row.candidateHandle === 'candidate:0').scoreRange,
   { min: 0.2, max: 1 });
+
+// Hypothesis alternatives are not probabilities. Two candidates can have
+// equal worst-case scores but different arithmetic means across the enumerated
+// worlds; that unweighted mean must not promote one candidate ahead of the
+// already-verified input order or appear as a pseudo-probabilistic summary.
+{
+  const tiedMaximinRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ scenario, legalActions: candidates }) {
+      const option = scenario.hypothesisTrace[0].optionId;
+      const scores = option === 'inactive' ? [0.1, 0.9]
+        : option === 'one-action' ? [0.1, 0.1] : [0.1, 0.2];
+      return { rankedActions: candidates.map((action, index) => ({
+        action, decisionScore: scores[index]
+      })) };
+    }
+  });
+  assert.equal(tiedMaximinRanking.recommendation.status, 'withheld_maximin_tie');
+  assert.equal(tiedMaximinRanking.recommendation.candidateHandle, null);
+  assert.deepEqual(tiedMaximinRanking.rankedCandidates.map(row => row.candidateHandle),
+    ['candidate:0', 'candidate:1'],
+    'equal maximin candidates retain verified input order instead of an unweighted-mean preference');
+  assert.equal(Object.hasOwn(tiedMaximinRanking.rankedCandidates[0], 'meanScore'), false);
+  assert.equal(Object.hasOwn(tiedMaximinRanking.rankedCandidates[1], 'meanScore'), false);
+  assert.deepEqual(tiedMaximinRanking.rankedCandidates.map(row => row.scoreRange), [
+    { min: 0.1, max: 0.1 },
+    { min: 0.1, max: 0.9 }
+  ]);
+}
 assert.deepEqual(ranking.rankedCandidates.find(row => row.candidateHandle === 'candidate:1').scoreRange,
   { min: 0.4, max: 0.8 });
 
