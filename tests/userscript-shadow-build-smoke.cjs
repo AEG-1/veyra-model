@@ -599,18 +599,8 @@ async function runScenario({
         'the simulated async submit gap has not reached the injected fetch seam');
       if (navigationDuringSubmit) {
         location.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
-      } else {
-        stopButton.click();
-      }
-      assert.equal(installed.getStatus().shadowRunning, false,
-        navigationDuringSubmit
-          ? 'navigation invalidates the pinned session during the submit gap'
-          : 'the real installed panel Stop control invalidates the session during the submit gap');
-      if (navigationDuringSubmit) {
-        await assert.rejects((async () => {
-          releaseSubmitBoundary();
-          return pendingSubmit;
-        })(), error => {
+        releaseSubmitBoundary();
+        await assert.rejects(pendingSubmit, error => {
           assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
             'the host page-context guard rejects the stale submit continuation');
           return true;
@@ -618,6 +608,9 @@ async function runScenario({
         await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
           'navigation during the submit gap publishes only the fixed page-context diagnostic');
       } else {
+        stopButton.click();
+        assert.equal(installed.getStatus().shadowRunning, false,
+          'the real installed panel Stop control invalidates the session during the submit gap');
         assert.equal(installed.getStatus().killSwitchEngaged, true,
           'the real R245 kill switch is engaged before the delayed continuation resumes');
         releaseSubmitBoundary();
@@ -627,6 +620,8 @@ async function runScenario({
           return true;
         });
       }
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'Stop or navigation invalidates the live session before the async continuation settles');
       assert.equal(installed.getStatus().killSwitchEngaged, true,
         'Stop or navigation engages and retains the real R245 transport kill switch');
       assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
