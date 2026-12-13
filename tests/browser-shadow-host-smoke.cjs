@@ -434,6 +434,89 @@ async function main() {
     r423Host.stop();
   }
 
+  // Caller-provided provider failures must not be inspected through accessor
+  // reads. Only own data-code descriptors may contribute an allowlisted code.
+  let providerErrorCodeGetterCalls = 0;
+  const providerErrorWithCodeGetter = {};
+  Object.defineProperty(providerErrorWithCodeGetter, 'code', {
+    get() {
+      providerErrorCodeGetterCalls += 1;
+      return 'R423_TARGET_CALLBACK_BINDING_MISSING';
+    }
+  });
+  const providerErrorGetterDiagnostics = [];
+  const providerErrorGetterHost = createVeyraBrowserShadowHost({
+    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async(url)=>({
+      ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()
+    }),
+    getStartContext:()=>({
+      matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
+      engineInputProvider:async()=>{ throw providerErrorWithCodeGetter; }
+    }),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onError:error=>providerErrorGetterDiagnostics.push(error)
+  });
+  assert.equal(providerErrorGetterHost.startShadow(),true);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(providerErrorCodeGetterCalls,0,
+    'browser diagnostics never invoke a thrown provider error code getter');
+  assert.deepEqual(providerErrorGetterDiagnostics,[{code:'VEYRA_BROWSER_RUNTIME_ERROR'}],
+    'accessor-backed error codes collapse to the fixed runtime diagnostic');
+  providerErrorGetterHost.stop();
+
+  // Proxy reflection failures also collapse to the fixed runtime diagnostic;
+  // neither the Proxy get trap nor properties on its thrown value are read.
+  let providerProxyGetCalls = 0;
+  let providerProxyDescriptorCalls = 0;
+  let nestedThrownCodeGetterCalls = 0;
+  const nestedThrownValue = {};
+  Object.defineProperty(nestedThrownValue,'code',{
+    get() {
+      nestedThrownCodeGetterCalls += 1;
+      return 'R423_TARGET_CALLBACK_BINDING_MISSING';
+    }
+  });
+  const providerErrorProxy = new Proxy(Object.create(null), {
+    get(_target,key) {
+      if (key === 'code' || key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        providerProxyGetCalls += 1;
+      }
+      return undefined;
+    },
+    getOwnPropertyDescriptor(_target,key) {
+      if (key === 'code') {
+        providerProxyDescriptorCalls += 1;
+        throw nestedThrownValue;
+      }
+      return undefined;
+    }
+  });
+  const providerProxyDiagnostics = [];
+  const providerProxyHost = createVeyraBrowserShadowHost({
+    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async(url)=>({
+      ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()
+    }),
+    getStartContext:()=>({
+      matchId:7001,pageUserId:'u-1',myBattleSide:'ally',
+      engineInputProvider:async()=>{ throw providerErrorProxy; }
+    }),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onError:error=>providerProxyDiagnostics.push(error)
+  });
+  assert.equal(providerProxyHost.startShadow(),true);
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.equal(providerProxyDescriptorCalls,1,
+    'the error-code descriptor is inspected once and its failure is contained');
+  assert.equal(providerProxyGetCalls,0,
+    'error-code normalization never invokes Proxy property/coercion getters');
+  assert.equal(nestedThrownCodeGetterCalls,0,
+    'properties of a Proxy reflection exception are never inspected');
+  assert.deepEqual(providerProxyDiagnostics,[{code:'VEYRA_BROWSER_RUNTIME_ERROR'}],
+    'a Proxy reflection failure emits only the fixed runtime diagnostic');
+  providerProxyHost.stop();
+
   const unsafeErrorCode = 'GAME_CLIENT_PRIVATE_ACCOUNT_U_1_URL_HTTPS_GAME_EXAMPLE_PRIVATE_TOKEN_SECRET';
   const unsafeErrors = [];
   const unsafeHost = createVeyraBrowserShadowHost({
