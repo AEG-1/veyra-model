@@ -1203,8 +1203,9 @@ async function testStopDuringAsyncSubmitBoundary() {
   installed.refresh();
   assert.equal(startShadow.disabled, false, 'explicit account and side pins enable shadow Start');
   startShadow.click();
-  assert.equal(installed.getStatus().shadowRunning, true,
-    'the explicit shadow session starts with the pinned identity');
+  const startedStatus = installed.getStatus();
+  assert.equal(startedStatus.shadowRunning, true,
+    'the explicit shadow session starts with the pinned identity: ' + JSON.stringify(startedStatus));
   assert.ok(capturedTransport, 'the host supplies its guarded transport to the poller');
   assert.equal(fetchCalls.length, 0, 'starting the fake poller sends no request');
 
