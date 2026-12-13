@@ -886,9 +886,8 @@ function applySkillHeal(target, options = undefined) {
     throw error;
   };
   if (options === undefined) options = {};
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
-    failSkillHealOption('options');
-  }
+  else if (options === null) failSkillHealOption('options');
+  else if (typeof options !== 'object' && typeof options !== 'function') options = Object(options);
   const rateOption = readOwnHealOption(options, 'rate', failSkillHealOption);
   const multiplierOption = readOwnHealOption(options, 'healMultiplier', failSkillHealOption);
   const completeOption = readOwnHealOption(options, 'healMultiplierComplete', failSkillHealOption);
@@ -905,7 +904,9 @@ function applySkillHeal(target, options = undefined) {
       || target.hp < 0 || target.hp > target.maxHP || target.alive !== (target.hp > 0)) {
     throw new TypeError('Skill Heal requires valid target HP state');
   }
-  if (!(rate > 0) || !Number.isFinite(rate) || rate > 1) throw new TypeError('Skill Heal rate must be in (0,1]');
+  if (typeof rate !== 'number' || !(rate > 0) || !Number.isFinite(rate) || rate > 1) {
+    throw new TypeError('Skill Heal rate must be in (0,1]');
+  }
   // Use the shared descriptor-safe reader so own accessors and inherited
   // Poison fields fail closed without executing caller-controlled getters.
   // Preserve Heal's public error contract at this boundary.
