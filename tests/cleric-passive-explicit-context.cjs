@@ -255,10 +255,24 @@ for (const className of ['Cleric', 'Saint', 'Inquisitor']) {
 
 {
   // An Aegis protector can take HP damage while the protected Cleric's full
-  // share is shield-absorbed. The aggregate event is positive, but the
-  // recipient-specific event is zero, so the Cleric passive must not trigger.
-  const attackBase = runEnginePassiveAttack({
-    defenderOptions: { shield: 1000000 }
+// share is shield-absorbed. The aggregate event is positive, but the
+// recipient-specific event is zero, so the Cleric passive must not trigger.
+{
+  const aegisAttacker = makeCombatant('engine-passive-aegis-attacker', 'ally', 'Warrior', {
+    hp: 80000, maxHP: 100000,
+    attackCore: 5000, attackEquipment: 100,
+    defenseCore: 100, defenseEquipment: 20,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0
+  });
+  const aegisDefender = makeCombatant('engine-passive-aegis-defender', 'enemy', 'Cleric', {
+    hp: 70000, maxHP: 100000, shield: 1000000,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0
   });
   const protector = makeCombatant('engine-passive-protector', 'enemy', 'Warrior', {
     hp: 70000, maxHP: 100000,
@@ -268,25 +282,25 @@ for (const className of ['Cleric', 'Saint', 'Inquisitor']) {
     retaliationCritChance: 0, retaliationCritMultiplier: 1,
     evadeChance: 0, chaosMarks: 0
   });
-  effects.applyAegisProtection(attackBase.defender, protector, {
+  effects.applyAegisProtection(aegisDefender, protector, {
     sacredOathExtended: false
   });
   const result = api.engine.resolveAttack({
-    attacker: attackBase.attacker,
-    defender: attackBase.defender,
+    attacker: aegisAttacker,
+    defender: aegisDefender,
     skill: { name: 'Slash' },
     eventKey: 'cleric-passive-aegis-recipient-contract',
     rng: new api.triggers.RandomStream(78432),
     procConfig: [],
-    combatants: [attackBase.attacker, attackBase.defender, protector],
+    combatants: [aegisAttacker, aegisDefender, protector],
     resourceTransition: null,
     riderOutcomes: {}
   });
   assert.ok(result.damage.target.dealt > 0,
     'the Aegis protector receives the separate damage share');
   assert.equal(result.damage.target.aegisRecipientDealt, 0,
-    'the protected Cleric's own shield absorbs its entire share');
-  assert.equal(attackBase.defender.hp, 70000,
+    'the protected Cleric\'s own shield absorbs its entire share');
+  assert.equal(aegisDefender.hp, 70000,
     'the protected Cleric has no HP damage to trigger the passive');
   assert.equal(passiveEvent(result), null,
     'protector HP loss is not misattributed to the protected Cleric');
