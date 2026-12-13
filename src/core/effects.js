@@ -475,7 +475,10 @@ function cloneAegisProtectionLinks(ledger) {
     value: ledger, enumerable: true
   });
   validateAegisProtectionState(wrapper);
-  return ledger.map((link, index) => {
+  const clones = [];
+  for (let index = 0; index < ledger.length; index += 1) {
+    const slot = Object.getOwnPropertyDescriptor(ledger, String(index));
+    const link = slot.value;
     const clone = {
       protectorId: readOwnAegisLinkField(link, 'protectorId', index),
       actionsRemaining: readOwnAegisLinkField(link, 'actionsRemaining', index),
@@ -483,8 +486,35 @@ function cloneAegisProtectionLinks(ledger) {
     };
     const sourceDescriptor = Object.getOwnPropertyDescriptor(link, 'source');
     if (sourceDescriptor) clone.source = sourceDescriptor.value;
-    return clone;
-  });
+    clones.push(clone);
+  }
+  return clones;
+}
+
+function writeAegisProtectionState(recipient, links) {
+  const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+  if (!descriptor) {
+    if ('aegisProtections' in recipient || !Object.isExtensible(recipient)) {
+      throw aegisProtectionStateError(recipient, null,
+        'aegisProtections cannot be safely replaced on this combatant');
+    }
+    Object.defineProperty(recipient, 'aegisProtections', {
+      value: links, enumerable: true, configurable: true, writable: true
+    });
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || (descriptor.writable !== true && descriptor.configurable !== true)) {
+    throw aegisProtectionStateError(recipient, null,
+      'aegisProtections must be replaceable before its lifecycle can advance');
+  }
+  if (descriptor.configurable) {
+    Object.defineProperty(recipient, 'aegisProtections', {
+      value: links, enumerable: descriptor.enumerable, configurable: true, writable: true
+    });
+  } else {
+    Object.defineProperty(recipient, 'aegisProtections', { value: links });
+  }
 }
 
 /** Apply or refresh exactly one protector→recipient relation. */
@@ -527,8 +557,8 @@ function applyAegisProtection(recipient, protector, options = {}) {
     error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_NOT_LIVING'; throw error;
   }
   if (typeof sacredOathExtended !== 'boolean') throw new TypeError('sacredOathExtended must be boolean');
-  const links = validateAegisProtectionState(recipient);
-  recipient.aegisProtections = links;
+  const sourceLinks = validateAegisProtectionState(recipient);
+  const links = cloneAegisProtectionLinks(sourceLinks) || [];
   const active = links.filter(link => link.actionsRemaining > 0);
   const foreign = active.filter(link => String(link.protectorId) !== String(protector.id));
   if (foreign.length) {
@@ -543,6 +573,7 @@ function applyAegisProtection(recipient, protector, options = {}) {
     sacredOathExtended, source: 'Aegis Intervention' };
   if (prior) Object.assign(prior, next);
   else links.push(next);
+  writeAegisProtectionState(recipient, links);
   return { effect: 'aegis_intervention_protection', recipientId: String(recipient.id),
     protectorId: String(protector.id), actionsRemaining: duration, sacredOathExtended,
     refreshed: Boolean(prior), refreshScope: 'same_protector_recipient_pair' };
@@ -551,6 +582,11 @@ function applyAegisProtection(recipient, protector, options = {}) {
 /** Decrement links after the protector completes an action, like other applier-owned effects. */
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
+  const protectorKey = (typeof protectorId === 'string'
+      || (typeof protectorId === 'number' && Number.isFinite(protectorId))
+      || typeof protectorId === 'bigint')
+    ? String(protectorId) : null;
+  if (protectorKey === null) throw new TypeError('Aegis protector identity must be a string or finite number');
   for (const recipient of units || []) {
     if (!recipient || typeof recipient !== 'object') continue;
     const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
@@ -562,26 +598,28 @@ function advanceAegisProtectionAction(units, protectorId) {
       validateAegisProtectionState(recipient);
     }
     if (descriptor.value == null) continue;
-    const links = validateAegisProtectionState(recipient);
+    const sourceLinks = validateAegisProtectionState(recipient);
+    const links = cloneAegisProtectionLinks(sourceLinks);
+    let changed = false;
     for (const link of links) {
-      const remaining = Object.getOwnPropertyDescriptor(link, 'actionsRemaining').value;
-      const linkProtectorId = String(Object.getOwnPropertyDescriptor(link, 'protectorId').value);
-      if (remaining > 0 && linkProtectorId === String(protectorId)) {
-        const nextRemaining = remaining - 1;
-        Object.defineProperty(link, 'actionsRemaining', {
-          value: nextRemaining, enumerable: true, configurable: true, writable: true
-        });
-        if (nextRemaining === 0) {
+      if (link.actionsRemaining > 0 && String(link.protectorId) === protectorKey) {
+        link.actionsRemaining -= 1;
+        changed = true;
+        if (link.actionsRemaining === 0) {
           const recipientIdDescriptor = Object.getOwnPropertyDescriptor(recipient, 'id');
           const recipientId = recipientIdDescriptor
             && Object.prototype.hasOwnProperty.call(recipientIdDescriptor, 'value')
+            && (typeof recipientIdDescriptor.value === 'string'
+              || typeof recipientIdDescriptor.value === 'number')
             ? String(recipientIdDescriptor.value) : null;
-          expired.push({ recipientId, protectorId: String(protectorId), source: 'Aegis Intervention' });
+          expired.push({ recipientId, protectorId: protectorKey, source: 'Aegis Intervention' });
         }
+      } else if (link.actionsRemaining === 0) {
+        changed = true;
       }
     }
-    recipient.aegisProtections = links.filter(link =>
-      Object.getOwnPropertyDescriptor(link, 'actionsRemaining').value > 0);
+    const retained = links.filter(link => link.actionsRemaining > 0);
+    if (changed) writeAegisProtectionState(recipient, retained);
   }
   return expired;
 }
