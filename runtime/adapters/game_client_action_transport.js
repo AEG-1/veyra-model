@@ -391,6 +391,95 @@ function readOwnActionStateField(record, key, path, { rejectInherited = false } 
   }
   return descriptor.value;
 }
+function requirePrimitiveActionStateValue(value, path) {
+  if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' must be a primitive own data value', { path, valueType: typeof value });
+  }
+  return value;
+}
+
+function readPrimitiveOwnActionStateField(record, key, path) {
+  return requirePrimitiveActionStateValue(
+    readOwnActionStateField(record, key, path, { rejectInherited: true }),
+    path
+  );
+}
+
+function projectLiveRosterNumber(value, path) {
+  if (value == null) return null;
+  try {
+    return Number(value);
+  } catch {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' cannot be projected as a page numeric field', { path, valueType: typeof value });
+  }
+}
+
+function projectLiveRosterText(value, path) {
+  return value == null ? null : String(value);
+}
+
+function ownEnumerableActionStateKeys(record, path) {
+  try {
+    return Object.keys(record);
+  } catch {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' own keys could not be enumerated', { path, valueType: 'reflection_error' });
+  }
+}
+
+function snapshotLiveRosterRow(row, side, slot) {
+  const rowPath = `teams.${side}.players_by_num.${slot}`;
+  objectAt(row, rowPath);
+  const read = field => readPrimitiveOwnActionStateField(row, field, rowPath + '.' + field);
+  const key = nonEmptyString(read('key'), rowPath + '.key');
+  const alive = Boolean(read('alive'));
+  const hp = projectLiveRosterNumber(read('hp'), rowPath + '.hp');
+  const maxHP = projectLiveRosterNumber(read('hp_max'), rowPath + '.hp_max');
+  const shield = projectLiveRosterNumber(read('shield'), rowPath + '.shield');
+  const tokens = projectLiveRosterNumber(read('tokens'), rowPath + '.tokens');
+  const resource = projectLiveRosterNumber(read('advanced_resource'), rowPath + '.advanced_resource');
+  const resourceMax = projectLiveRosterNumber(
+    read('advanced_resource_max'), rowPath + '.advanced_resource_max');
+  const resourceName = projectLiveRosterText(
+    read('advanced_resource_name'), rowPath + '.advanced_resource_name');
+  const advancedClassName = read('advanced_class_name');
+  const role = read('role');
+  const className = advancedClassName != null && String(advancedClassName).trim() !== ''
+    ? String(advancedClassName) : projectLiveRosterText(role, rowPath + '.role');
+  return Object.freeze({
+    key, side, alive, hp, maxHP, shield, tokens, resource, resourceMax, resourceName, className
+  });
+}
+
+function snapshotLiveRosterByBattleKey(payload) {
+  objectAt(payload, 'battleState');
+  const teams = objectAt(
+    readOwnActionStateField(payload, 'teams', 'teams', { rejectInherited: true }), 'teams');
+  const liveUnitsByKey = new Map();
+  for (const side of ['ally', 'enemy']) {
+    const sidePath = 'teams.' + side;
+    const sideState = objectAt(
+      readOwnActionStateField(teams, side, sidePath, { rejectInherited: true }), sidePath);
+    const playersPath = sidePath + '.players_by_num';
+    const players = objectAt(
+      readOwnActionStateField(sideState, 'players_by_num', playersPath, { rejectInherited: true }),
+      playersPath);
+    for (const slot of ownEnumerableActionStateKeys(players, playersPath)) {
+      const slotPath = playersPath + '.' + slot;
+      const row = readOwnActionStateField(players, slot, slotPath, { rejectInherited: true });
+      const live = snapshotLiveRosterRow(row, side, slot);
+      if (liveUnitsByKey.has(live.key)) {
+        fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY',
+          'a live battle key is duplicated in the same-response roster', { path: slotPath + '.key' });
+      }
+      liveUnitsByKey.set(live.key, live);
+    }
+  }
+  return liveUnitsByKey;
+}
+
 function nonEmptyString(value, path) {
   if (value == null || String(value).trim() === '') {
     fail('GAME_CLIENT_ACTION_FIELD_MISSING', `${path} must be a nonempty value`, { path });
@@ -1537,28 +1626,7 @@ async function runGameClientEngineTurn({
   // Validate the entire native-ID -> page battle-key bridge before ranking.
   // Otherwise the selected legal set could include targets which cannot be
   // represented by the live page, or omit/duplicate a combatant silently.
-  const liveUnitsByKey = new Map();
-  for (const side of ['ally', 'enemy']) {
-    const sideState = objectAt(payload.teams?.[side], `teams.${side}`);
-    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, row] of Object.entries(players)) {
-      objectAt(row, `teams.${side}.players_by_num.${slot}`);
-      const key = nonEmptyString(row.key, `teams.${side}.players_by_num.${slot}.key`);
-      if (liveUnitsByKey.has(key)) fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY', `live battle key ${key} is duplicated`, { key });
-      liveUnitsByKey.set(key, {
-        key, side, alive: Boolean(row.alive),
-        hp: row.hp == null ? null : Number(row.hp),
-        maxHP: row.hp_max == null ? null : Number(row.hp_max),
-        shield: row.shield == null ? null : Number(row.shield),
-        tokens: row.tokens == null ? null : Number(row.tokens),
-        resource: row.advanced_resource == null ? null : Number(row.advanced_resource),
-        resourceMax: row.advanced_resource_max == null ? null : Number(row.advanced_resource_max),
-        resourceName: row.advanced_resource_name == null ? null : String(row.advanced_resource_name),
-        className: row.advanced_class_name != null && String(row.advanced_class_name).trim() !== ''
-          ? String(row.advanced_class_name) : (row.role == null ? null : String(row.role))
-      });
-    }
-  }
+  const liveUnitsByKey = snapshotLiveRosterByBattleKey(payload);
   const liveActorSnapshot = liveUnitsByKey.get(actorBattleKey);
   if (!liveActorSnapshot || liveActorSnapshot.side !== turn.myBattleSide) {
     fail('GAME_CLIENT_ENGINE_ACTOR_SIDE_MISMATCH',
