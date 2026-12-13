@@ -556,12 +556,11 @@ function normalizeClientUnitMap(rawMap, side) {
     rejectClientStateObjectCoercion(source.alive, rowPath + '.alive');
     const effectsFieldPresent = reads.effects.present;
     const rawEffects = source.effects;
-    const effectsFieldState = !effectsFieldPresent ? 'missing'
+    let effectsFieldState = !effectsFieldPresent ? 'missing'
       : rawEffects === null ? 'null'
         : !Array.isArray(rawEffects) ? 'malformed_type'
           : null;
 
-    let effectRows = null;
     let effects = null;
     let effectMemberFieldObservations = null;
     if (effectsFieldState === null) {
@@ -569,7 +568,6 @@ function normalizeClientUnitMap(rawMap, side) {
       effectsFieldState = rawEffectRows.length === 0 ? 'empty_array' : 'nonempty_array';
       const normalized = rawEffectRows.map((effect, index) =>
         normalizeClientEffect(effect, rowPath + '.effects[' + index + ']'));
-      effectRows = normalized;
       effects = normalized.map(row => row.value);
       effectMemberFieldObservations = normalized.map(row =>
         observeEffectMemberFields(row.raw, row.source));
