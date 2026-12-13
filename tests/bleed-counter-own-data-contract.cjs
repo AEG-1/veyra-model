@@ -285,4 +285,66 @@ function assertBleedOwnerTurnRejected(target, field, reason) {
   assert.equal(target.dotOwnerStartTicksApplied, true);
 }
 
+
+// Engine proc validation must reject an unsafe Bleed owner-turn duration
+// before primary exchange damage mutates either participant. addBleed() already
+// requires this same safe-integer contract; the caller preflight must not
+// defer rejection until after the attack is committed.
+function makeBleedProcFighter(id, side) {
+  return api.effects.makeCombatant({
+    id, side, maxHP: 100000, hp: 100000, shield: 0,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, class: 'Warrior', chaosMarks: 0
+  });
+}
+
+for (const invalidDuration of [2 ** 53, 2 ** 54]) {
+  const eventKey = 'bleed-proc-unsafe-duration-' + String(invalidDuration);
+  const attacker = makeBleedProcFighter(eventKey + '-attacker', 'ally');
+  const defender = makeBleedProcFighter(eventKey + '-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' }, eventKey,
+    rng: new api.triggers.RandomStream(55140),
+    procConfig: [{
+      name: 'bleed-proc-unsafe-duration',
+      chance: 1,
+      effect: 'bleed',
+      duration: invalidDuration
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  }), error => error instanceof TypeError
+    && error.code === 'STRATEGY_STATUS_PROC_INPUT_INVALID'
+    && error.effect === 'bleed'
+    && error.field === 'duration'
+    && /positive safe integer/.test(error.message));
+  assert.deepEqual([attacker, defender], before,
+    'unsafe Bleed proc duration must reject before any exchange mutation');
+}
+
+{
+  const attacker = makeBleedProcFighter('bleed-proc-safe-duration-attacker', 'ally');
+  const defender = makeBleedProcFighter('bleed-proc-safe-duration-defender', 'enemy');
+  const result = api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'bleed-proc-safe-duration',
+    rng: new api.triggers.RandomStream(55141),
+    procConfig: [{
+      name: 'bleed-proc-safe-duration', chance: 1, effect: 'bleed', duration: 2
+    }],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'bleed').applied.turns, 2);
+  assert.equal(defender.bleedStacks, 1);
+  assert.equal(defender.bleedTurns, 2);
+}
+
 console.log('Bleed paired-counter own-data contract passed: application/refresh and owner-turn ticking preserve pair semantics; own/inherited accessors, malformed pairs, unsafe clocks, Proxy reflection failures and non-writable ledgers reject before partial mutation.');
