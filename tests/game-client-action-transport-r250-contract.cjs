@@ -6501,7 +6501,7 @@ async function main() {
     const LIVE_ROW_FIELDS = [
       'key', 'alive', 'hp', 'hp_max', 'shield', 'tokens',
       'advanced_resource', 'advanced_resource_max',
-      'advanced_resource_name', 'advanced_class_name', 'role'
+      'advanced_resource_name', 'advanced_class_name'
     ];
 
     function fixedNativeEngineInput() {
@@ -6652,6 +6652,79 @@ async function main() {
       assert.equal(coercionCalls, 0, field + ': object coercion hooks remain unobserved');
     }
 
+    // role is consumed only when advanced_class_name is absent, null, or blank.
+    // When the fallback is reached, own/inherited accessors and coercion-capable
+    // values are rejected through the same fixed descriptor boundary.
+    {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        Object.defineProperty(row, 'role', {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('conditional own role getter must not execute');
+          }
+        });
+      }, 'role', 'accessor', 'fallback role own accessor');
+      assert.equal(getterCalls, 0);
+    }
+    {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        Reflect.deleteProperty(row, 'role');
+        const prototype = Object.create(Object.getPrototypeOf(row));
+        Object.defineProperty(prototype, 'role', {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('conditional inherited role getter must not execute');
+          }
+        });
+        Object.setPrototypeOf(row, prototype);
+      }, 'role', 'inherited', 'fallback role inherited accessor');
+      assert.equal(getterCalls, 0);
+    }
+    {
+      let coercionCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        row.role = {
+          [Symbol.toPrimitive]() {
+            coercionCalls += 1;
+            throw new Error('fallback role coercion must not execute');
+          },
+          valueOf() {
+            coercionCalls += 1;
+            throw new Error('fallback role valueOf must not execute');
+          },
+          toString() {
+            coercionCalls += 1;
+            throw new Error('fallback role toString must not execute');
+          }
+        };
+      }, 'role', 'object', 'fallback role object-valued source');
+      assert.equal(coercionCalls, 0);
+    }
+    {
+      let coercionCalls = 0;
+      function hostileRoleFallback() {}
+      Object.defineProperty(hostileRoleFallback, Symbol.toPrimitive, {
+        value() {
+          coercionCalls += 1;
+          throw new Error('fallback function role coercion must not execute');
+        }
+      });
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        row.role = hostileRoleFallback;
+      }, 'role', 'function', 'fallback role function-valued source');
+      assert.equal(coercionCalls, 0);
+    }
+
     // Function-valued data properties are executable inputs as well.
     {
       let coercionCalls = 0;
@@ -6758,6 +6831,108 @@ async function main() {
     }), error => error === stop,
     'a nonblank advanced_class_name must avoid inspecting the unused role fallback');
     assert.equal(roleGetterCalls, 0);
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    });
+  }
+
+  // Preserve the same conditional fallback for executable function values:
+  // a usable advanced class must not coerce role just because it is present.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const row = payload.teams.ally.players_by_num['1'];
+    row.advanced_class_name = 'Cleric';
+    let coercionCalls = 0;
+    function hostileUnusedRole() {}
+    hostileUnusedRole.toString = () => {
+      coercionCalls += 1;
+      throw new Error('unused role function must not be coerced');
+    };
+    row.role = hostileUnusedRole;
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const stop = new Error('stop after non-consumed role projection');
+    stop.code = 'TEST_UNUSED_ROLE_NOT_READ';
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        return currentGetRevive.bridge;
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        throw stop;
+      },
+      chooseMove() {
+        counters.chooseMove += 1;
+        return null;
+      },
+      transport: { async submit() { counters.submit += 1; } }
+    }), error => error === stop,
+    'nonblank advanced_class_name leaves function-valued role unobserved');
+    assert.equal(coercionCalls, 0);
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    });
+  }
+
+  // A descriptor Proxy trap on unused role is also unobserved. This guards
+  // against merely skipping String(role) after inspecting its descriptor.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const row = payload.teams.ally.players_by_num['1'];
+    row.advanced_class_name = 'Cleric';
+    let roleDescriptorCalls = 0;
+    let thrownRoleDescriptorMessageReads = 0;
+    const reflectionError = {};
+    Object.defineProperty(reflectionError, 'message', {
+      get() {
+        thrownRoleDescriptorMessageReads += 1;
+        return 'unused role reflection trap was invoked';
+      }
+    });
+    payload.teams.ally.players_by_num['1'] = new Proxy(row, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'role') {
+          roleDescriptorCalls += 1;
+          throw reflectionError;
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const stop = new Error('stop after unused role descriptor');
+    stop.code = 'TEST_UNUSED_ROLE_DESCRIPTOR_NOT_READ';
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        return currentGetRevive.bridge;
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        throw stop;
+      },
+      chooseMove() {
+        counters.chooseMove += 1;
+        return null;
+      },
+      transport: { async submit() { counters.submit += 1; } }
+    }), error => error === stop,
+    'nonblank advanced_class_name must not inspect the unused role descriptor');
+    assert.equal(roleDescriptorCalls, 0);
+    assert.equal(thrownRoleDescriptorMessageReads, 0);
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
     });
