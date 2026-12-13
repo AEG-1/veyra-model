@@ -100,7 +100,7 @@ function createGameClientObservationTransportResearch249({
     }
   }
 
-  async function readBattleState(requestMatchId, sinceLogId) {
+  async function readBattleState(requestMatchId, sinceLogId, ...readOptions) {
     const requestedMatchId = Number(requestMatchId);
     const requestedSinceLogId = sinceLogId == null || sinceLogId === '' ? NaN : Number(sinceLogId);
     if (!Number.isSafeInteger(requestedMatchId) || requestedMatchId !== expectedMatchId) {
@@ -116,7 +116,7 @@ function createGameClientObservationTransportResearch249({
 
     // Delegate exactly once; no endpoint, fetch implementation, or payload is
     // recreated here. The returned object is passed through unchanged.
-    const payload = await transport.readBattleState(requestMatchId, sinceLogId);
+    const payload = await transport.readBattleState(requestMatchId, sinceLogId, ...readOptions);
     pollCount += 1;
     let responseMatchIdentity = null;
     let responseMatchIdentityError = null;
