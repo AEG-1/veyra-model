@@ -668,6 +668,26 @@ test('V2 WPR average precision is nullable only when prevalence is zero', () => 
     assert.equal(oneClassBootstrap.intervals.averagePrecision, null,
       'one-class bootstrap samples are not estimable and must not be coerced to AP zero');
   }
+
+  assert.ok(R419.v2BootstrapMetricKeys.includes('averagePrecision'),
+    'the descriptive bootstrap report includes average precision');
+  assert.equal(R419.v2QualificationBootstrapMetricKeys.includes('averagePrecision'), false,
+    'average precision interval is excluded from the existing qualification-bound set');
+  const qualificationBootstrapWithoutAp = {
+    ...mixedBootstrap,
+    replicatesRequested: R419.v2Thresholds.bootstrapReplicates,
+    intervals: { ...mixedBootstrap.intervals }
+  };
+  delete qualificationBootstrapWithoutAp.intervals.averagePrecision;
+  assert.equal(R419.hasCompleteWprQualificationBootstrapV2(qualificationBootstrapWithoutAp), true,
+    'an unavailable descriptive AP interval does not change existing qualification-bound completeness');
+  const missingQualificationInterval = {
+    ...qualificationBootstrapWithoutAp,
+    intervals: { ...qualificationBootstrapWithoutAp.intervals }
+  };
+  delete missingQualificationInterval.intervals.brier;
+  assert.equal(R419.hasCompleteWprQualificationBootstrapV2(missingQualificationInterval), false,
+    'missing an existing qualification-bound interval remains incomplete');
   assert.equal(Object.hasOwn(R419.v2Thresholds.point, 'averagePrecision'), false,
     'reporting AP uncertainty must not introduce a new point qualification threshold');
   assert.equal(Object.hasOwn(R419.v2Thresholds.confidence, 'averagePrecision'), false,
