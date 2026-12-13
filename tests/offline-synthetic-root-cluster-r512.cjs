@@ -359,30 +359,12 @@ function makeWprRollouts(prefix, clusterCount, count) {
     };
   });
 }
-const wprTrainingRollouts = makeWprRollouts('wpr-train', 6, 36);
+const wprTrainingRollouts = makeWprRollouts('wpr-train', 10, 100);
 const wprModel = WprLearning.trainWpr({
   rollouts: wprTrainingRollouts, featureNames: ['pressure'],
   policyVersion: wprPolicy.version, policyId: wprPolicy.id,
   policyConfigSha256: wprPolicy.configSha256, epochs: 100
 });
-function makeCalibration(trainingClusters, trainingInitialStateHashes = ['b'.repeat(64), 'c'.repeat(64)]) {
-  const body = {
-    kind: 'cluster_cross_fitted_identity_fallback',
-    version: 1,
-    foldCount: 2,
-    trainingClusters,
-    trainingInitialStateHashes,
-    trainingRootIdentities: trainingClusters.map((cluster, index) => ({
-      cluster, initialStateSha256: trainingInitialStateHashes[index]
-    })),
-    rolloutFeatureProviderIdentity: wprFeatureProviderIdentity,
-    rolloutFeatureProviderIdentitySha256: wprFeatureProviderIdentitySha256,
-    outOfFoldCount: 36,
-    outOfFoldSha256: WprLearning.digest({ fixture: 'cross-fitted-out-of-fold' }),
-    fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
-  };
-  return { ...body, calibrationSha256: WprLearning.digest(body) };
-}
 const wprEvaluationRollouts = makeWprRollouts('wpr-eval', 4, 40);
 
 const splitRootHashRollouts = makeWprRollouts('wpr-crossfold-duplicate', 10, 30);
@@ -393,6 +375,7 @@ splitRootHashRollouts[1] = {
 };
 assert.throws(
   () => WprPipeline.fitCrossFittedWprCalibration({
+    model: wprModel,
     rollouts: splitRootHashRollouts,
     featureNames: ['pressure'],
     policy: wprPolicy
@@ -400,8 +383,16 @@ assert.throws(
   error => error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH'
 );
 
-const disjointCalibration = makeCalibration(['wpr-calibration:root:0', 'wpr-calibration:root:1']);
+const disjointCalibration = WprPipeline.fitCrossFittedWprCalibration({
+  model: wprModel,
+  rollouts: wprTrainingRollouts,
+  featureNames: ['pressure'],
+  policy: wprPolicy,
+  trainingOptions: { epochs: 100, learningRate: 0.05, lambda: 0.01 }
+});
 assert.equal(WprPipeline.validateWprCalibrationArtifact(disjointCalibration), true);
+assert.equal(disjointCalibration.version, 2);
+assert.equal(disjointCalibration.modelBinding.modelSha256, wprModel.modelSha256);
 
 const wprReport = WprPipeline.evaluateCalibratedWpr({
   model: wprModel, calibration: disjointCalibration, rollouts: wprEvaluationRollouts
