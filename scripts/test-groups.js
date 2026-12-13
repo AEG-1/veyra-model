@@ -111,6 +111,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/engine-validation-path-routing.cjs',
     'tests/test-group-runner-contract.cjs',
     'tests/source-manifest-refresh-contract.cjs',
+    'tests/build-artifact-refresh-contract.cjs',
     'tests/dispatch-comment-retention-contract.cjs'
   ])
 });
