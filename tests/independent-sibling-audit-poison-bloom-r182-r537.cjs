@@ -269,6 +269,26 @@ assert.deepEqual(varkhorynDefaultExchange.defender.effects.filter(x=>x.key==='at
   {multiplier:0.8,turns:1,source:'Varkhoryn'}
  ]);
 
+let curseValueCoercions=0;
+const hostileCurseValue={
+ [Symbol.toPrimitive]() { curseValueCoercions+=1; throw new Error('curse value coercion must not execute'); }
+};
+for(const procConfig of [
+ [{effect:'crit_curse',name:'crit-object-source',chance:1,recipient:'defender',
+   source:hostileCurseValue}],
+ [{effect:'varkhoryn_curse',name:'varkhoryn-object-source',chance:1,recipient:'defender',
+   curse:'attack_down',source:hostileCurseValue}],
+ [{effect:'varkhoryn_curse',name:'varkhoryn-object-outcome',chance:1,recipient:'defender',
+   curse:hostileCurseValue}]
+]) {
+ const exchange=makeStatusProcExchange();
+ assert.throws(()=>exchange.run(procConfig),error=>
+  error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID'
+   && error.field===(procConfig[0].effect==='crit_curse'||Object.hasOwn(procConfig[0],'source')?'source':'curse'));
+ assert.equal(curseValueCoercions,0,'curse labels and source labels must not coerce caller objects');
+ exchange.assertUnchanged();
+}
+
 console.log('R537 real resolveAttack proc-input preflight passed: payload/header accessors and inherited/hole entries reject without getter execution or partial exchange mutation; Poison/Bleed/Crit/Varkhoryn fallback semantics remain unchanged');
 const caster=fighter({id:'r537-archer',side:'ally',className:'Archer',resource:0});
 const allies=[
