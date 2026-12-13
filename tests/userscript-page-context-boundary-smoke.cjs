@@ -283,5 +283,5 @@ exerciseInjectedGlobalAccessor('__VEYRA_STATUS_PANEL_R508', 'VEYRA_BOOTSTRAP_PAN
 for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 process.stdout.write(
-  'Installed userscript page-context boundary passed (' + invalidContexts.length + ' fail-closed cases)\n'
-);
+  'Installed userscript page-context boundary passed (' + invalidContexts.length
+    + ' URL fail-closed cases + 4 getter-safety cases)\\n');

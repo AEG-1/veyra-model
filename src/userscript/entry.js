@@ -254,7 +254,9 @@
       try { host.stop(); } finally {
         panel.destroy();
         mountRoot.remove();
-        try { delete root[INSTALL_KEY]; } catch (_) { /* leave an inert duplicate guard */ }
+        try {
+          if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
+        } catch (_) { /* leave an inert duplicate guard */ }
       }
       return true;
     }
