@@ -6824,34 +6824,44 @@ async function main() {
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     const stop = new Error('stop after conditional role projection');
     stop.code = 'TEST_CONDITIONAL_ROLE_FALLBACK';
-    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
-      payload,
-      pageUserId: 'u-1',
-      myBattleSide: 'ally',
-      matchId: 7001,
-      lastLogId: 12,
-      sinceLogId: 12,
-      expectedTurnNo: 4,
-      engineInputProvider() {
-        counters.engineInputProvider += 1;
-        return currentGetRevive.bridge;
-      },
-      legalActionsProvider() {
-        counters.legalActionsProvider += 1;
-        throw stop;
-      },
-      chooseMove() {
-        counters.chooseMove += 1;
-        return null;
-      },
-      transport: {
-        async submit() {
-          counters.submit += 1;
-          throw new Error('shadow release lock must prevent submission');
+    let actualError = null;
+    try {
+      await actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider() {
+          counters.engineInputProvider += 1;
+          return currentGetRevive.bridge;
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          throw stop;
+        },
+        chooseMove() {
+          counters.chooseMove += 1;
+          return null;
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('shadow release lock must prevent submission');
+          }
         }
-      }
-    }), error => error === stop,
-    'a nonblank advanced_class_name must avoid inspecting the unused role fallback');
+      });
+    } catch (error) {
+      actualError = error;
+    }
+    assert.equal(actualError, stop,
+      'a nonblank advanced_class_name must avoid inspecting the unused role fallback; actual='
+      + JSON.stringify({
+        name: actualError?.name, message: actualError?.message, code: actualError?.code,
+        path: actualError?.path, valueType: actualError?.valueType, counters
+      }) + '\\n' + String(actualError?.stack || 'no stack'));
     assert.equal(roleGetterCalls, 0);
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
