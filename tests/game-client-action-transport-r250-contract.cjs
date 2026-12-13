@@ -5795,6 +5795,100 @@ async function main() {
     assert.deepEqual(targetCoverage.evaluatedUnitIds.slice().sort(),
       partialBridge.roster.map(unit => String(unit.id)).sort(),
       'the negative fixture deliberately has exhaustive target coverage; the incomplete fact is action materialization');
+
+    // Class-kit-only diagnostic rows may be present beside the exact live
+    // me.skills inventory. They must not invalidate a complete inventory
+    // disposition or its coverage receipt; actual actions outside the runtime
+    // inventory remain rejected by the guard above.
+    const completeAction = {
+      ...partialAction,
+      legalityEvidence: {
+        ...partialAction.legalityEvidence,
+        targetCoverage
+      }
+    };
+    const completeActions = [completeAction];
+    Object.defineProperty(completeActions, '_nativeDecisionMetadata', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: {
+        actorId: partialActorId,
+        decisionKey: 'synthetic-r245-runtime-inventory-only-coverage',
+        decisionBinding: { schema: 'synthetic-r245-runtime-inventory-only-coverage' },
+        providerCallbackBindingEchoRequired: true,
+        runtimeInventory: {
+          mode: 'decision_bound_runtime_inventory',
+          skillNames: ['Slash'],
+          evidence: { complete: true }
+        },
+        skillDispositionReport: [
+          {
+            skillName: 'Slash',
+            kind: 'atk',
+            status: 'legal_candidates',
+            legalActionCount: 1,
+            targetCandidateCount: 1,
+            targetCoverage
+          },
+          {
+            skillName: 'Aegis Intervention',
+            kind: 'support',
+            status: 'unresolved',
+            reasonCode: 'not_in_current_viewer_inventory',
+            legalActionCount: 0
+          }
+        ]
+      }
+    });
+    const completeMetadata = actionTransport.assertCompleteNativeDecisionSet(
+      completeActions, partialActorId
+    );
+    assert.deepEqual(completeMetadata.runtimeInventory.skillNames, ['Slash'],
+      'only the exact same-response runtime inventory is authoritative');
+    let completeChooserCalls = 0;
+    let completeSubmitCalls = 0;
+    const completeTurn = await actionTransport.runGameClientEngineTurn({
+      payload: partialPayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({
+          payload, pageUserId, myBattleSide
+        }),
+      legalActionsProvider: () => completeActions,
+      chooseMove({ legalActions }) {
+        completeChooserCalls += 1;
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          completeSubmitCalls += 1;
+          throw new Error('the production release lock must prevent custom submission');
+        }
+      }
+    });
+    assert.equal(completeTurn.status, 'shadow_only');
+    assert.equal(completeChooserCalls, 1);
+    assert.equal(completeSubmitCalls, 0,
+      'the production release lock remains authoritative even with a complete inventory');
+    assert.equal(completeTurn.submission.requestSent, false);
+    assert.deepEqual(completeTurn.candidateSetCoverage, {
+      status: 'complete_for_current_viewer_inventory',
+      scope: 'same_response_me_skills_inventory',
+      inventorySkillCount: 1,
+      legalSkillCount: 1,
+      excludedSkillCount: 0,
+      legalActionCount: 1,
+      evaluatedTargetEntries: targetCoverage.evaluatedUnitIds.length,
+      eligibleTargetEntries: targetCoverage.eligibleUnitIds.length,
+      excludedTargetEntries: targetCoverage.excludedUnits.length
+    },
+    'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
   }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
