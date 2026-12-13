@@ -86,8 +86,12 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
   }
   const recipient = roster.find(unit => String(unit.id) === String(unitId));
   if (!recipient) throw new TypeError('Poison hypothesis patch requires an existing recipient');
-  if (Object.prototype.hasOwnProperty.call(recipient, 'poisonTurns')
-      || Object.prototype.hasOwnProperty.call(recipient, 'poisoned')) {
+  const sourceFieldStates = recipient.sourceFieldStates;
+  const poisonSourcePresent = ['poisonTurns', 'poisoned'].some(field =>
+    Object.prototype.hasOwnProperty.call(recipient, field)
+    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
+      && sourceFieldStates[field] !== 'absent'));
+  if (poisonSourcePresent) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a Poison hypothesis may not overwrite any source-present poisonTurns or legacy poisoned field');
   }
