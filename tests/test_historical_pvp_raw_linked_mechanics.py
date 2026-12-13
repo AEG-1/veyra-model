@@ -718,5 +718,221 @@ class RawLinkedMechanicsTests(unittest.TestCase):
             )
 
 
+
+    def test_counter_splash_formula_signals_use_the_existing_unique_typed_join(self) -> None:
+        raw = [{
+            "d": {
+                "matchId": "private-counter-splash-match",
+                "state": {"new_logs": [
+                    {
+                        "id": 1,
+                        "details": {
+                            "kind": "attack",
+                            "actor": {"key": "private-counter-actor", "side": "ally"},
+                            "target": {"key": "private-counter-target", "side": "enemy"},
+                            "skill": {"name": "Private Counter Skill", "id": 601, "cost": 7},
+                            "formula": {
+                                "balanced_damage_base": 987654321,
+                                "counter_multiplier": 7,
+                            },
+                        },
+                    },
+                    {
+                        "id": 2,
+                        "details": {
+                            "kind": "attack",
+                            "actor": {"key": "private-splash-actor", "side": "ally"},
+                            "target": {"key": "private-splash-target", "side": "enemy"},
+                            "skill": {"name": "Private Splash Skill", "id": 602, "cost": 5},
+                            "formula": {
+                                "splash_damage_base": 876543210,
+                                "splash_damage_input": 765432109,
+                                "splash_ratio": 0.375,
+                            },
+                        },
+                    },
+                    # This source-bearing counter pair has no standalone row.
+                    {
+                        "id": 3,
+                        "details": {
+                            "kind": "attack",
+                            "formula": {
+                                "balanced_damage_base": 555555555,
+                                "counter_multiplier": 9,
+                            },
+                        },
+                    },
+                    # This source-bearing splash triplet has two standalone
+                    # candidates and must not enter uniquely linked context.
+                    {
+                        "id": 4,
+                        "details": {
+                            "kind": "attack",
+                            "formula": {
+                                "splash_damage_base": 444444444,
+                                "splash_damage_input": 333333333,
+                                "splash_ratio": 0.25,
+                            },
+                        },
+                    },
+                ]},
+            },
+        }]
+        logs = [
+            {
+                "d": {
+                    "matchId": "private-counter-splash-match",
+                    "logId": 1,
+                    "kind": "damage",
+                    "details": {
+                        "kind": "attack",
+                        "actor": {"key": "private-counter-actor", "side": "ally"},
+                        "target": {"key": "private-counter-target", "side": "enemy"},
+                        "skill": {"name": "Private Counter Skill", "id": 601, "cost": 7},
+                        "formula": {
+                            "balanced_damage_base": 111111111,
+                            "counter_multiplier": 7,
+                        },
+                    },
+                },
+            },
+            {
+                "d": {
+                    "matchId": "private-counter-splash-match",
+                    "logId": 2,
+                    "kind": "damage",
+                    "details": {
+                        "kind": "attack",
+                        "actor": {"key": "private-splash-actor", "side": "ally"},
+                        "target": {"key": "private-splash-target", "side": "enemy"},
+                        "skill": {"name": "Private Splash Skill", "id": 602, "cost": 5},
+                        "formula": {
+                            "splash_damage_base": 222222222,
+                            "splash_damage_input": 123123123,
+                            "splash_ratio": 0.375,
+                        },
+                    },
+                },
+            },
+            {
+                "d": {
+                    "matchId": "private-counter-splash-match",
+                    "logId": 4,
+                    "kind": "damage",
+                    "details": {"kind": "attack", "formula": {
+                        "splash_damage_base": 444444444,
+                        "splash_damage_input": 333333333,
+                        "splash_ratio": 0.25,
+                    }},
+                },
+            },
+            {
+                "d": {
+                    "matchId": "private-counter-splash-match",
+                    "logId": 4,
+                    "kind": "damage",
+                    "details": {"kind": "attack", "formula": {
+                        "splash_damage_base": 444444444,
+                        "splash_damage_input": 333333333,
+                        "splash_ratio": 0.25,
+                    }},
+                },
+            },
+        ]
+
+        report = summarize_raw_linked_mechanics(
+            raw, logs, expected_raw_rows=1, expected_log_rows=4
+        )
+        counter_fields = ("balanced_damage_base", "counter_multiplier")
+        splash_fields = (
+            "splash_damage_base", "splash_damage_input", "splash_ratio"
+        )
+        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_linked_mechanics.v5")
+        self.assertEqual(
+            report["signal_domains"]["event_linked_mechanics"],
+            list(__import__(
+                "scripts.historical_pvp_corpus.summarize_event_linked_mechanics",
+                fromlist=["SIGNAL_FIELDS"],
+            ).SIGNAL_FIELDS),
+        )
+        self.assertEqual(
+            report["signal_domains"]["counter_splash_formula_fields"],
+            list(counter_fields + splash_fields),
+        )
+        for field in counter_fields + splash_fields:
+            self.assertIn(field, report["signal_fields"])
+            signal = report["signals"][field]
+            self.assertEqual(signal["linked_embedded_event_occurrences"], 2)
+            patterns = signal["signal_path_presence_pattern_counts"]
+            self.assertEqual(patterns["both_present"], 1)
+            self.assertEqual(patterns["neither_present"], 1)
+            self.assertEqual(patterns["embedded_only"], 0)
+            self.assertEqual(patterns["standalone_only"], 0)
+            self.assertEqual(signal["candidate_pairs_with_either_signal_path_present"], 1)
+            self.assertEqual(
+                signal["embedded_vs_standalone_source_state_pairs"],
+                [{"embedded_state": "number_positive", "standalone_state": "number_positive",
+                  "embedded_event_occurrences": 1},
+                 {"embedded_state": "missing", "standalone_state": "missing",
+                  "embedded_event_occurrences": 1}],
+            )
+            self.assertEqual(
+                signal["skill_descriptor_value_relation_counts"]["name"]["same_value"],
+                1,
+            )
+            self.assertEqual(signal["context_signature_count"], 1)
+            context = signal["context_signatures"][0]
+            self.assertEqual(context["embedded_event_kind"], "attack")
+            self.assertEqual(context["standalone_top_level_kind"], "damage")
+            self.assertEqual(context["skill_name_value_relation"], "same_value")
+            self.assertEqual(context["actor_key_value_relation"], "same_value")
+            self.assertEqual(context["target_key_value_relation"], "same_value")
+
+        denominators = report["denominators"]
+        self.assertEqual(denominators["raw_nested_event_objects_with_valid_typed_same_match_candidate"], 4)
+        self.assertEqual(denominators["distinct_typed_same_match_candidate_pairs"], 4)
+        self.assertEqual(denominators["candidate_pairs_by_join_outcome"], {
+            "no_log_row": 1,
+            "one_log_row": 2,
+            "ambiguous_multiple_log_rows": 1,
+        })
+        self.assertEqual(denominators["embedded_event_occurrences_by_join_outcome"], {
+            "no_log_row": 1,
+            "one_log_row": 2,
+            "ambiguous_multiple_log_rows": 1,
+        })
+        self.assertEqual(denominators["uniquely_linked_embedded_event_occurrences"], 2)
+        self.assertFalse(report["scope"]["candidate_link_proves_event_identity"])
+        self.assertFalse(report["scope"]["candidate_link_proves_chronology_or_turn_order"])
+        self.assertTrue(report["scope"]["counter_splash_formula_fields_emitted_as_fixed_signal_categories"])
+        self.assertFalse(report["scope"]["counter_splash_formula_values_emitted"])
+        self.assertFalse(report["scope"]["counter_splash_same_match_candidate_link_establishes_event_identity"])
+        self.assertFalse(report["scope"]["semantic_or_rule_equivalence_inferred"])
+
+        encoded = json.dumps(report, sort_keys=True)
+        markdown = render_markdown({
+            **report,
+            "source": {
+                "workflow_run_id": 0,
+                "source_archive_sha256": "synthetic",
+                "manifest_sha256": "synthetic",
+            },
+        })
+        for forbidden in (
+            "private-counter-splash-match",
+            "private-counter-actor", "private-counter-target",
+            "private-splash-actor", "private-splash-target",
+            "Private Counter Skill", "Private Splash Skill",
+            "987654321", "876543210", "765432109", "555555555",
+            "444444444", "333333333", "222222222", "123123123",
+            "601", "602",
+        ):
+            self.assertNotIn(forbidden, encoded)
+            self.assertNotIn(forbidden, markdown)
+        for field in counter_fields + splash_fields:
+            self.assertIn(field, markdown)
+
+
+
 if __name__ == "__main__":
     unittest.main()
