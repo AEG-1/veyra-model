@@ -7133,6 +7133,58 @@ async function main() {
   }
 
 
+  // The private current-viewer skill inventory is another same-response
+  // boundary: snapshot its R420 binding before the page Engine-input callback.
+  // Replacing a source-observed Revive with a supported Slash must be rejected
+  // against the pre-callback binding before strategy scoring or transport.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const descriptor = payload.me.skills[0];
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        // This callback is allowed to build/return the native roster bridge;
+        // it must not rewrite the exact current-viewer inventory source.
+        descriptor.id = 'live-slash-after-callback';
+        descriptor.name = 'Slash';
+        descriptor.type = 'atk';
+        descriptor.target = 'enemy';
+        descriptor.cost = 0;
+        descriptor.resource_cost = 0;
+        descriptor.requires_full_resource = 0;
+        return currentGetRevive.bridge;
+      },
+      legalActionsProvider(...args) {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.provider(...args);
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the read-only / shadow-only boundary must prevent submission');
+        }
+      }
+    }), error => error && error.code === 'R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
+    'a callback-substituted skill must not be rebound as same-response inventory');
+    assert.equal(descriptor.name, 'Slash',
+      'the fixture proves the page callback did mutate the raw descriptor');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'descriptor mismatch must stop before scoring and transport');
+  }
+
   // Event-only R246 extraction must not re-read the display roster after
   // R244/R245 have already consumed their own conditional own-data snapshot.
   // In particular, role is an R246 display field but an unused R245 fallback

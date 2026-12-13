@@ -111,6 +111,33 @@ function readBooleanLikeAlias(record, fields, label) {
   return { present: true, value: values[0], fields: present };
 }
 
+// Snapshot an allowlisted descriptor alias group from own data descriptors.
+// The detached record prevents later ordinary reads from executing a source getter
+// or a Proxy [[Get]] trap, and reflection failures remain an unresolved gate.
+function captureOwnDataAliasValues(record, fields) {
+  const values = Object.create(null);
+  const present = [];
+  for (const field of fields) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(record, field);
+    } catch (_reflectionError) {
+      return { status: 'reflection_error', field };
+    }
+    if (!descriptor) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { status: 'accessor', field };
+    }
+    Object.defineProperty(values, field, {
+      value: descriptor.value,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    present.push(field);
+  }
+  return { status: 'valid', values, present };
+}
 function gate(status, evidence, reason = null) {
   return { status, evidence, ...(reason ? { reason } : {}) };
 }
@@ -219,23 +246,24 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   if (skill.ultimate) {
     return gate('not_applicable', 'native catalog replaces this gate with the captured 100/100 ultimate readiness preflight');
   }
-  // Reject own accessors before an alias reader performs ordinary property
-  // access. An accessor is present source but not a JSON data value; reading
-  // it here could execute caller-controlled code. Keep data-value validation
-  // below the numeric parser so its established malformed-value errors (for
-  // example, explicit null) remain unchanged.
-  const presentCostFields = RESOURCE_COST_FIELDS.filter(field => own(descriptor, field));
-  const accessorCostFields = presentCostFields.filter(field => {
-    const fieldDescriptor = Object.getOwnPropertyDescriptor(descriptor, field);
-    return !fieldDescriptor || !own(fieldDescriptor, 'value');
-  });
-  if (accessorCostFields.length) {
+  // Capture both descriptor alias groups once. The R420 catalog path performs
+  // its own full descriptor binding first, but this exported provider must also
+  // remain safe when called directly: never invoke accessors or reread a raw
+  // Proxy through ordinary [[Get]] property access.
+  const costAliases = captureOwnDataAliasValues(descriptor, RESOURCE_COST_FIELDS);
+  if (costAliases.status !== 'valid') {
     return gate('unknown',
-      `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require JSON-number wire types`,
-      `resource readiness for ${skill.name} is unresolved because ${accessorCostFields.join(', ')} is not a JSON-number field`);
+      `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require own JSON-number data properties`,
+      `resource readiness for ${skill.name} is unresolved because ${costAliases.field || RESOURCE_COST_FIELDS.join('/')} is not a safe own data field (${costAliases.status})`);
   }
-  const cost = readNumericAlias(descriptor, RESOURCE_COST_FIELDS, 'me.skills resource cost');
-  const full = readBooleanLikeAlias(descriptor, REQUIRE_FULL_FIELDS, 'me.skills full-resource requirement');
+  const fullAliases = captureOwnDataAliasValues(descriptor, REQUIRE_FULL_FIELDS);
+  if (fullAliases.status !== 'valid') {
+    return gate('unknown',
+      `${CURRENT_RESPONSE_EVIDENCE}; full-resource descriptor fields require own data properties`,
+      `resource readiness for ${skill.name} is unresolved because ${fullAliases.field || REQUIRE_FULL_FIELDS.join('/')} is not a safe own data field (${fullAliases.status})`);
+  }
+  const cost = readNumericAlias(costAliases.values, RESOURCE_COST_FIELDS, 'me.skills resource cost');
+  const full = readBooleanLikeAlias(fullAliases.values, REQUIRE_FULL_FIELDS, 'me.skills full-resource requirement');
   if (!cost.present || !full.present) {
     return gate('unknown', `${CURRENT_RESPONSE_EVIDENCE}; resource requirement fields must be explicit together`,
       `resource readiness for ${skill.name} is unresolved because ${!cost.present ? 'resource_cost/resCost' : 'requires_full_resource/full'} is absent`);
@@ -243,7 +271,7 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   // R420 may normalize numeric strings for diagnostics; R385 requires the
   // original own data values to be JSON numbers before they can gate readiness.
   const nonJsonNumberCostFields = cost.fields.filter(field =>
-    typeof Object.getOwnPropertyDescriptor(descriptor, field)?.value !== 'number');
+    typeof costAliases.values[field] !== 'number');
   if (nonJsonNumberCostFields.length) {
     return gate('unknown',
       `${CURRENT_RESPONSE_EVIDENCE}; resource-cost descriptor fields require JSON-number wire types`,

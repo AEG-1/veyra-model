@@ -59,6 +59,9 @@ function assess(skillName, descriptorCost, options = {}) {
   });
   const actor = bridge.roster.find(unit => unit.id === bridge.actorId);
   assert.ok(actor, 'same-response turn actor must be in the native roster');
+  if (typeof options.configureAfterBridge === 'function') {
+    options.configureAfterBridge(payload.me.skills[0], payload);
+  }
   const decisionBinding = {
     decisionKey: 'token-cost-source-type-contract',
     decisionStateSha256: 'a'.repeat(64),
@@ -122,6 +125,51 @@ assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
 
+// R244/R420 read these aliases through own descriptors. R385 must use the
+// same own data values rather than ordinary [[Get]] reads on the raw row:
+// a Proxy can otherwise return a different resource requirement after the
+// descriptor has already been normalized and bound.
+for (const [costField, fullField] of [
+  ['resource_cost', 'requires_full_resource'],
+  ['resCost', 'full']
+]) {
+  let aliasGetCalls = 0;
+  const result = assess('Slash', 0, {
+    configureAfterBridge(descriptor, payload) {
+      if (costField === 'resCost') {
+        delete descriptor.resource_cost;
+        Object.defineProperty(descriptor, 'resCost', {
+          value: 0, enumerable: true, configurable: true, writable: true
+        });
+      }
+      if (fullField === 'full') {
+        delete descriptor.requires_full_resource;
+        Object.defineProperty(descriptor, 'full', {
+          value: 0, enumerable: true, configurable: true, writable: true
+        });
+      }
+      payload.me.skills[0] = new Proxy(descriptor, {
+        get(target, key, receiver) {
+          if (key === costField) {
+            aliasGetCalls += 1;
+            return 25;
+          }
+          if (key === fullField) {
+            aliasGetCalls += 1;
+            return true;
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      });
+    }
+  });
+  assert.equal(result.gates.resourceReadiness.status, 'not_applicable',
+    costField + '/' + fullField + ': own descriptor values (0 and false) must control readiness');
+  assert.equal(result.status, 'available',
+    costField + '/' + fullField + ': Proxy [[Get]] values must not make a valid skill unavailable');
+  assert.equal(aliasGetCalls, 0,
+    costField + '/' + fullField + ': raw descriptor alias [[Get]] traps must not execute');
+}
 
 // R420 rich descriptor metadata may preserve numeric strings for diagnostics,
 // but object/function values must never reach Number(), where they can execute
