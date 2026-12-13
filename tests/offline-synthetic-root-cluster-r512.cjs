@@ -491,11 +491,11 @@ assert.throws(
 );
 
 const duplicateRootHashCalibration = structuredClone(disjointCalibration);
-const duplicateRootHash = duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[0];
-duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[1] = duplicateRootHash;
+const duplicatedTrainingHash = duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[0];
+duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[1] = duplicatedTrainingHash;
 duplicateRootHashCalibration.modelBinding.trainingRootIdentities[1] = {
   ...duplicateRootHashCalibration.modelBinding.trainingRootIdentities[1],
-  initialStateSha256: duplicateRootHash
+  initialStateSha256: duplicatedTrainingHash
 };
 duplicateRootHashCalibration.trainingInitialStateHashes =
   duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes.slice();
