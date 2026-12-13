@@ -84,11 +84,11 @@ function assess(skillName, descriptorCost, options = {}) {
       // malformed wire values such as Boolean token costs.
       tokenCost: null,
       resourceCost: null,
-      requiresFullResource: false
+      requiresFullResource: false,
       descriptorMetadata
     }]
   });
-  const currentViewerSkillDescriptor = {
+  const currentViewerSkillDescriptor = options.useBoundDescriptorSnapshot === false ? null : {
     schema: descriptorBinding.schema,
     source: descriptorBinding.source,
     identity: descriptorBinding.identity,
@@ -126,7 +126,7 @@ function assess(skillName, descriptorCost, options = {}) {
     roster: bridge.roster,
     actor,
     skill: getSkill(skillName),
-    currentViewerSkillDescriptor,
+    ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor } : {}),
     context
   });
 }
@@ -161,6 +161,29 @@ assertUnknownCost('Slash', -1, {}, 'negative JSON-number cost');
 assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
+
+// Direct exported R385 callers without a catalog-supplied R420 snapshot keep
+// the earlier own-data fallback. A Proxy [[Get]] trap must not replace a
+// value already returned by getOwnPropertyDescriptor on that direct call.
+{
+  let aliasGetCalls = 0;
+  const result = assess('Slash', 0, {
+    useBoundDescriptorSnapshot: false,
+    configureAfterBridge(descriptor, payload) {
+      payload.me.skills[0] = new Proxy(descriptor, {
+        get(target, key, receiver) {
+          if (key === 'resource_cost' || key === 'requires_full_resource') {
+            aliasGetCalls += 1;
+            return key === 'resource_cost' ? 25 : true;
+          }
+          return Reflect.get(target, key, receiver);
+        }
+      });
+    }
+  });
+  assert.equal(result.gates.resourceReadiness.status, 'not_applicable');
+  assert.equal(aliasGetCalls, 0, 'direct R385 own-data fallback must never invoke resource alias [[Get]] traps');
+}
 
 // R244 consumes the page row through own descriptors, and the native catalog
 // passes R420's detached descriptor snapshot to R385. A Proxy then varies
@@ -217,10 +240,10 @@ for (const [costField, fullField] of [
     costField + '/' + fullField + ': R420 own-data snapshot values (0 and 0) must control readiness');
   assert.equal(result.status, 'available',
     costField + '/' + fullField + ': later Proxy traps must not make the bound skill unavailable');
-  assert.equal(descriptorTrapCalls.cost, costField === 'resource_cost' ? 1 : 0,
-    costField + ': R385 must not re-read the raw descriptor alias after the R420 snapshot');
-  assert.equal(descriptorTrapCalls.full, fullField === 'requires_full_resource' ? 1 : 0,
-    fullField + ': R385 must not re-read the raw descriptor alias after the R420 snapshot');
+  assert.equal(descriptorTrapCalls.cost, 0,
+    costField + ': bound R385 path must not re-read the raw descriptor alias after the R420 snapshot');
+  assert.equal(descriptorTrapCalls.full, 0,
+    fullField + ': bound R385 path must not re-read the raw descriptor alias after the R420 snapshot');
   assert.equal(aliasGetCalls, 0,
     costField + '/' + fullField + ': raw descriptor alias [[Get]] traps must not execute');
 }
