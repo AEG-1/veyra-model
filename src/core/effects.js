@@ -787,7 +787,8 @@ function applyHeal(target, amount, { poisoned, source = 'heal' } = {}) {
   const miracleThreadHealCut = inspectMiracleThreadHealCut(target, {
     required: false, writable: false, rejectInherited: true,
     errorCode: 'STRATEGY_HEAL_STATUS_STATE_INVALID',
-    errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter'
+    errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter',
+    errorConstructor: Error
   });
   const effective = amount * (poisonReductionActive ? 0.5 : 1) * (miracleThreadHealCut > 0 ? 0.5 : 1);
   const before = target.hp; target.hp = Math.min(target.maxHP, target.hp + effective);
@@ -936,6 +937,7 @@ function applySkillHeal(target, options = undefined) {
     errorCode: 'STRATEGY_HEAL_STATUS_STATE_INVALID',
     missingCode: 'STRATEGY_HEAL_STATUS_STATE_INCOMPLETE',
     errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter',
+    errorConstructor: Error,
     missingMessage: 'Skill Heal requires explicit recipient Miracle Thread reduction state'
   });
   if (typeof healMultiplier !== 'number' || !Number.isFinite(healMultiplier) || healMultiplier <= 0
@@ -1606,7 +1608,8 @@ function chaosRecoveryTicks(owner, rate = null, { healMultipliers = null } = {})
       miracleThreadHealCut = inspectMiracleThreadHealCut(owner, {
         required: false, writable: false, rejectInherited: true,
         errorCode: 'STRATEGY_HEAL_STATUS_STATE_INVALID',
-        errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter'
+        errorMessage: 'Heal requires a safe-integer own-data Miracle Thread reduction counter',
+    errorConstructor: Error
       });
       miracleThreadSnapshotCaptured = true;
     }
@@ -3148,12 +3151,13 @@ function inspectMiracleThreadHealCut(unit, {
   errorCode = 'STRATEGY_MIRACLE_THREAD_HEAL_CUT_STATE_INVALID',
   missingCode = errorCode,
   errorMessage = 'Miracle Thread reduction counter must be an own writable nonnegative safe-integer data property',
-  missingMessage = errorMessage
+  missingMessage = errorMessage,
+  errorConstructor = TypeError
 } = {}) {
   const field = 'miracleThreadHealCut';
   const fail = reason => {
     const missing = reason === 'missing_own_data' && required;
-    const error = new Error(missing ? missingMessage : errorMessage);
+    const error = new errorConstructor(missing ? missingMessage : errorMessage);
     error.code = missing ? missingCode : errorCode;
     error.field = field;
     error.reason = reason;
