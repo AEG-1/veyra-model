@@ -1758,10 +1758,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   };
 }
 
+const RIDER_OUTCOME_SNAPSHOT_FAILURE = Symbol('riderOutcomeSnapshotFailure');
+
 function rejectRiderOutcomeSnapshot() {
-  const error = new TypeError('riderOutcomes must be a bounded own-data record/array graph');
-  error.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
-  throw error;
+  throw RIDER_OUTCOME_SNAPSHOT_FAILURE;
 }
 
 function snapshotRiderOutcomeNode(value, state, depth) {
@@ -1838,8 +1838,12 @@ function snapshotRiderOutcomes(value) {
     }
     return snapshotRiderOutcomeNode(value, { nodes: 0, ancestors: new Set() }, 0);
   } catch (error) {
-    if (error?.code === 'STRATEGY_RIDER_OUTCOMES_INVALID') throw error;
-    rejectRiderOutcomeSnapshot();
+    const invalid = new TypeError('riderOutcomes must be a bounded own-data record/array graph');
+    invalid.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
+    if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) throw invalid;
+    // Proxy descriptor traps and exotic-object reflection failures are also
+    // rejected without reading arbitrary error fields from the thrown value.
+    throw invalid;
   }
 }
 
