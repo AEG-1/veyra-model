@@ -291,6 +291,33 @@ function resolveResourceReadiness(descriptor, actor, skill) {
   return gate('satisfied', `${CURRENT_RESPONSE_EVIDENCE}; explicit resource_cost/resCost and full-resource flag compared with same-decision actor state`);
 }
 
+function resolveTokenCostEvidence(descriptor, skill) {
+  const sourceField = Object.getOwnPropertyDescriptor(descriptor, 'cost');
+  if (!sourceField || !Object.prototype.hasOwnProperty.call(sourceField, 'value')) {
+    return gate('unknown',
+      `${CURRENT_RESPONSE_EVIDENCE}; me.skills.cost must be an own JSON-number data field`,
+      `token cost for ${skill.name} is unresolved because the same-response descriptor cost is absent or accessor-backed`);
+  }
+  const observedCost = sourceField.value;
+  if (typeof observedCost !== 'number' || !Number.isSafeInteger(observedCost) || observedCost < 0) {
+    return gate('unknown',
+      `${CURRENT_RESPONSE_EVIDENCE}; me.skills.cost must be a nonnegative safe-integer JSON number`,
+      `token cost for ${skill.name} is unresolved because the same-response descriptor cost is not a nonnegative safe-integer JSON number`);
+  }
+  if (!Number.isSafeInteger(skill.cost) || skill.cost < 0) {
+    return gate('unknown',
+      `${CURRENT_RESPONSE_EVIDENCE}; canonical skill-book token cost must be a nonnegative safe integer`,
+      `token cost for ${skill.name} is unresolved because its canonical fixed token cost is unavailable`);
+  }
+  if (observedCost !== skill.cost) {
+    return gate('unknown',
+      `${CURRENT_RESPONSE_EVIDENCE}; same-response descriptor cost must match the canonical skill-book token cost`,
+      `token cost for ${skill.name} is unresolved because the same-response descriptor cost disagrees with the canonical fixed token cost`);
+  }
+  return gate('satisfied',
+    `${CURRENT_RESPONSE_EVIDENCE}; same-response JSON-number me.skills.cost matches the canonical skill-book token cost`);
+}
+
 function resolveModeRestrictions(descriptor, skill, context, roster) {
   // Current viewer descriptors are frontend metadata, not a mode ruleset.
   // The canonical skill/rider books contain no per-skill mode allowlists;
@@ -350,7 +377,7 @@ function assessSkillAvailabilityR385({ roster, actor, skill, context = {} }) {
           ? gate('satisfied', 'same-response server state binds the living current account actor; canonical Stun rules own the status gate')
           : gate('blocked', 'same-response state does not bind the living current account actor', 'actor identity, turn ownership, match state, or life state is not satisfied'),
     modeRestrictions: resolveModeRestrictions(descriptor, skill, context, roster),
-    skillSpecificRestrictions: gate('not_applicable', 'R441 canonical skill/rider inventory has no separate activation-availability predicate; status, resource, mode and target rules are evaluated in their native paths')
+    skillSpecificRestrictions: resolveTokenCostEvidence(descriptor, skill)
   };
 
   const result = {

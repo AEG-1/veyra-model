@@ -57,6 +57,7 @@ const TEST_GROUPS = Object.freeze({
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
     'tests/game-client-action-transport-r250-contract.cjs',
+    'tests/current-viewer-token-cost-evidence.cjs',
     'tests/live-combat-stat-observation-r246-contract.cjs',
     'tests/game-client-log-observation-r246-contract.cjs',
     'tests/plan07-turn-cycle-observer-r439-contract.cjs',
