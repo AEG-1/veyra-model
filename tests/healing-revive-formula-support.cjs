@@ -1277,6 +1277,185 @@ async function main() {
     'Heal quarantine must preserve the independently validated Slash sibling'
   );
 
+  // Heal helper option objects are inputs, not executable callbacks: each
+  // consumed field must be read from an own data descriptor before HP changes.
+  function expectLoggedHealOptionRejection(label, options, field, getterCount = () => 0) {
+    const target = makeCombatant('logged-option-' + label, 'ally', { hp: 200 });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedHeal(target, options),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INVALID' && error.field === field,
+      label + ': unsafe logged-heal option must report a fixed field error'
+    );
+    assert.equal(getterCount(), 0, label + ': caller getter must not execute');
+    assert.deepEqual(target, before, label + ': option rejection must precede target mutation');
+  }
+
+  for (const field of ['input', 'healed']) {
+    let getterCalls = 0;
+    const options = {};
+    Object.defineProperty(options, field, {
+      enumerable: true,
+      get() { getterCalls += 1; return 40; }
+    });
+    expectLoggedHealOptionRejection('own-' + field + '-accessor', options, field, () => getterCalls);
+  }
+
+  {
+    let getterCalls = 0;
+    const options = { healed: 40 };
+    Object.defineProperty(options, 'source', {
+      enumerable: true,
+      get() { getterCalls += 1; return 'untrusted-source'; }
+    });
+    expectLoggedHealOptionRejection('own-source-accessor', options, 'source', () => getterCalls);
+  }
+
+  {
+    let getterCalls = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, 'input', {
+      get() { getterCalls += 1; return 10; }
+    });
+    const options = Object.assign(Object.create(prototype), { healed: 40 });
+    expectLoggedHealOptionRejection('inherited-alternate-input', options, 'input', () => getterCalls);
+  }
+
+  {
+    let getterCalls = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, 'source', {
+      get() { getterCalls += 1; return 'inherited-source'; }
+    });
+    const options = Object.assign(Object.create(prototype), { healed: 40 });
+    expectLoggedHealOptionRejection('inherited-source-accessor', options, 'source', () => getterCalls);
+  }
+
+  {
+    let reflectionCalls = 0;
+    const options = new Proxy({ healed: 40 }, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'healed') {
+          reflectionCalls += 1;
+          throw new Error('caller proxy descriptor failure');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    expectLoggedHealOptionRejection('proxy-descriptor-exception', options, 'healed');
+    assert.equal(reflectionCalls, 1,
+      'Proxy descriptor traps may execute, but thrown reflection errors are normalized');
+  }
+
+  // An inherited-only representation is still incomplete and does not invoke
+  // the inherited getter. An undefined source retains the legacy default.
+  {
+    let getterCalls = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, 'input', {
+      get() { getterCalls += 1; return 10; }
+    });
+    const target = makeCombatant('inherited-only-logged-option', 'ally', { hp: 200 });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applyLoggedHeal(target, Object.create(prototype)),
+      error => error.code === 'STRATEGY_LOGGED_HEAL_INPUT_INCOMPLETE'
+    );
+    assert.equal(getterCalls, 0);
+    assert.deepEqual(target, before);
+  }
+  {
+    const target = makeCombatant('logged-option-source-default', 'ally', { hp: 200 });
+    const result = api.effects.applyLoggedHeal(target, { healed: 40, source: undefined });
+    assert.equal(result.source, 'logged-heal');
+    assert.equal(result.healed, 40);
+    assert.equal(target.hp, 240);
+  }
+
+  function validSkillHealOptions() {
+    return {
+      rate: 0.05,
+      healMultiplier: 1.25,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison',
+      source: 'synthetic-skill-heal'
+    };
+  }
+
+  function expectSkillHealOptionRejection(label, options, field, getterCount = () => 0) {
+    const target = makeCombatant('skill-option-' + label, 'ally', { hp: 200 });
+    const before = structuredClone(target);
+    assert.throws(
+      () => api.effects.applySkillHeal(target, options),
+      error => error.code === 'STRATEGY_SKILL_HEAL_OPTIONS_INVALID' && error.field === field,
+      label + ': unsafe skill-heal option must report a fixed field error'
+    );
+    assert.equal(getterCount(), 0, label + ': caller getter must not execute');
+    assert.deepEqual(target, before, label + ': option rejection must precede target mutation');
+  }
+
+  const skillHealOptionFields = [
+    'rate', 'healMultiplier', 'healMultiplierComplete', 'healMultiplierStage', 'source'
+  ];
+  for (const field of skillHealOptionFields) {
+    let getterCalls = 0;
+    const options = validSkillHealOptions();
+    delete options[field];
+    Object.defineProperty(options, field, {
+      enumerable: true,
+      get() { getterCalls += 1; return field === 'rate' ? 0.05 : field === 'healMultiplier'
+        ? 1.25 : field === 'healMultiplierComplete' ? true
+          : field === 'healMultiplierStage' ? 'pre_poison' : 'accessor-source'; }
+    });
+    expectSkillHealOptionRejection('own-' + field + '-accessor', options, field, () => getterCalls);
+  }
+
+  for (const field of skillHealOptionFields) {
+    let getterCalls = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, field, {
+      get() {
+        getterCalls += 1;
+        return field === 'rate' ? 0.05 : field === 'healMultiplier'
+          ? 1.25 : field === 'healMultiplierComplete' ? true
+            : field === 'healMultiplierStage' ? 'pre_poison' : 'inherited-source';
+      }
+    });
+    const options = Object.assign(Object.create(prototype), validSkillHealOptions());
+    delete options[field];
+    expectSkillHealOptionRejection('inherited-' + field + '-accessor', options, field, () => getterCalls);
+  }
+
+  {
+    let reflectionCalls = 0;
+    const options = new Proxy(validSkillHealOptions(), {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'rate') {
+          reflectionCalls += 1;
+          throw new Error('caller skill-heal proxy failure');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    expectSkillHealOptionRejection('proxy-rate-descriptor-exception', options, 'rate');
+    assert.equal(reflectionCalls, 1,
+      'skill-heal Proxy descriptor failures are normalized without HP mutation');
+  }
+
+  {
+    const target = makeCombatant('skill-option-undefined-defaults', 'ally', { hp: 200 });
+    const result = api.effects.applySkillHeal(target, {
+      rate: undefined,
+      healMultiplier: 1.25,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison',
+      source: undefined
+    });
+    assert.equal(result.rate, 0.05);
+    assert.equal(result.source, 'Heal');
+    assert.equal(result.healed > 0, true);
+  }
+
   console.log('Healing/revive formula support contract passed: R447 multiplier evidence and whole-set Heal quarantine verified;  13 raw-only fields preserved; native Heal/Revive resolver boundaries, status reductions, explicit multiplier and shield fail-closed behavior verified');
 }
 
