@@ -1656,11 +1656,38 @@ function mirrorAegisCounter(options) {
     target
   } = options;
   if (!target || typeof target !== 'object') throw new TypeError('Mirror Aegis requires a target combatant');
+  // Capture the recipient identity before applyDamage mutates HP/shield.
+  // Reading target.id after the hit could invoke a caller-controlled getter
+  // after the exchange has already committed.
+  const invalidTargetId = () => {
+    const error = new TypeError('Mirror Aegis target requires an own nonempty string or safe-integer id');
+    error.code = 'STRATEGY_MIRROR_AEGIS_TARGET_ID_INVALID';
+    error.field = 'target.id';
+    throw error;
+  };
+  let targetIdDescriptor;
+  try {
+    targetIdDescriptor = Object.getOwnPropertyDescriptor(target, 'id');
+  } catch (_reflectionError) {
+    // Proxy reflection may execute, but the thrown value is never inspected.
+    invalidTargetId();
+  }
+  if (!targetIdDescriptor
+      || !Object.prototype.hasOwnProperty.call(targetIdDescriptor, 'value')) {
+    invalidTargetId();
+  }
+  const rawTargetId = targetIdDescriptor.value;
+  const targetId = typeof rawTargetId === 'string' && rawTargetId.trim()
+    ? rawTargetId
+    : Number.isSafeInteger(rawTargetId) ? String(rawTargetId) : null;
+  if (targetId === null) invalidTargetId();
+
   const damageInput = decimalProductRoundHalfUp(
     balancedDamageBase, counterMultiplier, outgoingMultiplier,
     targetDamageTakenMultiplier, globalDamageMultiplier
   );
   return { ...applyDamage(target, damageInput, { source: 'Mirror Aegis', tag: 'counter' }),
+    targetId,
     formula: { balancedDamageBase, counterMultiplier, outgoingMultiplier,
       targetDamageTakenMultiplier, globalDamageMultiplier, damageInput } };
 }
