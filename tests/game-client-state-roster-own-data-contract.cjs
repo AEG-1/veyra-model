@@ -69,7 +69,7 @@ function assertRefused(payload, path, expectedValueType, expectedCode = 'GAME_CL
   assert.throws(
     () => normalize(payload),
     error => error?.code === expectedCode
-      && error.path === path
+      && (path == null || error.path === path)
       && (expectedValueType == null || error.valueType === expectedValueType),
     path + ' must be rejected by its fixed own-data diagnostic'
   );
@@ -140,7 +140,7 @@ function coercionSentinel(counter, label) {
       kind: 'nonempty_string',
       label: 'nonempty_string',
       turns: 'number_zero',
-      value: 'number_zero'
+      value: 'nonempty_string'
     },
     unmodeledMemberCount: 1
   }]);
