@@ -4673,6 +4673,8 @@ async function main() {
       }
     }];
     let capturedPoisonEventEvidence = null;
+    let capturedPoisonHypothesisSet = null;
+    let capturedPoisonLegalActions = null;
     let poisonSubmitCalls = 0;
     const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -4686,13 +4688,26 @@ async function main() {
         gameClientState.buildGameClientNativeEngineInput({
           payload: state, pageUserId, myBattleSide
         }),
-      legalActionsProvider: (roster, actorId, context) => provider(roster, actorId, context),
+      legalActionsProvider(roster, actorId, context) {
+        capturedPoisonLegalActions = provider(roster, actorId, context);
+        return capturedPoisonLegalActions;
+      },
       hypothesisAnalysisProvider(options) {
         capturedPoisonEventEvidence = options.eventEvidence;
-        return null;
+        capturedPoisonHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
+        return capturedPoisonHypothesisSet;
       },
       chooseMove({ legalActions }) {
-        return { chosenAction: legalActions[0] };
+        return {
+          chosenAction: legalActions[0],
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? 0.9 : 0.4
+          }))
+        };
       },
       transport: {
         async submit() {
@@ -4703,6 +4718,22 @@ async function main() {
     });
     assert.equal(poisonTransportResult.status, 'shadow_only');
     assert.ok(capturedPoisonEventEvidence);
+    assert.ok(capturedPoisonHypothesisSet,
+      'the real R245 callback must feed the typed same-response event into the maintained Poison provider');
+    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 5,
+      'the R245 projection must produce baseline plus expired/1/2/3-turn worlds');
+    assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
+    assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
+      'the R245 callback uses the independently produced current-viewer legal candidate set');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 5);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
+      'caller_verified_current_viewer_legal_action_set');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
+    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
+      'R245 hypothesis ranking maps its result back to the original current-viewer candidate object');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
@@ -4825,7 +4856,10 @@ async function main() {
       legalActionsProvider: (roster, actorId, context) => provider(roster, actorId, context),
       hypothesisAnalysisProvider(options) {
         ambiguousPoisonEventEvidence = options.eventEvidence;
-        return null;
+        return LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
       },
       chooseMove({ legalActions }) {
         return { chosenAction: legalActions[0] };
