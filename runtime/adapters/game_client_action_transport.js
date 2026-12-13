@@ -1724,7 +1724,11 @@ async function runGameClientEngineTurn({
         eventEvidence
       });
       assertGameClientActionLifecycleActive(shouldContinue);
-      if (hypothesisSet?.scenarios?.length >= 2) {
+      const hasUnmodeledMechanicBaseline = hypothesisSet?.scenarios?.length === 1
+        && hypothesisSet.coverage?.mechanicCoverageComplete === false
+        && Array.isArray(hypothesisSet.coverage?.unmodeledMechanics)
+        && hypothesisSet.coverage.unmodeledMechanics.length > 0;
+      if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
         const rankedAnalysis = {
           ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
             hypothesisSet,
