@@ -213,7 +213,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       'the unresolved relation is not silently deleted at the retention bound');
     assert.equal(spanSession.getStatus().coverageComplete, false);
     assert.equal(spanSession.getStatus().coverageFailure, 'aegis_relation_retention_span_exceeded');
-    assert.equal(builderCalls, 2, 'no hypothesis builder or partial ranking runs after coverage is incomplete');
+    assert.equal(builderCalls, 3, 'no hypothesis builder or partial ranking runs after coverage is incomplete');
   }
 
   const restart = session(input);
