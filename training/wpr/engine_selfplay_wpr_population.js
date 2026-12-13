@@ -778,7 +778,8 @@
         logLossSkillScore: prevalenceLogLoss > 0 ? 1 - s50.logLoss / prevalenceLogLoss : null,
         rocAuc: s50.auc,
         averagePrecision: s50.averagePrecision,
-        averagePrecisionSkill: prevalence < 1 ? (s50.averagePrecision - prevalence) / (1 - prevalence) : null,
+        averagePrecisionSkill: prevalence > 0 && prevalence < 1
+          ? (s50.averagePrecision - prevalence) / (1 - prevalence) : null,
         calibrationSlope: s50.calibrationSlope,
         calibrationIntercept: s50.calibrationIntercept,
         absCalibrationIntercept: Number.isFinite(s50.calibrationIntercept) ? Math.abs(s50.calibrationIntercept) : null,
@@ -791,7 +792,11 @@
         adaptive50Binning: adaptive50.binning
       };
       for (const key of V2_WPR_METRIC_KEYS) {
-        if (key === 'maxAbsCalibrationGap50' && metric[key] === null) continue;
+        // Some metrics are mathematically undefined for a one-class or
+        // calibration-degenerate subgroup. Preserve those as null so the
+        // caller can report a failed/not-estimable stratum; never coerce them
+        // to zero or abort the entire predeclared subgroup receipt.
+        if (metric[key] === null) continue;
         if (!Number.isFinite(metric[key])) fail(`V2 WPR metric ${key} is undefined or non-finite`, 'WPR_V2_METRIC_UNDEFINED');
       }
       return Object.freeze(metric);
@@ -1725,6 +1730,14 @@
           eligible: false, qualified: null, outcomeCount: rows.length, rootClusterCount: rootClusters,
           positives, negatives, prevalence: metrics.prevalence, metrics, rawMetrics, bootstrap: null,
           reason: 'stratum is below the 5,000-outcome or 500-root-cluster qualification floor' });
+        if (positives === 0 || negatives === 0) {
+          return Object.freeze({ stratumId: group.stratumId, status: 'not_estimable',
+            eligible: true, qualified: false, pointPass: false, confidencePass: false,
+            outcomeCount: rows.length, rootClusterCount: rootClusters, positives, negatives,
+            prevalence: metrics.prevalence, aucApplicable: false, metrics, rawMetrics, bootstrap: null,
+            reasonCode: 'single_class_outcomes',
+            reason: 'stratum has only one terminal outcome class; prevalence-baseline skill, discrimination and calibration slope cannot all be estimated' });
+        }
         const aucApplicable = positives >= 500 && negatives >= 500;
         const bootstrap = clusterBootstrapWprV2(rows, { replicates: V2_WPR_THRESHOLDS.bootstrapReplicates,
           seed: `veyra-locked05-wpr-v2-subgroup-${group.stratumId}` });
