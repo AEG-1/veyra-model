@@ -80,13 +80,77 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
-  // Reject malformed configured Stun durations before any part of the exchange
-  // can mutate either combatant. Missing/undefined keeps addStun's one-turn default.
+  // Snapshot Stun/Oathshield proc inputs as own data properties before the
+  // exchange. Accessors and inherited values are not event-time observations.
+  const stunProcInputs = new Map();
+  const readOwnStunProcData = (proc, field) => {
+    const descriptor = Object.getOwnPropertyDescriptor(proc, field);
+    if (!descriptor) {
+      if (field in proc) {
+        const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
+        error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+        error.field = field;
+        throw error;
+      }
+      return undefined;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
+      error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+      error.field = field;
+      throw error;
+    }
+    return descriptor.value;
+  };
   for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
-    if (proc?.effect === 'stun' && proc.duration !== undefined
-        && (!Number.isInteger(proc.duration) || proc.duration < 1)) {
+    if (!proc || typeof proc !== 'object' || proc.effect !== 'stun') continue;
+    const durationDescriptor = Object.getOwnPropertyDescriptor(proc, 'duration');
+    if ((!durationDescriptor && 'duration' in proc)
+        || (durationDescriptor && !Object.prototype.hasOwnProperty.call(durationDescriptor, 'value'))) {
       throw new TypeError('Stun duration must be a positive integer');
     }
+    const duration = durationDescriptor ? durationDescriptor.value : undefined;
+    if (duration !== undefined && (!Number.isInteger(duration) || duration < 1)) {
+      throw new TypeError('Stun duration must be a positive integer');
+    }
+    const oathshieldRate = readOwnStunProcData(proc, 'oathshieldRate');
+    const input = { duration, oathshieldRate, recipientId: null,
+      balanceProfile: 'capture_era', maxLevel: false };
+    if (oathshieldRate != null) {
+      if (typeof oathshieldRate !== 'number' || !Number.isFinite(oathshieldRate)
+          || oathshieldRate < 0.10 || oathshieldRate > 0.15) {
+        throw new TypeError('Oathshield pre-adjustment rate must be an observed per-unit value between 0.10 and 0.15');
+      }
+      const requestedId = readOwnStunProcData(proc, 'oathshieldRecipientId');
+      if (requestedId != null) {
+        if (typeof requestedId !== 'string'
+            && !(typeof requestedId === 'number' && Number.isFinite(requestedId))) {
+          const error = new TypeError('Oathshield proc oathshieldRecipientId must be a string or finite number');
+          error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+          error.field = 'oathshieldRecipientId';
+          throw error;
+        }
+        input.recipientId = String(requestedId);
+      }
+      const maxLevel = readOwnStunProcData(proc, 'oathshieldMaxLevel');
+      if (maxLevel !== undefined && typeof maxLevel !== 'boolean') {
+        const error = new TypeError('Oathshield proc oathshieldMaxLevel must be a boolean');
+        error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+        error.field = 'oathshieldMaxLevel';
+        throw error;
+      }
+      const balanceProfile = readOwnStunProcData(proc, 'oathshieldBalanceProfile');
+      if (balanceProfile !== undefined
+          && balanceProfile !== 'capture_era' && balanceProfile !== 'current') {
+        const error = new TypeError('Oathshield proc oathshieldBalanceProfile must be capture_era or current');
+        error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+        error.field = 'oathshieldBalanceProfile';
+        throw error;
+      }
+      input.maxLevel = maxLevel === true;
+      input.balanceProfile = input.maxLevel ? 'current' : (balanceProfile ?? 'capture_era');
+    }
+    stunProcInputs.set(proc, input);
   }
   if (attacker.slotVacant === true || defender.slotVacant === true) {
     const error = new Error('vacant initiative slots are inactive roster positions, not combatants');
@@ -156,6 +220,16 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     throw error;
   }
   const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
+  // Validate Oathshield against isolated snapshots before live exchange mutation.
+  for (const input of stunProcInputs.values()) {
+    if (input.oathshieldRate == null || input.recipientId == null) continue;
+    const recipient = allCombatants.find(unit => String(unit.id) === input.recipientId);
+    if (!recipient || recipient.side !== attacker.side) continue;
+    const [previewOwner, previewRecipient] = structuredClone([attacker, recipient]);
+    oathshieldOnStun(previewOwner, previewRecipient, input.oathshieldRate, 3, {
+      balanceProfile: input.balanceProfile, maxLevel: input.maxLevel
+    });
+  }
   const hasBlessedRecoveryCleanse = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecoveryCleanse');
   const blessedRecoveryCleanse = hasBlessedRecoveryCleanse ? riderOutcomes.blessedRecoveryCleanse : null;
   const hasBlessedRecoveryOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecovery');
@@ -419,8 +493,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     const recipientIds = new Set(divineBarrierRecipients.map(unit => String(unit.id)));
     const mayAddCompetingShield = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker' && recipientIds.has(String(attacker.id)))
-      || (proc.effect === 'stun' && proc.oathshieldRate != null
-        && proc.oathshieldRecipientId != null && recipientIds.has(String(proc.oathshieldRecipientId)))
+      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
+        && stunProcInputs.get(proc)?.recipientId != null
+        && recipientIds.has(stunProcInputs.get(proc).recipientId))
     ));
     const hasUnresolvedTeamProcInventory = divineBarrierTeamOutcome && (procConfig || []).length > 0;
     if (mayAddCompetingShield || hasUnresolvedTeamProcInventory) {
@@ -942,8 +1017,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
     const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
-      || (proc.effect === 'stun' && proc.oathshieldRate != null
-        && (proc.oathshieldRecipientId == null || String(proc.oathshieldRecipientId) === String(attacker.id)))
+      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
+        && (stunProcInputs.get(proc)?.recipientId == null
+          || stunProcInputs.get(proc).recipientId === String(attacker.id)))
     ));
     if (sameExchangeShieldProc) {
       const error = new Error('Runic Momentum cannot be combined with a same-exchange shield proc until source overlap is established');
@@ -964,8 +1040,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     assertRuneboundSlashGrantReady(attacker);
     const sameExchangeShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
-      || (proc.effect === 'stun' && proc.oathshieldRate != null
-        && (proc.oathshieldRecipientId == null || String(proc.oathshieldRecipientId) === String(attacker.id)))
+      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
+        && (stunProcInputs.get(proc)?.recipientId == null
+          || stunProcInputs.get(proc).recipientId === String(attacker.id)))
     ));
     if (sameExchangeShieldProc) {
       const error = new Error('Runebound Slash cannot be combined with another same-exchange shield proc until source overlap is established');
@@ -1014,8 +1091,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     assertSupportShieldGrantReady(attacker, 'Radiant Guard/Sacred Oath');
     const competingShieldProc = (procConfig || []).some(proc => proc && (
       (proc.effect === 'mana_shield' && proc.recipient === 'attacker')
-      || (proc.effect === 'stun' && proc.oathshieldRate != null
-        && (proc.oathshieldRecipientId == null || String(proc.oathshieldRecipientId) === String(attacker.id)))
+      || (proc.effect === 'stun' && stunProcInputs.get(proc)?.oathshieldRate != null
+        && (stunProcInputs.get(proc)?.recipientId == null
+          || stunProcInputs.get(proc).recipientId === String(attacker.id)))
     ));
     if (competingShieldProc) {
       const error = new Error('Radiant Guard/Sacred Oath cannot be combined with a same-exchange shield proc until source overlap is established');
@@ -1371,23 +1449,27 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
       }
       else if (proc.effect === 'stun') {
-        addStun(procTarget, proc.duration);
-        applied = { turns: procTarget.stunTurns };
+        const stunInput = stunProcInputs.get(proc) || { duration: undefined, oathshieldRate: null, recipientId: null };
+        let oathshieldOutcome = null;
         // Captures show that Oathshield may protect an ally other than the
         // stunner. Never guess the recipient from the proc owner or stun target.
-        if (proc.oathshieldRate != null) {
-          const requestedId = proc.oathshieldRecipientId == null ? null : String(proc.oathshieldRecipientId);
-          const oathRecipient = requestedId == null ? null : allCombatants.find(unit => String(unit.id) === requestedId);
+        if (stunInput.oathshieldRate != null) {
+          const oathRecipient = stunInput.recipientId == null ? null
+            : allCombatants.find(unit => String(unit.id) === stunInput.recipientId);
           const oathshield = !oathRecipient
             ? { activated: false, reason: 'recipient_required' }
             : (oathRecipient.side !== attacker.side
               ? { activated: false, reason: 'recipient_must_be_ally' }
-              : oathshieldOnStun(attacker, oathRecipient, proc.oathshieldRate, 3, {
-                balanceProfile: proc.oathshieldMaxLevel === true || proc.oathshieldBalanceProfile === 'current' ? 'current' : 'capture_era',
-                maxLevel: proc.oathshieldMaxLevel === true
+              : oathshieldOnStun(attacker, oathRecipient, stunInput.oathshieldRate, 3, {
+                balanceProfile: stunInput.balanceProfile, maxLevel: stunInput.maxLevel
               }));
-          applied.oathshield = { ...oathshield, recipientId: oathRecipient?.id ?? null };
+          oathshieldOutcome = { ...oathshield, recipientId: oathRecipient?.id ?? null };
         }
+        // Apply Oathshield before Stun so a rejected shield transition cannot
+        // leave a partially applied Stun status.
+        addStun(procTarget, stunInput.duration);
+        applied = { turns: procTarget.stunTurns };
+        if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {
         // Mana Shield's amount helper requires an explicitly supplied
