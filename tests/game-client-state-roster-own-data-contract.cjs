@@ -148,6 +148,25 @@ function coercionSentinel(counter, label) {
   assert.ok(before, 'the fixture is a JSON-shaped response');
 }
 
+// The native bridge uses role only as a fallback when no advanced class
+// is available. A populated advanced_class_name must prevent role reads in
+// both normalization and source-field provenance construction.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  const counter = { count: 0 };
+  attachGetter(row, 'role', counter, 'unused-role');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
+  assert.equal(actor.class, 'Warrior');
+  assert.equal(Object.prototype.hasOwnProperty.call(actor, 'role'), false);
+  assert.equal(counter.count, 0, 'unused role accessor must remain unobserved by the native bridge');
+}
+
 // Slot accessors previously executed in Object.entries(players_by_num).
 {
   const payload = battlePayload();
@@ -175,6 +194,9 @@ for (const field of ['key', 'alive']) {
 for (const field of ['hp', 'role', 'effects']) {
   const payload = battlePayload();
   const row = payload.teams.ally.players_by_num['1'];
+  // role is a consumed fallback only when advanced_class_name is absent or
+  // blank; make that condition explicit before testing its inherited form.
+  if (field === 'role') row.advanced_class_name = '';
   const inheritedValue = row[field];
   delete row[field];
   const prototype = Object.create(Object.getPrototypeOf(row));
@@ -183,6 +205,19 @@ for (const field of ['hp', 'role', 'effects']) {
   Object.setPrototypeOf(row, prototype);
   assertRefused(payload, 'teams.ally.players_by_num.1.' + field, 'inherited');
   assert.equal(counter.count, 0, field + ' inherited getter must not execute');
+}
+
+// A nonblank advanced class makes role an unconsumed fallback, so even an
+// accessor descriptor must remain unobserved by ordinary normalization.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  const counter = { count: 0 };
+  attachGetter(row, 'role', counter, 'unused-role');
+  const normalized = normalize(payload);
+  assert.equal(normalized.teams.ally[0].advancedClassName, 'Warrior');
+  assert.equal(normalized.teams.ally[0].role, null);
+  assert.equal(counter.count, 0, 'unused role accessor must remain unobserved');
 }
 
 // Own optional accessors and effect-member accessors are refused before the
@@ -707,100 +742,6 @@ for (const [label, configure, path] of [
   );
   assert.equal(codeGetterCalls, 0,
     'match-identity reflection failure must not inspect the thrown value');
-}
-
-
-// The R245 native Engine roster projection must preserve exact own-data Bleed
-// counters and record absence/accessor/inherited states without reading them.
-{
-  const payload = battlePayload();
-  const enemyRow = payload.teams.enemy.players_by_num['1'];
-  enemyRow.bleedStacks = 2;
-  enemyRow.bleedTurns = 8;
-  const engineInput = gameClientState.buildGameClientNativeEngineInput({
-    payload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
-  assert.equal(enemy.bleedStacks, 2);
-  assert.equal(enemy.bleedTurns, 8);
-  assert.equal(enemy.sourceFieldStates.bleedStacks, 'number_positive');
-  assert.equal(enemy.sourceFieldStates.bleedTurns, 'number_positive');
-}
-
-{
-  const payload = battlePayload();
-  const engineInput = gameClientState.buildGameClientNativeEngineInput({
-    payload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
-  assert.equal(enemy.sourceFieldStates.bleedStacks, 'absent');
-  assert.equal(enemy.sourceFieldStates.bleedTurns, 'absent');
-  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
-  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
-}
-
-{
-  const payload = battlePayload();
-  const enemyRow = payload.teams.enemy.players_by_num['1'];
-  let getterCalls = 0;
-  Object.defineProperty(enemyRow, 'bleedTurns', {
-    enumerable: true,
-    configurable: true,
-    get() {
-      getterCalls += 1;
-      throw new Error('Bleed source accessor must not execute');
-    }
-  });
-  const engineInput = gameClientState.buildGameClientNativeEngineInput({
-    payload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
-  assert.equal(enemy.sourceFieldStates.bleedTurns, 'accessor');
-  assert.equal(Object.hasOwn(enemy, 'bleedTurns'), false);
-  assert.equal(getterCalls, 0);
-}
-
-{
-  const payload = battlePayload();
-  const enemyRow = payload.teams.enemy.players_by_num['1'];
-  Object.setPrototypeOf(enemyRow, { bleedStacks: 2 });
-  const engineInput = gameClientState.buildGameClientNativeEngineInput({
-    payload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
-  assert.equal(enemy.sourceFieldStates.bleedStacks, 'inherited');
-  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
-}
-
-
-// Reflection failures while reading either Bleed counter are normalized
-// without inspecting the thrown value or leaving an incomplete roster.
-{
-  const payload = battlePayload();
-  let thrownCodeReads = 0;
-  const hostileThrown = {};
-  Object.defineProperty(hostileThrown, 'code', {
-    get() {
-      thrownCodeReads += 1;
-      throw new Error('status reflection thrown-value getter must not execute');
-    }
-  });
-  const enemyRow = payload.teams.enemy.players_by_num['1'];
-  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
-    getOwnPropertyDescriptor(target, key) {
-      if (key === 'bleedStacks') throw hostileThrown;
-      return Reflect.getOwnPropertyDescriptor(target, key);
-    }
-  });
-  assert.throws(
-    () => gameClientState.buildGameClientNativeEngineInput({
-      payload, pageUserId: 'u-1', myBattleSide: 'ally'
-    }),
-    error => error?.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID'
-      && error.path === 'teams.enemy.players_by_num.1.bleedStacks'
-      && error.valueType === 'reflection_error'
-  );
-  assert.equal(thrownCodeReads, 0);
 }
 
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');

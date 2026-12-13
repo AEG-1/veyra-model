@@ -47,32 +47,24 @@ function nonEmpty(value, path) {
   return String(value);
 }
 
-// Preserve own data-property status counters for the native Engine baseline.
-// Never invoke an accessor, and distinguish inherited/accessor values from
-// genuinely absent JSON fields so a hypothesis cannot overwrite them.
-function inspectOwnStatusSourceField(source, field, path) {
-  try {
-    const descriptor = Object.getOwnPropertyDescriptor(source, field);
-    if (!descriptor) {
-      return {
-        state: field in source ? 'inherited' : 'absent',
-        hasOwnDataValue: false,
-        value: undefined
-      };
-    }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      return { state: 'accessor', hasOwnDataValue: false, value: undefined };
-    }
-    const value = descriptor.value;
-    const state = classifySourceFieldState({ [field]: value }, field);
-    return { state, hasOwnDataValue: true, value };
-  } catch (_) {
-    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-      path + '.' + field + ' could not be inspected', {
-        path: path + '.' + field,
-        valueType: 'reflection_error'
-      });
+// Preserve only own data-property Poison observations for the native Engine
+// baseline. Never invoke an accessor, and distinguish inherited/accessor values
+// from genuinely absent JSON fields so a hypothesis cannot overwrite them.
+function inspectOwnPoisonSourceField(source, field) {
+  const descriptor = Object.getOwnPropertyDescriptor(source, field);
+  if (!descriptor) {
+    return {
+      state: field in source ? 'inherited' : 'absent',
+      hasOwnDataValue: false,
+      value: undefined
+    };
   }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor', hasOwnDataValue: false, value: undefined };
+  }
+  const value = descriptor.value;
+  const state = classifySourceFieldState({ [field]: value }, field);
+  return { state, hasOwnDataValue: true, value };
 }
 
 function requireBoolean(value, path) {
@@ -690,12 +682,23 @@ function normalizeClientUnitMap(rawMap, side) {
     }
     const raw = objectAt(rowField.value, rowPath);
     const snapshot = snapshotOwnClientStateFields(raw, [
-      'key', 'alive', 'effects', 'username', 'role', 'hp', 'hp_max',
+      'key', 'alive', 'effects', 'username', 'hp', 'hp_max',
       'shield', 'tokens', 'tokens_max', 'advanced_class_name',
       'advanced_resource_name', 'advanced_resource', 'advanced_resource_max'
     ], rowPath);
     const source = snapshot.values;
     const reads = snapshot.reads;
+    const advancedClassName = clientStateText(
+      source.advanced_class_name, rowPath + '.advanced_class_name'
+    );
+    // role is only the fallback class label. Do not inspect its descriptor
+    // when a nonblank advanced_class_name already supplies the consumed class.
+    let role = null;
+    if (advancedClassName === null || advancedClassName.trim() === '') {
+      const roleField = readOwnClientStateField(raw, 'role', rowPath + '.role');
+      role = roleField.present
+        ? clientStateText(roleField.value, rowPath + '.role') : null;
+    }
     const keyPath = rowPath + '.key';
     const key = nonEmpty(clientStateIdentityText(source.key, keyPath), keyPath);
     if (!reads.alive.present) {
@@ -745,7 +748,7 @@ function normalizeClientUnitMap(rawMap, side) {
       aliveSourceType: typeof source.alive,
       aliveSourceState: sourceAliveFlagState(source, 'alive'),
       username: clientStateText(source.username, rowPath + '.username'),
-      role: clientStateText(source.role, rowPath + '.role'),
+      role,
       hp,
       hpMax,
       // Aggregate shield is display evidence only, not an owner/layer ledger.
@@ -759,7 +762,7 @@ function normalizeClientUnitMap(rawMap, side) {
       tokensMax,
       tokensMaxFieldPresent: reads.tokens_max.present,
       tokensMaxFieldState: classifySourceFieldState(source, 'tokens_max'),
-      advancedClassName: clientStateText(source.advanced_class_name, rowPath + '.advanced_class_name'),
+      advancedClassName,
       advancedResourceName: clientStateText(source.advanced_resource_name, rowPath + '.advanced_resource_name'),
       advancedResource,
       advancedResourceMax,
@@ -1250,11 +1253,16 @@ function buildGameClientNativeEngineInput({
           'generated Engine-local IDs must be unique across the complete roster');
       }
 
-      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns', 'teams.' + side + '.players_by_num.' + slot);
-      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', 'teams.' + side + '.players_by_num.' + slot);
-      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', 'teams.' + side + '.players_by_num.' + slot);
-      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', 'teams.' + side + '.players_by_num.' + slot);
-      const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
+      const poisonTurnsSource = inspectOwnPoisonSourceField(rawRow, 'poisonTurns');
+      const poisonedSource = inspectOwnPoisonSourceField(rawRow, 'poisoned');
+      // role is outside this row's consumed source set when the
+      // advanced class supplies the class label. In that case, do not inspect
+      // its descriptor or value as diagnostic metadata either.
+      const unitObservedFields = unit.advancedClassName != null
+          && String(unit.advancedClassName).trim() !== ''
+        ? observedFields.filter(([rawField]) => rawField !== 'role')
+        : observedFields;
+      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => [
         rawField,
         ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
           ? classifySourceFieldState(rawRow, rawField)
@@ -1264,8 +1272,6 @@ function buildGameClientNativeEngineInput({
       ]));
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
-      sourceFieldStates.bleedStacks = bleedStacksSource.state;
-      sourceFieldStates.bleedTurns = bleedTurnsSource.state;
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
         id: nativeId,
@@ -1286,7 +1292,7 @@ function buildGameClientNativeEngineInput({
       }
       nativeUnit.position = numericSlot;
 
-      for (const [rawField, normalizedField, nativeField] of observedFields) {
+      for (const [rawField, normalizedField, nativeField] of unitObservedFields) {
         const state = sourceFieldStates[rawField];
         if (state === 'absent') continue;
         if (state === 'null') nativeUnit[nativeField] = null;
@@ -1294,12 +1300,10 @@ function buildGameClientNativeEngineInput({
         else nativeUnit[nativeField] = unit[normalizedField];
       }
       // Preserve exact own data values (including malformed/null values) so
-      // the shared status reader can validate them. Accessors/inherited fields
+      // the shared Poison reader can validate them. Accessors/inherited fields
       // are represented only in sourceFieldStates and are never invoked.
       if (poisonTurnsSource.hasOwnDataValue) nativeUnit.poisonTurns = poisonTurnsSource.value;
       if (poisonedSource.hasOwnDataValue) nativeUnit.poisoned = poisonedSource.value;
-      if (bleedStacksSource.hasOwnDataValue) nativeUnit.bleedStacks = bleedStacksSource.value;
-      if (bleedTurnsSource.hasOwnDataValue) nativeUnit.bleedTurns = bleedTurnsSource.value;
 
       // Match R245's established page-class comparison exactly. Do not use
       // any other page label or an inferred profile as class evidence.

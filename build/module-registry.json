@@ -130,8 +130,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 104377,
-      "sha256": "909261c7b17c38717872eab793710e40d7b48c1bf02c21e21492b1fa34470805",
+      "bytes": 111588,
+      "sha256": "fd57a5ea4dee14e2974cdeda6d4432691108e9b141327faf28c5b89005927756",
       "added": true
     },
     {
@@ -154,16 +154,16 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 63709,
-      "sha256": "a5facdeeb9dfcfd61c52b6bee80503b63831076ad36f463874b79b13ec5a54d1",
+      "bytes": 63667,
+      "sha256": "682c7c51f3e7f4f0f5124e3c9eaaf87a9e4189261daba0547e0ebccbe1b4d8e6",
       "added": true
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 31839,
-      "sha256": "71a4668d81c038c6f346266f3f74b6707cee3d88193878a63646746f693d62fc",
+      "bytes": 31901,
+      "sha256": "302afda908424c268c94de8921f1fa2fb07580de8a7f743944b575c902089c94",
       "added": true
     },
     {
@@ -392,16 +392,16 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 26526,
-      "sha256": "a5ba51b322f0d36fc6d858df8720e2558600c0d535714ca9c552599a78918cae",
+      "bytes": 19701,
+      "sha256": "cc4299f5d7840070f4efeeb9e8371674256db553ac68b53955d3b180cf12b598",
       "added": true
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 29671,
-      "sha256": "390fea5807e7fa2a0270ec900674614c7e45eaea761d09e37dc4e0dba692c9cc",
+      "bytes": 27522,
+      "sha256": "d96b78255772f81757d3cccd41c460ed30b6c0c9338619c3b803c1d40f3215f7",
       "added": true
     },
     {
@@ -431,8 +431,8 @@
       "id": "src/strategy/strategic_observable_counterfactual.js",
       "oldId": "src/strategy/strategic_observable_counterfactual_research267.js",
       "type": "js",
-      "bytes": 39762,
-      "sha256": "1aa7e4f211f38a882cfdf76a35c173bdc7bd20dae083aeeb8f0bf61e6a234e3e",
+      "bytes": 36613,
+      "sha256": "605a3deabf028ae374e1e9a13777971546ba6fa253d215235bedd49918b1950c",
       "added": true
     },
     {

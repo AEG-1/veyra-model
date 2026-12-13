@@ -322,15 +322,200 @@ function objectAt(value, path) {
 
 // Read only own data properties at the R245 trust boundary. Missing/inherited
 // values remain unavailable; accessors fail before a value can execute code.
-function readOwnActionStateField(record, key, path) {
-  const descriptor = Object.getOwnPropertyDescriptor(record, key);
-  if (!descriptor) return undefined;
+function readOwnActionStateField(record, key, path, { rejectInherited = false } = {}) {
+  // Descriptor/prototype reflection is an untrusted boundary: a Proxy trap may
+  // execute or throw an arbitrary value. Never inspect that thrown value.
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' descriptor could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (!descriptor) {
+    if (rejectInherited) {
+      // A genuinely absent field retains the documented legacy fallback.
+      // A value supplied anywhere on the prototype chain is not absence.
+      // Bound traversal and detect Proxy-reported cycles so hostile response
+      // objects cannot hang request construction.
+      let prototype;
+      try {
+        prototype = Object.getPrototypeOf(record);
+      } catch {
+        fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+          path + ' prototype chain could not be inspected',
+          { path, valueType: 'reflection_error' });
+      }
+      const seenPrototypes = new Set([record]);
+      let prototypeDepth = 0;
+      while (prototype !== null) {
+        if (seenPrototypes.has(prototype)) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' prototype chain contains a cycle',
+            { path, valueType: 'prototype_cycle' });
+        }
+        if (prototypeDepth >= 128) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' prototype chain exceeds the inspection limit',
+            { path, valueType: 'prototype_depth_limit' });
+        }
+        seenPrototypes.add(prototype);
+        prototypeDepth += 1;
+
+        let inherited;
+        try {
+          inherited = Object.getOwnPropertyDescriptor(prototype, key);
+        } catch {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' prototype descriptor could not be inspected',
+            { path, valueType: 'reflection_error' });
+        }
+        if (inherited) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' must be an own data property', { path, valueType: 'inherited' });
+        }
+        try {
+          prototype = Object.getPrototypeOf(prototype);
+        } catch {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            path + ' prototype chain could not be inspected',
+            { path, valueType: 'reflection_error' });
+        }
+      }
+    }
+    return undefined;
+  }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
     fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
-      path + ' must be an own data property', { path });
+      path + ' must be an own data property', { path, valueType: 'accessor' });
   }
   return descriptor.value;
 }
+
+
+function ownEnumerableActionStateKeys(record, path) {
+  try {
+    return Object.keys(record);
+  } catch {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' own keys could not be enumerated',
+      { path, valueType: 'reflection_error' });
+  }
+}
+
+const GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS = Object.freeze([
+  'key', 'alive', 'hp', 'hp_max', 'shield', 'tokens',
+  'advanced_resource', 'advanced_resource_max',
+  'advanced_resource_name', 'advanced_class_name'
+]);
+
+const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = new Set([
+  'hp', 'hp_max', 'shield', 'tokens', 'advanced_resource', 'advanced_resource_max'
+]);
+
+// Snapshot the exact live values used for native/source roster comparison
+// before invoking the page-provided Engine-input callback. That callback gets
+// the response for its own adapter work, but cannot mutate what this boundary
+// compares or cause a later ordinary read to execute a caller accessor.
+function snapshotGameClientLiveRosterByKey(payload) {
+  const teams = objectAt(
+    readOwnActionStateField(payload, 'teams', 'teams', { rejectInherited: true }),
+    'teams'
+  );
+  const liveUnitsByKey = new Map();
+
+  for (const side of ['ally', 'enemy']) {
+    const sidePath = 'teams.' + side;
+    const sideState = objectAt(
+      readOwnActionStateField(teams, side, sidePath, { rejectInherited: true }),
+      sidePath
+    );
+    const playersPath = sidePath + '.players_by_num';
+    const players = objectAt(
+      readOwnActionStateField(sideState, 'players_by_num', playersPath, { rejectInherited: true }),
+      playersPath
+    );
+
+    // Object.keys preserves the previous own/enumerable/string-slot domain.
+    // It never obtains a row value; every row is read below by descriptor.
+    const slots = ownEnumerableActionStateKeys(players, playersPath);
+
+    for (const slot of slots) {
+      const rowPath = playersPath + '.' + slot;
+      const row = objectAt(
+        readOwnActionStateField(players, slot, rowPath, { rejectInherited: true }),
+        rowPath
+      );
+      const source = Object.create(null);
+
+      for (const field of GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS) {
+        const fieldPath = rowPath + '.' + field;
+        const value = readOwnActionStateField(row, field, fieldPath, { rejectInherited: true });
+        const valueType = typeof value;
+        if (value != null && (valueType === 'object' || valueType === 'function')) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            fieldPath + ' must be a primitive source value',
+            { path: fieldPath, valueType });
+        }
+        if (GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS.has(field) && valueType === 'symbol') {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            fieldPath + ' must not be a Symbol numeric value',
+            { path: fieldPath, valueType: 'symbol' });
+        }
+        Object.defineProperty(source, field, {
+          value,
+          enumerable: true,
+          writable: false,
+          configurable: false
+        });
+      }
+
+      const keyPath = rowPath + '.key';
+      const key = nonEmptyString(source.key, keyPath);
+      if (liveUnitsByKey.has(key)) {
+        fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY',
+          'live battle key ' + key + ' is duplicated', { key });
+      }
+
+      const numeric = field => source[field] == null ? null : Number(source[field]);
+      const text = field => source[field] == null ? null : String(source[field]);
+      const advancedClassText = text('advanced_class_name');
+      let className;
+      if (advancedClassText !== null && advancedClassText.trim() !== '') {
+        // Preserve the source consumer's conditional fallback: role is not
+        // inspected at all when advanced_class_name is already usable.
+        className = advancedClassText;
+      } else {
+        const rolePath = rowPath + '.role';
+        const roleValue = readOwnActionStateField(row, 'role', rolePath, { rejectInherited: true });
+        const roleType = typeof roleValue;
+        if (roleValue != null && (roleType === 'object' || roleType === 'function')) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            rolePath + ' must be a primitive source value',
+            { path: rolePath, valueType: roleType });
+        }
+        className = roleValue == null ? null : String(roleValue);
+      }
+
+      liveUnitsByKey.set(key, {
+        key,
+        side,
+        alive: Boolean(source.alive),
+        hp: numeric('hp'),
+        maxHP: numeric('hp_max'),
+        shield: numeric('shield'),
+        tokens: numeric('tokens'),
+        resource: numeric('advanced_resource'),
+        resourceMax: numeric('advanced_resource_max'),
+        resourceName: text('advanced_resource_name'),
+        className
+      });
+    }
+  }
+
+  return liveUnitsByKey;
+}
+
 function nonEmptyString(value, path) {
   if (value == null || String(value).trim() === '') {
     fail('GAME_CLIENT_ACTION_FIELD_MISSING', `${path} must be a nonempty value`, { path });
@@ -469,7 +654,10 @@ function observedSkillCostEvidence(skill, field, integer) {
 
 function requireContiguousResponseLogCursor(payload, { matchId, sinceLogId } = {}) {
   const requestSinceLogId = explicitRequestLogCursor(sinceLogId);
-  const batch = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId: requestSinceLogId });
+  const batch = extractLiveCombatStatObservationsResearch246(payload, {
+    sinceLogId: requestSinceLogId,
+    includeRosterState: false
+  });
   if (batch.matchId != null && matchId != null && String(batch.matchId) !== String(matchId)) {
     fail('GAME_CLIENT_ACTION_LOG_MATCH_ID_MISMATCH', 'R246 log observation belongs to a different match', {
       expectedMatchId: String(matchId), actualMatchId: String(batch.matchId)
@@ -517,23 +705,33 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   if (!['ally', 'enemy'].includes(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
   const turnNo = exactTurnNumber(
     readOwnActionStateField(match, 'turn_no', 'match.turn_no'), 'match.turn_no', 0);
-  const turnKey = nonEmptyString(
-    readOwnActionStateField(turn, 'key', 'turn.key'), 'turn.key');
+  const turnKey = readOwnActionStateField(turn, 'key', 'turn.key');
+  if (typeof turnKey !== 'string' || turnKey.trim() === '') {
+    fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
+      'turn.key must be a nonempty string', { path: 'turn.key' });
+  }
   const turnSide = readOwnActionStateField(turn, 'side', 'turn.side');
   const turnUserId = readOwnActionStateField(turn, 'user_id', 'turn.user_id');
   const meUserId = readOwnActionStateField(me, 'user_id', 'me.user_id');
   const matchEnded = readOwnActionStateField(match, 'ended', 'match.ended');
   const meInMatch = readOwnActionStateField(me, 'in_match', 'me.in_match');
   const meAlive = readOwnActionStateField(me, 'alive', 'me.alive');
-  const teams = objectAt(readOwnActionStateField(payload, 'teams', 'teams'), 'teams');
+  const teams = objectAt(
+    readOwnActionStateField(payload, 'teams', 'teams', { rejectInherited: true }), 'teams');
   const rosterBySide = new Map();
+  const rosterSlotsBySide = new Map();
   const teamCounts = ['ally', 'enemy'].map(side => {
     const sidePath = 'teams.' + side;
-    const sideState = objectAt(readOwnActionStateField(teams, side, sidePath), sidePath);
+    const sideState = objectAt(
+      readOwnActionStateField(teams, side, sidePath, { rejectInherited: true }), sidePath);
     const playersPath = sidePath + '.players_by_num';
-    const players = objectAt(readOwnActionStateField(sideState, 'players_by_num', playersPath), playersPath);
+    const players = objectAt(
+      readOwnActionStateField(sideState, 'players_by_num', playersPath, { rejectInherited: true }),
+      playersPath);
+    const slots = ownEnumerableActionStateKeys(players, playersPath);
     rosterBySide.set(side, players);
-    return Object.keys(players).length;
+    rosterSlotsBySide.set(side, slots);
+    return slots.length;
   });
   // The turn key is part of the same actor identity as turn.user_id and
   // turn.side. Resolve each roster slot through its own descriptor so neither
@@ -542,10 +740,11 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   const turnKeyRows = [];
   for (const side of ['ally', 'enemy']) {
     const players = rosterBySide.get(side);
-    for (const slot of Object.keys(players)) {
+    for (const slot of rosterSlotsBySide.get(side)) {
       const rowPath = 'teams.' + side + '.players_by_num.' + slot;
-      const unit = objectAt(readOwnActionStateField(players, slot, rowPath), rowPath);
-      const unitKey = readOwnActionStateField(unit, 'key', rowPath + '.key');
+      const unit = objectAt(
+        readOwnActionStateField(players, slot, rowPath, { rejectInherited: true }), rowPath);
+      const unitKey = readOwnActionStateField(unit, 'key', rowPath + '.key', { rejectInherited: true });
       if (unitKey === turnKey) {
         turnKeySides.push(side);
         turnKeyRows.push(unit);
@@ -580,7 +779,8 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
       reasons.push('turn_key_side_mismatch');
     }
     const rosterUserId = readOwnActionStateField(
-      turnKeyRows[0], 'user_id', 'teams.' + turnKeySides[0] + '.players_by_num.<turn-key>.user_id');
+      turnKeyRows[0], 'user_id', 'teams.' + turnKeySides[0] + '.players_by_num.<turn-key>.user_id',
+      { rejectInherited: true });
     if (!validUserIdentity(rosterUserId) || rosterUserId !== turnUserId) {
       reasons.push('turn_roster_user_identity_mismatch');
     }
@@ -617,16 +817,41 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
 }
 
 function targetLookupFromState(payload) {
-  const teams = objectAt(payload.teams, 'teams');
+  const teams = objectAt(
+    readOwnActionStateField(payload, 'teams', 'teams', { rejectInherited: true }), 'teams');
   const lookup = new Map();
   for (const side of ['ally', 'enemy']) {
-    const sideState = objectAt(teams[side], `teams.${side}`);
-    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, unit] of Object.entries(players)) {
-      objectAt(unit, `teams.${side}.players_by_num.${slot}`);
-      const key = nonEmptyString(unit.key, `teams.${side}.players_by_num.${slot}.key`);
+    const sidePath = 'teams.' + side;
+    const sideState = objectAt(
+      readOwnActionStateField(teams, side, sidePath, { rejectInherited: true }), sidePath);
+    const playersPath = sidePath + '.players_by_num';
+    const players = objectAt(
+      readOwnActionStateField(sideState, 'players_by_num', playersPath, { rejectInherited: true }),
+      playersPath);
+    for (const slot of ownEnumerableActionStateKeys(players, playersPath)) {
+      const rowPath = playersPath + '.' + slot;
+      const unit = objectAt(
+        readOwnActionStateField(players, slot, rowPath, { rejectInherited: true }), rowPath);
+      const key = readOwnActionStateField(unit, 'key', rowPath + '.key', { rejectInherited: true });
+      if (typeof key !== 'string' || key.trim() === '') {
+        fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
+          rowPath + '.key must be a nonempty string', { path: rowPath + '.key' });
+      }
+      const aliveValue = readOwnActionStateField(unit, 'alive', rowPath + '.alive',
+        { rejectInherited: true });
+      const hpValue = readOwnActionStateField(unit, 'hp', rowPath + '.hp',
+        { rejectInherited: true });
+      let hp = null;
+      if (hpValue !== null && hpValue !== undefined) {
+        const hpType = typeof hpValue;
+        if (!['number', 'string', 'boolean', 'bigint'].includes(hpType)) {
+          fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
+            rowPath + '.hp must be a primitive numeric value', { path: rowPath + '.hp' });
+        }
+        hp = Number(hpValue);
+      }
       if (lookup.has(key)) fail('GAME_CLIENT_ACTION_DUPLICATE_BATTLE_KEY', `battle key ${key} appears more than once`, { key });
-      lookup.set(key, { key, side, alive: Boolean(unit.alive), hp: unit.hp == null ? null : Number(unit.hp), slot: String(slot) });
+      lookup.set(key, { key, side, alive: Boolean(aliveValue), hp, slot });
     }
   }
   return lookup;
@@ -1437,6 +1662,9 @@ async function runGameClientEngineTurn({
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
+  // Capture the untrusted same-response roster before a page adapter callback can
+  // mutate it or introduce a getter that would affect the native/live comparison.
+  const liveUnitsByKey = snapshotGameClientLiveRosterByKey(payload);
   const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
   assertGameClientActionLifecycleActive(shouldContinue);
   objectAt(engineInput, 'engineInput');
@@ -1453,28 +1681,6 @@ async function runGameClientEngineTurn({
   // Validate the entire native-ID -> page battle-key bridge before ranking.
   // Otherwise the selected legal set could include targets which cannot be
   // represented by the live page, or omit/duplicate a combatant silently.
-  const liveUnitsByKey = new Map();
-  for (const side of ['ally', 'enemy']) {
-    const sideState = objectAt(payload.teams?.[side], `teams.${side}`);
-    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, row] of Object.entries(players)) {
-      objectAt(row, `teams.${side}.players_by_num.${slot}`);
-      const key = nonEmptyString(row.key, `teams.${side}.players_by_num.${slot}.key`);
-      if (liveUnitsByKey.has(key)) fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY', `live battle key ${key} is duplicated`, { key });
-      liveUnitsByKey.set(key, {
-        key, side, alive: Boolean(row.alive),
-        hp: row.hp == null ? null : Number(row.hp),
-        maxHP: row.hp_max == null ? null : Number(row.hp_max),
-        shield: row.shield == null ? null : Number(row.shield),
-        tokens: row.tokens == null ? null : Number(row.tokens),
-        resource: row.advanced_resource == null ? null : Number(row.advanced_resource),
-        resourceMax: row.advanced_resource_max == null ? null : Number(row.advanced_resource_max),
-        resourceName: row.advanced_resource_name == null ? null : String(row.advanced_resource_name),
-        className: row.advanced_class_name != null && String(row.advanced_class_name).trim() !== ''
-          ? String(row.advanced_class_name) : (row.role == null ? null : String(row.role))
-      });
-    }
-  }
   const liveActorSnapshot = liveUnitsByKey.get(actorBattleKey);
   if (!liveActorSnapshot || liveActorSnapshot.side !== turn.myBattleSide) {
     fail('GAME_CLIENT_ENGINE_ACTOR_SIDE_MISMATCH',
@@ -1649,7 +1855,10 @@ async function runGameClientEngineTurn({
       // The action-turn response has already passed exact match/turn/own-actor
       // and contiguous-cursor checks above. Reuse its R246 projection; do not
       // poll again or retain raw detail/content/account fields in the scorer.
-      const observed = extractLiveCombatStatObservationsResearch246(payload, { sinceLogId });
+      const observed = extractLiveCombatStatObservationsResearch246(payload, {
+        sinceLogId,
+        includeRosterState: false
+      });
       const actorTarget = (row, { includeSkill = true } = {}) => ({
         actor: row.actor ? { key: row.actor.key ?? null, side: row.actor.side ?? null } : null,
         target: row.target ? { key: row.target.key ?? null, side: row.target.side ?? null } : null,
@@ -1724,11 +1933,7 @@ async function runGameClientEngineTurn({
         eventEvidence
       });
       assertGameClientActionLifecycleActive(shouldContinue);
-      const hasUnmodeledMechanicBaseline = hypothesisSet?.scenarios?.length === 1
-        && hypothesisSet.coverage?.mechanicCoverageComplete === false
-        && Array.isArray(hypothesisSet.coverage?.unmodeledMechanics)
-        && hypothesisSet.coverage.unmodeledMechanics.length > 0;
-      if (hypothesisSet?.scenarios?.length >= 2 || hasUnmodeledMechanicBaseline) {
+      if (hypothesisSet?.scenarios?.length >= 2) {
         const rankedAnalysis = {
           ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
             hypothesisSet,
@@ -1765,11 +1970,8 @@ async function runGameClientEngineTurn({
           decision = {
             ...decision,
             chosenAction: chosen,
-            chosenScore: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
-              ? recommendation.conditionalModeledScore : recommendation.worstCaseScore,
-            chosenDecisionBasis: recommendation.status === 'conditional_candidate_with_unmodeled_mechanics'
-              ? 'live_hypothesis_conditional_modeled_world_min_score'
-              : 'live_hypothesis_robust_min_score',
+            chosenScore: recommendation.worstCaseScore,
+            chosenDecisionBasis: 'live_hypothesis_robust_min_score',
             liveHypothesisAnalysis: rankedAnalysis,
             liveHypothesisEvidence: liveEventSummary
           };
