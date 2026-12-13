@@ -72,6 +72,15 @@ for (const turns of [0, -1, 1.5, NaN, Infinity, -Infinity, '2', 2 ** 54]) {
   assert.equal(target.burnActionPending, false);
 }
 
+// The two state latches are explicit booleans, not merely writable slots.
+for (const [field, invalid] of [['burnDamagePenaltyActive', 1], ['burnActionPending', 'false']]) {
+  const target = makeTarget('burn-invalid-latch-' + field, { [field]: invalid });
+  assertBurnFailure(target, field, 'invalid_value');
+  assert.equal(target.burnTurns, 0);
+  assert.equal(target.burnDamagePenaltyActive, field === 'burnDamagePenaltyActive' ? 1 : false);
+  assert.equal(target.burnActionPending, field === 'burnActionPending' ? 'false' : false);
+}
+
 // Own accessors are inspected by descriptor only; no getter executes.
 {
   const target = makeTarget('burn-own-accessor');

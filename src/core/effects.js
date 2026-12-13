@@ -1005,7 +1005,16 @@ function inspectBurnStatus(target) {
   if (!Number.isSafeInteger(turns) || turns < 0) {
     burnStatusFailure('invalid_value', 'burnTurns');
   }
-  return { turns };
+  for (const field of ['burnDamagePenaltyActive', 'burnActionPending']) {
+    if (typeof descriptors[field].value !== 'boolean') {
+      burnStatusFailure('invalid_value', field);
+    }
+  }
+  return {
+    turns,
+    outgoingDamagePenaltyActive: descriptors.burnDamagePenaltyActive.value,
+    actionPending: descriptors.burnActionPending.value
+  };
 }
 
 function addBurn(target, turns) {
