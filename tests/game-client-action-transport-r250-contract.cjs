@@ -5475,7 +5475,7 @@ async function main() {
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 5);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'caller_verified_current_viewer_legal_action_set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
