@@ -46,8 +46,8 @@
     "outputs": {
       "mechanicsKernel": {
         "path": "dist/veyra-engine-kernel-r508.cjs",
-        "bytes": 427337,
-        "sha256": "d4eb755106a32a472ef063c7cb0e675291d2dbe259b2789bfaad3f4764759cad"
+        "bytes": 429400,
+        "sha256": "6d2f7cf8d12a10d8220306d72d8c33b8f7adf84d53e4a3f0347f054cb1db1ed0"
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
