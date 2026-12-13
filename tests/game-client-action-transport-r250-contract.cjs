@@ -1354,6 +1354,260 @@ async function main() {
   assert.equal(inheritedGetterCalls, 0,
     'an inherited identity getter must not execute during current-turn assessment');
 
+  // The complete roster is projected again when constructing an action
+  // request. That downstream consumer must obey the same own-data boundary
+  // as currentManualTurn; a valid actor cannot make other roster rows trusted.
+  function makeRosterCoercionSentinel(counter, label) {
+    return {
+      [Symbol.toPrimitive]() {
+        counter.count += 1;
+        throw new Error(label + ' coercion hook must not execute');
+      },
+      toString() {
+        counter.count += 1;
+        throw new Error(label + ' string hook must not execute');
+      }
+    };
+  }
+
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const nonActorRow = { user_id: 'u-2', alive: true, hp: 100 };
+    const inherited = Object.create(Object.prototype);
+    Object.defineProperty(inherited, 'key', {
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        throw new Error('non-actor inherited battle key getter must not execute');
+      }
+    });
+    Object.setPrototypeOf(nonActorRow, inherited);
+    payload.teams.ally.players_by_num['2'] = nonActorRow;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.key'
+        && error.valueType === 'inherited',
+      'current-turn roster identity must reject an inherited non-actor battle key before target projection'
+    );
+    assert.equal(getterCalls, 0,
+      'target roster projection must not read an inherited key getter on a non-actor row');
+  }
+
+  {
+    const payload = battlePayload();
+    const coercions = { count: 0 };
+    payload.turn.key = makeRosterCoercionSentinel(coercions, 'turn.key');
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
+        && error.path === 'turn.key',
+      'the own-data turn key must be a nonempty string, not a coercible object'
+    );
+    assert.equal(coercions.count, 0,
+      'currentManualTurn must reject an object-valued turn key without coercion');
+  }
+
+  {
+    const payload = battlePayload();
+    const coercions = { count: 0 };
+    payload.teams.enemy.players_by_num['1'].key =
+      makeRosterCoercionSentinel(coercions, 'roster key');
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
+        && error.path === 'teams.enemy.players_by_num.1.key',
+      'the target roster key must be an own nonempty string'
+    );
+    assert.equal(coercions.count, 0,
+      'targetLookupFromState must not stringify an object-valued battle key');
+  }
+
+  {
+    const payload = battlePayload();
+    const coercions = { count: 0 };
+    payload.teams.enemy.players_by_num['1'].hp =
+      makeRosterCoercionSentinel(coercions, 'roster hp');
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_FIELD_TYPE_INVALID'
+        && error.path === 'teams.enemy.players_by_num.1.hp',
+      'the target roster HP field must not invoke caller-controlled numeric coercion'
+    );
+    assert.equal(coercions.count, 0,
+      'targetLookupFromState must reject object HP values before Number()');
+  }
+
+  // Genuinely absent life-state fields retain the existing fallback.
+  // Keep the non-actor row out of target selection while proving the whole
+  // roster projection can still complete when both fields are truly absent.
+  {
+    const payload = battlePayload();
+    payload.teams.ally.players_by_num['2'] = {
+      key: 'ally:2', user_id: 'u-2'
+    };
+    const request = buildRequest(payload);
+    assert.equal(request.targetKey, 'enemy:1');
+  }
+
+  // An inherited alive value is not equivalent to an absent observation:
+  // reject its descriptor without executing the getter or building a request.
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'alive', {
+      configurable: true,
+      get() { getterCalls += 1; return false; }
+    });
+    Object.setPrototypeOf(row, prototype);
+    payload.teams.ally.players_by_num['2'] = row;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive',
+      'an inherited alive accessor must not be collapsed into the legacy absent-field fallback'
+    );
+    assert.equal(getterCalls, 0,
+      'the inherited alive getter must not execute during target lookup');
+  }
+
+  // With an own live flag, an inherited hp value could otherwise be
+  // collapsed to null and classify an actually-dead target as alive.
+  {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    const row = { key: 'ally:2', user_id: 'u-2', alive: true };
+    const prototype = Object.create(Object.prototype);
+    Object.defineProperty(prototype, 'hp', {
+      configurable: true,
+      get() { getterCalls += 1; return 0; }
+    });
+    Object.setPrototypeOf(row, prototype);
+    payload.teams.ally.players_by_num['2'] = row;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.hp',
+      'an inherited hp accessor must not be collapsed into an unknown-and-alive state'
+    );
+    assert.equal(getterCalls, 0,
+      'the inherited hp getter must not execute during target lookup');
+  }
+
+  // Inherited-field inspection is cycle-safe and bounded. A legal Proxy can
+  // return itself (or an abnormally deep chain) from getPrototypeOf(); neither
+  // case may hang the request builder or degrade into an absent-field fallback.
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let proxy;
+    let prototypeCalls = 0;
+    proxy = new Proxy(row, {
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return proxy;
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'prototype_cycle',
+      'a self-returning roster Proxy prototype must fail closed at the inherited alive boundary'
+    );
+    assert.equal(prototypeCalls, 1,
+      'a repeated Proxy prototype identity is rejected without an unbounded walk');
+  }
+
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let deepPrototype = Object.create(null);
+    for (let index = 0; index < 130; index += 1) {
+      deepPrototype = Object.create(deepPrototype);
+    }
+    let prototypeCalls = 0;
+    const proxy = new Proxy(row, {
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return deepPrototype;
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'prototype_depth_limit',
+      'an over-depth roster prototype chain must fail closed'
+    );
+    assert.equal(prototypeCalls, 1,
+      'the Proxy boundary is inspected once before the bounded depth refusal');
+  }
+
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let thrownCodeGetterCalls = 0;
+    const thrownValue = {};
+    Object.defineProperty(thrownValue, 'code', {
+      get() {
+        thrownCodeGetterCalls += 1;
+        return 'caller-controlled';
+      }
+    });
+    const proxy = new Proxy(row, {
+      getPrototypeOf() {
+        throw thrownValue;
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'reflection_error',
+      'a thrown prototype reflection value must become a fixed own-data diagnostic'
+    );
+    assert.equal(thrownCodeGetterCalls, 0,
+      'reflection-thrown values are never inspected during R245 error normalization');
+  }
+
+  {
+    const payload = battlePayload();
+    const row = { key: 'ally:2', user_id: 'u-2', hp: 100 };
+    let thrownCodeGetterCalls = 0;
+    const thrownValue = {};
+    Object.defineProperty(thrownValue, 'code', {
+      get() {
+        thrownCodeGetterCalls += 1;
+        return 'caller-controlled';
+      }
+    });
+    const proxy = new Proxy(row, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'alive') throw thrownValue;
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    payload.teams.ally.players_by_num['2'] = proxy;
+    assert.throws(
+      () => buildRequest(payload),
+      error => error?.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === 'teams.ally.players_by_num.2.alive'
+        && error.valueType === 'reflection_error',
+      'a thrown own-descriptor reflection value must become a fixed own-data diagnostic'
+    );
+    assert.equal(thrownCodeGetterCalls, 0,
+      'own-descriptor reflection exceptions are never inspected');
+  }
+
+  // Valid own-data rosters still materialize the exact existing request.
+  assert.equal(buildRequest().action, 'use_skill');
 
   const missingTurnKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'missing:1' }
@@ -6237,6 +6491,754 @@ async function main() {
     assert.equal(result.chosenAction, rankedLegalActions[0],
       'hypothesis ranking must map back to the exact current-viewer Revive candidate object');
     assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
+    assert.equal(result.submission.requestSent, false);
+  }
+
+
+  // R245 live-roster comparison must use one own-data snapshot captured before
+  // engineInputProvider receives the raw response. Every hostile field fails
+  // before that callback, legal enumeration, chooser, or transport submission.
+  {
+    const LIVE_ROW_FIELDS = [
+      'key', 'alive', 'hp', 'hp_max', 'shield', 'tokens',
+      'advanced_resource', 'advanced_resource_max',
+      'advanced_resource_name', 'advanced_class_name'
+    ];
+
+    function fixedNativeEngineInput() {
+      return {
+        actorId: 'native-ally',
+        actorBattleKey: 'ally:1',
+        nativeIdToBattleKey: {
+          'native-ally': 'ally:1',
+          'native-enemy': 'enemy:1'
+        },
+        roster: [
+          {
+            id: 'native-ally', side: 'ally', alive: true,
+            hp: 100, maxHP: 100, class: 'Warrior'
+          },
+          {
+            id: 'native-enemy', side: 'enemy', alive: true,
+            hp: 100, maxHP: null, class: null
+          }
+        ]
+      };
+    }
+
+    function liveRosterRun(payload, counters) {
+      return actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider() {
+          counters.engineInputProvider += 1;
+          return fixedNativeEngineInput();
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          const stop = new Error('stop after the live-roster comparison has completed');
+          stop.code = 'TEST_LIVE_ROSTER_SNAPSHOT_COMPLETE';
+          throw stop;
+        },
+        chooseMove() {
+          counters.chooseMove += 1;
+          throw new Error('live-roster contract must stop before move selection');
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('the shadow release lock must prevent transport submission');
+          }
+        }
+      });
+    }
+
+    // A normal primitive JSON roster retains the same native/live equality
+    // result and advances through descriptor binding to the legal-provider
+    // seam. The sentinel is expected; transport and chooser remain untouched.
+    {
+      const counters = {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      };
+      await assert.rejects(() => liveRosterRun(battlePayload(), counters), error =>
+        error && error.code === 'TEST_LIVE_ROSTER_SNAPSHOT_COMPLETE');
+      assert.deepEqual(counters, {
+        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+      });
+    }
+
+    async function expectLiveRosterFieldRefusal(setField, field, valueType, label) {
+      const payload = battlePayload();
+      const row = payload.teams.enemy.players_by_num['1'];
+      const counters = {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      };
+      setField(row);
+      let rejected;
+      await assert.rejects(() => liveRosterRun(payload, counters), error => {
+        rejected = error;
+        return true;
+      }, label);
+      assert.equal(rejected?.code, 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+        label + ': unexpected rejection ' + JSON.stringify({
+          name: rejected?.name, message: rejected?.message, code: rejected?.code,
+          path: rejected?.path, valueType: rejected?.valueType
+        }) + '\\n' + String(rejected?.stack || 'no stack'));
+      assert.equal(rejected?.path, 'teams.enemy.players_by_num.1.' + field, label);
+      assert.equal(rejected?.valueType, valueType, label);
+      assert.deepEqual(counters, {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      }, label + ': refusal precedes callbacks and transport');
+    }
+
+    // Own accessors are inspected through descriptors, never invoked.
+    for (const field of LIVE_ROW_FIELDS) {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, field, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('live roster own getter must not execute');
+          }
+        });
+      }, field, 'accessor', field + ' own accessor');
+      assert.equal(getterCalls, 0, field + ': own getter remains unobserved');
+    }
+
+    // An inherited descriptor is not a missing-field fallback. Delete the
+    // fixture's own property first, then refuse the inherited getter by its
+    // descriptor without invoking it.
+    for (const field of LIVE_ROW_FIELDS) {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        Reflect.deleteProperty(row, field);
+        const prototype = Object.create(Object.getPrototypeOf(row));
+        Object.defineProperty(prototype, field, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('live roster inherited getter must not execute');
+          }
+        });
+        Object.setPrototypeOf(row, prototype);
+      }, field, 'inherited', field + ' inherited accessor');
+      assert.equal(getterCalls, 0, field + ': inherited getter remains unobserved');
+    }
+
+    // All fields are primitive source observations. Reject object/function
+    // operands before Boolean/String/Number can invoke a conversion hook.
+    for (const field of LIVE_ROW_FIELDS) {
+      let coercionCalls = 0;
+      const hostile = {
+        [Symbol.toPrimitive]() {
+          coercionCalls += 1;
+          throw new Error('live roster ToPrimitive must not execute');
+        },
+        toString() {
+          coercionCalls += 1;
+          throw new Error('live roster toString must not execute');
+        },
+        valueOf() {
+          coercionCalls += 1;
+          throw new Error('live roster valueOf must not execute');
+        }
+      };
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, field, {
+          configurable: true, enumerable: true, writable: true, value: hostile
+        });
+      }, field, 'object', field + ' object-valued source');
+      assert.equal(coercionCalls, 0, field + ': object coercion hooks remain unobserved');
+    }
+
+    // role is consumed only when advanced_class_name is absent, null, or blank.
+    // When the fallback is reached, own/inherited accessors and coercion-capable
+    // values are rejected through the same fixed descriptor boundary.
+    {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        Object.defineProperty(row, 'role', {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('conditional own role getter must not execute');
+          }
+        });
+      }, 'role', 'accessor', 'fallback role own accessor');
+      assert.equal(getterCalls, 0);
+    }
+    {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        Reflect.deleteProperty(row, 'role');
+        const prototype = Object.create(Object.getPrototypeOf(row));
+        Object.defineProperty(prototype, 'role', {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('conditional inherited role getter must not execute');
+          }
+        });
+        Object.setPrototypeOf(row, prototype);
+      }, 'role', 'inherited', 'fallback role inherited accessor');
+      assert.equal(getterCalls, 0);
+    }
+    {
+      let coercionCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        row.role = {
+          [Symbol.toPrimitive]() {
+            coercionCalls += 1;
+            throw new Error('fallback role coercion must not execute');
+          },
+          valueOf() {
+            coercionCalls += 1;
+            throw new Error('fallback role valueOf must not execute');
+          },
+          toString() {
+            coercionCalls += 1;
+            throw new Error('fallback role toString must not execute');
+          }
+        };
+      }, 'role', 'object', 'fallback role object-valued source');
+      assert.equal(coercionCalls, 0);
+    }
+    {
+      let coercionCalls = 0;
+      function hostileRoleFallback() {}
+      Object.defineProperty(hostileRoleFallback, Symbol.toPrimitive, {
+        value() {
+          coercionCalls += 1;
+          throw new Error('fallback function role coercion must not execute');
+        }
+      });
+      await expectLiveRosterFieldRefusal(row => {
+        row.advanced_class_name = '';
+        row.role = hostileRoleFallback;
+      }, 'role', 'function', 'fallback role function-valued source');
+      assert.equal(coercionCalls, 0);
+    }
+
+    // Numeric Symbols are primitives, but Number(Symbol) throws. Refuse
+    // them with a fixed diagnostic before numeric projection on each field.
+    for (const field of [
+      'hp', 'hp_max', 'shield', 'tokens', 'advanced_resource', 'advanced_resource_max'
+    ]) {
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, field, {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: Symbol('hostile numeric source')
+        });
+      }, field, 'symbol', field + ' Symbol-valued numeric source');
+    }
+
+    // Function-valued data properties are executable inputs as well.
+    {
+      let coercionCalls = 0;
+      function hostileRosterFunction() {}
+      Object.defineProperty(hostileRosterFunction, Symbol.toPrimitive, {
+        value() {
+          coercionCalls += 1;
+          throw new Error('live roster function coercion must not execute');
+        }
+      });
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, 'advanced_class_name', {
+          configurable: true, enumerable: true, writable: true,
+          value: hostileRosterFunction
+        });
+      }, 'advanced_class_name', 'function', 'function-valued class name');
+      assert.equal(coercionCalls, 0);
+    }
+
+    // A descriptor trap can throw an arbitrary object without exposing it to
+    // an error.code read. The fixed field diagnostic must still be returned.
+    {
+      let descriptorCalls = 0;
+      let thrownCodeGetterCalls = 0;
+      const thrown = {};
+      Object.defineProperty(thrown, 'code', {
+        get() {
+          thrownCodeGetterCalls += 1;
+          throw new Error('thrown reflection value getter must not execute');
+        }
+      });
+      const payload = battlePayload();
+      const row = payload.teams.enemy.players_by_num['1'];
+      const proxy = new Proxy(row, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'hp') {
+            descriptorCalls += 1;
+            throw thrown;
+          }
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      });
+      payload.teams.enemy.players_by_num['1'] = proxy;
+      const counters = {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      };
+      await assert.rejects(() => liveRosterRun(payload, counters), error =>
+        error && error.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+          && error.path === 'teams.enemy.players_by_num.1.hp'
+          && error.valueType === 'reflection_error');
+      assert.equal(descriptorCalls, 1);
+      assert.equal(thrownCodeGetterCalls, 0);
+      assert.deepEqual(counters, {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      });
+    }
+  }
+
+
+  // The conditional class fallback remains conditional: a nonblank
+  // advanced_class_name means role is outside the consumed data boundary.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const row = payload.teams.ally.players_by_num['1'];
+    row.advanced_class_name = 'Cleric';
+    let roleGetterCalls = 0;
+    Object.defineProperty(row, 'role', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        roleGetterCalls += 1;
+        throw new Error('unused role fallback getter must not execute');
+      }
+    });
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const stop = new Error('stop after conditional role projection');
+    stop.code = 'TEST_CONDITIONAL_ROLE_FALLBACK';
+    let actualError = null;
+    try {
+      await actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider() {
+          counters.engineInputProvider += 1;
+          return currentGetRevive.bridge;
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          throw stop;
+        },
+        chooseMove() {
+          counters.chooseMove += 1;
+          return null;
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('shadow release lock must prevent submission');
+          }
+        }
+      });
+    } catch (error) {
+      actualError = error;
+    }
+    assert.equal(actualError, stop,
+      'a nonblank advanced_class_name must avoid inspecting the unused role fallback; actual='
+      + JSON.stringify({
+        name: actualError?.name, message: actualError?.message, code: actualError?.code,
+        path: actualError?.path, valueType: actualError?.valueType, counters
+      }) + '\\n' + String(actualError?.stack || 'no stack'));
+    assert.equal(roleGetterCalls, 0);
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    });
+  }
+
+  // Preserve the same conditional fallback for executable function values:
+  // a usable advanced class must not coerce role just because it is present.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const row = payload.teams.ally.players_by_num['1'];
+    row.advanced_class_name = 'Cleric';
+    let coercionCalls = 0;
+    function hostileUnusedRole() {}
+    hostileUnusedRole.toString = () => {
+      coercionCalls += 1;
+      throw new Error('unused role function must not be coerced');
+    };
+    row.role = hostileUnusedRole;
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const stop = new Error('stop after non-consumed role projection');
+    stop.code = 'TEST_UNUSED_ROLE_NOT_READ';
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        return currentGetRevive.bridge;
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        throw stop;
+      },
+      chooseMove() {
+        counters.chooseMove += 1;
+        return null;
+      },
+      transport: { async submit() { counters.submit += 1; } }
+    }), error => error === stop,
+    'nonblank advanced_class_name leaves function-valued role unobserved');
+    assert.equal(coercionCalls, 0);
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    });
+  }
+
+  // A descriptor Proxy trap on unused role is also unobserved. This guards
+  // against merely skipping String(role) after inspecting its descriptor.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const row = payload.teams.ally.players_by_num['1'];
+    row.advanced_class_name = 'Cleric';
+    let roleDescriptorCalls = 0;
+    let thrownRoleDescriptorMessageReads = 0;
+    const reflectionError = {};
+    Object.defineProperty(reflectionError, 'message', {
+      get() {
+        thrownRoleDescriptorMessageReads += 1;
+        return 'unused role reflection trap was invoked';
+      }
+    });
+    payload.teams.ally.players_by_num['1'] = new Proxy(row, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'role') {
+          roleDescriptorCalls += 1;
+          throw reflectionError;
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      }
+    });
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const stop = new Error('stop after unused role descriptor');
+    stop.code = 'TEST_UNUSED_ROLE_DESCRIPTOR_NOT_READ';
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        return currentGetRevive.bridge;
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        throw stop;
+      },
+      chooseMove() {
+        counters.chooseMove += 1;
+        return null;
+      },
+      transport: { async submit() { counters.submit += 1; } }
+    }), error => error === stop,
+    'nonblank advanced_class_name must not inspect the unused role descriptor');
+    assert.equal(roleDescriptorCalls, 0);
+    assert.equal(thrownRoleDescriptorMessageReads, 0);
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    });
+  }
+
+  // The first turn-identity roster walk and the pre-callback live snapshot
+  // share a fixed diagnostic boundary for containers, slots and row fields.
+  {
+    const basePayload = () => structuredClone(currentGetRevive.payload);
+    async function expectRosterReject(payload, path, label, reads = () => 0) {
+      const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider() {
+          counters.engineInputProvider += 1;
+          return currentGetRevive.bridge;
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          return currentGetRevive.legalActions;
+        },
+        chooseMove({ legalActions }) {
+          counters.chooseMove += 1;
+          return { chosenAction: legalActions[0] };
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            return { status: 'unexpected_submission' };
+          }
+        }
+      }), error => error
+        && error.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+        && error.path === path,
+      label + ': the fixed own-data diagnostic identifies the rejected path');
+      assert.equal(reads(), 0, label + ': caller getter/Proxy thrown-value reads remain zero');
+      assert.deepEqual(counters, {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      }, label + ': rejection occurs before every external decision callback');
+    }
+
+    // Own container and slot accessors are refused at the descriptor boundary.
+    {
+      const payload = basePayload();
+      let getterCalls = 0;
+      Object.defineProperty(payload.teams.ally, 'players_by_num', {
+        configurable: true, enumerable: true,
+        get() { getterCalls += 1; return {}; }
+      });
+      await expectRosterReject(payload, 'teams.ally.players_by_num',
+        'own players_by_num accessor', () => getterCalls);
+    }
+    {
+      const payload = basePayload();
+      let getterCalls = 0;
+      const players = payload.teams.ally.players_by_num;
+      const row = players['2'];
+      Object.defineProperty(players, '2', {
+        configurable: true, enumerable: true,
+        get() { getterCalls += 1; return row; }
+      });
+      await expectRosterReject(payload, 'teams.ally.players_by_num.2',
+        'own roster-slot accessor', () => getterCalls);
+    }
+
+    // Inherited team containers and life-state fields are not absent-field
+    // fallbacks; descriptor-only traversal rejects them without getter calls.
+    {
+      const payload = basePayload();
+      let getterCalls = 0;
+      const teams = payload.teams;
+      delete teams.ally;
+      const prototype = Object.create(Object.getPrototypeOf(teams));
+      Object.defineProperty(prototype, 'ally', {
+        configurable: true, enumerable: true,
+        get() { getterCalls += 1; return { players_by_num: {} }; }
+      });
+      Object.setPrototypeOf(teams, prototype);
+      await expectRosterReject(payload, 'teams.ally',
+        'inherited team-side accessor', () => getterCalls);
+    }
+    {
+      const payload = basePayload();
+      let getterCalls = 0;
+      const row = payload.teams.ally.players_by_num['2'];
+      delete row.alive;
+      const prototype = Object.create(Object.getPrototypeOf(row));
+      Object.defineProperty(prototype, 'alive', {
+        configurable: true, enumerable: true,
+        get() { getterCalls += 1; return false; }
+      });
+      Object.setPrototypeOf(row, prototype);
+      await expectRosterReject(payload, 'teams.ally.players_by_num.2.alive',
+        'inherited row life-state accessor', () => getterCalls);
+    }
+
+    // Proxy ownKeys/getPrototype/descriptor failures are fixed and do not
+    // inspect the thrown object or fall through the earlier turn gate.
+    {
+      const payload = basePayload();
+      let thrownMessageReads = 0;
+      let proxyGetCalls = 0;
+      const thrown = {};
+      Object.defineProperty(thrown, 'message', {
+        get() {
+          thrownMessageReads += 1;
+          return 'private reflection detail';
+        }
+      });
+      const players = payload.teams.ally.players_by_num;
+      payload.teams.ally.players_by_num = new Proxy(players, {
+        get() {
+          proxyGetCalls += 1;
+          throw new Error('players_by_num must not be read through ordinary gets');
+        },
+        ownKeys() {
+          throw thrown;
+        }
+      });
+      await expectRosterReject(payload, 'teams.ally.players_by_num',
+        'players map ownKeys exception', () => thrownMessageReads + proxyGetCalls);
+      assert.equal(thrownMessageReads, 0);
+    }
+
+    // A descriptor-only Proxy row is still usable, but the captured HP
+    // mismatch rejects before legal enumeration. Ordinary get traps never run.
+    {
+      const payload = basePayload();
+      const row = payload.teams.ally.players_by_num['2'];
+      row.hp = 1;
+      let proxyGetCalls = 0;
+      payload.teams.ally.players_by_num['2'] = new Proxy(row, {
+        get() {
+          proxyGetCalls += 1;
+          throw new Error('live row must not be read through ordinary gets');
+        }
+      });
+      const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider() {
+          counters.engineInputProvider += 1;
+          return currentGetRevive.bridge;
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          return currentGetRevive.legalActions;
+        },
+        chooseMove({ legalActions }) {
+          counters.chooseMove += 1;
+          return { chosenAction: legalActions[0] };
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            return { status: 'unexpected_submission' };
+          }
+        }
+      }), error => error && error.code === 'GAME_CLIENT_ENGINE_NATIVE_HP_MISMATCH');
+      assert.equal(proxyGetCalls, 0);
+      assert.deepEqual(counters, {
+        engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      });
+    }
+  }
+
+  // Prove the snapshot is taken before the page-provided Engine callback:
+  // a callback mutation of the raw response cannot rewrite the compared state.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    const originalHp = enemyRow.hp;
+    assert.equal(typeof originalHp, 'number');
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const stop = new Error('pre-callback snapshot reached legal provider');
+    stop.code = 'TEST_PRE_CALLBACK_SNAPSHOT';
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        enemyRow.hp = originalHp + 1;
+        return currentGetRevive.bridge;
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        throw stop;
+      },
+      chooseMove() {
+        counters.chooseMove += 1;
+        return null;
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('shadow release lock must prevent submission');
+        }
+      }
+    }), error => error === stop,
+    'the live comparison uses its pre-callback snapshot even when the callback mutates payload');
+    assert.equal(enemyRow.hp, originalHp + 1,
+      'the fixture proves that the Engine-input callback did mutate the supplied raw response');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    });
+  }
+
+
+  // Event-only R246 extraction must not re-read the display roster after
+  // R244/R245 have already consumed their own conditional own-data snapshot.
+  // In particular, role is an R246 display field but an unused R245 fallback
+  // when advanced_class_name is nonblank.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const row = payload.teams.ally.players_by_num['1'];
+    row.advanced_class_name = 'Cleric';
+    let roleGetterCalls = 0;
+    Object.defineProperty(row, 'role', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        roleGetterCalls += 1;
+        throw new Error('event-only R246 extraction must not reread the unused role field');
+      }
+    });
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: () => currentGetRevive.legalActions,
+      chooseMove(input) {
+        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      },
+      hypothesisAnalysisProvider() {
+        hypothesisCalls += 1;
+        return null;
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1,
+      'the event-only R246 path was reached after legal candidate evaluation');
+    assert.equal(roleGetterCalls, 0,
+      'R246 event-only extraction must not re-read roster display fields');
+    assert.equal(submitCalls, 0);
     assert.equal(result.submission.requestSent, false);
   }
 
