@@ -296,6 +296,124 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   'a remapped protector/recipient identity must withhold the unresolved group, not delete it');
   assert.equal(remappedSession.getStatus().activeRecipientCount, 1);
   assert.equal(remappedSession.getStatus().coverageComplete, false);
+
+  // Invalid same-owner evidence must not reset an active session and discard
+  // unresolved Aegis history. The failure remains sticky across a later valid
+  // batch; only an explicit reset or a verified owner change may clear it.
+  {
+    let builderCalls = 0;
+    const evidenceSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.equal(evidenceSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(builderCalls, 1);
+    const invalidSameOwnerBatch = structuredClone(otherActorBatch);
+    invalidSameOwnerBatch.cursor.status = 'response_batch_has_cursor_gaps';
+    assert.throws(() => evidenceSession({
+      ...input, turnNo: 5, eventEvidence: invalidSameOwnerBatch
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_session_evidence_unverifiable',
+    'a malformed same-owner evidence batch must latch incomplete session coverage');
+    assert.equal(evidenceSession.getStatus().activeRecipientCount, 1,
+      'unverifiable input must retain the unresolved relation rather than resetting history');
+    assert.equal(evidenceSession.getStatus().lastCursor, 41,
+      'unverifiable input must not advance or erase the last verified cursor');
+    assert.equal(evidenceSession.getStatus().coverageComplete, false);
+    assert.equal(builderCalls, 1,
+      'the invalid batch must not call the hypothesis builder');
+
+    assert.throws(() => evidenceSession({
+      ...input, turnNo: 5, eventEvidence: otherActorBatch
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_session_evidence_unverifiable',
+    'a later valid same-owner event cannot silently restart an incomplete session');
+    assert.equal(evidenceSession.getStatus().activeRecipientCount, 1);
+    assert.equal(builderCalls, 1,
+      'the subsequent valid batch must remain blocked before hypothesis generation');
+
+    evidenceSession.reset();
+    assert.equal(evidenceSession.getStatus().activeRecipientCount, 0);
+    assert.equal(evidenceSession.getStatus().coverageComplete, true);
+    assert.equal(evidenceSession(input).coverage.generatedScenarioCount, 3,
+      'an explicit reset is the intentional recovery boundary');
+    assert.equal(builderCalls, 2);
+  }
+
+  // A malformed native-ID bridge is equally unverifiable for an active
+  // session. Do not erase existing relation history and then rank a later
+  // batch against only newly observed groups.
+  {
+    let builderCalls = 0;
+    const mappingSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.equal(mappingSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(builderCalls, 1);
+    const duplicateBattleKeyMap = {
+      'paladin-1': 'ally:1',
+      'warrior-2': 'ally:1',
+      'rogue-1': 'enemy:1'
+    };
+    assert.throws(() => mappingSession({
+      ...input,
+      turnNo: 5,
+      eventEvidence: otherActorBatch,
+      nativeIdToBattleKey: duplicateBattleKeyMap
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_session_mapping_unverifiable',
+    'a duplicate battle-key mapping must fail closed without resetting an active Aegis session');
+    assert.equal(mappingSession.getStatus().activeRecipientCount, 1);
+    assert.equal(mappingSession.getStatus().lastCursor, 41);
+    assert.equal(mappingSession.getStatus().coverageComplete, false);
+    assert.equal(builderCalls, 1);
+
+    assert.throws(() => mappingSession({
+      ...input, turnNo: 5, eventEvidence: otherActorBatch
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_session_mapping_unverifiable',
+    'a later valid batch cannot erase the sticky native-ID mapping coverage failure');
+    assert.equal(mappingSession.getStatus().activeRecipientCount, 1);
+    assert.equal(builderCalls, 1,
+      'neither the malformed map nor a later valid batch may score an incomplete session');
+
+    mappingSession.reset();
+    assert.equal(mappingSession.getStatus().coverageComplete, true);
+    assert.equal(mappingSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(builderCalls, 2);
+  }
+
+  // A new owner is the other legitimate history boundary. Even an invalid
+  // first batch for that verified new match cannot retain the prior match's
+  // relations or sticky coverage failure.
+  {
+    const ownerChangeSession = createLiveMechanicsHypothesisSession({
+      decisionModule: LiveHypothesisDecision
+    });
+    ownerChangeSession(input);
+    const invalidNewOwnerEvidence = structuredClone(otherActorBatch);
+    invalidNewOwnerEvidence.matchId = '7002';
+    invalidNewOwnerEvidence.cursor.status = 'response_batch_has_cursor_gaps';
+    assert.equal(ownerChangeSession({
+      ...input,
+      matchId: 7002,
+      turnNo: 5,
+      eventEvidence: invalidNewOwnerEvidence
+    }), null);
+    assert.equal(ownerChangeSession.getStatus().matchId, null);
+    assert.equal(ownerChangeSession.getStatus().activeRecipientCount, 0);
+    assert.equal(ownerChangeSession.getStatus().coverageComplete, true,
+      'a verified match change cleanly retires the previous session history');
+  }
 }
 
 
