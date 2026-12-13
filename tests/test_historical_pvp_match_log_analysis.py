@@ -531,6 +531,11 @@ class CounterSplashCooccurrenceTests(unittest.TestCase):
                 "event_formula_observations": {
                     "presence_signature_counts": [],
                     "field_state_counts": {},
+                    "same_object_context": {
+                        "observation_denominator": 0,
+                        "context_signature_count": 0,
+                        "context_signatures": [],
+                    },
                 },
             },
             "limitations": ["synthetic fixture only"],
@@ -674,6 +679,145 @@ class CounterSplashCooccurrenceTests(unittest.TestCase):
         with self.assertRaisesRegex(CounterSplashCooccurrenceError, "raw parent row count"):
             summarize_raw_snapshots([{"d": {"state": {"new_logs": []}}}], expected_rows=2)
 
+
+    def test_same_object_context_binds_formula_masks_to_fixed_event_and_canonical_skill_buckets(self):
+        counter_fields = {
+            "balanced_damage_base": 987654321,
+            "counter_multiplier": 10,
+        }
+        splash_fields = {
+            "splash_damage_base": 876543210,
+            "splash_damage_input": 765432109,
+            "splash_ratio": 0.1,
+        }
+        records = [
+            {"d": {"id": "PRIVATE_EVENT_A", "matchId": "PRIVATE_MATCH_A", "kind": "attack",
+                   "details": {"kind": "attack",
+                               "actor": {"key": "PRIVATE_ACTOR_A", "side": "ally", "name": "PRIVATE_NAME_A"},
+                               "target": {"key": "PRIVATE_TARGET_A", "side": "enemy", "name": "PRIVATE_NAME_B"},
+                               "skill": {"id": "PRIVATE_SKILL_ID_A", "name": "Mirror Aegis"},
+                               "formula": counter_fields}}},
+            {"d": {"id": "PRIVATE_EVENT_B", "matchId": "PRIVATE_MATCH_B", "kind": "attack",
+                   "details": {"kind": "attack",
+                               "actor": {"key": "PRIVATE_ACTOR_B", "side": "ally"},
+                               "target": {"key": "PRIVATE_TARGET_B", "side": "enemy"},
+                               "skill": {"name": "Fireball"},
+                               "formula": splash_fields}}},
+            {"d": {"id": "PRIVATE_EVENT_C", "matchId": "PRIVATE_MATCH_C", "kind": "status",
+                   "details": {"kind": "passive",
+                               "actor": {"key": "PRIVATE_ACTOR_C", "side": "ally"},
+                               "target": {"key": "PRIVATE_TARGET_C", "side": "ally"},
+                               "skill": {"name": "PRIVATE_UNLISTED_SKILL"},
+                               "formula": counter_fields}}},
+            {"d": {"id": "PRIVATE_EVENT_D", "matchId": "PRIVATE_MATCH_D", "kind": "attack",
+                   "details": {"kind": "attack",
+                               "actor": {"key": "PRIVATE_ACTOR_D", "side": "ally"},
+                               "target": {"key": "PRIVATE_TARGET_D", "side": "enemy"},
+                               "skill": {"name": "Mirror Aegis"},
+                               "formula": dict(counter_fields)}}},
+        ]
+        report = summarize_standalone_logs(records, expected_rows=4)
+        context = report["same_object_context"]
+        self.assertEqual(context["observation_denominator"], 4)
+        self.assertEqual(context["context_signature_count"], 3)
+
+        def context_key(row):
+            return (
+                tuple(row["present_fields"]),
+                row["top_level_event_kind"],
+                row["details_event_kind"],
+                row["actor_object_shape"],
+                row["target_object_shape"],
+                row["actor_target_side_relation"],
+                row["skill_object_shape"],
+                row["canonical_skill_name"],
+            )
+
+        observed = {context_key(row): row["observations"] for row in context["context_signatures"]}
+        self.assertEqual(observed, {
+            (("balanced_damage_base", "counter_multiplier"),
+             "attack", "attack", "nonempty_object", "nonempty_object",
+             "opposing_sides", "nonempty_object", "Mirror Aegis"): 2,
+            (("splash_damage_base", "splash_damage_input", "splash_ratio"),
+             "attack", "attack", "nonempty_object", "nonempty_object",
+             "opposing_sides", "nonempty_object", "Fireball"): 1,
+            (("balanced_damage_base", "counter_multiplier"),
+             "status", "passive", "nonempty_object", "nonempty_object",
+             "same_side", "nonempty_object", "other_string"): 1,
+        }, "same formula/context signatures aggregate without using participant or event identity")
+
+        encoded = json.dumps(report, sort_keys=True)
+        markdown = render_counter_splash_markdown({
+            "source": {
+                "workflow_run_id": 47816824681,
+                "source_archive_sha256": "a" * 64,
+                "parser_manifest_sha256": "b" * 64,
+                "skill_book_sha256": "c" * 64,
+            },
+            "standalone_logs": report,
+            "embedded_raw": {
+                "snapshot_parent_denominator": 0,
+                "nested_event_observation_denominator": 0,
+                "event_formula_observations": {
+                    "presence_signature_counts": [],
+                    "field_state_counts": {},
+                    "same_object_context": {
+                        "observation_denominator": 0,
+                        "context_signature_count": 0,
+                        "context_signatures": [],
+                    },
+                },
+            },
+            "limitations": ["synthetic fixture only"],
+        })
+        self.assertIn("Mirror Aegis", encoded)
+        self.assertIn("Fireball", encoded)
+        self.assertIn("Mirror Aegis", markdown)
+        self.assertIn("Fireball", markdown)
+        for sentinel in (
+            "987654321", "876543210", "765432109", "PRIVATE_EVENT_A",
+            "PRIVATE_MATCH_A", "PRIVATE_ACTOR_A", "PRIVATE_TARGET_A",
+            "PRIVATE_NAME_A", "PRIVATE_NAME_B", "PRIVATE_SKILL_ID_A",
+            "PRIVATE_UNLISTED_SKILL",
+        ):
+            self.assertNotIn(sentinel, encoded)
+            self.assertNotIn(sentinel, markdown)
+
+    def test_embedded_raw_context_is_nested_event_scoped_and_denominator_bound(self):
+        records = [
+            {"d": {"state": {"new_logs": [
+                {"id": "PRIVATE_RAW_EVENT_A", "kind": "attack",
+                 "details": {"kind": "attack",
+                             "actor": {"key": "PRIVATE_RAW_ACTOR", "side": "ally"},
+                             "target": {"key": "PRIVATE_RAW_TARGET", "side": "enemy"},
+                             "skill": {"name": "Mirror Aegis"},
+                             "formula": {"balanced_damage_base": 1001, "counter_multiplier": 0.5}}},
+                {"id": "PRIVATE_RAW_EVENT_B", "kind": "attack",
+                 "details": {"kind": "attack",
+                             "actor": {"key": "PRIVATE_RAW_ACTOR_2", "side": "ally"},
+                             "target": {"key": "PRIVATE_RAW_TARGET_2", "side": "enemy"},
+                             "skill": {"name": "Fireball"},
+                             "formula": {"splash_damage_base": 1002, "splash_damage_input": 1003, "splash_ratio": 0.1}}},
+                {"id": "PRIVATE_RAW_EVENT_C", "kind": "status",
+                 "details": {"kind": "status", "formula": {"unrelated": 1}}},
+            ]}}},
+            {"d": {"state": {"new_logs": []}}},
+        ]
+        report = summarize_raw_snapshots(records, expected_rows=2)
+        self.assertEqual(report["snapshot_parent_denominator"], 2)
+        self.assertEqual(report["nested_event_observation_denominator"], 3)
+        context = report["event_formula_observations"]["same_object_context"]
+        self.assertEqual(context["observation_denominator"], 2)
+        self.assertEqual(context["context_signature_count"], 2)
+        names = {row["canonical_skill_name"]: row["observations"] for row in context["context_signatures"]}
+        self.assertEqual(names, {"Mirror Aegis": 1, "Fireball": 1})
+        encoded = json.dumps(report, sort_keys=True)
+        for sentinel in (
+            "PRIVATE_RAW_EVENT_A", "PRIVATE_RAW_EVENT_B", "PRIVATE_RAW_ACTOR",
+            "PRIVATE_RAW_TARGET", "PRIVATE_RAW_ACTOR_2", "PRIVATE_RAW_TARGET_2",
+            "1001", "1002", "1003",
+        ):
+            self.assertNotIn(sentinel, encoded)
 
 
 if __name__ == "__main__":
