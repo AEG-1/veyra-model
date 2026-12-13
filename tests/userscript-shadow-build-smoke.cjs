@@ -1131,42 +1131,47 @@ async function testStopDuringAsyncSubmitBoundary() {
   const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
   assert.ok(canonicalEngineApi, 'the installed artifact exposes the maintained browser kernel');
   const killSwitchCalls = [];
-  const killSwitch = {
-    engage(reason) {
-      killSwitchCalls.push(reason);
-      return true;
-    },
-    snapshot() {
-      return { engaged: true, canSubmit: false };
-    }
-  };
+  const actualTransportFactory = canonicalEngineApi.createGameClientActionTransport
+    .bind(canonicalEngineApi);
   let releaseSubmitGap;
   const submitGap = new Promise(resolve => {
     releaseSubmitGap = resolve;
   });
   let capturedTransport = null;
 
-  // This fake transport models an asynchronous continuation inside submit()
-  // without inventing a POST contract. It attempts only a same-origin GET
-  // sentinel after the await, through the host-owned injected fetch seam.
+  // Keep the maintained transport and its real kill switch. Replace only the
+  // submit implementation with a deferred GET sentinel, so this test covers
+  // the host-owned final fetch guard without assuming an action POST schema.
   const instrumentedEngineApi = Object.create(canonicalEngineApi);
   Object.defineProperty(instrumentedEngineApi, 'createGameClientActionTransport', {
-    value: ({ fetchImpl }) => ({
-      killSwitch,
-      readBattleState() {
-        throw new Error('the submit-boundary fixture must not poll');
-      },
-      reconcileFreshState() {
-        return { status: 'no_pending_submission' };
-      },
-      async submit() {
-        await submitGap;
-        return fetchImpl(
-          'https://demonicscans.org/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
-          { method: 'GET' }
-        );
-      }
-    })
+    value: options => {
+      const baseTransport = actualTransportFactory(options);
+      const baseKillSwitch = baseTransport.killSwitch;
+      const observedKillSwitch = Object.create(baseKillSwitch);
+      Object.defineProperty(observedKillSwitch, 'engage', {
+        value: reason => {
+          killSwitchCalls.push(reason);
+          return baseKillSwitch.engage.call(baseKillSwitch, reason);
+        }
+      });
+      Object.defineProperty(observedKillSwitch, 'snapshot', {
+        value: () => baseKillSwitch.snapshot.call(baseKillSwitch)
+      });
+      const transport = Object.create(baseTransport);
+      Object.defineProperty(transport, 'killSwitch', {
+        value: observedKillSwitch
+      });
+      Object.defineProperty(transport, 'submit', {
+        value: async () => {
+          await submitGap;
+          return options.fetchImpl(
+            'https://demonicscans.org/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
+            { method: 'GET' }
+          );
+        }
+      });
+      return transport;
+    }
   });
   Object.defineProperty(instrumentedEngineApi, 'createGameClientAutoPlayer', {
     value: ({ transport }) => {
