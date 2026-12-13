@@ -349,6 +349,7 @@ async function main() {
   assert.equal(legacyLifecycle.poisonTurns, 0);
   assert.equal(legacyLifecycle.poisoned, false,
     'a counter expiry must clear the compatibility boolean in the same state transition');
+  legacyLifecycle.hp = 500;
   const legacyHealAfterExpiry = api.effects.applyHeal(legacyLifecycle, 100);
   assert.equal(legacyHealAfterExpiry.healed, 100);
   const skillHealAfterExpiry = api.effects.applySkillHeal(legacyLifecycle, {
