@@ -99,4 +99,18 @@ function assertRejectedWithoutOwnerStartMutation(actor, field, reason) {
   assert.equal(actor.hp, 1000);
 }
 
+{
+  const actor = makeActor('native-counter-unsafe-actor-start', {
+    burnTurns: 2 ** 54
+  });
+  assertRejectedWithoutOwnerStartMutation(actor, 'burnTurns', 'invalid_value');
+}
+
+{
+  const actor = makeActor('native-counter-unsafe-owner-end', {
+    oathShieldCooldown: 2 ** 54
+  });
+  assertRejectedWithoutOwnerStartMutation(actor, 'oathShieldCooldown', 'invalid_value');
+}
+
 console.log('Native turn counter own-data contract passed: own data values validate; own/inherited accessors and Proxy descriptor failures reject without getter execution or owner-start mutation.');
