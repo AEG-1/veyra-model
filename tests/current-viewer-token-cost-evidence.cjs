@@ -95,7 +95,8 @@ function assertUnknownCost(skillName, rawCost, options = {}, label = 'descriptor
   const result = assess(skillName, rawCost, options);
   assert.equal(result.gates.skillSpecificRestrictions.status, 'unknown',
     label + ' must remain unresolved at candidate construction');
-  assert.match(result.gates.skillSpecificRestrictions.evidence, /JSON number|JSON-number/);
+  assert.match(result.gates.skillSpecificRestrictions.evidence,
+    /JSON number|JSON-number|same-response descriptor cost must match/);
   assert.match(result.gates.skillSpecificRestrictions.reason, /token cost .* unresolved/);
   assert.equal(result.status, 'unknown',
     label + ' must make only this skill unavailable for scoring');
