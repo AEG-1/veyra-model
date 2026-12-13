@@ -14,7 +14,15 @@
   const PAGE_ORIGIN = 'https://demonicscans.org';
   const BATTLE_PATH = '/pvp_battle.php';
 
-  if (root[INSTALL_KEY]) return;
+  // Page scripts share this global object. Never read a pre-existing
+  // install marker or an injected bundle API through ordinary property access:
+  // a page-defined accessor could execute during userscript bootstrap.
+  const ownDataGlobal = name => {
+    const descriptor = Object.getOwnPropertyDescriptor(root, name);
+    return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? descriptor.value : undefined;
+  };
+  if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
 
   const doc = root.document;
   if (!doc || !doc.body || typeof doc.createElement !== 'function') return;
@@ -59,7 +67,7 @@
         destroyed = true;
         mountRoot.remove();
         try {
-          if (root[INSTALL_KEY] === installed) delete root[INSTALL_KEY];
+          if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
         } catch (_) { /* leave an inert duplicate guard */ }
         return true;
       }
@@ -74,9 +82,9 @@
   }
 
   const locationRef = root.location;
-  const engineApi = root.VEYRA_DECISION_KERNEL_R508;
-  const browserHostApi = root.__VEYRA_BROWSER_SHADOW_HOST_R508;
-  const panelApi = root.__VEYRA_STATUS_PANEL_R508;
+  const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
+  const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
+  const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
   const bootstrapFailureCode = !locationRef || typeof locationRef.href !== 'string'
     ? 'VEYRA_BOOTSTRAP_PAGE_CONTEXT_UNAVAILABLE'
     : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
