@@ -339,8 +339,17 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   };
   for (const proc of (Array.isArray(procConfig) ? procConfig : [])) {
     if (!proc || typeof proc !== 'object' || proc.effect !== 'stun') continue;
-    if (STATUS_PROC_INVALID_FIELDS.get(proc)?.includes('duration')) {
-      throw new TypeError('Stun duration must be a positive integer');
+    const invalidStunFields = STATUS_PROC_INVALID_FIELDS.get(proc) || [];
+    if (invalidStunFields.length) {
+      const field = invalidStunFields[0];
+      if (field === 'duration') {
+        // Preserve the long-standing Stun duration error message exactly.
+        throw new TypeError('Stun duration must be a positive integer');
+      }
+      const error = new TypeError(`Oathshield proc ${field} must be an own data property`);
+      error.code = 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID';
+      error.field = field;
+      throw error;
     }
     const durationDescriptor = Object.getOwnPropertyDescriptor(proc, 'duration');
     if ((!durationDescriptor && 'duration' in proc)
