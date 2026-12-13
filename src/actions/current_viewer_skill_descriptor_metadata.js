@@ -243,9 +243,21 @@
     return String(value);
   }
 
+  function skillIdentityReflectionError(field, operation) {
+    return error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+      `${field} ${operation} could not be inspected`, {
+        field, path: field, present: false, valueType: 'reflection_error'
+      });
+  }
+
   function readOwnSkillIdentity(skill, key, index) {
     const field = `me.skills[${index}].${key}`;
-    const descriptor = Object.getOwnPropertyDescriptor(skill, key);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(skill, key);
+    } catch {
+      throw skillIdentityReflectionError(field, 'own descriptor');
+    }
     if (descriptor) {
       if (!own(descriptor, 'value')) {
         throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
@@ -257,18 +269,49 @@
     }
 
     // A prototype value is not a source observation. Inspect descriptors in
-    // the chain without invoking a getter, and report the fixed inherited-field
-    // diagnostic rather than allowing ordinary property access to coerce it.
-    let prototype = Object.getPrototypeOf(skill);
-    while (prototype) {
-      const inherited = Object.getOwnPropertyDescriptor(prototype, key);
+    // the chain without invoking a getter. Proxy reflection can return cycles
+    // or throw arbitrary values, so bound traversal and never inspect catches.
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(skill);
+    } catch {
+      throw skillIdentityReflectionError(field, 'prototype chain');
+    }
+    const seenPrototypes = new Set([skill]);
+    let prototypeDepth = 0;
+    while (prototype !== null) {
+      if (seenPrototypes.has(prototype)) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain contains a cycle`, {
+            field, path: field, present: false, valueType: 'prototype_cycle'
+          });
+      }
+      if (prototypeDepth >= 128) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain exceeds the inspection limit`, {
+            field, path: field, present: false, valueType: 'prototype_depth_limit'
+          });
+      }
+      seenPrototypes.add(prototype);
+      prototypeDepth += 1;
+
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, key);
+      } catch {
+        throw skillIdentityReflectionError(field, 'prototype descriptor');
+      }
       if (inherited) {
         throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
           `${field} must be an own data property`, {
             field, path: field, present: false, valueType: 'inherited'
           });
       }
-      prototype = Object.getPrototypeOf(prototype);
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch {
+        throw skillIdentityReflectionError(field, 'prototype chain');
+      }
     }
     return { present: false, value: undefined, field };
   }
