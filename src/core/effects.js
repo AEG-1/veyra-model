@@ -800,7 +800,6 @@ function inspectMiracleThreadHealCut(target, { required = false } = {}) {
     fail('reflection_failure');
   }
   if (!descriptor) {
-    if (required) fail('missing_own_data');
     // An absent field is the legacy neutral state, but inherited values are
     // not accepted as evidence and must not be read through normal property access.
     let prototype;
@@ -823,6 +822,7 @@ function inspectMiracleThreadHealCut(target, { required = false } = {}) {
         fail('reflection_failure');
       }
     }
+    if (required) fail('missing_own_data');
     return 0;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
