@@ -617,6 +617,46 @@ test('V2 WPR metrics preserve mathematically undefined one-class metrics without
   assert.equal(constantScoreMetrics.calibrationFitConverged, false);
 });
 
+test('V2 WPR average precision is nullable only when prevalence is zero', () => {
+  const makeRows = (outcome, prediction) => Array.from({ length: 1000 }, (_, index) => ({
+    y: outcome(index),
+    p: prediction(index),
+    cluster: 'v2-ap-validation-root-' + String(index % 100).padStart(3, '0')
+  }));
+  const allNegative = R419.summarizeWprMetricsV2(makeRows(() => 0, () => 0.2));
+  assert.equal(allNegative.prevalence, 0);
+  assert.equal(allNegative.averagePrecision, null);
+  assert.doesNotThrow(() => R419.validateWprMetricSummaryV2(allNegative));
+
+  const allPositive = R419.summarizeWprMetricsV2(makeRows(() => 1, () => 0.8));
+  assert.equal(allPositive.prevalence, 1);
+  assert.equal(allPositive.averagePrecision, 1);
+  assert.doesNotThrow(() => R419.validateWprMetricSummaryV2(allPositive));
+  assert.throws(
+    () => R419.validateWprMetricSummaryV2({ ...allPositive, averagePrecision: null }),
+    error => error?.code === 'WPR_V2_METRIC_UNDEFINED',
+    'AP must not be null when all outcomes are positive'
+  );
+
+  const mixed = R419.summarizeWprMetricsV2(makeRows(index => index % 2, index => index % 2 ? 0.8 : 0.2));
+  assert.ok(Number.isFinite(mixed.averagePrecision));
+  assert.doesNotThrow(() => R419.validateWprMetricSummaryV2(mixed));
+  for (const invalid of [null, NaN, Infinity, -Infinity]) {
+    assert.throws(
+      () => R419.validateWprMetricSummaryV2({ ...mixed, averagePrecision: invalid }),
+      error => error?.code === 'WPR_V2_METRIC_UNDEFINED',
+      'AP must be finite for mixed outcomes'
+    );
+  }
+  for (const invalid of [NaN, Infinity, -Infinity]) {
+    assert.throws(
+      () => R419.validateWprMetricSummaryV2({ ...allNegative, averagePrecision: invalid }),
+      error => error?.code === 'WPR_V2_METRIC_UNDEFINED',
+      'no-positive-class AP may be null, but never non-finite'
+    );
+  }
+});
+
 test('V2 WPR subgroup evaluation isolates one-class and constant-score strata without aborting predeclared siblings', () => {
   const singleClassId = 'all-negative-outcomes';
   const constantScoreId = 'constant-score-mixed-outcomes';
