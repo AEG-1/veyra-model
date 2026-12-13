@@ -456,6 +456,35 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     }]
   }), TypeError, 'paired patch validation must not execute caller accessors');
 
+  const revokedPair = Proxy.revocable({}, {});
+  revokedPair.revoke();
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+    sourceCursor, hypothesisGroups: [{
+      ...bleedGroups[0],
+      options: [{
+        ...bleedGroups[0].options[0],
+        patches: [{
+          unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set', value: revokedPair.proxy
+        }]
+      }, bleedGroups[0].options[1]]
+    }]
+  }), TypeError, 'revoked Proxy state pairs fail with a fixed type error');
+
+  const symbolPair = { bleedStacks: 1, bleedTurns: 1, [Symbol('extra')]: true };
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
+    sourceCursor, hypothesisGroups: [{
+      ...bleedGroups[0],
+      options: [{
+        ...bleedGroups[0].options[0],
+        patches: [{
+          unitId: 'recipient', path: ['bleedStacks', 'bleedTurns'], op: 'set', value: symbolPair
+        }]
+      }, bleedGroups[0].options[1]]
+    }]
+  }), TypeError, 'symbol-keyed extension fields are not accepted in the paired state');
+
   for (const path of [['bleedStacks'], ['bleedTurns'], ['bleedTurns', 'bleedStacks'], ['bleedStacks', 'bleedTurns', 'extra']]) {
     assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       matchId: 7001, turnNo: 4, actorId: 'actor', baselineState: bleedBaseline,
