@@ -741,6 +741,48 @@ for (const invalid of [
   assert.equal(getterCalls, 0);
 }
 
+// A missing, accessor-backed or inconsistent producer field-state map is not
+// silently interpreted as source absence.
+for (const configure of [
+  recipient => { delete recipient.sourceFieldStates; },
+  recipient => { recipient.sourceFieldStates.poisonTurns = 'number_positive'; },
+  recipient => {
+    const states = { poisoned: 'absent' };
+    let stateGetterCalls = 0;
+    Object.defineProperty(states, 'poisonTurns', {
+      enumerable: true,
+      get() {
+        stateGetterCalls += 1;
+        throw new Error('field-state accessor must not execute');
+      }
+    });
+    recipient.sourceFieldStates = states;
+    return () => stateGetterCalls;
+  },
+  recipient => {
+    let mapGetterCalls = 0;
+    Object.defineProperty(recipient, 'sourceFieldStates', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        mapGetterCalls += 1;
+        throw new Error('sourceFieldStates accessor must not execute');
+      }
+    });
+    return () => mapGetterCalls;
+  }
+]) {
+  const malformedRoster = structuredClone(input.currentRoster);
+  const recipient = malformedRoster.find(unit => unit.id === 'warrior-2');
+  const readCount = configure(recipient);
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: malformedRoster,
+    eventEvidence: poisonEvidence
+  }), null);
+  if (typeof readCount === 'function') assert.equal(readCount(), 0);
+}
+
   // The same no-truncation rule applies to the existing Aegis groups:
   // four eligible recipients each have three clock alternatives (81 worlds).
   {
