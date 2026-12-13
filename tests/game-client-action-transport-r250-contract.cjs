@@ -2977,7 +2977,7 @@ async function main() {
       allyCount = 1,
       enemyCount = 1,
       descriptorSetup = null,
-      skipDescriptorMetadata = false
+      isolateR385DescriptorBoundary = false
     } = {}
   ) {
     const payload = battlePayload();
@@ -3029,6 +3029,13 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally'
     });
+    const normalizedSnapshotForR385 = isolateR385DescriptorBoundary
+      ? gameClientState.normalizeGameClientBattleState(payload, {
+        myBattleSide: 'ally',
+        pageUserId: 'u-1',
+        isSoloBattle: allyCount === 1 && enemyCount === 1
+      })
+      : null;
     // Mutate only after R244 has accepted and projected the original own data
     // descriptor. This isolates the R385 consumer boundary from R244's
     // separate accessor rejection and proves R385 rechecks the raw response.
@@ -3036,7 +3043,7 @@ async function main() {
     // Snapshot R422 metadata only after R244 has applied its established
     // source-normalization order, preserving the existing malformed-field
     // diagnostics while proving these values remain observable.
-    const descriptorMetadata = skipDescriptorMetadata
+    const descriptorMetadata = isolateR385DescriptorBoundary
       ? null : R420.normalizeDescriptorMetadata(payload.me.skills[0]);
     const actor = bridged.roster.find(unit => unit.id === bridged.actorId);
     const enemy = bridged.roster.find(unit => unit.side === 'enemy');
@@ -3084,12 +3091,28 @@ async function main() {
         requestSha256: 'c'.repeat(64)
       }
     };
-    const result = R385.assessSkillAvailabilityR385({
+    const assess = () => R385.assessSkillAvailabilityR385({
       roster: bridged.roster,
       actor,
       skill: { ...skillBook().skills[skillName], name: skillName },
       context
     });
+    let result;
+    if (isolateR385DescriptorBoundary) {
+      // R244 separately rejects accessors during normal ingestion. For this
+      // white-box R385 check, retain that already-validated normalized view and
+      // let R385 re-read only the now-mutated raw response descriptor.
+      const originalNormalize = gameClientState.normalizeGameClientBattleState;
+      gameClientState.normalizeGameClientBattleState = rawPayload =>
+        rawPayload === payload ? normalizedSnapshotForR385 : originalNormalize(rawPayload);
+      try {
+        result = assess();
+      } finally {
+        gameClientState.normalizeGameClientBattleState = originalNormalize;
+      }
+    } else {
+      result = assess();
+    }
     return { ...result, actor, descriptorMetadata };
   }
 
@@ -3150,7 +3173,7 @@ async function main() {
   const accessorCost = assessR385Resource({
     requires_full_resource: 0
   }, { resource: 5, resourceMax: 100 }, 'Slash', {
-    skipDescriptorMetadata: true,
+    isolateR385DescriptorBoundary: true,
     descriptorSetup(descriptor) {
       Object.defineProperty(descriptor, 'resource_cost', {
         enumerable: true,
