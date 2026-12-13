@@ -10,11 +10,14 @@ const identity = {
 };
 const actorId = 'ally-1';
 const OMIT_REVIVE_SHIELD_CLOCK = Symbol('omit-revive-shield-clock');
+let reviveShieldClockGetterCalls = 0;
+let reviveShieldClockDescriptorTrapCalls = 0;
 
 function makeRoster({
   seed = 51701,
   shieldOverlap = false,
-  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK
+  reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK,
+  reviveShieldClockMode = 'data'
 } = {}) {
   const makeUnit = (side, index) => {
     const id = `${side}-${index + 1}`;
@@ -38,11 +41,41 @@ function makeRoster({
       resource: 0,
       resourceMax: 100
     };
-    if (deadReviveTarget && index === 1
-        && reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
+    if (deadReviveTarget && index === 1) {
       // Test-only native Engine state. The current R244 page projection does
       // not supply reviveShieldTurns and this fixture does not infer it.
-      unit.reviveShieldTurns = reviveShieldClock;
+      if (reviveShieldClockMode === 'own_accessor') {
+        Object.defineProperty(unit, 'reviveShieldTurns', {
+          configurable: true,
+          enumerable: false,
+          get() {
+            reviveShieldClockGetterCalls += 1;
+            throw new Error('Revive clock getter must never execute');
+          }
+        });
+      } else if (reviveShieldClockMode === 'inherited_accessor') {
+        const prototype = Object.create(Object.getPrototypeOf(unit));
+        Object.defineProperty(prototype, 'reviveShieldTurns', {
+          configurable: true,
+          get() {
+            reviveShieldClockGetterCalls += 1;
+            throw new Error('Inherited Revive clock getter must never execute');
+          }
+        });
+        Object.setPrototypeOf(unit, prototype);
+      } else if (reviveShieldClockMode === 'reflection_failure') {
+        return new Proxy(unit, {
+          getOwnPropertyDescriptor(target, key) {
+            if (key === 'reviveShieldTurns') {
+              reviveShieldClockDescriptorTrapCalls += 1;
+              throw new Error('Revive clock descriptor reflection failed');
+            }
+            return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
+      } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
+        unit.reviveShieldTurns = reviveShieldClock;
+      }
     }
     if (isActor) {
       unit.skillMarker = 'synthetic_revive_actor';
@@ -61,9 +94,10 @@ function makeRoot({
   seed = 51701,
   shieldOverlap = false,
   reviveShieldClock = OMIT_REVIVE_SHIELD_CLOCK,
+  reviveShieldClockMode = 'data',
   includeSlash = false
 } = {}) {
-  const roster = makeRoster({ seed, shieldOverlap, reviveShieldClock });
+  const roster = makeRoster({ seed, shieldOverlap, reviveShieldClock, reviveShieldClockMode });
   const manifests = roster.map(unit => provider.actorLoadoutManifestFactory({
     actorId: unit.id,
     className: unit.class,
@@ -179,9 +213,9 @@ assert.deepEqual(
   'a Revive-only clock conflict must not change other skills’ independent dispositions'
 );
 assert.equal(
-  depletedClockRoot.receipt.skillDispositionReport.find(row => row.skillName === 'Slash')?.reasonCode,
-  'unknown_availability_gate',
-  'Slash remains explicitly unresolved in this fixture; the regression must not promote it to a candidate'
+  depletedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'),
+  true,
+  'the independent supported Slash sibling remains legal while Revive is quarantined'
 );
 
 // A malformed supplied clock cannot silently become an inactive/zero clock.
@@ -197,6 +231,39 @@ assert.deepEqual(
   nonReviveDispositions(makeRoot({ seed: 51704, includeSlash: true }).receipt),
   'malformed Revive clock state leaves every non-Revive skill disposition unchanged'
 );
+assert.equal(malformedClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
+
+// Own and inherited accessors are rejected from descriptor metadata before the
+// R517 provider clones/normalizes the roster. Neither getter may execute.
+for (const [index, reviveShieldClockMode] of [
+  [0, 'own_accessor'],
+  [1, 'inherited_accessor']
+]) {
+  reviveShieldClockGetterCalls = 0;
+  const accessorRoot = makeRoot({
+    seed: 51720 + index,
+    reviveShieldClockMode,
+    includeSlash: true
+  });
+  assert.equal(reviveShieldClockGetterCalls, 0,
+    reviveShieldClockMode + ': no caller-supplied getter executes');
+  assert.equal(accessorRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false,
+    reviveShieldClockMode + ': Revive is quarantined');
+  assert.equal(accessorRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true,
+    reviveShieldClockMode + ': independently supported Slash remains legal');
+}
+
+// A Proxy that refuses descriptor inspection is converted to an unresolved
+// Revive clock without leaking the reflection exception or aborting siblings.
+reviveShieldClockDescriptorTrapCalls = 0;
+const reflectionFailureRoot = makeRoot({
+  seed: 51722,
+  reviveShieldClockMode: 'reflection_failure',
+  includeSlash: true
+});
+assert.ok(reviveShieldClockDescriptorTrapCalls > 0);
+assert.equal(reflectionFailureRoot.receipt.legalActions.some(action => action.skill.name === 'Revive'), false);
+assert.equal(reflectionFailureRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
 
 // Explicit zero is distinct from an omitted clock and is accepted by the
 // current native contract because it proves there is no active prior clock.
@@ -223,4 +290,4 @@ for (const [index, reviveShieldClock] of [
   assert.equal(invalidClockRoot.receipt.legalActions.some(action => action.skill.name === 'Slash'), true);
 }
 
-console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero and non-Revive disposition-isolation canaries; Tier 1 only');
+console.log('R517 Revive sibling audit passed: defeated-target enumeration, missing-sibling, positive-shield-overlap, active-depleted-clock, malformed-clock, explicit-zero, own/inherited accessor, reflection-failure and skill-local sibling canaries; Tier 1 only');
