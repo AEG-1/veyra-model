@@ -293,6 +293,14 @@ for (const malformedEffects of [{ malformed: true }, 'not-an-array']) {
   target.dotOwnerStartTicksApplied = true;
   target.miracleThreadHealCut = 2;
   target.oathShieldCooldown = 3;
+  // Exercise the actual owner-end paths, not only inactive/zero state:
+  // a positive Oath layer is reflected in aggregate shield, and this valid
+  // Taunt tuple expires at this owner-end because its fresh-skip flag is false.
+  target.shield = 8;
+  target.oathShieldLayer = { remaining: 8, capacity: 10, turnsRemaining: 2 };
+  target.tauntTurnsRemaining = 2;
+  target.tauntSkipNextOwnerEnd = false;
+  target.tauntSource = 'Taunt';
   const before = structuredClone(target);
 
   assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
