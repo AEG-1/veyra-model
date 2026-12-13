@@ -512,12 +512,16 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   // turn.side. Validate it against the complete same-response roster here,
   // before eligibility can become true for a custom Engine input provider.
   const turnKeySides = [];
+  const turnKeyRows = [];
   for (const side of ['ally', 'enemy']) {
     const sideState = objectAt(teams[side], `teams.${side}`);
     const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
     for (const [slot, unit] of Object.entries(players)) {
       objectAt(unit, `teams.${side}.players_by_num.${slot}`);
-      if (unit.key === turnKey) turnKeySides.push(side);
+      if (unit.key === turnKey) {
+        turnKeySides.push(side);
+        turnKeyRows.push(unit);
+      }
     }
   }
   const isPartyMatch = teamCounts.some(count => count > 1);
@@ -533,12 +537,24 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   else if (match.ended !== false) reasons.push('match_end_state_unavailable');
   if (me.in_match === false) reasons.push('viewer_not_in_match');
   else if (me.in_match !== true) reasons.push('viewer_match_membership_state_unavailable');
-  if (me.user_id == null || String(me.user_id) !== String(pageUserId)) reasons.push('account_identity_mismatch');
-  if (turn.user_id !== pageUserId) reasons.push('not_viewer_user_turn_strict_identity');
+  const validUserIdentity = value => (typeof value === 'number'
+    ? Number.isSafeInteger(value) && value >= 0
+    : typeof value === 'string' && value.trim().length > 0);
+  if (!validUserIdentity(pageUserId) || !validUserIdentity(me.user_id)
+      || me.user_id !== pageUserId) reasons.push('account_identity_mismatch');
+  if (!validUserIdentity(turn.user_id) || turn.user_id !== pageUserId) {
+    reasons.push('not_viewer_user_turn_strict_identity');
+  }
   if (turn.side !== myBattleSide) reasons.push('turn_side_mismatch');
   if (turnKeySides.length !== 1) reasons.push('turn_key_roster_membership_missing_or_ambiguous');
-  else if (turnKeySides[0] !== turn.side || turn.side !== myBattleSide) {
-    reasons.push('turn_key_side_mismatch');
+  else {
+    if (turnKeySides[0] !== turn.side || turn.side !== myBattleSide) {
+      reasons.push('turn_key_side_mismatch');
+    }
+    const rosterUserId = turnKeyRows[0]?.user_id;
+    if (!validUserIdentity(rosterUserId) || rosterUserId !== turn.user_id) {
+      reasons.push('turn_roster_user_identity_mismatch');
+    }
   }
   if (me.alive === false) reasons.push('viewer_not_alive');
   else if (me.alive !== true) reasons.push('viewer_alive_state_unavailable');

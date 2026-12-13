@@ -46,7 +46,7 @@ function battlePayload({ turnNo = 4, lastLogId = SINCE_LOG_ID, newLogs = [], tur
     teams: {
       ally: {
         players_by_num: {
-          '1': { key: ACTOR_BATTLE_KEY, alive: true, hp: 100, hp_max: 100, tokens: 10 }
+          '1': { key: ACTOR_BATTLE_KEY, user_id: PAGE_USER_ID, alive: true, hp: 100, hp_max: 100, tokens: 10 }
         }
       },
       enemy: {
