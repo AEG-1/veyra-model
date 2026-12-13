@@ -483,7 +483,7 @@ async function runScenario({
         return builtInput;
       }
     });
-    if (asyncLifecycle === 'stop_during_submit_boundary') {
+    if (asyncLifecycle === 'stop_during_submit_boundary' || asyncLifecycle === 'navigate_during_submit_boundary') {
       const realTransportFactory = canonicalEngineApi.createGameClientActionTransport
         .bind(canonicalEngineApi);
       const realAutoPlayerFactory = canonicalEngineApi.createGameClientAutoPlayer
@@ -585,7 +585,9 @@ async function runScenario({
         'the replacement shadow session has its own active generation');
     };
 
-    if (asyncLifecycle === 'stop_during_submit_boundary') {
+    if (asyncLifecycle === 'stop_during_submit_boundary'
+        || asyncLifecycle === 'navigate_during_submit_boundary') {
+      const navigationDuringSubmit = asyncLifecycle === 'navigate_during_submit_boundary';
       await waitFor(() => installed.getStatus().lastResult?.status === 'shadow_only',
         'the existing installed-userscript scenario must complete its ordinary GET-only shadow assessment');
       assert.ok(capturedBoundaryTransport,
@@ -595,21 +597,49 @@ async function runScenario({
       await submitBoundaryReached;
       assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
         'the simulated async submit gap has not reached the injected fetch seam');
-      stopButton.click();
+      if (navigationDuringSubmit) {
+        location.href = 'https://demonicscans.org/pvp_battle.php?match_id=7002';
+      } else {
+        stopButton.click();
+      }
       assert.equal(installed.getStatus().shadowRunning, false,
-        'the real installed panel Stop control invalidates the session during the submit gap');
+        navigationDuringSubmit
+          ? 'navigation invalidates the pinned session during the submit gap'
+          : 'the real installed panel Stop control invalidates the session during the submit gap');
+      if (navigationDuringSubmit) {
+        await assert.rejects((async () => {
+          releaseSubmitBoundary();
+          return pendingSubmit;
+        })(), error => {
+          assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
+            'the host page-context guard rejects the stale submit continuation');
+          return true;
+        });
+        await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
+          'navigation during the submit gap publishes only the fixed page-context diagnostic');
+      } else {
+        assert.equal(installed.getStatus().killSwitchEngaged, true,
+          'the real R245 kill switch is engaged before the delayed continuation resumes');
+        releaseSubmitBoundary();
+        await assert.rejects(pendingSubmit, error => {
+          assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
+            'the host session-generation guard rejects the stale submit continuation');
+          return true;
+        });
+      }
       assert.equal(installed.getStatus().killSwitchEngaged, true,
-        'the real R245 transport kill switch is engaged before the delayed continuation resumes');
-      releaseSubmitBoundary();
-      await assert.rejects(pendingSubmit, error => {
-        assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
-          'the host session-generation guard rejects the stale submit continuation');
-        return true;
-      });
+        'Stop or navigation engages and retains the real R245 transport kill switch');
       assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
         'the resumed continuation cannot reach even the same-origin GET sentinel');
       assert.equal(installed.getStatus().requestSent, false,
-        'the stopped continuation reports no action request sent');
+        'the invalidated continuation reports no action request sent');
+      if (navigationDuringSubmit) {
+        assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
+        assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
+          'navigation diagnostics disclose no page URL, match or account values');
+        assert.equal(installed.getStatus().lastResult, null,
+          'navigation during the submit gap cannot retain a prior decision');
+      }
     } else if (asyncLifecycle === 'stop_restart_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the first session must have an unresolved state GET before Stop');
@@ -842,7 +872,8 @@ async function runScenario({
       assert.fail(`unknown async lifecycle scenario: ${asyncLifecycle}`);
     }
 
-    if (asyncLifecycle === 'navigate_during_get' || asyncLifecycle === 'navigate_during_engine_input') {
+    if (asyncLifecycle === 'navigate_during_get' || asyncLifecycle === 'navigate_during_engine_input'
+        || asyncLifecycle === 'navigate_during_submit_boundary') {
       await waitFor(() => installed.getStatus().lastError?.code === 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
         'the installed host must publish its fixed navigation diagnostic');
       assert.equal(installed.getStatus().shadowRunning, false,
@@ -1481,6 +1512,20 @@ async function main() {
   });
   assert.equal(stopDuringSubmitBoundary.fetchCalls.length, 1,
     'the test observes only the real initial battle-state GET; the post-Stop sentinel never fetches');
+
+  // Navigation during the same async gap must trip the page/match pin at the
+  // host-owned fetch seam before even a read-only GET sentinel can run.
+  const navigateDuringSubmitBoundary = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    expectedStatus: 'page_context_changed',
+    asyncLifecycle: 'navigate_during_submit_boundary'
+  });
+  assert.equal(navigateDuringSubmitBoundary.fetchCalls.length, 1,
+    'navigation during submit observes only the initial state GET; the stale continuation never fetches');
 
   // Power Slash is in every canonical class kit. R182 directly covers its
   // 5v5 readiness pairing for the explicitly supplied Rage resource; the
