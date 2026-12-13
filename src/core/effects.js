@@ -1008,16 +1008,42 @@ function markChaos(owner, { evaded = false } = {}) {
 }
 function resolveChaosEruption(owner, enemies, slashBase, turnBonus = 1, { evasionRolls = {} } = {}) {
   if (owner.chaosMarks < 9) return { fired: false, marks: owner.chaosMarks, events: [] };
-  owner.chaosMarks = 0;
+  if (!Array.isArray(enemies)) {
+    throw new TypeError('Chaos Eruption requires an enemy array');
+  }
+  const liveEnemies = enemies.filter(enemy => enemy.alive);
+  const seenTargetIds = new Set();
+  for (const [index, enemy] of liveEnemies.entries()) {
+    const targetId = enemy?.id == null ? '' : String(enemy.id);
+    if (!targetId.trim() || seenTargetIds.has(targetId)) {
+      const error = new TypeError('Chaos Eruption recipients require unique nonempty IDs');
+      error.code = 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID';
+      error.targetIndex = index;
+      error.targetId = targetId || null;
+      throw error;
+    }
+    seenTargetIds.add(targetId);
+  }
+
   const raw = 10 * slashBase * turnBonus * 0.5;
+  owner.chaosMarks = 0;
   owner.chaosRecoveryTurns = Math.max(owner.chaosRecoveryTurns || 0, 10);
   owner.chaosRecoveryChains = owner.chaosRecoveryChains || [];
   owner.chaosRecoveryChains.push({ turns: 10, rate: owner.chaosRecoveryRate == null ? null : owner.chaosRecoveryRate });
   const events = [];
-  for (const enemy of enemies.filter(e => e.alive)) {
-    if (resolveCombatClass(enemy) === 'Assassin' && evasionRolls[String(enemy.id)] === true) {
-      events.push({ source: 'Chaos Eruption', tag: 'eruption', input: raw, blocked: 0, dealt: 0, evaded: true });
-    } else events.push(applyDamage(enemy, raw, { source: 'Chaos Eruption', tag: 'eruption' }));
+  for (const enemy of liveEnemies) {
+    const targetId = String(enemy.id);
+    if (resolveCombatClass(enemy) === 'Assassin' && evasionRolls[targetId] === true) {
+      events.push({
+        source: 'Chaos Eruption', tag: 'eruption', input: raw,
+        blocked: 0, dealt: 0, evaded: true, targetId
+      });
+    } else {
+      events.push({
+        ...applyDamage(enemy, raw, { source: 'Chaos Eruption', tag: 'eruption' }),
+        targetId
+      });
+    }
   }
   return { fired: true, raw, events };
 }
