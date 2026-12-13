@@ -151,9 +151,68 @@ function chooseStrategicMove(input = {}) {
       buildActionValueFeatures(observation, candidate)
   });
 }
+// Hypothesis worlds need to be ranked by mechanics that actually consume
+// their changed combat state. R455's frozen action-value inputs intentionally
+// omit opponent status details, so reusing its learned score here would make
+// Poison/Aegis alternatives score identically. Keep the baseline policy
+// unchanged and expose the deterministic Engine utility as a separate,
+// explicitly heuristic hypothesis scorer.
+function chooseMechanicsMove(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new TypeError('mechanics hypothesis move input must be an object');
+  }
+  if (!Array.isArray(input.legalActions) || input.legalActions.length === 0) {
+    throw new TypeError('mechanics hypothesis chooser requires the caller-verified legal candidate array');
+  }
+  const result = strategicPolicy.chooseStrategicMove({
+    ...input,
+    actionValueModel: null,
+    actionFeatureProvider: null
+  });
+  if (!Array.isArray(result.rankedActions) || result.rankedActions.length !== input.legalActions.length) {
+    throw new TypeError('mechanics hypothesis chooser must score the complete caller-verified candidate array');
+  }
+  const seen = new Set();
+  const rankedActions = result.rankedActions.map(row => {
+    const index = row?._sourceCandidateIndex;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= input.legalActions.length || seen.has(index)) {
+      throw new TypeError('mechanics hypothesis chooser returned an invalid source candidate index');
+    }
+    seen.add(index);
+    // The policy evaluates its normalized copy, but hypothesis aggregation
+    // must see the exact object from the independent current-viewer provider.
+    return { ...row, action: input.legalActions[index] };
+  });
+  if (seen.size !== input.legalActions.length) {
+    throw new TypeError('mechanics hypothesis chooser omitted a caller-verified candidate');
+  }
+  return {
+    ...result,
+    rankedActions,
+    chosenAction: rankedActions[0].action
+  };
+}
 function withPolicySelector(options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('runtime factory options must be an object');
-  return { ...options, chooseMove: typeof options.chooseMove === 'function' ? options.chooseMove : chooseStrategicMove };
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('runtime factory options must be an object');
+  }
+  const configured = { ...options };
+  if (Object.hasOwn(configured, 'hypothesisChooseMove')
+      && typeof configured.hypothesisChooseMove !== 'function') {
+    throw new TypeError('hypothesisChooseMove must be a function when supplied');
+  }
+  if (Object.hasOwn(configured, 'hypothesisScoreBasis')
+      && (typeof configured.hypothesisScoreBasis !== 'string' || !configured.hypothesisScoreBasis.trim())) {
+    throw new TypeError('hypothesisScoreBasis must be a nonempty string when supplied');
+  }
+  if (typeof configured.chooseMove !== 'function') configured.chooseMove = chooseStrategicMove;
+  if (typeof configured.hypothesisChooseMove !== 'function') {
+    configured.hypothesisChooseMove = chooseMechanicsMove;
+    configured.hypothesisScoreBasis = 'deterministic_engine_state_utility_reference';
+  } else if (typeof configured.hypothesisScoreBasis !== 'string') {
+    configured.hypothesisScoreBasis = 'caller_supplied_hypothesis_chooser';
+  }
+  return configured;
 }
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
@@ -167,6 +226,7 @@ module.exports = Object.freeze({
   buildActionValueFeatures,
   assertActorFeatureKnownness,
   chooseStrategicMove,
+  chooseMechanicsMove,
   withPolicySelector,
   getCompactPolicyInfo
 });

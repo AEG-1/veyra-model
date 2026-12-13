@@ -257,6 +257,15 @@ export function createVeyraBrowserShadowHost({
       ? 'mechanics_coverage_incomplete' : 'not_observed';
   }
 
+  // Keep the scorer's semantics visible without reflecting arbitrary
+  // caller-provided text into browser diagnostics.
+  function safeHypothesisScoreBasis(value) {
+    return value === 'deterministic_engine_state_utility_reference'
+      || value === 'same_policy_as_baseline'
+      || value === 'caller_supplied_hypothesis_chooser'
+      ? value : null;
+  }
+
   // Runtime errors can originate in the page-supplied Engine input provider.
   // Forward only bounded symbolic codes from maintained internal contracts;
   // arbitrary caller-provided strings may contain account IDs, URLs or tokens.
@@ -509,6 +518,8 @@ export function createVeyraBrowserShadowHost({
       ? Object.freeze({
         status: safeDiagnosticCode(rawHypothesis.status, 'not_observed'),
         diagnosticCode: hypothesisDiagnosticCode,
+        scenarioScoreBasis: safeHypothesisScoreBasis(
+          rawHypothesis.scenarioScoreBasis ?? rawHypothesisStatus?.scenarioScoreBasis),
         worldCount: Number.isSafeInteger(rawHypothesis.worldCount) ? rawHypothesis.worldCount : null,
         hypothesisSetComplete: rawHypothesis.hypothesisSet?.complete === true,
         probabilitiesAssigned: rawHypothesis.probabilitiesAssigned === true,
@@ -539,6 +550,7 @@ export function createVeyraBrowserShadowHost({
       : Object.freeze({
         status: safeDiagnosticCode(rawHypothesisStatus?.status, 'not_configured'),
         diagnosticCode: hypothesisDiagnosticCode,
+        scenarioScoreBasis: safeHypothesisScoreBasis(rawHypothesisStatus?.scenarioScoreBasis),
         worldCount: null,
         hypothesisSetComplete: false,
         probabilitiesAssigned: false,

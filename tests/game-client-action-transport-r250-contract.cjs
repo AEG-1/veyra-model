@@ -4956,6 +4956,7 @@ async function main() {
     let capturedPoisonHypothesisSet = null;
     let capturedPoisonProviderError = null;
     let capturedPoisonLegalActions = null;
+    const poisonHypothesisWorldTurns = [];
     let poisonSubmitCalls = 0;
     const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -5055,6 +5056,21 @@ async function main() {
           }))
         };
       },
+      hypothesisChooseMove({ state, legalActions }) {
+        const recipient = state.combatants.find(unit => unit.id === 'game-client:ally:2');
+        poisonHypothesisWorldTurns.push(
+          recipient && Object.hasOwn(recipient, 'poisonTurns') ? recipient.poisonTurns : null
+        );
+        const poisoned = Number(recipient?.poisonTurns || 0) > 0;
+        return {
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? (poisoned ? 0.1 : 0.8)
+              : index === 1 ? (poisoned ? 0.8 : 0.2) : 0.05
+          }))
+        };
+      },
+      hypothesisScoreBasis: 'test_poison_sensitive_engine_world_scorer',
       transport: {
         async submit() {
           poisonSubmitCalls += 1;
@@ -5086,8 +5102,15 @@ async function main() {
       'caller_verified_current_viewer_legal_action_set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
-    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
-      'R245 hypothesis ranking maps its result back to the original current-viewer candidate object');
+    assert.deepEqual(poisonHypothesisWorldTurns, [null, 0, 1, 2, 3],
+      'the separate hypothesis scorer receives the baseline, expired and every active remaining-counter world');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
+      'test_poison_sensitive_engine_world_scorer');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
+      'test_poison_sensitive_engine_world_scorer');
+    assert.strictEqual(poisonTransportResult.chosenAction,
+      capturedPoisonLegalActions.length > 1 ? capturedPoisonLegalActions[1] : capturedPoisonLegalActions[0],
+      'the hypothesis scorer may select only an original candidate after comparing its Poison-sensitive world scores');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');

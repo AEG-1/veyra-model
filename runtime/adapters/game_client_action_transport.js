@@ -1366,6 +1366,8 @@ async function runGameClientEngineTurn({
   actionResolvers = {},
   strategyOptions = {},
   chooseMove = defaultChooseStrategicMove,
+  hypothesisChooseMove = chooseMove,
+  hypothesisScoreBasis = 'same_policy_as_baseline',
   hypothesisAnalysisProvider = null,
   transport,
   requireDecisionBindingEcho = true,
@@ -1383,6 +1385,12 @@ async function runGameClientEngineTurn({
   if (typeof engineInputProvider !== 'function') throw new TypeError('engineInputProvider is required to provide the complete native simulator roster and native-ID mappings');
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider must be the current createNativeLegalActionProvider instance');
   if (typeof chooseMove !== 'function') throw new TypeError('chooseMove must be a move-selection function');
+  if (hypothesisAnalysisProvider != null && typeof hypothesisChooseMove !== 'function') {
+    throw new TypeError('hypothesisChooseMove must be a move-selection function when hypothesis analysis is enabled');
+  }
+  if (typeof hypothesisScoreBasis !== 'string' || !hypothesisScoreBasis.trim()) {
+    throw new TypeError('hypothesisScoreBasis must be a nonempty string');
+  }
   if (!transport || typeof transport.submit !== 'function') throw new TypeError('transport must expose submit()');
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
@@ -1675,22 +1683,27 @@ async function runGameClientEngineTurn({
       });
       assertGameClientActionLifecycleActive(shouldContinue);
       if (hypothesisSet?.scenarios?.length >= 2) {
-        const rankedAnalysis = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
-          hypothesisSet,
-          actorId,
-          legalActions,
-          scoreScenario: ({ initialState, legalActions: worldActions }) => chooseMove({
-            ...strategyOptions,
-            state: { combatants: initialState },
+        const rankedAnalysis = {
+          ...LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+            hypothesisSet,
             actorId,
-            legalActions: worldActions,
-            actionResolvers
-          })
-        });
+            legalActions,
+            scoreScenario: ({ initialState, legalActions: worldActions, scenario }) => hypothesisChooseMove({
+              ...strategyOptions,
+              state: { combatants: initialState },
+              actorId,
+              legalActions: worldActions,
+              actionResolvers,
+              hypothesisScenario: scenario
+            })
+          }),
+          scenarioScoreBasis: hypothesisScoreBasis
+        };
         liveHypothesisAnalysisStatus = {
           status: 'evaluated',
           worldCount: rankedAnalysis.worldCount,
           hypothesisSetComplete: rankedAnalysis.hypothesisSet.complete,
+          scenarioScoreBasis: hypothesisScoreBasis,
           sourceCursorStatus: liveEventSummary.cursor.status
         };
         const recommendation = rankedAnalysis.recommendation;
@@ -1817,6 +1830,8 @@ function createGameClientAutoPlayer({
   actionResolvers = {},
   strategyOptions = {},
   chooseMove = defaultChooseStrategicMove,
+  hypothesisChooseMove = chooseMove,
+  hypothesisScoreBasis = 'same_policy_as_baseline',
   hypothesisAnalysisProvider = null,
   transport,
   fetchImpl = globalThis.fetch,
@@ -1927,7 +1942,7 @@ function createGameClientAutoPlayer({
         payload, pageUserId, myBattleSide, pageLayout, isSoloBattle,
         matchId: resolvedMatchId, lastLogId: cursorEvidence.lastLogId, sinceLogId: requestedSinceLogId, expectedTurnNo: turnNo,
         engineInputProvider, legalActionsProvider, actionResolvers, strategyOptions, chooseMove,
-        hypothesisAnalysisProvider, transport, shouldContinue: isActive
+        hypothesisChooseMove, hypothesisScoreBasis, hypothesisAnalysisProvider, transport, shouldContinue: isActive
       });
       if (!isActive()) return;
       lastResult = result;
