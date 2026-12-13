@@ -2988,7 +2988,6 @@ async function main() {
       cost: 0,
       ...descriptorFields
     }];
-    if (typeof descriptorSetup === 'function') descriptorSetup(payload.me.skills[0]);
     payload.teams.ally.players_by_num['1'].advanced_class_name = actorClass;
     for (const [side, count] of [['ally', allyCount], ['enemy', enemyCount]]) {
       const players = payload.teams[side].players_by_num;
@@ -3030,6 +3029,10 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally'
     });
+    // Mutate only after R244 has accepted and projected the original own data
+    // descriptor. This isolates the R385 consumer boundary from R244's
+    // separate accessor rejection and proves R385 rechecks the raw response.
+    if (typeof descriptorSetup === 'function') descriptorSetup(payload.me.skills[0]);
     // Snapshot R422 metadata only after R244 has applied its established
     // source-normalization order, preserving the existing malformed-field
     // diagnostics while proving these values remain observable.
