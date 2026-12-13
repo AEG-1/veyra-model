@@ -262,7 +262,13 @@ function safeClientStateCoercionValue(value, path, seen = new WeakSet(), mode = 
       fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
         itemPath + ' must be a dense own data element', { path: itemPath, valueType: 'sparse_array' });
     }
-    safe.push(safeClientStateCoercionValue(item.value, itemPath, seen, mode));
+    const safeItem = safeClientStateCoercionValue(item.value, itemPath, seen, mode);
+    if (typeof safeItem === 'symbol') {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        itemPath + ' array coercion cannot contain a Symbol value',
+        { path: itemPath, valueType: 'symbol' });
+    }
+    safe.push(safeItem);
   }
   seen.delete(value);
   return safe;
@@ -381,7 +387,7 @@ function readOwnSkillDataField(source, field, index) {
   return {
     present: true,
     value,
-    rawType: value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value
+    rawType: value === null ? 'null' : safeClientStateIsArray(value, fieldPath) ? 'array' : typeof value
   };
 }
 
@@ -444,19 +450,19 @@ function resolveGameClientMatchIdentity(payload, {
   const seasonMatch = readOwnMatchIdentityField(payload, 'season_match', 'season_match', context);
   const match = readOwnMatchIdentityField(payload, 'match', 'match', context);
   if (seasonMatch != null
-      && (typeof seasonMatch !== 'object' || Array.isArray(seasonMatch))) {
+      && (typeof seasonMatch !== 'object' || safeClientStateIsArray(seasonMatch, context + '.season_match'))) {
     fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' season_match must be an object when supplied', {
       field: 'season_match', valueType: typeof seasonMatch
     });
   }
-  if (match != null && (typeof match !== 'object' || Array.isArray(match))) {
+  if (match != null && (typeof match !== 'object' || safeClientStateIsArray(match, context + '.match'))) {
     fail('GAME_CLIENT_MATCH_IDENTITY_INVALID', context + ' match must be an object when supplied', {
       field: 'match', valueType: typeof match
     });
   }
   const candidates = [];
   const addField = (record, key, field) => {
-    if (!record || typeof record !== 'object' || Array.isArray(record)) return;
+    if (!record || typeof record !== 'object' || safeClientStateIsArray(record, context + '.' + key)) return;
     const rawValue = readOwnMatchIdentityField(record, key, field, context);
     if (rawValue !== null && rawValue !== undefined) candidates.push({ field, rawValue });
   };
@@ -737,7 +743,7 @@ function normalizeClientUnitMap(rawMap, side) {
  * enumeration uses the complete same-response roster and canonical rules.
  */
 function normalizeFormationLayout(rawLayout, side) {
-  if (!Array.isArray(rawLayout)) {
+  if (!safeClientStateIsArray(rawLayout, 'formationLayout.' + side)) {
     fail('GAME_CLIENT_FORMATION_LAYOUT_MISSING', `${side} layout must be supplied from the page's ${side.toUpperCase()}_LAYOUT constant`);
   }
   const slots = rawLayout.filter(Boolean).map((slot, index) => {
@@ -768,8 +774,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const me = objectAt(payloadSource.me, 'me');
   const turn = objectAt(payloadSource.turn, 'turn');
   const viewerValue = payloadSource.viewer;
-  const viewer = viewerValue && typeof viewerValue === 'object' && !Array.isArray(viewerValue)
-    ? viewerValue : {};
+  const viewer = viewerValue && typeof viewerValue === 'object'
+    && !safeClientStateIsArray(viewerValue, 'battleState.viewer') ? viewerValue : {};
   const teams = objectAt(payloadSource.teams, 'teams');
 
   const matchSource = snapshotOwnClientStateFields(match,
@@ -792,14 +798,21 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   // malformed supplied layout must not block runtime skill binding or target
   // enumeration, which use the complete server-returned teams roster.
   const normalizeOptionalLayoutDiagnostic = (value, side) => {
-    if (!Array.isArray(value)) return { slots: [], error: null };
-    try { return { slots: normalizeFormationLayout(value, side), error: null }; }
-    catch (error) { return { slots: [], error: String(error?.code || error?.message || error) }; }
+    let isArray;
+    try { isArray = safeClientStateIsArray(value, side + 'Layout'); }
+    catch {
+      return { slots: [], error: 'reflection_error', isArray: false };
+    }
+    if (!isArray) return { slots: [], error: null, isArray: false };
+    try { return { slots: normalizeFormationLayout(value, side), error: null, isArray: true }; }
+    catch {
+      return { slots: [], error: 'malformed_layout', isArray: true };
+    }
   };
   const allyLayoutDiagnostic = normalizeOptionalLayoutDiagnostic(allyLayout, 'ally');
   const enemyLayoutDiagnostic = normalizeOptionalLayoutDiagnostic(enemyLayout, 'enemy');
   const visibleSlots = { ally: allyLayoutDiagnostic.slots, enemy: enemyLayoutDiagnostic.slots };
-  const formationLayoutAvailable = Array.isArray(allyLayout) && Array.isArray(enemyLayout)
+  const formationLayoutAvailable = allyLayoutDiagnostic.isArray && enemyLayoutDiagnostic.isArray
     && allyLayoutDiagnostic.error === null && enemyLayoutDiagnostic.error === null;
   const formationLayoutErrors = { ally: allyLayoutDiagnostic.error, enemy: enemyLayoutDiagnostic.error };
   const pageModeDiagnosticAvailable = typeof isSoloBattle === 'boolean';
@@ -813,7 +826,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     }
     requireBoolean(source[field], path);
   }
-  if (!Array.isArray(meSource.skills)) {
+  if (!safeClientStateIsArray(meSource.skills, 'me.skills')) {
     fail('GAME_CLIENT_SKILL_ARRAY_MISSING', 'me.skills must be an array');
   }
   const meUserId = nonEmpty(clientStateIdentityText(meSource.user_id, 'me.user_id'), 'me.user_id');
@@ -1062,7 +1075,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     clientActionCandidates,
     stream: {
       lastLogId: payloadSource.last_log_id == null ? null : clientStateNumber(payloadSource.last_log_id, 'last_log_id', { integer: true, min: 0 }),
-      newLogsCount: Array.isArray(payloadSource.new_logs)
+      newLogsCount: safeClientStateIsArray(payloadSource.new_logs, 'battleState.new_logs')
         ? readOwnClientStateField(payloadSource.new_logs, 'length', 'new_logs.length').value : null
     }
   };
