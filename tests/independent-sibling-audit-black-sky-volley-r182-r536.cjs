@@ -143,7 +143,8 @@ function cast(rig,seed){
  return {owner,enemies,result,rainEvents:result.riderEvents.filter(e=>e.effect==='black_sky_rain')};
 }
 const rig=makeRosterWithOwner();
-rig[1].poisonTurns=2; // poisoned at cast; later cleared before the first tick
+rig[1].poisoned=true;
+delete rig[1].poisonTurns; // legacy boolean-only status is explicit, but has no DOT clock
 const firstCast=cast(rig,53620);
 assert.equal(firstCast.result.damage.evasion.triggered,false);
 assert.ok(firstCast.result.damage.target.dealt>0);
@@ -175,7 +176,7 @@ assert.ok(secondCast.owner.blackSkyRainQueue.every(x=>x.turnsRemaining===2));
 
 // Poison is read at tick time, not frozen into the stored base damage:
 // enemy-1 is cleansed after cast; enemy-2 becomes poisoned after cast.
-rig[1].poisonTurns=0;
+rig[1].poisoned=false;
 rig[2].poisonTurns=3;
 const lifecycle=api.nativeTurnPreparation.createNativeTurnLifecycle();
 const firstStart=lifecycle.prepareActorTurn(rig,firstCast.owner.id);
