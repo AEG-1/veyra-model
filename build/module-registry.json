@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 165422,
-      "sha256": "7e299203551b2533b3e7c35ec2a6a64b18b2ffcdb3ecc749dbeaa981440e777e"
+      "bytes": 169413,
+      "sha256": "e77fa6e4d6e77b4d43dafd46726db9b0fb26852b1de0107b47efc9619342e40c"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 94385,
-      "sha256": "523ef5efa3f3512639605b24629f62cd8f5e0f3e1c9e68632f53f7362cd93fef"
+      "bytes": 94311,
+      "sha256": "40c4a3abc12832b379f2917943d49b88105545427cdd6bf6f57d2fcb83a72338"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -306,8 +306,8 @@
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 74565,
-      "sha256": "8a1419f5cbe235411be211b7cfdc30424f8ca89b840ca2f2a89b5842e91ff8b1"
+      "bytes": 75020,
+      "sha256": "4e6f5d924c221bb8cd01b3567e098bc9b8bd6314181fc68f5d622b765959e352"
     },
     {
       "id": "src/core/random_triggers.js",
@@ -439,8 +439,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 32752,
-      "sha256": "aecefd1e7ba446cd98aabc2c4ce9e3e41fa4d89e5ccdf4756f7807192059e462"
+      "bytes": 32764,
+      "sha256": "ecfe8c900f5798122eda0ae752644b7cecf24b130c263f7237f888080dd46d96"
     },
     {
       "id": "src/strategy/strategic_policy.js",
@@ -460,8 +460,8 @@
       "id": "src/strategy/strategic_value_features.js",
       "oldId": "src/strategic_value_features.js",
       "type": "js",
-      "bytes": 34231,
-      "sha256": "273fa526c55db514142181e66d1439a409c5444c0ae1b403962f0523df421aa3"
+      "bytes": 35980,
+      "sha256": "1e8b9507b7fb0a1c2d81beb6e94b67c34a82c03ddae095b37948dcb91223db10"
     },
     {
       "id": "src/strategy/strategic_value_observation.js",

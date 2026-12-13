@@ -304,6 +304,125 @@ async function main() {
       'boolean-only Poison fallback must retain its existing active/inactive behavior');
   }
 
+  // The legacy boolean-only source is active status, but it carries no
+  // duration clock. It affects status-gated mechanics without inventing DOT
+  // ticks or an owner-turn expiry.
+  const booleanOnlyActive = makeCombatant('boolean-only-active-generic-heal', 'ally', {
+    hp: 200, className: 'Paladin', poisoned: true
+  });
+  const booleanOnlyGenericHeal = api.effects.applyHeal(booleanOnlyActive, 100);
+  assert.equal(booleanOnlyGenericHeal.healed, 50,
+    'generic healing honors an explicit boolean-only active Poison status');
+  const booleanOnlyFinalWishTarget = makeCombatant('boolean-only-final-wish', 'enemy', {
+    hp: 1000, maxHP: 1000, className: 'Paladin', poisoned: true
+  });
+  const booleanOnlyFinalWish = api.effects.finalWishBurst(booleanOnlyFinalWishTarget);
+  assert.equal(booleanOnlyFinalWish.triggered, true,
+    'Final Wish recognizes active boolean-only Poison without requiring an invented duration');
+  assert.equal(booleanOnlyFinalWish.input, 20);
+
+  const unknownDurationPoison = makeCombatant('boolean-only-unknown-duration', 'enemy', {
+    hp: 1000, maxHP: 1000, className: 'Paladin', poisoned: true
+  });
+  const unknownDurationHP = unknownDurationPoison.hp;
+  assert.deepEqual(api.effects.tickStartOfOwnerTurn(unknownDurationPoison), [],
+    'boolean-only Poison cannot create a DOT tick without a source-backed turn counter');
+  assert.equal(unknownDurationPoison.hp, unknownDurationHP);
+  assert.equal(Object.hasOwn(unknownDurationPoison, 'poisonTurns'), false);
+  api.effects.advanceOwnerTurn(unknownDurationPoison);
+  assert.equal(unknownDurationPoison.poisoned, true,
+    'owner-turn advancement cannot expire a boolean-only status without a modeled clock');
+
+  // When the Engine applies an explicit duration to a boolean-only combatant,
+  // it creates the counter and synchronizes the compatibility flag through
+  // the recipient's tick and owner-end lifecycle.
+  const legacyLifecycle = makeCombatant('boolean-only-poison-lifecycle', 'enemy', {
+    hp: 1000, maxHP: 1000, className: 'Paladin', poisoned: false
+  });
+  api.effects.addPoison(legacyLifecycle, 1);
+  assert.equal(legacyLifecycle.poisonTurns, 1);
+  assert.equal(legacyLifecycle.poisoned, true);
+  const legacyLifecycleTicks = api.effects.tickStartOfOwnerTurn(legacyLifecycle);
+  assert.equal(legacyLifecycleTicks.some(event => event.tag === 'poison_tick'), true);
+  assert.equal(legacyLifecycle.hp, 990);
+  api.effects.advanceOwnerTurn(legacyLifecycle);
+  assert.equal(legacyLifecycle.poisonTurns, 0);
+  assert.equal(legacyLifecycle.poisoned, false,
+    'a counter expiry must clear the compatibility boolean in the same state transition');
+  legacyLifecycle.hp = 500;
+  const legacyHealAfterExpiry = api.effects.applyHeal(legacyLifecycle, 100);
+  assert.equal(legacyHealAfterExpiry.healed, 100);
+  const skillHealAfterExpiry = api.effects.applySkillHeal(legacyLifecycle, {
+    healMultiplier: 1, healMultiplierComplete: true, healMultiplierStage: 'pre_poison'
+  });
+  assert.equal(skillHealAfterExpiry.poisonReduced, false);
+
+  // Extending Poison retains the longer Engine duration and keeps both
+  // explicit representations consistent; an existing contradiction is never
+  // silently repaired by a new application.
+  api.effects.addPoison(legacyLifecycle, 3);
+  api.effects.addPoison(legacyLifecycle, 1);
+  assert.equal(legacyLifecycle.poisonTurns, 3);
+  assert.equal(legacyLifecycle.poisoned, true);
+  const conflictingAddPoison = makeCombatant('conflicting-add-poison', 'enemy', {
+    className: 'Paladin', poisoned: false
+  });
+  conflictingAddPoison.poisonTurns = 1;
+  const conflictingAddBefore = structuredClone(conflictingAddPoison);
+  assert.throws(() => api.effects.addPoison(conflictingAddPoison, 2),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_CONFLICT');
+  assert.deepEqual(conflictingAddPoison, conflictingAddBefore,
+    'a new Poison application must not hide conflicting pre-existing status state');
+  const malformedLegacyPoison = makeCombatant('malformed-legacy-poison', 'enemy', {
+    className: 'Paladin', poisoned: 'true'
+  });
+  assert.throws(() => api.effects.addPoison(malformedLegacyPoison, 2),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID');
+  assert.equal(Object.hasOwn(malformedLegacyPoison, 'poisonTurns'), false);
+  assert.equal(malformedLegacyPoison.poisoned, 'true');
+
+  // A named cleanse clears both clock and compatibility projection.
+  const poisonCleanseOwner = makeCombatant('poison-cleanse-owner', 'ally', {
+    className: 'Saint'
+  });
+  const booleanOnlyCleanseTarget = makeCombatant('poison-cleanse-target', 'ally', {
+    className: 'Paladin', poisoned: true
+  });
+  api.effects.addPoison(booleanOnlyCleanseTarget, 2);
+  const poisonCleanse = api.effects.applyBlessedRecoveryCleanseOutcome(
+    poisonCleanseOwner, booleanOnlyCleanseTarget, 'Poison'
+  );
+  assert.equal(poisonCleanse.removed.turns, 2);
+  assert.equal(booleanOnlyCleanseTarget.poisonTurns, 0);
+  assert.equal(booleanOnlyCleanseTarget.poisoned, false);
+
+  // Black Sky Volley reads the same compatibility status for its Poison rider.
+  const rainOwner = makeCombatant('boolean-only-rain-owner', 'ally', { className: 'Archer' });
+  const rainTarget = makeCombatant('boolean-only-rain-target', 'enemy', {
+    hp: 1000, maxHP: 1000, className: 'Paladin', poisoned: true
+  });
+  const rainCast = api.effects.addRain(rainOwner, rainTarget, 100, {
+    turns: 1, poisonedMultiplier: 1.5, applyImmediately: true
+  });
+  assert.equal(rainCast.immediate.input, 150);
+  const rainTick = api.effects.tickBlackSkyRainWhenDue(rainOwner, [rainOwner, rainTarget]);
+  assert.equal(rainTick[0].input, 150);
+  const malformedRainOwner = makeCombatant('malformed-rain-owner', 'ally', { className: 'Archer' });
+  const malformedRainTarget = makeCombatant('malformed-rain-target', 'enemy', {
+    className: 'Paladin', poisoned: false
+  });
+  malformedRainTarget.poisonTurns = 1;
+  malformedRainOwner.blackSkyRainQueue = [{
+    targetId: 'preexisting-rain', damage: 40, turnsRemaining: 1, poisonedMultiplier: 1.5
+  }];
+  const queuedRainBefore = structuredClone(malformedRainOwner.blackSkyRainQueue);
+  assert.throws(
+    () => api.effects.addRain(malformedRainOwner, malformedRainTarget, 100),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_CONFLICT'
+  );
+  assert.deepEqual(malformedRainOwner.blackSkyRainQueue, queuedRainBefore,
+    'invalid target Poison state must reject before mutating the caster rain queue');
+
   // Missing state-derived multiplier fails closed before the caller's roster
   // is committed; no neutral multiplier is silently substituted.
   const blockedActor = makeCombatant('blocked-heal-actor', 'ally', { className: 'Cleric' });
