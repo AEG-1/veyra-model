@@ -3171,6 +3171,7 @@ async function main() {
   // decide whether the skill is affordable.
   let resourceCostGetterCalls = 0;
   const accessorCost = assessR385Resource({
+    resource_cost: 5,
     requires_full_resource: 0
   }, { resource: 5, resourceMax: 100 }, 'Slash', {
     isolateR385DescriptorBoundary: true,
