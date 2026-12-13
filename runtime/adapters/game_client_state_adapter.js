@@ -1254,7 +1254,8 @@ function buildGameClientNativeEngineInput({
           'same-response battle keys must be unique across both teams');
       }
       const slot = nonEmpty(unit.slot, side + ' roster slot');
-      const rawRow = objectAt(rawPlayers[slot], 'teams.' + side + '.players_by_num.' + slot);
+      const rowPath = 'teams.' + side + '.players_by_num.' + slot;
+      const rawRow = objectAt(rawPlayers[slot], rowPath);
       const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
       if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
