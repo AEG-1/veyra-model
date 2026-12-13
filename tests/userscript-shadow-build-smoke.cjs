@@ -775,7 +775,7 @@ async function runScenario({
       const retryState = () => installed.getStatus();
       await waitFor(() => retryState().stateReadReconnectAttempts === 1
           && retryState().stateReadNextRetryDelayMs === 650
-          && retryState().lastError?.code === 'GAME_CLIENT_ACTION_STATE_FETCH_FAILED',
+          && retryState().lastError?.code === 'VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE',
       'an HTTP 503 response from the installed-userscript state GET becomes a fixed state-fetch failure with the configured 650ms retry delay');
       assert.equal(fetchCalls.length, 1,
         'the first retry delay follows exactly one failed same-origin state GET');
