@@ -904,6 +904,85 @@ async function main() {
     'ambiguous overlapping Revive expiry must fail before target or clock mutation');
 
 
+  // R400 death cleanup: a shield-bypassing lethal hit retires a positive
+  // Revive residual only when the shield ledger proves that Revive is the
+  // isolated source. The dead recipient can then be revived again before
+  // taking another owner turn.
+  const isolatedReviveDeathTarget = makeCombatant('isolated-revive-death-cleanup', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  const isolatedReviveGrant = api.effects.reviveUnit(isolatedReviveDeathTarget);
+  assert.equal(isolatedReviveGrant.revived, true);
+  assert.equal(isolatedReviveDeathTarget.hp, 100);
+  assert.equal(isolatedReviveDeathTarget.shield, 100);
+  assert.equal(isolatedReviveDeathTarget.reviveShieldAmount, 100);
+  assert.equal(isolatedReviveDeathTarget.reviveShieldTurns, 1);
+  const isolatedReviveLethal = api.effects.applyDamage(isolatedReviveDeathTarget, 100, {
+    ignoreShield: true,
+    source: 'r400-isolated-revive-shield-piercing-lethal',
+    tag: 'death_test'
+  });
+  assert.equal(isolatedReviveLethal.killed, true);
+  assert.equal(isolatedReviveDeathTarget.alive, false);
+  assert.equal(isolatedReviveLethal.reviveShieldClockClearedOnDeath, true);
+  assert.equal(isolatedReviveLethal.reviveShieldLayerClearedOnDeath, true);
+  assert.equal(isolatedReviveLethal.reviveShieldAmountClearedOnDeath, 100);
+  assert.equal(isolatedReviveLethal.reviveShieldDeathCleanupUnresolved, false);
+  assert.equal(isolatedReviveDeathTarget.shield, 0);
+  assert.equal(isolatedReviveDeathTarget.reviveShieldAmount, 0);
+  assert.equal(isolatedReviveDeathTarget.reviveShieldTurns, 0);
+  const isolatedFreshRevive = api.effects.reviveUnit(isolatedReviveDeathTarget);
+  assert.equal(isolatedFreshRevive.revived, true,
+    'an isolated positive residual is cleared on death, permitting a fresh Revive before another owner turn');
+  assert.equal(isolatedReviveDeathTarget.hp, 100);
+  assert.equal(isolatedReviveDeathTarget.shield, 100);
+  assert.equal(isolatedReviveDeathTarget.reviveShieldTurns, 1);
+
+  // A shield-bypassing lethal hit cannot assign an extra generic residual to
+  // the Revive layer. Preserve the mixed aggregate and refuse owner-turn
+  // expiry before changing any target or clock field.
+  const overlappingReviveDeathTarget = makeCombatant('overlapping-revive-death-cleanup', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin'
+  });
+  assert.equal(api.effects.reviveUnit(overlappingReviveDeathTarget).revived, true);
+  overlappingReviveDeathTarget.shield += 25;
+  const overlappingReviveLethal = api.effects.applyDamage(overlappingReviveDeathTarget, 100, {
+    ignoreShield: true,
+    source: 'r400-overlapping-revive-shield-piercing-lethal',
+    tag: 'death_test'
+  });
+  assert.equal(overlappingReviveLethal.killed, true);
+  assert.equal(overlappingReviveDeathTarget.alive, false);
+  assert.equal(overlappingReviveLethal.reviveShieldClockClearedOnDeath, false);
+  assert.equal(overlappingReviveLethal.reviveShieldLayerClearedOnDeath, false);
+  assert.equal(overlappingReviveLethal.reviveShieldDeathCleanupUnresolved, true);
+  assert.equal(overlappingReviveDeathTarget.shield, 125);
+  assert.equal(overlappingReviveDeathTarget.reviveShieldAmount, 100);
+  assert.equal(overlappingReviveDeathTarget.reviveShieldTurns, 1);
+  const overlappingReviveDeathBeforeOwnerEnd = structuredClone(overlappingReviveDeathTarget);
+  assert.throws(
+    () => api.effects.advanceOwnerTurn(overlappingReviveDeathTarget),
+    error => error.code === 'STRATEGY_REVIVE_SHIELD_LAYER_OVERLAP_UNRESOLVED'
+  );
+  assert.deepEqual(overlappingReviveDeathTarget, overlappingReviveDeathBeforeOwnerEnd,
+    'unclassified aggregate residual must survive the lethal path and fail expiry atomically');
+
+  // An imported dead state with a depleted-but-active Revive clock cannot be
+  // treated as a fresh grant: regrant would silently reset an unresolved
+  // recipient-owner-turn duration.
+  const depletedPriorReviveClockTarget = makeCombatant('depleted-prior-revive-clock', 'ally', {
+    hp: 0, maxHP: 1000, className: 'Paladin',
+    reviveShieldAmount: 0, reviveShieldTurns: 1
+  });
+  const depletedPriorReviveClockBefore = structuredClone(depletedPriorReviveClockTarget);
+  assert.throws(
+    () => api.effects.reviveUnit(depletedPriorReviveClockTarget),
+    error => error.code === 'STRATEGY_REVIVE_REGRANT_UNRESOLVED'
+  );
+  assert.deepEqual(depletedPriorReviveClockTarget, depletedPriorReviveClockBefore,
+    'a depleted active Revive clock must reject regrant without mutation');
+
+
   // Direct public-helper rate contract: the 10% defaults apply only when
   // properties are absent. Own finite numeric rates are accepted, while
   // booleans, coercible strings, null/undefined, range errors and inherited
