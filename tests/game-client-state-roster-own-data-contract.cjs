@@ -239,7 +239,7 @@ for (const [field, path] of [
   const counter = { count: 0 };
   payload.teams[field === 'key' ? 'ally' : 'enemy'].players_by_num['1'][field] =
     coercionSentinel(counter, field);
-  assertRefused(payload, path, field === 'alive' ? 'object' : 'custom_coercion');
+  assertRefused(payload, path, 'object');
   assert.equal(counter.count, 0, field + ' coercion hook must not execute');
 }
 {
@@ -248,7 +248,7 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     label: coercionSentinel(counter, 'effect label')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'custom_coercion');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].label', 'object');
   assert.equal(counter.count, 0, 'effect label coercion hook must not execute');
 }
 {
@@ -257,8 +257,26 @@ for (const [field, path] of [
   payload.teams.enemy.players_by_num['1'].effects = [{
     turns: coercionSentinel(counter, 'effect turns')
   }];
-  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'custom_coercion');
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects[0].turns', 'object');
   assert.equal(counter.count, 0, 'effect turns coercion hook must not execute');
+}
+
+// An ordinary-looking Proxy cannot smuggle executable coercion through
+// a get trap. Non-array objects are rejected before any conversion access.
+{
+  let coercionGets = 0;
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'].role = new Proxy({}, {
+    get(_target, key) {
+      if (key === Symbol.toPrimitive || key === 'toString' || key === 'valueOf') {
+        coercionGets += 1;
+        return () => 'Mage';
+      }
+      return undefined;
+    }
+  });
+  assertRefused(payload, 'teams.enemy.players_by_num.1.role', 'object');
+  assert.equal(coercionGets, 0, 'Proxy coercion get trap must not execute');
 }
 
 // Revoked proxies make Array.isArray throw. Normalize those failures at
@@ -315,6 +333,30 @@ for (const [target, path] of [
   payload.teams.enemy.players_by_num['1'] = row;
   assertRefused(payload, 'teams.enemy.players_by_num.1.key', 'reflection_error');
   assert.equal(descriptorTraps, 1);
+}
+
+// A reflection trap may throw a hostile object. Error normalization must
+// never read its properties while producing the fixed source-field diagnostic.
+{
+  let thrownCodeReads = 0;
+  const hostileThrownValue = new Proxy({}, {
+    get(_target, key) {
+      if (key === 'code') {
+        thrownCodeReads += 1;
+        throw new Error('thrown error code must not be inspected');
+      }
+      return undefined;
+    }
+  });
+  const row = new Proxy(battlePayload().teams.enemy.players_by_num['1'], {
+    getPrototypeOf() {
+      throw hostileThrownValue;
+    }
+  });
+  const payload = battlePayload();
+  payload.teams.enemy.players_by_num['1'] = row;
+  assertRefused(payload, 'teams.enemy.players_by_num.1.effects', 'reflection_error');
+  assert.equal(thrownCodeReads, 0, 'arbitrary thrown value properties must not be read');
 }
 
 // Required alive presence keeps its established diagnostic, while genuinely
