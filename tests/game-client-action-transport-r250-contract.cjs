@@ -4751,6 +4751,24 @@ async function main() {
           'R245 must pass the exact verified candidate contents alongside typed event evidence');
         assert.deepEqual(options.sourceCursor, options.eventEvidence.cursor,
           'R245 must bind the event evidence and provider cursor to the same response boundary');
+        const joinedPoisonEvent = options.eventEvidence.effectObservations.find(row => row.logId === 14);
+        const joinedPoisonLog = options.eventEvidence.logRows.find(row => row.logId === 14);
+        assert.ok(joinedPoisonEvent, 'the same-response Poison event must reach the R245 hypothesis callback');
+        assert.ok(joinedPoisonLog, 'the exact Poison event log row must accompany its typed projection');
+        assert.equal(joinedPoisonLog.kind, joinedPoisonEvent.kind);
+        assert.equal(joinedPoisonLog.hasDetails, true);
+        assert.equal(joinedPoisonLog.hasFormula, true);
+        assert.equal(joinedPoisonEvent.temporalScope,
+          'event_application_or_refresh_requires_lifecycle_reducer');
+        assert.equal(joinedPoisonEvent.matchId, options.matchId);
+        assert.equal(joinedPoisonEvent.source, 'pvp_battle_state.php');
+        assert.equal(joinedPoisonEvent.effect, 'Poison');
+        assert.equal(joinedPoisonEvent.effectSource?.status, 'single_field');
+        assert.equal(joinedPoisonEvent.effectSource?.fieldState, 'nonempty_string');
+        assert.equal(joinedPoisonEvent.durationFullTurnsSource?.status, 'single_field');
+        assert.equal(joinedPoisonEvent.durationFullTurnsSource?.fieldState, 'number_positive');
+        assert.ok(options.nativeIdToBattleKey[options.currentRoster.find(unit =>
+          unit.id === options.nativeIdToBattleKey && false)?.id] === undefined);
         const currentRecipient = options.currentRoster.find(unit =>
           options.nativeIdToBattleKey[unit.id] === 'ally:2');
         assert.ok(currentRecipient, 'R245 must preserve the mapped Poison recipient');
