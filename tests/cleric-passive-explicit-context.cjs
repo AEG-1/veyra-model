@@ -82,8 +82,8 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
 
 // Explicit negative trigger contexts are valid observations, but do not heal.
 for (const [index, options] of [
-  [{ mirror: true, incomingDamage: 10 }],
-  [{ mirror: false, incomingDamage: 0 }]
+  { mirror: true, incomingDamage: 10 },
+  { mirror: false, incomingDamage: 0 }
 ].entries()) {
   const defender = makeCombatant('passive-noop-' + index, 'ally', 'Cleric');
   const before = structuredClone(defender);
