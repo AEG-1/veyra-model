@@ -396,17 +396,52 @@ function resolveAttackResourceTransition(args, canonical) {
     `R182 exact 5v5 non-ultimate action/resource pair: ${skill.name}/${actor.advancedResourceName}; +25 meter transition with no full-meter consumption` };
 }
 
+function ownHealInput(source, field) {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return { present: false, value: undefined };
+  }
+  const descriptor = Object.getOwnPropertyDescriptor(source, field);
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    // Inherited and accessor-backed values are not source observations. Do not
+    // invoke a getter while deciding whether a live Heal candidate is complete.
+    return { present: false, value: undefined };
+  }
+  return { present: true, value: descriptor.value };
+}
+
 function buildHealEnvelope(args, binding, canonical) {
   const { actor, skill, context = {} } = args;
   const inputs = exactActorLedger(actor, context);
   if (skill.kind !== 'heal' || canonical.kind !== 'heal') inputs.push('canonicalHealKind');
   if (!actor || !classesForSkill('Heal').includes(actor.class)) inputs.push('canonicalHealClassMembership');
   if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) inputs.push('canonicalHealTokenCost');
-  if (!actor || typeof actor.healMultiplier !== 'number' || !Number.isFinite(actor.healMultiplier)
-      || actor.healMultiplier <= 0) inputs.push('eventTimeHealMultiplier');
-  if (!actor || actor.healMultiplierComplete !== true) inputs.push('healMultiplierCompleteness');
-  if (!actor || actor.healMultiplierStage !== 'pre_poison') inputs.push('healMultiplierStagePrePoison');
-  if (!actor || typeof actor.healMultiplierEvidence !== 'string' || !actor.healMultiplierEvidence.trim()) {
+
+  // The event-time multiplier is a caller-supplied source contract, not a
+  // value synthesized by the current-client adapter. Require own data fields
+  // and read each exactly once so prototype/accessor values cannot masquerade
+  // as complete source evidence. This descriptor check does not authorize or
+  // infer a multiplier; absent R244 inputs remain unresolved.
+  const multiplierField = ownHealInput(actor, 'healMultiplier');
+  const completeField = ownHealInput(actor, 'healMultiplierComplete');
+  const stageField = ownHealInput(actor, 'healMultiplierStage');
+  const evidenceField = ownHealInput(actor, 'healMultiplierEvidence');
+  const healMultiplier = multiplierField.value;
+  const healMultiplierComplete = completeField.value;
+  const healMultiplierStage = stageField.value;
+  const healMultiplierEvidence = evidenceField.value;
+
+  if (!multiplierField.present || typeof healMultiplier !== 'number'
+      || !Number.isFinite(healMultiplier) || healMultiplier <= 0) {
+    inputs.push('eventTimeHealMultiplier');
+  }
+  if (!completeField.present || healMultiplierComplete !== true) {
+    inputs.push('healMultiplierCompleteness');
+  }
+  if (!stageField.present || healMultiplierStage !== 'pre_poison') {
+    inputs.push('healMultiplierStagePrePoison');
+  }
+  if (!evidenceField.present || typeof healMultiplierEvidence !== 'string'
+      || !healMultiplierEvidence.trim()) {
     inputs.push('healMultiplierSourceEvidence');
   }
   if (inputs.length) return Shared.unresolved(binding, inputs,
@@ -416,14 +451,14 @@ function buildHealEnvelope(args, binding, canonical) {
     turnBonus: 1,
     resourceTransition: null,
     tokenTransition: tokenTransition(actor, canonical.cost),
-    healMultiplier: actor.healMultiplier,
+    healMultiplier,
     healMultiplierComplete: true,
     healMultiplierStage: 'pre_poison',
     evidence: {
       turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
       resourceTransition: 'R189 Heal rule: no advanced-resource transition',
       tokenTransition: 'canonical skill_book.json: Heal costs 5 tokens; capture cost rows are diagnostics only',
-      healMultiplier: actor.healMultiplierEvidence.trim()
+      healMultiplier: healMultiplierEvidence.trim()
     }
   };
 }
