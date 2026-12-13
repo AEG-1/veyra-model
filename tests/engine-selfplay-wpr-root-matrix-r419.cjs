@@ -639,7 +639,7 @@ test('V2 WPR subgroup evaluation isolates one-class and constant-score strata wi
     index => ({ y: index % 2, p: index % 2 ? 0.8 : 0.2 }));
   const stratumIds = [singleClassId, constantScoreId, descriptiveOnlyId];
   const manifestCore = {
-    predeclaredStrataIds: stratumIds,
+    predeclaredStrataIds: stratumIds.slice().sort(),
     finalHoldoutSplitSha256: splitSha256,
     predeclaredBeforeFinalHoldout: true,
     allApplicableStrataEnumerated: true,
