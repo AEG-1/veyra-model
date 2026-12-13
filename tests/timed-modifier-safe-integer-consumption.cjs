@@ -52,6 +52,121 @@ for (const turns of [2 ** 53, 2 ** 54]) {
     'a later invalid timer must not partially consume an earlier valid timer');
 }
 
+// Recipient-owned rows still expire only at their owner's end; applier-owned
+// rows retain their full duration until advanceApplierAction().
+{
+  const target = fighter('timed-recipient-owner-clock', 'ally', [
+    timedRow(2, null),
+    timedRow(3, 'other-caster')
+  ]);
+  api.effects.advanceOwnerTurn(target);
+  assert.equal(target.effects.length, 2);
+  assert.equal(target.effects[0].turns, 1);
+  assert.equal(target.effects[1].turns, 3);
+  api.effects.advanceOwnerTurn(target);
+  assert.deepEqual(target.effects, [target.effects.find(row => row.applierId === 'other-caster')]);
+  assert.equal(target.effects[0].turns, 3);
+}
+
+// Unsafe recipient-owned clocks are rejected before any other owner-end
+// countdown, DoT phase flag, Burn latch or shield clock can mutate.
+for (const turns of [2 ** 53, 2 ** 54]) {
+  const target = fighter('timed-recipient-owner-unsafe-' + String(turns), 'ally', [
+    timedRow(turns, null)
+  ]);
+  target.burnTurns = 2;
+  target.burnDamagePenaltyActive = true;
+  target.burnActionPending = true;
+  target.miracleThreadHealCut = 2;
+  target.oathShieldCooldown = 2;
+  target.dotOwnerStartTicksApplied = true;
+  const before = structuredClone(target);
+
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.unitIndex === 0
+      && error.effectIndex === 0
+      && error.field === 'turns'
+      && error.reason === 'not_nonnegative_safe_integer');
+  assert.deepEqual(target, before,
+    'unsafe recipient-owned timer must reject before any other owner-end state changes');
+}
+
+// Recipient-owned accessors are rejected without getter calls or owner-end mutation.
+{
+  const target = fighter('timed-recipient-owner-accessor', 'ally', [timedRow(2, null)]);
+  let getterCalls = 0;
+  Object.defineProperty(target.effects[0], 'turns', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 2; }
+  });
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.field === 'turns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.burnTurns, before.burnTurns);
+  assert.equal(target.miracleThreadHealCut, before.miracleThreadHealCut);
+  assert.equal(target.dotOwnerStartTicksApplied, before.dotOwnerStartTicksApplied);
+}
+
+// Inherited recipient-owned duration state is never consumed.
+{
+  const target = fighter('timed-recipient-owner-inherited', 'ally');
+  let getterCalls = 0;
+  const row = { key: 'attack_core', multiplier: 0.8, source: 'test', applierId: null };
+  const prototype = Object.create(Object.getPrototypeOf(row));
+  Object.defineProperty(prototype, 'turns', {
+    configurable: true, get() { getterCalls += 1; return 2; }
+  });
+  Object.setPrototypeOf(row, prototype);
+  target.effects = [row];
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.field === 'turns' && error.reason === 'inherited');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.effects[0], row);
+  assert.equal(target.burnTurns, 0);
+}
+
+// Read-only recipient-owned counters reject before any owner-end mutation.
+{
+  const target = fighter('timed-recipient-owner-readonly', 'ally', [timedRow(2, null)]);
+  Object.defineProperty(target.effects[0], 'turns', {
+    configurable: true, enumerable: true, writable: false, value: 2
+  });
+  const before = structuredClone(target);
+  assert.throws(() => api.effects.advanceOwnerTurn(target), error =>
+    error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+      && error.field === 'turns' && error.reason === 'not_writable');
+  assert.deepEqual(target, before);
+}
+
+// The existing detached Engine preview must also reject imported recipient-owned
+// unsafe rows before the actual attack exchange mutates either participant.
+{
+  const attackerId = 'timed-engine-recipient-owned-attacker';
+  const attacker = fighter(attackerId, 'ally', [{
+    key: 'attack_core', multiplier: 0.80, turns: 2 ** 53,
+    source: 'imported-recipient-owned', applierId: null
+  }]);
+  const defender = fighter('timed-engine-recipient-owned-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Slash' },
+    eventKey: 'timed-engine-recipient-owned-duration',
+    rng: new api.triggers.RandomStream(56302),
+    procConfig: [],
+    combatants: [attacker, defender],
+    resourceTransition: null,
+    riderOutcomes: {}
+  }), error => error?.code === 'STRATEGY_TIMED_MODIFIER_STATE_INVALID'
+    && error.field === 'turns' && error.reason === 'not_nonnegative_safe_integer');
+  assert.deepEqual([attacker, defender], before,
+    'recipient-owned imported timer must reject before the original attack exchange mutates');
+}
+
 // Accessor-backed counters are rejected without invoking their getter.
 {
   const target = fighter('timed-accessor-counter', 'enemy');

@@ -3300,6 +3300,11 @@ function advanceOwnerTurn(unit) {
   const bleedStacksAfter = dotOwnerTurnWasPrepared && bleedTurnsBefore > 0 && bleedTurnsAfter === 0
     ? 0 : bleedStacksBefore;
   const tauntStateBefore = validateTauntState(unit, `combatant ${unit.id || 'unknown'}`);
+  // Recipient-owned timed modifiers (notably Critical/Varkhoryn Curse) expire
+  // at this owner-end boundary. Snapshot the parent array, every row slot and
+  // every duration before Poison/Burn/Bleed/Miracle Thread/taunt/shield state
+  // can change, so an imported unsafe clock cannot leave a partially ended turn.
+  const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
   }
@@ -3376,10 +3381,13 @@ function advanceOwnerTurn(unit) {
   } else {
     unit.partyArmorPenSkipNextOwnerEnd = false;
   }
-  if (Array.isArray(unit.effects)) {
-    // Effects with an applierId expire on that applier's next action, not the recipient's turn.
-    for (const fx of unit.effects) if (fx.turns > 0 && fx.applierId == null) fx.turns--;
-    unit.effects = unit.effects.filter(fx => fx.turns > 0);
+  if (recipientTimedEffectPlan) {
+    // Commit the validated recipient-owned clock at the original phase point;
+    // applier-owned rows remain live until advanceApplierAction().
+    for (const update of recipientTimedEffectPlan.counterUpdates) {
+      update.effect.turns = update.nextTurns;
+    }
+    unit.effects = recipientTimedEffectPlan.nextEffects;
   }
   return { oathShieldCooldown: unit.oathShieldCooldown, manaShieldTurns: unit.manaShieldTurns,
     manaShieldLayer: unit.manaShieldLayer ? { ...unit.manaShieldLayer } : null,
@@ -3513,6 +3521,67 @@ function readTimedModifierOwnField(record, field, unitIndex, effectIndex) {
     throw timedModifierStateError(unitIndex, effectIndex, field, 'accessor');
   }
   return { present: true, descriptor, value: descriptor.value };
+}
+
+function prepareRecipientOwnedTimedEffectPlan(unit) {
+  const unitIndex = 0;
+  const effectsField = readTimedModifierOwnField(unit, 'effects', unitIndex, null);
+  if (!effectsField.present || !Array.isArray(effectsField.value)) return null;
+  if (effectsField.descriptor.writable !== true) {
+    throw timedModifierStateError(unitIndex, null, 'effects', 'not_writable');
+  }
+
+  const effectRows = effectsField.value;
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(effectRows, 'length');
+  } catch (_reflectionError) {
+    throw timedModifierStateError(unitIndex, null, 'effects.length', 'reflection_failure');
+  }
+  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    throw timedModifierStateError(unitIndex, null, 'effects.length', 'invalid_value');
+  }
+
+  const nextEffects = [];
+  const counterUpdates = [];
+  for (let effectIndex = 0; effectIndex < lengthDescriptor.value; effectIndex += 1) {
+    const slot = readTimedModifierOwnField(effectRows, String(effectIndex), unitIndex, effectIndex);
+    if (!slot.present) {
+      throw timedModifierStateError(unitIndex, effectIndex, 'effects', 'missing_array_slot');
+    }
+    const effect = slot.value;
+    if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+      throw timedModifierStateError(unitIndex, effectIndex, 'effect', 'invalid_value');
+    }
+
+    const turnsField = readTimedModifierOwnField(effect, 'turns', unitIndex, effectIndex);
+    if (!turnsField.present) {
+      // Preserve the old filter behavior for rows with no duration; inherited
+      // duration values are rejected by readTimedModifierOwnField().
+      continue;
+    }
+    const turns = turnsField.value;
+    if (!Number.isSafeInteger(turns) || turns < 0) {
+      throw timedModifierStateError(unitIndex, effectIndex, 'turns', 'not_nonnegative_safe_integer');
+    }
+    if (turns === 0) continue;
+
+    const applierField = readTimedModifierOwnField(effect, 'applierId', unitIndex, effectIndex);
+    if (applierField.value != null) {
+      nextEffects.push(effect);
+      continue;
+    }
+    if (turnsField.descriptor.writable !== true) {
+      throw timedModifierStateError(unitIndex, effectIndex, 'turns', 'not_writable');
+    }
+
+    const nextTurns = turns - 1;
+    counterUpdates.push({ effect, nextTurns });
+    if (nextTurns > 0) nextEffects.push(effect);
+  }
+
+  return { nextEffects, counterUpdates };
 }
 
 function advanceApplierAction(units, applierId) {
