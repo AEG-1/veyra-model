@@ -115,29 +115,52 @@ function evasionRolls() {
   assert.equal(enemies[2].hp, 0);
 }
 
+function assertErrorDoesNotExposeIds(error, sentinelIds) {
+  const ownProperties = Object.getOwnPropertyNames(error);
+  const visible = [
+    error.message,
+    error.stack,
+    ...ownProperties.map(key => error[key])
+  ].map(value => String(value)).join(' ');
+  for (const sentinel of sentinelIds) {
+    assert.equal(visible.includes(sentinel), false,
+      'failure diagnostics must not expose combatant identifier ' + sentinel);
+  }
+}
+
 // Duplicate live IDs are just as ambiguous as missing IDs and must reject
-// atomically before the owner starts its Recovery chain.
+// atomically before the owner starts its Recovery chain, without echoing IDs.
 {
   const owner = combatant('chaos-owner-duplicate-id', 'ally', {
     chaosMarks: 9,
     chaosRecoveryRate: 0.1
   });
   const before = structuredClone(owner);
+  const duplicateId = 'PRIVATE_CHAOS_DUPLICATE_TARGET';
   const duplicateTargets = [
-    combatant('enemy-duplicate-id', 'enemy'),
-    combatant('enemy-duplicate-id', 'enemy', { className: 'Assassin' })
+    combatant(duplicateId, 'enemy'),
+    combatant(duplicateId, 'enemy', { className: 'Assassin' })
   ];
-  assert.throws(
-    () => api.effects.resolveChaosEruption(owner, duplicateTargets, 10, 1),
-    error => error && error.code === 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID'
-  );
+  let caught = null;
+  try {
+    api.effects.resolveChaosEruption(owner, duplicateTargets, 10, 1);
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught);
+  assert.equal(caught.code, 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID');
+  assert.equal(caught.targetIndex, 1);
+  assert.equal(caught.duplicateTargetId, true);
+  assert.equal(Object.hasOwn(caught, 'targetId'), false);
+  assertErrorDoesNotExposeIds(caught, [duplicateId]);
   assert.deepEqual(owner, before,
     'duplicate recipient identities must reject before resetting marks or appending Recovery state');
 }
 
 // Recipient IDs must be available before owner marks or Recovery state mutates.
 {
-  const owner = combatant('chaos-owner-missing-id', 'ally', {
+  const ownerId = 'PRIVATE_CHAOS_MISSING_ACTOR';
+  const owner = combatant(ownerId, 'ally', {
     chaosMarks: 9,
     chaosRecoveryRate: 0.1
   });
@@ -150,12 +173,104 @@ function evasionRolls() {
     alive: true,
     shield: 0
   };
-  assert.throws(
-    () => api.effects.resolveChaosEruption(owner, [idlessEnemy], 10, 1),
-    error => error && error.code === 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID'
-  );
+  let caught = null;
+  try {
+    api.effects.resolveChaosEruption(owner, [idlessEnemy], 10, 1);
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught);
+  assert.equal(caught.code, 'STRATEGY_CHAOS_ERUPTION_TARGET_ID_INVALID');
+  assert.equal(caught.targetIndex, 0);
+  assert.equal(caught.duplicateTargetId, false);
+  assert.equal(Object.hasOwn(caught, 'targetId'), false);
+  assertErrorDoesNotExposeIds(caught, [ownerId]);
   assert.deepEqual(owner, before,
     'missing recipient identity must reject before resetting marks or appending a Recovery chain');
+}
+
+// The owner-turn boundary must also keep raw IDs out of invariant errors when
+// a resolver returns an unbound target or the wrong event count.
+{
+  const ownerId = 'PRIVATE_CHAOS_NATIVE_ACTOR';
+  const targetSentinel = 'PRIVATE_CHAOS_NATIVE_TARGET';
+  const enemies = makeTargets();
+  const owner = combatant(ownerId, 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const roster = [owner, ...enemies];
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls() };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+  const originalResolver = api.effects.resolveChaosEruption;
+  function injectedResolver(events) {
+    api.effects.resolveChaosEruption = () => ({ fired: true, raw: 50, events });
+    let caught = null;
+    try {
+      lifecycle.prepareActorTurn(roster, owner.id);
+    } catch (error) {
+      caught = error;
+    } finally {
+      api.effects.resolveChaosEruption = originalResolver;
+    }
+    return caught;
+  }
+  const normalEvent = targetId => ({
+    source: 'Chaos Eruption', tag: 'eruption',
+    input: 50, blocked: 0, dealt: 0, targetId
+  });
+  const unboundError = injectedResolver([
+    normalEvent(targetSentinel),
+    normalEvent('enemy-assassin-evaded'),
+    normalEvent('enemy-assassin-hit')
+  ]);
+  assert.ok(unboundError);
+  assert.equal(unboundError.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT');
+  assert.equal(unboundError.eventIndex, 0);
+  assert.equal(unboundError.unboundTargetId, true);
+  assert.equal(Object.hasOwn(unboundError, 'actorId'), false);
+  assert.equal(Object.hasOwn(unboundError, 'targetId'), false);
+  assertErrorDoesNotExposeIds(unboundError, [ownerId, targetSentinel]);
+
+  const countOwner = combatant('PRIVATE_CHAOS_COUNT_ACTOR', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const countLifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls() };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+  const countResolver = api.effects.resolveChaosEruption;
+  api.effects.resolveChaosEruption = () => ({
+    fired: true, raw: 50, events: [normalEvent('PRIVATE_CHAOS_COUNT_TARGET')]
+  });
+  let countError = null;
+  try {
+    countLifecycle.prepareActorTurn([countOwner, ...makeTargets()], countOwner.id);
+  } catch (error) {
+    countError = error;
+  } finally {
+    api.effects.resolveChaosEruption = countResolver;
+  }
+  assert.ok(countError);
+  assert.equal(countError.code, 'NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT');
+  assert.equal(countError.expectedEventCount, 3);
+  assert.equal(countError.actualEventCount, 1);
+  assert.equal(Object.hasOwn(countError, 'result'), false);
+  assert.equal(Object.hasOwn(countError, 'actorId'), false);
+  assertErrorDoesNotExposeIds(countError, [
+    'PRIVATE_CHAOS_COUNT_ACTOR', 'PRIVATE_CHAOS_COUNT_TARGET'
+  ]);
 }
 
 console.log('Chaos Eruption recipient contract passed: direct and owner-turn events identify each living recipient; Assassin evasion and dead-target exclusion remain unchanged; no positional identity inference remains.');

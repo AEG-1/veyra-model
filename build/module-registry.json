@@ -278,8 +278,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 166192,
-      "sha256": "0496d0cc3cb0bf00602059ebe4694db536d6d1160ff4ba570dc88f7262ef4a18"
+      "bytes": 166233,
+      "sha256": "e13631c5c568d91a782d4e6da2f06dbdf98c1993fdabf8332105665ee153b274"
     },
     {
       "id": "src/core/engine.js",
@@ -306,8 +306,8 @@
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 75446,
-      "sha256": "12783b0a3b23ef0071ecb384925e56c868487b9ca40a1d25886bef258539fa77"
+      "bytes": 75952,
+      "sha256": "2ac58c8440cc13413cdaa38ed6e2240b194f82bb81ef526a93309775cc6cc39e"
     },
     {
       "id": "src/core/random_triggers.js",
