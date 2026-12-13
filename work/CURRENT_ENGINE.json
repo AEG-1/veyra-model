@@ -62,8 +62,8 @@
       },
       "headlessRuntime": {
         "path": "dist/veyra-headless-runtime-r508.cjs",
-        "bytes": 1933323,
-        "sha256": "96e88839d8105273e092dea65657e1de3d609129d257b1100022488d2008a314",
+        "bytes": 1933361,
+        "sha256": "6e00036127f32a24475f10c9ee552a622a45228e210e03f50e30069f75ea1e8a",
         "format": "node_commonjs",
         "trainingPipelineIncluded": true,
         "offlineSelfPlayIncluded": true
