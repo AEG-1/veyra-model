@@ -4769,7 +4769,16 @@ async function main() {
         assert.equal(joinedPoisonEvent.durationFullTurnsSource?.fieldState, 'number_positive');
         const currentRecipient = options.currentRoster.find(unit =>
           options.nativeIdToBattleKey[unit.id] === 'ally:2');
+        const currentPoisonActor = options.currentRoster.find(unit =>
+          options.nativeIdToBattleKey[unit.id] === joinedPoisonEvent.actor.key);
         assert.ok(currentRecipient, 'R245 must preserve the mapped Poison recipient');
+        assert.ok(currentPoisonActor, 'R245 must preserve the mapped Poison event actor');
+        assert.equal(currentRecipient.side, joinedPoisonEvent.target.side);
+        assert.equal(currentPoisonActor.side, joinedPoisonEvent.actor.side);
+        assert.equal(currentRecipient.alive, true);
+        assert.equal(currentPoisonActor.alive, true);
+        assert.equal(currentRecipient.sourceFieldStates.poisonTurns, 'absent');
+        assert.equal(currentRecipient.sourceFieldStates.poisoned, 'absent');
         assert.equal(Object.hasOwn(currentRecipient, 'poisonTurns'), false);
         assert.equal(Object.hasOwn(currentRecipient, 'poisoned'), false,
           'the observed baseline must remain unchanged when no Poison clock/flag is source-present');
