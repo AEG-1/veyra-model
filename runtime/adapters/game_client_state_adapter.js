@@ -21,8 +21,20 @@ function fail(code, message, details = {}) {
   throw error;
 }
 
+function safeClientStateIsArray(value, path) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' array shape could not be inspected', { path, valueType: 'reflection_error' });
+  }
+}
+
 function objectAt(value, path) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
+    fail('GAME_CLIENT_STATE_OBJECT_MISSING', `${path} must be an object`, { path });
+  }
+  if (safeClientStateIsArray(value, path)) {
     fail('GAME_CLIENT_STATE_OBJECT_MISSING', `${path} must be an object`, { path });
   }
   return value;
@@ -643,7 +655,7 @@ function normalizeClientUnitMap(rawMap, side) {
     const rawEffects = source.effects;
     let effectsFieldState = !effectsFieldPresent ? 'missing'
       : rawEffects === null ? 'null'
-        : !Array.isArray(rawEffects) ? 'malformed_type'
+        : !safeClientStateIsArray(rawEffects, rowPath + '.effects') ? 'malformed_type'
           : null;
 
     let effects = null;
