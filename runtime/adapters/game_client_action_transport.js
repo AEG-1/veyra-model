@@ -392,10 +392,21 @@ function readOwnActionStateField(record, key, path, { rejectInherited = false } 
   return descriptor.value;
 }
 
+
+function ownEnumerableActionStateKeys(record, path) {
+  try {
+    return Object.keys(record);
+  } catch {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' own keys could not be enumerated',
+      { path, valueType: 'reflection_error' });
+  }
+}
+
 const GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS = Object.freeze([
   'key', 'alive', 'hp', 'hp_max', 'shield', 'tokens',
   'advanced_resource', 'advanced_resource_max',
-  'advanced_resource_name', 'advanced_class_name', 'role'
+  'advanced_resource_name', 'advanced_class_name'
 ]);
 
 const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = new Set([
@@ -425,16 +436,9 @@ function snapshotGameClientLiveRosterByKey(payload) {
       playersPath
     );
 
-    let slots;
-    try {
-      // Object.keys preserves the previous own/enumerable/string-slot domain.
-      // It never obtains a row value; every row is read below by descriptor.
-      slots = Object.keys(players);
-    } catch {
-      fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
-        playersPath + ' keys could not be inspected',
-        { path: playersPath, valueType: 'reflection_error' });
-    }
+    // Object.keys preserves the previous own/enumerable/string-slot domain.
+    // It never obtains a row value; every row is read below by descriptor.
+    const slots = ownEnumerableActionStateKeys(players, playersPath);
 
     for (const slot of slots) {
       const rowPath = playersPath + '.' + slot;
@@ -476,8 +480,22 @@ function snapshotGameClientLiveRosterByKey(payload) {
       const numeric = field => source[field] == null ? null : Number(source[field]);
       const text = field => source[field] == null ? null : String(source[field]);
       const advancedClassText = text('advanced_class_name');
-      const className = advancedClassText !== null && advancedClassText.trim() !== ''
-        ? advancedClassText : text('role');
+      let className;
+      if (advancedClassText !== null && advancedClassText.trim() !== '') {
+        // Preserve the source consumer's conditional fallback: role is not
+        // inspected at all when advanced_class_name is already usable.
+        className = advancedClassText;
+      } else {
+        const rolePath = rowPath + '.role';
+        const roleValue = readOwnActionStateField(row, 'role', rolePath, { rejectInherited: true });
+        const roleType = typeof roleValue;
+        if (roleValue != null && (roleType === 'object' || roleType === 'function')) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            rolePath + ' must be a primitive source value',
+            { path: rolePath, valueType: roleType });
+        }
+        className = roleValue == null ? null : String(roleValue);
+      }
 
       liveUnitsByKey.set(key, {
         key,
@@ -695,15 +713,22 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   const matchEnded = readOwnActionStateField(match, 'ended', 'match.ended');
   const meInMatch = readOwnActionStateField(me, 'in_match', 'me.in_match');
   const meAlive = readOwnActionStateField(me, 'alive', 'me.alive');
-  const teams = objectAt(readOwnActionStateField(payload, 'teams', 'teams'), 'teams');
+  const teams = objectAt(
+    readOwnActionStateField(payload, 'teams', 'teams', { rejectInherited: true }), 'teams');
   const rosterBySide = new Map();
+  const rosterSlotsBySide = new Map();
   const teamCounts = ['ally', 'enemy'].map(side => {
     const sidePath = 'teams.' + side;
-    const sideState = objectAt(readOwnActionStateField(teams, side, sidePath), sidePath);
+    const sideState = objectAt(
+      readOwnActionStateField(teams, side, sidePath, { rejectInherited: true }), sidePath);
     const playersPath = sidePath + '.players_by_num';
-    const players = objectAt(readOwnActionStateField(sideState, 'players_by_num', playersPath), playersPath);
+    const players = objectAt(
+      readOwnActionStateField(sideState, 'players_by_num', playersPath, { rejectInherited: true }),
+      playersPath);
+    const slots = ownEnumerableActionStateKeys(players, playersPath);
     rosterBySide.set(side, players);
-    return Object.keys(players).length;
+    rosterSlotsBySide.set(side, slots);
+    return slots.length;
   });
   // The turn key is part of the same actor identity as turn.user_id and
   // turn.side. Resolve each roster slot through its own descriptor so neither
@@ -712,10 +737,11 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
   const turnKeyRows = [];
   for (const side of ['ally', 'enemy']) {
     const players = rosterBySide.get(side);
-    for (const slot of Object.keys(players)) {
+    for (const slot of rosterSlotsBySide.get(side)) {
       const rowPath = 'teams.' + side + '.players_by_num.' + slot;
-      const unit = objectAt(readOwnActionStateField(players, slot, rowPath), rowPath);
-      const unitKey = readOwnActionStateField(unit, 'key', rowPath + '.key');
+      const unit = objectAt(
+        readOwnActionStateField(players, slot, rowPath, { rejectInherited: true }), rowPath);
+      const unitKey = readOwnActionStateField(unit, 'key', rowPath + '.key', { rejectInherited: true });
       if (unitKey === turnKey) {
         turnKeySides.push(side);
         turnKeyRows.push(unit);
@@ -750,7 +776,8 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
       reasons.push('turn_key_side_mismatch');
     }
     const rosterUserId = readOwnActionStateField(
-      turnKeyRows[0], 'user_id', 'teams.' + turnKeySides[0] + '.players_by_num.<turn-key>.user_id');
+      turnKeyRows[0], 'user_id', 'teams.' + turnKeySides[0] + '.players_by_num.<turn-key>.user_id',
+      { rejectInherited: true });
     if (!validUserIdentity(rosterUserId) || rosterUserId !== turnUserId) {
       reasons.push('turn_roster_user_identity_mismatch');
     }
@@ -787,18 +814,22 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
 }
 
 function targetLookupFromState(payload) {
-  const teams = objectAt(readOwnActionStateField(payload, 'teams', 'teams'), 'teams');
+  const teams = objectAt(
+    readOwnActionStateField(payload, 'teams', 'teams', { rejectInherited: true }), 'teams');
   const lookup = new Map();
   for (const side of ['ally', 'enemy']) {
     const sidePath = 'teams.' + side;
-    const sideState = objectAt(readOwnActionStateField(teams, side, sidePath), sidePath);
+    const sideState = objectAt(
+      readOwnActionStateField(teams, side, sidePath, { rejectInherited: true }), sidePath);
     const playersPath = sidePath + '.players_by_num';
     const players = objectAt(
-      readOwnActionStateField(sideState, 'players_by_num', playersPath), playersPath);
-    for (const slot of Object.keys(players)) {
+      readOwnActionStateField(sideState, 'players_by_num', playersPath, { rejectInherited: true }),
+      playersPath);
+    for (const slot of ownEnumerableActionStateKeys(players, playersPath)) {
       const rowPath = playersPath + '.' + slot;
-      const unit = objectAt(readOwnActionStateField(players, slot, rowPath), rowPath);
-      const key = readOwnActionStateField(unit, 'key', rowPath + '.key');
+      const unit = objectAt(
+        readOwnActionStateField(players, slot, rowPath, { rejectInherited: true }), rowPath);
+      const key = readOwnActionStateField(unit, 'key', rowPath + '.key', { rejectInherited: true });
       if (typeof key !== 'string' || key.trim() === '') {
         fail('GAME_CLIENT_ACTION_FIELD_TYPE_INVALID',
           rowPath + '.key must be a nonempty string', { path: rowPath + '.key' });
