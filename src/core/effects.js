@@ -1205,6 +1205,77 @@ function inspectFrostfireCounterPair(effect, index) {
   return values;
 }
 
+function snapshotFrostfireRecord(effect, index) {
+  if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
+    throw frostfireCounterStateError(index, 'effect', 'invalid_record');
+  }
+  let keys;
+  try {
+    keys = Reflect.ownKeys(effect);
+  } catch {
+    throw frostfireCounterStateError(index, 'effect', 'reflection_failure');
+  }
+
+  const descriptors = [];
+  const byKey = new Map();
+  for (const key of keys) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(effect, key);
+    } catch {
+      throw frostfireCounterStateError(index, typeof key === 'symbol' ? key.toString() : key, 'reflection_failure');
+    }
+    if (!descriptor) {
+      throw frostfireCounterStateError(index, typeof key === 'symbol' ? key.toString() : key, 'missing_own_data');
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw frostfireCounterStateError(index, typeof key === 'symbol' ? key.toString() : key, 'accessor');
+    }
+    descriptors.push({ key, descriptor });
+    byKey.set(key, descriptor);
+  }
+
+  const values = {};
+  for (const field of ['remainingDamage', 'turnsRemaining']) {
+    const descriptor = byKey.get(field);
+    if (!descriptor) throw frostfireCounterStateError(index, field, 'missing_own_data');
+    if (!Number.isSafeInteger(descriptor.value) || descriptor.value < 0) {
+      throw frostfireCounterStateError(index, field, 'invalid_value');
+    }
+    values[field] = descriptor.value;
+    values[field + 'Writable'] = descriptor.writable === true;
+  }
+  const totalDamage = byKey.get('totalDamage');
+  if (totalDamage && !Object.prototype.hasOwnProperty.call(totalDamage, 'value')) {
+    throw frostfireCounterStateError(index, 'totalDamage', 'accessor');
+  }
+  return {
+    ...values,
+    totalDamage: totalDamage ? totalDamage.value : undefined,
+    descriptors
+  };
+}
+
+function copyFrostfireRecordWithCounters(snapshot, index, remainingDamage, turnsRemaining) {
+  const copy = {};
+  for (const { key, descriptor } of snapshot.descriptors) {
+    const value = key === 'remainingDamage' ? remainingDamage
+      : key === 'turnsRemaining' ? turnsRemaining
+      : descriptor.value;
+    try {
+      Object.defineProperty(copy, key, {
+        value,
+        writable: descriptor.writable,
+        enumerable: descriptor.enumerable,
+        configurable: descriptor.configurable
+      });
+    } catch {
+      throw frostfireCounterStateError(index, typeof key === 'symbol' ? key.toString() : key, 'copy_failure');
+    }
+  }
+  return copy;
+}
+
 function addFrostfire(target, totalDamage, turns = 2) {
   assertRealCombatantTarget(target, 'Frostfire');
   if (!Number.isSafeInteger(totalDamage) || !(totalDamage > 0)
@@ -1542,24 +1613,12 @@ function tickFrostfireWhenDue(unit) {
       throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
     }
     const record = slot.value;
-    const counters = inspectFrostfireCounterPair(record, index);
-    let totalDamage;
-    // Event metadata is captured before damage; a late accessor must not run
-    // after the combatant's HP has already changed.
-    if (index === 0 && counters.remainingDamage > 0 && counters.turnsRemaining > 0) {
-      let metadata;
-      try {
-        metadata = Object.getOwnPropertyDescriptor(record, 'totalDamage');
-      } catch {
-        throw frostfireCounterStateError(index, 'totalDamage', 'reflection_failure');
-      }
-      if (metadata && !Object.prototype.hasOwnProperty.call(metadata, 'value')) {
-        throw frostfireCounterStateError(index, 'totalDamage', 'accessor');
-      }
-      totalDamage = metadata ? metadata.value : undefined;
-    }
+    // Capture every own data descriptor once. An active row Proxy's [[Set]]
+    // trap is never used to consume its clocks; the tick replaces the row with
+    // a plain data snapshot after the damage event has succeeded.
+    const snapshot = snapshotFrostfireRecord(record, index);
     records.push(record);
-    counterSnapshots.push({ ...counters, totalDamage });
+    counterSnapshots.push(snapshot);
   }
 
   const activeCount = counterSnapshots.filter(row =>
@@ -1581,24 +1640,35 @@ function tickFrostfireWhenDue(unit) {
     }
   }
 
-  const updatedSnapshots = counterSnapshots.map(row => ({ ...row }));
-  const events = [];
+  const updatedSnapshots = counterSnapshots.map(row => ({
+    remainingDamage: row.remainingDamage,
+    turnsRemaining: row.turnsRemaining
+  }));
+  const updatedRecords = records.slice();
+  const pendingTicks = [];
   for (let index = 0; index < records.length; index += 1) {
-    const fx = records[index];
     const counters = counterSnapshots[index];
-    if (!unit.alive || !(counters.turnsRemaining > 0) || !(counters.remainingDamage > 0)) break;
+    if (!(counters.turnsRemaining > 0) || !(counters.remainingDamage > 0)) break;
     // Captured split: round the remaining integer total over remaining ticks,
     // carrying any rounding remainder forward (22,375 -> 11,188 + 11,187).
     const amount = counters.turnsRemaining === 1
       ? counters.remainingDamage : jsRound(counters.remainingDamage / counters.turnsRemaining);
-    const damageEvent = applyDamage(unit, amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' });
-    events.push({ ...damageEvent,
-      totalDamage: counters.totalDamage, tickTurnsRemaining: counters.turnsRemaining - 1 });
     const remainingDamage = Math.max(0, counters.remainingDamage - amount);
     const turnsRemaining = counters.turnsRemaining - 1;
-    fx.remainingDamage = remainingDamage;
-    fx.turnsRemaining = turnsRemaining;
+    // Stage a detached own-data row before the first HP write. The original
+    // row may be a Proxy whose set trap rejects or silently swallows a counter
+    // assignment even while its descriptors report writable data properties.
+    updatedRecords[index] = copyFrostfireRecordWithCounters(
+      counters, index, remainingDamage, turnsRemaining);
     updatedSnapshots[index] = { remainingDamage, turnsRemaining };
+    pendingTicks.push({ index, amount, totalDamage: counters.totalDamage, turnsRemaining });
+  }
+
+  const events = [];
+  for (const tick of pendingTicks) {
+    const damageEvent = applyDamage(unit, tick.amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' });
+    events.push({ ...damageEvent,
+      totalDamage: tick.totalDamage, tickTurnsRemaining: tick.turnsRemaining - 1 });
   }
 
   // Build the retained list from descriptor-captured rows; avoid Array#filter
@@ -1607,7 +1677,7 @@ function tickFrostfireWhenDue(unit) {
   for (let index = 0; index < records.length; index += 1) {
     if (updatedSnapshots[index].turnsRemaining > 0
         && updatedSnapshots[index].remainingDamage > 0) {
-      retainedEffects.push(records[index]);
+      retainedEffects.push(updatedRecords[index]);
     }
   }
   unit.frostfireEffects = retainedEffects;

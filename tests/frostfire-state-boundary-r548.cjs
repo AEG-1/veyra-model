@@ -694,11 +694,84 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
   });
   const hpBefore = unit.hp;
   const events = tickFrostfireWhenDue(unit);
-  assert.equal(indexedGetCalls, 0, 'tick must mutate the descriptor-captured row, not a later indexed [[Get]]');
+  assert.equal(indexedGetCalls, 0, 'tick must use descriptor-captured rows, not a later indexed [[Get]]');
   assert.equal(events[0].dealt, 50);
   assert.equal(unit.hp, hpBefore - 50);
-  assert.equal(row.remainingDamage, 50);
-  assert.equal(row.turnsRemaining, 1);
+  assert.strictEqual(unit.frostfireEffects.length, 1);
+  assert.notStrictEqual(unit.frostfireEffects[0], row,
+    'an active row is replaced with a detached data snapshot rather than mutated through its [[Set]] boundary');
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 50);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+}
+
+// Active row Proxy [[Set]] traps are never used to consume the counter pair.
+// A rejecting trap and a true-but-noncommitting trap both result in one complete
+// tick on a detached replacement row, with no partial HP/clock/marker update.
+for (const setMode of ['reject', 'swallow']) {
+  const unit = makeCombatant({
+    id: 'frostfire-tick-proxy-set-' + setMode,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const rawRow = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  let setCalls = 0;
+  const row = new Proxy(rawRow, {
+    set(target, key, value, receiver) {
+      if (key === 'remainingDamage' || key === 'turnsRemaining') {
+        setCalls += 1;
+        if (setMode === 'reject') return false;
+        return true;
+      }
+      return Reflect.set(target, key, value, receiver);
+    }
+  });
+  const originalEffects = [row];
+  unit.frostfireEffects = originalEffects;
+  const hpBefore = unit.hp;
+  const events = api.effects.tickStartOfOwnerTurn(unit);
+  assert.equal(setCalls, 0, setMode + ' row [[Set]] traps must not be invoked');
+  assert.equal(events[0].dealt, 50);
+  assert.equal(unit.hp, hpBefore - 50);
+  assert.strictEqual(unit.dotOwnerStartTicksApplied, true);
+  assert.notStrictEqual(unit.frostfireEffects, originalEffects,
+    'owner-start commits one complete replacement parent array');
+  assert.equal(originalEffects.length, 1);
+  assert.strictEqual(originalEffects[0], row);
+  assert.equal(rawRow.remainingDamage, 100);
+  assert.equal(rawRow.turnsRemaining, 2);
+  assert.equal(unit.frostfireEffects.length, 1);
+  assert.notStrictEqual(unit.frostfireEffects[0], row);
+  assert.equal(unit.frostfireEffects[0].remainingDamage, 50);
+  assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+}
+
+// Any row accessor is rejected while building the detached data snapshot;
+// neither damage nor the owner-start marker is consumed.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-extra-row-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  let getterCalls = 0;
+  Object.defineProperty(row, 'extra', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 'unsafe'; }
+  });
+  const originalEffects = [row];
+  unit.frostfireEffects = originalEffects;
+  const hpBefore = unit.hp;
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.index === 0 && error.field === 'extra' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(unit.hp, hpBefore);
+  assert.strictEqual(unit.frostfireEffects, originalEffects);
+  assert.strictEqual(unit.frostfireEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
 }
 
 {
