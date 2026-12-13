@@ -4899,20 +4899,31 @@ async function main() {
     assert.equal(submitCalls, 0,
       'the complete 5v5 shadow decision must never call the transport submit seam');
 
-    // Use the same 5v5 current-viewer frame with one exact same-response
-    // Aegis support log. The live hypothesis provider must score the same
-    // five already-verified Slash targets in all three worlds and select only
-    // by mapping its conditional candidate handle back to this exact array.
-    payload.last_log_id = 13;
+    // Use the same 5v5 current-viewer frame with an Aegis support log and an
+    // ambiguous Poison application/refresh in one response. Aegis alternatives
+    // remain useful, while Poison stays explicitly unmodeled; the ranker must
+    // expose a conditional candidate from the modeled worlds without claiming
+    // a global worst case.
+    payload.last_log_id = 14;
     payload.new_logs = [{
       id: 13,
-      datetime: 'current-response-event',
+      datetime: 'current-response-aegis-event',
       details: {
         kind: 'support',
         actor: { key: 'ally:1', side: 'ally' },
         target: { key: 'ally:2', side: 'ally' },
         skill: { name: 'Aegis Intervention' },
         formula: { applied: true, effect: 'Aegis Protection' }
+      }
+    }, {
+      id: 14,
+      datetime: 'current-response-poison-refresh',
+      details: {
+        kind: 'status',
+        actor: { key: 'enemy:1', side: 'enemy' },
+        target: { key: 'ally:2', side: 'ally' },
+        skill: { name: 'Poison' },
+        formula: { effect: 'Poison', duration_full_turns: 2 }
       }
     }];
     let liveCandidateArray = null;
@@ -4922,7 +4933,7 @@ async function main() {
       pageUserId: 'u-1',
       myBattleSide: 'ally',
       matchId: 7001,
-      lastLogId: 13,
+      lastLogId: 14,
       sinceLogId: 12,
       expectedTurnNo: 4,
       engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
@@ -4963,10 +4974,24 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
+    assert.deepEqual(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics
+      .map(row => [row.mechanic, row.recipientId, row.eventLogIds]), [
+      ['Poison', 'game-client:ally:2', [14]]
+    ]);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.status,
+      'conditional_candidate_with_unmodeled_mechanics');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.conditionalModeledScore, 0.4);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
+    assert.equal(Object.hasOwn(liveResult.decision.liveHypothesisAnalysis.recommendation, 'worstCaseScore'), false);
+    assert.equal(liveResult.decision.chosenDecisionBasis,
+      'live_hypothesis_conditional_modeled_world_min_score');
+    assert.equal(liveResult.decision.chosenScore, 0.4);
     assert.strictEqual(liveResult.chosenAction, liveCandidateArray[2],
-      'live hypothesis choice must map to the robust action in the original verified candidate array');
+      'conditional modeled-world selection maps to the original verified candidate array');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, 'candidate:2');
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
+      row.worstCaseScore === null), true);
     assert.equal(liveResult.submission.requestSent, false);
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
