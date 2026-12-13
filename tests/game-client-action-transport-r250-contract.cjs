@@ -6579,12 +6579,18 @@ async function main() {
         engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
       };
       setField(row);
+      let rejected;
       await assert.rejects(() => liveRosterRun(payload, counters), error => {
-        assert.equal(error.code, 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID', label);
-        assert.equal(error.path, 'teams.enemy.players_by_num.1.' + field, label);
-        assert.equal(error.valueType, valueType, label);
+        rejected = error;
         return true;
       }, label);
+      assert.equal(rejected?.code, 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+        label + ': unexpected rejection ' + JSON.stringify({
+          name: rejected?.name, message: rejected?.message, code: rejected?.code,
+          path: rejected?.path, valueType: rejected?.valueType
+        }) + '\\n' + String(rejected?.stack || 'no stack'));
+      assert.equal(rejected?.path, 'teams.enemy.players_by_num.1.' + field, label);
+      assert.equal(rejected?.valueType, valueType, label);
       assert.deepEqual(counters, {
         engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
       }, label + ': refusal precedes callbacks and transport');
