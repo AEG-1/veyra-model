@@ -160,6 +160,7 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
+  const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
   // Capture and validate all static Stun/Oathshield proc operands before the
   // exchange mutates HP, shields, status, or resources. Recipient shield-layer
   // state is preflighted only if the proc actually triggers (just before Stun).
@@ -236,7 +237,6 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     error.code = 'STRATEGY_RIDER_OUTCOME_UNSUPPORTED';
     throw error;
   }
-  const allCombatants = Array.isArray(combatants) ? [...new Set([...combatants, attacker, defender])] : [attacker, defender];
   const hasBlessedRecoveryCleanse = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecoveryCleanse');
   const blessedRecoveryCleanse = hasBlessedRecoveryCleanse ? riderOutcomes.blessedRecoveryCleanse : null;
   const hasBlessedRecoveryOutcome = Object.prototype.hasOwnProperty.call(riderOutcomes, 'blessedRecovery');
