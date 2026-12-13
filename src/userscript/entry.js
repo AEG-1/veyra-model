@@ -228,6 +228,8 @@
   let host;
   let panel;
   let destroyed = false;
+  let pageHideListener = null;
+  let pageHideRemoveEventListener = null;
   try {
     host = browserHostApi.createVeyraBrowserShadowHost({
       engineApi,
@@ -256,6 +258,41 @@
     return;
   }
 
+  // A document leaving the supported battle page must stop the shadow
+  // poller immediately. This aborts its session-owned GET and prevents a
+  // back-forward-cache restore from silently resuming an old run. The user
+  // must explicitly Start again after returning to the page.
+  // Resolve EventTarget methods from data descriptors, never through a
+  // page-overridable [[Get]] on the shared Window object. A page-defined
+  // accessor simply disables this optional lifecycle hook without running it.
+  const readPageLifecycleMethod = name => {
+    let current = root;
+    while (current) {
+      let descriptor;
+      try { descriptor = Object.getOwnPropertyDescriptor(current, name); } catch (_) { return null; }
+      if (descriptor) {
+        return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          && typeof descriptor.value === 'function' ? descriptor.value : null;
+      }
+      try { current = Object.getPrototypeOf(current); } catch (_) { return null; }
+    }
+    return null;
+  };
+  try {
+    const addPageLifecycleListener = readPageLifecycleMethod('addEventListener');
+    pageHideRemoveEventListener = readPageLifecycleMethod('removeEventListener');
+    if (addPageLifecycleListener && pageHideRemoveEventListener) {
+      pageHideListener = () => {
+        if (destroyed) return;
+        try { host.stop(); } catch (_) { /* page teardown must not leak host errors */ }
+      };
+      Reflect.apply(addPageLifecycleListener, root, ['pagehide', pageHideListener, { once: true }]);
+    }
+  } catch (_) {
+    pageHideListener = null;
+    pageHideRemoveEventListener = null;
+  }
+
   const installed = Object.freeze({
     getStatus: () => host.getStatus(),
     refresh: () => panel.refresh(),
@@ -263,6 +300,11 @@
       if (destroyed) return false;
       destroyed = true;
       try { host.stop(); } finally {
+        if (pageHideListener && pageHideRemoveEventListener) {
+          try { Reflect.apply(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
+        }
+        pageHideListener = null;
+        pageHideRemoveEventListener = null;
         panel.destroy();
         mountRoot.remove();
         try {

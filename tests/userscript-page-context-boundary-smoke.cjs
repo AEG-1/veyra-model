@@ -401,6 +401,223 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
 }
 exerciseBootstrapIdentityOwnDataBoundary();
 
+// Navigating away (including entering the back-forward cache) stops the
+// running shadow session immediately. Returning to the page never auto-starts.
+function exercisePagehideStopsShadowSession() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const listeners = new Map();
+  let running = false;
+  let startCalls = 0;
+  let client = null;
+  let stopCalls = 0;
+  let panelDestroyCalls = 0;
+  const browserHostApi = {
+    createVeyraBrowserShadowHost() {
+      return {
+        startShadow() { startCalls += 1; running = true; return true; },
+        stop() { stopCalls += 1; const wasRunning = running; running = false; return wasRunning; },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: running }); },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return { refresh() { return true; }, destroy() { panelDestroyCalls += 1; } };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    addEventListener(name, callback, options) {
+      listeners.set(name, { callback, once: options?.once === true });
+    },
+    removeEventListener(name, callback) {
+      const current = listeners.get(name);
+      if (current?.callback === callback) listeners.delete(name);
+    }
+  });
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.ok(installed, 'the userscript installs normally when page lifecycle events are available');
+  const pagehide = listeners.get('pagehide');
+  assert.equal(typeof pagehide?.callback, 'function', 'the userscript observes pagehide');
+  assert.equal(pagehide.once, true, 'the pagehide listener is one-shot');
+  assert.equal(startCalls, 0, 'installation never starts a shadow session implicitly');
+  assert.equal(client.startShadow({ pageUserId: 'test-user', myBattleSide: 'ally' }), true,
+    'the test starts through the same explicit panel client path');
+  assert.equal(startCalls, 1, 'the host starts only after an explicit Start call');
+  assert.equal(running, true);
+  assert.equal(listeners.has('pageshow'), false, 'restoration never installs an auto-resume handler');
+
+  const listener = pagehide.callback;
+  listener({ persisted: true });
+  if (pagehide.once && listeners.get('pagehide') === pagehide) listeners.delete('pagehide');
+  assert.equal(stopCalls, 1, 'pagehide stops the in-flight shadow session exactly once');
+  assert.equal(running, false, 'pagehide leaves the browser host stopped');
+  assert.equal(startCalls, 1, 'pagehide does not start or resume a session');
+
+  installed.destroy();
+  assert.equal(listeners.has('pagehide'), false, 'destroy removes any remaining lifecycle listener');
+  assert.equal(stopCalls, 2, 'destroy remains idempotently safe after pagehide');
+  assert.equal(panelDestroyCalls, 1, 'normal teardown still destroys the status panel');
+}
+exercisePagehideStopsShadowSession();
+
+// A hostile page cannot execute an accessor when the entry looks up its
+// Window lifecycle method. The shadow panel may still initialize, but no
+// page-controlled callback is trusted or invoked during bootstrap.
+function exerciseLifecycleMethodAccessorBoundary() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        return {
+          startShadow() { return true; }, stop() { return true; },
+          getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+          tickNow() { return false; }
+        };
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
+    }
+  };
+  Object.defineProperty(sandbox, 'addEventListener', {
+    configurable: true,
+    get() { getterCalls += 1; throw new Error('page lifecycle accessor must not execute'); }
+  });
+  const context = vm.createContext(sandbox);
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0, 'the userscript never reads a page-defined lifecycle accessor');
+  assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__,
+    'the optional lifecycle hook does not block the locked shadow panel when unavailable');
+  context.__VEYRA_SHADOW_CONTROLLER_R508__.destroy();
+}
+exerciseLifecycleMethodAccessorBoundary();
+
+
+ 
+// destroy() removes a still-registered pagehide callback before navigation.
+// Retaining and invoking the old callback afterwards must be inert.
+function exerciseDestroyBeforePagehideRemovesListener() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const listeners = new Map();
+  let client = null;
+  let running = false;
+  let startCalls = 0;
+  let stopCalls = 0;
+  let panelDestroyCalls = 0;
+  const browserHostApi = {
+    createVeyraBrowserShadowHost() {
+      return {
+        startShadow() { startCalls += 1; running = true; return true; },
+        stop() { stopCalls += 1; const wasRunning = running; running = false; return wasRunning; },
+        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: running }); },
+        tickNow() { return false; }
+      };
+    }
+  };
+  const panelApi = {
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
+      return { refresh() { return true; }, destroy() { panelDestroyCalls += 1; } };
+    }
+  };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
+    __VEYRA_STATUS_PANEL_R508: panelApi,
+    addEventListener(name, callback, options) {
+      listeners.set(name, { callback, once: options?.once === true });
+    },
+    removeEventListener(name, callback) {
+      const current = listeners.get(name);
+      if (current?.callback === callback) listeners.delete(name);
+    }
+  });
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  const pagehide = listeners.get('pagehide');
+  assert.equal(typeof pagehide?.callback, 'function');
+  const retainedCallback = pagehide.callback;
+
+  client.startShadow({ pageUserId: 'test-user', myBattleSide: 'ally' });
+  assert.equal(startCalls, 1);
+  assert.equal(running, true);
+  assert.equal(installed.destroy(), true);
+  assert.equal(listeners.has('pagehide'), false,
+    'destroy removes a still-registered pagehide listener before the event');
+  assert.equal(stopCalls, 1);
+  assert.equal(running, false);
+  assert.equal(panelDestroyCalls, 1);
+
+  retainedCallback({ persisted: true });
+  assert.equal(stopCalls, 1,
+    'a retained pagehide callback cannot stop the host after controller destruction');
+  assert.equal(startCalls, 1, 'teardown never restarts the shadow host');
+}
+exerciseDestroyBeforePagehideRemovesListener();
+
+// If removeEventListener is accessor-shadowed, do not register pagehide at all,
+// even when addEventListener is otherwise callable.
+function exerciseRemoveLifecycleMethodAccessorBoundary() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  let addCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        return {
+          startShadow() { return true; }, stop() { return true; },
+          getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
+          tickNow() { return false; }
+        };
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
+    },
+    addEventListener() { addCalls += 1; }
+  };
+  Object.defineProperty(sandbox, 'removeEventListener', {
+    configurable: true,
+    get() { getterCalls += 1; throw new Error('page removeEventListener accessor must not execute'); }
+  });
+  const context = vm.createContext(sandbox);
+  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
+  vm.runInContext(entrySource, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0, 'the userscript never reads a page-defined removeEventListener accessor');
+  assert.equal(addCalls, 0, 'pagehide is disabled unless both safe lifecycle methods are available');
+  assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__);
+  context.__VEYRA_SHADOW_CONTROLLER_R508__.destroy();
+}
+exerciseRemoveLifecycleMethodAccessorBoundary();
+
 for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 process.stdout.write(
