@@ -1,0 +1,52 @@
+name: VEYRA temporary session-fix build refresh
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/strategy/live_mechanics_hypothesis_provider.js'
+      - '.github/workflows/temporary-session-refresh.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    name: Refresh registered source and deterministic build evidence
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Refresh outputs
+        run: npm run build:refresh
+      - name: Emit source and output receipts
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const crypto = require('node:crypto');
+          const registry = JSON.parse(fs.readFileSync('build/module-registry.json', 'utf8'));
+          const modulePath = 'src/strategy/live_mechanics_hypothesis_provider.js';
+          const row = registry.modules.find(item => item.id === modulePath);
+          if (!row) throw new Error('Missing registered live mechanics provider');
+          console.log('UPDATED_PROVIDER_MODULE=' + JSON.stringify(row));
+          const sumRows = fs.readFileSync('SHA256SUMS_SOURCE.txt', 'utf8')
+            .split(String.fromCharCode(10))
+            .filter(line => line.endsWith('  ' + modulePath));
+          console.log('UPDATED_PROVIDER_SOURCE_SUMS=' + JSON.stringify(sumRows));
+          console.log('UPDATED_DIST_CHECKSUMS=' + JSON.stringify(
+            fs.readFileSync('build/SHA256SUMS_DIST.txt', 'utf8')
+              .split(String.fromCharCode(10)).filter(Boolean)
+          ));
+          const outputs = [
+            'dist/veyra-engine-kernel-r508.cjs',
+            'dist/veyra-player-decision-kernel-r508.js',
+            'dist/veyra-headless-runtime-r508.cjs'
+          ].map(path => {
+            const bytes = fs.readFileSync(path);
+            return { path, bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+          });
+          console.log('UPDATED_DIST_OUTPUTS=' + JSON.stringify(outputs));
+          NODE
