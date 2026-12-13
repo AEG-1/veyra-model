@@ -283,11 +283,51 @@ for (const [totalDamage, turns] of [
   [1.5, 2],
   [100, 0],
   [100, -1],
-  [100, 1.5]
+  [100, 1.5],
+  [Number.MAX_SAFE_INTEGER + 1, 2],
+  [100, Number.MAX_SAFE_INTEGER + 1]
 ]) {
   assert.throws(() => addFrostfire(target, totalDamage, turns), TypeError);
 }
-assert.deepEqual(target.frostfireEffects, []);
+assert.deepEqual(target.frostfireEffects, [],
+  'unsafe incoming Frostfire totals and durations must not create a status');
+
+// The maximum safe integer remains in-domain, while an existing unsafe active
+// pair cannot be silently treated as expired and stacked beneath a new cast.
+{
+  const maximumSafeTarget = makeCombatant({
+    id: 'frostfire-maximum-safe-counter-target',
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  const accepted = addFrostfire(maximumSafeTarget, Number.MAX_SAFE_INTEGER, 1);
+  assert.equal(accepted.applied, true);
+  assert.equal(maximumSafeTarget.frostfireEffects[0].remainingDamage, Number.MAX_SAFE_INTEGER);
+}
+for (const [field, value] of [
+  ['remainingDamage', Number.MAX_SAFE_INTEGER + 1],
+  ['turnsRemaining', Number.MAX_SAFE_INTEGER + 1]
+]) {
+  const unsafeExisting = makeCombatant({
+    id: 'frostfire-unsafe-existing-' + field,
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  unsafeExisting.frostfireEffects = [{
+    remainingDamage: 100,
+    turnsRemaining: 2,
+    totalDamage: 100,
+    turns: 2
+  }];
+  unsafeExisting.frostfireEffects[0][field] = value;
+  const before = JSON.stringify(unsafeExisting.frostfireEffects);
+  assert.throws(() => addFrostfire(unsafeExisting, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID' && error.field === field);
+  assert.equal(JSON.stringify(unsafeExisting.frostfireEffects), before,
+    'an unsafe existing counter must fail before replacing or appending a Frostfire status');
+}
 
 // Captured target-scoped behavior: reapplication refreshes the one active
 // effect rather than stacking an independent second Frostfire clock.
@@ -320,6 +360,41 @@ assert.equal(secondTick[0].dealt, 11187);
 assert.equal(secondTick[0].tickTurnsRemaining, 0);
 assert.equal(firstTick[0].dealt + secondTick[0].dealt, 22375);
 assert.deepEqual(target.frostfireEffects, []);
+
+// Both the direct tick helper and native owner-turn entry reject unsafe
+// imported counters before damage, clocks, or the owner-start marker change.
+for (const [field, value] of [
+  ['remainingDamage', Number.MAX_SAFE_INTEGER + 1],
+  ['turnsRemaining', Number.MAX_SAFE_INTEGER + 1]
+]) {
+  const invalidTick = makeCombatant({
+    id: 'frostfire-invalid-tick-' + field,
+    side: 'enemy',
+    maxHP: 100000,
+    hp: 100000
+  });
+  invalidTick.frostfireEffects = [{
+    remainingDamage: 100,
+    turnsRemaining: 2,
+    totalDamage: 100,
+    turns: 2
+  }];
+  invalidTick.frostfireEffects[0][field] = value;
+  const hpBefore = invalidTick.hp;
+  const effectsBefore = JSON.stringify(invalidTick.frostfireEffects);
+  assert.throws(() => tickFrostfireWhenDue(invalidTick), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID' && error.field === field);
+  assert.equal(invalidTick.hp, hpBefore);
+  assert.equal(JSON.stringify(invalidTick.frostfireEffects), effectsBefore,
+    'unsafe Frostfire tick counters must fail before any partial damage or decrement');
+  assert.throws(() => lifecycle.prepareActorTurn([invalidTick], invalidTick.id), error =>
+    error?.code === 'NATIVE_TURN_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects[0]');
+  assert.equal(invalidTick.hp, hpBefore);
+  assert.equal(JSON.stringify(invalidTick.frostfireEffects), effectsBefore);
+  assert.equal(invalidTick.dotOwnerStartTicksApplied, false,
+    'native owner-turn validation rejects unsafe Frostfire state before consuming the owner-start marker');
+}
 
 // Imported duplicate active records are not guessed/combined by the runtime.
 const duplicate = makeCombatant({
