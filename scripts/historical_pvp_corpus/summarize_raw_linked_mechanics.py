@@ -33,7 +33,7 @@ try:
         sha256_file,
     )
     from .summarize_event_linked_mechanics import (
-        EVENT_SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
+        SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
         _signal_is_present,
@@ -54,7 +54,7 @@ except ImportError:
         sha256_file,
     )
     from summarize_event_linked_mechanics import (
-        EVENT_SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
+        SIGNAL_FIELDS as EVENT_SIGNAL_FIELDS,
         EventLinkedMechanicsError,
         _path_state,
         _signal_is_present,
@@ -67,7 +67,7 @@ COUNTER_SPLASH_FORMULA_FIELDS = (
     "splash_damage_input",
     "splash_ratio",
 )
-RAW_LINKED_SIGNAL_FIELDS = (*EVENT_RAW_LINKED_SIGNAL_FIELDS, *COUNTER_SPLASH_FORMULA_FIELDS)
+RAW_LINKED_SIGNAL_FIELDS = (*EVENT_SIGNAL_FIELDS, *COUNTER_SPLASH_FORMULA_FIELDS)
 
 SCHEMA = "veyra.historical_pvp_raw_linked_mechanics.v5"
 MAX_CONTEXT_SIGNATURES_PER_SIGNAL = 1024
