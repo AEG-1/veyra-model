@@ -256,7 +256,7 @@ function evasionRolls() {
             // The malformed-envelope cases fail in the clone projection
             // preflight; a well-shaped but unbound recipient reaches the
             // final owner-start recipient-set validator.
-            assert.equal(error.expectedRecipientCount, 1);
+            assert.equal(error.expectedEventCount, 1);
             assert.equal(error.observedEventCount, scenario.observedEventCount);
             assert.equal(error.eventIndex, scenario.eventIndex);
             assert.equal(error.identityIssue, scenario.identityIssue);
