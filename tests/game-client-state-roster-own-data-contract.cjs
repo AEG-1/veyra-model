@@ -571,6 +571,48 @@ for (const [label, configure, expectedPath] of [
   assert.equal(counter.count, 0);
 }
 
+// A hostile Proxy may return itself from getPrototypeOf. The own-data
+// reader must detect the identity cycle and refuse promptly rather than
+// spinning forever while searching for an absent optional row field.
+{
+  const payload = battlePayload();
+  const original = payload.teams.enemy.players_by_num['1'];
+  let proxy;
+  proxy = new Proxy(original, {
+    getPrototypeOf() {
+      return proxy;
+    }
+  });
+  payload.teams.enemy.players_by_num['1'] = proxy;
+  assertRefused(
+    payload,
+    'teams.enemy.players_by_num.1.effects',
+    'prototype_cycle'
+  );
+}
+
+// Even an acyclic but abnormally deep Proxy prototype chain is bounded; its
+// trap may be observed a finite number of times, but cannot make normalization
+// unbounded.
+{
+  const payload = battlePayload();
+  const original = payload.teams.enemy.players_by_num['1'];
+  let calls = 0;
+  const proxy = new Proxy(original, {
+    getPrototypeOf() {
+      calls += 1;
+      return Object.create(null);
+    }
+  });
+  payload.teams.enemy.players_by_num['1'] = proxy;
+  assertRefused(
+    payload,
+    'teams.enemy.players_by_num.1.effects',
+    'prototype_depth_limit'
+  );
+  assert.ok(calls <= 130, 'prototype traversal must have a fixed upper bound');
+}
+
 // Every remaining array-shape decision on consumed response data uses
 // descriptor-safe normalization. A revoked Proxy must not leak a native
 // Array.isArray TypeError from viewer, skills, identity, or log fields.
