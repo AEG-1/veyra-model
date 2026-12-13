@@ -233,7 +233,8 @@ async function testInstalledShadowHostDisplaysSanitizedTurnCycleObservation() {
   assert.equal(status.productionSubmissionEnabled, false);
   assert.equal(status.activationAuthorized, false);
   assert.equal(status.turnCycleObservation.status, 'accepted');
-  assert.equal(status.lastResult?.turnCycleObservation?.classificationCounts.timeout_ai_action_observed, 1);
+  assert.equal(status.turnCycleObservation.classificationCounts.timeout_ai_action_observed, 1,
+    'the sanitized summary is exposed at host status, independently of the decision result');
 
   const publicStatus = JSON.stringify(status);
   for (const privateValue of ['u-1', 'ally:1', 'enemy:1', 'Hero Alpha', 'Hero Beta', 'Slash', 'live-skill-0']) {
