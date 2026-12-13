@@ -35,6 +35,26 @@ function nonEmpty(value, path) {
   return String(value);
 }
 
+// Preserve only own data-property Poison observations for the native Engine
+// baseline. Never invoke an accessor, and distinguish inherited/accessor values
+// from genuinely absent JSON fields so a hypothesis cannot overwrite them.
+function inspectOwnPoisonSourceField(source, field) {
+  const descriptor = Object.getOwnPropertyDescriptor(source, field);
+  if (!descriptor) {
+    return {
+      state: field in source ? 'inherited' : 'absent',
+      hasOwnDataValue: false,
+      value: undefined
+    };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor', hasOwnDataValue: false, value: undefined };
+  }
+  const value = descriptor.value;
+  const state = classifySourceFieldState({ [field]: value }, field);
+  return { state, hasOwnDataValue: true, value };
+}
+
 function requireBoolean(value, path) {
   if (typeof value !== 'boolean') {
     fail('GAME_CLIENT_STATE_BOOLEAN_INVALID', `${path} must be a boolean`, {
@@ -873,6 +893,8 @@ function buildGameClientNativeEngineInput({
           'generated Engine-local IDs must be unique across the complete roster');
       }
 
+      const poisonTurnsSource = inspectOwnPoisonSourceField(rawRow, 'poisonTurns');
+      const poisonedSource = inspectOwnPoisonSourceField(rawRow, 'poisoned');
       const sourceFieldStates = Object.fromEntries(observedFields.map(([rawField]) => [
         rawField,
         ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
@@ -881,6 +903,8 @@ function buildGameClientNativeEngineInput({
             : rawRow[rawField] === undefined ? 'undefined'
               : rawRow[rawField] === null ? 'null' : 'present'
       ]));
+      sourceFieldStates.poisonTurns = poisonTurnsSource.state;
+      sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
         id: nativeId,
@@ -908,6 +932,11 @@ function buildGameClientNativeEngineInput({
         else if (state === 'undefined') nativeUnit[nativeField] = undefined;
         else nativeUnit[nativeField] = unit[normalizedField];
       }
+      // Preserve exact own data values (including malformed/null values) so
+      // the shared Poison reader can validate them. Accessors/inherited fields
+      // are represented only in sourceFieldStates and are never invoked.
+      if (poisonTurnsSource.hasOwnDataValue) nativeUnit.poisonTurns = poisonTurnsSource.value;
+      if (poisonedSource.hasOwnDataValue) nativeUnit.poisoned = poisonedSource.value;
 
       // Match R245's established page-class comparison exactly. Do not use
       // any other page label or an inferred profile as class evidence.
