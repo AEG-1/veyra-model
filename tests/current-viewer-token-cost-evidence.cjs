@@ -79,9 +79,12 @@ function assess(skillName, descriptorCost, options = {}) {
       id: rawDescriptor.id,
       name: rawDescriptor.name,
       targetType: rawDescriptor.target || 'enemy',
-      tokenCost: rawDescriptor.cost,
-      resourceCost: rawDescriptor.resource_cost ?? rawDescriptor.resCost,
-      requiresFullResource: Boolean(rawDescriptor.requires_full_resource ?? rawDescriptor.full),
+      // The lossless rawDescriptor below is the source under test; keep the
+      // optional numeric convenience projections null for deliberately
+      // malformed wire values such as Boolean token costs.
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false
       descriptorMetadata
     }]
   });
