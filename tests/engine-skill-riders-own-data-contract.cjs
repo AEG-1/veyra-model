@@ -17,7 +17,7 @@ function fighter({ id, side, className = 'Paladin', hp = 100000, resource = 25 }
   });
 }
 
-function makeExchange(skillName, riders) {
+function makeExchange(skillName, riders, skillRecord = { name: skillName, riders }) {
   const attacker = fighter({ id: 'skill-rider-attacker', side: 'ally', className: 'Assassin' });
   const defender = fighter({ id: 'skill-rider-defender', side: 'enemy' });
   const before = structuredClone([attacker, defender]);
@@ -29,7 +29,7 @@ function makeExchange(skillName, riders) {
       return api.engine.resolveAttack({
         attacker,
         defender,
-        skill: { name: skillName, riders },
+        skill: skillRecord,
         eventKey: 'skill-riders-own-data-contract',
         rng: new api.triggers.RandomStream(55801),
         combatants: [attacker, defender],
@@ -52,6 +52,55 @@ function expectInvalid(exchange, field, message = 'caller-supplied skill rider i
       && error.message === 'Skill rider ' + field + ' must be an own data value of its catalog type'
   );
   exchange.assertUnchanged(message);
+}
+
+// getSkill() computes these three convenience flags before returning its
+// skill record. They must be included in the same pre-getSkill snapshot.
+for (const field of ['noBarBonus', 'pierce', 'fullBarMultiplier']) {
+  let getterCalls = 0;
+  const riders = {};
+  Object.defineProperty(riders, field, {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('caller-controlled early rider getter');
+    }
+  });
+  const exchange = makeExchange('Slash', riders);
+  expectInvalid(exchange, field);
+  assert.equal(getterCalls, 0, field + ' must not be read by getSkill before snapshot');
+}
+
+// The riders container itself is also required to be an own data property.
+// Otherwise getSkill's object spread would invoke this accessor before the
+// nested snapshot could validate it.
+{
+  let getterCalls = 0;
+  const skillRecord = { name: 'Death Mark' };
+  Object.defineProperty(skillRecord, 'riders', {
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error('caller-controlled skill.riders getter');
+    }
+  });
+  const exchange = makeExchange('Death Mark', undefined, skillRecord);
+  expectInvalid(exchange, 'riders');
+  assert.equal(getterCalls, 0, 'skill.riders accessors must not be invoked');
+}
+
+// A revoked Proxy can throw from Array.isArray itself. Normalize that
+// reflection failure into the same fixed rider-container refusal.
+{
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  const exchange = makeExchange('Slash', revocable.proxy);
+  assert.throws(
+    () => exchange.run(),
+    error => error.code === 'STRATEGY_SKILL_RIDERS_INVALID'
+      && error.field === 'riders'
+  );
+  exchange.assertUnchanged();
 }
 
 // The final post-hit path used to reread this field from the original caller
@@ -139,8 +188,8 @@ function expectInvalid(exchange, field, message = 'caller-supplied skill rider i
   });
   const exchange = makeExchange('Death Mark', proxy);
   expectInvalid(exchange, 'applyNextCasterActionMark');
-  assert.equal(descriptorCalls, 28);
-  assert.equal(hasCalls, 28);
+  assert.equal(descriptorCalls, 31);
+  assert.equal(hasCalls, 31);
 }
 
 // Fireball keeps its established source-specific rate diagnostic rather than
