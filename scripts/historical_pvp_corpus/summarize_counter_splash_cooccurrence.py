@@ -59,7 +59,7 @@ except ImportError:  # direct script execution from the workflow CLI
         _side_bucket,
     )
 
-SCHEMA = "veyra.historical_pvp_counter_splash_formula_cooccurrence.v1"
+SCHEMA = "veyra.historical_pvp_counter_splash_formula_cooccurrence.v2"
 LOG_ROWS = 7_016_751
 RAW_ROWS = RAW_FAMILY_ROWS["raw"]
 LOG_FAMILY_ROWS = {"logs": LOG_ROWS}
