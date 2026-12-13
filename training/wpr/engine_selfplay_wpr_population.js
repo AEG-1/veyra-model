@@ -650,11 +650,11 @@
     // average precision. Qualification thresholds remain unchanged: AP has no
     // point/CI threshold entry and is descriptive rather than a new gate.
     const V2_WPR_BOOTSTRAP_METRIC_KEYS = Object.freeze(V2_WPR_METRIC_KEYS.slice());
-    // AP intervals are descriptive evidence. Preserve the exact pre-existing
-    // qualification-bound set so AP interval availability cannot add a gate.
-    const V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS = Object.freeze(
-      V2_WPR_BOOTSTRAP_METRIC_KEYS.filter(key => key !== 'averagePrecision')
-    );
+    // Preserve the exact pre-existing qualification-bound interval set.
+    // Every other bootstrap interval, including AP, remains descriptive only.
+    const V2_WPR_QUALIFICATION_BOOTSTRAP_METRIC_KEYS = Object.freeze([
+      'eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'
+    ]);
     const V2_WPR_NULLABLE_METRIC_KEYS = new Set([
       'maxAbsCalibrationGap50', 'brierSkillScore', 'logLossSkillScore',
       'rocAuc', 'averagePrecision', 'averagePrecisionSkill',
@@ -1780,10 +1780,7 @@
         const aucApplicable = positives >= 500 && negatives >= 500;
         const bootstrap = clusterBootstrapWprV2(rows, { replicates: V2_WPR_THRESHOLDS.bootstrapReplicates,
           seed: `veyra-locked05-wpr-v2-subgroup-${group.stratumId}` });
-        const bootstrapComplete = bootstrap.validReplicates >= bootstrap.minimumValidReplicates
-          && ['eceFixed20','brierSkillScore','logLossSkillScore','calibrationSlope'].every(key =>
-            bootstrap.intervals[key] && Number.isFinite(bootstrap.intervals[key].lower99)
-              && Number.isFinite(bootstrap.intervals[key].upper99));
+        const bootstrapComplete = hasCompleteWprQualificationBootstrapV2(bootstrap);
         const pointPass = metrics.calibrationFitConverged && rawMetrics.calibrationFitConverged
           && metrics.eceFixed20 <= 0.010
           && metrics.brierSkillScore >= 0.85
