@@ -8,6 +8,8 @@ const path = require('node:path');
 
 const repositoryRoot = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(repositoryRoot, id));
+global.__nativeRequire = require;
+global.nativeRequire = require;
 
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
@@ -25,6 +27,8 @@ const R249 = require('../runtime/adapters/game_client_observation_transport.js')
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const ActionEnvelope = require('../src/actions/current_viewer_action_envelope_provider.js');
 const { skillBook } = require('../src/core/skill_rules.js');
+const NativeTransition = require('../src/core/native_transition.js');
+const StrategicPolicyRuntime = require('../src/strategy/policy_runtime.js');
 
 // Keep the existing R459 control self-test suite on the registered action-runtime
 // path. The suite is an exported diagnostic, so without this call its readiness,
@@ -4956,6 +4960,7 @@ async function main() {
     let capturedPoisonHypothesisSet = null;
     let capturedPoisonProviderError = null;
     let capturedPoisonLegalActions = null;
+    const poisonHypothesisWorldTurns = [];
     let poisonSubmitCalls = 0;
     const poisonTransportResult = await actionTransport.runGameClientEngineTurn({
       payload,
@@ -5055,6 +5060,21 @@ async function main() {
           }))
         };
       },
+      hypothesisChooseMove({ state, legalActions }) {
+        const recipient = state.combatants.find(unit => unit.id === 'game-client:ally:2');
+        poisonHypothesisWorldTurns.push(
+          recipient && Object.hasOwn(recipient, 'poisonTurns') ? recipient.poisonTurns : null
+        );
+        const poisoned = Number(recipient?.poisonTurns || 0) > 0;
+        return {
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: index === 0 ? (poisoned ? 0.1 : 0.8)
+              : index === 1 ? (poisoned ? 0.8 : 0.2) : 0.05
+          }))
+        };
+      },
+      hypothesisScoreBasis: 'test_poison_sensitive_engine_world_scorer',
       transport: {
         async submit() {
           poisonSubmitCalls += 1;
@@ -5086,8 +5106,15 @@ async function main() {
       'caller_verified_current_viewer_legal_action_set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
-    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
-      'R245 hypothesis ranking maps its result back to the original current-viewer candidate object');
+    assert.deepEqual(poisonHypothesisWorldTurns, [null, 0, 1, 2, 3],
+      'the separate hypothesis scorer receives the baseline, expired and every active remaining-counter world');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
+      'test_poison_sensitive_engine_world_scorer');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
+      'test_poison_sensitive_engine_world_scorer');
+    assert.strictEqual(poisonTransportResult.chosenAction,
+      capturedPoisonLegalActions.length > 1 ? capturedPoisonLegalActions[1] : capturedPoisonLegalActions[0],
+      'the hypothesis scorer may select only an original candidate after comparing its Poison-sensitive world scores');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
@@ -5445,7 +5472,7 @@ async function main() {
     assert.equal(deadTargetNativeIds.every(Boolean), true,
       'every defeated same-side fixture row must bind to one native roster identity');
     return {
-      payload, state, bridge, legalActions,
+      payload, state, bridge, legalActions, provider,
       deadTargetNativeId: deadTargetNativeIds[0],
       deadTargetNativeIds
     };
@@ -5990,6 +6017,140 @@ async function main() {
       excludedTargetEntries: targetCoverage.excludedUnits.length
     },
     'unresolved class-kit-only diagnostics must not distort the live inventory coverage receipt');
+  }
+
+  // Current-viewer Revive candidates must remain rankable without a caller
+  // resolver table. The legal provider, R455 baseline chooser and mechanics
+  // hypothesis chooser receive one immutable captured resolver table, and the
+  // exact provider-issued candidate object survives both scoring paths.
+  {
+    const revivePayload = structuredClone(currentGetRevive.payload);
+    revivePayload.last_log_id = 13;
+    revivePayload.new_logs = [{
+      id: 13,
+      datetime: 'current-response-revive-resolver-event',
+      details: {
+        kind: 'support',
+        actor: { key: 'ally:1', side: 'ally' },
+        target: { key: 'ally:3', side: 'ally' },
+        skill: { name: 'Aegis Intervention' },
+        formula: { applied: true, effect: 'Aegis Protection' }
+      }
+    }];
+    let providerResolverTable = null;
+    let baselineResolverTable = null;
+    let capturedHypothesisSet = null;
+    const hypothesisResolverTables = [];
+    let rankedLegalActions = null;
+    const currentViewerProvider = currentGetRevive.provider;
+    const observingLegalActionsProvider = (...args) => {
+      providerResolverTable = args[3];
+      rankedLegalActions = currentViewerProvider(...args);
+      return rankedLegalActions;
+    };
+    Object.defineProperty(observingLegalActionsProvider, 'resolveActionResolvers', {
+      value: overrides => currentViewerProvider.resolveActionResolvers(overrides),
+      enumerable: false
+    });
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload: revivePayload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: observingLegalActionsProvider,
+      chooseMove(input) {
+        baselineResolverTable = input.actionResolvers;
+        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      },
+      hypothesisChooseMove(input) {
+        hypothesisResolverTables.push(input.actionResolvers);
+        return StrategicPolicyRuntime.chooseMechanicsMove(input);
+      },
+      hypothesisScoreBasis: 'deterministic_engine_state_utility_reference',
+      hypothesisAnalysisProvider: options => {
+        capturedHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
+        return capturedHypothesisSet;
+      },
+      transport: {
+        async submit() {
+          throw new Error('the production release lock must prevent this resolver-path test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.ok(capturedHypothesisSet?.scenarios?.length >= 2,
+      'same-response Aegis evidence must provide the bounded worlds for the resolver test');
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
+      'the live transport marks the bounded scenario comparison as evaluated');
+    assert.ok(result.decision.liveHypothesisAnalysis,
+      'the decision carries the complete multi-world analysis result');
+    assert.ok(providerResolverTable && Object.isFrozen(providerResolverTable));
+    assert.equal(Object.getPrototypeOf(providerResolverTable), null);
+    assert.equal(typeof providerResolverTable.Heal, 'function');
+    assert.equal(typeof providerResolverTable.Revive, 'function');
+    assert.equal(typeof providerResolverTable['Sanctified Breach'], 'function');
+    const callerOverride = () => ({ afterState: [], uncertainty: [], mutations: [] });
+    const overriddenResolverTable = NativeTransition.composeCaptureBackedActionResolvers({
+      Revive: callerOverride
+    });
+    assert.equal(overriddenResolverTable.Revive, callerOverride,
+      'explicit caller resolver overrides retain precedence over the captured default');
+    assert.equal(typeof overriddenResolverTable.Heal, 'function');
+    assert.equal(typeof overriddenResolverTable['Sanctified Breach'], 'function');
+    let resolverGetterCalls = 0;
+    const accessorResolverTable = {};
+    Object.defineProperty(accessorResolverTable, 'Revive', {
+      enumerable: true,
+      get() { resolverGetterCalls += 1; return callerOverride; }
+    });
+    assert.throws(() => NativeTransition.composeCaptureBackedActionResolvers(accessorResolverTable),
+      /own data property containing a function/,
+      'resolver composition must reject accessors without reading them');
+    assert.equal(resolverGetterCalls, 0,
+      'resolver-table validation must never execute caller getters');
+    assert.throws(() => NativeTransition.createNativeActionTransition({
+      actionResolvers: accessorResolverTable
+    }), /own data property containing a function/,
+    'the direct stochastic transition factory must reject accessor resolver entries');
+    assert.equal(resolverGetterCalls, 0,
+      'direct-factory validation must not execute resolver getters');
+    const inheritedResolverTable = Object.create({ Revive: callerOverride });
+    assert.throws(() => NativeTransition.composeCaptureBackedActionResolvers(inheritedResolverTable),
+      /must not inherit resolver entries/,
+      'resolver composition must reject inherited resolver tables');
+    assert.throws(() => NativeTransition.createNativeActionTransition({
+      actionResolvers: inheritedResolverTable
+    }), /must not inherit resolver entries/,
+    'the direct stochastic transition factory must reject inherited resolver entries');
+    assert.throws(() => NativeTransition.createNativeActionTransition({
+      actionResolvers: null
+    }), /own-data plain object/,
+    'an explicitly null direct-factory resolver map is malformed, not an empty override');
+    assert.equal(typeof NativeTransition.createNativeActionTransition(), 'function',
+      'omitted resolver maps retain the canonical captured defaults');
+    assert.equal(typeof NativeTransition.createNativeActionTransition({
+      actionResolvers: { Revive: callerOverride }
+    }), 'function',
+    'explicit direct-factory data-function overrides remain supported');
+    assert.equal(baselineResolverTable, providerResolverTable,
+      'the R455 baseline chooser receives the exact immutable resolver table passed to legal enumeration');
+    assert.equal(hypothesisResolverTables.length, capturedHypothesisSet.scenarios.length,
+      'the observed baseline and every bounded alternative invoke the mechanics-sensitive chooser');
+    assert.ok(hypothesisResolverTables.every(table => table === providerResolverTable),
+      'every hypothesis world receives the same resolver table as the provider and R455 baseline');
+    assert.equal(rankedLegalActions.length, 1);
+    assert.equal(rankedLegalActions[0].skill.name, 'Revive');
+    assert.equal(result.chosenAction, rankedLegalActions[0],
+      'hypothesis ranking must map back to the exact current-viewer Revive candidate object');
+    assert.equal(result.decision.chosenAction, rankedLegalActions[0]);
+    assert.equal(result.submission.requestSent, false);
   }
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');

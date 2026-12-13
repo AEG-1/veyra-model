@@ -1929,7 +1929,18 @@ function chooseStrategicMove({
       decisionScore = report.luck.sampling.expectedUtility;
       decisionBasis = 'sampled_expected_utility_complete_declared_luck';
     }
-    return { ...report, search, learnedActionValue, decisionScore, decisionBasis, _afterState: undefined };
+    const ranked = { ...report, search, learnedActionValue, decisionScore, decisionBasis, _afterState: undefined };
+    // Keep an internal route back to the exact caller-supplied candidate.
+    // The normalized action adds Engine defaults and is not itself a legal
+    // current-viewer candidate; hypothesis scoring must return the original
+    // candidate reference after using the normalized action for simulation.
+    Object.defineProperty(ranked, '_sourceCandidateIndex', {
+      value: candidateIndex,
+      enumerable: false,
+      configurable: false,
+      writable: false
+    });
+    return ranked;
   });
   reports.sort((a, b) => b.decisionScore - a.decisionScore);
   return {

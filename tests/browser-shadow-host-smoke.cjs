@@ -632,6 +632,7 @@ async function main() {
               decision:{
                 liveHypothesisAnalysis:{
                   status:'conditional_live_analysis',
+                  scenarioScoreBasis:'deterministic_engine_state_utility_reference',
                   worldCount:3,
                   hypothesisSet:{
                     complete:false,
@@ -742,6 +743,7 @@ async function main() {
   assert.deepEqual({...diagnosticStatus.lastResult.hypothesisAnalysis}, {
     status:'conditional_live_analysis',
     diagnosticCode:'not_observed',
+    scenarioScoreBasis:'deterministic_engine_state_utility_reference',
     worldCount:3,
     hypothesisSetComplete:false,
     probabilitiesAssigned:false,
@@ -868,7 +870,8 @@ async function main() {
             },
             decision:{liveHypothesisAnalysisStatus:{
               status:'incomplete_coverage',
-              code:'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE_PRIVATE_ACCOUNT_4401'
+              code:'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE_PRIVATE_ACCOUNT_4401',
+              scenarioScoreBasis:'PRIVATE_ACCOUNT_4401_SCORE'
             }}
           });
           return true;
@@ -925,6 +928,8 @@ async function main() {
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.status,'incomplete_coverage');
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.diagnosticCode,'not_observed',
     'lookalike codes cannot smuggle account or other private values into browser diagnostics');
+  assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.scenarioScoreBasis,null,
+    'caller-controlled score-basis strings are not reflected into browser diagnostics');
   const coverageDiagnosticJson=JSON.stringify(coverageDiagnosticHost.getStatus())
     + JSON.stringify(coverageDiagnosticCallbacks);
   assert.equal(coverageDiagnosticJson.includes('LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'),false,

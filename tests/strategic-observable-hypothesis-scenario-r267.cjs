@@ -11,6 +11,9 @@ const {
   scoreLiveCandidatesAcrossHypotheses,
   validateHiddenStateCompletionContext
 } = require('../src/strategy/strategic_observable_counterfactual.js');
+const effects = require('../src/core/effects.js');
+const policyRuntime = require('../src/strategy/policy_runtime.js');
+const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
 
 const baseline = {
   scenarioId: 'observed-aegis-decision',
@@ -1170,3 +1173,160 @@ assert.equal(baseline.initialState[0].side, 'ally',
 
   console.log('R267 Heal sensitivity passed: 9 bounded cloned worlds; 4 fully specified Engine transitions yield 33–78 applied HP, 5 incomplete worlds remain fail-closed; multiplier → Poison ordering preserved, Miracle Thread fixed at synthetic zero; no probabilities or qualification.');
 }
+
+
+// The live baseline uses the frozen R455 candidate value model, whose
+// actor/candidate-only features intentionally do not encode opponent Poison.
+// Hypothesis worlds therefore use a separate deterministic Engine scorer:
+// Venom Rend's maintained poisoned-target rider changes the actual ranking
+// against Slash without mixing incompatible model/heuristic score scales.
+{
+  const makeAttackUnit = ({ id, side, className, attackCore = 0, poisonTurns = 0 }) =>
+    effects.makeCombatant({
+      id,
+      side,
+      maxHP: 1000,
+      hp: 1000,
+      shield: 0,
+      resource: 50,
+      resourceMax: 100,
+      class: className,
+      advancedResourceName: className === 'Assassin' ? 'Focus' : 'Oath',
+      attackCore,
+      attackEquipment: 0,
+      petAttackContribution: 0,
+      defenseCore: 0,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      tokens: 100,
+      tokensMax: 100,
+      chaosMarks: 0,
+      critChance: 0,
+      critMultiplier: 1,
+      retaliationCritChance: 0,
+      retaliationCritMultiplier: 1,
+      evadeChance: 0,
+      backStabPenetration: 0,
+      poisonTurns
+    });
+  const actorId = 'assassin-1';
+  const targetId = 'paladin-1';
+  const legalActions = [
+    { actionId: 'venom-rend', actorId, skill: { name: 'Venom Rend' }, kind: 'atk', targetId },
+    { actionId: 'slash', actorId, skill: { name: 'Slash' }, kind: 'atk', targetId }
+  ];
+  const rosterForPoison = turns => [
+    makeAttackUnit({ id: actorId, side: 'ally', className: 'Assassin', attackCore: 50 }),
+    makeAttackUnit({ id: targetId, side: 'enemy', className: 'Paladin', poisonTurns: turns })
+  ];
+  const baselineState = rosterForPoison(0);
+  const poisonedState = rosterForPoison(1);
+  const baselineInput = {
+    state: { combatants: baselineState },
+    actorId,
+    legalActions,
+    luckSamples: 0
+  };
+  const poisonedInput = {
+    ...baselineInput,
+    state: { combatants: poisonedState }
+  };
+
+  const learnedBaseline = policyRuntime.chooseStrategicMove(baselineInput);
+  const learnedPoisoned = policyRuntime.chooseStrategicMove(poisonedInput);
+  const scoresByAction = result => Object.fromEntries(result.rankedActions.map(row => [
+    row.action.actionId, row.decisionScore
+  ]));
+  assert.deepEqual(scoresByAction(learnedPoisoned), scoresByAction(learnedBaseline),
+    'R455 action features do not include target Poison state, so its learned scores remain invariant across these worlds');
+
+  const mechanicsBaseline = policyRuntime.chooseMechanicsMove(baselineInput);
+  const mechanicsPoisoned = policyRuntime.chooseMechanicsMove(poisonedInput);
+  assert.equal(mechanicsBaseline.evaluatorQualification, 'heuristic_reference_only_not_win_probability');
+  assert.equal(mechanicsBaseline.rankedActions[0].action.actionId, 'slash',
+    'unpoisoned Venom Rend uses its 3% max-HP rider and loses to the ordinary 50 attack-core Slash');
+  assert.equal(mechanicsPoisoned.rankedActions[0].action.actionId, 'venom-rend',
+    'the Engine 6% poisoned-target Venom Rend rider changes the actual candidate ordering');
+  assert.equal(mechanicsPoisoned.rankedActions[0].decisionBasis, 'deterministic_state_utility',
+    'the hypothesis scorer uses the maintained deterministic Engine reference utility, not an unqualified R455/model blend');
+  assert.equal(mechanicsPoisoned.rankedActions.every(row => legalActions.includes(row.action)), true,
+    'the mechanics chooser restores the exact original verified candidate objects after normalization');
+  assert.equal(legalActions.includes(mechanicsPoisoned.chosenAction), true,
+    'the mechanics chooser selected action is the original caller-supplied candidate reference');
+
+  const configured = policyRuntime.withPolicySelector({});
+  assert.equal(configured.chooseMove, policyRuntime.chooseStrategicMove,
+    'the ordinary live baseline still uses the frozen R455 policy');
+  assert.equal(configured.hypothesisChooseMove, policyRuntime.chooseMechanicsMove,
+    'hypothesis worlds use the separate Engine-mechanics scorer');
+  assert.equal(configured.hypothesisScoreBasis, 'deterministic_engine_state_utility_reference');
+  const liveBaselineState = structuredClone(baselineState);
+  delete liveBaselineState.find(unit => unit.id === targetId).poisonTurns;
+  const liveSet = LiveHypothesisDecision.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId,
+    baselineState: liveBaselineState,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'poison-target-current-clock',
+      rationale: 'The target Poison clock is varied without changing the live candidate set.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'source-baseline',
+          assumption: 'Preserve the explicit current baseline Poison counter.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'expired',
+          assumption: 'Simulator alternative: the Poison clock has expired.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: targetId, path: ['poisonTurns'], op: 'set', value: 0 }]
+        },
+        {
+          id: 'active',
+          assumption: 'Simulator alternative: one Poison owner turn remains.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: targetId, path: ['poisonTurns'], op: 'set', value: 1 }]
+        }
+      ]
+    }]
+  });
+  const worldOrders = [];
+  const liveRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    actorId,
+    legalActions,
+    scoreScenario: ({ initialState, legalActions: worldActions }) => {
+      const scored = policyRuntime.chooseMechanicsMove({
+        state: { combatants: initialState },
+        actorId,
+        legalActions: worldActions,
+        luckSamples: 0
+      });
+      worldOrders.push(scored.rankedActions[0].action.actionId);
+      assert.equal(scored.rankedActions.every(row => worldActions.includes(row.action)), true,
+        'the live ranker receives the exact verified candidate references, not normalized Engine copies');
+      assert.equal(worldActions.includes(scored.chosenAction), true,
+        'the per-world policy choice remains a member of the unchanged legal candidate array');
+      return scored;
+    }
+  });
+  assert.deepEqual(worldOrders, ['slash', 'slash', 'venom-rend'],
+    'the actual deterministic Engine chooser must run for each whole world and change its candidate order under Poison');
+  assert.equal(liveRanking.worldCount, 3);
+  assert.equal(liveRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(liveRanking.probabilitiesAssigned, false);
+  assert.equal(liveRanking.liveSubmissionAuthorized, false);
+  assert.equal(liveRanking.recommendation.status,
+    'conditional_live_candidate_in_incomplete_hypothesis_set');
+}
+
+console.log('Live hypothesis scorer integration passed: same legal actions, Poison-sensitive maintained Engine ranks, R455 baseline remains separate and deterministic heuristic remains unqualified.');

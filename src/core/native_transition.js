@@ -525,6 +525,70 @@ function createCaptureBackedActionResolvers() {
   };
 }
 
+// Compose the one maintained captured resolver set with explicit caller
+// overrides. Inspect own descriptors rather than reading properties so
+// accessors, inherited resolver entries and non-function values fail closed.
+function composeCaptureBackedActionResolvers(...resolverTables) {
+  const effective = Object.create(null);
+  const defaults = createCaptureBackedActionResolvers();
+  for (const [name, resolver] of Object.entries(defaults)) {
+    Object.defineProperty(effective, name, {
+      value: resolver, enumerable: true, writable: true, configurable: true
+    });
+  }
+  for (const table of resolverTables) {
+    // Omitted resolver tables use the canonical defaults. Explicit null is a
+    // malformed caller override and must not silently erase that distinction.
+    if (table === undefined) continue;
+    if (table === null || typeof table !== 'object' || Array.isArray(table)) {
+      throw new TypeError('actionResolvers must be an own-data plain object when supplied');
+    }
+    const prototype = Object.getPrototypeOf(table);
+    if (prototype !== Object.prototype && prototype !== null) {
+      throw new TypeError('actionResolvers must not inherit resolver entries');
+    }
+    for (const key of Reflect.ownKeys(table)) {
+      if (typeof key !== 'string' || !key.trim()) {
+        throw new TypeError('actionResolvers keys must be nonempty strings');
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(table, key);
+      if (!descriptor || !descriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || typeof descriptor.value !== 'function') {
+        throw new TypeError(`actionResolvers.${key} must be an enumerable own data property containing a function`);
+      }
+      Object.defineProperty(effective, key, {
+        value: descriptor.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+  }
+  return Object.freeze(effective);
+}
+
+function assertCaptureBackedActionResolverTable(table) {
+  if (!table || typeof table !== 'object' || Array.isArray(table)
+      || Object.getPrototypeOf(table) !== null || !Object.isFrozen(table)) {
+    throw new TypeError('effective actionResolvers must be a frozen null-prototype resolver table');
+  }
+  for (const required of ['Heal', 'Revive', 'Sanctified Breach']) {
+    const descriptor = Object.getOwnPropertyDescriptor(table, required);
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || typeof descriptor.value !== 'function') {
+      throw new TypeError(`effective actionResolvers must retain the captured ${required} resolver`);
+    }
+  }
+  for (const key of Reflect.ownKeys(table)) {
+    const descriptor = typeof key === 'string' ? Object.getOwnPropertyDescriptor(table, key) : null;
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || typeof descriptor.value !== 'function') {
+      throw new TypeError('effective actionResolvers must contain only own enumerable data-function entries');
+    }
+  }
+  return table;
+}
+
 function validateTokenTransition(actor, transition, skillName) {
   if (!transition || typeof transition !== 'object' || Array.isArray(transition)) {
     const error = new Error(`action ${skillName} requires an explicit tokenTransition ledger`);
@@ -653,12 +717,12 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
  * eligible. Tokens are debited/gained only from the explicit tokenTransition
  * record. Non-attack actions require injected capture-backed resolvers.
  */
-function createNativeActionTransition({ actionResolvers = {}, publicEventProjector = defaultPublicOutcome } = {}) {
-  if (!actionResolvers || typeof actionResolvers !== 'object' || Array.isArray(actionResolvers)) {
-    throw new TypeError('actionResolvers must be an object');
-  }
+function createNativeActionTransition({ actionResolvers, publicEventProjector = defaultPublicOutcome } = {}) {
   if (typeof publicEventProjector !== 'function') throw new TypeError('publicEventProjector must be a function');
-  const resolverTable = { ...createCaptureBackedActionResolvers(), ...actionResolvers };
+  // Match the live R245 boundary: capture-backed defaults plus validated
+  // explicit overrides. This rejects null, inherited maps and accessors
+  // without invoking caller getters before a search transition is created.
+  const resolverTable = composeCaptureBackedActionResolvers(actionResolvers);
 
   return function nativeActionTransition(rosterInput, action, context = {}) {
     if (!Array.isArray(rosterInput)) throw new TypeError('native action transition requires a roster array');
@@ -747,10 +811,7 @@ function createNativeActionTransition({ actionResolvers = {}, publicEventProject
       // Explicit caller resolvers take precedence over built-in partial
       // capture-backed resolvers; callers may supply a more complete native
       // formula when they possess additional state inputs.
-      const resolver = actionResolvers[action.skill.name]
-        || actionResolvers[action.skill.kind]
-        || resolverTable[action.skill.name]
-        || resolverTable[action.skill.kind];
+      const resolver = resolverTable[action.skill.name] || resolverTable[action.skill.kind];
       if (typeof resolver !== 'function') {
         const error = new TypeError(`no native V4 resolver supplied for ${action.skill.kind} skill ${action.skill.name}`);
         error.code = 'STRATEGY_UNSUPPORTED_NATIVE_ACTION';
@@ -897,6 +958,8 @@ module.exports = {
   createNativeStochasticSearchRuntime,
   defaultPublicOutcome,
   createCaptureBackedActionResolvers,
+  composeCaptureBackedActionResolvers,
+  assertCaptureBackedActionResolverTable,
   validateNativeCombatant,
   validateResolverMutation,
   REQUIRED_NATIVE_STAT_FIELDS

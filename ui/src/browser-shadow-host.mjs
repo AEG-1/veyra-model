@@ -145,8 +145,36 @@ export function createSameOriginStateFetch({
   };
 }
 
+function readStartContextActionResolvers(context) {
+  const descriptor = Object.getOwnPropertyDescriptor(context, 'actionResolvers');
+  if (!descriptor) {
+    if ('actionResolvers' in context) {
+      fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
+        'startContext.actionResolvers must not be inherited');
+    }
+    return undefined;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
+      'startContext.actionResolvers must be an own data property');
+  }
+  const value = descriptor.value;
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
+      'startContext.actionResolvers must be a plain object when supplied');
+  }
+  const prototype = Object.getPrototypeOf(value);
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
+      'startContext.actionResolvers must not inherit resolver entries');
+  }
+  return value;
+}
+
 function normalizeStartContext(value) {
   const context = validRecord(value, 'startContext');
+  const actionResolvers = readStartContextActionResolvers(context);
   const matchId = positiveMatchId(context.matchId);
   if (!matchId) fail('VEYRA_BROWSER_MATCH_ID_INVALID', 'startContext.matchId must be a positive safe integer');
   const pageUserId = context.pageUserId;
@@ -178,7 +206,7 @@ function normalizeStartContext(value) {
     pageLayout: context.pageLayout && typeof context.pageLayout === 'object' ? context.pageLayout : undefined,
     isSoloBattle: typeof context.isSoloBattle === 'boolean' ? context.isSoloBattle : undefined,
     engineInputProvider: context.engineInputProvider,
-    actionResolvers: context.actionResolvers && typeof context.actionResolvers === 'object' ? context.actionResolvers : {},
+    actionResolvers,
     strategyOptions: context.strategyOptions && typeof context.strategyOptions === 'object' ? context.strategyOptions : {},
     initialSinceLogId: sinceLogId
   });
@@ -255,6 +283,15 @@ export function createVeyraBrowserShadowHost({
   function safeHypothesisDiagnosticCode(value) {
     return value === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
       ? 'mechanics_coverage_incomplete' : 'not_observed';
+  }
+
+  // Keep the scorer's semantics visible without reflecting arbitrary
+  // caller-provided text into browser diagnostics.
+  function safeHypothesisScoreBasis(value) {
+    return value === 'deterministic_engine_state_utility_reference'
+      || value === 'same_policy_as_baseline'
+      || value === 'caller_supplied_hypothesis_chooser'
+      ? value : null;
   }
 
   // Runtime errors can originate in the page-supplied Engine input provider.
@@ -509,6 +546,8 @@ export function createVeyraBrowserShadowHost({
       ? Object.freeze({
         status: safeDiagnosticCode(rawHypothesis.status, 'not_observed'),
         diagnosticCode: hypothesisDiagnosticCode,
+        scenarioScoreBasis: safeHypothesisScoreBasis(
+          rawHypothesis.scenarioScoreBasis ?? rawHypothesisStatus?.scenarioScoreBasis),
         worldCount: Number.isSafeInteger(rawHypothesis.worldCount) ? rawHypothesis.worldCount : null,
         hypothesisSetComplete: rawHypothesis.hypothesisSet?.complete === true,
         probabilitiesAssigned: rawHypothesis.probabilitiesAssigned === true,
@@ -539,6 +578,7 @@ export function createVeyraBrowserShadowHost({
       : Object.freeze({
         status: safeDiagnosticCode(rawHypothesisStatus?.status, 'not_configured'),
         diagnosticCode: hypothesisDiagnosticCode,
+        scenarioScoreBasis: safeHypothesisScoreBasis(rawHypothesisStatus?.scenarioScoreBasis),
         worldCount: null,
         hypothesisSetComplete: false,
         probabilitiesAssigned: false,

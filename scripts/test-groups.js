@@ -53,7 +53,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
     'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs',
     'tests/judgment-seal-source-action-clock-r551.cjs',
-    'tests/strategic-observable-hypothesis-scenario-r267.cjs'
   ]),
   'action-runtime': Object.freeze([
     'tests/terminal-state-contract.cjs',
@@ -65,6 +64,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/live-combat-resolution-r246-contract.cjs',
     'tests/live-hypothesis-decision-contract.cjs',
     'tests/live-mechanics-hypothesis-provider-contract.cjs',
+    'tests/strategic-observable-hypothesis-scenario-r267.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
     'tests/headless-runtime-smoke.cjs'

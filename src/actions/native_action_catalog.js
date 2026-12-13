@@ -11,7 +11,7 @@ const { getSkill, skillBook, skillCostEvidence } = __require("src/core/skill_rul
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
 const { validateAegisProtectionState } = __require("src/core/effects.js");
 const currentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
-const { createCaptureBackedActionResolvers, createNativeStochasticSearchRuntime } = __require("src/core/native_transition.js");
+const { composeCaptureBackedActionResolvers, createNativeStochasticSearchRuntime } = __require("src/core/native_transition.js");
 const NON_ULTIMATE_RESOURCE_RULE_SETS = Object.freeze([
   __require("data/nonultimate_advanced_resource_readiness_rules_research182.json"),
   __require("data/nonultimate_advanced_resource_readiness_rules_research187.json"),
@@ -918,7 +918,7 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
       fail('STRATEGY_PROC_CATALOG_INCOMPLETE', `${skill.name} attack must declare a complete proc catalog and procConfig array`);
     }
   } else {
-    const resolvers = { ...createCaptureBackedActionResolvers(), ...(actionResolvers || {}) };
+    const resolvers = actionResolvers;
     if (typeof resolvers[skill.name] !== 'function' && typeof resolvers[skill.kind] !== 'function') {
       fail('STRATEGY_ACTION_RESOLVER_MISSING', `${skill.name} (${skill.kind}) has no registered native resolver`);
     }
@@ -1382,6 +1382,13 @@ function createNativeLegalActionProvider({
 } = {}) {
   if (typeof availabilityProvider !== 'function') throw new TypeError('availabilityProvider is required and must return explicit evidence-bearing assessments for all seven eligibility gates');
   if (typeof actionEnvelopeProvider !== 'function') throw new TypeError('actionEnvelopeProvider is required');
+  const configuredActionResolvers = composeCaptureBackedActionResolvers(actionResolvers);
+  const resolvedActionResolverTables = new WeakSet();
+  const resolveActionResolvers = overrides => {
+    const resolved = composeCaptureBackedActionResolvers(configuredActionResolvers, overrides);
+    resolvedActionResolverTables.add(resolved);
+    return resolved;
+  };
   if (!catalog || !catalog.kits || !catalog.skills) throw new TypeError('catalog must contain skills and kits');
   // The legal-action catalog is part of the deterministic ruleset. Snapshot it
   // at provider construction so caller mutation cannot change actions halfway
@@ -1418,7 +1425,12 @@ function createNativeLegalActionProvider({
   let runtimeInventoryInvocation = 0;
   let runtimeProviderCallbackInvocation = 0;
 
-  const legalActionsProvider = function legalActionsProvider(rosterInput, actorId, context = {}) {
+  const legalActionsProvider = function legalActionsProvider(rosterInput, actorId, context = {}, actionResolversOverride = null) {
+    const decisionActionResolvers = actionResolversOverride == null
+      ? configuredActionResolvers
+      : (resolvedActionResolverTables.has(actionResolversOverride)
+        ? actionResolversOverride
+        : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
     if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
     const roster = structuredClone(rosterInput);
     const byId = unitMap(roster);
@@ -1992,7 +2004,7 @@ function createNativeLegalActionProvider({
           unresolvedActionEnvelope = true;
           break;
         }
-        const envelopeCheck = validateEnvelope(envelope, skill, actor, actionResolvers, roster);
+        const envelopeCheck = validateEnvelope(envelope, skill, actor, decisionActionResolvers, roster);
         if (skillName === 'Aegis Intervention') {
           const specRecipients = (spec.targetMetadata?.aegisRecipientIds || []).map(String).sort();
           const envelopeRecipients = envelope.riderOutcomes?.aegisProtection?.recipientIds;
@@ -2316,6 +2328,9 @@ function createNativeLegalActionProvider({
       });
     }
   });
+  Object.defineProperty(legalActionsProvider, 'resolveActionResolvers', {
+    value: resolveActionResolvers, enumerable: false, configurable: false, writable: false
+  });
   return legalActionsProvider;
 }
 
@@ -2344,10 +2359,11 @@ function createNativeCatalogStochasticSearchRuntime({
     runtimeSkillInventoryProvider, runtimeSkillInventoryProviderId, runtimeSkillInventoryProviderConfigHash,
     requireDecisionBindingEcho, unresolvedAvailabilityPolicy
   });
+  const effectiveActionResolvers = legalActionsProvider.resolveActionResolvers();
   return createNativeStochasticSearchRuntime({
     ...runtimeOptions,
     legalActionsProvider,
-    actionResolvers
+    actionResolvers: effectiveActionResolvers
   });
 }
 
