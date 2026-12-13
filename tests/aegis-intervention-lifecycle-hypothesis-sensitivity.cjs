@@ -1055,8 +1055,11 @@ function aegisBoundaryCombatant(overrides = {}) {
   ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
   assert.equal(ledgerGetterCalls, 0,
     'direct validation and owner-action advancement must not invoke a ledger getter');
-  assert.deepEqual(Object.keys(accessorRecipient), ['id'],
-    'rejected accessor ledger remains absent from source-owned state');
+  assert.deepEqual(Object.keys(accessorRecipient), ['id', 'aegisProtections'],
+    'rejected accessor descriptor remains present but is not read or replaced');
+  assert.equal(typeof Object.getOwnPropertyDescriptor(
+    accessorRecipient, 'aegisProtections'
+  ).get, 'function', 'the original accessor descriptor remains unchanged');
 }
 
 {
