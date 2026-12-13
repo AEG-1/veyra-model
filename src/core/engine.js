@@ -1057,8 +1057,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       source: 'Blood Frenzy retaliation preflight'
     });
   }
-  if (supportShieldOutcome && previewAttackerAfterExchange.alive) {
-    const connectedHit = !evaded && (predictedTargetDealt > 0 || predictedTargetBlocked > 0);
+  const previewSupportShieldConnected = !evaded
+    && (predictedTargetDealt > 0 || predictedTargetBlocked > 0);
+  if (supportShieldOutcome && previewAttackerAfterExchange.alive && previewSupportShieldConnected) {
+    const connectedHit = previewSupportShieldConnected;
     if (radiantGuardShield && sacredOathShield) {
       applyRadiantGuardSacredOathBundle(previewAttackerAfterExchange, {
         applierId: previewAttackerAfterExchange.id, connectedHit
