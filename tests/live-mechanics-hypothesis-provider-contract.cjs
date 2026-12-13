@@ -173,6 +173,45 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   }), null, 'after two observed protector-owned actions all modeled duration worlds have expired');
   assert.equal(session.getStatus().activeRecipientCount, 0);
 
+  // Crossing the retention span after only one protector-owned action is
+  // not proof of expiry. Preserve the relation and withhold every world.
+  {
+    let builderCalls = 0;
+    const spanSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      },
+      maxLogSpan: 2
+    });
+    assert.equal(spanSession(input).coverage.generatedScenarioCount, 3);
+    assert.equal(spanSession({
+      ...input, turnNo: 6, eventEvidence: protectorActionBatch
+    }).coverage.generatedScenarioCount, 2,
+    'one observed protector-owned action narrows the retained alternatives to two');
+    const beyondSpanBatch = structuredClone(otherActorBatch);
+    beyondSpanBatch.turnNo = 7;
+    beyondSpanBatch.cursor = {
+      sinceLogId: 43, lastLogId: 44, status: 'contiguous_response_batch_only'
+    };
+    beyondSpanBatch.logRows = [{ logId: 44, kind: 'attack', hasDetails: true, hasFormula: true }];
+    beyondSpanBatch.attackObservations = [{
+      logId: 44, actor: { key: 'ally:2', side: 'ally' }, skill: { name: 'Slash' }
+    }];
+    assert.throws(() => spanSession({
+      ...input, turnNo: 7, eventEvidence: beyondSpanBatch
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_relation_retention_span_exceeded',
+    'a relation beyond the retention span with fewer than two protector actions must fail closed');
+    assert.equal(spanSession.getStatus().activeRecipientCount, 1,
+      'the unresolved relation is not silently deleted at the retention bound');
+    assert.equal(spanSession.getStatus().coverageComplete, false);
+    assert.equal(spanSession.getStatus().coverageFailure, 'aegis_relation_retention_span_exceeded');
+    assert.equal(builderCalls, 2, 'no hypothesis builder or partial ranking runs after coverage is incomplete');
+  }
+
   const restart = session(input);
   assert.equal(restart.coverage.generatedScenarioCount, 3);
   session.reset();
@@ -208,9 +247,12 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   const gapBatch = structuredClone(otherActorBatch);
   gapBatch.cursor = { sinceLogId: 99, lastLogId: 100, status: 'contiguous_response_batch_only' };
   gapBatch.attackObservations = [];
-  assert.equal(gapSession({ ...input, turnNo: 5, eventEvidence: gapBatch }), null,
-    'a cursor discontinuity clears retained live evidence instead of carrying it across a missing batch');
+  assert.throws(() => gapSession({ ...input, turnNo: 5, eventEvidence: gapBatch }),
+    error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_session_cursor_discontinuity',
+    'a cursor discontinuity must disclose incomplete retained relation coverage');
   assert.equal(gapSession.getStatus().activeRecipientCount, 0);
+  assert.equal(gapSession.getStatus().coverageComplete, false);
 
   const mismatchedTurnSession = createLiveMechanicsHypothesisSession({
     decisionModule: LiveHypothesisDecision
@@ -241,11 +283,14 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     'warrior-2': 'ally:1',
     'rogue-1': 'enemy:1'
   };
-  assert.equal(remappedSession({
+  assert.throws(() => remappedSession({
     ...input, turnNo: 5, eventEvidence: otherActorBatch,
     nativeIdToBattleKey: swappedBattleKeys
-  }), null, 'retained actor and recipient keys must still resolve to the same native units');
-  assert.equal(remappedSession.getStatus().activeRecipientCount, 0);
+  }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+    && error.coverageFailure === 'aegis_relation_identity_lost',
+  'a remapped protector/recipient identity must withhold the unresolved group, not delete it');
+  assert.equal(remappedSession.getStatus().activeRecipientCount, 1);
+  assert.equal(remappedSession.getStatus().coverageComplete, false);
 }
 
 
@@ -641,6 +686,85 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       'the complete four-recipient Aegis set reaches the global scenario-count guard');
     assert.equal(oversizedAegisSet, null,
       '81 complete worlds are refused rather than truncating one eligible Aegis recipient');
+  }
+
+  // Six unresolved Aegis recipients (three on each side) each have two
+  // remaining-clock alternatives after one protector-owned action. The full
+  // set is exactly 64 worlds; the default five-recipient session bound must
+  // withhold ranking rather than evicting one recipient and scoring 32.
+  {
+    const sixRecipientRoster = [
+      { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
+      { id: 'warrior-2', side: 'ally', position: 2, hp: 70, alive: true },
+      { id: 'warrior-3', side: 'ally', position: 3, hp: 80, alive: true },
+      { id: 'warrior-4', side: 'ally', position: 4, hp: 75, alive: true },
+      { id: 'cleric-5', side: 'ally', position: 5, hp: 75, alive: true },
+      { id: 'rogue-1', side: 'enemy', position: 1, hp: 90, alive: true },
+      { id: 'rogue-2', side: 'enemy', position: 2, hp: 85, alive: true },
+      { id: 'rogue-3', side: 'enemy', position: 3, hp: 80, alive: true },
+      { id: 'rogue-4', side: 'enemy', position: 4, hp: 75, alive: true },
+      { id: 'rogue-5', side: 'enemy', position: 5, hp: 70, alive: true }
+    ];
+    const sixRecipientMap = {
+      'paladin-1': 'ally:1', 'warrior-2': 'ally:2', 'warrior-3': 'ally:3',
+      'warrior-4': 'ally:4', 'cleric-5': 'ally:5',
+      'rogue-1': 'enemy:1', 'rogue-2': 'enemy:2', 'rogue-3': 'enemy:3',
+      'rogue-4': 'enemy:4', 'rogue-5': 'enemy:5'
+    };
+    const sixRecipientRows = [
+      { logId: 41, actorKey: 'ally:1', targetKey: 'ally:2' },
+      { logId: 42, actorKey: 'ally:1', targetKey: 'ally:3' },
+      { logId: 43, actorKey: 'ally:1', targetKey: 'ally:4' },
+      { logId: 45, actorKey: 'enemy:1', targetKey: 'enemy:2' },
+      { logId: 46, actorKey: 'enemy:1', targetKey: 'enemy:3' },
+      { logId: 47, actorKey: 'enemy:1', targetKey: 'enemy:4' }
+    ];
+    const sixRecipientEvidence = {
+      ...eventEvidence,
+      cursor: { sinceLogId: 40, lastLogId: 48, status: 'contiguous_response_batch_only' },
+      logRows: Array.from({ length: 8 }, (_, index) => ({
+        logId: 41 + index, kind: 'support', hasDetails: true, hasFormula: true
+      })),
+      supportObservations: [
+        ...sixRecipientRows.map(row => ({
+          logId: row.logId,
+          actor: { key: row.actorKey, side: row.actorKey.startsWith('ally:') ? 'ally' : 'enemy' },
+          target: { key: row.targetKey, side: row.targetKey.startsWith('ally:') ? 'ally' : 'enemy' },
+          skill: { name: 'Aegis Intervention' }
+        })),
+        {
+          logId: 44, actor: { key: 'ally:1', side: 'ally' },
+          target: { key: 'ally:2', side: 'ally' }, skill: { name: 'Blessed Recovery' }
+        },
+        {
+          logId: 48, actor: { key: 'enemy:1', side: 'enemy' },
+          target: { key: 'enemy:2', side: 'enemy' }, skill: { name: 'Blessed Recovery' }
+        }
+      ],
+      attackObservations: [],
+      effectObservations: []
+    };
+    let builderCalls = 0;
+    const sixRecipientSession = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          builderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.throws(() => sixRecipientSession({
+      ...input,
+      currentRoster: sixRecipientRoster,
+      nativeIdToBattleKey: sixRecipientMap,
+      eventEvidence: sixRecipientEvidence
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_recipient_tracking_limit_exceeded',
+    'six two-option recipient groups must fail closed at the five-recipient state bound');
+    assert.equal(sixRecipientSession.getStatus().activeRecipientCount, 5);
+    assert.equal(sixRecipientSession.getStatus().coverageComplete, false);
+    assert.equal(sixRecipientSession.getStatus().coverageFailure, 'aegis_recipient_tracking_limit_exceeded');
+    assert.equal(builderCalls, 0, 'the session may not ask the decision builder to score an incomplete recipient subset');
   }
 
   // Three Aegis recipients plus three Poison recipients would create a

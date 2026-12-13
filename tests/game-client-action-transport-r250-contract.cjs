@@ -4688,6 +4688,42 @@ async function main() {
     assert.equal(liveResult.submission.status, 'disabled');
     assert.equal(liveSubmitCalls, 0);
 
+    const incompleteCoverageResult = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: ({ payload: state, pageUserId, myBattleSide }) =>
+        gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        }),
+      legalActionsProvider(roster, actorId, context) {
+        return provider(roster, actorId, context);
+      },
+      hypothesisAnalysisProvider() {
+        const error = new Error('bounded Aegis session has incomplete hypothesis coverage');
+        error.code = 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
+        error.coverageFailure = 'aegis_recipient_tracking_limit_exceeded';
+        throw error;
+      },
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      transport: {
+        async submit() {
+          throw new Error('the development-shadow release lock must prevent submit()');
+        }
+      }
+    });
+    assert.equal(incompleteCoverageResult.status, 'shadow_only');
+    assert.equal(incompleteCoverageResult.decision.liveHypothesisAnalysisStatus.status, 'incomplete_coverage',
+      'bounded session loss must reach browser diagnostics as an explicit incomplete disposition');
+    assert.equal(incompleteCoverageResult.submission.requestSent, false);
+    assert.equal(incompleteCoverageResult.submission.status, 'disabled');
+
     // The current-viewer transport must preserve the typed R246 event identity
     // that the Poison provider uses to bind a same-response row. The projection
     // carries only bounded source/cursor/field-state metadata, never raw details.

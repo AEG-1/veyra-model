@@ -1645,8 +1645,9 @@ async function runGameClientEngineTurn({
     } catch (error) {
       // Hypothesis analysis is additive. It cannot block the verified baseline
       // decision or relax current candidate/permission/release gates.
+      const coverageIncomplete = error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
       liveHypothesisAnalysisStatus = {
-        status: 'unavailable',
+        status: coverageIncomplete ? 'incomplete_coverage' : 'unavailable',
         code: typeof error?.code === 'string' ? error.code : 'LIVE_HYPOTHESIS_ANALYSIS_FAILED'
       };
       if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };

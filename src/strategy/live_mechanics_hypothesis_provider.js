@@ -297,12 +297,26 @@ function createLiveMechanicsHypothesisSession({
   let activeActorId = null;
   let lastCursor = null;
   const relations = new Map();
+  let coverageFailure = null;
+
+  function markCoverageIncomplete(reason) {
+    if (coverageFailure == null) coverageFailure = reason;
+  }
+
+  function throwIfCoverageIncomplete() {
+    if (coverageFailure == null) return;
+    const error = new Error('live mechanics hypothesis session coverage is incomplete: ' + coverageFailure);
+    error.code = 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE';
+    error.coverageFailure = coverageFailure;
+    throw error;
+  }
 
   function reset() {
     activeMatchId = null;
     activeActorId = null;
     lastCursor = null;
     relations.clear();
+    coverageFailure = null;
   }
 
   function provide(input = {}) {
@@ -323,13 +337,20 @@ function createLiveMechanicsHypothesisSession({
       reset();
       return null;
     }
-    if (activeMatchId !== matchId || activeActorId !== actorId
-        || (lastCursor != null && cursor.sinceLogId !== lastCursor)
-        || (lastCursor != null && cursor.lastLogId < lastCursor)) {
+    const sessionOwnerChanged = activeMatchId !== matchId || activeActorId !== actorId;
+    const cursorDiscontinuity = !sessionOwnerChanged && lastCursor != null
+      && (cursor.sinceLogId !== lastCursor || cursor.lastLogId < lastCursor);
+    if (sessionOwnerChanged) {
       relations.clear();
-      activeMatchId = matchId;
-      activeActorId = actorId;
+      coverageFailure = null;
+    } else if (cursorDiscontinuity) {
+      // A gap invalidates the action clocks for every retained relation.
+      // Do not clear the relations and then rank a misleading remainder.
+      relations.clear();
+      markCoverageIncomplete('aegis_session_cursor_discontinuity');
     }
+    activeMatchId = matchId;
+    activeActorId = actorId;
 
     const roster = Array.isArray(input.currentRoster) ? input.currentRoster : [];
     const nativeByBattleKey = new Map();
@@ -374,11 +395,12 @@ function createLiveMechanicsHypothesisSession({
     // protector-owned action rows from the contiguous response batch.
     for (const [recipientId, relation] of relations) {
       const recipient = units.get(recipientId);
-      if (!recipient || Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
-        relations.delete(recipientId);
+      if (!recipient) {
+        markCoverageIncomplete('aegis_relation_recipient_missing');
         continue;
       }
-      if (cursor.lastLogId - relation.eventLogId > maxLogSpan) {
+      if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+        // The exact source field now supersedes the retained hypothesis.
         relations.delete(recipientId);
         continue;
       }
@@ -388,7 +410,7 @@ function createLiveMechanicsHypothesisSession({
           || protectorId === recipientId
           || battleKeyByNativeId.get(recipientId) !== relation.recipientKey
           || protector.side !== recipient.side) {
-        relations.delete(recipientId);
+        markCoverageIncomplete('aegis_relation_identity_lost');
         continue;
       }
       let consumed = 0;
@@ -414,8 +436,17 @@ function createLiveMechanicsHypothesisSession({
       const protector = protectorId ? units.get(protectorId) : null;
       const recipient = recipientId ? units.get(recipientId) : null;
       if (!protector || !recipient || protector.side !== recipient.side
-          || protectorId === recipientId
-          || Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
+          || protectorId === recipientId) {
+        markCoverageIncomplete('aegis_event_identity_unresolved');
+        continue;
+      }
+      if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
+      if (!relations.has(recipientId) && relations.size >= maxTrackedRecipients) {
+        // Keep the stored set bounded, but never evict an unresolved recipient
+        // or return a ranking over the retained subset.
+        markCoverageIncomplete('aegis_recipient_tracking_limit_exceeded');
+        continue;
+      }
       relations.set(recipientId, {
         protectorId,
         protectorKey: String(row.actor.key),
@@ -444,13 +475,15 @@ function createLiveMechanicsHypothesisSession({
       }
     }
 
-    while (relations.size > maxTrackedRecipients) {
-      const oldest = [...relations.entries()].sort((a, b) =>
-        a[1].eventLogId - b[1].eventLogId)[0];
-      if (!oldest) break;
-      relations.delete(oldest[0]);
+    for (const relation of relations.values()) {
+      if (cursor.lastLogId - relation.eventLogId > maxLogSpan) {
+        // A retention bound is not proof that the modeled two-action clock
+        // expired. The relation remains retained and this session is fail-closed.
+        markCoverageIncomplete('aegis_relation_retention_span_exceeded');
+      }
     }
     lastCursor = cursor.lastLogId;
+    throwIfCoverageIncomplete();
     const effectObservations = Array.isArray(evidence.effectObservations)
       ? evidence.effectObservations : [];
     if (relations.size === 0 && effectObservations.length === 0) return null;
@@ -480,7 +513,9 @@ function createLiveMechanicsHypothesisSession({
   provide.getStatus = () => Object.freeze({
     matchId: activeMatchId,
     lastCursor,
-    activeRecipientCount: relations.size
+    activeRecipientCount: relations.size,
+    coverageComplete: coverageFailure == null,
+    coverageFailure
   });
   return provide;
 }
