@@ -1240,28 +1240,6 @@ function assertGameClientActionLifecycleActive(shouldContinue) {
   }
 }
 
-function sourceFieldStateSummary(source, allowedFields) {
-  const allowedStatuses = new Set(['absent', 'single_field', 'ambiguous_multiple_fields']);
-  const allowedStates = new Set([
-    'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
-    'non_finite_number', 'number_zero', 'number_positive', 'number_negative',
-    'boolean_true', 'boolean_false', 'empty_array', 'nonempty_array',
-    'empty_object', 'nonempty_object', 'malformed_type'
-  ]);
-  const input = source && typeof source === 'object' && !Array.isArray(source) ? source : {};
-  const fieldStates = {};
-  for (const field of allowedFields) {
-    const state = input.fieldStates?.[field];
-    fieldStates[field] = allowedStates.has(state) ? state : 'absent';
-  }
-  return Object.freeze({
-    status: allowedStatuses.has(input.status) ? input.status : 'absent',
-    field: allowedFields.includes(input.field) ? input.field : null,
-    fieldState: allowedStates.has(input.fieldState) ? input.fieldState : null,
-    fieldStates: Object.freeze(fieldStates)
-  });
-}
-
 async function runGameClientEngineTurn({
   payload,
   pageUserId,
@@ -1532,17 +1510,14 @@ async function runGameClientEngineTurn({
         })),
         effectObservations: observed.effectObservations.map(row => ({
           ...actorTarget(row),
-          // Preserve only the typed event metadata needed to bind this
-          // observation to the current endpoint/match/cursor. Raw details,
-          // formulae, names and account fields remain out of provider input.
+          // Preserve only the typed event identity needed by the same-match
+          // hypothesis consumer. Raw details, formulas, names and account
+          // fields remain out of provider input.
           source: row.source === 'pvp_battle_state.php' ? row.source : null,
           kind: ['passive', 'status'].includes(row.kind) ? row.kind : null,
           matchId: Number.isSafeInteger(row.matchId) ? row.matchId : null,
           effect: typeof row.effect === 'string' ? row.effect : null,
-          effectSource: sourceFieldStateSummary(row.effectSource, ['effect', 'curse', 'status']),
-          durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null,
-          durationFullTurnsSource: sourceFieldStateSummary(row.durationFullTurnsSource,
-            ['duration_full_turns', 'duration_turns'])
+          durationFullTurns: Number.isSafeInteger(row.durationFullTurns) ? row.durationFullTurns : null
         })),
       resourceObservations: observed.resourceObservations.map(row => ({
           ...actorTarget(row),
