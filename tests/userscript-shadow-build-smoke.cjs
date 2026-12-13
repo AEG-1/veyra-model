@@ -934,8 +934,10 @@ async function runScenario({
         'the surfaced actor-mapping status never discloses raw identity values');
     }
   } else if (expectedStatus === 'page_context_changed') {
-    assert.equal(observedStatus.lastResult, null,
-      'a changed pinned page cannot produce a decision');
+    if (asyncLifecycle !== 'navigate_during_submit_boundary') {
+      assert.equal(observedStatus.lastResult, null,
+        'a changed pinned page cannot produce a decision before initial assessment completes');
+    }
     assert.equal(observedStatus.lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED',
       'navigation produces the fixed page-context diagnostic');
     assert.deepEqual(Object.keys(observedStatus.lastError || {}).sort(), ['code'],
