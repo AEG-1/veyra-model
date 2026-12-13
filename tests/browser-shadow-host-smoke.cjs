@@ -50,8 +50,8 @@ function battlePayload(overrides = {}) {
     },
     turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' },
     teams: {
-      ally: { players_by_num: { '1': { key: 'ally:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
-      enemy: { players_by_num: { '1': { key: 'enemy:1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
+      ally: { players_by_num: { '1': { key: 'ally:1', user_id: 'u-1', alive: true, hp: 100, hp_max: 100, role: 'Warrior', tokens: 10 } } },
+      enemy: { players_by_num: { '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 100, hp_max: 100, role: 'Warrior' } } }
     },
     last_log_id: 12,
     new_logs: []

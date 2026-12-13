@@ -1013,18 +1013,6 @@ async function runScenario({
     assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
       .includes(observedStatus.lastError?.code),
       'profileless state stops on a fixed missing-input diagnostic; status=' + JSON.stringify(observedStatus));
-  } else if (expectedStatus === 'actor_identity_blocked') {
-    assert.equal(observedStatus.lastResult, null,
-      'an unbound current-turn roster actor never reaches decision evaluation');
-    assert.equal(observedStatus.lastError?.code, expectedErrorCode,
-      'a mismatched or missing roster actor identity yields the fixed mapping diagnostic');
-    assert.deepEqual(Object.keys(observedStatus.lastError || {}).sort(), ['code'],
-      'the actor identity failure exposes no account ID, roster data or raw error detail');
-    for (const identity of [meUserId, turnUserId, turnRosterUserId, pinAccountId]) {
-      if (identity === undefined || identity === null || String(identity) === '') continue;
-      assert.equal(JSON.stringify(observedStatus).includes(String(identity)), false,
-        'the surfaced actor-mapping status never discloses raw identity values');
-    }
   } else if (expectedStatus === 'page_context_changed') {
     if (asyncLifecycle !== 'navigate_during_submit_boundary') {
       assert.equal(observedStatus.lastResult, null,
@@ -1356,8 +1344,8 @@ async function main() {
   // String coercion in the later page-pin comparison cannot authorize it.
   const strictTypeMeTurnIdentity = await runScenario({
     meUserId: '4401', turnUserId: 4401, turnRosterUserId: 4401, turnSide: 'ally',
-    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'account_identity_mismatch'
   });
   assert.equal(strictTypeMeTurnIdentity.engineModes.length, 0,
     'same-text different-type me.user_id and turn.user_id are rejected before R244');
@@ -1365,6 +1353,22 @@ async function main() {
     'a type-mismatched me.user_id is rejected before the R244 input-provider callback');
   assert.equal(strictTypeMeTurnIdentity.enginePageUserIdTypes.length, 0,
     'a text-identical string me.user_id cannot reach R244 when turn.user_id is numeric');
+
+  const stringTurnUserIdentity = await runScenario({
+    meUserId: 4401, turnUserId: '4401', turnRosterUserId: 4401, turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'not_viewer_user_turn_strict_identity'
+  });
+  assert.equal(stringTurnUserIdentity.engineInputBuildCalls.length, 0,
+    'a string-valued turn.user_id is outside the evidenced numeric wire schema');
+
+  const stringRosterUserIdentity = await runScenario({
+    meUserId: 4401, turnUserId: 4401, turnRosterUserId: '4401', turnSide: 'ally',
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_roster_user_identity_mismatch'
+  });
+  assert.equal(stringRosterUserIdentity.engineInputBuildCalls.length, 0,
+    'a string-valued matching roster user_id is outside the evidenced numeric wire schema');
 
   const missingMeUserIdentity = await runScenario({
     meUserId: 4401, omitMeUserId: true, turnUserId: 4401, turnSide: 'ally',
@@ -1393,8 +1397,8 @@ async function main() {
   const mismatchedTurnRosterIdentity = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnRosterUserId: 4402, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_roster_user_identity_mismatch'
   });
   assert.equal(mismatchedTurnRosterIdentity.engineModes.length, 0,
     'a conflicting roster identity blocks canonical Engine input construction');
@@ -1402,8 +1406,8 @@ async function main() {
   const missingTurnRosterIdentity = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnRosterUserId: null, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_roster_user_identity_mismatch'
   });
   assert.equal(missingTurnRosterIdentity.engineModes.length, 0,
     'a missing roster identity blocks canonical Engine input construction');
@@ -1413,8 +1417,8 @@ async function main() {
   const strictTypeTurnRosterIdentity = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnRosterUserId: '4401',
     turnSide: 'ally', pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'actor_identity_blocked',
-    expectedErrorCode: 'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_roster_user_identity_mismatch'
   });
   assert.equal(strictTypeTurnRosterIdentity.engineModes.length, 0,
     'same-text different-type user IDs are rejected before the R244 Engine input builder');
@@ -1422,7 +1426,8 @@ async function main() {
   const duplicateTurnRosterKey = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally', duplicateTurnKey: true,
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'not_ready'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_key_roster_membership_missing_or_ambiguous'
   });
   assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
     'R245 rejects an ambiguous current-turn key before R244 input construction');
@@ -1432,7 +1437,8 @@ async function main() {
   const duplicateTurnKeyAcrossSides = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     duplicateTurnKeyAcrossSides: true,
-    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready'
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_key_roster_membership_missing_or_ambiguous'
   });
   assert.equal(duplicateTurnKeyAcrossSides.engineModes.length, 0,
     'a turn key duplicated across ally and enemy rosters is rejected before R244 input construction');
@@ -1491,8 +1497,8 @@ async function main() {
     'the 5v5 R244 bridge does not invent Engine combat profile inputs');
 
   const accountMismatch = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: 'different-user',
     pinSide: 'ally'
@@ -1500,10 +1506,10 @@ async function main() {
   assert.equal(accountMismatch.prompts.length, 0);
 
   const sideMismatch = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'enemy',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally'
   });
   assert.equal(sideMismatch.prompts.length, 0);
@@ -1560,10 +1566,10 @@ async function main() {
   assert.equal(nonCanonicalNumericAccount.prompts.length, 0);
 
   const profilelessMatch = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     seedSyntheticProfile: false,
     expectedStatus: 'missing_profile'
@@ -1571,10 +1577,10 @@ async function main() {
   assert.equal(profilelessMatch.prompts.length, 0);
 
   const teamMatch = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     teamMode: true,
     expectedStatus: 'team_shadow_only'
@@ -1584,10 +1590,10 @@ async function main() {
     'the installed userscript reaches the maintained R245 path with exact R244 team mode');
 
   const positiveMatch = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     expectedStatus: 'shadow_only'
   });
@@ -1596,10 +1602,10 @@ async function main() {
   // Exercise Stop across an async continuation at the host's final transport
   // seam while retaining the normal installed userscript start/state-read path.
   const stopDuringSubmitBoundary = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     expectedStatus: 'shadow_only',
     asyncLifecycle: 'stop_during_submit_boundary'
@@ -1610,10 +1616,10 @@ async function main() {
   // Navigation during the same async gap must trip the page/match pin at the
   // host-owned fetch seam before even a read-only GET sentinel can run.
   const navigateDuringSubmitBoundary = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     expectedStatus: 'page_context_changed',
     asyncLifecycle: 'navigate_during_submit_boundary'
@@ -1624,10 +1630,10 @@ async function main() {
   // A stale submit continuation from an old generation must remain invalid
   // even after a replacement shadow session has started and completed a new GET.
   const stopRestartDuringSubmitBoundary = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     expectedStatus: 'shadow_only',
     asyncLifecycle: 'stop_restart_submit_boundary'
@@ -1644,10 +1650,10 @@ async function main() {
   ];
   for (const viewerClass of canonicalClassNames) {
     const classPath = await runScenario({
-      meUserId: 'authenticated-user',
-      turnUserId: 'authenticated-user',
+      meUserId: 4401,
+      turnUserId: 4401,
       turnSide: 'ally',
-      pinAccountId: 'authenticated-user',
+      pinAccountId: '4401',
       pinSide: 'ally',
       teamMode: true,
       viewerClass,
@@ -1676,10 +1682,10 @@ async function main() {
   // the zero-meter solo exception is not used for any of these team cases.
   for (const currentResource of [25, 50, 75, 100]) {
     const observedFiveVFiveJudgmentBash = await runScenario({
-      meUserId: 'authenticated-user',
-      turnUserId: 'authenticated-user',
+      meUserId: 4401,
+      turnUserId: 4401,
       turnSide: 'ally',
-      pinAccountId: 'authenticated-user',
+      pinAccountId: '4401',
       pinSide: 'ally',
       teamMode: true,
       viewerClass: 'Paladin',
@@ -1709,10 +1715,10 @@ async function main() {
   // With the actual 5v5 roster and explicit Oath=0 payload, the browser path
   // must not reuse the solo exception to create a Judgment Bash candidate.
   const fiveVFiveZeroMeterJudgmentBash = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     teamMode: true,
     viewerClass: 'Paladin',
@@ -1736,10 +1742,10 @@ async function main() {
   // at zero meter. Adding the out-of-scope Judgment Bash must make the whole
   // current-viewer set incomplete rather than allow the valid sibling alone.
   const fiveVFiveZeroMeterJudgmentBashWithValidSibling = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     teamMode: true,
     viewerClass: 'Paladin',
@@ -1773,10 +1779,10 @@ async function main() {
   // the browser path must reject the whole incomplete set rather than select
   // the known sibling. No request or production action is attempted.
   const unsupportedHealPath = await runScenario({
-    meUserId: 'authenticated-user',
-    turnUserId: 'authenticated-user',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
-    pinAccountId: 'authenticated-user',
+    pinAccountId: '4401',
     pinSide: 'ally',
     teamMode: true,
     viewerClass: 'Cleric',
