@@ -731,4 +731,130 @@ function runNonTriggeringStunOverlapCase(eventKey, skillName, configure) {
     'Radiant Guard applies because a zero-chance Stun is not a competing shield grant');
 }
 
+
+// Owner-turn consumption preflights a positive writable counter before any
+// owner-start DoT work and then consumes the same descriptor-captured value.
+{
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+  const actor = effects.makeCombatant({
+    id: 'stun-native-positive-readonly', side: 'ally', maxHP: 1000, hp: 1000,
+    poisonTurns: 1, stunTurns: 1
+  });
+  Object.defineProperty(actor, 'stunTurns', {
+    configurable: true, enumerable: true, writable: false, value: 1
+  });
+  const before = {
+    hp: actor.hp,
+    poisonTurns: actor.poisonTurns,
+    stunTurns: actor.stunTurns,
+    dotOwnerStartTicksApplied: actor.dotOwnerStartTicksApplied
+  };
+  assert.throws(() => lifecycle.prepareActorTurn([actor], actor.id), error =>
+    error?.code === 'NATIVE_TURN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'not_writable');
+  assert.deepEqual({
+    hp: actor.hp,
+    poisonTurns: actor.poisonTurns,
+    stunTurns: actor.stunTurns,
+    dotOwnerStartTicksApplied: actor.dotOwnerStartTicksApplied
+  }, before, 'non-writable positive Stun fails before owner-start DoT damage or marker mutation');
+}
+
+// A Proxy [[Get]] cannot replace the own-data snapshot between validation,
+// overlap checks and the post-DoT Stun decrement.
+{
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+  const actor = effects.makeCombatant({
+    id: 'stun-native-proxy-get', side: 'ally', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  let stunGetCalls = 0;
+  const proxy = new Proxy(actor, {
+    get(target, property, receiver) {
+      if (property === 'stunTurns') {
+        stunGetCalls += 1;
+        return 99;
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const result = lifecycle.prepareActorTurn([proxy], actor.id);
+  assert.equal(stunGetCalls, 0, 'native Stun decisions must reuse the descriptor-captured counter');
+  assert.equal(result.skip, true);
+  const event = result.events.find(row => row.type === 'stun_skip');
+  assert.ok(event);
+  assert.equal(event.turnsLeftBeforeConsumption, 2);
+  assert.equal(event.turnsLeftAfterConsumption, 1);
+  assert.equal(actor.stunTurns, 1);
+}
+
+// A zero Stun counter is a no-op even when it is read-only: no decrement is
+// attempted, and an otherwise legal owner-start can proceed.
+{
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+  const actor = effects.makeCombatant({
+    id: 'stun-native-zero-readonly', side: 'ally', maxHP: 1000, hp: 1000,
+    stunTurns: 0
+  });
+  Object.defineProperty(actor, 'stunTurns', {
+    configurable: true, enumerable: true, writable: false, value: 0
+  });
+  const result = lifecycle.prepareActorTurn([actor], actor.id);
+  assert.equal(result.skip, false);
+  assert.equal(actor.stunTurns, 0);
+  assert.equal(actor.dotOwnerStartTicksApplied, true);
+}
+
+// The standalone consumer uses the same own-data boundary rather than
+// coercive reads or a late assignment to a non-writable counter.
+{
+  const actor = effects.makeCombatant({
+    id: 'stun-direct-consumer-safe-decrement', side: 'ally', maxHP: 1000, hp: 1000,
+    stunTurns: 2
+  });
+  assert.deepEqual(effects.consumeStunOnOwnerTurn(actor), { skipped: true, remaining: 1 });
+  assert.equal(actor.stunTurns, 1);
+}
+
+{
+  const actor = effects.makeCombatant({
+    id: 'stun-direct-consumer-zero-readonly', side: 'ally', maxHP: 1000, hp: 1000,
+    stunTurns: 0
+  });
+  Object.defineProperty(actor, 'stunTurns', {
+    configurable: true, enumerable: true, writable: false, value: 0
+  });
+  assert.deepEqual(effects.consumeStunOnOwnerTurn(actor), { skipped: false, remaining: 0 });
+  assert.equal(actor.stunTurns, 0);
+}
+
+{
+  const actor = effects.makeCombatant({
+    id: 'stun-direct-consumer-readonly', side: 'ally', maxHP: 1000, hp: 1000,
+    stunTurns: 1
+  });
+  Object.defineProperty(actor, 'stunTurns', {
+    configurable: true, enumerable: true, writable: false, value: 1
+  });
+  assert.throws(() => effects.consumeStunOnOwnerTurn(actor), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'not_writable');
+  assert.equal(actor.stunTurns, 1);
+}
+
+{
+  const actor = effects.makeCombatant({
+    id: 'stun-direct-consumer-accessor', side: 'ally', maxHP: 1000, hp: 1000
+  });
+  let getterCalls = 0;
+  Object.defineProperty(actor, 'stunTurns', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 1; }
+  });
+  assert.throws(() => effects.consumeStunOnOwnerTurn(actor), error =>
+    error?.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+      && error.field === 'stunTurns' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
 console.log('Stun duration boundary passed: direct and Engine proc paths validate positive integer durations, preserve default/max refresh, and reject malformed values before either combatant is mutated');

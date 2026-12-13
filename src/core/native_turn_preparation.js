@@ -45,7 +45,7 @@ function validateCounter(unit, key) {
       'Native turn status counter must be an own nonnegative integer data property',
       { field: key, reason: 'invalid_value' });
   }
-  return value;
+  return { value, writable: descriptor.writable === true };
 }
 
 function validateOwnerEndState(actor) {
@@ -959,7 +959,10 @@ function createNativeTurnLifecycle({
       fail('NATIVE_TURN_ACTOR_STATE_INVALID',
         `actor ${actorId} requires consistent explicit alive/HP/maxHP state`, { actorId: String(actorId) });
     }
-    for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) validateCounter(actor, key);
+    const counters = Object.create(null);
+    for (const key of ['poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns']) {
+      counters[key] = validateCounter(actor, key);
+    }
     const frostfire = actor.frostfireEffects;
     if (!Array.isArray(frostfire)) {
       fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.frostfireEffects must be an explicit array`, {
@@ -982,7 +985,11 @@ function createNativeTurnLifecycle({
         });
     }
     validateOwnerEndState(actor);
-    return dotOwnerStartTicksApplied;
+    return {
+      dotOwnerStartTicksApplied,
+      stunTurns: counters.stunTurns.value,
+      stunTurnsWritable: counters.stunTurns.writable
+    };
   }
 
   function prepareActorTurn(roster, actorId, context = {}) {
@@ -992,13 +999,21 @@ function createNativeTurnLifecycle({
       fail('NATIVE_TURN_ROSTER_INVALID', 'native turn preparation requires unique combatant IDs');
     }
     const actor = byId(roster, actorId);
-    const dotOwnerStartTicksApplied = validateActorState(actor, actorId);
-    if (dotOwnerStartTicksApplied === true) {
+    const actorState = validateActorState(actor, actorId);
+    const stunTurnsBefore = actorState.stunTurns;
+    if (actorState.dotOwnerStartTicksApplied === true) {
       fail('NATIVE_TURN_DOT_OWNER_START_ALREADY_APPLIED',
         `actor ${actorId} already consumed owner-start DOT phase; finalize the current turn before preparing it again`,
         { actorId: String(actorId) });
     }
     if (!actor.alive) return { skip: true, afterState: roster, events: [], skipReason: 'actor_not_alive' };
+    // A positive Stun clock is consumed only after owner-start DoTs. Prove its
+    // destination is writable now, before those effects can mutate HP/counters.
+    if (stunTurnsBefore > 0 && !actorState.stunTurnsWritable) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        'Native turn status counter must be an own nonnegative integer data property',
+        { field: 'stunTurns', reason: 'not_writable' });
+    }
     const runeboundLayerAtStart = effects.validateRuneboundSlashLayerState(actor, { allowAbsent: false });
     if (runeboundLayerAtStart && runeboundLayerAtStart.remaining > 0) {
       fail('NATIVE_TURN_RUNEBOUND_SLASH_RESIDUAL_EXPIRY_UNRESOLVED',
@@ -1030,7 +1045,7 @@ function createNativeTurnLifecycle({
         ...(compositePoisonPending && compositeBleedStatePresent ? ['poison_bleed_cooccurrence'] : []),
         ...(compositeBleedStatePresent && !compositeBleedPending ? ['invalid_bleed_state'] : []),
         ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
-        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...(actor.frostfireEffects || []).some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : [],
         ...(actor.meteorQueue || []).length > 0 ? ['meteor'] : [],
         ...(actor.blackSkyRainQueue || []).some(effect => effect && effect.turnsRemaining > 0) ? ['black_sky_rain'] : [],
@@ -1074,7 +1089,7 @@ function createNativeTurnLifecycle({
         ...(sacredOathBleedStatePresent && !sacredOathBleedPending ? ['invalid_bleed_state'] : []),
         ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
         ...(sacredOathFrostfirePendingCount > 0 && !hasSupportedSacredOathFrostfireOnly ? ['frostfire'] : []),
-        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...((actor.meteorQueue || []).length > 0 ? ['meteor'] : []),
         ...((actor.blackSkyRainQueue || []).length > 0 ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
@@ -1154,7 +1169,7 @@ function createNativeTurnLifecycle({
         ...(rgBleedStatePresent && !rgBleedPending ? ['invalid_bleed_state'] : []),
         ...(actor.frostfireEffects.some(effect => effect && effect.remainingDamage > 0 && effect.turnsRemaining > 0) ? ['frostfire'] : []),
         ...(actor.burnTurns > 0 || actor.burnActionPending === true ? ['burn'] : []),
-        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...(hasMeteorAtStart ? ['meteor'] : []),
         ...(hasBlackSkyRainAtStart ? ['black_sky_rain'] : []),
         ...(hasChaosEruptionAtStart ? ['chaos_eruption'] : []),
@@ -1182,7 +1197,7 @@ function createNativeTurnLifecycle({
     if (divineBarrierAtStart) {
       const teammateLayerSurvivesThisTurn = divineBarrierAtStart.recipientOwnerTurnsRemaining > 1;
       const unsupportedOwnerStartPhases = [
-        ...(actor.stunTurns > 0 ? ['stun'] : []),
+        ...(stunTurnsBefore > 0 ? ['stun'] : []),
         ...(actor.burnTurns > 0 ? ['burn'] : []),
         ...(actor.bleedStacks > 0 && actor.bleedTurns > 0 ? ['bleed'] : []),
         ...(actor.frostfireEffects.some(effect => effect.turnsRemaining > 0 && effect.remainingDamage > 0) ? ['frostfire'] : []),
@@ -1205,12 +1220,12 @@ function createNativeTurnLifecycle({
       }
     }
 
-    if (hasWitchHuntAtStart && (actor.stunTurns > 0 || hasMeteorAtStart || hasBlackSkyRainAtStart
+    if (hasWitchHuntAtStart && (stunTurnsBefore > 0 || hasMeteorAtStart || hasBlackSkyRainAtStart
         || hasChaosRecoveryAtStart || hasChaosEruptionAtStart)) {
       fail('NATIVE_TURN_OWNER_PHASE_ORDER_UNRESOLVED',
         'Witch Hunt is only integrated after target-owned DOTs on the non-overlap path; its Stun/Meteor/Black-Sky/Chaos ordering is not capture-established', {
           actorId: String(actor.id), pendingPhases: [
-            'witchHunt', ...(actor.stunTurns > 0 ? ['stun'] : []),
+            'witchHunt', ...(stunTurnsBefore > 0 ? ['stun'] : []),
             ...(hasMeteorAtStart ? ['meteorQueue'] : []),
             ...(hasBlackSkyRainAtStart ? ['blackSkyRainQueue'] : []),
             ...(hasChaosEruptionAtStart ? ['chaosEruption'] : []),
@@ -1250,7 +1265,7 @@ function createNativeTurnLifecycle({
       : null;
 
     let burnOutgoingPenaltyForAction = false;
-    if (actor.burnTurns === 1 && actor.stunTurns === 0 && actor.burnDamagePenaltyActive === true) {
+    if (actor.burnTurns === 1 && stunTurnsBefore === 0 && actor.burnDamagePenaltyActive === true) {
       // A final Burn tick only needs an outgoing-action decision if the actor
       // survives the complete target-owned DOT sequence. Probe on a clone so
       // a lethal Frostfire/Poison/Burn/Bleed sequence does not demand an
@@ -1478,9 +1493,14 @@ function createNativeTurnLifecycle({
     // target-owned DOT rows precede an owner-matched stun_skip. Lethal DOTs
     // return above without consuming Stun; otherwise consume one Stun charge
     // only after the full Frostfire -> Poison -> Burn -> Bleed sequence.
-    const stunBefore = actor.stunTurns;
-    const stun = effects.consumeStunOnOwnerTurn(actor);
+    const stunBefore = stunTurnsBefore;
+    const stun = stunTurnsBefore > 0
+      ? { skipped: true, remaining: stunTurnsBefore - 1 }
+      : { skipped: false, remaining: 0 };
     if (stun.skipped) {
+      // The positive destination was preflighted before owner-start effects.
+      // Consume the exact captured value without a post-DOT [[Get]]/descriptor reread.
+      actor.stunTurns = stun.remaining;
       const ownerTurnEnd = effects.advanceOwnerTurn(actor);
       return {
         skip: true,
@@ -1508,8 +1528,8 @@ function createNativeTurnLifecycle({
   function finalizeActorTurn(roster, actorId) {
     if (!Array.isArray(roster)) throw new TypeError('finalizeActorTurn requires a roster array');
     const actor = byId(roster, actorId);
-    const dotOwnerStartTicksApplied = validateActorState(actor, actorId);
-    if (dotOwnerStartTicksApplied !== true) {
+    const actorState = validateActorState(actor, actorId);
+    if (actorState.dotOwnerStartTicksApplied !== true) {
       fail('NATIVE_TURN_DOT_OWNER_START_NOT_APPLIED',
         `actor ${actorId} cannot finalize an owner turn before its owner-start phase`,
         { actorId: String(actorId) });

@@ -3141,10 +3141,40 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
   return { targets: units.map(unit => unit.id), buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
+function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true } = {}) {
+  const field = 'stunTurns';
+  const fail = reason => {
+    const error = new TypeError('Stun owner-turn counter must be an own nonnegative safe-integer data property');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = field;
+    error.reason = reason;
+    throw error;
+  };
+  if (!unit || typeof unit !== 'object') fail('invalid_record');
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    fail('reflection_failure');
+  }
+  if (!descriptor) fail('missing_own_data');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) fail('accessor');
+  const turns = descriptor.value;
+  if (typeof turns !== 'number' || !Number.isSafeInteger(turns) || turns < 0) {
+    fail('invalid_value');
+  }
+  if (requireWritableWhenPositive && turns > 0 && descriptor.writable !== true) {
+    fail('not_writable');
+  }
+  return { turns, writable: descriptor.writable === true };
+}
+
 function consumeStunOnOwnerTurn(unit) {
-  if (!(unit.stunTurns > 0)) return { skipped: false, remaining: 0 };
-  unit.stunTurns = Math.max(0, unit.stunTurns - 1);
-  return { skipped: true, remaining: unit.stunTurns };
+  const turns = inspectStunOwnerTurnCounter(unit).turns;
+  if (turns === 0) return { skipped: false, remaining: 0 };
+  const remaining = turns - 1;
+  unit.stunTurns = remaining;
+  return { skipped: true, remaining };
 }
 function inspectDotOwnerStartTicksApplied(unit, {
   requireWritable = false,
