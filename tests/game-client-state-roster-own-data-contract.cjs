@@ -175,6 +175,9 @@ for (const field of ['key', 'alive']) {
 for (const field of ['hp', 'role', 'effects']) {
   const payload = battlePayload();
   const row = payload.teams.ally.players_by_num['1'];
+  // role is a consumed fallback only when advanced_class_name is absent or
+  // blank; make that condition explicit before testing its inherited form.
+  if (field === 'role') row.advanced_class_name = '';
   const inheritedValue = row[field];
   delete row[field];
   const prototype = Object.create(Object.getPrototypeOf(row));
@@ -183,6 +186,19 @@ for (const field of ['hp', 'role', 'effects']) {
   Object.setPrototypeOf(row, prototype);
   assertRefused(payload, 'teams.ally.players_by_num.1.' + field, 'inherited');
   assert.equal(counter.count, 0, field + ' inherited getter must not execute');
+}
+
+// A nonblank advanced class makes role an unconsumed fallback, so even an
+// accessor descriptor must remain unobserved by ordinary normalization.
+{
+  const payload = battlePayload();
+  const row = payload.teams.ally.players_by_num['1'];
+  const counter = { count: 0 };
+  attachGetter(row, 'role', counter, 'unused-role');
+  const normalized = normalize(payload);
+  assert.equal(normalized.teams.ally[0].advancedClassName, 'Warrior');
+  assert.equal(normalized.teams.ally[0].role, null);
+  assert.equal(counter.count, 0, 'unused role accessor must remain unobserved');
 }
 
 // Own optional accessors and effect-member accessors are refused before the
