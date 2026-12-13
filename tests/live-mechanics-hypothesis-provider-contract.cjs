@@ -188,6 +188,10 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     });
     assert.equal(spanSession(input).coverage.generatedScenarioCount, 3);
     assert.equal(spanSession({
+      ...input, turnNo: 5, eventEvidence: otherActorBatch
+    }).coverage.generatedScenarioCount, 3,
+    'another actor-owned action does not advance the protector clock');
+    assert.equal(spanSession({
       ...input, turnNo: 6, eventEvidence: protectorActionBatch
     }).coverage.generatedScenarioCount, 2,
     'one observed protector-owned action narrows the retained alternatives to two');
@@ -730,7 +734,8 @@ assert.equal(buildLiveMechanicsHypothesisSet({
           logId: row.logId,
           actor: { key: row.actorKey, side: row.actorKey.startsWith('ally:') ? 'ally' : 'enemy' },
           target: { key: row.targetKey, side: row.targetKey.startsWith('ally:') ? 'ally' : 'enemy' },
-          skill: { name: 'Aegis Intervention' }
+          skill: { name: 'Aegis Intervention' },
+          observedProtectorActions: 1
         })),
         {
           logId: 44, actor: { key: 'ally:1', side: 'ally' },
@@ -744,6 +749,16 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       attackObservations: [],
       effectObservations: []
     };
+    const fullSixRecipientSet = buildLiveMechanicsHypothesisSet({
+      ...input,
+      currentRoster: sixRecipientRoster,
+      nativeIdToBattleKey: sixRecipientMap,
+      eventEvidence: sixRecipientEvidence,
+      decisionModule: LiveHypothesisDecision
+    });
+    assert.equal(fullSixRecipientSet.coverage.hypothesisGroupCount, 6);
+    assert.equal(fullSixRecipientSet.coverage.generatedScenarioCount, 64,
+      'six recipients with two alternatives each form the complete 64-world boundary');
     let builderCalls = 0;
     const sixRecipientSession = createLiveMechanicsHypothesisSession({
       decisionModule: {
