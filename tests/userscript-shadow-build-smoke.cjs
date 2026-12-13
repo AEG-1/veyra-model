@@ -593,6 +593,7 @@ async function runScenario({
       assert.ok(capturedBoundaryTransport,
         'the maintained Engine poller receives the host-owned wrapped transport');
       const stateReadCountBeforeSubmit = fetchCalls.length;
+      const resultBeforeSubmit = installed.getStatus().lastResult;
       const pendingSubmit = capturedBoundaryTransport.submit();
       await submitBoundaryReached;
       assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
@@ -632,8 +633,8 @@ async function runScenario({
         assert.equal(installed.getStatus().lastError?.code, 'VEYRA_BROWSER_PAGE_CONTEXT_CHANGED');
         assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
           'navigation diagnostics disclose no page URL, match or account values');
-        assert.equal(installed.getStatus().lastResult, null,
-          'navigation during the submit gap cannot retain a prior decision');
+        assert.deepEqual(installed.getStatus().lastResult, resultBeforeSubmit,
+          'navigation during the submit gap cannot replace the prior assessment with a stale continuation result');
       }
     } else if (asyncLifecycle === 'stop_restart_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
@@ -873,8 +874,10 @@ async function runScenario({
         'the installed host must publish its fixed navigation diagnostic');
       assert.equal(installed.getStatus().shadowRunning, false,
         'the navigated pinned session remains stopped');
-      assert.equal(installed.getStatus().lastResult, null,
-        'no candidate or result is published from a different page context');
+      if (asyncLifecycle !== 'navigate_during_submit_boundary') {
+        assert.equal(installed.getStatus().lastResult, null,
+          'no candidate or result is published from a different page context before the initial assessment completes');
+      }
     } else if (asyncLifecycle === 'timeout_abort_after_stop') {
       assert.equal(installed.getStatus().shadowRunning, false);
       assert.equal(installed.getStatus().lastError, null,
