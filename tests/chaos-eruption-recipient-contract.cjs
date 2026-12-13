@@ -132,6 +132,72 @@ function evasionRolls() {
   assert.equal(enemies[2].hp, 0);
 }
 
+// Dead recipients are excluded before any unused HP/shield ledger is read.
+{
+  const owner = combatant('chaos-owner-dead-ledger-snapshot', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const enemies = makeTargets();
+  const deadTarget = enemies[2];
+  deadTarget.alive = false;
+  let deadLedgerGetterCalls = 0;
+  for (const field of ['hp', 'maxHP', 'shield', 'reviveShieldTurns', 'reviveShieldAmount']) {
+    Object.defineProperty(deadTarget, field, {
+      configurable: true,
+      enumerable: false,
+      get() {
+        deadLedgerGetterCalls += 1;
+        throw new Error('PRIVATE_DEAD_RECIPIENT_LEDGER');
+      }
+    });
+  }
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls() };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  const prepared = lifecycle.prepareActorTurn([owner, ...enemies], owner.id);
+  assert.equal(prepared.skip, false);
+  assert.equal(deadLedgerGetterCalls, 0,
+    'dead recipients must not have their unused HP/shield ledgers inspected');
+}
+
+// Non-Saint targets do not consume the Saint-only Miracle Thread field.
+{
+  const owner = combatant('chaos-owner-nonsaint-trigger', 'ally', {
+    chaosMarks: 9,
+    chaosRecoveryRate: 0.1
+  });
+  const enemies = makeTargets();
+  let miracleThreadGetterCalls = 0;
+  Object.defineProperty(enemies[0], 'miracleThreadUsed', {
+    configurable: true,
+    enumerable: false,
+    get() {
+      miracleThreadGetterCalls += 1;
+      throw new Error('PRIVATE_NONSAINT_MIRACLE_THREAD');
+    }
+  });
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle({
+    chaosEruptionInputsProvider() {
+      return { slashBase: 10, turnBonus: 1, evasionRolls: evasionRolls() };
+    },
+    chaosRecoveryHealMultiplierProvider() {
+      return { complete: true, stage: 'pre_poison', multiplier: 1 };
+    }
+  });
+
+  const prepared = lifecycle.prepareActorTurn([owner, ...enemies], owner.id);
+  assert.equal(prepared.skip, false);
+  assert.equal(miracleThreadGetterCalls, 0,
+    'non-Saint targets must not have the Saint-only trigger field inspected');
+}
+
 // Duplicate live IDs are just as ambiguous as missing IDs and must reject
 // atomically before the owner starts its Recovery chain.
 {
