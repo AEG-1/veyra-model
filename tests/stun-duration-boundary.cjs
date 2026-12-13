@@ -480,7 +480,12 @@ function makeActiveManaShieldStunCase(eventKey, chance, { evade = false, defende
   const attacker = fighter(eventKey + '-attacker', 'ally');
   const defender = fighter(eventKey + '-defender', 'enemy');
   const recipient = fighter(eventKey + '-recipient', 'ally');
-  if (evade) defender.evadeChance = 1;
+  if (evade) {
+    // A resolved non-Assassin class intentionally has no evasion lane; use an
+    // unresolved class so this canary exercises the explicit evadeChance input.
+    defender.class = null;
+    defender.evadeChance = 1;
+  }
   if (defenderHp != null) {
     defender.hp = defenderHp;
     defender.alive = defenderHp > 0;
@@ -519,6 +524,8 @@ for (const [name, chance, expectedTrigger] of [
 {
   const sample = makeActiveManaShieldStunCase('stun-oathshield-evaded', 1, { evade: true });
   const row = sample.result.procs.find(proc => proc.effect === 'stun');
+  assert.equal(sample.result.damage.evasion.triggered, true,
+    'this fixture must exercise the actual evasion branch');
   assert.equal(sample.defender.hp, sample.defenderHpBefore);
   assert.equal(row.triggered, true);
   assert.equal(row.applied, null);
