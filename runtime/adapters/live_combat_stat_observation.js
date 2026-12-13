@@ -319,6 +319,24 @@ function buildAttackObservation(log, matchId) {
   };
 }
 
+function projectSingleSourceField(source, candidateFields) {
+  const fieldStates = Object.fromEntries(candidateFields.map(field => [
+    field, classifySourceFieldState(source, field)
+  ]));
+  const presentFields = candidateFields.filter(field =>
+    Object.prototype.hasOwnProperty.call(source, field));
+  const field = presentFields.length === 1 ? presentFields[0] : null;
+  const status = presentFields.length === 0 ? 'absent'
+    : presentFields.length === 1 ? 'single_field' : 'ambiguous_multiple_fields';
+  return Object.freeze({
+    status,
+    field,
+    fieldState: field === null ? null : fieldStates[field],
+    fieldStates: Object.freeze(fieldStates),
+    value: field === null ? null : source[field]
+  });
+}
+
 function buildDetailedEventObservations(logRows, matchId) {
   const effectObservations = [];
   const resourceObservations = [];
@@ -343,10 +361,16 @@ function buildDetailedEventObservations(logRows, matchId) {
       rawDetails: details
     };
     if (['passive', 'status'].includes(row.kind)) {
+      const durationFullTurnsSource = projectSingleSourceField(
+        formula, ['duration_full_turns', 'duration_turns']);
       effectObservations.push({
         ...event,
         effect: formula.effect ?? formula.curse ?? formula.status ?? null,
-        durationFullTurns: formula.duration_full_turns ?? formula.duration_turns ?? null,
+        // Preserve the convenience value only when exactly one wire field
+        // supplied it. Multiple aliases are ambiguous even when one is null
+        // or both values happen to agree; consumers must not infer precedence.
+        durationFullTurns: durationFullTurnsSource.value,
+        durationFullTurnsSource,
         temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
       });
     } else if (row.kind === 'advanced_resource') {
