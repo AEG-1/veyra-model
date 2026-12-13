@@ -145,7 +145,7 @@ assert.equal(undefinedDuration.defender.stunTurns, 1);
 const valid = applyEngineStun('stun-duration-engine-valid', true, 4);
 assert.equal(valid.defender.stunTurns, 4);
 
-for (const invalidDuration of [0, null, false, NaN, 1.5, '2']) {
+for (const invalidDuration of [0, null, false, NaN, 1.5, '2', 2 ** 54]) {
   const eventKey = 'stun-duration-engine-invalid-' + String(invalidDuration);
   const attacker = fighter(eventKey + '-attacker', 'ally');
   const defender = fighter(eventKey + '-defender', 'enemy');
