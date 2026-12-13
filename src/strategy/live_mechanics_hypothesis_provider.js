@@ -82,18 +82,19 @@ function buildLiveMechanicsHypothesisSet({
   const aegisHypothesisGroups = [...latestAegisByRecipient.values()]
     .sort((a, b) => a.logId - b.logId)
     .map(row => {
+      const evidenceRef = liveRef(matchId, row.logId);
+      const observedActions = row.observedProtectorActions || 0;
+      const isExtendedDuration = actionsRemaining => actionsRemaining > 1
+        || (observedActions > 0 && actionsRemaining > 0);
       const link = actionsRemaining => [{
         protectorId: row.protectorId,
         actionsRemaining,
         // A two-action link is legal only under the Engine's explicit
         // Sacred Oath extension flag. If one protector action was already
         // observed, a one-action remainder can still be the extended world.
-        sacredOathExtended: actionsRemaining > 1
-          || (observedActions > 0 && actionsRemaining > 0),
+        sacredOathExtended: isExtendedDuration(actionsRemaining),
         source: row.skillName
       }];
-      const evidenceRef = liveRef(matchId, row.logId);
-      const observedActions = row.observedProtectorActions || 0;
       const remaining = [...new Set([
         0,
         Math.max(0, 1 - observedActions),
@@ -104,13 +105,13 @@ function buildLiveMechanicsHypothesisSet({
           : 'protector-action-duration-' + actionsRemaining,
         assumption: actionsRemaining === 0
           ? 'The logged intervention has expired or is no longer active at the current state cursor.'
-          : link(actionsRemaining)[0].sacredOathExtended
+          : isExtendedDuration(actionsRemaining)
             ? 'Simulator alternative: an unobserved Sacred Oath extension may have granted two protector-owned actions; after '
               + observedActions + ' observed protector action(s), ' + actionsRemaining
               + ' may remain. Extension eligibility and state are not established.'
             : 'The logged actor may protect the logged recipient for ' + actionsRemaining
               + ' further observed protector-owned action(s); unobserved events may shorten this window.',
-        evidenceClass: link(actionsRemaining)[0].sacredOathExtended
+        evidenceClass: isExtendedDuration(actionsRemaining)
           ? 'simulator_assumption'
           : actionsRemaining === 1 ? 'cross_source_inference' : 'simulator_assumption',
         confidenceBand: 'unrated',
