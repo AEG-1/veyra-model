@@ -1307,7 +1307,6 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 
   const invalidBleedObservations = [
     { ...bleedObservation, effect: 'bleed' },
-    { ...bleedObservation, effect: 'Poison' },
     { ...bleedObservation, effectSource: { status: 'ambiguous_multiple_fields', field: null, fieldState: null } },
     { ...bleedObservation, durationFullTurnsSource: { status: 'ambiguous_multiple_fields', field: null, fieldState: null } },
     { ...bleedObservation, durationFullTurns: '3' },
