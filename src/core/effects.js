@@ -1149,6 +1149,7 @@ function inspectFrostfireCounterPair(effect, index, { requireWritable = false } 
       throw frostfireCounterStateError(index, field, 'invalid_value');
     }
     values[field] = descriptor.value;
+    values[field + 'Writable'] = descriptor.writable === true;
   }
   return values;
 }
@@ -1409,7 +1410,7 @@ function tickFrostfireWhenDue(unit) {
     if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
       throw frostfireCounterStateError(index, 'effect', 'missing_own_data');
     }
-    counterSnapshots.push(inspectFrostfireCounterPair(slot.value, index, { requireWritable: true }));
+    counterSnapshots.push(inspectFrostfireCounterPair(slot.value, index));
   }
 
   const activeCount = counterSnapshots.filter(row =>
@@ -1419,6 +1420,17 @@ function tickFrostfireWhenDue(unit) {
     error.code = 'FROSTFIRE_ACTIVE_STACK_STATE_UNSUPPORTED';
     error.activeEffects = activeCount;
     throw error;
+  }
+  if (counterSnapshots.length > 0
+      && counterSnapshots[0].remainingDamage > 0 && counterSnapshots[0].turnsRemaining > 0) {
+    // The legacy loop stops at the first inactive row, so only row zero can be
+    // written by this tick. Inactive historical entries need not be writable.
+    if (!counterSnapshots[0].remainingDamageWritable) {
+      throw frostfireCounterStateError(0, 'remainingDamage', 'not_writable');
+    }
+    if (!counterSnapshots[0].turnsRemainingWritable) {
+      throw frostfireCounterStateError(0, 'turnsRemaining', 'not_writable');
+    }
   }
   const updatedSnapshots = counterSnapshots.map(row => ({ ...row }));
   const events = [];
