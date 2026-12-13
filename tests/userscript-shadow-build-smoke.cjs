@@ -1507,8 +1507,8 @@ async function main() {
     'the 5v5 R244 bridge does not invent Engine combat profile inputs');
 
   const accountMismatch = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: 'different-user',
     pinSide: 'ally'
@@ -1516,8 +1516,8 @@ async function main() {
   assert.equal(accountMismatch.prompts.length, 0);
 
   const sideMismatch = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'enemy',
     pinAccountId: '4401',
     pinSide: 'ally'
@@ -1576,8 +1576,8 @@ async function main() {
   assert.equal(nonCanonicalNumericAccount.prompts.length, 0);
 
   const profilelessMatch = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1587,8 +1587,8 @@ async function main() {
   assert.equal(profilelessMatch.prompts.length, 0);
 
   const teamMatch = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1600,8 +1600,8 @@ async function main() {
     'the installed userscript reaches the maintained R245 path with exact R244 team mode');
 
   const positiveMatch = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1612,8 +1612,8 @@ async function main() {
   // Exercise Stop across an async continuation at the host's final transport
   // seam while retaining the normal installed userscript start/state-read path.
   const stopDuringSubmitBoundary = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1626,8 +1626,8 @@ async function main() {
   // Navigation during the same async gap must trip the page/match pin at the
   // host-owned fetch seam before even a read-only GET sentinel can run.
   const navigateDuringSubmitBoundary = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1640,8 +1640,8 @@ async function main() {
   // A stale submit continuation from an old generation must remain invalid
   // even after a replacement shadow session has started and completed a new GET.
   const stopRestartDuringSubmitBoundary = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1660,8 +1660,8 @@ async function main() {
   ];
   for (const viewerClass of canonicalClassNames) {
     const classPath = await runScenario({
-      meUserId: '4401',
-      turnUserId: '4401',
+      meUserId: 4401,
+      turnUserId: 4401,
       turnSide: 'ally',
       pinAccountId: '4401',
       pinSide: 'ally',
@@ -1692,8 +1692,8 @@ async function main() {
   // the zero-meter solo exception is not used for any of these team cases.
   for (const currentResource of [25, 50, 75, 100]) {
     const observedFiveVFiveJudgmentBash = await runScenario({
-      meUserId: '4401',
-      turnUserId: '4401',
+      meUserId: 4401,
+      turnUserId: 4401,
       turnSide: 'ally',
       pinAccountId: '4401',
       pinSide: 'ally',
@@ -1725,8 +1725,8 @@ async function main() {
   // With the actual 5v5 roster and explicit Oath=0 payload, the browser path
   // must not reuse the solo exception to create a Judgment Bash candidate.
   const fiveVFiveZeroMeterJudgmentBash = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1752,8 +1752,8 @@ async function main() {
   // at zero meter. Adding the out-of-scope Judgment Bash must make the whole
   // current-viewer set incomplete rather than allow the valid sibling alone.
   const fiveVFiveZeroMeterJudgmentBashWithValidSibling = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
@@ -1789,8 +1789,8 @@ async function main() {
   // the browser path must reject the whole incomplete set rather than select
   // the known sibling. No request or production action is attempted.
   const unsupportedHealPath = await runScenario({
-    meUserId: '4401',
-    turnUserId: '4401',
+    meUserId: 4401,
+    turnUserId: 4401,
     turnSide: 'ally',
     pinAccountId: '4401',
     pinSide: 'ally',
