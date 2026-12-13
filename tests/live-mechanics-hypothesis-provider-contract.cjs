@@ -265,10 +265,14 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   mismatchedTurnSession(input);
   const mismatchedTurnEvidence = structuredClone(otherActorBatch);
   mismatchedTurnEvidence.turnNo = 6;
-  assert.equal(mismatchedTurnSession({
+  assert.throws(() => mismatchedTurnSession({
     ...input, turnNo: 5, eventEvidence: mismatchedTurnEvidence
-  }), null, 'a turn/evidence mismatch clears retained hypotheses');
-  assert.equal(mismatchedTurnSession.getStatus().activeRecipientCount, 0);
+  }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+    && error.coverageFailure === 'aegis_session_evidence_unverifiable',
+  'a same-owner turn/evidence mismatch must retain history and disclose unverifiable session coverage');
+  assert.equal(mismatchedTurnSession.getStatus().activeRecipientCount, 1);
+  assert.equal(mismatchedTurnSession.getStatus().lastCursor, 41);
+  assert.equal(mismatchedTurnSession.getStatus().coverageComplete, false);
 
   const actorChangeSession = createLiveMechanicsHypothesisSession({
     decisionModule: LiveHypothesisDecision
