@@ -292,8 +292,8 @@ function snapshotStatusProcConfig(procConfig) {
       if (typeof damagePenalty !== 'number' || !Number.isFinite(damagePenalty) || damagePenalty < 0) {
         reject('damagePenalty', 'Invalid critical curse');
       }
-      if (!Number.isInteger(turns) || turns < 1) {
-        reject('duration', 'Invalid critical curse');
+      if (!Number.isSafeInteger(turns) || turns < 1) {
+        reject('duration', 'Critical curse duration must be a positive safe integer');
       }
     } else if (effect === 'varkhoryn_curse') {
       if (snapshot.curse != null && typeof snapshot.curse !== 'string') {
@@ -303,8 +303,8 @@ function snapshotStatusProcConfig(procConfig) {
         reject('source', 'Varkhoryn curse source must be a string or nullish');
       }
       const turns = snapshot.duration ?? 1;
-      if (!Number.isInteger(turns) || turns < 1) {
-        reject('duration', 'Varkhoryn duration must be a positive integer');
+      if (!Number.isSafeInteger(turns) || turns < 1) {
+        reject('duration', 'Varkhoryn duration must be a positive safe integer');
       }
     }
     snapshots.push(Object.freeze(snapshot));
