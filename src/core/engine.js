@@ -236,6 +236,10 @@ function snapshotStatusProcConfig(procConfig) {
         && (snapshot.chance < 0 || snapshot.chance > 1)) {
       reject('chance', 'Trigger probability must be in [0,1]');
     }
+    if (snapshot.recipient != null
+        && snapshot.recipient !== 'attacker' && snapshot.recipient !== 'defender') {
+      reject('recipient', 'Proc recipient must be exactly attacker or defender');
+    }
     if (effect === 'poison') {
       const turns = snapshot.duration || 3;
       if (!Number.isSafeInteger(turns) || turns < 1) {
