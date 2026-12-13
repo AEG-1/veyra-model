@@ -144,26 +144,81 @@ function inspectOptionalReviveShieldTurns(unit) {
   try {
     descriptor = Object.getOwnPropertyDescriptor(unit, 'reviveShieldTurns');
   } catch (_reflectionError) {
-    return { status: 'invalid' };
+    return { status: 'invalid', reason: 'reflection_failure' };
   }
   if (!descriptor) {
     let inherited;
     try {
       inherited = 'reviveShieldTurns' in unit;
     } catch (_reflectionError) {
-      return { status: 'invalid' };
+      return { status: 'invalid', reason: 'reflection_failure' };
     }
-    return inherited ? { status: 'invalid' } : { status: 'absent' };
+    return inherited
+      ? { status: 'invalid', reason: 'inherited_property' }
+      : { status: 'absent' };
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return { status: 'invalid' };
+    return { status: 'invalid', reason: 'own_accessor' };
   }
   const value = descriptor.value;
   if (typeof value !== 'number' || !Number.isFinite(value)
       || !Number.isSafeInteger(value) || value < 0) {
-    return { status: 'invalid' };
+    return { status: 'invalid', reason: 'malformed_value' };
   }
   return { status: 'valid', value };
+}
+
+/**
+ * Preserve an invalid optional clock observation across the roster clone.
+ *
+ * structuredClone reads enumerable own accessors and drops non-enumerable and
+ * inherited properties. Inspect the clock before cloning; replace only an
+ * invalid clock descriptor with an inert own-data sentinel on a shallow
+ * enumerable-property snapshot. This keeps the later catalog preflight
+ * skill-local without executing the source getter or mistaking omission for
+ * zero. Other roster fields retain their existing clone semantics.
+ */
+function snapshotReviveShieldClockBeforeRosterClone(rosterInput) {
+  return rosterInput.map((unit, unitIndex) => {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return unit;
+    const clock = inspectOptionalReviveShieldTurns(unit);
+    if (clock.status !== 'invalid') return unit;
+
+    const failSnapshot = () => fail(
+      'STRATEGY_REVIVE_CLOCK_SNAPSHOT_REFLECTION_FAILED',
+      'Revive shield clock state could not be safely inspected before native roster cloning',
+      { unitIndex }
+    );
+    let keys;
+    try {
+      keys = Object.keys(unit);
+    } catch (_reflectionError) {
+      failSnapshot();
+    }
+    const safeUnit = {};
+    for (const key of keys) {
+      if (key === 'reviveShieldTurns') continue;
+      let propertyDescriptor;
+      try {
+        propertyDescriptor = Object.getOwnPropertyDescriptor(unit, key);
+      } catch (_reflectionError) {
+        failSnapshot();
+      }
+      if (!propertyDescriptor) continue;
+      try {
+        Object.defineProperty(safeUnit, key, propertyDescriptor);
+      } catch (_reflectionError) {
+        failSnapshot();
+      }
+    }
+    Object.defineProperty(safeUnit, 'reviveShieldTurns', {
+      value: null,
+      enumerable: true,
+      configurable: true,
+      writable: true
+    });
+    return safeUnit;
+  });
 }
 
 function unitMap(roster) {
@@ -1462,7 +1517,8 @@ function createNativeLegalActionProvider({
         ? actionResolversOverride
         : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
     if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
-    const roster = structuredClone(rosterInput);
+    const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
+    const roster = structuredClone(safeRosterInput);
     const byId = unitMap(roster);
     const actor = byId.get(String(actorId));
     if (!actor) throw new RangeError(`actor ${actorId} is not in roster`);
