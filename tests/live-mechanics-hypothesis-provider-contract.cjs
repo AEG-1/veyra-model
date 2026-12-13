@@ -1384,6 +1384,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   const builderCalls = [];
   const overCap = buildLiveMechanicsHypothesisSet({
     ...bleedInput,
+    actorId: 'ally-1',
     currentRoster: manyBleedRoster,
     nativeIdToBattleKey: manyBleedMap,
     eventEvidence: manyEvidence,
