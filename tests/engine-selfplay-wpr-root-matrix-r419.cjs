@@ -641,7 +641,7 @@ test('V2 WPR subgroup evaluation returns a non-estimable one-class disposition w
   assert.equal(stratum.reasonCode, 'single_class_outcomes');
   assert.equal(stratum.outcomeCount, 5000);
   assert.equal(stratum.rootClusterCount, 500);
-  assert.equal(stratum.metrics.brier, 0.04);
+  assert.ok(Math.abs(stratum.metrics.brier - 0.04) < 1e-12);
   assert.equal(stratum.metrics.logLossSkillScore, null);
   assert.equal(stratum.metrics.averagePrecisionSkill, null);
   assert.equal(stratum.metrics.rocAuc, null);
