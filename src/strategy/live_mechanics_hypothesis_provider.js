@@ -263,7 +263,7 @@ function buildLiveMechanicsHypothesisSet({
 
   const hypothesisGroups = [...aegisHypothesisGroups];
 
-  if (hypothesisGroups.length === 0) return null;
+  if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
