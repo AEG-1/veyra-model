@@ -410,15 +410,43 @@ const WPR_CALIBRATION_MODEL_BINDING_SCHEMA = 'veyra.r369.wpr_calibration_model_b
 const WPR_CALIBRATION_EVALUATOR_SCHEMA = 'veyra.r369.wpr_calibration_evaluator_identity.v1';
 
 function normalizedWprCalibrationTrainerOptions(options = {}) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)
-      || Object.keys(options).some(key => !['epochs', 'learningRate', 'lambda'].includes(key))) {
-    fail('WPR calibration training options must contain only epochs, learningRate and lambda',
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    fail('WPR calibration training options must be an object',
       'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
   }
+  let descriptors, ownKeys, prototype;
+  try {
+    prototype = Object.getPrototypeOf(options);
+    ownKeys = Reflect.ownKeys(options);
+    descriptors = Object.getOwnPropertyDescriptors(options);
+  } catch (_) {
+    fail('WPR calibration training options must be safely inspectable own data',
+      'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail('WPR calibration training options must not inherit values',
+      'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
+  }
+  const allowed = new Set(['epochs', 'learningRate', 'lambda']);
+  for (const key of ownKeys) {
+    if (typeof key !== 'string' || !allowed.has(key)) {
+      fail('WPR calibration training options contain an unsupported key',
+        'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
+    }
+    const descriptor = descriptors[key];
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('WPR calibration training options must use own data descriptors',
+        'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID');
+    }
+  }
+  const read = (key, fallback) => {
+    const descriptor = descriptors[key];
+    return descriptor ? (descriptor.value ?? fallback) : fallback;
+  };
   const resolved = {
-    epochs: options.epochs ?? 1200,
-    learningRate: options.learningRate ?? 0.05,
-    lambda: options.lambda ?? 0.01
+    epochs: read('epochs', 1200),
+    learningRate: read('learningRate', 0.05),
+    lambda: read('lambda', 0.01)
   };
   if (!Number.isSafeInteger(resolved.epochs) || resolved.epochs < 1
       || !Number.isFinite(resolved.learningRate) || resolved.learningRate <= 0
