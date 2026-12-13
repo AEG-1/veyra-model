@@ -556,14 +556,18 @@ for (const [label, configure, expectedPath] of [
   const payload = battlePayload();
   const counter = { count: 0 };
   payload.turn.key = coercionSentinel(counter, 'turn.key');
-  assertRefused(payload, 'turn.key', 'custom_coercion');
+  assertRefused(payload, 'turn.key', 'object');
   assert.equal(counter.count, 0);
 }
 {
   const payload = battlePayload();
   const counter = { count: 0 };
   payload.match.turn_no = coercionSentinel(counter, 'match.turn_no');
-  assertRefused(payload, 'match.turn_no', 'custom_coercion');
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_STATE_NUMBER_INVALID'
+      && error.path === 'match.turn_no'
+  );
   assert.equal(counter.count, 0);
 }
 
