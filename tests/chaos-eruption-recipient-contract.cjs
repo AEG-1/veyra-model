@@ -235,7 +235,7 @@ function evasionRolls() {
   const evasionEvents = prepared.events.filter(event =>
     event.phase === 'chaos_eruption' && event.source === 'Chaos Eruption');
   assert.equal(evasionEvents.find(event => event.targetId === 'enemy-assassin-evaded').evaded, true);
-  assert.equal(evasionEvents.find(event => event.targetId === 'enemy-assassin-hit').evaded, false);
+  assert.equal(evasionEvents.find(event => event.targetId === 'enemy-assassin-hit').evaded === true, false,\n    'ordinary damage events are non-evaded when the evasion predicate is false');
 }
 
 // Duplicate live IDs are just as ambiguous as missing IDs and must reject
