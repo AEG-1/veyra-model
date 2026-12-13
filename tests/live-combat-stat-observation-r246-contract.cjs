@@ -357,6 +357,189 @@ assert.equal(nonAttackBatch.logRows[0].hasFormula, true);
 assert.equal(nonAttackBatch.effectObservations[0].formula.attack_core_base, formula.attack_core_base,
   'non-attack formula data remains an event observation without attack/exchange interpretation');
 
+// Duration aliases are independent source observations. An explicitly
+// present null/undefined/zero/malformed primary value must not be collapsed
+// into a positive alias, and simultaneous fields must not acquire an invented
+// precedence rule.
+{
+  function observeDuration(formula) {
+    const batch = extractLiveCombatStatObservationsResearch246(makePayload(formula, 'status'));
+    assert.equal(batch.effectObservations.length, 1);
+    return batch.effectObservations[0];
+  }
+
+  const absent = observeDuration({});
+  assert.equal(absent.durationFullTurns, null);
+  assert.deepEqual(absent.durationFullTurnsSource, {
+    status: 'absent',
+    field: null,
+    fieldState: null,
+    fieldStates: {
+      duration_full_turns: 'absent',
+      duration_turns: 'absent'
+    },
+    value: null
+  });
+
+  const primary = observeDuration({ duration_full_turns: 3 });
+  assert.equal(primary.durationFullTurns, 3);
+  assert.deepEqual(primary.durationFullTurnsSource, {
+    status: 'single_field',
+    field: 'duration_full_turns',
+    fieldState: 'number_positive',
+    fieldStates: {
+      duration_full_turns: 'number_positive',
+      duration_turns: 'absent'
+    },
+    value: 3
+  });
+
+  const alias = observeDuration({ duration_turns: 2 });
+  assert.equal(alias.durationFullTurns, 2);
+  assert.deepEqual(alias.durationFullTurnsSource, {
+    status: 'single_field',
+    field: 'duration_turns',
+    fieldState: 'number_positive',
+    fieldStates: {
+      duration_full_turns: 'absent',
+      duration_turns: 'number_positive'
+    },
+    value: 2
+  });
+
+  const ambiguousCases = [
+    {
+      formula: { duration_full_turns: null, duration_turns: 3 },
+      states: { duration_full_turns: 'null', duration_turns: 'number_positive' }
+    },
+    {
+      formula: { duration_full_turns: undefined, duration_turns: 3 },
+      states: { duration_full_turns: 'undefined', duration_turns: 'number_positive' }
+    },
+    {
+      formula: { duration_full_turns: 0, duration_turns: 3 },
+      states: { duration_full_turns: 'number_zero', duration_turns: 'number_positive' }
+    },
+    {
+      formula: { duration_full_turns: 'malformed', duration_turns: 3 },
+      states: { duration_full_turns: 'nonempty_string', duration_turns: 'number_positive' }
+    },
+    {
+      formula: { duration_full_turns: 3, duration_turns: 2 },
+      states: { duration_full_turns: 'number_positive', duration_turns: 'number_positive' }
+    },
+    {
+      formula: { duration_full_turns: 3, duration_turns: 3 },
+      states: { duration_full_turns: 'number_positive', duration_turns: 'number_positive' }
+    }
+  ];
+
+  for (const { formula, states } of ambiguousCases) {
+    const observation = observeDuration(formula);
+    assert.equal(observation.durationFullTurnsSource.status, 'ambiguous_multiple_fields');
+    assert.equal(observation.durationFullTurnsSource.field, null);
+    assert.equal(observation.durationFullTurnsSource.fieldState, null);
+    assert.deepEqual(observation.durationFullTurnsSource.fieldStates, states);
+    assert.equal(observation.durationFullTurns, null,
+      'ambiguous aliases must not expose a resolved positive duration to consumers');
+    assert.equal(Number.isSafeInteger(observation.durationFullTurns), false,
+      'the Poison hypothesis consumer must fail closed on ambiguous duration aliases');
+    assert.deepEqual(observation.formula, formula,
+      'the original formula preserves both raw wire fields for later evidence review');
+  }
+
+  const zeroOnly = observeDuration({ duration_full_turns: 0 });
+  assert.equal(zeroOnly.durationFullTurnsSource.status, 'single_field');
+  assert.equal(zeroOnly.durationFullTurnsSource.fieldState, 'number_zero');
+  assert.equal(zeroOnly.durationFullTurns, 0);
+
+  const malformedOnly = observeDuration({ duration_turns: '3' });
+  assert.equal(malformedOnly.durationFullTurnsSource.status, 'single_field');
+  assert.equal(malformedOnly.durationFullTurnsSource.fieldState, 'nonempty_string');
+  assert.equal(malformedOnly.durationFullTurns, '3');
+}
+
+// Event identity uses the same explicit source-state discipline as duration:
+// a null/malformed primary key cannot silently fall through to another alias.
+{
+  function observeEffect(formula) {
+    const batch = extractLiveCombatStatObservationsResearch246(makePayload(formula, 'status'));
+    assert.equal(batch.effectObservations.length, 1);
+    return batch.effectObservations[0];
+  }
+
+  const absent = observeEffect({});
+  assert.equal(absent.effect, null);
+  assert.deepEqual(absent.effectSource, {
+    status: 'absent',
+    field: null,
+    fieldState: null,
+    fieldStates: {
+      effect: 'absent',
+      curse: 'absent',
+      status: 'absent'
+    },
+    value: null
+  });
+
+  for (const [field, state] of [
+    ['effect', 'Poison'],
+    ['curse', 'Poison'],
+    ['status', 'Poison']
+  ]) {
+    const observation = observeEffect({ [field]: state });
+    assert.equal(observation.effect, 'Poison');
+    assert.deepEqual(observation.effectSource, {
+      status: 'single_field',
+      field,
+      fieldState: 'nonempty_string',
+      fieldStates: {
+        effect: field === 'effect' ? 'nonempty_string' : 'absent',
+        curse: field === 'curse' ? 'nonempty_string' : 'absent',
+        status: field === 'status' ? 'nonempty_string' : 'absent'
+      },
+      value: 'Poison'
+    });
+  }
+
+  const ambiguousEffectCases = [
+    {
+      formula: { effect: null, curse: 'Poison' },
+      states: { effect: 'null', curse: 'nonempty_string', status: 'absent' }
+    },
+    {
+      formula: { effect: 'Poison', curse: 'Poison' },
+      states: { effect: 'nonempty_string', curse: 'nonempty_string', status: 'absent' }
+    },
+    {
+      formula: { effect: 'Poison', status: 'Burn' },
+      states: { effect: 'nonempty_string', curse: 'absent', status: 'nonempty_string' }
+    },
+    {
+      formula: { curse: null, status: 'Poison' },
+      states: { effect: 'absent', curse: 'null', status: 'nonempty_string' }
+    }
+  ];
+
+  for (const { formula, states } of ambiguousEffectCases) {
+    const observation = observeEffect(formula);
+    assert.equal(observation.effect, null,
+      'multiple event-name aliases must not select Poison by implicit precedence');
+    assert.equal(observation.effectSource.status, 'ambiguous_multiple_fields');
+    assert.equal(observation.effectSource.field, null);
+    assert.equal(observation.effectSource.fieldState, null);
+    assert.deepEqual(observation.effectSource.fieldStates, states);
+    assert.deepEqual(observation.formula, formula,
+      'the original effect-name source fields remain available for evidence review');
+  }
+
+  const explicitNull = observeEffect({ effect: null });
+  assert.equal(explicitNull.effect, null);
+  assert.equal(explicitNull.effectSource.status, 'single_field');
+  assert.equal(explicitNull.effectSource.field, 'effect');
+  assert.equal(explicitNull.effectSource.fieldState, 'null');
+}
+
 // Keep the Engine arithmetic contract separate from R246 observation:
 // these tests exercise the canonical model functions, not historical parity.
 const combatMath = require('../src/core/combat_math.js');
