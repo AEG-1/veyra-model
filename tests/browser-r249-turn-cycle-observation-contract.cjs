@@ -8,6 +8,7 @@ const root = path.resolve(__dirname, '..');
 global.__require = id => require(path.join(root, id));
 
 const observationAdapter = require('../runtime/adapters/game_client_observation_transport.js');
+const { createLiveCombatStatObservationLedgerResearch246 } = require('../runtime/adapters/live_combat_stat_observation.js');
 const decisionKernel = require('../src/entry/player_decision_kernel.js');
 const { createVeyraBrowserShadowHost } = require('../ui/src/browser-shadow-host.mjs');
 
@@ -88,6 +89,17 @@ async function testR249DelegatesExactlyOnceAndPreservesAbortSignal() {
   const requests = [];
   const observations = [];
   const errors = [];
+  const r246 = createLiveCombatStatObservationLedgerResearch246();
+  const observedBatches = [];
+  const ledger = {
+    ingest(...args) {
+      const batch = r246.ingest(...args);
+      observedBatches.push(batch);
+      return batch;
+    },
+    snapshot(...args) { return r246.snapshot(...args); },
+    reset(...args) { return r246.reset?.(...args); }
+  };
   const baseTransport = {
     async readBattleState(matchId, sinceLogId, options) {
       requests.push({ matchId, sinceLogId, options });
@@ -101,6 +113,7 @@ async function testR249DelegatesExactlyOnceAndPreservesAbortSignal() {
     matchId: 7001,
     pageUserId: 'u-1',
     myBattleSide: 'ally',
+    ledger,
     onObservation: observation => observations.push(observation),
     onObservationError: error => errors.push(error)
   });
@@ -118,6 +131,14 @@ async function testR249DelegatesExactlyOnceAndPreservesAbortSignal() {
   assert.equal(errors.length, 0);
   assert.equal(observations[0].turnCycleObservation.status, 'accepted');
   assert.equal(observations[0].turnCycleObservation.accepted, true);
+  assert.equal(observedBatches.length, 1, 'R249 must ingest one normalized R246 response batch');
+  assert.deepEqual(observedBatches[0].logRows.map(row => ({ logId: row.logId, content: row.content })), [
+    { logId: 1, content: 'Hero Alpha takes the turn.' },
+    { logId: 2, content: 'Hero Alpha runs out of time and lets the battle AI act.' },
+    { logId: 3, content: 'Hero Alpha used Slash on Hero Beta - hit.' }
+  ], 'R246 must preserve the same-response marker, timeout and action text for R439');
+  assert.equal(observations[0].turnCycleObservation.ledger.roster.length, 2,
+    'R439 must resolve the owner marker against the same-response two-unit roster');
   assert.ok(Array.isArray(observations[0].turnCycleObservation.ledger?.ownerTurns),
     'R439 snapshot must expose ownerTurns; keys=' + JSON.stringify(Object.keys(observations[0].turnCycleObservation.ledger || {}))
       + '; frameLogCount=' + String(observations[0].frame?.eventEvidence?.logRows?.length ?? 'not-exposed'));
