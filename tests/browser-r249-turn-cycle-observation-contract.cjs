@@ -151,7 +151,7 @@ async function testR249DelegatesExactlyOnceAndPreservesAbortSignal() {
 
   const delegatedSubmission = await observed.submit({ synthetic: true });
   assert.equal(delegatedSubmission.status, 'delegated');
-  const delegatedReconciliation = observed.reconcileFreshState(payload);
+  const delegatedReconciliation = await observed.reconcileFreshState(payload);
   assert.strictEqual(delegatedReconciliation.args[0], payload);
   assert.equal(requests.length, 1,
     'reconciliation and submit delegation do not issue another state read');
