@@ -1275,10 +1275,26 @@ function createNativeTurnLifecycle({
             actorId: String(actor.id), expectedEvents: liveEnemies.length, result
           });
       }
-      chaosEruptionEvents = result.events.map((event, index) => ({
-        ...event, actorId: String(actor.id), targetId: String(liveEnemies[index].id),
-        phase: 'chaos_eruption'
-      }));
+      const liveEnemyIds = new Set(liveEnemies.map(target => String(target.id)));
+      const seenTargetIds = new Set();
+      chaosEruptionEvents = result.events.map(event => {
+        const targetId = typeof event?.targetId === 'string' ? event.targetId : '';
+        if (!targetId || !liveEnemyIds.has(targetId) || seenTargetIds.has(targetId)) {
+          fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+            'Chaos Eruption returned a missing, duplicate or unbound recipient ID', {
+              actorId: String(actor.id), targetId: targetId || null
+            });
+        }
+        seenTargetIds.add(targetId);
+        return { ...event, actorId: String(actor.id), phase: 'chaos_eruption' };
+      });
+      if (seenTargetIds.size !== liveEnemyIds.size) {
+        fail('NATIVE_TURN_CHAOS_ERUPTION_RESOLUTION_INVARIANT',
+          'Chaos Eruption did not return an outcome for every living enemy recipient', {
+            actorId: String(actor.id), expectedTargetIds: [...liveEnemyIds],
+            actualTargetIds: [...seenTargetIds]
+          });
+      }
       ownerStartEvents.push(...chaosEruptionEvents);
       phaseOrder.push('chaos_eruption');
     }
