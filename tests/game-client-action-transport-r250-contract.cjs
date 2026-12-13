@@ -7242,10 +7242,10 @@ async function main() {
       lastLogId: 13,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
-      legalActionsProvider: () => currentGetRevive.legalActions,
-      chooseMove(input) {
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
       },
       hypothesisAnalysisProvider(options) {
         hypothesisCalls += 1;
@@ -7309,10 +7309,10 @@ async function main() {
       lastLogId: 13,
       sinceLogId: 12,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
-      legalActionsProvider: () => currentGetRevive.legalActions,
-      chooseMove(input) {
-        return StrategicPolicyRuntime.chooseStrategicMove(input);
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
       },
       hypothesisAnalysisProvider(options) {
         hypothesisCalls += 1;
