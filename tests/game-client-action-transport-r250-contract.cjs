@@ -3113,6 +3113,25 @@ async function main() {
   }, { resource: 5, resourceMax: 100 });
   assert.equal(sufficientCost.gates.resourceReadiness.status, 'satisfied');
 
+  // The crosswalk records me.skills resource_cost as a JSON number. R420 may
+  // normalize numeric strings for observation, but R385 must not use that
+  // compatibility projection as decision-time readiness evidence.
+  for (const [label, descriptorFields] of [
+    ['numeric-string resource_cost', { resource_cost: '5', requires_full_resource: 0 }],
+    ['numeric-string resCost alias', { resCost: '5', requires_full_resource: 0 }],
+    ['mixed numeric/string cost aliases', {
+      resource_cost: 5, resCost: '5', requires_full_resource: 0
+    }]
+  ]) {
+    const result = assessR385Resource(descriptorFields, { resource: 5, resourceMax: 100 });
+    assert.equal(result.gates.resourceReadiness.status, 'unknown',
+      label + ' must not become decision-time readiness by numeric coercion');
+    assert.equal(result.status, 'unknown',
+      label + ' must quarantine this skill rather than assert availability');
+    assert.match(result.gates.resourceReadiness.evidence, /JSON-number wire types/);
+    assert.match(result.gates.resourceReadiness.reason, /JSON-number field/);
+  }
+
   // R422 retains these same-response descriptor fields as observations, but
   // R385 must not promote page UI affordances into canonical legality gates.
   // A contradictory "unavailable / team-only / cooling down / no charges"
