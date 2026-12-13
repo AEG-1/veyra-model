@@ -391,6 +391,113 @@ function readOwnActionStateField(record, key, path, { rejectInherited = false } 
   }
   return descriptor.value;
 }
+
+const GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS = Object.freeze([
+  'key', 'alive', 'hp', 'hp_max', 'shield', 'tokens',
+  'advanced_resource', 'advanced_resource_max',
+  'advanced_resource_name', 'advanced_class_name', 'role'
+]);
+
+const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = new Set([
+  'hp', 'hp_max', 'shield', 'tokens', 'advanced_resource', 'advanced_resource_max'
+]);
+
+// Snapshot the exact live values used for native/source roster comparison
+// before invoking the page-provided Engine-input callback. That callback gets
+// the response for its own adapter work, but cannot mutate what this boundary
+// compares or cause a later ordinary read to execute a caller accessor.
+function snapshotGameClientLiveRosterByKey(payload) {
+  const teams = objectAt(
+    readOwnActionStateField(payload, 'teams', 'teams', { rejectInherited: true }),
+    'teams'
+  );
+  const liveUnitsByKey = new Map();
+
+  for (const side of ['ally', 'enemy']) {
+    const sidePath = 'teams.' + side;
+    const sideState = objectAt(
+      readOwnActionStateField(teams, side, sidePath, { rejectInherited: true }),
+      sidePath
+    );
+    const playersPath = sidePath + '.players_by_num';
+    const players = objectAt(
+      readOwnActionStateField(sideState, 'players_by_num', playersPath, { rejectInherited: true }),
+      playersPath
+    );
+
+    let slots;
+    try {
+      // Object.keys preserves the previous own/enumerable/string-slot domain.
+      // It never obtains a row value; every row is read below by descriptor.
+      slots = Object.keys(players);
+    } catch {
+      fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+        playersPath + ' keys could not be inspected',
+        { path: playersPath, valueType: 'reflection_error' });
+    }
+
+    for (const slot of slots) {
+      const rowPath = playersPath + '.' + slot;
+      const row = objectAt(
+        readOwnActionStateField(players, slot, rowPath, { rejectInherited: true }),
+        rowPath
+      );
+      const source = Object.create(null);
+
+      for (const field of GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS) {
+        const fieldPath = rowPath + '.' + field;
+        const value = readOwnActionStateField(row, field, fieldPath, { rejectInherited: true });
+        const valueType = typeof value;
+        if (value != null && (valueType === 'object' || valueType === 'function')) {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            fieldPath + ' must be a primitive source value',
+            { path: fieldPath, valueType });
+        }
+        if (GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS.has(field) && valueType === 'symbol') {
+          fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+            fieldPath + ' must not be a Symbol numeric value',
+            { path: fieldPath, valueType: 'symbol' });
+        }
+        Object.defineProperty(source, field, {
+          value,
+          enumerable: true,
+          writable: false,
+          configurable: false
+        });
+      }
+
+      const keyPath = rowPath + '.key';
+      const key = nonEmptyString(source.key, keyPath);
+      if (liveUnitsByKey.has(key)) {
+        fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY',
+          'live battle key ' + key + ' is duplicated', { key });
+      }
+
+      const numeric = field => source[field] == null ? null : Number(source[field]);
+      const text = field => source[field] == null ? null : String(source[field]);
+      const advancedClassText = text('advanced_class_name');
+      const className = advancedClassText !== null && advancedClassText.trim() !== ''
+        ? advancedClassText : text('role');
+
+      liveUnitsByKey.set(key, {
+        key,
+        side,
+        alive: Boolean(source.alive),
+        hp: numeric('hp'),
+        maxHP: numeric('hp_max'),
+        shield: numeric('shield'),
+        tokens: numeric('tokens'),
+        resource: numeric('advanced_resource'),
+        resourceMax: numeric('advanced_resource_max'),
+        resourceName: text('advanced_resource_name'),
+        className
+      });
+    }
+  }
+
+  return liveUnitsByKey;
+}
+
 function nonEmptyString(value, path) {
   if (value == null || String(value).trim() === '') {
     fail('GAME_CLIENT_ACTION_FIELD_MISSING', `${path} must be a nonempty value`, { path });
@@ -1521,6 +1628,9 @@ async function runGameClientEngineTurn({
   // Page formation and page-mode flags are diagnostics only. The runtime
   // skill inventory and target domain come from current server state + rules;
   // exact solo/team mode can be derived from a complete roster when absent.
+  // Capture the untrusted same-response roster before a page adapter callback can
+  // mutate it or introduce a getter that would affect the native/live comparison.
+  const liveUnitsByKey = snapshotGameClientLiveRosterByKey(payload);
   const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
   assertGameClientActionLifecycleActive(shouldContinue);
   objectAt(engineInput, 'engineInput');
@@ -1537,28 +1647,6 @@ async function runGameClientEngineTurn({
   // Validate the entire native-ID -> page battle-key bridge before ranking.
   // Otherwise the selected legal set could include targets which cannot be
   // represented by the live page, or omit/duplicate a combatant silently.
-  const liveUnitsByKey = new Map();
-  for (const side of ['ally', 'enemy']) {
-    const sideState = objectAt(payload.teams?.[side], `teams.${side}`);
-    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, row] of Object.entries(players)) {
-      objectAt(row, `teams.${side}.players_by_num.${slot}`);
-      const key = nonEmptyString(row.key, `teams.${side}.players_by_num.${slot}.key`);
-      if (liveUnitsByKey.has(key)) fail('GAME_CLIENT_ENGINE_DUPLICATE_LIVE_BATTLE_KEY', `live battle key ${key} is duplicated`, { key });
-      liveUnitsByKey.set(key, {
-        key, side, alive: Boolean(row.alive),
-        hp: row.hp == null ? null : Number(row.hp),
-        maxHP: row.hp_max == null ? null : Number(row.hp_max),
-        shield: row.shield == null ? null : Number(row.shield),
-        tokens: row.tokens == null ? null : Number(row.tokens),
-        resource: row.advanced_resource == null ? null : Number(row.advanced_resource),
-        resourceMax: row.advanced_resource_max == null ? null : Number(row.advanced_resource_max),
-        resourceName: row.advanced_resource_name == null ? null : String(row.advanced_resource_name),
-        className: row.advanced_class_name != null && String(row.advanced_class_name).trim() !== ''
-          ? String(row.advanced_class_name) : (row.role == null ? null : String(row.role))
-      });
-    }
-  }
   const liveActorSnapshot = liveUnitsByKey.get(actorBattleKey);
   if (!liveActorSnapshot || liveActorSnapshot.side !== turn.myBattleSide) {
     fail('GAME_CLIENT_ENGINE_ACTOR_SIDE_MISMATCH',

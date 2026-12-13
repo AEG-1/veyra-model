@@ -6493,6 +6493,223 @@ async function main() {
     assert.equal(result.submission.requestSent, false);
   }
 
+
+  // R245 live-roster comparison must use one own-data snapshot captured before
+  // engineInputProvider receives the raw response. Every hostile field fails
+  // before that callback, legal enumeration, chooser, or transport submission.
+  {
+    const LIVE_ROW_FIELDS = [
+      'key', 'alive', 'hp', 'hp_max', 'shield', 'tokens',
+      'advanced_resource', 'advanced_resource_max',
+      'advanced_resource_name', 'advanced_class_name', 'role'
+    ];
+
+    function fixedNativeEngineInput() {
+      return {
+        actorId: 'native-ally',
+        actorBattleKey: 'ally:1',
+        nativeIdToBattleKey: {
+          'native-ally': 'ally:1',
+          'native-enemy': 'enemy:1'
+        },
+        roster: [
+          {
+            id: 'native-ally', side: 'ally', alive: true,
+            hp: 100, maxHP: 100, class: 'Warrior'
+          },
+          {
+            id: 'native-enemy', side: 'enemy', alive: true,
+            hp: 100, maxHP: null, class: null
+          }
+        ]
+      };
+    }
+
+    function liveRosterRun(payload, counters) {
+      return actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider() {
+          counters.engineInputProvider += 1;
+          return fixedNativeEngineInput();
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          const stop = new Error('stop after the live-roster comparison has completed');
+          stop.code = 'TEST_LIVE_ROSTER_SNAPSHOT_COMPLETE';
+          throw stop;
+        },
+        chooseMove() {
+          counters.chooseMove += 1;
+          throw new Error('live-roster contract must stop before move selection');
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('the shadow release lock must prevent transport submission');
+          }
+        }
+      });
+    }
+
+    // A normal primitive JSON roster retains the same native/live equality
+    // result and advances through descriptor binding to the legal-provider
+    // seam. The sentinel is expected; transport and chooser remain untouched.
+    {
+      const counters = {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      };
+      await assert.rejects(() => liveRosterRun(battlePayload(), counters), error =>
+        error && error.code === 'TEST_LIVE_ROSTER_SNAPSHOT_COMPLETE');
+      assert.deepEqual(counters, {
+        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+      });
+    }
+
+    async function expectLiveRosterFieldRefusal(setField, field, valueType, label) {
+      const payload = battlePayload();
+      const row = payload.teams.enemy.players_by_num['1'];
+      const counters = {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      };
+      setField(row);
+      await assert.rejects(() => liveRosterRun(payload, counters), error => {
+        assert.equal(error.code, 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID', label);
+        assert.equal(error.path, 'teams.enemy.players_by_num.1.' + field, label);
+        assert.equal(error.valueType, valueType, label);
+        return true;
+      }, label);
+      assert.deepEqual(counters, {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      }, label + ': refusal precedes callbacks and transport');
+    }
+
+    // Own accessors are inspected through descriptors, never invoked.
+    for (const field of LIVE_ROW_FIELDS) {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, field, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('live roster own getter must not execute');
+          }
+        });
+      }, field, 'accessor', field + ' own accessor');
+      assert.equal(getterCalls, 0, field + ': own getter remains unobserved');
+    }
+
+    // An inherited descriptor is not a missing-field fallback. Delete the
+    // fixture's own property first, then refuse the inherited getter by its
+    // descriptor without invoking it.
+    for (const field of LIVE_ROW_FIELDS) {
+      let getterCalls = 0;
+      await expectLiveRosterFieldRefusal(row => {
+        Reflect.deleteProperty(row, field);
+        const prototype = Object.create(Object.getPrototypeOf(row));
+        Object.defineProperty(prototype, field, {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            throw new Error('live roster inherited getter must not execute');
+          }
+        });
+        Object.setPrototypeOf(row, prototype);
+      }, field, 'inherited', field + ' inherited accessor');
+      assert.equal(getterCalls, 0, field + ': inherited getter remains unobserved');
+    }
+
+    // All fields are primitive source observations. Reject object/function
+    // operands before Boolean/String/Number can invoke a conversion hook.
+    for (const field of LIVE_ROW_FIELDS) {
+      let coercionCalls = 0;
+      const hostile = {
+        [Symbol.toPrimitive]() {
+          coercionCalls += 1;
+          throw new Error('live roster ToPrimitive must not execute');
+        },
+        toString() {
+          coercionCalls += 1;
+          throw new Error('live roster toString must not execute');
+        },
+        valueOf() {
+          coercionCalls += 1;
+          throw new Error('live roster valueOf must not execute');
+        }
+      };
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, field, {
+          configurable: true, enumerable: true, writable: true, value: hostile
+        });
+      }, field, 'object', field + ' object-valued source');
+      assert.equal(coercionCalls, 0, field + ': object coercion hooks remain unobserved');
+    }
+
+    // Function-valued data properties are executable inputs as well.
+    {
+      let coercionCalls = 0;
+      function hostileRosterFunction() {}
+      Object.defineProperty(hostileRosterFunction, Symbol.toPrimitive, {
+        value() {
+          coercionCalls += 1;
+          throw new Error('live roster function coercion must not execute');
+        }
+      });
+      await expectLiveRosterFieldRefusal(row => {
+        Object.defineProperty(row, 'advanced_class_name', {
+          configurable: true, enumerable: true, writable: true,
+          value: hostileRosterFunction
+        });
+      }, 'advanced_class_name', 'function', 'function-valued class name');
+      assert.equal(coercionCalls, 0);
+    }
+
+    // A descriptor trap can throw an arbitrary object without exposing it to
+    // an error.code read. The fixed field diagnostic must still be returned.
+    {
+      let descriptorCalls = 0;
+      let thrownCodeGetterCalls = 0;
+      const thrown = {};
+      Object.defineProperty(thrown, 'code', {
+        get() {
+          thrownCodeGetterCalls += 1;
+          throw new Error('thrown reflection value getter must not execute');
+        }
+      });
+      const payload = battlePayload();
+      const row = payload.teams.enemy.players_by_num['1'];
+      const proxy = new Proxy(row, {
+        getOwnPropertyDescriptor(target, key) {
+          if (key === 'hp') {
+            descriptorCalls += 1;
+            throw thrown;
+          }
+          return Reflect.getOwnPropertyDescriptor(target, key);
+        }
+      });
+      payload.teams.enemy.players_by_num['1'] = proxy;
+      const counters = {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      };
+      await assert.rejects(() => liveRosterRun(payload, counters), error =>
+        error && error.code === 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID'
+          && error.path === 'teams.enemy.players_by_num.1.hp'
+          && error.valueType === 'reflection_error');
+      assert.equal(descriptorCalls, 1);
+      assert.equal(thrownCodeGetterCalls, 0);
+      assert.deepEqual(counters, {
+        engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      });
+    }
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
