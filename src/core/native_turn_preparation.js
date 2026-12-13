@@ -968,8 +968,8 @@ function createNativeTurnLifecycle({
       });
     }
     for (const [index, fx] of frostfire.entries()) {
-      if (!fx || !Number.isInteger(fx.remainingDamage) || fx.remainingDamage < 0
-          || !Number.isInteger(fx.turnsRemaining) || fx.turnsRemaining < 0) {
+      if (!fx || !Number.isSafeInteger(fx.remainingDamage) || fx.remainingDamage < 0
+          || !Number.isSafeInteger(fx.turnsRemaining) || fx.turnsRemaining < 0) {
         fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.frostfireEffects[${index}] is invalid`, {
           actorId: String(actor.id), field: `frostfireEffects[${index}]`
         });
