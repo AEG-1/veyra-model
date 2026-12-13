@@ -79,13 +79,154 @@ function sourceAliveFlagState(source, field) {
   return state;
 }
 
-function observeEffectMemberFields(effect) {
+function observeEffectMemberFields(effect, sourceValues = effect) {
   const sourceFieldStates = Object.fromEntries(EFFECT_SOURCE_FIELDS.map(field => [
-    field, classifySourceFieldState(effect, field)
+    field, classifySourceFieldState(sourceValues, field)
   ]));
   const known = new Set(EFFECT_SOURCE_FIELDS);
-  const unmodeledMemberCount = Object.keys(effect).filter(field => !known.has(field)).length;
+  const unmodeledMemberCount = safeEnumerableObjectKeys(
+    effect, 'roster effect member'
+  ).filter(field => !known.has(field)).length;
   return { sourceFieldStates, unmodeledMemberCount };
+}
+
+// R244 consumes one server-returned roster. Read its source rows only through
+// own data descriptors so a malformed caller object cannot execute an
+// accessor during normalization or supply a hidden inherited field.
+function safeEnumerableObjectKeys(record, path) {
+  try {
+    return Object.keys(record);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' keys could not be inspected', { path, valueType: 'reflection_error' });
+  }
+}
+
+function readOwnClientStateField(record, field, path) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, field);
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' descriptor could not be inspected', { path, valueType: 'reflection_error' });
+  }
+  if (!descriptor) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(record);
+      while (prototype !== null) {
+        let inherited;
+        try {
+          inherited = Object.getOwnPropertyDescriptor(prototype, field);
+        } catch {
+          fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+            path + ' prototype descriptor could not be inspected',
+            { path, valueType: 'reflection_error' });
+        }
+        if (inherited) {
+          fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+            path + ' must not be inherited', { path, valueType: 'inherited' });
+        }
+        prototype = Object.getPrototypeOf(prototype);
+      }
+    } catch (error) {
+      if (error && error.code === 'GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID') throw error;
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + ' prototype chain could not be inspected',
+        { path, valueType: 'reflection_error' });
+    }
+    return { present: false, value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be an own data property', { path, valueType: 'accessor' });
+  }
+  return { present: true, value: descriptor.value };
+}
+
+function snapshotOwnClientStateFields(record, fields, path) {
+  const values = Object.create(null);
+  const reads = Object.create(null);
+  for (const field of fields) {
+    const read = readOwnClientStateField(record, field, path + '.' + field);
+    reads[field] = read;
+    if (read.present) {
+      Object.defineProperty(values, field, {
+        value: read.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+  }
+  return { values, reads };
+}
+
+function rejectClientStateObjectCoercion(value, path) {
+  const type = typeof value;
+  if (value !== null && (type === 'object' || type === 'function')) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be a primitive source value', { path, valueType: type });
+  }
+}
+
+function clientStateText(value, path) {
+  if (value == null) return null;
+  rejectClientStateObjectCoercion(value, path);
+  return String(value);
+}
+
+function clientStateNumber(value, path, options = {}) {
+  rejectClientStateObjectCoercion(value, path);
+  if (typeof value === 'symbol') {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must be a primitive numeric source value', { path, valueType: 'symbol' });
+  }
+  return finiteNumber(value, path, options);
+}
+
+function readOwnArrayValues(array, path) {
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(array, 'length');
+  } catch {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' length descriptor could not be inspected',
+      { path, valueType: 'reflection_error' });
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + ' must have a valid own array length', { path, valueType: 'malformed_array' });
+  }
+  const values = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    const itemPath = path + '[' + index + ']';
+    const item = readOwnClientStateField(array, String(index), itemPath);
+    if (!item.present) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        itemPath + ' must be a dense own data element',
+        { path: itemPath, valueType: 'sparse_array' });
+    }
+    values.push(item.value);
+  }
+  return values;
+}
+
+function normalizeClientEffect(effect, path) {
+  objectAt(effect, path);
+  const snapshot = snapshotOwnClientStateFields(effect, EFFECT_SOURCE_FIELDS, path);
+  const source = snapshot.values;
+  return {
+    source,
+    value: {
+      key: clientStateText(source.key, path + '.key'),
+      kind: clientStateText(source.kind, path + '.kind'),
+      label: clientStateText(source.label, path + '.label'),
+      turns: source.turns == null ? null
+        : clientStateNumber(source.turns, path + '.turns', { min: 0 }),
+      value: clientStateText(source.value, path + '.value')
+    },
+    raw: effect
+  };
 }
 
 function finiteNumber(value, path, { integer = false, min = -Infinity } = {}) {
@@ -386,79 +527,102 @@ function normalizeSkill(skill, index) {
 }
 
 function normalizeClientUnitMap(rawMap, side) {
-  objectAt(rawMap, `teams.${side}.players_by_num`);
-  return Object.entries(rawMap).map(([slot, raw]) => {
-    objectAt(raw, `teams.${side}.players_by_num.${slot}`);
-    const key = nonEmpty(raw.key, `teams.${side}.players_by_num.${slot}.key`);
-    if (!Object.prototype.hasOwnProperty.call(raw, 'alive')) {
-      fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING', `unit ${key} requires an alive field consumed by the client`, { side, slot });
+  const mapPath = `teams.${side}.players_by_num`;
+  objectAt(rawMap, mapPath);
+  const slots = safeEnumerableObjectKeys(rawMap, mapPath);
+  const units = [];
+
+  for (const slot of slots) {
+    const rowPath = mapPath + '.' + slot;
+    const rowField = readOwnClientStateField(rawMap, slot, rowPath);
+    if (!rowField.present) {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        rowPath + ' must be an own data row', { path: rowPath, valueType: 'missing' });
     }
-    const effectsFieldPresent = Object.prototype.hasOwnProperty.call(raw, 'effects');
+    const raw = objectAt(rowField.value, rowPath);
+    const snapshot = snapshotOwnClientStateFields(raw, [
+      'key', 'alive', 'effects', 'username', 'role', 'hp', 'hp_max',
+      'shield', 'tokens', 'tokens_max', 'advanced_class_name',
+      'advanced_resource_name', 'advanced_resource', 'advanced_resource_max'
+    ], rowPath);
+    const source = snapshot.values;
+    const reads = snapshot.reads;
+    const keyPath = rowPath + '.key';
+    const key = nonEmpty(clientStateText(source.key, keyPath) ?? undefined, keyPath);
+    if (!reads.alive.present) {
+      fail('GAME_CLIENT_UNIT_LIFE_STATE_MISSING',
+        `unit ${key} requires an alive field consumed by the client`, { side, slot });
+    }
+    rejectClientStateObjectCoercion(source.alive, rowPath + '.alive');
+    const effectsFieldPresent = reads.effects.present;
+    const rawEffects = source.effects;
     const effectsFieldState = !effectsFieldPresent ? 'missing'
-      : raw.effects === null ? 'null'
-        : !Array.isArray(raw.effects) ? 'malformed_type'
-          : raw.effects.length === 0 ? 'empty_array' : 'nonempty_array';
-    const effects = effectsFieldState === 'empty_array' ? []
-      : effectsFieldState === 'nonempty_array'
-        ? raw.effects.map((effect, i) => {
-          objectAt(effect, `${side}.${slot}.effects[${i}]`);
-          return {
-            key: effect.key == null ? null : String(effect.key),
-            kind: effect.kind == null ? null : String(effect.kind),
-            label: effect.label == null ? null : String(effect.label),
-            turns: effect.turns == null ? null : finiteNumber(effect.turns, `${side}.${slot}.effects[${i}].turns`, { min: 0 }),
-            value: effect.value == null ? null : String(effect.value)
-          };
-        })
-        : null;
-    const effectMemberFieldObservations = effectsFieldState === 'empty_array' ? []
-      : effectsFieldState === 'nonempty_array'
-        ? raw.effects.map(effect => observeEffectMemberFields(effect))
-        : null;
-    return {
+      : rawEffects === null ? 'null'
+        : !Array.isArray(rawEffects) ? 'malformed_type'
+          : null;
+
+    let effectRows = null;
+    let effects = null;
+    let effectMemberFieldObservations = null;
+    if (effectsFieldState === null) {
+      const rawEffectRows = readOwnArrayValues(rawEffects, rowPath + '.effects');
+      effectsFieldState = rawEffectRows.length === 0 ? 'empty_array' : 'nonempty_array';
+      const normalized = rawEffectRows.map((effect, index) =>
+        normalizeClientEffect(effect, rowPath + '.effects[' + index + ']'));
+      effectRows = normalized;
+      effects = normalized.map(row => row.value);
+      effectMemberFieldObservations = normalized.map(row =>
+        observeEffectMemberFields(row.raw, row.source));
+    } else if (effectsFieldState === 'empty_array') {
+      effects = [];
+      effectMemberFieldObservations = [];
+    }
+
+    const hp = source.hp == null ? null : clientStateNumber(source.hp, rowPath + '.hp', { min: 0 });
+    const hpMax = source.hp_max == null ? null : clientStateNumber(source.hp_max, rowPath + '.hp_max', { min: 0 });
+    const shield = source.shield == null ? null : clientStateNumber(source.shield, rowPath + '.shield', { min: 0 });
+    const tokens = source.tokens == null ? null : clientStateNumber(source.tokens, rowPath + '.tokens', { min: 0 });
+    const tokensMax = source.tokens_max == null ? null
+      : clientStateNumber(source.tokens_max, rowPath + '.tokens_max', { integer: true, min: 0 });
+    const advancedResource = source.advanced_resource == null ? null
+      : clientStateNumber(source.advanced_resource, rowPath + '.advanced_resource', { min: 0 });
+    const advancedResourceMax = source.advanced_resource_max == null ? null
+      : clientStateNumber(source.advanced_resource_max, rowPath + '.advanced_resource_max', { min: 0 });
+
+    units.push({
       key,
       slot: String(slot),
       side,
-      // Match the page's JavaScript truthiness checks rather than assuming the
-      // backend serializes PHP booleans instead of 0/1 numeric flags.
-      alive: Boolean(raw.alive),
-      aliveSourceType: typeof raw.alive,
-      aliveSourceState: sourceAliveFlagState(raw, 'alive'),
-      username: raw.username == null ? null : String(raw.username),
-      role: raw.role == null ? null : String(raw.role),
-      hp: raw.hp == null ? null : finiteNumber(raw.hp, `${side}.${slot}.hp`, { min: 0 }),
-      hpMax: raw.hp_max == null ? null : finiteNumber(raw.hp_max, `${side}.${slot}.hp_max`, { min: 0 }),
-      // Some captured/current state responses expose an aggregate shield value.
-      // Preserve it as display evidence only; it is not the source-owned layer ledger.
-      shield: raw.shield == null ? null : finiteNumber(raw.shield, `${side}.${slot}.shield`, { min: 0 }),
-      shieldObservationScope: raw.shield == null
+      // Preserve the supplied client's truthiness behavior for JSON primitives.
+      alive: Boolean(source.alive),
+      aliveSourceType: typeof source.alive,
+      aliveSourceState: sourceAliveFlagState(source, 'alive'),
+      username: clientStateText(source.username, rowPath + '.username'),
+      role: clientStateText(source.role, rowPath + '.role'),
+      hp,
+      hpMax,
+      // Aggregate shield is display evidence only, not an owner/layer ledger.
+      shield,
+      shieldObservationScope: shield === null
         ? 'not_present_in_current_roster_payload'
         : 'current_aggregate_value_not_source_owned_shield_layer_ledger',
-      // Keep normalized numeric values compatible while preserving whether
-      // the same response omitted, nulled, zeroed or populated each token field.
-      tokens: raw.tokens == null ? null : finiteNumber(raw.tokens, `${side}.${slot}.tokens`, { min: 0 }),
-      tokensFieldPresent: Object.prototype.hasOwnProperty.call(raw, 'tokens'),
-      tokensFieldState: classifySourceFieldState(raw, 'tokens'),
-      // A zero maximum is retained as an observation (and remains ineligible
-      // for action construction); only a positive, explicit max can authorize a debit.
-      tokensMax: raw.tokens_max == null ? null : finiteNumber(raw.tokens_max, `${side}.${slot}.tokens_max`, { integer: true, min: 0 }),
-      tokensMaxFieldPresent: Object.prototype.hasOwnProperty.call(raw, 'tokens_max'),
-      tokensMaxFieldState: classifySourceFieldState(raw, 'tokens_max'),
-      advancedClassName: raw.advanced_class_name == null ? null : String(raw.advanced_class_name),
-      advancedResourceName: raw.advanced_resource_name == null ? null : String(raw.advanced_resource_name),
-      advancedResource: raw.advanced_resource == null ? null : finiteNumber(raw.advanced_resource, `${side}.${slot}.advanced_resource`, { min: 0 }),
-      advancedResourceMax: raw.advanced_resource_max == null ? null : finiteNumber(raw.advanced_resource_max, `${side}.${slot}.advanced_resource_max`, { min: 0 }),
-      // A missing field, explicit null, empty array and malformed wire type
-      // are materially different observations. Keep the normalized display
-      // value separate from that provenance; none of these states is promoted
-      // into a native status clock or Engine-owned effect layer.
+      tokens,
+      tokensFieldPresent: reads.tokens.present,
+      tokensFieldState: classifySourceFieldState(source, 'tokens'),
+      tokensMax,
+      tokensMaxFieldPresent: reads.tokens_max.present,
+      tokensMaxFieldState: classifySourceFieldState(source, 'tokens_max'),
+      advancedClassName: clientStateText(source.advanced_class_name, rowPath + '.advanced_class_name'),
+      advancedResourceName: clientStateText(source.advanced_resource_name, rowPath + '.advanced_resource_name'),
+      advancedResource,
+      advancedResourceMax,
       effects,
-      // Per-member source shape stays diagnostic-only; it is not copied to the native Engine roster.
       effectMemberFieldObservations,
       effectsFieldPresent,
       effectsFieldState
-    };
-  });
+    });
+  }
+  return units;
 }
 
 
