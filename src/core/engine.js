@@ -1390,8 +1390,38 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         }
       } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {
-        if (proc.rate == null) applied = { status: 'unknown_shield_rate' };
-        else applied = activateManaShield(procTarget, proc.coreAttackUsed ?? procTarget.attackCore ?? 0, proc.rate, proc.flatBonus ?? 1);
+        // Mana Shield's amount helper requires an explicitly supplied
+        // coreAttackUsed operand. Do not replace that event-time input with the
+        // recipient's general attack stat (or zero): neither proves what core
+        // attack was used for this proc.
+        const coreAttackUsedDescriptor = Object.getOwnPropertyDescriptor(proc, 'coreAttackUsed');
+        const rateDescriptor = Object.getOwnPropertyDescriptor(proc, 'rate');
+        const flatBonusDescriptor = Object.getOwnPropertyDescriptor(proc, 'flatBonus');
+        const isDataProperty = descriptor => descriptor
+          && Object.prototype.hasOwnProperty.call(descriptor, 'value');
+        const coreAttackUsed = isDataProperty(coreAttackUsedDescriptor)
+          ? coreAttackUsedDescriptor.value : undefined;
+        const rate = isDataProperty(rateDescriptor) ? rateDescriptor.value : undefined;
+        const flatBonusInheritedOrAccessor = !isDataProperty(flatBonusDescriptor)
+          && 'flatBonus' in proc;
+        const flatBonus = isDataProperty(flatBonusDescriptor)
+          ? flatBonusDescriptor.value : undefined;
+        if (!isDataProperty(rateDescriptor)
+            || typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0) {
+          applied = { status: 'unknown_shield_rate' };
+        } else if (!isDataProperty(coreAttackUsedDescriptor)
+            || typeof coreAttackUsed !== 'number' || !Number.isFinite(coreAttackUsed)
+            || coreAttackUsed < 0) {
+          applied = { status: 'unknown_shield_core_attack_used' };
+        } else if (flatBonusInheritedOrAccessor
+            || (flatBonusDescriptor && flatBonus !== undefined
+              && (typeof flatBonus !== 'number' || !Number.isFinite(flatBonus) || flatBonus < 0))) {
+          applied = { status: 'unknown_shield_flat_bonus' };
+        } else {
+          // Absence or an own data-property value of undefined intentionally
+          // preserves the helper's documented flatBonus=1 default.
+          applied = activateManaShield(procTarget, coreAttackUsed, rate, flatBonus);
+        }
       } else if (proc.effect === 'crit_curse') {
         applied = applyCritCurse(procTarget, { chancePenalty: proc.chancePenalty ?? 0.30,
           damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse' });
