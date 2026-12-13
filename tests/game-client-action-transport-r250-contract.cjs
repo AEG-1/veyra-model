@@ -5172,36 +5172,51 @@ async function main() {
     assert.equal(poisonTransportResult.status, 'shadow_only');
     assert.ok(capturedPoisonEventEvidence);
     assert.ok(capturedPoisonHypothesisSet,
-      'the real R245 callback must feed the typed same-response event into the maintained Poison provider; providerError='
+      'the real R245 callback must preserve an explicit diagnostic for unbounded Poison state; providerError='
         + JSON.stringify(capturedPoisonProviderError)
         + '; transportStatus=' + JSON.stringify(poisonTransportResult.decision?.liveHypothesisAnalysisStatus));
-    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 1);
-    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 5,
-      'the R245 projection must produce baseline plus expired/1/2/3-turn worlds');
-    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 5);
+    assert.equal(capturedPoisonHypothesisSet.coverage.hypothesisGroupCount, 0,
+      'event duration must not create a finite Poison state group when the row may be a refresh');
+    assert.equal(capturedPoisonHypothesisSet.coverage.generatedScenarioCount, 1,
+      'a status-only event retains exactly the unchanged baseline as a diagnostic, not fabricated clock alternatives');
+    assert.equal(capturedPoisonHypothesisSet.coverage.theoreticalScenarioCount, 1);
     assert.equal(capturedPoisonHypothesisSet.coverage.truncated, false);
     assert.equal(capturedPoisonHypothesisSet.coverage.optionCoverageComplete, true);
+    assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
+    assert.deepEqual(capturedPoisonHypothesisSet.coverage.unmodeledMechanics.map(row => [
+      row.mechanic, row.recipientId, row.disposition, row.eventLogIds
+    ]), [[
+      'Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]
+    ]]);
     assert.equal(capturedPoisonHypothesisSet.scenarios[0].initialState.find(unit =>
       unit.id === 'game-client:ally:2')?.poisonTurns, undefined,
-      'the unchanged baseline world must not synthesize a remaining Poison counter');
+      'the unchanged baseline diagnostic must not synthesize a remaining Poison counter');
     assert.equal(capturedPoisonHypothesisSet.hiddenStateSet.probabilitiesAssigned, false);
     assert.ok(capturedPoisonLegalActions && capturedPoisonLegalActions.length > 0,
       'the R245 callback uses the independently produced current-viewer legal candidate set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 5);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.worldCount, 1);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetSource,
       'caller_verified_current_viewer_legal_action_set');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
+    assert.deepEqual(poisonTransportResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
+      capturedPoisonHypothesisSet.coverage.unmodeledMechanics);
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.status,
+      'withheld_unmodeled_mechanic_state');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.recommendation.liveSubmissionAuthorized, false);
-    assert.deepEqual(poisonHypothesisWorldTurns, [null, 0, 1, 2, 3],
-      'the separate hypothesis scorer receives the baseline, expired and every active remaining-counter world');
+    assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.rankedCandidates.every(row =>
+      row.worstCaseScore === null), true);
+    assert.deepEqual(poisonHypothesisWorldTurns, [null],
+      'the optional scorer receives only the unchanged baseline diagnostic, never invented Poison durations');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysis.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
     assert.equal(poisonTransportResult.decision.liveHypothesisAnalysisStatus.scenarioScoreBasis,
       'test_poison_sensitive_engine_world_scorer');
-    assert.strictEqual(poisonTransportResult.chosenAction,
-      capturedPoisonLegalActions.length > 1 ? capturedPoisonLegalActions[1] : capturedPoisonLegalActions[0],
-      'the hypothesis scorer may select only an original candidate after comparing its Poison-sensitive world scores');
+    assert.strictEqual(poisonTransportResult.chosenAction, capturedPoisonLegalActions[0],
+      'an unmodeled Poison refresh must not override the ordinary baseline candidate');
     assert.equal(capturedPoisonEventEvidence.matchId, 7001);
     assert.equal(capturedPoisonEventEvidence.turnNo, 4);
     assert.equal(capturedPoisonEventEvidence.cursor.status, 'contiguous_response_batch_only');
