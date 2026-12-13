@@ -230,16 +230,29 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
   // model learns which engine-generated alternative wins the same counterfactual
   // comparison rather than learning from historical action frequency.
   const comparisons=[];
+  let uninformativePairComparisonCount=0;
   for(const row of rows){
     for(let i=0;i<row.actions.length;i++)for(let j=i+1;j<row.actions.length;j++){
       const left=row.actions[i],right=row.actions[j],delta=left.meanUtility-right.meanUtility;
       if(Math.abs(delta)<=1e-12)continue;
       const lv=finiteVector(left.features,featureNames,'ranking.left.features');
       const rv=finiteVector(right.features,featureNames,'ranking.right.features');
-      comparisons.push({x:lv.map((v,k)=>v-rv[k]),y:delta>0?1:0});
+      const featureDelta=lv.map((value,index)=>value-rv[index]);
+      if(featureDelta.every(value=>value===0)){
+        // A non-tied label with identical model inputs has no learnable
+        // direction. Exclude it from the gradient denominator and report it.
+        uninformativePairComparisonCount++;
+        continue;
+      }
+      if(featureDelta.some(value=>!Number.isFinite(value))){
+        fail('action-value ranking feature difference overflowed the finite numeric domain',
+          'SELFPLAY_ACTION_RANKING_FEATURE_DELTA_INVALID');
+      }
+      comparisons.push({x:featureDelta,y:delta>0?1:0});
     }
   }
-  if(!comparisons.length)fail('pairwise ranking requires at least one non-tied engine action comparison');
+  if(!comparisons.length)fail('pairwise ranking requires at least one non-tied comparison with distinct model features',
+    'SELFPLAY_ACTION_RANKING_NO_INFORMATIVE_COMPARISONS');
   const rankingCoefficients=Array(featureNames.length).fill(0);
   for(let epoch=0;epoch<rankingTrainerOptions.epochs;epoch++){
     const grad=Array(featureNames.length).fill(0);
@@ -261,14 +274,16 @@ function trainActionValueModel({rows,featureNames,lambda=1,policyVersion,continu
     trainingPairComparisonCount: comparisons.length,
     rankingPairBudget: {
       potentialPairComparisonCount: rankingPairBudget.potentialPairComparisonCount,
-      pairEpochOperations: rankingPairBudget.pairEpochOperations
+      pairEpochOperations: rankingPairBudget.pairEpochOperations,
+      uninformativePairComparisonCount
     },
     rankingTrainerOptions};
   return Object.freeze({kind:'engine_action_value',version:6,policyVersion,continuationPolicyId,continuationPolicyConfigSha256,simulatorVersion,featureNames:[...featureNames],coefficients,rankingCoefficients,
     rankingObjective: ACTION_VALUE_RANKING_OBJECTIVE,trainingPairComparisonCount:comparisons.length,
     rankingPairBudget: Object.freeze({
       potentialPairComparisonCount: rankingPairBudget.potentialPairComparisonCount,
-      pairEpochOperations: rankingPairBudget.pairEpochOperations
+      pairEpochOperations: rankingPairBudget.pairEpochOperations,
+      uninformativePairComparisonCount
     }),
     trainingStateCount:rows.length,trainingActionCount:X.length,trainingRowsSha256,trainingInitialStateClusters,trainingInitialStateHashes,
     candidateSetMode,candidateSetScopeCounts,incompleteCandidateSetRowCount,globalOptimalActionLabels,candidateSetQualificationEligible,
@@ -345,20 +360,34 @@ function validateActionValueModel(model) {
   const hasRankingPairBudget = Object.prototype.hasOwnProperty.call(model, 'rankingPairBudget');
   if (rankingTrainerOptions) {
     const pairBudget = model.rankingPairBudget;
-    if (model.rankingObjective !== ACTION_VALUE_RANKING_OBJECTIVE
+    const hasUninformativePairCount = !!pairBudget
+      && Object.prototype.hasOwnProperty.call(pairBudget, 'uninformativePairComparisonCount');
+    const expectedBudgetKeys = hasUninformativePairCount
+      ? 'pairEpochOperations|potentialPairComparisonCount|uninformativePairComparisonCount'
+      : 'pairEpochOperations|potentialPairComparisonCount';
+    if (!pairBudget || typeof pairBudget !== 'object' || Array.isArray(pairBudget)
+        || Object.keys(pairBudget).sort().join('|') !== expectedBudgetKeys
+        || model.rankingObjective !== ACTION_VALUE_RANKING_OBJECTIVE
         || !Number.isSafeInteger(model.trainingPairComparisonCount)
         || model.trainingPairComparisonCount < 1
         || model.trainingPairComparisonCount > rankingTrainerOptions.maxPairComparisons
-        || !pairBudget || typeof pairBudget !== 'object' || Array.isArray(pairBudget)
         || !Number.isSafeInteger(pairBudget.potentialPairComparisonCount)
         || pairBudget.potentialPairComparisonCount < model.trainingPairComparisonCount
         || pairBudget.potentialPairComparisonCount > rankingTrainerOptions.maxPairComparisons
         || !Number.isSafeInteger(pairBudget.pairEpochOperations)
         || pairBudget.pairEpochOperations !== pairBudget.potentialPairComparisonCount * rankingTrainerOptions.epochs
-        || pairBudget.pairEpochOperations > rankingTrainerOptions.maxPairEpochOperations) {
-      fail('new action-value ranking objective/count/budget metadata is missing or invalid',
+        || pairBudget.pairEpochOperations > rankingTrainerOptions.maxPairEpochOperations
+        || (hasUninformativePairCount
+          && (!Number.isSafeInteger(pairBudget.uninformativePairComparisonCount)
+            || pairBudget.uninformativePairComparisonCount < 0
+            || model.trainingPairComparisonCount + pairBudget.uninformativePairComparisonCount
+              > pairBudget.potentialPairComparisonCount))) {
+      fail('action-value ranking objective/count/budget metadata is missing or invalid',
         'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID');
     }
+    // v6 models created before uninformative-pair accounting have the exact
+    // two-key budget. Preserve their original digest shape; newly fitted models
+    // always include the third key, whose presence is itself digest-bound.
   } else if (hasRankingPairBudget
       || hasRankingObjective !== hasPairComparisonCount
       || (hasRankingObjective && (model.rankingObjective !== ACTION_VALUE_RANKING_OBJECTIVE
