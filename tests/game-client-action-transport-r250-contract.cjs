@@ -4724,6 +4724,7 @@ async function main() {
       }
     }];
     let capturedPoisonEventEvidence = null;
+    let capturedPoisonOptions = null;
     let capturedPoisonHypothesisSet = null;
     let capturedPoisonLegalActions = null;
     let poisonSubmitCalls = 0;
@@ -4744,6 +4745,7 @@ async function main() {
         return capturedPoisonLegalActions;
       },
       hypothesisAnalysisProvider(options) {
+        capturedPoisonOptions = options;
         capturedPoisonEventEvidence = options.eventEvidence;
         assert.deepEqual(options.currentLegalActions, capturedPoisonLegalActions,
           'R245 must pass the exact verified candidate contents alongside typed event evidence');
@@ -4883,6 +4885,42 @@ async function main() {
     assert.equal(poisonTransportResult.submission.requestSent, false);
     assert.equal(poisonTransportResult.submission.status, 'disabled');
     assert.equal(poisonSubmitCalls, 0);
+
+    // Source-present Poison fields, including malformed/null/accessor metadata,
+    // suppress event-time duration hypotheses rather than allowing a patch to
+    // overwrite observed state. The positive baseline above is genuinely absent.
+    for (const sourceVariant of [
+      {
+        turns: 2, poisoned: true,
+        states: { poisonTurns: 'number_positive', poisoned: 'boolean_true' }
+      },
+      {
+        turns: null, poisoned: false,
+        states: { poisonTurns: 'null', poisoned: 'boolean_false' }
+      },
+      {
+        turns: undefined, poisoned: undefined,
+        states: { poisonTurns: 'accessor', poisoned: 'absent' }
+      }
+    ]) {
+      const sourcePresentRoster = structuredClone(capturedPoisonOptions.currentRoster);
+      const sourceRecipient = sourcePresentRoster.find(unit =>
+        capturedPoisonOptions.nativeIdToBattleKey[unit.id] === 'ally:2');
+      assert.ok(sourceRecipient);
+      sourceRecipient.sourceFieldStates = {
+        ...sourceRecipient.sourceFieldStates,
+        ...sourceVariant.states
+      };
+      if (sourceVariant.turns !== undefined) sourceRecipient.poisonTurns = sourceVariant.turns;
+      if (sourceVariant.poisoned !== undefined) sourceRecipient.poisoned = sourceVariant.poisoned;
+      const sourcePresentHypotheses = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+        ...capturedPoisonOptions,
+        currentRoster: sourcePresentRoster,
+        decisionModule: LiveHypothesisDecision
+      });
+      assert.equal(sourcePresentHypotheses, null,
+        'source-present Poison state must not be overwritten by event-duration alternatives');
+    }
 
     // Conflicting alias fields remain visible as finite source-state enums,
     // while the convenience identity/duration stay unresolved. That prevents
