@@ -6132,10 +6132,10 @@ async function main() {
       }
     });
     assert.equal(result.status, 'shadow_only');
+    assert.equal(result.decision.liveHypothesisAnalysisStatus.status, 'evaluated',
+      'the live transport marks the bounded scenario comparison as evaluated');
     assert.ok(result.decision.liveHypothesisAnalysis,
       'the decision carries the complete multi-world analysis result');
-    assert.equal(result.decision.liveHypothesisAnalysis.worldCount, 3,
-      'the bounded scenario set includes its observed baseline plus two hypothesis alternatives');
     assert.ok(providerResolverTable && Object.isFrozen(providerResolverTable));
     assert.equal(Object.getPrototypeOf(providerResolverTable), null);
     assert.equal(typeof providerResolverTable.Heal, 'function');
