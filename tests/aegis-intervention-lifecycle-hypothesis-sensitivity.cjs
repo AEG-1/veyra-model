@@ -266,6 +266,58 @@ function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
 }
 
+// Blood Frenzy consumes only the event-time active/inactive Poison status
+// validated by resolveAttack(); its heal multiplier does not consume a duration
+// counter. Exercise boolean-only status without manufacturing a DOT clock.
+function resolveBloodFrenzyPoisonVariant(worldId, poisoned) {
+  const world = cloneWorld(worldId);
+  world.recipient.hp = 100;
+  world.recipient.poisoned = poisoned;
+  delete world.recipient.poisonTurns;
+  world.recipient.miracleThreadHealCut = 0;
+  api.effects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  const result = resolveEngineAction(world, world.incomingEnemy, world.recipient, 'Slash', {
+    riderOutcomes: { bloodFrenzyRetaliation: { rate: 0.5 } }
+  });
+  const event = result.riderEvents.find(row => row.effect === 'blood_frenzy_retaliation_heal');
+  assert.ok(event, 'Blood Frenzy emits its recipient-addressed retaliation heal');
+  assert.equal(event.poisonMultiplier, poisoned ? 0.5 : 1);
+  assert.equal(event.poisonedBeforeExchange, poisoned);
+  assert.equal(event.calculatedHeal, Math.round(event.baseHealRoundedBeforePoison * (poisoned ? 0.5 : 1)));
+  assert.equal(Object.hasOwn(world.recipient, 'poisonTurns'), false,
+    'event-time boolean status does not synthesize a Poison duration');
+  assert.equal(world.recipient.poisoned, poisoned);
+  return event;
+}
+
+const bloodFrenzyPoisoned = resolveBloodFrenzyPoisonVariant('blood-frenzy-boolean-poisoned', true);
+const bloodFrenzyUnpoisoned = resolveBloodFrenzyPoisonVariant('blood-frenzy-boolean-unpoisoned', false);
+assert.equal(bloodFrenzyPoisoned.poisonMultiplier, 0.5);
+assert.equal(bloodFrenzyUnpoisoned.poisonMultiplier, 1);
+
+// Missing both supported representations remains fail-closed, and an active
+// Miracle Thread heal cut remains an unresolved same-exchange overlap.
+for (const overlap of ['missing_poison', 'miracle_thread']) {
+  const world = cloneWorld('blood-frenzy-' + overlap);
+  world.recipient.hp = 100;
+  world.recipient.miracleThreadHealCut = overlap === 'miracle_thread' ? 1 : 0;
+  if (overlap === 'miracle_thread') world.recipient.poisoned = true;
+  else {
+    delete world.recipient.poisonTurns;
+    delete world.recipient.poisoned;
+  }
+  api.effects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  const before = structuredClone(world.units);
+  assert.throws(() => resolveEngineAction(world, world.incomingEnemy, world.recipient, 'Slash', {
+    riderOutcomes: { bloodFrenzyRetaliation: { rate: 0.5 } }
+  }), error => error.code === 'STRATEGY_BLOOD_FRENZY_HEAL_MODIFIER_OVERLAP_UNRESOLVED');
+  assert.deepEqual(world.units, before, 'rejected Blood Frenzy overlap is mutation-free');
+}
+
 function advanceRecipientOwnedActionHypothesis(units, recipientId) {
   const recipient = units.find(unit => String(unit.id) === String(recipientId));
   const expired = [];
