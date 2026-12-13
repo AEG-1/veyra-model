@@ -341,6 +341,15 @@ async function runScenario({
   const timers = new Map();
   const intervals = new Map();
   let rejectedStateReads = 0;
+  let capturedBoundaryTransport = null;
+  let releaseSubmitBoundary = null;
+  let signalSubmitBoundaryReached = null;
+  const submitBoundaryGate = new Promise(resolve => {
+    releaseSubmitBoundary = resolve;
+  });
+  const submitBoundaryReached = new Promise(resolve => {
+    signalSubmitBoundaryReached = resolve;
+  });
   const context = vm.createContext({
     document: doc,
     location,
@@ -474,6 +483,35 @@ async function runScenario({
         return builtInput;
       }
     });
+    if (asyncLifecycle === 'stop_during_submit_boundary') {
+      const realTransportFactory = canonicalEngineApi.createGameClientActionTransport
+        .bind(canonicalEngineApi);
+      const realAutoPlayerFactory = canonicalEngineApi.createGameClientAutoPlayer
+        .bind(canonicalEngineApi);
+      Object.defineProperty(syntheticEngineApi, 'createGameClientActionTransport', {
+        value: options => {
+          const baseTransport = realTransportFactory(options);
+          const transport = Object.create(baseTransport);
+          Object.defineProperty(transport, 'submit', {
+            value: async () => {
+              signalSubmitBoundaryReached();
+              await submitBoundaryGate;
+              return options.fetchImpl(
+                'https://demonicscans.org/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
+                { method: 'GET' }
+              );
+            }
+          });
+          return transport;
+        }
+      });
+      Object.defineProperty(syntheticEngineApi, 'createGameClientAutoPlayer', {
+        value: options => {
+          capturedBoundaryTransport = options.transport;
+          return realAutoPlayerFactory(options);
+        }
+      });
+    }
     Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
       value: syntheticEngineApi, configurable: true, enumerable: true, writable: false
     });
@@ -547,7 +585,32 @@ async function runScenario({
         'the replacement shadow session has its own active generation');
     };
 
-    if (asyncLifecycle === 'stop_restart_get') {
+    if (asyncLifecycle === 'stop_during_submit_boundary') {
+      await waitFor(() => installed.getStatus().lastResult?.status === 'shadow_only',
+        'the existing installed-userscript scenario must complete its ordinary GET-only shadow assessment');
+      assert.ok(capturedBoundaryTransport,
+        'the maintained Engine poller receives the host-owned wrapped transport');
+      const stateReadCountBeforeSubmit = fetchCalls.length;
+      const pendingSubmit = capturedBoundaryTransport.submit();
+      await submitBoundaryReached;
+      assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
+        'the simulated async submit gap has not reached the injected fetch seam');
+      stopButton.click();
+      assert.equal(installed.getStatus().shadowRunning, false,
+        'the real installed panel Stop control invalidates the session during the submit gap');
+      assert.equal(installed.getStatus().killSwitchEngaged, true,
+        'the real R245 transport kill switch is engaged before the delayed continuation resumes');
+      releaseSubmitBoundary();
+      await assert.rejects(pendingSubmit, error => {
+        assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
+          'the host session-generation guard rejects the stale submit continuation');
+        return true;
+      });
+      assert.equal(fetchCalls.length, stateReadCountBeforeSubmit,
+        'the resumed continuation cannot reach even the same-origin GET sentinel');
+      assert.equal(installed.getStatus().requestSent, false,
+        'the stopped continuation reports no action request sent');
+    } else if (asyncLifecycle === 'stop_restart_get') {
       await waitFor(() => pendingFetchResolutions.length === 1,
         'the first session must have an unresolved state GET before Stop');
       assert.equal(fetchCalls.length, 1);
@@ -1090,157 +1153,8 @@ async function runScenario({
   };
 }
 
-async function testStopDuringAsyncSubmitBoundary() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  const locationRef = {
-    href: 'https://demonicscans.org/pvp_battle.php?match_id=7001'
-  };
-  const fetchCalls = [];
-  const context = vm.createContext({
-    document: documentRef,
-    location: locationRef,
-    URL,
-    URLSearchParams,
-    AbortController,
-    TextEncoder,
-    performance: { now: () => 1000 },
-    fetch: async (url, options = {}) => {
-      fetchCalls.push({ url: String(url), method: options.method || 'GET' });
-      return {
-        ok: true,
-        status: 200,
-        redirected: false,
-        type: 'basic',
-        url: String(url),
-        json: async () => ({})
-      };
-    },
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-    setInterval: () => 1,
-    clearInterval: () => {}
-  });
-
-  const hostApiStart = bundle.indexOf('var hostApi = ');
-  const wrappersStart = bundle.lastIndexOf('(function(root) {', hostApiStart);
-  assert.ok(hostApiStart > 0 && wrappersStart > 0,
-    'the installed artifact keeps the decision kernel separate from its browser wrapper');
-  vm.runInContext(bundle.slice(0, wrappersStart), context, { timeout: 20000 });
-
-  const canonicalEngineApi = context.VEYRA_DECISION_KERNEL_R508;
-  assert.ok(canonicalEngineApi, 'the installed artifact exposes the maintained browser kernel');
-  const killSwitchCalls = [];
-  const actualTransportFactory = canonicalEngineApi.createGameClientActionTransport
-    .bind(canonicalEngineApi);
-  let releaseSubmitGap;
-  const submitGap = new Promise(resolve => {
-    releaseSubmitGap = resolve;
-  });
-  let capturedTransport = null;
-
-  // Keep the maintained transport and its real kill switch. Replace only the
-  // submit implementation with a deferred GET sentinel, so this test covers
-  // the host-owned final fetch guard without assuming an action POST schema.
-  const instrumentedEngineApi = Object.create(canonicalEngineApi);
-  Object.defineProperty(instrumentedEngineApi, 'createGameClientActionTransport', {
-    value: options => {
-      const baseTransport = actualTransportFactory(options);
-      const baseKillSwitch = baseTransport.killSwitch;
-      const observedKillSwitch = Object.create(baseKillSwitch);
-      Object.defineProperty(observedKillSwitch, 'engage', {
-        value: reason => {
-          killSwitchCalls.push(reason);
-          return baseKillSwitch.engage.call(baseKillSwitch, reason);
-        }
-      });
-      Object.defineProperty(observedKillSwitch, 'snapshot', {
-        value: () => baseKillSwitch.snapshot.call(baseKillSwitch)
-      });
-      const transport = Object.create(baseTransport);
-      Object.defineProperty(transport, 'killSwitch', {
-        value: observedKillSwitch
-      });
-      Object.defineProperty(transport, 'submit', {
-        value: async () => {
-          await submitGap;
-          return options.fetchImpl(
-            'https://demonicscans.org/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
-            { method: 'GET' }
-          );
-        }
-      });
-      return transport;
-    }
-  });
-  Object.defineProperty(instrumentedEngineApi, 'createGameClientAutoPlayer', {
-    value: ({ transport }) => {
-      capturedTransport = transport;
-      return {
-        start() { return true; },
-        stop() { return true; },
-        tickNow() { return false; }
-      };
-    }
-  });
-  Object.defineProperty(context, 'VEYRA_DECISION_KERNEL_R508', {
-    value: instrumentedEngineApi,
-    configurable: true,
-    enumerable: true,
-    writable: false
-  });
-
-  vm.runInContext(bundle.slice(wrappersStart), context, { timeout: 20000 });
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.ok(installed, 'the installable userscript bootstrap is active');
-  assert.equal(installed.getStatus().productionSubmissionEnabled, false);
-  assert.equal(installed.getStatus().activationAuthorized, false);
-  const panelHost = body.children[0].children[0];
-  const pinControls = panelHost.children[2];
-  const accountInput = pinControls.children[0].children[0];
-  const sideSelect = pinControls.children[1].children[0];
-  const controls = panelHost.children[4];
-  const startShadow = controls.children.find(button => button.textContent === 'Start shadow');
-  const stopButton = controls.children.find(button => button.textContent === 'Stop');
-  assert.ok(startShadow && stopButton, 'the installed panel exposes its explicit Start shadow and Stop controls');
-  accountInput.value = '4401';
-  sideSelect.value = 'ally';
-  installed.refresh();
-  assert.equal(startShadow.disabled, false, 'explicit account and side pins enable shadow Start');
-  startShadow.click();
-  const startedStatus = installed.getStatus();
-  assert.equal(startedStatus.shadowRunning, true,
-    'the explicit shadow session starts with the pinned identity: ' + JSON.stringify(startedStatus));
-  assert.ok(capturedTransport, 'the host supplies its guarded transport to the poller');
-  assert.equal(fetchCalls.length, 0, 'starting the fake poller sends no request');
-
-  const pendingSubmit = capturedTransport.submit();
-  assert.equal(fetchCalls.length, 0, 'the simulated submit remains suspended before the fetch seam');
-  stopButton.click();
-  assert.equal(installed.getStatus().shadowRunning, false,
-    'the installed panel Stop control invalidates the live host session');
-  releaseSubmitGap();
-
-  await assert.rejects(pendingSubmit, error => {
-    assert.equal(error.code, 'VEYRA_BROWSER_RUN_STOPPED',
-      'the stale submit continuation is rejected by the host session-generation guard');
-    return true;
-  });
-  assert.equal(fetchCalls.length, 0,
-    'the delayed continuation cannot reach even the non-mutating GET sentinel');
-  assert.deepEqual(killSwitchCalls, ['browser_shadow_stop'],
-    'Stop engages the transport kill switch before the delayed continuation resumes');
-  assert.equal(installed.getStatus().shadowRunning, false);
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().productionSubmissionEnabled, false);
-  assert.equal(installed.getStatus().activationAuthorized, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0, 'the installed controller tears down after the boundary test');
-}
-
 async function main() {
   testBootstrapFailureVisibility();
-  await testStopDuringAsyncSubmitBoundary();
 
   // The accepted receipt records numeric IDs in me, turn and team rows.
   const numericTurnRosterIdentity = await runScenario({
@@ -1553,6 +1467,20 @@ async function main() {
     expectedStatus: 'shadow_only'
   });
   assert.equal(positiveMatch.prompts.length, 0);
+
+  // Exercise Stop across an async continuation at the host's final transport
+  // seam while retaining the normal installed userscript start/state-read path.
+  const stopDuringSubmitBoundary = await runScenario({
+    meUserId: 'authenticated-user',
+    turnUserId: 'authenticated-user',
+    turnSide: 'ally',
+    pinAccountId: 'authenticated-user',
+    pinSide: 'ally',
+    expectedStatus: 'shadow_only',
+    asyncLifecycle: 'stop_during_submit_boundary'
+  });
+  assert.equal(stopDuringSubmitBoundary.fetchCalls.length, 1,
+    'the test observes only the real initial battle-state GET; the post-Stop sentinel never fetches');
 
   // Power Slash is in every canonical class kit. R182 directly covers its
   // 5v5 readiness pairing for the explicitly supplied Rage resource; the
