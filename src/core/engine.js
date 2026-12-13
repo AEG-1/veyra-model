@@ -1770,16 +1770,21 @@ function snapshotRiderOutcomeNode(value, state, depth) {
     if (value.length > 8192 || state.stringUnits > 16384) rejectRiderOutcomeSnapshot();
     return value;
   }
-  if (value === null || value === undefined
-      || typeof value === 'boolean' || typeof value === 'number') {
+  if (value === null || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) rejectRiderOutcomeSnapshot();
     return value;
   }
+  if (value === undefined) rejectRiderOutcomeSnapshot();
   if (typeof value !== 'object' || depth > 8) rejectRiderOutcomeSnapshot();
   state.nodes += 1;
   if (state.nodes > 128 || state.ancestors.has(value)) rejectRiderOutcomeSnapshot();
 
   state.ancestors.add(value);
   try {
+    // Descriptor inspection does not invoke ordinary own getters. Proxy
+    // inputs are different: prototype/key/descriptor reflection may execute
+    // their traps, which cannot be identified or suppressed portably.
     const prototype = Object.getPrototypeOf(value);
     if (Array.isArray(value)) {
       if (prototype !== Array.prototype) rejectRiderOutcomeSnapshot();
@@ -1846,11 +1851,12 @@ function snapshotRiderOutcomes(value) {
     }
     return snapshotRiderOutcomeNode(value, { nodes: 0, stringUnits: 0, ancestors: new Set() }, 0);
   } catch (error) {
-    const invalid = new TypeError('riderOutcomes must be a bounded own-data record/array graph');
+    const invalid = new TypeError('riderOutcomes must be a bounded JSON-like own-data record/array graph');
     invalid.code = 'STRATEGY_RIDER_OUTCOMES_INVALID';
     if (error === RIDER_OUTCOME_SNAPSHOT_FAILURE) throw invalid;
-    // Proxy descriptor traps and exotic-object reflection failures are also
-    // rejected without reading arbitrary error fields from the thrown value.
+    // Proxy reflection traps may already have executed; this boundary cannot
+    // detect arbitrary Proxy behavior. Any reflection exception is normalized
+    // without reading caller-controlled fields from the thrown value.
     throw invalid;
   }
 }
