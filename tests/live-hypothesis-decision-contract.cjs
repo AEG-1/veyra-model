@@ -106,6 +106,44 @@ assert.equal(ranking.recommendation.candidateHandle, 'candidate:1',
   'the live robust recommendation may change when the mechanic clock hypothesis changes');
 assert.equal(ranking.recommendation.liveSubmissionAuthorized, false);
 assert.equal(ranking.liveSubmissionAuthorized, false);
+
+// A complete Cartesian product of the currently modeled groups is not a
+// worst case when a known status mechanic remains unmodeled.
+{
+  const unmodeledSet = {
+    ...set,
+    coverage: {
+      ...set.coverage,
+      mechanicCoverageComplete: false,
+      unmodeledMechanics: [{
+        mechanic: 'Bleed',
+        recipientId: 'recipient',
+        disposition: 'unbounded_application_or_refresh_clock',
+        rationale: 'A refresh may preserve a longer prior clock.',
+        eventLogIds: [41],
+        evidenceRefs: ['live-response:7001:log:41']
+      }]
+    }
+  };
+  const result = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: unmodeledSet,
+    actorId: 'actor',
+    legalActions,
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map((action, index) => ({
+        action, decisionScore: index === 0 ? 0.7 : 0.3
+      })) };
+    }
+  });
+  assert.equal(result.hypothesisSet.scenarioCoverage.complete, true);
+  assert.equal(result.hypothesisSet.mechanicCoverage.complete, false);
+  assert.equal(result.recommendation.status, 'withheld_unmodeled_mechanic_state');
+  assert.equal(result.recommendation.candidateHandle, null);
+  assert.equal(result.rankedCandidates.every(row => row.worstCaseScore === null), true);
+  assert.equal(result.rankedCandidates.every(row => Number.isFinite(row.evaluatedMinimumScore)), true);
+  assert.equal(result.liveSubmissionAuthorized, false);
+}
+
 assert.equal(ranking.probabilitiesAssigned, false);
 assert.deepEqual(ranking.rankedCandidates.find(row => row.candidateHandle === 'candidate:0').scoreRange,
   { min: 0.2, max: 1 });
@@ -344,8 +382,8 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   'hypotheses may set only the missing poisonTurns counter, never the legacy boolean');
 }
 
-// Bleed is a coupled Engine state: stack count and owner-turn duration must
-// be introduced together, and an observed/source-present member blocks both.
+// Generic, future-facing paired-state validator contract. Current R246
+// application/refresh rows do not generate a finite Bleed counterfactual.
 {
   const bleedBaseline = structuredClone(baselineState);
   const bleedGroups = [{
