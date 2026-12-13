@@ -161,6 +161,115 @@ function fighter({id,side,className,resource=0,hp=100000000,poisonTurns=0,attack
   critChance:0,critMultiplier:1,retaliationCritChance:0,retaliationCritMultiplier:1,evadeChance:0,
   poisonTurns,tokens:100,tokensMax:100,chaosMarks:0});
 }
+
+function makeStatusProcExchange() {
+ const attacker=fighter({id:'status-proc-attacker',side:'ally',className:'Archer'});
+ const defender=fighter({id:'status-proc-defender',side:'enemy',className:'Paladin'});
+ const before=JSON.stringify({attacker,defender});
+ return {
+  attacker,defender,before,
+  run(procConfig) {
+   return api.engine.resolveAttack({attacker,defender,skill:{name:'__status_proc_contract__'},
+    eventKey:'status-proc-preflight',rng:new api.triggers.RandomStream(54801),procConfig});
+  },
+  assertUnchanged() {
+   assert.equal(JSON.stringify({attacker,defender}),before,
+    'invalid proc payloads must reject before any exchange state mutates');
+  }
+ };
+}
+
+for(const procConfig of [
+ [{effect:'poison',name:'poison-negative-duration',chance:1,recipient:'defender',duration:-1}],
+ [{effect:'bleed',name:'bleed-invalid-stacks',chance:1,recipient:'defender',stacks:-1}],
+ [{effect:'bleed',name:'bleed-invalid-duration',chance:1,recipient:'defender',duration:1.5}],
+ [{effect:'crit_curse',name:'crit-invalid-penalty',chance:1,recipient:'defender',chancePenalty:1.1}],
+ [{effect:'crit_curse',name:'crit-invalid-duration',chance:1,recipient:'defender',duration:-1}],
+ [{effect:'varkhoryn_curse',name:'varkhoryn-invalid-duration',chance:1,recipient:'defender',duration:0}],
+ [{effect:'poison',name:'poison-invalid-chance',chance:1.1,recipient:'defender',duration:2}]
+]) {
+ const exchange=makeStatusProcExchange();
+ assert.throws(()=>exchange.run(procConfig),
+  error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID');
+ exchange.assertUnchanged();
+}
+
+let durationGetterCalls=0;
+const accessorDuration={effect:'poison',name:'accessor-duration',chance:1,recipient:'defender'};
+Object.defineProperty(accessorDuration,'duration',{enumerable:true,get(){durationGetterCalls+=1;return 2;}});
+const accessorExchange=makeStatusProcExchange();
+assert.throws(()=>accessorExchange.run([accessorDuration]),
+ error=>error.code==='STRATEGY_PROC_CONFIG_INVALID' && error.field==='duration');
+assert.equal(durationGetterCalls,0,'proc payload accessors must never execute');
+accessorExchange.assertUnchanged();
+
+let headerGetterCalls=0;
+const accessorHeader={name:'accessor-header',chance:1,recipient:'defender',duration:2};
+Object.defineProperty(accessorHeader,'effect',{enumerable:true,get(){headerGetterCalls+=1;return 'poison';}});
+const headerExchange=makeStatusProcExchange();
+assert.throws(()=>headerExchange.run([accessorHeader]),
+ error=>error.code==='STRATEGY_PROC_CONFIG_INVALID' && error.field==='effect');
+assert.equal(headerGetterCalls,0,'proc discriminator accessors must never execute');
+headerExchange.assertUnchanged();
+
+
+let nameCoercions=0;
+const objectNameExchange=makeStatusProcExchange();
+assert.throws(()=>objectNameExchange.run([{
+ effect:'poison',name:{toString(){nameCoercions+=1;return 'coerced';}},
+ chance:1,recipient:'defender',duration:2
+}]),error=>error.code==='STRATEGY_STATUS_PROC_INPUT_INVALID' && error.field==='name');
+assert.equal(nameCoercions,0,'object-valued proc names must not be coerced after mutation');
+objectNameExchange.assertUnchanged();
+
+const inheritedDuration=Object.create({duration:4});
+Object.assign(inheritedDuration,{effect:'poison',name:'inherited-duration',chance:1,recipient:'defender'});
+const inheritedExchange=makeStatusProcExchange();
+assert.throws(()=>inheritedExchange.run([inheritedDuration]),
+ error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
+inheritedExchange.assertUnchanged();
+
+const inheritedHeader=Object.create({chance:1});
+Object.assign(inheritedHeader,{effect:'poison',name:'inherited-chance',recipient:'defender',duration:2});
+const inheritedHeaderExchange=makeStatusProcExchange();
+assert.throws(()=>inheritedHeaderExchange.run([inheritedHeader]),
+ error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
+inheritedHeaderExchange.assertUnchanged();
+
+const sparseExchange=makeStatusProcExchange();
+assert.throws(()=>sparseExchange.run(new Array(1)),
+ error=>error.code==='STRATEGY_PROC_CONFIG_INVALID');
+sparseExchange.assertUnchanged();
+
+// Preserve the historical fallback operators exactly. Zero duration/stacks
+// still select the old defaults, while invalid non-default inputs reject early.
+const poisonDefaultExchange=makeStatusProcExchange();
+poisonDefaultExchange.run([{effect:'poison',name:'poison-default',chance:1,recipient:'defender',duration:0}]);
+assert.equal(poisonDefaultExchange.defender.poisonTurns,3);
+
+const bleedDefaultExchange=makeStatusProcExchange();
+bleedDefaultExchange.run([{effect:'bleed',name:'bleed-default',chance:1,recipient:'defender',stacks:0,duration:0}]);
+assert.equal(bleedDefaultExchange.defender.bleedStacks,1);
+assert.equal(bleedDefaultExchange.defender.bleedTurns,2);
+
+const critDefaultExchange=makeStatusProcExchange();
+critDefaultExchange.run([{effect:'crit_curse',name:'crit-default',chance:1,recipient:'defender',
+ chancePenalty:null,damagePenalty:null,duration:0,source:''}]);
+assert.deepEqual(critDefaultExchange.defender.effects.filter(x=>x.key==='crit_chance_add'||x.key==='crit_damage_add')
+ .map(x=>({key:x.key,multiplier:x.multiplier,turns:x.turns,source:x.source})),[
+  {key:'crit_chance_add',multiplier:-0.3,turns:1,source:'critical curse'},
+  {key:'crit_damage_add',multiplier:-0.6,turns:1,source:'critical curse'}
+ ]);
+
+const varkhorynDefaultExchange=makeStatusProcExchange();
+varkhorynDefaultExchange.run([{effect:'varkhoryn_curse',name:'varkhoryn-default',chance:1,recipient:'defender',
+ curse:'attack_down',duration:null,source:''}]);
+assert.deepEqual(varkhorynDefaultExchange.defender.effects.filter(x=>x.key==='attack_core')
+ .map(x=>({multiplier:x.multiplier,turns:x.turns,source:x.source})),[
+  {multiplier:0.8,turns:1,source:'Varkhoryn'}
+ ]);
+
+console.log('R537 real resolveAttack proc-input preflight passed: payload/header accessors and inherited/hole entries reject without getter execution or partial exchange mutation; Poison/Bleed/Crit/Varkhoryn fallback semantics remain unchanged');
 const caster=fighter({id:'r537-archer',side:'ally',className:'Archer',resource:0});
 const allies=[
  caster,
