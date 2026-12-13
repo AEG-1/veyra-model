@@ -245,6 +245,19 @@ for (const [field, invalid] of [['burnDamagePenaltyActive', 1], ['burnActionPend
   assert.equal(target.burnActionPending, false);
 }
 {
+  const target = makeTarget('burn-cleanse-unsafe-clock', {
+    burnTurns: 2 ** 54,
+    burnDamagePenaltyActive: true,
+    burnActionPending: true
+  });
+  assert.throws(() => effects.cleanseBurnDamagePenalty(target), error =>
+    error?.code === 'STRATEGY_BURN_CLEANSE_STATE_INVALID'
+      && error.field === 'burnTurns' && error.reason === 'invalid_value');
+  assert.equal(target.burnTurns, 2 ** 54, 'unsafe clock remains unchanged after rejected cleanse');
+  assert.equal(target.burnDamagePenaltyActive, true, 'cleanse must not partially clear the active penalty');
+  assert.equal(target.burnActionPending, true, 'cleanse must not partially clear the pending latch');
+}
+{
   const target = makeTarget('burn-cleanse-accessor', {
     burnDamagePenaltyActive: true,
     burnActionPending: true
@@ -256,7 +269,7 @@ for (const [field, invalid] of [['burnDamagePenaltyActive', 1], ['burnActionPend
     get() { getterCalls += 1; return 1; }
   });
   assert.throws(() => effects.cleanseBurnDamagePenalty(target), error =>
-    error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID'
+    error?.code === 'STRATEGY_BURN_CLEANSE_STATE_INVALID'
       && error.field === 'burnTurns' && error.reason === 'accessor');
   assert.equal(getterCalls, 0);
   assert.equal(target.burnDamagePenaltyActive, true);

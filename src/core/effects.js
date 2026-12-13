@@ -1089,7 +1089,24 @@ function addBurn(target, turns) {
 
 function cleanseBurnDamagePenalty(target, { source = 'unknown' } = {}) {
   if (!target || typeof target !== 'object') throw new TypeError('Burn damage-penalty cleanse requires a combatant');
-  const current = inspectBurnStatus(target);
+  let current;
+  try {
+    current = inspectBurnStatus(target);
+  } catch (error) {
+    // Preserve the long-standing cleanse-specific code for every invalid
+    // owner-turn clock shape. Other Burn latch failures keep the shared
+    // status-state code so callers can distinguish the malformed field.
+    if (error?.code === 'STRATEGY_BURN_STATUS_STATE_INVALID' && error.field === 'burnTurns') {
+      const cleanseError = new Error(
+        'Burn damage-penalty cleanse requires an explicit nonnegative burnTurns counter'
+      );
+      cleanseError.code = 'STRATEGY_BURN_CLEANSE_STATE_INVALID';
+      cleanseError.field = 'burnTurns';
+      cleanseError.reason = error.reason;
+      throw cleanseError;
+    }
+    throw error;
+  }
   const burnTurns = current.turns;
   const beforeActive = burnTurns > 0
     ? current.outgoingDamagePenaltyActive
