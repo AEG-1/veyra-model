@@ -316,7 +316,8 @@ async function runScenario({
   expectedErrorCode = 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   seedSyntheticProfile = true,
   asyncLifecycle = null,
-  stateReadFailures = 0
+  stateReadFailures = 0,
+  httpStatusFailures = []
 }) {
   const body = new Element('body');
   const doc = { body, createElement: tag => new Element(tag) };
@@ -341,6 +342,8 @@ async function runScenario({
   const timers = new Map();
   const intervals = new Map();
   let rejectedStateReads = 0;
+  const failedHttpResponses = [];
+  let failedHttpResponseBodyReads = 0;
   let capturedBoundaryTransport = null;
   const capturedBoundaryBaseTransports = [];
   let releaseSubmitBoundary = null;
@@ -396,6 +399,23 @@ async function runScenario({
       }
       if (asyncLifecycle === 'retry_backoff' && rejectedStateReads < stateReadFailures) {
         rejectedStateReads += 1;
+        if (httpStatusFailures.includes(rejectedStateReads)) {
+          const failedResponse = {
+            ...response,
+            ok: false,
+            status: 503,
+            json: async () => {
+              failedHttpResponseBodyReads += 1;
+              return { ok: false, error: 'synthetic private server response detail' };
+            }
+          };
+          failedHttpResponses.push({
+            status: failedResponse.status,
+            url: String(url),
+            method: options.method || 'GET'
+          });
+          return Promise.resolve(failedResponse);
+        }
         throw new Error('synthetic temporary same-origin state-read failure');
       }
       return Promise.resolve(response);
@@ -754,12 +774,20 @@ async function runScenario({
         'the installed reconnect fixture requires at least two deterministic GET failures');
       const retryState = () => installed.getStatus();
       await waitFor(() => retryState().stateReadReconnectAttempts === 1
-          && retryState().stateReadNextRetryDelayMs === 650,
-      'the first installed-userscript state GET failure publishes the configured 650ms base retry delay');
+          && retryState().stateReadNextRetryDelayMs === 650
+          && retryState().lastError?.code === 'VEYRA_BROWSER_STATE_RESPONSE_UNVERIFIABLE',
+      'an HTTP 503 response from the installed-userscript state GET becomes a fixed state-fetch failure with the configured 650ms retry delay');
       assert.equal(fetchCalls.length, 1,
         'the first retry delay follows exactly one failed same-origin state GET');
+      assert.deepEqual(failedHttpResponses, [{
+        status: 503,
+        url: 'https://demonicscans.org/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
+        method: 'GET'
+      }], 'the installed host receives the synthetic HTTP 503 on its same-origin state-read endpoint');
+      assert.equal(failedHttpResponseBodyReads, 0,
+        'the non-OK HTTP response body is never parsed or exposed to diagnostics');
       assert.equal(retryState().lastResult, null,
-        'a failed state read never reaches candidate evaluation');
+        'an HTTP failure never reaches candidate evaluation');
 
       const fireRetry = async (currentDelayMs, expectedAttemptCount, expectedFetchCount, nextDelayMs) => {
         const entry = [...timers.entries()].find(([, timer]) => timer?.delayMs === currentDelayMs);
@@ -773,6 +801,8 @@ async function runScenario({
       };
 
       await fireRetry(650, 2, 2, 1300);
+      assert.equal(retryState().lastResult, null,
+        'a subsequent network rejection also remains outside candidate evaluation');
       await fireRetry(1300, 0, 3, null);
       await waitFor(() => Boolean(retryState().lastResult),
         'the installed userscript resumes its ordinary shadow assessment after a successful GET');
@@ -784,7 +814,13 @@ async function runScenario({
       assert.equal(retryState().stateReadNextRetryDelayMs, null,
         'successful recovery removes the reconnect delay while normal polling continues');
       assert.equal(fetchCalls.length, 3,
-        'two failed GETs and one successful recovery GET are the only state reads');
+        'the HTTP 503, network rejection and successful recovery are the only state reads');
+      assert.ok(fetchCalls.every(call => call.options.method === 'GET'
+        && call.options.credentials === 'same-origin'
+        && call.options.cache === 'no-store'),
+      'HTTP error recovery remains limited to fresh same-origin GET requests');
+      assert.equal(failedHttpResponseBodyReads, 0,
+        'successfully recovering after the 503 still never consumes its untrusted error body');
     } else if (asyncLifecycle === 'timeout_abort_retry') {
       await waitFor(() => fetchCalls.length === 1 && timeoutAbortSignals.length === 1,
         'the installed userscript must have issued its first state GET with the R245 request signal');
@@ -1238,7 +1274,7 @@ async function runScenario({
   }
   return {
     fetchCalls, prompts, engineModes, engineInputBuildCalls, enginePageUserIdTypes,
-    engineActorClasses, engineActorResources
+    engineActorClasses, engineActorResources, failedHttpResponses, failedHttpResponseBodyReads
   };
 }
 
@@ -1286,7 +1322,7 @@ async function main() {
   await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'shadow_only',
-    asyncLifecycle: 'retry_backoff', stateReadFailures: 2
+    asyncLifecycle: 'retry_backoff', stateReadFailures: 2, httpStatusFailures: [1]
   });
 
   // Exercise the R245 15-second deadline through the generated installation.
