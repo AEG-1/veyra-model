@@ -544,7 +544,7 @@ function inspectPoisonStatus(unit) {
   const poisonedDescriptor = readOwnData('poisoned');
   const turns = turnsDescriptor ? turnsDescriptor.value : undefined;
   const poisoned = poisonedDescriptor ? poisonedDescriptor.value : undefined;
-  if (turnsDescriptor && (!Number.isInteger(turns) || turns < 0)) {
+  if (turnsDescriptor && (!Number.isSafeInteger(turns) || turns < 0)) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison turns must be an own nonnegative integer counter');
   }
@@ -567,7 +567,7 @@ function inspectPoisonStatus(unit) {
 }
 
 function writePoisonTurns(unit, turns, status = inspectPoisonStatus(unit)) {
-  if (!Number.isInteger(turns) || turns < 0) {
+  if (!Number.isSafeInteger(turns) || turns < 0) {
     poisonStatusFailure('STRATEGY_POISON_STATUS_STATE_INVALID',
       'Poison turns must be a nonnegative integer');
   }
@@ -706,8 +706,8 @@ function applySkillHeal(target, { rate = 0.05, healMultiplier, healMultiplierCom
 
 function addPoison(target, turns = 3) {
   assertRealCombatantTarget(target, 'Poison');
-  if (!Number.isInteger(turns) || turns < 1) {
-    throw new TypeError('Poison duration must be a positive integer number of owner turns');
+  if (!Number.isSafeInteger(turns) || turns < 1) {
+    throw new TypeError('Poison duration must be a positive safe integer number of owner turns');
   }
   const status = inspectPoisonStatus(target);
   const currentTurns = status.hasTurnCounter ? status.turns : 0;

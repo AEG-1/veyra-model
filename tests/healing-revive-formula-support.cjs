@@ -380,6 +380,35 @@ async function main() {
     error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID');
   assert.equal(Object.hasOwn(malformedLegacyPoison, 'poisonTurns'), false);
   assert.equal(malformedLegacyPoison.poisoned, 'true');
+
+  // Poison clocks must remain safely decrementable. Number.isInteger accepts
+  // values above MAX_SAFE_INTEGER that can round back to themselves after -1.
+  const unsafePoisonClock = makeCombatant('unsafe-poison-clock', 'enemy', {
+    className: 'Paladin', poisonTurns: 2 ** 54, poisoned: true
+  });
+  const unsafePoisonBefore = structuredClone(unsafePoisonClock);
+  assert.equal(Number.isInteger(unsafePoisonClock.poisonTurns), true);
+  assert.equal(Number.isSafeInteger(unsafePoisonClock.poisonTurns), false);
+  assert.throws(() => api.effects.isPoisonActive(unsafePoisonClock),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID',
+    'an unsafe Poison clock must not be accepted as an active/inactive status');
+  assert.deepEqual(unsafePoisonClock, unsafePoisonBefore,
+    'status inspection must not mutate an unsafe Poison clock');
+  assert.throws(() => api.effects.advanceOwnerTurn(unsafePoisonClock),
+    error => error.code === 'STRATEGY_POISON_STATUS_STATE_INVALID',
+    'owner-turn decrement must reject an unsafe Poison clock before mutation');
+  assert.deepEqual(unsafePoisonClock, unsafePoisonBefore,
+    'an unsafe Poison clock must remain unchanged after a rejected owner-turn transition');
+
+  const safePoisonApplicationTarget = makeCombatant('unsafe-poison-application-target', 'enemy', {
+    className: 'Paladin'
+  });
+  const safePoisonApplicationBefore = structuredClone(safePoisonApplicationTarget);
+  assert.throws(() => api.effects.addPoison(safePoisonApplicationTarget, 2 ** 54),
+    TypeError,
+    'Poison applications require a safely decrementable positive owner-turn duration');
+  assert.deepEqual(safePoisonApplicationTarget, safePoisonApplicationBefore,
+    'an unsafe requested Poison duration must reject before target mutation');
   const inheritedPoisonStatus = Object.create({ poisoned: true });
   inheritedPoisonStatus.poisonTurns = 0;
   assert.throws(() => api.effects.isPoisonActive(inheritedPoisonStatus),
