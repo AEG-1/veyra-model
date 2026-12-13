@@ -1090,8 +1090,41 @@ async function runScenario({
   };
 }
 
-async function main() {
+async function testStopDuringAsyncSubmitBoundary() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const locationRef = {
+    href: 'https://demonicscans.org/pvp_battle.php?match_id=7001'
+  };
+  const fetchCalls = [];
+  const context = vm.createContext({
+    document: documentRef,
+    location: locationRef,
+    URL,
+    URLSearchParams,
+    AbortController,
+    TextEncoder,
+    performance: { now: () => 1000 },
+    fetch: async (url, options = {}) => {
+      fetchCalls.push({ url: String(url), method: options.method || 'GET' });
+      return {
+        ok: true,
+        status: 200,
+        redirected: false,
+        type: 'basic',
+        url: String(url),
+        json: async () => ({})
+      };
+    },
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {}
+  });
+
+  vm.runInContext(async function main() {
   testBootstrapFailureVisibility();
+  await testStopDuringAsyncSubmitBoundary();
 
   // The accepted receipt records numeric IDs in me, turn and team rows.
   const numericTurnRosterIdentity = await runScenario({
