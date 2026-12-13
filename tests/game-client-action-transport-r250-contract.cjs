@@ -4746,7 +4746,8 @@ async function main() {
         return capturedPoisonLegalActions;
       },
       hypothesisAnalysisProvider(options) {
-        capturedPoisonOptions = options;
+        try {
+          capturedPoisonOptions = options;
         capturedPoisonEventEvidence = options.eventEvidence;
         assert.deepEqual(options.currentLegalActions, capturedPoisonLegalActions,
           'R245 must pass the exact verified candidate contents alongside typed event evidence');
@@ -4800,6 +4801,13 @@ async function main() {
             decisionModule: LiveHypothesisDecision
           });
           return capturedPoisonHypothesisSet;
+        } catch (error) {
+          capturedPoisonProviderError = {
+            code: error?.code || null,
+            message: error?.message || String(error)
+          };
+          throw error;
+          }
         } catch (error) {
           capturedPoisonProviderError = {
             code: error?.code || null,
