@@ -278,6 +278,7 @@ function buildLiveMechanicsHypothesisSet({
   // count. Keep every Engine-valid stack/clock combination as a simulator
   // alternative; never promote a guessed stack to observed context.
   const latestBleedByRecipient = new Map();
+  const seenBleedRecipients = new Set();
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
@@ -341,6 +342,12 @@ function buildLiveMechanicsHypothesisSet({
     if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
       return null;
     }
+    if (seenBleedRecipients.has(recipientId)) {
+      // Same-response reapplication requires a Bleed lifecycle reducer to
+      // combine stack and duration semantics, even when a live field is present.
+      return null;
+    }
+    seenBleedRecipients.add(recipientId);
     const sourceFieldStates = recipient.sourceFieldStates;
     const bleedStateObserved = ['bleedStacks', 'bleedTurns'].some(field =>
       Object.prototype.hasOwnProperty.call(recipient, field)
@@ -348,12 +355,6 @@ function buildLiveMechanicsHypothesisSet({
         && sourceFieldStates[field] !== 'absent'));
     if (bleedStateObserved) continue;
 
-    const prior = latestBleedByRecipient.get(recipientId);
-    if (prior) {
-      // Same-response reapplication requires a Bleed lifecycle reducer to
-      // combine stack and duration semantics. Refuse rather than select a row.
-      return null;
-    }
     latestBleedByRecipient.set(recipientId, {
       logId: row.logId,
       recipientId,
