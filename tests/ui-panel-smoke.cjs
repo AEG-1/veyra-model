@@ -140,15 +140,28 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
         candidateHandle:'candidate:0',
         liveSubmissionAuthorized:false
       },
-      rankedCandidates:[{
-        candidateHandle:'candidate:0',
-        scoreRange:{min:-0.25,max:0.75},
-        rankRange:{best:1,worst:2}
-      }],
-      assumptions:[{
-        assumption:'Poison may be absent, expired, or active at this response cursor.',
-        evidenceClass:'simulator_assumption'
-      }]
+      rankedCandidates:[
+        {
+          candidateHandle:'candidate:0',
+          scoreRange:{min:-0.25,max:0.75},
+          rankRange:{best:1,worst:2}
+        },
+        ...Array.from({length:4},(_,index)=>({
+          candidateHandle:'candidate:' + String(index + 1),
+          scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
+          rankRange:{best:2,worst:4}
+        }))
+      ],
+      assumptions:[
+        {
+          assumption:'Poison may be absent, expired, or active at this response cursor.',
+          evidenceClass:'simulator_assumption'
+        },
+        ...Array.from({length:7},(_,index)=>({
+          assumption:'Bounded hypothesis assumption ' + String(index + 2),
+          evidenceClass:'cross_source_inference'
+        }))
+      ]
     }
   },
   lastError:{code:'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',message:'PRIVATE_ACCOUNT_DETAIL'},
@@ -217,16 +230,35 @@ assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
     candidateHandle:'candidate:0',
     liveSubmissionAuthorized:false
   },
-  rankedCandidates:[{
-    candidateHandle:'candidate:0',
-    scoreRange:{min:-0.25,max:0.75},
-    rankRange:{best:1,worst:2}
-  }],
-  assumptions:[{
-    assumption:'Poison may be absent, expired, or active at this response cursor.',
-    evidenceClass:'simulator_assumption'
-  }]
-}, 'the installed panel visibly preserves conditional rank ranges and assumption traces without inventing probabilities or submission permission');
+  rankedCandidates:[
+    {
+      candidateHandle:'candidate:0',
+      scoreRange:{min:-0.25,max:0.75},
+      rankRange:{best:1,worst:2}
+    },
+    ...Array.from({length:4},(_,index)=>({
+      candidateHandle:'candidate:' + String(index + 1),
+      scoreRange:{min:-0.2 + index * 0.01,max:0.3 + index * 0.01},
+      rankRange:{best:2,worst:4}
+    }))
+  ],
+  assumptions:[
+    {
+      assumption:'Poison may be absent, expired, or active at this response cursor.',
+      evidenceClass:'simulator_assumption'
+    },
+    ...Array.from({length:7},(_,index)=>({
+      assumption:'Bounded hypothesis assumption ' + String(index + 2),
+      evidenceClass:'cross_source_inference'
+    }))
+  ]
+}, 'the installed panel visibly preserves the full bounded conditional rank and assumption collections without inventing probabilities or submission permission');
+assert.equal(renderedStatus.lastResult.hypothesisAnalysis.rankedCandidates.length,5,
+  'the panel renders all five host-approved candidate summaries');
+assert.equal(renderedStatus.lastResult.hypothesisAnalysis.assumptions.length,8,
+  'the panel renders all eight host-approved assumption summaries');
+assert.equal(renderedStatus.lastResult.hypothesisAnalysis.rankedCandidates[4].candidateHandle,'candidate:4',
+  'the panel preserves the final candidate in the host bounded collection');
 assert.equal(renderedStatus.lastError,'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   'the rendered panel exposes the fixed diagnostic code, not the underlying exception');
 assert.equal(renderedStatus.policy,'R455');
