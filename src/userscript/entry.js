@@ -108,44 +108,55 @@
   // must not be reached through a type-coerced me/turn mismatch. This remains a
   // consistency check, not server authorization.
   function assertCurrentTurnRosterIdentity(payload) {
-    const me = payload?.me;
-    const meUserId = me?.user_id;
-    const turn = payload?.turn;
-    const side = turn?.side;
-    const turnKey = turn?.key;
-    const turnUserId = turn?.user_id;
     const invalid = () => {
       throw contextError(
         'GAME_CLIENT_NATIVE_ENGINE_INPUT_ACTOR_MAPPING_MISMATCH',
         'The current-turn roster identity does not match the state response.'
       );
     };
+    const ownData = (record, key) => {
+      if (!record || typeof record !== 'object' || Array.isArray(record)) invalid();
+      const descriptor = Object.getOwnPropertyDescriptor(record, key);
+      if (!descriptor) return undefined;
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) invalid();
+      return descriptor.value;
+    };
 
-    if (!turn || typeof turn !== 'object' || Array.isArray(turn)
-        || !['ally', 'enemy'].includes(side)
+    const me = ownData(payload, 'me');
+    const meUserId = ownData(me, 'user_id');
+    const turn = ownData(payload, 'turn');
+    const side = ownData(turn, 'side');
+    const turnKey = ownData(turn, 'key');
+    const turnUserId = ownData(turn, 'user_id');
+    if (!['ally', 'enemy'].includes(side)
         || typeof turnKey !== 'string' || turnKey.trim() === ''
         || typeof turnUserId !== 'number'
         || !Number.isSafeInteger(turnUserId)) {
       invalid();
     }
-    // The current-client receipt records me.user_id, turn.user_id and the
-    // matching roster user_id as JSON numbers. Enforce that observed wire type
-    // before R244 can normalize IDs to strings for the later page-pin check.
-    if (!me || typeof me !== 'object' || Array.isArray(me)
-        || !Object.prototype.hasOwnProperty.call(me, 'user_id')
-        || typeof meUserId !== 'number' || !Number.isSafeInteger(meUserId)
+    // The current-client receipt records all three identity values as JSON
+    // numbers. Inherited or accessor-backed values are unavailable; no getter
+    // is invoked before the fail-closed identity decision.
+    if (typeof meUserId !== 'number' || !Number.isSafeInteger(meUserId)
         || meUserId !== turnUserId) {
       invalid();
     }
-    const playersByNum = payload?.teams?.[side]?.players_by_num;
+    const teams = ownData(payload, 'teams');
+    const sideState = ownData(teams, side);
+    const playersByNum = ownData(sideState, 'players_by_num');
     if (!playersByNum || typeof playersByNum !== 'object' || Array.isArray(playersByNum)) {
       invalid();
     }
-    const matchingRows = Object.values(playersByNum).filter(row =>
-      row && typeof row === 'object' && !Array.isArray(row) && row.key === turnKey
-    );
+    const matchingRows = [];
+    for (const slot of Object.keys(playersByNum)) {
+      const rowDescriptor = Object.getOwnPropertyDescriptor(playersByNum, slot);
+      if (!rowDescriptor || !Object.prototype.hasOwnProperty.call(rowDescriptor, 'value')) invalid();
+      const row = rowDescriptor.value;
+      if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+      if (ownData(row, 'key') === turnKey) matchingRows.push(row);
+    }
     if (matchingRows.length !== 1) invalid();
-    const rosterUserId = matchingRows[0].user_id;
+    const rosterUserId = ownData(matchingRows[0], 'user_id');
     if (typeof rosterUserId !== 'number' || !Number.isSafeInteger(rosterUserId)
         || rosterUserId !== turnUserId) {
       invalid();

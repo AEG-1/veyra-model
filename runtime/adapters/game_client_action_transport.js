@@ -320,6 +320,17 @@ function objectAt(value, path) {
   return value;
 }
 
+// Read only own data properties at the R245 trust boundary. Missing/inherited
+// values remain unavailable; accessors fail before a value can execute code.
+function readOwnActionStateField(record, key, path) {
+  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  if (!descriptor) return undefined;
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID',
+      path + ' must be an own data property', { path });
+  }
+  return descriptor.value;
+}
 function nonEmptyString(value, path) {
   if (value == null || String(value).trim() === '') {
     fail('GAME_CLIENT_ACTION_FIELD_MISSING', `${path} must be a nonempty value`, { path });
@@ -491,42 +502,58 @@ function observedSkillResourceCost(skill) {
 function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo = null, expectedMatchId = null } = {}) {
   objectAt(payload, 'battleState');
   const matchIdentity = resolveGameClientResponseMatchIdentity(payload, expectedMatchId);
-  const match = objectAt(payload.match, 'match');
-  const me = objectAt(payload.me, 'me');
-  const turn = objectAt(payload.turn, 'turn');
-  const viewer = payload.viewer && typeof payload.viewer === 'object' && !Array.isArray(payload.viewer)
-    ? payload.viewer : {};
-  if (payload.ok !== true) fail('GAME_CLIENT_ACTION_STATE_NOT_OK', 'battle state must have ok:true');
+  const match = objectAt(readOwnActionStateField(payload, 'match', 'match'), 'match');
+  const me = objectAt(readOwnActionStateField(payload, 'me', 'me'), 'me');
+  const turn = objectAt(readOwnActionStateField(payload, 'turn', 'turn'), 'turn');
+  const viewerValue = readOwnActionStateField(payload, 'viewer', 'viewer');
+  const viewer = viewerValue && typeof viewerValue === 'object' && !Array.isArray(viewerValue)
+    ? viewerValue : {};
+  if (readOwnActionStateField(payload, 'ok', 'ok') !== true) {
+    fail('GAME_CLIENT_ACTION_STATE_NOT_OK', 'battle state must have ok:true');
+  }
   if (pageUserId === undefined || pageUserId === null) {
     fail('GAME_CLIENT_ACTION_PAGE_USER_ID_REQUIRED', 'page-injected USER_ID is required; the game page compares turn.user_id with strict equality');
   }
   if (!['ally', 'enemy'].includes(myBattleSide)) throw new TypeError('myBattleSide must be ally or enemy');
-  const turnNo = exactTurnNumber(match.turn_no, 'match.turn_no', 0);
-  const turnKey = nonEmptyString(turn.key, 'turn.key');
-  const teams = objectAt(payload.teams, 'teams');
+  const turnNo = exactTurnNumber(
+    readOwnActionStateField(match, 'turn_no', 'match.turn_no'), 'match.turn_no', 0);
+  const turnKey = nonEmptyString(
+    readOwnActionStateField(turn, 'key', 'turn.key'), 'turn.key');
+  const turnSide = readOwnActionStateField(turn, 'side', 'turn.side');
+  const turnUserId = readOwnActionStateField(turn, 'user_id', 'turn.user_id');
+  const meUserId = readOwnActionStateField(me, 'user_id', 'me.user_id');
+  const matchEnded = readOwnActionStateField(match, 'ended', 'match.ended');
+  const meInMatch = readOwnActionStateField(me, 'in_match', 'me.in_match');
+  const meAlive = readOwnActionStateField(me, 'alive', 'me.alive');
+  const teams = objectAt(readOwnActionStateField(payload, 'teams', 'teams'), 'teams');
+  const rosterBySide = new Map();
   const teamCounts = ['ally', 'enemy'].map(side => {
-    const sideState = objectAt(teams[side], `teams.${side}`);
-    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
+    const sidePath = 'teams.' + side;
+    const sideState = objectAt(readOwnActionStateField(teams, side, sidePath), sidePath);
+    const playersPath = sidePath + '.players_by_num';
+    const players = objectAt(readOwnActionStateField(sideState, 'players_by_num', playersPath), playersPath);
+    rosterBySide.set(side, players);
     return Object.keys(players).length;
   });
   // The turn key is part of the same actor identity as turn.user_id and
-  // turn.side. Validate it against the complete same-response roster here,
-  // before eligibility can become true for a custom Engine input provider.
+  // turn.side. Resolve each roster slot through its own descriptor so neither
+  // a row accessor nor an accessor-backed key can run during identity proof.
   const turnKeySides = [];
   const turnKeyRows = [];
   for (const side of ['ally', 'enemy']) {
-    const sideState = objectAt(teams[side], `teams.${side}`);
-    const players = objectAt(sideState.players_by_num, `teams.${side}.players_by_num`);
-    for (const [slot, unit] of Object.entries(players)) {
-      objectAt(unit, `teams.${side}.players_by_num.${slot}`);
-      if (unit.key === turnKey) {
+    const players = rosterBySide.get(side);
+    for (const slot of Object.keys(players)) {
+      const rowPath = 'teams.' + side + '.players_by_num.' + slot;
+      const unit = objectAt(readOwnActionStateField(players, slot, rowPath), rowPath);
+      const unitKey = readOwnActionStateField(unit, 'key', rowPath + '.key');
+      if (unitKey === turnKey) {
         turnKeySides.push(side);
         turnKeyRows.push(unit);
       }
     }
   }
   const isPartyMatch = teamCounts.some(count => count > 1);
-  const partyLeaderValue = viewer.is_party_leader;
+  const partyLeaderValue = readOwnActionStateField(viewer, 'is_party_leader', 'viewer.is_party_leader');
   // Retain exact party-leadership evidence for team-wide controls and
   // diagnostics. It does not gate this account's own fresh character turn.
   const isPartyLeader = typeof partyLeaderValue === 'boolean' ? partyLeaderValue : null;
@@ -534,31 +561,32 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     : isPartyLeader === true ? 'verified_match_leader'
       : isPartyLeader === false ? 'not_match_leader' : 'match_leader_status_unavailable';
   const reasons = [];
-  if (match.ended === true) reasons.push('match_ended');
-  else if (match.ended !== false) reasons.push('match_end_state_unavailable');
-  if (me.in_match === false) reasons.push('viewer_not_in_match');
-  else if (me.in_match !== true) reasons.push('viewer_match_membership_state_unavailable');
+  if (matchEnded === true) reasons.push('match_ended');
+  else if (matchEnded !== false) reasons.push('match_end_state_unavailable');
+  if (meInMatch === false) reasons.push('viewer_not_in_match');
+  else if (meInMatch !== true) reasons.push('viewer_match_membership_state_unavailable');
   const validUserIdentity = value => (typeof value === 'number'
     ? Number.isSafeInteger(value) && value >= 0
     : typeof value === 'string' && value.trim().length > 0);
-  if (!validUserIdentity(pageUserId) || !validUserIdentity(me.user_id)
-      || me.user_id !== pageUserId) reasons.push('account_identity_mismatch');
-  if (!validUserIdentity(turn.user_id) || turn.user_id !== pageUserId) {
+  if (!validUserIdentity(pageUserId) || !validUserIdentity(meUserId)
+      || meUserId !== pageUserId) reasons.push('account_identity_mismatch');
+  if (!validUserIdentity(turnUserId) || turnUserId !== pageUserId) {
     reasons.push('not_viewer_user_turn_strict_identity');
   }
-  if (turn.side !== myBattleSide) reasons.push('turn_side_mismatch');
+  if (turnSide !== myBattleSide) reasons.push('turn_side_mismatch');
   if (turnKeySides.length !== 1) reasons.push('turn_key_roster_membership_missing_or_ambiguous');
   else {
-    if (turnKeySides[0] !== turn.side || turn.side !== myBattleSide) {
+    if (turnKeySides[0] !== turnSide || turnSide !== myBattleSide) {
       reasons.push('turn_key_side_mismatch');
     }
-    const rosterUserId = turnKeyRows[0]?.user_id;
-    if (!validUserIdentity(rosterUserId) || rosterUserId !== turn.user_id) {
+    const rosterUserId = readOwnActionStateField(
+      turnKeyRows[0], 'user_id', 'teams.' + turnKeySides[0] + '.players_by_num.<turn-key>.user_id');
+    if (!validUserIdentity(rosterUserId) || rosterUserId !== turnUserId) {
       reasons.push('turn_roster_user_identity_mismatch');
     }
   }
-  if (me.alive === false) reasons.push('viewer_not_alive');
-  else if (me.alive !== true) reasons.push('viewer_alive_state_unavailable');
+  if (meAlive === false) reasons.push('viewer_not_alive');
+  else if (meAlive !== true) reasons.push('viewer_alive_state_unavailable');
   // Party leadership and the specific server permission are required by
   // team-wide controls only; they do not restrict a personal own-turn action.
   // viewer.can_act and match.auto_play remain diagnostics, not authority gates:
@@ -582,7 +610,7 @@ function currentManualTurn(payload, { pageUserId, myBattleSide, expectedTurnNo =
     myBattleSide,
     pageUserId,
     pageUserIdType: typeof pageUserId,
-    turnUserIdType: typeof turn.user_id,
+    turnUserIdType: typeof turnUserId,
     matchId: matchIdentity.matchId,
     matchIdentity
   };
