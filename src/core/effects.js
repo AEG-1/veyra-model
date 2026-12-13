@@ -833,10 +833,34 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
     case 'Poison': {
       const poisonStatus = inspectPoisonStatus(recipient);
       if (!poisonStatus.hasTurnCounter) {
-        reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
-          `${recipient.id}.poisonTurns must be an explicit nonnegative integer`, {
-            recipientId, effectName, value: recipient.poisonTurns
-          });
+        if (!poisonStatus.hasLegacyFlag) {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+            `${recipient.id} requires explicit Poison state for a cleanse`, {
+              recipientId, effectName, value: recipient.poisoned
+            });
+        }
+        if (poisonStatus.poisoned !== true) {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
+            `Cannot replay a Poison cleanse for ${recipient.id} without active Poison`, {
+              recipientId, effectName
+            });
+        }
+        if (poisonStatus.poisonedDescriptor.writable !== true) {
+          reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATE_INVALID',
+            `${recipient.id}.poisoned must be writable for an event-time cleanse`, {
+              recipientId, effectName
+            });
+        }
+        // The caller names a status cleanse, not a duration. Clear the
+        // explicit legacy flag but never synthesize poisonTurns or an
+        // invented "turns removed" count.
+        recipient.poisoned = false;
+        return {
+          type: 'cleanse', source: 'Blessed Recovery', actorId: String(owner.id),
+          recipientId, effectName,
+          removed: { turns: null, durationKnown: false },
+          stateAfter: { poisoned: false, poisonTurns: null, durationKnown: false }
+        };
       }
       if (poisonStatus.turns === 0) {
         reject('STRATEGY_BLESSED_RECOVERY_CLEANSE_STATUS_INACTIVE',
