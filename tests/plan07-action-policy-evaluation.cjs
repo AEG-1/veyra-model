@@ -443,6 +443,71 @@ const priorMetadataActionModelCore = {
 priorMetadataActionModel.modelSha256 = Learning.digest(priorMetadataActionModelCore);
 assert.equal(Learning.validateActionValueModel(priorMetadataActionModel), true,
   'version-6 models with ridge metadata but no ranking metadata remain readable');
+// v6 models produced after ranking optimizer provenance was added but before
+// uninformative-pair accounting have the exact two-key rankingPairBudget.
+// Preserve their historical digest shape and do not manufacture a zero count.
+{
+  const legacyRankingBudgetModel = {
+    ...model,
+    rankingPairBudget: {
+      potentialPairComparisonCount: model.rankingPairBudget.potentialPairComparisonCount,
+      pairEpochOperations: model.rankingPairBudget.pairEpochOperations
+    }
+  };
+  const legacyRankingBudgetCore = {
+    policyVersion: legacyRankingBudgetModel.policyVersion,
+    continuationPolicyId: legacyRankingBudgetModel.continuationPolicyId,
+    continuationPolicyConfigSha256: legacyRankingBudgetModel.continuationPolicyConfigSha256,
+    simulatorVersion: legacyRankingBudgetModel.simulatorVersion,
+    featureNames: legacyRankingBudgetModel.featureNames,
+    coefficients: legacyRankingBudgetModel.coefficients,
+    rankingCoefficients: legacyRankingBudgetModel.rankingCoefficients,
+    trainingRowsSha256: legacyRankingBudgetModel.trainingRowsSha256,
+    trainingInitialStateClusters: legacyRankingBudgetModel.trainingInitialStateClusters,
+    trainingInitialStateHashes: legacyRankingBudgetModel.trainingInitialStateHashes,
+    candidateSetMode: legacyRankingBudgetModel.candidateSetMode,
+    candidateSetScopeCounts: legacyRankingBudgetModel.candidateSetScopeCounts,
+    incompleteCandidateSetRowCount: legacyRankingBudgetModel.incompleteCandidateSetRowCount,
+    globalOptimalActionLabels: legacyRankingBudgetModel.globalOptimalActionLabels,
+    candidateSetQualificationEligible: legacyRankingBudgetModel.candidateSetQualificationEligible,
+    trainerOptions: legacyRankingBudgetModel.trainerOptions,
+    rankingObjective: legacyRankingBudgetModel.rankingObjective,
+    trainingPairComparisonCount: legacyRankingBudgetModel.trainingPairComparisonCount,
+    rankingPairBudget: legacyRankingBudgetModel.rankingPairBudget,
+    rankingTrainerOptions: legacyRankingBudgetModel.rankingTrainerOptions
+  };
+  legacyRankingBudgetModel.modelSha256 = Learning.digest(legacyRankingBudgetCore);
+  assert.equal(Learning.validateActionValueModel(legacyRankingBudgetModel), true,
+    'legacy v6 models with rankingTrainerOptions and the exact two-key pair budget retain their historical digest');
+
+  assert.throws(() => Learning.validateActionValueModel({
+    ...legacyRankingBudgetModel,
+    rankingPairBudget: {
+      ...legacyRankingBudgetModel.rankingPairBudget,
+      unexpected: 1
+    }
+  }), error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+  'legacy two-key pair budgets reject unknown additional fields');
+
+  const incompleteLegacyBudget = {
+    ...legacyRankingBudgetModel,
+    rankingPairBudget: {
+      potentialPairComparisonCount: legacyRankingBudgetModel.rankingPairBudget.potentialPairComparisonCount
+    }
+  };
+  assert.throws(() => Learning.validateActionValueModel(incompleteLegacyBudget),
+    error => error?.code === 'SELFPLAY_ACTION_RANKING_MODEL_METADATA_INVALID',
+    'legacy pair budgets reject missing accounting fields');
+
+  const strippedNewAccounting = { ...model };
+  const strippedBudget = { ...model.rankingPairBudget };
+  delete strippedBudget.uninformativePairComparisonCount;
+  strippedNewAccounting.rankingPairBudget = strippedBudget;
+  assert.throws(() => Learning.validateActionValueModel(strippedNewAccounting),
+    error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+    'stripping new uninformative-pair accounting cannot downgrade a newly fitted model to the legacy v6 digest');
+}
+
 const strippedNewActionModel = { ...model };
 delete strippedNewActionModel.trainerOptions;
 assert.throws(() => Learning.validateActionValueModel(strippedNewActionModel),
