@@ -438,6 +438,86 @@ async function main() {
   assert.deepEqual(malformedRainOwner.blackSkyRainQueue, queuedRainBefore,
     'invalid target Poison state must reject before mutating the caster rain queue');
 
+  // Blood Frenzy's event-time Poison multiplier uses explicit status
+  // without inventing a duration clock for the legacy boolean representation.
+  function bloodFrenzyScenario({ poisoned, missingPoison = false, malformed = false,
+    conflicting = false, miracleThreadHealCut = 0, seed = 61100 }) {
+    const actor = makeCombatant('blood-frenzy-attacker-' + seed, 'enemy', {
+      hp: 100000, maxHP: 100000, className: 'Warrior',
+      attackCore: 5000, attackEquipment: 500, defenseCore: 0, defenseEquipment: 0,
+      critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+      retaliationCritMultiplier: 1, evadeChance: 0
+    });
+    const recipientOptions = {
+      hp: 9000, maxHP: 10000, className: 'Warrior',
+      attackCore: 500, attackEquipment: 0, defenseCore: 1000, defenseEquipment: 0,
+      critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+      retaliationCritMultiplier: 1, evadeChance: 0, miracleThreadHealCut
+    };
+    if (poisoned !== undefined) recipientOptions.poisoned = poisoned;
+    const recipient = makeCombatant('blood-frenzy-recipient-' + seed, 'ally', recipientOptions);
+    if (missingPoison) {
+      delete recipient.poisonTurns;
+      delete recipient.poisoned;
+    }
+    if (malformed) recipient.poisoned = 'true';
+    if (conflicting) {
+      recipient.poisonTurns = 1;
+      recipient.poisoned = false;
+    }
+    const protector = makeCombatant('blood-frenzy-protector-' + seed, 'ally', {
+      hp: 100000, maxHP: 100000, className: 'Paladin',
+      attackCore: 100, attackEquipment: 0, defenseCore: 100, defenseEquipment: 0,
+      critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+      retaliationCritMultiplier: 1, evadeChance: 0
+    });
+    api.effects.applyAegisProtection(recipient, protector, { sacredOathExtended: false });
+    const roster = [actor, recipient, protector];
+    const before = structuredClone(roster);
+    const action = () => api.engine.resolveAttack({
+      attacker: actor,
+      defender: recipient,
+      skill: { name: 'Slash' },
+      rng: new api.triggers.RandomStream(seed),
+      eventKey: 'blood-frenzy-poison-status-' + seed,
+      combatants: roster,
+      riderOutcomes: { bloodFrenzyRetaliation: { rate: 0.25 } }
+    });
+    return { actor, recipient, protector, roster, before, action };
+  }
+
+  for (const [index, poisoned] of [true, false].entries()) {
+    const scenario = bloodFrenzyScenario({ poisoned, seed: 61110 + index });
+    const result = scenario.action();
+    const event = result.riderEvents.find(row => row.effect === 'blood_frenzy_retaliation_heal');
+    assert.ok(event, 'Blood Frenzy must emit its resolved retaliation-heal event');
+    assert.equal(event.poisonedBeforeExchange, poisoned);
+    assert.equal(event.poisonMultiplier, poisoned ? 0.5 : 1);
+    assert.equal(event.calculatedHeal, poisoned
+      ? Math.round(event.baseHealRoundedBeforePoison * 0.5)
+      : event.baseHealRoundedBeforePoison);
+    assert.equal(Object.hasOwn(scenario.recipient, 'poisonTurns'), false,
+      'boolean-only Blood Frenzy status must not synthesize a duration counter');
+    assert.equal(scenario.recipient.poisoned, poisoned);
+  }
+
+  for (const [label, options, expectedCode] of [
+    ['missing-both', { missingPoison: true, seed: 61120 },
+      'STRATEGY_BLOOD_FRENZY_HEAL_MODIFIER_OVERLAP_UNRESOLVED'],
+    ['malformed-boolean', { poisoned: false, malformed: true, seed: 61121 },
+      'STRATEGY_POISON_STATUS_STATE_INVALID'],
+    ['conflicting-dual-state', { poisoned: true, conflicting: true, seed: 61122 },
+      'STRATEGY_POISON_STATUS_STATE_CONFLICT'],
+    ['miracle-thread-overlap', { poisoned: true, miracleThreadHealCut: 1, seed: 61123 },
+      'STRATEGY_BLOOD_FRENZY_HEAL_MODIFIER_OVERLAP_UNRESOLVED']
+  ]) {
+    const scenario = bloodFrenzyScenario(options);
+    assert.throws(scenario.action, error => error.code === expectedCode,
+      'Blood Frenzy must fail closed for ' + label);
+    assert.deepEqual(scenario.roster, scenario.before,
+      'rejected Blood Frenzy preflight must not mutate any participant: ' + label);
+  }
+
   // Missing state-derived multiplier fails closed before the caller's roster
   // is committed; no neutral multiplier is silently substituted.
   const blockedActor = makeCombatant('blocked-heal-actor', 'ally', { className: 'Cleric' });
