@@ -63,6 +63,10 @@ function buildLiveMechanicsHypothesisSet({
     // overwritten. Only a missing ledger is eligible for a hypothesis patch.
     if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
     const prior = latestAegisByRecipient.get(recipientId);
+    // The Engine permits refresh only for the same protector/recipient pair.
+    // A different protector on an unresolved recipient has no established
+    // replacement priority; never let a later row erase the earlier relation.
+    if (prior && prior.protectorId !== protectorId) return null;
     if (!prior || Number(row.logId) > Number(prior.logId)) {
       latestAegisByRecipient.set(recipientId, {
         logId: Number(row.logId),
@@ -81,7 +85,11 @@ function buildLiveMechanicsHypothesisSet({
       const link = actionsRemaining => [{
         protectorId: row.protectorId,
         actionsRemaining,
-        sacredOathExtended: false,
+        // A two-action link is legal only under the Engine's explicit
+        // Sacred Oath extension flag. If one protector action was already
+        // observed, a one-action remainder can still be the extended world.
+        sacredOathExtended: actionsRemaining > 1
+          || (observedActions > 0 && actionsRemaining > 0),
         source: row.skillName
       }];
       const evidenceRef = liveRef(matchId, row.logId);
@@ -96,9 +104,15 @@ function buildLiveMechanicsHypothesisSet({
           : 'protector-action-duration-' + actionsRemaining,
         assumption: actionsRemaining === 0
           ? 'The logged intervention has expired or is no longer active at the current state cursor.'
-          : 'The logged actor may protect the logged recipient for ' + actionsRemaining
-            + ' further observed protector-owned action(s); unobserved events may shorten this window.',
-        evidenceClass: actionsRemaining === 1 ? 'cross_source_inference' : 'simulator_assumption',
+          : link(actionsRemaining)[0].sacredOathExtended
+            ? 'Simulator alternative: an unobserved Sacred Oath extension may have granted two protector-owned actions; after '
+              + observedActions + ' observed protector action(s), ' + actionsRemaining
+              + ' may remain. Extension eligibility and state are not established.'
+            : 'The logged actor may protect the logged recipient for ' + actionsRemaining
+              + ' further observed protector-owned action(s); unobserved events may shorten this window.',
+        evidenceClass: link(actionsRemaining)[0].sacredOathExtended
+          ? 'simulator_assumption'
+          : actionsRemaining === 1 ? 'cross_source_inference' : 'simulator_assumption',
         confidenceBand: 'unrated',
         evidenceRefs: [evidenceRef],
         patches: [{
@@ -464,12 +478,22 @@ function createLiveMechanicsHypothesisSession({
         continue;
       }
       if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
-      if (!relations.has(recipientId) && relations.size >= maxTrackedRecipients) {
+      const prior = relations.get(recipientId);
+      if (prior && prior.protectorId !== protectorId) {
+        // The Engine rejects an active foreign protector and has no
+        // replacement-priority rule. Preserve the original relation and
+        // withhold every hypothesis world instead of choosing the latest cast.
+        markCoverageIncomplete('aegis_multiple_protectors_unresolved');
+        continue;
+      }
+      if (!prior && relations.size >= maxTrackedRecipients) {
         // Keep the stored set bounded, but never evict an unresolved recipient
         // or return a ranking over the retained subset.
         markCoverageIncomplete('aegis_recipient_tracking_limit_exceeded');
         continue;
       }
+      // Same-protector refresh is the only replacement the Engine contract
+      // permits. It restarts this pair's event cursor and action clock.
       relations.set(recipientId, {
         protectorId,
         protectorKey: String(row.actor.key),
