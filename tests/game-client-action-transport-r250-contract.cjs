@@ -1268,6 +1268,93 @@ async function main() {
   assert.equal(missingRosterIdentity.eligible, false,
     'a missing mapped roster identity cannot complete the current-turn proof');
 
+  // Accessor-backed values are not part of the JSON state contract. The R245
+  // gate must reject them by descriptor inspection without invoking getters.
+  function assertIdentityAccessorNotInvoked(label, configure, expectedCode = 'GAME_CLIENT_ACTION_OWN_DATA_FIELD_INVALID') {
+    const payload = battlePayload();
+    let getterCalls = 0;
+    configure(payload, () => { getterCalls += 1; });
+    assert.throws(
+      () => actionTransport.currentManualTurn(payload, {
+        pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+      }),
+      error => error?.code === expectedCode,
+      label + ': malformed accessor must fail through its fixed identity error'
+    );
+    assert.equal(getterCalls, 0, label + ': accessor getter must never execute');
+  }
+
+  assertIdentityAccessorNotInvoked('match.match_id', (payload, onRead) => {
+    Object.defineProperty(payload.match, 'match_id', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  }, 'GAME_CLIENT_ACTION_MATCH_ID_INVALID');
+  assertIdentityAccessorNotInvoked('top-level match record', (payload, onRead) => {
+    Object.defineProperty(payload, 'match', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  }, 'GAME_CLIENT_ACTION_MATCH_ID_INVALID');
+  assertIdentityAccessorNotInvoked('me.user_id', (payload, onRead) => {
+    Object.defineProperty(payload.me, 'user_id', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+  assertIdentityAccessorNotInvoked('turn.key', (payload, onRead) => {
+    Object.defineProperty(payload.turn, 'key', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+  assertIdentityAccessorNotInvoked('turn.side', (payload, onRead) => {
+    Object.defineProperty(payload.turn, 'side', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+  assertIdentityAccessorNotInvoked('turn.user_id', (payload, onRead) => {
+    Object.defineProperty(payload.turn, 'user_id', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+  assertIdentityAccessorNotInvoked('players_by_num slot', (payload, onRead) => {
+    Object.defineProperty(payload.teams.ally.players_by_num, '1', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+  assertIdentityAccessorNotInvoked('mapped row key', (payload, onRead) => {
+    Object.defineProperty(payload.teams.ally.players_by_num['1'], 'key', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+  assertIdentityAccessorNotInvoked('mapped row user_id', (payload, onRead) => {
+    Object.defineProperty(payload.teams.ally.players_by_num['1'], 'user_id', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+  assertIdentityAccessorNotInvoked('viewer.is_party_leader', (payload, onRead) => {
+    payload.viewer = {};
+    Object.defineProperty(payload.viewer, 'is_party_leader', {
+      configurable: true, enumerable: true, get: onRead
+    });
+  });
+
+  // Inherited identity values are ignored rather than read through a prototype.
+  const inheritedMeIdentityPayload = battlePayload();
+  let inheritedGetterCalls = 0;
+  delete inheritedMeIdentityPayload.me.user_id;
+  const inheritedMePrototype = Object.create(Object.prototype);
+  Object.defineProperty(inheritedMePrototype, 'user_id', {
+    configurable: true,
+    get() { inheritedGetterCalls += 1; return 'u-1'; }
+  });
+  Object.setPrototypeOf(inheritedMeIdentityPayload.me, inheritedMePrototype);
+  const inheritedMeIdentity = actionTransport.currentManualTurn(inheritedMeIdentityPayload, {
+    pageUserId: 'u-1', myBattleSide: 'ally', expectedMatchId: 7001
+  });
+  assert.equal(inheritedMeIdentity.eligible, false);
+  assert.ok(inheritedMeIdentity.reasons.includes('account_identity_mismatch'));
+  assert.equal(inheritedGetterCalls, 0,
+    'an inherited identity getter must not execute during current-turn assessment');
+
+
   const missingTurnKeyPayload = battlePayload({
     turn: { user_id: 'u-1', side: 'ally', key: 'missing:1' }
   });
