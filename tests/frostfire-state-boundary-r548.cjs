@@ -631,6 +631,29 @@ for (const field of ['remainingDamage', 'turnsRemaining']) {
     'direct owner-start rejection must not consume the owner-start marker');
 }
 
+// The owner-level effects array is replaced after ticking. A read-only
+// destination must fail before any target HP or row counter mutation.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-tick-readonly-effects-array',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  const effectsArray = [row];
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true, writable: false, value: effectsArray
+  });
+  const hpBefore = unit.hp;
+  assert.throws(() => tickFrostfireWhenDue(unit), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'not_writable');
+  assert.equal(unit.hp, hpBefore, 'read-only parent array destination rejects before Frostfire damage');
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.strictEqual(unit.frostfireEffects, effectsArray);
+  assert.equal(unit.dotOwnerStartTicksApplied, false);
+}
+
 // Imported duplicate active records are not guessed/combined by the runtime.
 const duplicate = makeCombatant({
   id: 'frostfire-duplicate-target',

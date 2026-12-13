@@ -1461,8 +1461,31 @@ function applyBlessedRecoveryCleanseOutcome(owner, recipient, effectName) {
 }
 
 function tickFrostfireWhenDue(unit) {
-  const effects = unit.frostfireEffects;
-  if (!unit.alive || !Array.isArray(effects)) return [];
+  if (!unit.alive) return [];
+
+  let effectsDescriptor;
+  try {
+    effectsDescriptor = Object.getOwnPropertyDescriptor(unit, 'frostfireEffects');
+  } catch {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+  }
+  if (!effectsDescriptor) {
+    let inherited;
+    try {
+      inherited = 'frostfireEffects' in unit;
+    } catch {
+      throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+    }
+    if (inherited) {
+      throw frostfireCounterStateError(null, 'frostfireEffects', 'missing_own_data');
+    }
+    return [];
+  }
+  if (!Object.prototype.hasOwnProperty.call(effectsDescriptor, 'value')) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'accessor');
+  }
+  const effects = effectsDescriptor.value;
+  if (!Array.isArray(effects)) return [];
 
   let lengthDescriptor;
   try {
@@ -1476,6 +1499,12 @@ function tickFrostfireWhenDue(unit) {
     throw frostfireCounterStateError(null, 'length', 'invalid_value');
   }
   if (lengthDescriptor.value === 0) return [];
+  // The tick rebuilds this array after damage to remove expired rows. A
+  // read-only own destination must therefore be rejected before any HP or
+  // counter mutation, rather than throwing at the final assignment.
+  if (effectsDescriptor.writable !== true) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'not_writable');
+  }
 
   const records = [];
   const counterSnapshots = [];
