@@ -4350,6 +4350,57 @@ async function main() {
     'R244 must retain the page effects member as diagnostic presence evidence');
   assert.equal(currentGetHealActor.effectsFieldState, 'nonempty_array',
     'the synthetic nonempty page effects array must remain distinguishable from missing state');
+  assert.equal(currentGetHealActor.sourceFieldStates.poisonTurns, 'absent');
+  assert.equal(currentGetHealActor.sourceFieldStates.poisoned, 'absent');
+
+  // Current-viewer Poison fields are preserved as exact own data properties.
+  // This is necessary for hypothesis patches to distinguish genuinely missing
+  // status from already-observed values; neither null nor malformed presence
+  // may be overwritten as if it were absent.
+  const sourcePoisonPayload = structuredClone(currentGetHealPayload);
+  const sourcePoisonRow = sourcePoisonPayload.teams.ally.players_by_num['1'];
+  sourcePoisonRow.poisonTurns = 3;
+  sourcePoisonRow.poisoned = true;
+  const sourcePoisonBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: sourcePoisonPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const sourcePoisonActor = sourcePoisonBridge.roster.find(unit => unit.id === sourcePoisonBridge.actorId);
+  assert.equal(sourcePoisonActor.poisonTurns, 3);
+  assert.equal(sourcePoisonActor.poisoned, true);
+  assert.equal(sourcePoisonActor.sourceFieldStates.poisonTurns, 'number_positive');
+  assert.equal(sourcePoisonActor.sourceFieldStates.poisoned, 'boolean_true');
+
+  const nullPoisonPayload = structuredClone(currentGetHealPayload);
+  const nullPoisonRow = nullPoisonPayload.teams.ally.players_by_num['1'];
+  nullPoisonRow.poisonTurns = null;
+  nullPoisonRow.poisoned = false;
+  const nullPoisonBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: nullPoisonPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nullPoisonActor = nullPoisonBridge.roster.find(unit => unit.id === nullPoisonBridge.actorId);
+  assert.equal(Object.hasOwn(nullPoisonActor, 'poisonTurns'), true);
+  assert.equal(nullPoisonActor.poisonTurns, null);
+  assert.equal(nullPoisonActor.poisoned, false);
+  assert.equal(nullPoisonActor.sourceFieldStates.poisonTurns, 'null');
+  assert.equal(nullPoisonActor.sourceFieldStates.poisoned, 'boolean_false');
+
+  const accessorPoisonPayload = structuredClone(currentGetHealPayload);
+  const accessorPoisonRow = accessorPoisonPayload.teams.ally.players_by_num['1'];
+  let poisonTurnsGetterCalls = 0;
+  Object.defineProperty(accessorPoisonRow, 'poisonTurns', {
+    enumerable: true,
+    configurable: true,
+    get() { poisonTurnsGetterCalls += 1; return 2; }
+  });
+  const accessorPoisonBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: accessorPoisonPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const accessorPoisonActor = accessorPoisonBridge.roster.find(unit => unit.id === accessorPoisonBridge.actorId);
+  assert.equal(poisonTurnsGetterCalls, 0,
+    'R244 must inspect the Poison field descriptor without invoking accessors');
+  assert.equal(accessorPoisonActor.sourceFieldStates.poisonTurns, 'accessor');
+  assert.equal(Object.hasOwn(accessorPoisonActor, 'poisonTurns'), false);
+
   // The current-viewer R244 native roster intentionally has no mapped party
   // Armor Pen duration/value/applier/skip clock. A page effects array is only
   // an observed display shape here; it is not promoted to the Engine's owned
