@@ -261,6 +261,95 @@ assert.equal(typeof addFrostfire, 'function');
 assert.equal(typeof tickFrostfireWhenDue, 'function');
 assert.equal(typeof lifecycle.prepareActorTurn, 'function');
 
+// The application helper reads the parent status field only through its own
+// data descriptor. An own accessor is rejected without executing its getter.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-accessor',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  let getterCalls = 0;
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return []; }
+  });
+  assert.throws(() => addFrostfire(unit, 100, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+}
+
+// An inherited parent array is not accepted or mutated, and an inherited
+// getter is not invoked as a fallback for the missing own field.
+{
+  const inheritedArray = [];
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-inherited',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  delete unit.frostfireEffects;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(unit));
+  Object.defineProperty(prototype, 'frostfireEffects', {
+    configurable: true,
+    get() { getterCalls += 1; return inheritedArray; }
+  });
+  Object.setPrototypeOf(unit, prototype);
+  assert.throws(() => addFrostfire(unit, 100, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'missing_own_data');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(inheritedArray, [], 'inherited Frostfire state must never be mutated');
+}
+
+// A Proxy [[Get]] cannot substitute a different parent array after its own
+// descriptor has supplied the array that application will actually update.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-proxy-get',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const descriptorArray = unit.frostfireEffects;
+  const conflictingArray = [];
+  let getCalls = 0;
+  const proxy = new Proxy(unit, {
+    get(target, property, receiver) {
+      if (property === 'frostfireEffects') {
+        getCalls += 1;
+        return conflictingArray;
+      }
+      return Reflect.get(target, property, receiver);
+    }
+  });
+  const result = addFrostfire(proxy, 100, 2);
+  assert.equal(result.applied, true);
+  assert.equal(getCalls, 0);
+  assert.equal(descriptorArray.length, 1);
+  assert.equal(descriptorArray[0].remainingDamage, 100);
+  assert.deepEqual(conflictingArray, []);
+}
+
+// Refresh replaces the parent array, so a non-writable parent destination is
+// rejected before the old active row or parent identity changes.
+{
+  const unit = makeCombatant({
+    id: 'frostfire-application-parent-readonly-refresh',
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const activeRow = { remainingDamage: 80, turnsRemaining: 2, totalDamage: 80, turns: 2 };
+  const effectsArray = [activeRow];
+  Object.defineProperty(unit, 'frostfireEffects', {
+    configurable: true, enumerable: true, writable: false, value: effectsArray
+  });
+  assert.throws(() => addFrostfire(unit, 200, 2), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects' && error.reason === 'not_writable');
+  assert.strictEqual(unit.frostfireEffects, effectsArray);
+  assert.deepEqual(effectsArray, [activeRow]);
+  assert.equal(activeRow.remainingDamage, 80);
+  assert.equal(activeRow.turnsRemaining, 2);
+}
+
 // The captured damage split is tested only for an explicit aggregate total.
 // The source catalogue still does not contain the inputs needed to construct
 // a Frostfire application total, so this test must not imply formula support.
