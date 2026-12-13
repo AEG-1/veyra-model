@@ -1426,7 +1426,8 @@ async function main() {
   const duplicateTurnRosterKey = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally', duplicateTurnKey: true,
     pinAccountId: '4401', pinSide: 'ally',
-    expectedStatus: 'not_ready'
+    expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_key_roster_membership_missing_or_ambiguous'
   });
   assert.equal(duplicateTurnRosterKey.engineModes.length, 0,
     'R245 rejects an ambiguous current-turn key before R244 input construction');
@@ -1436,7 +1437,8 @@ async function main() {
   const duplicateTurnKeyAcrossSides = await runScenario({
     meUserId: 4401, turnUserId: 4401, turnSide: 'ally',
     duplicateTurnKeyAcrossSides: true,
-    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready'
+    pinAccountId: '4401', pinSide: 'ally', expectedStatus: 'not_ready',
+    expectedEligibilityReason: 'turn_key_roster_membership_missing_or_ambiguous'
   });
   assert.equal(duplicateTurnKeyAcrossSides.engineModes.length, 0,
     'a turn key duplicated across ally and enemy rosters is rejected before R244 input construction');
