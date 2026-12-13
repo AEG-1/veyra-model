@@ -2960,8 +2960,11 @@ function addRain(owner, target, amount, { turns = 2, poisonedMultiplier = 1.5, a
   const effect = { targetId, damage: amount, turnsRemaining: turns, poisonedMultiplier };
   if (prior) Object.assign(prior, effect);
   else owner.blackSkyRainQueue.push(effect);
+  // Validate status before mutating the owner's queued effects. A malformed
+  // target must not leave behind a partially applied caster-side rain entry.
+  const targetPoisoned = isPoisonActive(target);
   const immediate = applyImmediately
-    ? applyDamage(target, amount * (isPoisonActive(target) ? poisonedMultiplier : 1), { source: 'Black Sky Volley', tag: 'rain' })
+    ? applyDamage(target, amount * (targetPoisoned ? poisonedMultiplier : 1), { source: 'Black Sky Volley', tag: 'rain' })
     : null;
   return { rainDamage: amount, turns, queued: true, refreshed: Boolean(prior), immediate };
 }
@@ -3011,5 +3014,5 @@ module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInt
   expireRadiantGuardSacredOathBundleAtOwnerTurnStart,
   activateManaShield, oathshieldOnStun, OATHSHIELD_BALANCE_PROFILES, partyArmorPenetration, tickBlackSkyRainWhenDue, keraunionThunderChain,
   consumeStunOnOwnerTurn, advanceOwnerTurn, applyTaunt, validateTauntState, applyTimedModifier, activeModifier, activeOutgoingDamageModifier, activeDamageTakenModifier, activeAdditiveModifier, activeModifierFrom, advanceApplierAction,
-  reviveUnit, applyCritCurse, applyVarkhorynCurse, addRain, stochasticProc };
+  reviveUnit, applyCritCurse, applyVarkhorynCurse, addRain, isPoisonActive, stochasticProc };
 
