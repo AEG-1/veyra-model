@@ -7284,6 +7284,18 @@ async function main() {
   // runGameClientEngineTurn(), not a manually constructed provider row.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     payload.last_log_id = 13;
     payload.new_logs = [{
       id: 13,
