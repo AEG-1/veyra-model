@@ -6,7 +6,7 @@ const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 const { sha256Hex } = __require('src/core/sha256.js');
 const { skillBook } = __require('src/core/skill_rules.js');
 
-const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1';
+const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2';
 
 // Read provenance only through the R244 normalizer's private WeakMap
 // sidecar. Descriptors on an adapter-provided object cannot authenticate a
@@ -86,6 +86,10 @@ function createReviveRecipientStateProjection({
       aliveSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive'),
       maxHpSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp_max'),
       shieldSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'shield'),
+      reviveShieldAmountSourceState: responseSourceFieldStateOf(
+        readNormalizedSourceFieldState, unit, 'reviveShieldAmount'),
+      reviveShieldTurnsSourceState: responseSourceFieldStateOf(
+        readNormalizedSourceFieldState, unit, 'reviveShieldTurns'),
       targetSide,
       targetSideSourcePath,
       sameSideAsActor: true
@@ -94,7 +98,7 @@ function createReviveRecipientStateProjection({
 
   const allowedStates = {
     hpSourceState: new Set(['number_zero', 'number_positive']),
-    aliveSourceState: new Set(['boolean_true', 'boolean_false']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
     maxHpSourceState: new Set(['number_positive']),
     shieldSourceState: new Set(['number_zero', 'number_positive'])
   };
@@ -103,6 +107,19 @@ function createReviveRecipientStateProjection({
     for (const [field, allowed] of Object.entries(allowedStates)) {
       if (!allowed.has(recipient[field])) {
         unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
+      }
+    }
+    // Prior Revive protection is relevant only for a currently defeated
+    // same-side candidate. Living allies are not Revive recipients and must
+    // not make an otherwise complete candidate set unresolved merely because
+    // their optional prior-Revive fields are absent.
+    const defeated = ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
+      && recipient.hpSourceState === 'number_zero';
+    if (defeated) {
+      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
+        if (!['number_zero', 'number_positive'].includes(recipient[field])) {
+          unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
+        }
       }
     }
   }
@@ -123,7 +140,7 @@ function createReviveRecipientStateProjection({
     targetCount: recipients.length,
     unresolvedFields,
     recipients,
-    evidence: 'same-response R244 source member types for the complete non-vacant actor-side roster; identity and recipient keys are context-bound digests; no raw IDs or combat values; not server action permission'
+    evidence: 'same-response R244 source member types for the complete actor-side roster, including explicit Revive shield amount and recipient-owner-turn clock on every defeated candidate; identity and recipient keys are context-bound digests; no raw IDs or combat values; not server action permission'
   };
 }
 
@@ -271,8 +288,9 @@ function createCurrentViewerR244TargetProviderR423({
       status: 'unresolved',
       reasonCode: 'target_set_input_unknown',
       unresolvedInputs: [...new Set(inputs)].sort(),
-      evidence: inputs.includes('sameSideRoster.reviveShieldTurns')
-        ? `${evidence}; R244 does not project the prior Revive recipient-owner-turn clock; absence is unobserved, not zero; regrant candidate enumeration remains unresolved`
+      evidence: inputs.some(input => input === 'sameSideRoster.reviveShieldAmount'
+          || input === 'sameSideRoster.reviveShieldTurns')
+        ? `${evidence}; prior Revive shield amount and recipient-owner-turn clock must be explicit, correctly typed same-response own-data observations on every defeated candidate; missing values remain unobserved, not zero`
         : evidence,
       // A projection that proves only HP/life/shield source types is not a
       // complete Revive candidate-coverage receipt while its separate prior
@@ -322,11 +340,29 @@ function createCurrentViewerR244TargetProviderR423({
     });
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
 
-    // Revive regrant safety also depends on the prior recipient-owner-turn
-    // shield clock. The accepted R244 response projection does not expose it;
-    // aggregate shield === 0 cannot establish that the clock is zero.
+    // Revive regrant safety depends on both the prior Revive shield amount
+    // and its recipient-owner-turn clock. Aggregate shield === 0 cannot stand
+    // in for either value. Require explicit typed values for every defeated
+    // same-side target; keep the whole Revive set unresolved if any candidate
+    // lacks either field, while unrelated skill siblings remain available.
     if (skill.kind === 'revive') {
-      return unresolved('sameSideRoster.reviveShieldTurns');
+      const unresolvedReviveState = targetDomain
+        .filter(unit => unit.alive === false && unit.hp === 0)
+        .flatMap(unit => {
+          const amountState = responseSourceFieldStateOf(
+            readNormalizedSourceFieldState, unit, 'reviveShieldAmount');
+          const turnsState = responseSourceFieldStateOf(
+            readNormalizedSourceFieldState, unit, 'reviveShieldTurns');
+          return [
+            ...(['number_zero', 'number_positive'].includes(amountState)
+              ? [] : ['sameSideRoster.reviveShieldAmount']),
+            ...(['number_zero', 'number_positive'].includes(turnsState)
+              ? [] : ['sameSideRoster.reviveShieldTurns'])
+          ];
+        });
+      if (unresolvedReviveState.length) {
+        return unresolved(...unresolvedReviveState);
+      }
     }
 
     const targetIds = targetDomain
