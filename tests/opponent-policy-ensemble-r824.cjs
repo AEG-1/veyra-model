@@ -933,6 +933,76 @@ try {
     maxCells: 2
   }), error => error.code === 'R824_SYNTHETIC_WORLD_IDENTITY_FORBIDDEN');
 
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxTotalBranches: rootActions.length - 1,
+    maxCells: 4
+  }), error => error.code === 'R824_BRANCH_BUDGET_TOO_SMALL'
+    && error.requiredBranches === rootActions.length,
+  'the aggregate branch budget must be large enough for one complete fixed candidate cell');
+
+  const aggregateBudgetPages = [];
+  let aggregateBudgetCursor = null;
+  for (let pageIndex = 0; pageIndex < worlds.length * policies.length; pageIndex += 1) {
+    const page = Ensemble.runOpponentPolicyEnsemble({
+      worlds,
+      opponentPolicies: policies,
+      legalActionsProvider: testLegalActionsProvider,
+      verifiedRootLegalActions: rootActions,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 8,
+      maxCandidates: 2,
+      maxCells: 4,
+      maxTotalBranches: rootActions.length,
+      resumeCursor: aggregateBudgetCursor
+    });
+    assert.ok(page.diagnostics.performance.workload.branchBudgetUsed <= rootActions.length,
+      'the aggregate number of candidate branches must never exceed the per-call budget');
+    assert.equal(page.diagnostics.performance.workload.branchBudgetLimit, rootActions.length);
+    assert.equal(page.diagnostics.performance.workload.branchBudgetUsed,
+      (page.diagnostics.performance.workload.completedCellCount
+        + page.diagnostics.performance.workload.omittedCellCount) * rootActions.length,
+      'completed and failed whole cells must account for the reserved branch budget');
+    assert.equal(page.diagnostics.performance.schedule.branchBudgetUsed,
+      page.diagnostics.performance.workload.branchBudgetUsed);
+    aggregateBudgetPages.push(page);
+    aggregateBudgetCursor = page.diagnostics.performance.schedule.nextCursor;
+    if (aggregateBudgetCursor === null) break;
+  }
+  const aggregateBudgetCells = aggregateBudgetPages.flatMap(page => page.evaluation.worldCells);
+  const aggregateBudgetCellKeys = aggregateBudgetCells.map(cell => JSON.stringify([
+    cell.worldId,
+    cell.opponentPolicyIdentity.id,
+    cell.opponentPolicyIdentity.version,
+    cell.opponentPolicyIdentity.configSha256
+  ]));
+  assert.equal(aggregateBudgetCellKeys.length, worlds.length * policies.length,
+    'every world/policy cell must complete across budget-limited pages');
+  assert.equal(new Set(aggregateBudgetCellKeys).size, aggregateBudgetCellKeys.length,
+    'budget-deferred cells must be retried exactly once, without duplicate results');
+  assert.ok(aggregateBudgetPages[0].diagnostics.performance.schedule.branchBudgetDeferredCellCount > 0,
+    'cells that do not fit the aggregate budget remain pending rather than running over budget');
+  assert.equal(aggregateBudgetPages[0].diagnostics.performance.schedule.nextCursor.pendingCellKeys.length,
+    worlds.length * policies.length - 1,
+    'the first budget-limited page must retain every unexecuted cell in its resume cursor');
+  assert.equal(aggregateBudgetPages[aggregateBudgetPages.length - 1]
+    .diagnostics.performance.schedule.nextCursor, null,
+  'the final page exhausts the deferred schedule after every cell is delivered');
+  assert.ok(aggregateBudgetPages.every(page =>
+    page.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === rootActions.length)
+  ), 'no cell may be partially emitted to fit the branch budget');
+
   process.stdout.write('R824 opponent policy ensemble contract passed (synthetic orchestration fixtures and fail-closed #823 readiness boundary; no source legality, WPR, or production qualification).\n');
 } finally {
   runner.validateScenario = realValidateScenario;

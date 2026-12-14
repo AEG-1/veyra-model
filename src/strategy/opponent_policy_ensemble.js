@@ -1075,6 +1075,13 @@ function runOpponentPolicyEnsemble({
   if (! Number.isSafeInteger(maxTotalBranches) || maxTotalBranches < 1 || maxTotalBranches > 10000) {
     throw new RangeError('maxTotalBranches must be in [1,10000]');
   }
+  if (maxTotalBranches < point.candidateCount) {
+    const error = new RangeError('maxTotalBranches must cover one complete world/policy cell and its fixed own-candidate set');
+    error.code = 'R824_BRANCH_BUDGET_TOO_SMALL';
+    error.requiredBranches = point.candidateCount;
+    error.maxTotalBranches = maxTotalBranches;
+    throw error;
+  }
   if (!['material_baseline',
   'search_policy',
   'actor_observable_policy'].includes(continuationPolicy)) {
@@ -1189,6 +1196,12 @@ function runOpponentPolicyEnsemble({
   const nextIndex = Math.min(schedulePairs.length, cursorState.nextIndex + newCellCapacity);
   const newPairs = schedulePairs.slice(cursorState.nextIndex, nextIndex);
   const selectedPairs = retryPairs.concat(newPairs);
+  // maxTotalBranches is an aggregate budget for this entire ensemble page,
+  // not a fresh allowance for every world/policy cell. A cell is indivisible:
+  // it must evaluate the exact fixed root candidate set or remain pending.
+  const maxRunnableCellCount = Math.floor(maxTotalBranches / point.candidateCount);
+  const executionPairs = selectedPairs.slice(0, maxRunnableCellCount);
+  const branchBudgetDeferredPairs = selectedPairs.slice(executionPairs.length);
   const utilityEvaluatorIdentity = {
     id: UTILITY_ID,
     version: UTILITY_VERSION,
@@ -1202,9 +1215,17 @@ function runOpponentPolicyEnsemble({
   let unavailableContinuationReceiptCount = 0;
   const missingContinuationReceiptKeys = [];
   let totalCandidateOutcomes = 0;
+  let usedTotalBranches = 0;
   const startedAt = Date.now();
   const runtimeBefore = safeRuntimeSnapshot();
-  for (const pair of selectedPairs) {
+  for (const pair of executionPairs) {
+    const remainingBranchBudget = maxTotalBranches - usedTotalBranches;
+    if (remainingBranchBudget < point.candidateCount) {
+      throw new Error('R824 aggregate branch budget accounting invariant was violated');
+    }
+    // Reserve the full cell before execution. A failing cell is still charged
+    // against this call's compute budget and is retried on a later page.
+    usedTotalBranches += point.candidateCount;
     const world = normalizedWorlds[pair.worldIndex];
     const descriptor = normalizedPolicies[pair.policyIndex];
     const key = cellKey(world.worldId,
@@ -1241,7 +1262,7 @@ function runOpponentPolicyEnsemble({
         nodeBudget,
         maxPlies: horizonPlies,
         maxCandidates,
-        maxTotalBranches,
+        maxTotalBranches: remainingBranchBudget,
         weights
       });
       if (! Array.isArray(result.decisions) || result.decisions.length !== 1) {
@@ -1382,7 +1403,14 @@ function runOpponentPolicyEnsemble({
   // schedule and explicit nextCursor make that partial coverage resumable.
   const failedCellKeys = diagnostics.filter(row => row.status === 'omitted')
     .map(row => row.cellKey);
-  const pendingKeys = new Set([...remainingPendingKeys, ...failedCellKeys]);
+  const budgetDeferredCellKeys = branchBudgetDeferredPairs.map(pair =>
+    schedulePairKey(pair, normalizedWorlds, normalizedPolicies)
+  );
+  const pendingKeys = new Set([
+    ...remainingPendingKeys,
+    ...failedCellKeys,
+    ...budgetDeferredCellKeys
+  ]);
   const canonicalPendingKeys = schedulePairs
     .map(pair => schedulePairKey(pair, normalizedWorlds, normalizedPolicies))
     .filter(key => pendingKeys.has(key));
@@ -1408,6 +1436,8 @@ function runOpponentPolicyEnsemble({
   const continuationReceiptCoverage = {
     expectedReceiptCount: expectedCellCount * point.candidateCount,
     scheduledReceiptCount: selectedPairs.length * point.candidateCount,
+    attemptedReceiptCount: diagnostics.length * point.candidateCount,
+    branchBudgetDeferredReceiptCount: branchBudgetDeferredPairs.length * point.candidateCount,
     completedCellReceiptCount: worldCells.length * point.candidateCount,
     issuedReceiptCount: issuedContinuationReceiptCount,
     unavailableReceiptCount: unavailableContinuationReceiptCount,
@@ -1423,8 +1453,12 @@ function runOpponentPolicyEnsemble({
     nextIndex,
     expectedCellCount,
     scheduledCellCount: selectedPairs.length,
+    attemptedCellCount: diagnostics.length,
     retryCellCount: retryPairs.length,
     newCellCount: newPairs.length,
+    branchBudgetLimit: maxTotalBranches,
+    branchBudgetUsed: usedTotalBranches,
+    branchBudgetDeferredCellCount: branchBudgetDeferredPairs.length,
     pendingCellKeys: canonicalPendingKeys,
     nextCursor,
     exhausted: nextCursor === null
@@ -1438,6 +1472,9 @@ function runOpponentPolicyEnsemble({
       scheduledCellCount: selectedPairs.length,
       remainingUnvisitedCellCount: schedulePairs.length - nextIndex,
       completedCellCount: worldCells.length,
+      branchBudgetLimit: maxTotalBranches,
+      branchBudgetUsed: usedTotalBranches,
+      branchBudgetDeferredCellCount: branchBudgetDeferredPairs.length,
       omittedCellCount: diagnostics.filter(row => row.status === 'omitted').length,
       candidateCount: candidateActionKeysByIndex.size || null,
       candidateOutcomeCount: totalCandidateOutcomes,
