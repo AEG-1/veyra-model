@@ -162,8 +162,8 @@
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 45602,
-      "sha256": "0e2a5b1bff8da4f6b4d2cb5e7a5b62ae26bd824ea29683bee254e6d53764e00c",
+      "bytes": 46465,
+      "sha256": "d7e916a8951569c07e6cbfaf1d22d5d54419bb65c74c92aeba8c0bc746b42cee",
       "added": true
     },
     {
@@ -423,8 +423,8 @@
       "id": "src/strategy/opponent_runtime_state_belief.js",
       "oldId": null,
       "type": "js",
-      "bytes": 162400,
-      "sha256": "a7e2f130470963bf57459703e3e6ad674dd14581a2a2cb92d8fe5f78bd176d80",
+      "bytes": 166951,
+      "sha256": "5ab4de7debea4ed4ff0b4415ea6c4e544010da3885ab14126524f4ff7ee576d2",
       "added": true
     },
     {
