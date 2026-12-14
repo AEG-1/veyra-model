@@ -195,12 +195,16 @@ function coercionSentinel(counter, label) {
   const copiedState = { ...normalized };
   assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(copiedState), null,
     'copying visible normalized fields cannot forge the private R244 capability');
+  assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(copiedState), null,
+    'copying visible normalized fields cannot forge public effect provenance');
 
   const wrongTurnPayload = battlePayload();
   wrongTurnPayload.turn.user_id = 'another-account';
   const wrongTurn = normalize(wrongTurnPayload);
   assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(wrongTurn), null,
     'a response that is not the page account own-turn cannot issue an inventory capability');
+  assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue a response-bound roster capability');
 
   const inventoryDisabled = gameClientState.normalizeGameClientBattleState(payload, {
     pageUserId: 'u-1',
@@ -209,6 +213,12 @@ function coercionSentinel(counter, label) {
   });
   assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(inventoryDisabled), null,
     'normalization that excludes skills cannot issue an inventory capability');
+  const effects = gameClientState.readNormalizedR244EffectMemberObservations(inventoryDisabled);
+  assert.ok(effects,
+    'excluding private skills does not suppress public same-response roster effect provenance');
+  assert.equal(effects.source, 'r244_normalized_roster_effect_members');
+  assert.equal(effects.actors.find(row => row.actorUnitKey === 'ally:1').effectsFieldState,
+    'empty_array');
 }
 
 // The native bridge uses role only as a fallback when no advanced class
