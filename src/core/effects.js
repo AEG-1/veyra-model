@@ -266,6 +266,22 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
       'Aegis Intervention options must be an object with an optional own boolean ignoreRecipientShield flag');
   }
   const recipientShieldFlag = Object.getOwnPropertyDescriptor(options, 'ignoreRecipientShield');
+  const overkillPolicyDescriptor = Object.getOwnPropertyDescriptor(options, 'overkillPolicy');
+  if (!overkillPolicyDescriptor && 'overkillPolicy' in options) {
+    reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+      'overkillPolicy must be an own data property when supplied');
+  }
+  if (overkillPolicyDescriptor && !Object.prototype.hasOwnProperty.call(overkillPolicyDescriptor, 'value')) {
+    reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+      'overkillPolicy must be an own data property when supplied');
+  }
+  const overkillPolicy = overkillPolicyDescriptor ? overkillPolicyDescriptor.value : null;
+  if (overkillPolicy !== null
+      && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(overkillPolicy)) {
+    reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+      'overkillPolicy must be null, cap_at_each_participant_hp or redistribute_overflow_to_other_participant',
+      { overkillPolicy });
+  }
   if (!recipientShieldFlag && 'ignoreRecipientShield' in options) {
     reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
       'ignoreRecipientShield must be an own boolean option; inherited bypass flags are not accepted');
@@ -321,33 +337,53 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
   // Preflight both independent shield ledgers before mutating either unit. If
   // either participant has overlapping source layers, the whole transaction
   // fails atomically rather than damaging one side and then throwing on the other.
-  const recipientLedger = recipientShare > 0 && !ignoreRecipientShield ? assertShieldDamageResolvable(recipient) : null;
-  const protectorLedger = protectorShare > 0 ? assertShieldDamageResolvable(protector) : null;
+  // Validate both ledgers before either participant is changed. A spillover
+  // hypothesis may redirect damage onto a participant whose original split
+  // was zero, so both ledgers are preflighted whenever a policy is active.
+  const recipientLedger = (overkillPolicy !== null || recipientShare > 0)
+    && !ignoreRecipientShield ? assertShieldDamageResolvable(recipient) : null;
+  const protectorLedger = (overkillPolicy !== null || protectorShare > 0)
+    ? assertShieldDamageResolvable(protector) : null;
   const recipientShieldBlock = ignoreRecipientShield ? 0 : Math.min(recipient.shield, recipientShare);
   const protectorShieldBlock = Math.min(protector.shield, protectorShare);
   const recipientHpDemand = recipientShare - recipientShieldBlock;
   const protectorHpDemand = protectorShare - protectorShieldBlock;
-  if (recipientHpDemand > recipient.hp || protectorHpDemand > protector.hp) {
+  const recipientOverflow = Math.max(0, recipientHpDemand - recipient.hp);
+  const protectorOverflow = Math.max(0, protectorHpDemand - protector.hp);
+  if ((recipientOverflow > 0 || protectorOverflow > 0) && overkillPolicy === null) {
     reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
-      'Aegis Intervention split would exceed a participant HP pool; overkill and simultaneous lethal handling are not modeled by this transaction primitive', {
+      'Aegis Intervention split would exceed a participant HP pool; overkill and simultaneous lethal handling are not modeled by the default transaction primitive', {
         incomingDamage, recipientShare, protectorShare,
         recipientHpDemand, recipientHP: recipient.hp,
         protectorHpDemand, protectorHP: protector.hp
       });
   }
 
-  const recipientResult = applyDamage(recipient, recipientShare, {
+  // These policies are deliberately confined to explicit simulator
+  // hypotheses. "Cap" discards a share beyond that participant's HP.
+  // "Redistribute" transfers only the overflow portion to the other
+  // participant; it does not invent a recipient-priority or death-order rule.
+  const redistribute = overkillPolicy === 'redistribute_overflow_to_other_participant';
+  const recipientAppliedShare = recipientShare
+    - (redistribute ? recipientOverflow : 0)
+    + (redistribute ? protectorOverflow : 0);
+  const protectorAppliedShare = protectorShare
+    - (redistribute ? protectorOverflow : 0)
+    + (redistribute ? recipientOverflow : 0);
+  const recipientResult = applyDamage(recipient, recipientAppliedShare, {
     ignoreShield: ignoreRecipientShield, source, tag: 'aegis_recipient_share'
   });
-  const protectorResult = applyDamage(protector, protectorShare, {
+  const protectorResult = applyDamage(protector, protectorAppliedShare, {
     source, tag: 'aegis_protector_share'
   });
   const blockedTotal = recipientResult.blocked + protectorResult.blocked;
   const dealtTotal = recipientResult.dealt + protectorResult.dealt;
-  if (blockedTotal + dealtTotal !== incomingDamage) {
+  const wastedDamage = incomingDamage - blockedTotal - dealtTotal;
+  if (wastedDamage < 0 || !Number.isFinite(wastedDamage)
+      || Math.abs(blockedTotal + dealtTotal + wastedDamage - incomingDamage) > 1e-9) {
     reject('STRATEGY_AEGIS_REDIRECT_CONSERVATION_FAILURE',
       'Aegis Intervention resolved shares do not reconcile to the original incoming damage', {
-        incomingDamage, blockedTotal, dealtTotal,
+        incomingDamage, blockedTotal, dealtTotal, wastedDamage,
         recipientResult, protectorResult
       });
   }
@@ -356,10 +392,16 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     type: 'aegis_intervention_redirect',
     incomingDamage,
     splitPolicy: 'recipient_floor_protector_remainder',
+    overkillPolicy,
     recipientId: String(recipient.id),
     protectorId: String(protector.id),
     recipientShare,
     protectorShare,
+    recipientOverflow,
+    protectorOverflow,
+    reallocatedToRecipient: redistribute ? protectorOverflow : 0,
+    reallocatedToProtector: redistribute ? recipientOverflow : 0,
+    wastedDamage,
     recipientResult,
     protectorResult,
     blockedTotal,
