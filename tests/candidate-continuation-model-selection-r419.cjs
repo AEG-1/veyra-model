@@ -168,6 +168,24 @@ assert.ok(familySelection.candidateScores.find(score => score.candidateId === 'q
 assert.notEqual(trainingFamilyClusters[0], selectionFamilyClusters[0],
   'family comparison uses distinct source-match clusters for fitting and selection');
 
+const widerFeatureNames = ['signal', 'state_a', 'state_b', 'state_c'];
+const widerSelectionRows = rows.map(row => ({
+  ...row,
+  features: { signal: row.features.signal, state_a: 0, state_b: 0, state_c: 0 }
+}));
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    { candidateId: 'linear-wide', modelFamily: 'linear_logistic', featureTransform: 'identity_v1',
+      trainerOptions: linearTrainerOptions, coefficients: Array(5).fill(0) },
+    { candidateId: 'quadratic-wide', modelFamily: 'quadratic_logistic',
+      featureTransform: 'identity_plus_elementwise_squares_v1',
+      trainerOptions: quadraticTrainerOptions, coefficients: Array(9).fill(0) }
+  ],
+  selectionRows: widerSelectionRows,
+  featureNames: widerFeatureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
+'quadratic model families are excluded below three decisive observations per fitted coefficient');
+
 const changedDrawFeatures = rows.map(row => row.terminalOutcome === 'draw'
   ? { ...row, features: { signal: 999999 } } : row);
 const drawExcluded = ContinuationModel.selectCandidateContinuationTrainer({
