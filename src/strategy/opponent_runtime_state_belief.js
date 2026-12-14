@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.4.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.4.0';
+const PROVIDER_VERSION = '1.5.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.5.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -869,10 +869,25 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       if (controlledActorSkillInventory.evidenceRef) {
         evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
       }
+      const knownnessOf = state => Object.fromEntries(Object.entries(state || {})
+        .map(([field, item]) => [field, item.knownness]));
+      const privateDimensionKnownness = dimensions => (dimensions || []).map(row => ({
+        path: row.path,
+        knownness: row.knownness,
+        evidenceClass: row.evidenceClass,
+        valueKnownness: row.value === null ? 'explicit_unknown_null' : 'unexpected_value'
+      }));
       const knownnessMap = {
         decisionCursor: { ...worldContext.decisionCursorKnownness },
+        controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
         controlledActorProfile: Object.fromEntries(Object.entries(controlledActorProfile.channels)
           .map(([field, channel]) => [field, channel.knownness])),
+        controlledActorLoadoutRevision: controlledActorProfile.loadoutRevision.knownness,
+        controlledActorPrivateDimensions: privateDimensionKnownness(
+          worldContext.controlledActorUnobservedPrivateDimensions),
+        controlledActorDirectCombatStatFieldsPresent: [
+          ...(worldContext.controlledActorDirectCombatStatFieldsPresent || [])
+        ].sort(),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
           skills: controlledActorSkillInventory.skills.map(skill => ({
@@ -891,10 +906,12 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           const selectedAlternative = selected[opponentIndex];
           return {
             unitRef: opponent.ref,
-            public: Object.fromEntries(Object.entries(opponent.publicState)
-              .map(([field, value]) => [field, value.knownness])),
+            public: knownnessOf(opponent.publicState),
             currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
               .map(([field, channel]) => [field, channel.knownness])),
+            currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
+            unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
+            directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
             selectedAlternative: {
               id: selectedAlternative.id,
               evidenceClass: selectedAlternative.evidenceClass,
@@ -908,13 +925,49 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           };
         })
       };
+      const controlledActorObservation = {
+        unitRef: worldContext.controlledActorRef,
+        side: worldContext.controlledActorSide,
+        slot: worldContext.controlledActorSlot,
+        publicState: stableValue(worldContext.controlledActorPublicState),
+        directCombatStatFieldsPresent: [
+          ...(worldContext.controlledActorDirectCombatStatFieldsPresent || [])
+        ].sort(),
+        unobservedPrivateDimensions: stableValue(
+          worldContext.controlledActorUnobservedPrivateDimensions)
+      };
+      const opponentObservations = opponents.map((opponent, opponentIndex) => {
+        const alternative = selected[opponentIndex];
+        return {
+          unitRef: opponent.ref,
+          side: opponent.side,
+          slot: opponent.slot,
+          publicState: stableValue(opponent.publicState),
+          currentPrivateProfile: stableValue(opponent.currentPrivateProfile),
+          directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
+          unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
+          actorSkillInventory: stableValue(opponent.actorSkillInventory),
+          selectedAlternative: stableValue({
+            id: alternative.id,
+            kind: alternative.kind,
+            evidenceClass: alternative.evidenceClass,
+            assumption: alternative.assumption,
+            profileValues: alternative.profileValues,
+            missingEngineFields: alternative.missingEngineFields,
+            simulatable: alternative.simulatable,
+            evidenceRefs: alternative.evidenceRefs
+          })
+        };
+      });
       const worldState = {
         matchId: worldContext.matchId,
         decisionCursor: worldContext.decisionCursor,
         decisionCursorKnownness: worldContext.decisionCursorKnownness,
         controlledActorId: worldContext.controlledActorId,
+        controlledActorObservation,
         controlledActorProfile,
         controlledActorSkillInventory,
+        opponents: opponentObservations,
         alternatives,
         actorProfiles,
         assumptions
@@ -1129,19 +1182,22 @@ function buildOpponentRuntimeStateBelief({
         evidenceSha256: row.evidenceSha256
       }))
     },
-    rosterState: rosterUnits.map(({ unit, identity }) => ({
-      ref: identity.ref,
-      side: identity.side,
-      slot: identity.slot,
-      fields: PUBLIC_FIELDS.map(spec => {
-        const read = ownField(unit.fields, spec.wire);
-        return {
+    rosterState: rosterUnits.map(({ unit, identity }) => {
+      const publicState = projectCurrentPublicState(unit);
+      return {
+        ref: identity.ref,
+        side: identity.side,
+        slot: identity.slot,
+        fields: PUBLIC_FIELDS.map(spec => ({
           name: spec.name,
-          knownness: !read.present ? read.status
-            : read.status === 'present' ? classifyValue(read.value) : read.status
-        };
-      })
-    })),
+          value: publicState[spec.name].value,
+          knownness: publicState[spec.name].knownness,
+          evidenceClass: publicState[spec.name].evidenceClass,
+          temporalScope: publicState[spec.name].temporalScope,
+          sourcePath: publicState[spec.name].sourcePath
+        }))
+      };
+    }),
     opponents: opponents.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
@@ -1167,6 +1223,11 @@ function buildOpponentRuntimeStateBelief({
       + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
     controlledActorId: expectedNativeActorId,
+    controlledActorSide: controlledActor.side,
+    controlledActorSlot: controlledActor.slot,
+    controlledActorPublicState: controlledActor.publicState,
+    controlledActorDirectCombatStatFieldsPresent: controlledActor.directCombatStatFieldsPresent,
+    controlledActorUnobservedPrivateDimensions: controlledActor.unobservedPrivateDimensions,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
       unitRef: controlledActor.ref,
