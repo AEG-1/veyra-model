@@ -136,9 +136,40 @@ function sourceNumericStateAllows(unit, field, allowedStates) {
     && allowedStates.includes(states[field]);
 }
 
+function inspectInheritedDataDescriptor(value, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch (_reflectionError) {
+    return { status: 'invalid', reason: 'reflection_failure' };
+  }
+  const seen = new Set();
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 32 || seen.has(prototype)) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+    seen.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+    if (descriptor) return { status: 'present' };
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      return { status: 'invalid', reason: 'reflection_failure' };
+    }
+  }
+  return { status: 'absent' };
+}
+
 // A prior Revive shield clock is an optional native-state observation. Read
-// only an own data descriptor: never invoke a getter or accept inherited
-// state. Missing remains unobserved and is not synthesized as zero.
+// only own/inherited descriptors: never invoke a getter or Proxy has trap.
+// Missing remains unobserved and is not synthesized as zero.
 function inspectOptionalReviveShieldTurns(unit) {
   let descriptor;
   try {
@@ -147,13 +178,9 @@ function inspectOptionalReviveShieldTurns(unit) {
     return { status: 'invalid', reason: 'reflection_failure' };
   }
   if (!descriptor) {
-    let inherited;
-    try {
-      inherited = 'reviveShieldTurns' in unit;
-    } catch (_reflectionError) {
-      return { status: 'invalid', reason: 'reflection_failure' };
-    }
-    return inherited
+    const inherited = inspectInheritedDataDescriptor(unit, 'reviveShieldTurns');
+    if (inherited.status === 'invalid') return inherited;
+    return inherited.status === 'present'
       ? { status: 'invalid', reason: 'inherited_property' }
       : { status: 'absent' };
   }
