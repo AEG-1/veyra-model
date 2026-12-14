@@ -1185,6 +1185,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         kind: alternative.kind,
         evidenceClass: alternative.evidenceClass
       }));
+      const engineStateProjection = buildR173EngineRosterProjection(worldContext, opponents, selected);
+      const profileComplete = worldContext.controlledActorProfile.missingEngineFields.length === 0
+        && selected.every(alternative => alternative.profileComplete === true);
+      const simulatable = engineStateProjection.scenarioReady;
       const controlledActorProfile = {
         unitRef: worldContext.controlledActorProfile.unitRef,
         status: worldContext.controlledActorProfile.status,
@@ -1213,7 +1217,6 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       };
       const assumptions = [];
       const evidenceRefs = [];
-      let simulatable = controlledActorProfile.missingEngineFields.length === 0;
       for (let i = 0; i < selected.length; i += 1) {
         const alternative = selected[i];
         actorProfiles[opponents[i].ref] = { ...alternative.profileValues };
@@ -1223,7 +1226,15 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           text: alternative.assumption
         });
         evidenceRefs.push(...alternative.evidenceRefs);
-        if (!alternative.simulatable) simulatable = false;
+      }
+      for (const teammate of worldContext.controlledActorTeammates || []) {
+        actorProfiles[teammate.ref] = { ...teammate.currentPrivateProfile.profileValues };
+        evidenceRefs.push(...teammate.evidenceRefs);
+      }
+      for (const actor of [worldContext.controlledActorRuntimeState, ...(worldContext.controlledActorTeammates || []), ...opponents]) {
+        for (const statusObservation of actor.currentStatusObservations || []) {
+          evidenceRefs.push(statusObservation.evidenceRef);
+        }
       }
       if (controlledActorSkillInventory.evidenceRef) {
         evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
@@ -1254,6 +1265,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             presenceKnownness: item.presenceKnownness,
             sourceFieldState: item.sourceFieldState
           })),
+        controlledActorCurrentStatus: (worldContext.controlledActorRuntimeState.currentStatusObservations || [])
+          .map(item => ({ field: item.field, knownness: item.knownness, adapterState: item.adapterState })),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
           skills: controlledActorSkillInventory.skills.map(skill => ({
@@ -1268,6 +1281,21 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             isAdvanced: skill.isAdvanced.knownness
           }))
         },
+        teammates: (worldContext.controlledActorTeammates || []).map(teammate => ({
+          unitRef: teammate.ref,
+          public: knownnessOf(teammate.publicState),
+          currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
+            .map(([field, channel]) => [field, channel.knownness])),
+          directCombatStats: teammate.directCombatStatObservations.map(item => ({
+            field: item.field,
+            knownness: item.knownness,
+            presenceKnownness: item.presenceKnownness,
+            sourceFieldState: item.sourceFieldState
+          })),
+          currentStatus: teammate.currentStatusObservations.map(item => ({
+            field: item.field, knownness: item.knownness, adapterState: item.adapterState
+          }))
+        })),
         opponents: opponents.map((opponent, opponentIndex) => {
           const selectedAlternative = selected[opponentIndex];
           return {
@@ -1284,9 +1312,13 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               presenceKnownness: item.presenceKnownness,
               sourceFieldState: item.sourceFieldState
             })),
+            currentStatus: opponent.currentStatusObservations.map(item => ({
+              field: item.field, knownness: item.knownness, adapterState: item.adapterState
+            })),
             selectedAlternative: {
               id: selectedAlternative.id,
               evidenceClass: selectedAlternative.evidenceClass,
+              profileComplete: selectedAlternative.profileComplete,
               knownness: Object.fromEntries(ENGINE_PROFILE_FIELDS.map(field => [
                 field,
                 Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
@@ -1295,7 +1327,23 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             },
             skillInventory: 'not_observed_private_opponent_inventory'
           };
-        })
+        }),
+        r173EngineState: {
+          schema: engineStateProjection.schema,
+          simulationVersion: engineStateProjection.simulationVersion,
+          rosterShape: engineStateProjection.rosterShape,
+          actors: engineStateProjection.actors.map(actor => ({
+            unitRef: actor.unitRef,
+            role: actor.role,
+            profileComplete: actor.profileComplete,
+            engineRosterReady: actor.engineRosterReady,
+            knownness: { ...actor.knownness },
+            missingFields: actor.missingFields,
+            conditionalMissingFields: actor.conditionalMissingFields
+          })),
+          engineRosterReady: engineStateProjection.engineRosterReady,
+          scenarioReady: engineStateProjection.scenarioReady
+        }
       };
       const controlledActorObservation = {
         unitRef: worldContext.controlledActorRef,
@@ -1307,9 +1355,22 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         ].sort(),
         directCombatStatObservations: stableValue(
           worldContext.controlledActorDirectCombatStatObservations),
+        currentStatusObservations: stableValue(
+          worldContext.controlledActorRuntimeState.currentStatusObservations),
         unobservedPrivateDimensions: stableValue(
           worldContext.controlledActorUnobservedPrivateDimensions)
       };
+      const teammateObservations = (worldContext.controlledActorTeammates || []).map(teammate => ({
+        unitRef: teammate.ref,
+        side: teammate.side,
+        slot: teammate.slot,
+        publicState: stableValue(teammate.publicState),
+        currentPrivateProfile: stableValue(teammate.currentPrivateProfile),
+        directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
+        directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
+        currentStatusObservations: stableValue(teammate.currentStatusObservations),
+        unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions)
+      }));
       const opponentObservations = opponents.map((opponent, opponentIndex) => {
         const alternative = selected[opponentIndex];
         return {
@@ -1320,6 +1381,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           currentPrivateProfile: stableValue(opponent.currentPrivateProfile),
           directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
+          currentStatusObservations: stableValue(opponent.currentStatusObservations),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
           selectedAlternative: stableValue({
@@ -1329,7 +1391,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             assumption: alternative.assumption,
             profileValues: alternative.profileValues,
             missingEngineFields: alternative.missingEngineFields,
+            profileComplete: alternative.profileComplete,
             simulatable: alternative.simulatable,
+            simulatableReason: alternative.simulatableReason,
             evidenceRefs: alternative.evidenceRefs
           })
         };
@@ -1342,7 +1406,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorObservation,
         controlledActorProfile,
         controlledActorSkillInventory,
+        teammates: teammateObservations,
         opponents: opponentObservations,
+        r173EngineStateProjection: engineStateProjection,
         alternatives,
         actorProfiles,
         assumptions
@@ -1392,6 +1458,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorProfileEvidenceRevision: worldContext.controlledActorProfileEvidenceRevision,
         controlledActorProfile,
         controlledActorSkillInventory,
+        engineStateProjection,
+        engineRosterReady: engineStateProjection.engineRosterReady,
+        scenarioReady: engineStateProjection.scenarioReady,
+        profileComplete,
         sourceEvidenceSha256: worldContext.sourceEvidenceSha256,
         evidenceRef: worldContext.evidenceRef,
         alternatives,
