@@ -22,10 +22,36 @@ function validateCandidateContinuationTrainingContract({
     'candidate-continuation rows must use the exact registered v5 provider, identity and feature order',
     'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH'
   );
+  const contractFields = [
+    'schema', 'target', 'labelSource', 'drawTreatment', 'receiptSchema',
+    'basePopulationContract', 'basePopulationContractSha256',
+    'featureProviderIdentity', 'featureProviderIdentitySha256', 'featureNames',
+    'utilityEvaluatorIdentity', 'rolloutConfigurationSha256',
+    'branchGrouping', 'minimumIndependentMatchClusters'
+  ].sort();
   if (!isRecord(populationContract)
+      || Object.keys(populationContract).sort().join('|') !== contractFields.join('|')
       || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v1'
+      || populationContract.target !== 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
+      || populationContract.labelSource !== 'r824_authenticated_terminal_state_outcome'
+      || populationContract.drawTreatment !== 'excluded_from_binary_fit_and_binary_metrics'
+      || populationContract.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
+      || populationContract.branchGrouping !== 'source_match_cluster_shared_across_candidate_branches_and_roots'
+      || !Number.isSafeInteger(populationContract.minimumIndependentMatchClusters)
+      || populationContract.minimumIndependentMatchClusters < 5
       || featureProvider !== CandidateContinuationFeatures.buildCandidateContinuationFeatures) {
     failBinding();
+  }
+  const utilityIdentity = populationContract.utilityEvaluatorIdentity;
+  if (!isRecord(utilityIdentity)
+      || Object.keys(utilityIdentity).sort().join('|') !== 'configSha256|id|version'
+      || typeof utilityIdentity.id !== 'string' || !utilityIdentity.id.trim()
+      || typeof utilityIdentity.version !== 'string' || !utilityIdentity.version.trim()
+      || typeof utilityIdentity.configSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(utilityIdentity.configSha256)
+      || typeof populationContract.rolloutConfigurationSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(populationContract.rolloutConfigurationSha256)) {
+    fail('candidate-continuation utility/rollout identity is malformed',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
   }
 
   const basePopulationContract = populationContract.basePopulationContract;
@@ -100,6 +126,11 @@ function createCandidateContinuationTrainingRow({
     featureProviderIdentitySha256,
     featureNames
   });
+  if (!same(populationContract.utilityEvaluatorIdentity, receipt.utilityEvaluatorIdentity)
+      || populationContract.rolloutConfigurationSha256 !== validated.rolloutConfigurationSha256) {
+    fail('candidate-continuation utility/rollout identity differs from the authenticated R824 receipt',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
+  }
   if (validated.syntheticOnly) {
     fail('synthetic R824 continuation receipts are fixtures and cannot create training rows',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
