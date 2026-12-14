@@ -253,7 +253,7 @@ function worldDescriptor(value, index, beliefProvider, decisionPoint) {
   // actor combat operands, so no caller may fill these gaps with assumptions.
   const syntheticScenario = isRecord(value.scenario)
     && value.scenario.syntheticOnly === true
-    && !isRecord(value.worldIdentity);
+    && !isRecord(value.scenarioMaterializationIdentity);
   const missingEngineFields = Array.isArray(value.controlledActorProfile?.missingEngineFields)
     ? value.controlledActorProfile.missingEngineFields.slice()
     : null;
@@ -280,7 +280,7 @@ function worldDescriptor(value, index, beliefProvider, decisionPoint) {
   let evidenceSha256;
   let provenance;
 
-  if (isRecord(value.worldIdentity)) {
+  if (isRecord(value.worldIdentity) && !syntheticScenario) {
     exactKeys(value.worldIdentity, [
       'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
       'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
@@ -431,15 +431,44 @@ function worldDescriptor(value, index, beliefProvider, decisionPoint) {
     evidenceRef = requiredText(value.evidenceRef, `worlds[${index}].evidenceRef`);
     evidenceSha256 = requiredDigest(value.evidenceSha256, `worlds[${index}].evidenceSha256`);
     worldStateSha256 = R173.hashJson(value.scenario.initialState);
+    const syntheticKnownnessSha256 = value.knownnessSha256 == null
+      ? null
+      : requiredDigest(value.knownnessSha256, `worlds[${index}].knownnessSha256`);
+    let syntheticBeliefProviderIdentity = clone(beliefProvider);
+    if (isRecord(value.worldIdentity)) {
+      exactKeys(value.worldIdentity, [
+        'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
+        'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
+      ], `worlds[${index}].worldIdentity`);
+      const identity = value.worldIdentity;
+      const identityProvider = validateIdentity(identity.beliefProviderIdentity,
+        ['id', 'version', 'configSha256', 'sourceSha256'],
+        `worlds[${index}].worldIdentity.beliefProviderIdentity`);
+      const identityKnownnessSha256 = requiredDigest(identity.knownnessSha256,
+        `worlds[${index}].worldIdentity.knownnessSha256`);
+      const reconciles = identity.worldId === worldId
+        && requiredDigest(identity.worldStateSha256, `worlds[${index}].worldIdentity.worldStateSha256`) === worldStateSha256
+        && identity.evidenceClass === evidenceClass
+        && identity.evidenceRef === evidenceRef
+        && requiredDigest(identity.evidenceSha256, `worlds[${index}].worldIdentity.evidenceSha256`) === evidenceSha256
+        && identityKnownnessSha256 === syntheticKnownnessSha256
+        && R173.hashJson(identityProvider) === R173.hashJson(beliefProvider);
+      if (!reconciles) {
+        const error = new Error(`worlds[${index}] worldIdentity does not reconcile with the test-only scenario, knownness and provider inputs`);
+        error.code = 'R824_SYNTHETIC_WORLD_IDENTITY_MISMATCH';
+        throw error;
+      }
+      syntheticBeliefProviderIdentity = identityProvider;
+    }
     provenance = {
       source: 'synthetic_r173_test_scenario',
       worldId,
       worldStateSha256,
-      knownnessSha256: null,
+      knownnessSha256: syntheticKnownnessSha256,
       evidenceClass,
       evidenceRef,
       evidenceSha256,
-      beliefProviderIdentity: clone(beliefProvider),
+      beliefProviderIdentity: syntheticBeliefProviderIdentity,
       decisionPointIdentity: clone(decisionPoint),
       scenarioMaterializationIdentity: null,
       scenarioSha256: R173.hashJson(value.scenario),

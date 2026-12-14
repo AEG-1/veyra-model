@@ -288,11 +288,15 @@ try {
   });
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === 2));
   assert.ok(result.evaluation.worldCells.filter(cell => cell.worldId === 'world-a')
-    .every(cell => cell.knownnessSha256 === DIGEST('7')
+    .every(cell => !Object.hasOwn(cell, 'knownnessSha256')
       && cell.worldStateSha256 === worlds[0].worldStateSha256));
   assert.ok(result.evaluation.worldCells.filter(cell => cell.worldId === 'world-b')
-    .every(cell => cell.knownnessSha256 === DIGEST('8')
+    .every(cell => !Object.hasOwn(cell, 'knownnessSha256')
       && cell.worldStateSha256 === runner.hashJson(worlds[1].scenario.initialState)));
+  assert.ok(result.diagnostics.worldProvenance.filter(world => world.worldId === 'world-a')
+    .every(world => world.knownnessSha256 === DIGEST('7')));
+  assert.ok(result.diagnostics.worldProvenance.filter(world => world.worldId === 'world-b')
+    .every(world => world.knownnessSha256 === DIGEST('8')));
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true && row.completedPlies <= 8)));
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[0].candidateHandle,
   'candidate:0');
