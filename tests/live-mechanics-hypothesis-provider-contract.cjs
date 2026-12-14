@@ -270,10 +270,44 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     { name: 'missing target key', mutate: row => { delete row.target.key; } },
     { name: 'unmapped actor key', mutate: row => { row.actor.key = 'ally:5'; } },
     { name: 'unmapped target key', mutate: row => { row.target.key = 'ally:5'; } },
+    {
+      name: 'mapped protector missing from roster',
+      mapping: map => { map['absent-protector'] = 'ally:5'; },
+      mutate: row => { row.actor.key = 'ally:5'; }
+    },
+    {
+      name: 'mapped recipient missing from roster',
+      mapping: map => { map['absent-recipient'] = 'ally:6'; },
+      mutate: row => { row.target.key = 'ally:6'; }
+    },
+    {
+      name: 'mapped opposite-side protector',
+      addRoster: [{ id: 'enemy-protector', side: 'enemy', hp: 90, alive: true }],
+      mapping: map => { map['enemy-protector'] = 'ally:5'; },
+      mutate: row => { row.actor.key = 'ally:5'; }
+    },
+    {
+      name: 'mapped opposite-side recipient',
+      addRoster: [{ id: 'enemy-recipient', side: 'enemy', hp: 90, alive: true }],
+      mapping: map => { map['enemy-recipient'] = 'ally:5'; },
+      mutate: row => { row.target.key = 'ally:5'; }
+    },
+    {
+      name: 'nonliving mapped protector',
+      addRoster: [{ id: 'dead-protector', side: 'ally', hp: 0, alive: false }],
+      mapping: map => { map['dead-protector'] = 'ally:5'; },
+      mutate: row => { row.actor.key = 'ally:5'; }
+    },
+    {
+      name: 'nonliving mapped recipient',
+      addRoster: [{ id: 'dead-recipient', side: 'ally', hp: 0, alive: false }],
+      mapping: map => { map['dead-recipient'] = 'ally:5'; },
+      mutate: row => { row.target.key = 'ally:5'; }
+    },
     { name: 'same actor and recipient', mutate: row => { row.target.key = 'ally:1'; } },
     { name: 'invalid actor side', mutate: row => { row.actor.side = 'neutral'; } },
     { name: 'invalid target side', mutate: row => { row.target.side = 'neutral'; } },
-    { name: 'opposite-side target', mutate: row => { row.target.side = 'enemy'; } },
+    { name: 'opposite-side target label', mutate: row => { row.target.side = 'enemy'; } },
     { name: 'missing source log row', removeLog: true },
     { name: 'non-support source log row', sourceKind: 'status' },
     { name: 'log outside current cursor', mutate: row => { row.logId = 43; } }
@@ -281,6 +315,10 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 
   for (const testCase of invalidIdentityCases) {
     const evidence = structuredClone(eventEvidence);
+    const currentRoster = structuredClone(input.currentRoster);
+    const mapping = { ...nativeIdToBattleKey, ...(testCase.mapEntries || {}) };
+    if (testCase.addRoster) currentRoster.push(...structuredClone(testCase.addRoster));
+    if (testCase.mapping) testCase.mapping(mapping);
     evidence.cursor.lastLogId = 42;
     evidence.logRows.push({
       logId: 42,
@@ -304,7 +342,8 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       }
     };
     const result = buildLiveMechanicsHypothesisSet({
-      ...input, eventEvidence: evidence, decisionModule
+      ...input, currentRoster, nativeIdToBattleKey: mapping,
+      eventEvidence: evidence, decisionModule
     });
     assert.equal(result, null,
       testCase.name + ': no partial Aegis/Party AP world set may escape');
@@ -321,7 +360,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
       }
     });
     assert.throws(() => session({
-      ...input, eventEvidence: evidence
+      ...input, currentRoster, nativeIdToBattleKey: mapping, eventEvidence: evidence
     }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
       && error.coverageFailure === 'aegis_event_identity_unresolved',
     testCase.name + ': the stateful session must fail closed on the same invalid event');
