@@ -171,15 +171,42 @@ assert.equal(rootProvided.evidence, FIXTURE_EVIDENCE);
 assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
 assert.equal(rootProvided.actions.length, 3,
   'the same exact Slash action is available against each living opposing target');
-const rootCandidates = runner.validateActionSet(
-  scenarios[0].initialState,
-  actorId,
-  rootProvided
-);
+const legalActionProviderIdentity = {
+  id: 'r824-test-local-synthetic-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
+};
+
+// R824's maintained runner prepares the scheduled root actor before it
+// enumerates the forced-root legal actions. Build the consumer decision point
+// from that exact post-preparation state/action set rather than the raw
+// scenario roster, whose legality evidence is intentionally stale at this
+// boundary.
+const rootPreflight = runner.runCounterfactualActionComparison({
+  scenarios: [scenarios[0]],
+  legalActionsProvider,
+  opponentPolicy: actions => actions[0],
+  opponentPolicyId: 'r824-test-root-preflight',
+  opponentPolicyVersion: 'v1',
+  opponentPolicyConfigHash: DIGEST('r824-test-root-preflight'),
+  legalActionProviderId: legalActionProviderIdentity.id,
+  legalActionProviderConfigHash: legalActionProviderIdentity.configSha256,
+  continuationPolicy: 'material_baseline',
+  informationMode: 'full_information_diagnostic',
+  perspectiveSide: 'ally',
+  searchPlies: 2,
+  nodeBudget: 1,
+  maxPlies: 32,
+  maxCandidates: 32,
+  maxTotalBranches: 256
+});
+assert.equal(rootPreflight.decisions.length, 1);
+const rootPreflightDecision = rootPreflight.decisions[0];
+const rootState = { combatants: rootPreflightDecision.rootDecisionState };
+const rootCandidates = rootPreflightDecision.rootLegalActions;
 assert.equal(rootCandidates.length, 3);
 assert.ok(rootCandidates.every(action => action.skill === rootSkill));
 assert.ok(rootCandidates.every(action => action.tokenTransition == null));
-const rootState = { combatants: scenarios[0].initialState };
 const decisionCursor = { turnNo: 1, actionIndex: 0, eventOrder: 0 };
 const decisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
   state: rootState,
@@ -204,11 +231,6 @@ const worlds = scenarios.map((scenario, index) => {
     evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
   };
 });
-const legalActionProviderIdentity = {
-  id: 'r824-test-local-synthetic-legal-actions',
-  version: 'v1',
-  configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
-};
 const lowestTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-lowest-health-target',
   version: 'r376-synthetic-fixture',
