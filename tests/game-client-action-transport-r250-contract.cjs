@@ -5199,9 +5199,29 @@ async function main() {
     assert.equal(slashActions.length, 5,
       'the same current-viewer inventory retains the independently legal enemy Slash partition');
 
+    // The R244 current-viewer adapter deliberately does not synthesize
+    // attack-stat/Chaos channels. Supply explicit test-only mechanics inputs
+    // here solely to make the resolved Slash sibling scoreable; these values
+    // are not part of the source response and are not candidate-evidence data.
+    const strategyRoster = bridge.roster.map(unit => ({
+      ...unit,
+      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+      chaosMarks: 0,
+      attackCore: 100,
+      attackEquipment: 0,
+      petAttackContribution: 0,
+      defenseCore: 100,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      critChance: 0,
+      retaliationCritChance: 0,
+      evadeChance: 0
+    }));
     let unresolvedHealResolverCalls = 0;
     const mixedDecision = StrategicPolicyRuntime.chooseMechanicsMove({
-      state: { combatants: bridge.roster },
+      state: { combatants: strategyRoster },
       actorId: bridge.actorId,
       legalActions,
       actionResolvers: {
