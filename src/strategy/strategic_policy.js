@@ -2173,6 +2173,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
     summary: {
       schema: STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+      chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
       aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
       probabilitiesAssigned: false,
       worldInventoryComplete: evaluation.worldInventory.complete,
