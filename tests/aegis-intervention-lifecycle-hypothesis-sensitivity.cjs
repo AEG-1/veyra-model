@@ -1488,5 +1488,53 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     'rejecting the Proxy leaves its underlying recipient ledger untouched');
 }
 
+{
+  // A plain Engine-owned combatant can still be tampered with through a
+  // Proxy-wrapped nested ledger. The trap runs during row validation, after
+  // the first recipient has already passed validation, so the batch must
+  // reject the unowned ledger before reading it or writing any staged row.
+  const world = cloneWorld('aegis-batch-commit-rejects-proxy-ledger');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  const firstLedgerBefore = firstRecipient.aegisProtections;
+  const firstSnapshotBefore = structuredClone(firstLedgerBefore);
+  assert.equal(Object.isFrozen(firstLedgerBefore), true,
+    'Engine-owned Aegis ledger snapshots are immutable');
+  assert.ok(firstLedgerBefore.every(link => Object.isFrozen(link)),
+    'Engine-owned Aegis link records are immutable');
+
+  const batch = SourceEffects.prepareAegisProtectionBatch(
+    [firstRecipient, laterRecipient],
+    world.protector,
+    { sacredOathExtended: false }
+  );
+  let nestedLedgerTrapCalls = 0;
+  const untrustedLedger = new Proxy(laterRecipient.aegisProtections, {
+    get(target, key, receiver) {
+      if (key === 'length') {
+        nestedLedgerTrapCalls += 1;
+        firstRecipient.aegisProtections = [{
+          protectorId: 'concurrent-owner',
+          actionsRemaining: 2,
+          sacredOathExtended: false,
+          source: AEGIS
+        }];
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  laterRecipient.aegisProtections = untrustedLedger;
+
+  assert.throws(() => batch.commit(),
+    error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+    'commit rejects a replaced, unowned nested ledger before reflecting over it');
+  assert.equal(nestedLedgerTrapCalls, 0,
+    'the untrusted nested Proxy never gets a chance to mutate the earlier validated row');
+  assert.strictEqual(firstRecipient.aegisProtections, firstLedgerBefore,
+    'failed commit preserves the earlier recipient ledger identity');
+  assert.deepEqual(firstRecipient.aegisProtections, firstSnapshotBefore,
+    'failed commit preserves the earlier recipient ledger contents');
+}
+
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');
 console.log(JSON.stringify(report, null, 2));
