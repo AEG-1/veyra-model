@@ -506,6 +506,60 @@ for (const [name, overrides, expectedCode] of [
     'active Mana Shield overlap must fail during preflight before any exchange participant mutates');
 }
 
+// A generic shield has no source ledger from which Oathshield absorption
+// priority can be derived. Reject the direct helper before changing either
+// the recipient aggregate/layer or the owner's cooldown.
+{
+  const owner = fighter('oathshield-generic-overlap-owner', 'ally');
+  const recipient = fighter('oathshield-generic-overlap-recipient', 'ally');
+  recipient.shield = 25;
+  const before = structuredClone([owner, recipient]);
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+      && error.unitId === recipient.id
+      && error.layers.includes('oathshield')
+      && error.layers.includes('other')
+      && error.otherShieldRemaining === 25);
+  assert.deepEqual([owner, recipient], before,
+    'generic overlap rejection must not mutate the owner cooldown or recipient shield ledger');
+}
+
+// Exercise the real resolveAttack -> Oathshield preflight path. A named ally
+// recipient with generic shield must not receive a new source-owned layer and
+// must not leave the target Stunned when the shield priority is unresolved.
+{
+  const eventKey = 'stun-oathshield-generic-overlap-engine';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  ally.shield = 25;
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey,
+    rng: new api.triggers.RandomStream(55010),
+    procConfig: [{
+      name: 'stun-oathshield-generic-overlap',
+      chance: 1,
+      effect: 'stun',
+      duration: 2,
+      oathshieldRate: 0.12,
+      oathshieldRecipientId: ally.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null,
+    riderOutcomes: {}
+  }), error => error.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+    && error.unitId === ally.id
+    && error.layers.includes('oathshield')
+    && error.layers.includes('other')
+    && error.otherShieldRemaining === 25);
+  assert.deepEqual([attacker, defender, ally], before,
+    'the Engine owner-turn preview must reject generic Oathshield overlap before any exchange participant mutates');
+}
+
 
 {
   const eventKey = 'stun-oathshield-black-sky-immediate-rain';
