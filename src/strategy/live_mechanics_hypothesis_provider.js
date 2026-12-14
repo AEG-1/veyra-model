@@ -186,23 +186,28 @@ function buildLiveMechanicsHypothesisSet({
   // visible as unmodeled mechanics instead of inventing a finite clock range.
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
-  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale) {
+  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
+    disposition = 'unbounded_application_or_refresh_clock') {
     const key = mechanic + ':' + recipientId;
     let unmodeled = unmodeledByMechanicRecipient.get(key);
     if (!unmodeled) {
       unmodeled = {
         mechanic,
         recipientId,
-        disposition: 'unbounded_application_or_refresh_clock',
+        disposition,
         rationale,
         eventLogIds: [],
         evidenceRefs: []
       };
       unmodeledByMechanicRecipient.set(key, unmodeled);
+    } else if (unmodeled.disposition !== disposition) {
+      // Do not merge contradictory uncertainty classes under one event bucket.
+      return false;
     }
     if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
     const evidenceRef = liveRef(matchId, logId);
     if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
+    return true;
   }
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
@@ -218,6 +223,7 @@ function buildLiveMechanicsHypothesisSet({
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
+        || row.effect === 'Judgment Seal'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -251,7 +257,8 @@ function buildLiveMechanicsHypothesisSet({
     // row could be either Poison or Bleed, fail closed rather than classifying
     // it as an unrelated status and scoring a partial response.
     if (effectSource?.status === 'ambiguous_multiple_fields') return null;
-    if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
+    if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn'
+        && row.effect !== 'Judgment Seal') continue;
     if (effectSource?.status !== 'single_field'
         || !['effect', 'curse', 'status'].includes(effectSource.field)
         || effectSource.fieldState !== 'nonempty_string'
@@ -279,6 +286,18 @@ function buildLiveMechanicsHypothesisSet({
       // do not manufacture a finite Burn world from its application duration.
       recordUnmodeledMechanic('Burn', recipientId, row.logId,
         'The Engine applies Burn with max(existing burnTurns, applied duration) and updates burnDamagePenaltyActive/burnActionPending together. The current R244 response projection does not bind all three Burn state fields, so this application/refresh cannot bound the prior clock or latch state; no finite counterfactual range is emitted.');
+      continue;
+    }
+
+    if (row.effect === 'Judgment Seal') {
+      // The Engine currently models Judgment Seal as a one-turn source-owned
+      // damage_taken modifier consumed on the applier's next action. R173
+      // quarantines a cross-unit instance when that applier is defeated first:
+      // the live post-death expiry rule is unresolved. The application event
+      // therefore remains evidence only, not a finite clock or death cleanup.
+      recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
+        'The Engine models Judgment Seal as a one-turn source-owned damage_taken modifier consumed on the applier next action. If that applier is defeated before acting, R173 marks cross-unit owner-expiry unresolved; this event does not establish post-death cleanup or a finite recipient clock.',
+        'source_owned_clock_and_applier_death_lifetime_unresolved');
       continue;
     }
 
