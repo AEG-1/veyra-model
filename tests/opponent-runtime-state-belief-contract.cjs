@@ -572,6 +572,42 @@ function makeBelief(source, options = {}) {
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   }), /same R244 response, match, turn, log watermark, actor and side/);
+
+  // Equal match/turn/log/actor/side watermarks do not bind separate polls.
+  // This catches the subtle case where me.skills changes between two state
+  // polls without any new combat log or turn transition.
+  const olderPoll = payload();
+  const newerPoll = payload();
+  newerPoll.me.skills[0].name = 'Updated Slash Descriptor';
+  const olderNormalizedState = normalizeCurrentViewerState(olderPoll);
+  const newerNormalizedState = normalizeCurrentViewerState(newerPoll);
+  const newerObservationBatch = extractLiveCombatStatObservationsResearch246(
+    newerPoll, { sinceLogId: 3 }
+  );
+  const olderInventory = gameClientState.readNormalizedR244SkillInventoryObservation(
+    olderNormalizedState
+  );
+  const newerInventory = gameClientState.readNormalizedR244SkillInventoryObservation(
+    newerNormalizedState
+  );
+  assert.equal(olderInventory.matchId, newerInventory.matchId);
+  assert.equal(olderInventory.turnNo, newerInventory.turnNo);
+  assert.equal(olderInventory.lastLogId, newerInventory.lastLogId);
+  assert.equal(olderInventory.actorUnitKey, newerInventory.actorUnitKey);
+  assert.notEqual(olderInventory.skills[0].name, newerInventory.skills[0].name);
+
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1', side: 'ally',
+      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
+      r244NormalizedState: olderNormalizedState
+    },
+    observationBatch: newerObservationBatch,
+    providerSourceSha256: providerRow.sha256
+  }), /exact same source response object/,
+  'distinct same-watermark responses must not share a controlled skill snapshot');
 }
 
 {

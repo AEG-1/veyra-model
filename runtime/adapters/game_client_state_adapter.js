@@ -2,6 +2,7 @@
 'use strict';
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
@@ -1249,6 +1250,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       && Number.isSafeInteger(normalizedState.match.matchId)
       && Number.isSafeInteger(normalizedState.match.turnNo)
       && Number.isSafeInteger(normalizedState.stream.lastLogId)) {
+    SourceResponseIdentity.bindNormalizedR244State(normalizedState, payload);
     R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedState, Object.freeze({
       schemaVersion: '1.0.0',
       source: 'r244_normalized_me_skills',

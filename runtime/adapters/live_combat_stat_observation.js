@@ -2,6 +2,7 @@
 'use strict';
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 /**
  * Read-only ingestion of the live PvP state endpoint's action-formula snapshots.
@@ -558,7 +559,7 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const eventObservations = buildDetailedEventObservations(logRows, matchId);
   const rosterState = includeRosterState
     ? normalizeRosterState(payload, matchId, lastLogId, turnNo) : []; 
-  return {
+  const observationBatch = {
     schemaVersion: '1.2.0',
     source: SOURCE,
     matchId,
@@ -581,6 +582,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       rosterDisplayStateIsNotCombatStatProfile: true
     }
   };
+  SourceResponseIdentity.bindObservationR246Batch(observationBatch, payload);
+  return observationBatch;
 }
 
 function createLiveCombatStatObservationLedgerResearch246() {

@@ -2,6 +2,7 @@
 
 const { sha256Hex } = __require('src/core/sha256.js');
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
 const PROVIDER_VERSION = '1.6.0';
@@ -1206,10 +1207,13 @@ function buildOpponentRuntimeStateBelief({
   if (decisionPointIdentity != null && currentViewerBinding.actorId !== expectedNativeActorId) {
     throw new TypeError('R558 decision-point actorId must bind the R244 native Engine actor ID');
   }
+  const r244NormalizedState = currentViewerBinding.r244NormalizedState;
   const actorSkillInventoryObservation =
-    gameClientState.readNormalizedR244SkillInventoryObservation(
-      currentViewerBinding.r244NormalizedState
-    );
+    gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState);
+  if (actorSkillInventoryObservation != null
+      && !SourceResponseIdentity.areSameSourceResponse(r244NormalizedState, observationBatch)) {
+    throw new TypeError('controlled actor skill inventory and R246 observation batch must originate from the exact same source response object');
+  }
   const actorSkillInventory = normalizeCurrentActorSkillInventory(
     actorSkillInventoryObservation,
     {
