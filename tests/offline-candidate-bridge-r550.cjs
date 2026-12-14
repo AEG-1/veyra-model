@@ -154,6 +154,53 @@ assert.equal(complete.coverage.candidateAudit.candidateActionCount, 1);
 assert.match(complete.coverage.candidateAudit.rootReceiptSha256, /^[a-f0-9]{64}$/);
 assert.match(complete.coverage.candidateAudit.independentAuditSha256, /^[a-f0-9]{64}$/);
 
+// R550 must independently bind the R514 sibling rows to the R511 candidate
+// rows. The digest is an integrity check, not a signature: a re-addressed
+// Tier-1 receipt/audit pair must not pass merely by retaining matched=true and
+// the original row counts after both audit lists are altered.
+const exactReceipt = offlineProvider.decisionRootReceiptFactory({
+  roster: completeRoot.roster,
+  mode: completeRoot.binding.mode,
+  sideOrder: completeRoot.binding.sideOrder,
+  actorId: 'ally-paladin',
+  phase: 'counterfactual_root_preflight',
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  offlineActorLoadoutManifests: completeRoot.manifests,
+  initialCycleEligibleActorIds: completeRoot.binding.initialCycleEligibleActorIds
+});
+const exactAudit = offlineProvider.legalSiblingAuditFactory({
+  receipt: exactReceipt,
+  roster: completeRoot.roster,
+  mode: completeRoot.binding.mode,
+  offlineActorLoadoutManifests: completeRoot.manifests
+});
+const forgedAudit = structuredClone(exactAudit);
+const forgedSkillAudit = forgedAudit.perSkill.find(row => row.skillName === 'Judgment Bash');
+assert.equal(forgedSkillAudit.status, 'exact');
+assert.equal(forgedSkillAudit.matched, true);
+assert.equal(forgedSkillAudit.expected.length, 1);
+assert.equal(forgedSkillAudit.actual.length, 1);
+for (const row of [...forgedSkillAudit.expected, ...forgedSkillAudit.actual]) {
+  row.targetId = 'tampered-target';
+}
+delete forgedAudit.auditSha256;
+forgedAudit.auditSha256 = hashOfflineSelfPlayValueR500(forgedAudit);
+assert.throws(() => createR173LegalActionSetFromR514({
+  runtimeApi: api,
+  roster: completeRoot.roster,
+  actorId: 'ally-paladin',
+  mode: completeRoot.binding.mode,
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  receipt: exactReceipt,
+  audit: forgedAudit,
+  offlineActorLoadoutManifests: completeRoot.manifests
+}), error => error.code === 'R550_AUDIT_CANDIDATE_SET_MISMATCH',
+'R550 rejects a digest-valid R514 audit that no longer reproduces the R511 candidate target');
+
 // The reference-kit Slash entry is in the declared actor manifest, but its
 // resource/mode pairing is not independently established. Keep the exact
 // Judgment Bash sibling and expose Slash as unresolved, never as complete.
