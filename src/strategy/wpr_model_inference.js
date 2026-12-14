@@ -1104,6 +1104,28 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     fail('R824 receipt validator did not preserve original same-process receipt identity',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
   }
+  let continuationPolicyIdentity = null;
+  if (isReceiptV3) {
+    const receiptRolloutConfiguration = receipt.rolloutConfiguration;
+    const identity = receiptRolloutConfiguration?.continuationPolicyIdentity;
+    if (!isRecord(receiptRolloutConfiguration)
+        || sha256Hex(stable(receiptRolloutConfiguration)) !== rolloutConfigurationSha256
+        || !isRecord(identity)
+        || Object.keys(identity).sort().join('|') !== 'configSha256|id|version'
+        || receiptRolloutConfiguration.continuationPolicy !== 'actor_observable_policy'
+        || typeof identity.id !== 'string' || !identity.id.trim()
+        || typeof identity.version !== 'string' || !identity.version.trim()
+        || typeof identity.configSha256 !== 'string'
+        || !/^[a-f0-9]{64}$/i.test(identity.configSha256)) {
+      fail('R824 v3 receipt does not bind a versioned controlled-actor continuation policy identity',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE');
+    }
+    continuationPolicyIdentity = Object.freeze({
+      id: identity.id,
+      version: identity.version,
+      configSha256: identity.configSha256.toLowerCase()
+    });
+  }
   if (!['veyra.strategic_move.candidate_continuation_receipt.r824.v1',
     'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
     'veyra.strategic_move.candidate_continuation_receipt.r824.v3'].includes(receiptSchema)
@@ -1196,6 +1218,7 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     opponentPolicyIdentity,
     simulatorIdentity,
     rolloutConfigurationSha256,
+    continuationPolicyIdentity,
     continuationDecisionPointIdentity: immutableSnapshot(receipt.continuation.decisionPointIdentity),
     continuationCursor: immutableSnapshot(receipt.continuation.cursor),
     continuationObservationSha256: sha(receipt.continuation.observationSha256,
