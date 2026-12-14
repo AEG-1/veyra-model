@@ -664,6 +664,7 @@ function createCandidateContinuationReceipt({
   candidateIndex,
   rankedRow,
   trace,
+  traceDigests,
   legalActionsProvider,
   simulatorIdentity,
   rolloutConfiguration,
@@ -810,6 +811,17 @@ function createCandidateContinuationReceipt({
   // changes a non-JSON-native representation.
   const receiptRootAction = clone(rootAction);
   const receiptRootActionSha256 = R173.hashJson(receiptRootAction);
+  if (!isRecord(traceDigests)
+      || Object.keys(traceDigests).sort().join('|') !== 'terminalStateSha256|trajectorySha256') {
+    throw continuationReceiptError('R824_TRACE_DIGESTS_INVALID',
+      'continuation receipt requires the exact precomputed trajectory and terminal-state digests');
+  }
+  const trajectorySha256 = requiredDigest(
+    traceDigests.trajectorySha256, 'traceDigests.trajectorySha256'
+  );
+  const terminalStateSha256 = requiredDigest(
+    traceDigests.terminalStateSha256, 'traceDigests.terminalStateSha256'
+  );
   const payload = {
     schema: CONTINUATION_RECEIPT_SCHEMA,
     transferability: 'same_process_capability_only',
@@ -853,9 +865,9 @@ function createCandidateContinuationReceipt({
     rolloutConfiguration: clone(rolloutConfiguration),
     rolloutConfigurationSha256,
     utilityEvaluatorIdentity: clone(utilityEvaluatorIdentity),
-    trajectorySha256: R173.hashJson(events),
+    trajectorySha256,
     trajectoryEventCount: events.length,
-    terminalStateSha256: R173.hashJson(trace.finalState),
+    terminalStateSha256,
     continuation: {
       decisionPointIdentity: continuationDecisionPointIdentity,
       cursor: continuationCursor,
@@ -1324,6 +1336,12 @@ function runOpponentPolicyEnsemble({
           error.code = 'R824_CANDIDATE_OUTCOME_INCOMPLETE';
           throw error;
         }
+        // These large immutable branch structures feed both the issued receipt
+        // and the candidate outcome. Hash each exact object once per branch.
+        const traceDigests = {
+          trajectorySha256: R173.hashJson(trace.events),
+          terminalStateSha256: R173.hashJson(trace.finalState)
+        };
         const continuationResult = createCandidateContinuationReceipt({
           world,
           policy: descriptor,
@@ -1332,6 +1350,7 @@ function runOpponentPolicyEnsemble({
           candidateIndex: index,
           rankedRow: row,
           trace,
+          traceDigests,
           legalActionsProvider,
           simulatorIdentity,
           rolloutConfiguration,
@@ -1353,8 +1372,8 @@ function runOpponentPolicyEnsemble({
           complete: true,
           completedPlies: row.actionCount,
           terminal: true,
-          finalStateSha256: R173.hashJson(trace.finalState),
-          trajectorySha256: R173.hashJson(trace.events),
+          finalStateSha256: traceDigests.terminalStateSha256,
+          trajectorySha256: traceDigests.trajectorySha256,
           continuationReceipt: continuationResult.receipt,
           continuationReceiptStatus: continuationResult.receipt ? 'issued' : 'unavailable',
           continuationReceiptUnavailableReason: continuationResult.unavailableReason

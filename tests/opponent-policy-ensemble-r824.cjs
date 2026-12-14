@@ -249,6 +249,15 @@ DIGEST('3'),
 'candidate:1')];
 let invocation = 0;
 let omitFixtureCell = true;
+const realHashJson = runner.hashJson;
+const traceDigestHashCounts = new WeakMap();
+const observedTraceDigestInputs = [];
+runner.hashJson = value => {
+  if (traceDigestHashCounts.has(value)) {
+    traceDigestHashCounts.set(value, traceDigestHashCounts.get(value) + 1);
+  }
+  return realHashJson(value);
+};
 runner.runCounterfactualActionComparison = args => {
   invocation += 1;
   assert.equal(args.informationMode,
@@ -331,6 +340,12 @@ runner.runCounterfactualActionComparison = args => {
       ]
     };
   });
+  for (const trace of traces) {
+    for (const digestInput of [trace.events, trace.finalState]) {
+      traceDigestHashCounts.set(digestInput, 0);
+      observedTraceDigestInputs.push(digestInput);
+    }
+  }
   return {
     decisions: [{
       rootLegalActions: rootActions,
@@ -371,6 +386,11 @@ try {
   'each world-policy cell receives a fresh stateful policy instance');
   assert.equal(result.evaluation.schema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+  assert.equal(observedTraceDigestInputs.length,
+    result.evaluation.worldCells.length * rootActions.length * 2,
+    'every completed candidate branch exposes exactly its event-array and terminal-state digest inputs');
+  assert.ok(observedTraceDigestInputs.every(input => traceDigestHashCounts.get(input) === 1),
+    'each branch trajectory and terminal state must be SHA-256 hashed exactly once and reused by receipt and outcome');
   assert.equal(result.evaluation.worldCells.length,
   3);
   assert.deepEqual(result.evaluation.coverage,
@@ -1007,4 +1027,5 @@ try {
 } finally {
   runner.validateScenario = realValidateScenario;
   runner.runCounterfactualActionComparison = realRunComparison;
+  runner.hashJson = realHashJson;
 }
