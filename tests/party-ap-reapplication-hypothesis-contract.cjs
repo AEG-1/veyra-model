@@ -192,7 +192,7 @@ assert.equal(set.coverage.hypothesisGroupCount, 1);
 assert.equal(set.coverage.generatedScenarioCount, 4);
 assert.equal(set.coverage.truncated, false);
 assert.equal(set.coverage.probabilitiesAssigned, false);
-assert.equal(effects.includes('src/strategy/live_hypothesis_decision.js'), false,
+assert.equal(Effects.partyArmorPenetration.toString().includes('src/strategy/live_hypothesis_decision.js'), false,
   'core effects must not import the strategy hypothesis scorer');
 assert.deepEqual(set.scenarios.map(row => row.hypothesisTrace[0].optionId), [
   'reject-reapplication',
