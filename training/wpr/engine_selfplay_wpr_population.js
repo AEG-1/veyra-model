@@ -2410,7 +2410,7 @@
         const cellKey = canonicalSha({
           sourceMatchClusterId: row.sourceMatchClusterId,
           rootDecisionPointSha256: row.rootDecisionPointSha256,
-          worldId: world.worldId,
+          sourceWorldIdentitySha256: canonicalSha(world),
           opponentPolicyIdentity: opponent
         });
         let group = cells.get(cellKey);

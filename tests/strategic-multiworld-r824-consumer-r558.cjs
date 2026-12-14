@@ -337,8 +337,8 @@ assert.throws(() => WprInference.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
   receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
-}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_LABEL_UNAVAILABLE',
-'authentic R824 v1 receipts do not authenticate a terminal outcome label and cannot become supervised WPR rows');
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
+'authentic R824 v2 receipts carry a digest-bound terminal label, but synthetic fixtures still cannot create supervised WPR rows');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
