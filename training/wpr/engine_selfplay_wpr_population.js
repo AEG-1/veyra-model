@@ -2199,7 +2199,8 @@
     }
 
     function validateCandidateContinuationTrainingRows(rows, populationContract, {
-      allowSyntheticFixtures = false
+      allowSyntheticFixtures = false,
+      rowValidator = null
     } = {}) {
       const domain = validateCandidateContinuationPopulationContract(populationContract);
       if (!Array.isArray(rows) || !rows.length) fail('candidate-continuation rows are required',
@@ -2237,6 +2238,16 @@
             || row.receiptSchema !== CANDIDATE_CONTINUATION_RECEIPT_SCHEMA
             || typeof row.syntheticOnly !== 'boolean') {
           fail(label + ' schema/target/receipt contract is invalid', 'WPR_CONTINUATION_ROW_INVALID');
+        }
+        if (!row.syntheticOnly) {
+          if (typeof rowValidator !== 'function') {
+            fail(label + ' requires the exact loaded WPR module identity validator for a non-synthetic row',
+              'WPR_CONTINUATION_AUTHENTIC_ROW_VALIDATOR_REQUIRED');
+          }
+          if (rowValidator(row) !== row) {
+            fail(label + ' WPR row validator did not preserve same-process row identity',
+              'WPR_CONTINUATION_AUTHENTIC_ROW_IDENTITY_INVALID');
+          }
         }
         if (row.syntheticOnly) {
           syntheticFixtureCount++;

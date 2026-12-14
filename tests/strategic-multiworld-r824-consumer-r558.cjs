@@ -333,6 +333,12 @@ assert.equal(validatedWprContinuation.syntheticOnly, true,
   'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
 assert.deepEqual(validatedWprContinuation.continuationObservation,
   wprContinuationEntry.outcome.continuationReceipt.continuation.observation);
+assert.throws(() => WprInference.createCandidateContinuationTrainingRow({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_LABEL_UNAVAILABLE',
+'authentic R824 v1 receipts do not authenticate a terminal outcome label and cannot become supervised WPR rows');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: { ...wprContinuationEntry.outcome.continuationReceipt },
   expectedBindings: wprExpectedBindings,

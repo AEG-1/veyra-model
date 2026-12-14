@@ -1307,6 +1307,10 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   assert.equal(result.syntheticFixtureCount, 20);
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(rows, contract),
     error => error.code === 'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+  const callerAuthored = structuredClone(rows);
+  callerAuthored.forEach(row => { row.syntheticOnly = false; });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(callerAuthored, contract),
+    error => error.code === 'WPR_CONTINUATION_AUTHENTIC_ROW_VALIDATOR_REQUIRED');
   const missingBranch = rows.filter((row, i) => i !== 1);
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(missingBranch, contract, { allowSyntheticFixtures: true }),
     error => error.code === 'WPR_CONTINUATION_CANDIDATE_BRANCH_COVERAGE_INCOMPLETE');
