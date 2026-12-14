@@ -760,6 +760,129 @@ for (const setMode of ['reject', 'swallow']) {
   assert.equal(rawRow.turnsRemaining, 2);
 }
 
+// A hostile parent-field Set trap is bypassed by the verified own-data
+// replacement. Both false and true-without-storing traps must remain unused,
+// and the remaining tick must be committed exactly once.
+for (const setMode of ['reject', 'swallow']) {
+  const unit = makeCombatant({
+    id: 'frostfire-tick-parent-set-' + setMode,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  const originalEffects = [row];
+  unit.frostfireEffects = originalEffects;
+  let setCalls = 0;
+  const proxy = new Proxy(unit, {
+    set(target, key, value, receiver) {
+      if (key === 'frostfireEffects') {
+        setCalls += 1;
+        if (setMode === 'reject') return false;
+        return true;
+      }
+      return Reflect.set(target, key, value, receiver);
+    }
+  });
+  const hpBefore = unit.hp;
+  const events = tickFrostfireWhenDue(proxy);
+  assert.equal(setCalls, 0, setMode + ' parent Set trap must not be invoked');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].dealt, 50);
+  assert.equal(events[0].tickTurnsRemaining, 1);
+  assert.equal(unit.hp, hpBefore - 50);
+  const committedEffects = Object.getOwnPropertyDescriptor(unit, 'frostfireEffects').value;
+  assert.notStrictEqual(committedEffects, originalEffects);
+  assert.notStrictEqual(committedEffects[0], row);
+  assert.strictEqual(originalEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.equal(committedEffects[0].remainingDamage, 50);
+  assert.equal(committedEffects[0].turnsRemaining, 1);
+
+  const nextEvents = tickFrostfireWhenDue(proxy);
+  assert.equal(nextEvents.length, 1);
+  assert.equal(nextEvents[0].dealt, 50);
+  assert.equal(unit.hp, hpBefore - 100);
+  assert.equal(Object.getOwnPropertyDescriptor(unit, 'frostfireEffects').value.length, 0);
+  assert.equal(setCalls, 0);
+}
+
+// A rejecting or non-committing parent define-property trap is detected
+// before the first HP write and before the owner-start marker is consumed.
+for (const defineMode of ['reject', 'swallow']) {
+  const unit = makeCombatant({
+    id: 'frostfire-tick-parent-define-' + defineMode,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  const originalEffects = [row];
+  unit.frostfireEffects = originalEffects;
+  let defineCalls = 0;
+  const proxy = new Proxy(unit, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects') {
+        defineCalls += 1;
+        if (defineMode === 'reject') return false;
+        return true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  const hpBefore = unit.hp;
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && ['write_failure', 'not_committed'].includes(error.reason));
+  assert.equal(defineCalls, 1);
+  assert.equal(unit.hp, hpBefore, 'parent replacement failure must precede Frostfire damage');
+  assert.strictEqual(Object.getOwnPropertyDescriptor(unit, 'frostfireEffects').value, originalEffects);
+  assert.equal(originalEffects.length, 1);
+  assert.strictEqual(originalEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.strictEqual(unit.dotOwnerStartTicksApplied, false,
+    'failed parent replacement must not consume the owner-start marker');
+}
+
+// Inherited parent detection uses bounded prototype descriptors, not the
+// membership operator. A false-negative Proxy has trap cannot hide inherited
+// data or an accessor, and inherited getters remain uninvoked.
+for (const inheritedKind of ['data', 'accessor']) {
+  const unit = makeCombatant({
+    id: 'frostfire-tick-inherited-parent-' + inheritedKind,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  delete unit.frostfireEffects;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(unit));
+  Object.defineProperty(prototype, 'frostfireEffects', inheritedKind === 'data'
+    ? { configurable: true, value: [], writable: true }
+    : {
+      configurable: true,
+      get() { getterCalls += 1; return []; }
+    });
+  Object.setPrototypeOf(unit, prototype);
+  let hasCalls = 0;
+  const proxy = new Proxy(unit, {
+    has(target, key) {
+      if (key === 'frostfireEffects') {
+        hasCalls += 1;
+        return false;
+      }
+      return Reflect.has(target, key);
+    }
+  });
+  const hpBefore = unit.hp;
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && error.reason === 'missing_own_data');
+  assert.equal(hasCalls, 0, 'inherited detection must not invoke Proxy has');
+  assert.equal(getterCalls, 0, 'inherited accessor must not execute');
+  assert.equal(unit.hp, hpBefore);
+  assert.strictEqual(unit.dotOwnerStartTicksApplied, false);
+  assert.equal(unit.frostfireEffects, undefined);
+}
+
 // Any row accessor is rejected while building the detached data snapshot;
 // neither damage nor the owner-start marker is consumed.
 {
