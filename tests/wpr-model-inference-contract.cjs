@@ -125,7 +125,8 @@ function makeBoundModel(opponentId, configChar) {
     model,
     trainingRollouts,
     domainContract: domain,
-    method: 'platt'
+    method: 'platt',
+    trainingOptions: { epochs: 120, learningRate: 0.05, lambda: 0.01 }
   });
   const boundModel = R419.bindWprModelToPopulation({
     model,

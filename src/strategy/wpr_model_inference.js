@@ -486,7 +486,8 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
   if (!same(binding.trainingInitialStateClusters.slice().sort(), modelIdentity.trainingInitialStateClusters)
       || !same(binding.trainingInitialStateHashes.map(value => value.toLowerCase()).sort(),
         modelIdentity.trainingInitialStateHashes)
-      || !same(binding.trainingRootIdentities, modelIdentity.trainingRootIdentities)) {
+      || !same(binding.trainingRootIdentities, modelIdentity.trainingRootIdentities)
+      || (modelIdentity.trainerOptions && !same(binding.trainerOptions, modelIdentity.trainerOptions))) {
     fail('WPR calibration model-binding training provenance differs from the model',
       'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_MISMATCH');
   }
