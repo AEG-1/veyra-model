@@ -5,6 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const { createNativeActionTransition } = global.__require('src/core/native_transition.js');
+const { createNativeTurnLifecycle } = global.__require('src/core/native_turn_preparation.js');
 const { RandomStream: NativeRandomStream } = global.__require('src/core/random_triggers.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation.js');
 
@@ -463,6 +464,27 @@ for (const row of nativeManaShieldCases) {
   assert.equal(actual.result.uncertainty.some(item =>
     item.includes('proc resolution unresolved:Mana Shield fully-specified-activation')),
   false, 'a fully specified positive Mana Shield activation must remain a resolved Native outcome');
+}
+
+// Native owner-turn finalization must preserve the Engine's positive-residual
+// expiry boundary. The turn is otherwise well-formed; the only unresolved input
+// is the Mana Shield residual when its five-turn clock reaches zero.
+{
+  const actor = nativeManaShieldFighter('mana-native-residual-expiry-actor', 'ally');
+  const grant = api.effects.activateManaShield(actor, 120, 0.25, 1);
+  assert.equal(grant.status, 'activated');
+  assert.equal(actor.manaShieldLayer.remaining, 31);
+  actor.manaShieldLayer.turnsRemaining = 1;
+  actor.manaShieldTurns = 1;
+  actor.dotOwnerStartTicksApplied = true;
+  const before = structuredClone(actor);
+  const lifecycle = createNativeTurnLifecycle();
+  assert.throws(() => lifecycle.finalizeActorTurn([actor], actor.id), error =>
+    error.code === 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'
+      && error.manaShieldRemaining === 31,
+  'Native turn finalization must not delete or reclassify a positive Mana Shield residual at expiry');
+  assert.deepEqual(actor, before,
+    'unresolved Mana Shield residual expiry must reject before any owner-turn field mutates');
 }
 
 // The real Strategic Move consumer must abstain before ranking a legal action
