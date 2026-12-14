@@ -1393,6 +1393,39 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
 
 
 {
+{
+  const recipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-readonly-proxy-ledger-recipient'
+  }));
+  let nestedReads = 0;
+  const targetLedger = [{
+    protectorId: 'aegis-readonly-protector',
+    actionsRemaining: 2,
+    sacredOathExtended: true,
+    source: AEGIS
+  }];
+  const proxyLedger = new Proxy(targetLedger, {
+    get(target, key, receiver) {
+      if (key === 'length') nestedReads += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  Object.defineProperty(recipient, 'aegisProtections', {
+    value: proxyLedger, enumerable: true, configurable: false, writable: false
+  });
+  assert.throws(
+    () => SourceEffects.advanceAegisProtectionAction(
+      [recipient], 'aegis-readonly-protector'
+    ),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'a non-replaceable destination is rejected before nested ledger ownership inspection'
+  );
+  assert.equal(nestedReads, 0,
+    'the nested Proxy is not reflected over while rejecting a read-only destination');
+  assert.strictEqual(recipient.aegisProtections, proxyLedger,
+    'rejected read-only Proxy destination retains its ledger identity');
+}
+
   const inputLink = {
     protectorId: 'aegis-readonly-protector',
     actionsRemaining: 1,
