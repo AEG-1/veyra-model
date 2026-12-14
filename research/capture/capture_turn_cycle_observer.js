@@ -631,7 +631,8 @@ function buildCaptureTurnCycleLedgerResearch439(bundle) {
     fail('R439_CAPTURE_BUNDLE_INVALID', 'R439 requires an R247 capture bundle with a match manifest and resolved logs');
   }
   const tickLedger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
-  const ledger = buildTurnCycleLedgerFromRowsResearch439(bundle.logRows, bundle.manifest.roster || [], {
+  const ledger = buildTurnCycleLedgerFromRowsResearch439(
+    bundle.logRows, rosterEntriesFromCapture(bundle.manifest), {
     matchId: bundle.matchId,
     cursorGaps: bundle.cursorAudit?.gapRanges ?? [],
     conflictedLogIds: (bundle.conflicts || []).map(item => item.logId),
@@ -645,7 +646,8 @@ function buildCaptureTurnCycleLedgerResearch439(bundle) {
 function buildCaptureObservationTurnCycleBundleResearch439(records, options = {}) {
   const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247(records, options);
   const tickLedger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
-  const turnCycleLedger = buildTurnCycleLedgerFromRowsResearch439(bundle.logRows, bundle.manifest?.roster || [], {
+  const turnCycleLedger = buildTurnCycleLedgerFromRowsResearch439(
+    bundle.logRows, rosterEntriesFromCapture(bundle.manifest), {
     matchId: bundle.matchId,
     cursorGaps: bundle.cursorAudit?.gapRanges ?? [],
     conflictedLogIds: (bundle.conflicts || []).map(item => item.logId),
