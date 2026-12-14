@@ -649,8 +649,22 @@ async function main() {
   }
 
   let receivedStartOptions = null;
+  const pollerErrorCodes = [];
+  const diagnosticEngineApi = Object.assign({},engineApi,{
+    createGameClientAutoPlayer(options) {
+      return engineApi.createGameClientAutoPlayer({
+        ...options,
+        onError:error=>{
+          const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code)
+            ? error.code : 'UNCLASSIFIED_RUNTIME_ERROR';
+          pollerErrorCodes.push(code);
+          options.onError(error);
+        }
+      });
+    }
+  });
   const host = createVeyraBrowserShadowHost({
-    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    engineApi:diagnosticEngineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
     fetchImpl:async(url,options)=>{
       runtimeRequests.push({url,options});
       return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
@@ -686,7 +700,8 @@ async function main() {
   assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
   assert.equal(providerCalls,1,
     'the poller reaches the page-owned Engine input provider after a valid state read; result='
-      + JSON.stringify(results.at(-1) ?? null) + '; errors=' + JSON.stringify(errors));
+      + JSON.stringify(results.at(-1) ?? null) + '; hostErrors=' + JSON.stringify(errors)
+      + '; pollerErrorCodes=' + JSON.stringify(pollerErrorCodes));
   assert.equal(errors[0]?.code,'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED',
     'known maintained Engine error codes remain useful after diagnostic sanitization');
   clock=1350;
