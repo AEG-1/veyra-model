@@ -74,7 +74,57 @@
   
   const OMIT_JSON_VALUE = Symbol('omit-json-value');
 
-  function cloneOwnJsonValue(value, field, seen) {
+  function inheritedArraySlotExists(value, property, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch (_reflectionError) {
+    throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+      `${field} prototype chain could not be inspected`, {
+        field, path: field, present: false, valueType: 'reflection_error'
+      });
+  }
+  const seen = new Set([value]);
+  let depth = 0;
+  while (prototype !== null) {
+    if (seen.has(prototype)) {
+      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+        `${field} prototype chain contains a cycle`, {
+          field, path: field, present: false, valueType: 'prototype_cycle'
+        });
+    }
+    if (depth >= 128) {
+      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+        `${field} prototype chain exceeds the inspection limit`, {
+          field, path: field, present: false, valueType: 'prototype_depth_limit'
+        });
+    }
+    seen.add(prototype);
+    depth += 1;
+
+    let inherited;
+    try {
+      inherited = Object.getOwnPropertyDescriptor(prototype, property);
+    } catch (_reflectionError) {
+      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+        `${field} inherited slot could not be inspected`, {
+          field, path: field, present: false, valueType: 'reflection_error'
+        });
+    }
+    if (inherited) return true;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+        `${field} prototype chain could not be inspected`, {
+          field, path: field, present: false, valueType: 'reflection_error'
+        });
+    }
+  }
+  return false;
+}
+
+function cloneOwnJsonValue(value, field, seen) {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
     if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') {
@@ -95,7 +145,7 @@
         const itemField = `${field}[${index}]`;
         const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
         if (!descriptor) {
-          if (String(index) in value) {
+          if (inheritedArraySlotExists(value, String(index), itemField)) {
             throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
               `${itemField} must not be inherited`, {
                 field: itemField, path: itemField, present: false, valueType: 'inherited'
