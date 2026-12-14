@@ -1735,7 +1735,9 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       decisionEligibility: {
         eventCursorBindingsAccepted: false,
         exchangeScopedFeatureRowsExcluded: 0,
-        exchangeScopedFeatureRowsIncludedInPredictions: false
+        exchangeScopedFeatureRowsIncludedInPredictions: false,
+        decisionIneligibleFeatureRowsExcluded: 0,
+        decisionIneligibleFeatureRowsIncludedInPredictions: false
       },
       simulatorTrainingBinding: {
         modelVersion: 6,
@@ -1771,8 +1773,69 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   ]);
   assert.deepEqual(integratedWorldDecision.stateWpr.calibrationKinds, ['cluster_cross_fitted_platt']);
   assert.equal(integratedWorldDecision.stateWpr.liveSubmissionAuthorized, false);
+  assert.deepEqual(integratedWorldDecision.stateWpr.decisionEligibility, {
+    eventCursorBindingsAccepted: false,
+    exchangeScopedFeatureRowsExcluded: 0,
+    exchangeScopedFeatureRowsIncludedInPredictions: false,
+    decisionIneligibleFeatureRowsExcluded: 0,
+    decisionIneligibleFeatureRowsIncludedInPredictions: false
+  }, 'Strategic Move must retain the exact v1.6 decision-eligibility receipt from WPR');
   assert.equal(integratedWorldDecision.stateWpr.worldInventory.complete, false,
     'the joined decision must retain the upstream incomplete-world-inventory disposition');
+
+  const decisionIneligibleProjectionDecision = StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: makeStateWprEvaluation({
+      decisionEligibility: {
+        eventCursorBindingsAccepted: false,
+        exchangeScopedFeatureRowsExcluded: 2,
+        exchangeScopedFeatureRowsIncludedInPredictions: false,
+        decisionIneligibleFeatureRowsExcluded: 3,
+        decisionIneligibleFeatureRowsIncludedInPredictions: false
+      }
+    })
+  });
+  assert.equal(decisionIneligibleProjectionDecision.stateWpr.decisionEligibility
+    .decisionIneligibleFeatureRowsExcluded, 3,
+  'the planner must preserve the v1.6 count of diagnostic-only latest-exchange hypotheses excluded before prediction');
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: makeStateWprEvaluation({
+      decisionEligibility: {
+        eventCursorBindingsAccepted: false,
+        exchangeScopedFeatureRowsExcluded: 2,
+        exchangeScopedFeatureRowsIncludedInPredictions: false,
+        decisionIneligibleFeatureRowsExcluded: 3,
+        decisionIneligibleFeatureRowsIncludedInPredictions: true
+      }
+    })
+  }), /decision-ineligible hypotheses/,
+  'the planner must reject any WPR projection that admits diagnostic-only hypotheses');
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: makeStateWprEvaluation({
+      decisionEligibility: {
+        eventCursorBindingsAccepted: false,
+        exchangeScopedFeatureRowsExcluded: 2,
+        exchangeScopedFeatureRowsIncludedInPredictions: false,
+        decisionIneligibleFeatureRowsExcluded: -1,
+        decisionIneligibleFeatureRowsIncludedInPredictions: false
+      }
+    })
+  }), /decision-ineligible hypotheses/,
+  'the planner must reject an invalid v1.6 excluded-hypothesis count');
 
   const v7TrainingBinding = {
     modelVersion: 7,
