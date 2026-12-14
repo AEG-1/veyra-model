@@ -1593,6 +1593,139 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.deepEqual(evaluated.summary.workBudget,
     { maxCells: 256, maxCandidateOutcomes: 131072, maxRootCandidates: 512 });
 
+  // R558 v3 carries one simulator-issued continuation receipt or an explicit
+  // unavailable disposition for every candidate × world × policy outcome.
+  // This fixture keeps receipts unavailable while proving the planner consumes
+  // the v3 terminal utility grid without inventing a continuation forecast.
+  const v3UnavailableReason = 'NO_LATER_SAME_ACTOR_DECISION_WITHIN_HORIZON';
+  const v3UnavailableCells = worldCells.map(item => ({
+    ...item,
+    candidateOutcomes: item.candidateOutcomes.map(row => ({
+      ...row,
+      terminal: true,
+      continuationReceipt: null,
+      continuationReceiptStatus: 'unavailable',
+      continuationReceiptUnavailableReason: v3UnavailableReason
+    }))
+  }));
+  const v3MissingReceiptKeys = v3UnavailableCells.flatMap(item =>
+    item.candidateOutcomes.map(row => JSON.stringify([
+      item.worldId, item.opponentPolicyIdentity.id, item.opponentPolicyIdentity.version,
+      item.opponentPolicyIdentity.configSha256, row.candidateHandle, v3UnavailableReason
+    ]))).sort();
+  const v3Evaluation = makeEvaluation(v3UnavailableCells, {
+    schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
+    continuationReceiptCoverage: {
+      expectedReceiptCount: 8,
+      scheduledReceiptCount: 8,
+      completedCellReceiptCount: 8,
+      issuedReceiptCount: 0,
+      unavailableReceiptCount: 8,
+      omittedCellReceiptCount: 0,
+      notScheduledReceiptCount: 0,
+      missingReceiptKeys: v3MissingReceiptKeys,
+      complete: false
+    }
+  });
+  const v3Evaluated = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: v3Evaluation,
+    decisionPointIdentity: decisionPoint
+  });
+  assert.equal(v3Evaluated.summary.inputEvaluationSchema,
+    'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+  assert.deepEqual(v3Evaluated.summary.continuationReceiptCoverage, {
+    expectedReceiptCount: 8,
+    issuedReceiptCount: 0,
+    unavailableReceiptCount: 8,
+    omittedCellReceiptCount: 0,
+    notScheduledReceiptCount: 0,
+    complete: false
+  });
+  assert.equal(v3Evaluated.summary.probabilitiesAssigned, false);
+  assert.equal(v3Evaluated.chosenCandidateHandle, 'candidate:0',
+    'v3 may rank completed terminal rollouts without pretending an unavailable continuation receipt exists');
+
+  const fakeIssuedCells = v3UnavailableCells.map((item, cellIndex) => ({
+    ...item,
+    candidateOutcomes: item.candidateOutcomes.map((row, rowIndex) => {
+      if (cellIndex !== 0 || rowIndex !== 0) return row;
+      return {
+        ...row,
+        continuationReceipt: {
+          schema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v1',
+          rolloutConfiguration: {},
+          rolloutConfigurationSha256: '0'.repeat(64),
+          continuation: {
+            featureCutoff: 'pre_action_exclusive',
+            postDecisionOutcomeIncluded: false,
+            observation: {},
+            observationSha256: '0'.repeat(64),
+            cursor: {
+              rootDecisionCursor: decisionPoint.decisionCursor,
+              simulatedActionIndex: 1,
+              exclusiveEventOrder: 1,
+              sameActorDecisionIndex: 1,
+              actorId: decisionPoint.actorId,
+              side: decisionPoint.side
+            }
+          }
+        },
+        continuationReceiptStatus: 'issued',
+        continuationReceiptUnavailableReason: null
+      };
+    })
+  }));
+  const R173ForReceiptTest = global.__require('src/strategy/strategic_counterfactual_runner.js');
+  const fakeRolloutConfiguration = {};
+  const fakeReceipt = {
+    schema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v1',
+    rolloutConfiguration: fakeRolloutConfiguration,
+    rolloutConfigurationSha256: R173ForReceiptTest.hashJson(fakeRolloutConfiguration),
+    continuation: {
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false,
+      observation: {},
+      observationSha256: R173ForReceiptTest.hashJson({}),
+      cursor: {
+        rootDecisionCursor: decisionPoint.decisionCursor,
+        simulatedActionIndex: 1,
+        exclusiveEventOrder: 1,
+        sameActorDecisionIndex: 1,
+        actorId: decisionPoint.actorId,
+        side: decisionPoint.side
+      }
+    }
+  };
+  fakeIssuedCells[0].candidateOutcomes[0].continuationReceipt = fakeReceipt;
+  const fakeMissingReceiptKeys = fakeIssuedCells.flatMap(item =>
+    item.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'unavailable')
+      .map(row => JSON.stringify([
+        item.worldId, item.opponentPolicyIdentity.id, item.opponentPolicyIdentity.version,
+        item.opponentPolicyIdentity.configSha256, row.candidateHandle,
+        row.continuationReceiptUnavailableReason
+      ]))).sort();
+  const fakeIssuedEvaluation = makeEvaluation(fakeIssuedCells, {
+    schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
+    continuationReceiptCoverage: {
+      expectedReceiptCount: 8,
+      scheduledReceiptCount: 8,
+      completedCellReceiptCount: 8,
+      issuedReceiptCount: 1,
+      unavailableReceiptCount: 7,
+      omittedCellReceiptCount: 0,
+      notScheduledReceiptCount: 0,
+      missingReceiptKeys: fakeMissingReceiptKeys,
+      complete: false
+    }
+  });
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: fakeIssuedEvaluation,
+    decisionPointIdentity: decisionPoint,
+    verifiedRootActions: legalActions
+  }), error => error.code === 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE'
+    || error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+  'a caller-authored object must not acquire an R824 receipt capability by matching visible fields');
+
   // The real strategic planner consumes the same exact root state, actor and
   // ordered legal candidate list and returns its actual candidate only when
   // the cross-world ranking has a unique robust leader.
