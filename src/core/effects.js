@@ -2133,7 +2133,7 @@ function witchHuntOwnerTurn(owner, enemies) {
   if (enabledDescriptor.value !== true) return { events: [], marks: [] };
   if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
   const ownerSide = readWitchHuntOwnData(owner, 'side').value;
-  if (typeof ownerSide !== 'string' || !ownerSide.trim()) {
+  if (!['ally', 'enemy'].includes(ownerSide)) {
     witchHuntFieldError('side', 'invalid_value');
   }
   const ownerId = readWitchHuntOwnData(owner, 'id').value;
@@ -2147,7 +2147,7 @@ function witchHuntOwnerTurn(owner, enemies) {
     // A side mismatch is not proof of an opposing participant when the
     // source side itself is missing or malformed. Validate the identity
     // before admitting the target to this all-enemy mark transaction.
-    if (typeof side !== 'string' || !side.trim()) {
+    if (!['ally', 'enemy'].includes(side)) {
       witchHuntFieldError('side', 'invalid_value');
     }
     if (side !== ownerSide) eligible.push(target);
