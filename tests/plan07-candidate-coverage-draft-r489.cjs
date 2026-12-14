@@ -326,6 +326,15 @@ for (const cell of first.cells) {
         reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED',
         evidenceClass: 'outcome_model_only_not_candidate_set_completeness'
       });
+      assert.equal(row.reasonCode, 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN');
+      assert.notEqual(row.reasonCode, row.outcomeStatus.reasonCode,
+        'offline target-set completeness and event-time outcome are independent blockers');
+      assert.match(row.reason,
+        /offline R550 candidate bridge still reports target_set_input_unknown/);
+      assert.match(row.reason,
+        /R423 separately proves the current-viewer self or ally_alive target domain/);
+      assert.match(row.reason,
+        /R447 event-time pre-Poison multiplier gap remains a separate outcome-model blocker/);
       assert.equal(row.evidence.acceptedLiveLegality, false);
       assert.equal(row.evidence.completenessClaim, 'none');
       assert.ok(row.evidence.providerRefs.some(ref =>
