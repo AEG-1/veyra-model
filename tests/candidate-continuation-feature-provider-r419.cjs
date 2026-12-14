@@ -78,7 +78,7 @@ const observation = {
   ],
   publicHistory: [
     { type: 'attack_action', actorRef: 'ally:1', targetRef: 'enemy:1', skillName: 'Strike', damage: 18, turnNo: 5 },
-    { type: 'damage', actorRef: 'enemy:1', targetRef: 'ally:1', damage: 9, turnNo: 6 },
+    { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', skillName: 'Counter', damage: 9, turnNo: 6 },
     { type: 'native_action', actorRef: 'ally:1', targetRef: 'ally:1', skillName: 'Guard', heal: 4, turnNo: 7 }
   ],
   turn: { events: [], skippedActorRefs: [] }
