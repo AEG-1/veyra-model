@@ -787,10 +787,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding: makeCurrentViewerBinding(source),
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   });
@@ -837,16 +834,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
 {
   const emptySource = payload();
   emptySource.me.skills = [];
-  const emptyR244State = normalizeCurrentViewerState(emptySource);
+  const emptyCurrentViewerBinding = makeCurrentViewerBinding(emptySource);
   const emptyBatch = extractLiveCombatStatObservationsResearch246(emptySource, { sinceLogId: 3 });
   const emptySkillBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      r244NormalizedState: emptyR244State
-    },
+    currentViewerBinding: emptyCurrentViewerBinding,
     observationBatch: emptyBatch,
     providerSourceSha256: providerRow.sha256
   });
@@ -855,16 +848,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
 
   const missingSource = payload();
   delete missingSource.me.skills;
-  const missingR244State = normalizeCurrentViewerState(missingSource, { includeSkillInventory: false });
+  const missingCurrentViewerBinding = makeCurrentViewerBinding(missingSource, { includeSkillInventory: false });
   const missingBatch = extractLiveCombatStatObservationsResearch246(missingSource, { sinceLogId: 3 });
   const missingSkillBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      r244NormalizedState: missingR244State
-    },
+    currentViewerBinding: missingCurrentViewerBinding,
     observationBatch: missingBatch,
     providerSourceSha256: providerRow.sha256
   });
@@ -874,12 +863,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
 
   const forgedSource = payload();
   const forgedBatch = extractLiveCombatStatObservationsResearch246(forgedSource, { sinceLogId: 3 });
+  const forgedCurrentViewerBinding = makeCurrentViewerBinding(forgedSource, { includeSkillInventory: false });
   const forgedEnvelopeBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
+      ...forgedCurrentViewerBinding,
       skillInventoryObservation: makeActorSkillInventory()
     },
     observationBatch: forgedBatch,
@@ -894,7 +883,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const olderPoll = payload();
   const newerPoll = payload();
   newerPoll.me.skills[0].name = 'Updated Slash Descriptor';
-  const olderNormalizedState = normalizeCurrentViewerState(olderPoll);
+  const olderCurrentViewerBinding = makeCurrentViewerBinding(olderPoll);
+  const olderNormalizedState = olderCurrentViewerBinding.r244NormalizedState;
   const newerNormalizedState = normalizeCurrentViewerState(newerPoll);
   const newerObservationBatch = extractLiveCombatStatObservationsResearch246(newerPoll, { sinceLogId: 3 });
   const olderInventory = gameClientState.readNormalizedR244SkillInventoryObservation(olderNormalizedState);
@@ -907,11 +897,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.throws(() => buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      r244NormalizedState: olderNormalizedState
-    },
+    currentViewerBinding: olderCurrentViewerBinding,
     observationBatch: newerObservationBatch,
     providerSourceSha256: providerRow.sha256
   }), /exact same source response object/);
