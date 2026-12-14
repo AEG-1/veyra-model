@@ -101,7 +101,7 @@ function makePayload(formula, kind = 'attack') {
 }
 
 // Current combat-stat source state/value must come from one own descriptor
-// snapshot. Accessors are rejected without invoking the getter.
+// snapshot. Accessors are represented as unknown without invoking the getter.
 {
   const source = makePayload({});
   const unit = source.teams.ally.players_by_num['1'];
@@ -111,10 +111,13 @@ function makePayload(formula, kind = 'attack') {
   Object.defineProperty(unit, 'attack_core_effective', {
     configurable: true, enumerable: true, get: capturedGetter
   });
-  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
-    error => error?.code === 'R246_ROSTER_COMBAT_STAT_ACCESSOR_INVALID'
-      && error.path === 'teams.ally.players_by_num.1.attack_core_effective');
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
   assert.equal(getterCalls, 0, 'the direct-stat getter must never execute');
+  assert.equal(actor.combatStatFieldStates.attack_core_effective, 'accessor');
+  assert.ok(actor.combatStatFieldsPresent.includes('attack_core_effective'));
+  assert.equal(Object.hasOwn(actor.combatStatValues, 'attack_core_effective'), true);
+  assert.equal(actor.combatStatValues.attack_core_effective, undefined);
   assert.deepEqual(source.teams.ally.players_by_num['1'].key,
     before.teams.ally.players_by_num['1'].key);
   assert.deepEqual(
@@ -123,6 +126,87 @@ function makePayload(formula, kind = 'attack') {
   assert.deepEqual(
     Object.keys(source.teams.ally.players_by_num['1']).filter(key => key !== 'attack_core_effective').sort(),
     Object.keys(before.teams.ally.players_by_num['1']).sort());
+}
+
+// Public roster fields are also descriptor snapshots. Own and inherited getters
+// are never called, and the state/value pair comes from one descriptor read.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(raw));
+  Object.defineProperty(prototype, 'role', {
+    enumerable: true,
+    get() { getterCalls += 1; return 'inherited-role'; }
+  });
+  Object.setPrototypeOf(raw, prototype);
+  Object.defineProperty(raw, 'hp', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 77; }
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
+  assert.equal(getterCalls, 0);
+  assert.equal(actor.fieldStates.role, 'inherited');
+  assert.equal(Object.hasOwn(actor.fields, 'role'), false);
+  assert.equal(actor.fieldStates.hp, 'accessor');
+  assert.equal(Object.hasOwn(actor.fields, 'hp'), false);
+}
+
+// A changing descriptor for a public field is sampled once; there is no second
+// read through rawUnit[field] that can pair a different value with its state.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (property === 'hp' || property === 'tokens') {
+        throw new Error('public field getter path must not be used');
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'hp') {
+        descriptorReads += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads === 1 ? 88 : 999
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
+  assert.equal(descriptorReads, 1);
+  assert.equal(actor.fieldStates.hp, 'number_positive');
+  assert.equal(actor.fields.hp, 88);
+}
+
+// Token field state and values share the public-field descriptor snapshot.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'tokens') {
+        descriptorReads += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads === 1 ? 0 : 12
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
+  assert.equal(descriptorReads, 1);
+  assert.equal(actor.tokenFieldStates.tokens, 'number_zero');
+  assert.equal(actor.fields.tokens, 0);
 }
 
 // A changing Proxy descriptor is sampled exactly once; source state and value
