@@ -34,7 +34,7 @@ function makeUnit(id, side, options = {}) {
     resource: options.resource ?? 0,
     resourceMax: 100,
     tokens: options.tokens ?? 0,
-    tokensMax: 100,
+    tokensMax: options.tokensMax ?? 100,
     armorPenBuff: options.armorPenBuff ?? party,
     partyArmorPenBuff: party,
     partyArmorPenTurns: options.partyArmorPenTurns ?? 0,
