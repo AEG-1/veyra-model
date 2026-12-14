@@ -222,7 +222,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.19.0');
+  assert.equal(belief.provider.version, '1.20.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -587,7 +587,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(e1Conditional.exchangeFieldEvidence.petDefenseContribution.role, 'target');
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.6.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.7.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -768,6 +768,9 @@ function makeBeliefWithoutR244SkillInventory(source) {
   source.last_log_id = 6;
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const currentViewerBinding = makeCurrentViewerBinding(source);
+  assert.equal(Object.isFrozen(source), false, 'the caller-owned raw response is not frozen');
+  assert.equal(Object.isFrozen(source.new_logs[0].details), false,
+    'the nested caller-owned raw log payload is not frozen');
   const enemyRow = batch.rosterState.find(row => row.unitKey === 'enemy-key-1');
   assert.ok(enemyRow);
   assert.equal(Object.isFrozen(batch), true);
@@ -777,6 +780,11 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.throws(() => { batch.resourceObservations[0].before = 1; }, TypeError);
   assert.throws(() => { batch.logRows[0].kind = 'status'; }, TypeError);
   assert.notStrictEqual(batch.logRows[0].rawDetailsSnapshot, source.new_logs[0].details);
+  assert.notStrictEqual(batch.logRows[0].rawDetailsSnapshot.formula,
+    source.new_logs[0].details.formula,
+    'nested raw formula values are deeply detached rather than merely top-level copied');
+  assert.equal(Object.isFrozen(batch.logRows[0].rawDetailsSnapshot.formula), true,
+    'all nested detached log/formula data is immutable');
   source.teams.enemy.players_by_num['1'].hp = 7;
   source.new_logs[0].details.formula.attack_core_effective = 7;
   source.new_logs[2].details.formula.after = 1;
@@ -1850,7 +1858,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
 {
   const featureProjection = projectOpponentRuntimeStateFeatures(makeBelief(payload()));
   assert.equal(featureProjection.schema, FEATURE_SCHEMA);
-  assert.equal(featureProjection.schema, 'veyra.opponent_runtime_state_features.v1.6.0');
+  assert.equal(featureProjection.schema, 'veyra.opponent_runtime_state_features.v1.7.0');
   assert.equal(featureProjection.features.some(row =>
     String(row.field || '').includes('effectMemberObservations')), false,
   'new display provenance remains out of the frozen R558 feature projection');
