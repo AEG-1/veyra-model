@@ -201,6 +201,24 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
           evidenceClass:'cross_source_inference'
         }))
       ]
+    },
+    multiWorldAnalysis:{
+      schema:'r558_v2',
+      aggregation:'maximin_over_enumerated_cells',
+      probabilitiesAssigned:false,
+      worldInventoryComplete:true,
+      stateWorldCount:2,
+      knownnessDigestWorldCount:2,
+      opponentPolicyCount:3,
+      completedCellCount:6,
+      expectedCellCount:6,
+      candidateOutcomeCount:12,
+      gridComplete:true,
+      missingCellCount:0,
+      horizonPlies:4,
+      recommendationStatus:'conditional_robust_candidate',
+      qualification:'research_only_unqualified',
+      liveSubmissionAuthorized:false
     }
   },
   lastError:{code:'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',message:'PRIVATE_ACCOUNT_DETAIL'},
@@ -261,6 +279,24 @@ assert.deepEqual(renderedStatus.lastResult.selectedAction,{
 assert.deepEqual(renderedStatus.lastResult.requestOutcome,
   {status:'disabled',requestSent:false});
 assert.deepEqual(renderedStatus.lastResult.reconciliation,{status:'no_pending_submission'});
+assert.deepEqual(renderedStatus.lastResult.multiWorldAnalysis,{
+  schema:'r558_v2',
+  aggregation:'maximin_over_enumerated_cells',
+  probabilitiesAssigned:false,
+  worldInventoryComplete:true,
+  stateWorldCount:2,
+  knownnessDigestWorldCount:2,
+  opponentPolicyCount:3,
+  completedCellCount:6,
+  expectedCellCount:6,
+  candidateOutcomeCount:12,
+  gridComplete:true,
+  missingCellCount:0,
+  horizonPlies:4,
+  recommendationStatus:'conditional_robust_candidate',
+  qualification:'research_only_unqualified',
+  liveSubmissionAuthorized:false
+},'the installed panel renders the pre-sanitized bounded R558 planner summary');
 assert.deepEqual(renderedStatus.lastResult.hypothesisAnalysis,{
   status:'conditional_live_analysis',
   worldCount:3,
