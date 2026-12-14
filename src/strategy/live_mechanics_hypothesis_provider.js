@@ -7,6 +7,10 @@ function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
 
+function liveRosterRef(matchId, turnNo) {
+  return `live-response:${String(matchId)}:turn:${String(turnNo)}:roster`;
+}
+
 
 const PROJECTED_SOURCE_FIELD_STATES = new Set([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
@@ -521,7 +525,7 @@ function buildLiveMechanicsHypothesisSet({
       'The current-client attack/skill row is only a candidate Judgment Seal application event. It does not prove that the modifier was applied, expose a recipient/source-owned remaining clock, or establish expiry when the applier is defeated before acting; no finite recipient-state patch or death-cleanup rule is inferred.',
       actorId, 'application_and_source_owned_clock_unresolved');
   }
-  const unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
+  let unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
     .map(row => ({
       ...row,
       eventLogIds: row.eventLogIds.sort((a, b) => a - b),
@@ -543,6 +547,31 @@ function buildLiveMechanicsHypothesisSet({
     partyApReapplicationGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup();
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
+    // This code is emitted only after every required own-data field and the
+    // exact five-recipient partition have been validated. It is the one
+    // admissible result that proves Party AP is explicitly inactive.
+    if (error.code !== 'PARTY_AP_HYPOTHESIS_NO_ACTIVE_RECIPIENT') {
+      unmodeledMechanics.push({
+        mechanic: 'Party AP reapplication',
+        recipientId: actorId,
+        sourceActorId: actorId,
+        disposition: 'current_roster_baseline_unresolved',
+        rationale: 'The current same-response roster does not expose a complete, descriptor-safe five-recipient Party AP ledger. This is unknown state, not an explicitly inactive ledger; no Party AP worlds are generated.',
+        eventLogIds: [],
+        baselineSourcePaths: [
+          'currentRoster.sameSideLivingRecipients[*].id',
+          'currentRoster.sameSideLivingRecipients[*].side',
+          'currentRoster.sameSideLivingRecipients[*].alive',
+          'currentRoster.sameSideLivingRecipients[*].hp',
+          'currentRoster.sameSideLivingRecipients[*].armorPenBuff',
+          'currentRoster.sameSideLivingRecipients[*].partyArmorPenBuff',
+          'currentRoster.sameSideLivingRecipients[*].partyArmorPenTurns',
+          'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId',
+          'currentRoster.sameSideLivingRecipients[*].partyArmorPenSkipNextOwnerEnd'
+        ],
+        evidenceRefs: [liveRosterRef(matchId, turnNo)]
+      });
+    }
   }
   if (partyApReapplicationGroup) {
     const existingWorldCount = hypothesisGroups.reduce(
