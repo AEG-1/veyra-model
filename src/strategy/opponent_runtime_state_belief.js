@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.19.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.19.0';
+const PROVIDER_VERSION = '1.20.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.20.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -32,10 +32,11 @@ const CURRENT_STATUS_VALUE_TYPES = Object.freeze({
   reviveShieldTurns: 'nonnegative_safe_integer'
 });
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
-const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v2';
+const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v3';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
   'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
-  'hp', 'maxHP', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+  'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'advancedResourceName',
+  'tokens', 'tokensMax', 'reviveShieldAmount', 'reviveShieldTurns',
   'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
   'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
   'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
@@ -69,19 +70,19 @@ const CURRENT_PROFILE_SOURCE_FIELDS = Object.freeze({
 });
 
 const PUBLIC_FIELDS = Object.freeze([
-  { name: 'role', wire: 'role' },
-  { name: 'hp', wire: 'hp' },
-  { name: 'maxHP', wire: 'hpMax' },
-  { name: 'alive', wire: 'alive' },
-  { name: 'shield', wire: 'shield' },
-  { name: 'tokens', wire: 'tokens' },
-  { name: 'tokensMax', wire: 'tokensMax' },
-  { name: 'class', wire: 'advancedClassName' },
-  { name: 'classSlug', wire: 'advancedClassSlug' },
-  { name: 'resourceName', wire: 'advancedResourceName' },
-  { name: 'resource', wire: 'advancedResource' },
-  { name: 'resourceMax', wire: 'advancedResourceMax' },
-  { name: 'effects', wire: 'effects' }
+  { name: 'role', wire: 'role', sourceField: 'role', valueType: 'string' },
+  { name: 'hp', wire: 'hp', sourceField: 'hp', valueType: 'nonnegative_number' },
+  { name: 'maxHP', wire: 'hpMax', sourceField: 'hp_max', valueType: 'positive_number' },
+  { name: 'alive', wire: 'alive', sourceField: 'alive', valueType: 'boolean' },
+  { name: 'shield', wire: 'shield', sourceField: 'shield', valueType: 'nonnegative_number' },
+  { name: 'tokens', wire: 'tokens', sourceField: 'tokens', valueType: 'nonnegative_safe_integer' },
+  { name: 'tokensMax', wire: 'tokensMax', sourceField: 'tokens_max', valueType: 'positive_safe_integer' },
+  { name: 'class', wire: 'advancedClassName', sourceField: 'advanced_class_name', valueType: 'string' },
+  { name: 'classSlug', wire: 'advancedClassSlug', sourceField: 'advanced_class_slug', valueType: 'string' },
+  { name: 'resourceName', wire: 'advancedResourceName', sourceField: 'advanced_resource_name', valueType: 'string' },
+  { name: 'resource', wire: 'advancedResource', sourceField: 'advanced_resource', valueType: 'nonnegative_number' },
+  { name: 'resourceMax', wire: 'advancedResourceMax', sourceField: 'advanced_resource_max', valueType: 'positive_number' },
+  { name: 'effects', wire: 'effects', sourceField: 'effects', valueType: 'effects' }
 ]);
 
 const PRIVATE_UNOBSERVED_DIMENSIONS = Object.freeze([
@@ -335,6 +336,49 @@ function projectPublicEffectsFromR244Observation(observation) {
   };
 }
 
+function classifyPublicFieldRead(spec, read) {
+  if (!read.present) return { value: null, knownness: read.status };
+  if (read.status !== 'present') return { value: null, knownness: 'malformed_' + read.status };
+  const raw = read.value;
+  if (raw === undefined) return { value: null, knownness: 'explicit_undefined' };
+  if (raw === null) return { value: null, knownness: 'explicit_null' };
+
+  if (spec.valueType === 'string') {
+    if (typeof raw !== 'string') return { value: null, knownness: 'malformed_string_type' };
+    return raw.trim()
+      ? { value: raw, knownness: 'observed_nonempty_string' }
+      : { value: null, knownness: 'malformed_empty_string' };
+  }
+  if (spec.valueType === 'boolean') {
+    return typeof raw === 'boolean'
+      ? { value: raw, knownness: raw ? 'observed_boolean_true' : 'observed_boolean_false' }
+      : { value: null, knownness: 'malformed_boolean_type' };
+  }
+  if (['nonnegative_number', 'positive_number'].includes(spec.valueType)) {
+    if (typeof raw !== 'number') return { value: null, knownness: 'malformed_numeric_type' };
+    if (!Number.isFinite(raw)) return { value: null, knownness: 'malformed_non_finite_number' };
+    if (raw < 0) return { value: null, knownness: 'malformed_negative_number' };
+    if (spec.valueType === 'positive_number' && raw === 0) {
+      return { value: null, knownness: 'malformed_non_positive_number' };
+    }
+    return { value: raw, knownness: raw === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive' };
+  }
+  if (['nonnegative_safe_integer', 'positive_safe_integer'].includes(spec.valueType)) {
+    if (typeof raw !== 'number') return { value: null, knownness: 'malformed_numeric_type' };
+    if (!Number.isFinite(raw)) return { value: null, knownness: 'malformed_non_finite_number' };
+    if (!Number.isSafeInteger(raw)) return { value: null, knownness: 'malformed_unsafe_integer' };
+    if (raw < 0) return { value: null, knownness: 'malformed_negative_number' };
+    if (spec.valueType === 'positive_safe_integer' && raw === 0) {
+      return { value: null, knownness: 'malformed_non_positive_integer' };
+    }
+    return { value: raw, knownness: raw === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive' };
+  }
+  const value = safePublicValue(spec.name, raw);
+  return value === undefined
+    ? { value: null, knownness: 'malformed_public_value' }
+    : { value, knownness: classifyValue(raw) };
+}
+
 function projectCurrentPublicState(unit, effectMemberObservations) {
   const fields = ownField(unit, 'fields');
   const source = fields.present && fields.status === 'present' && isRecord(fields.value)
@@ -342,9 +386,15 @@ function projectCurrentPublicState(unit, effectMemberObservations) {
   const projected = {};
   for (const spec of PUBLIC_FIELDS) {
     let sourceField = spec.wire;
+    let sourcePathField = spec.sourceField;
     let read = ownField(source, sourceField);
-    if (spec.name === 'class' && (!read.present || read.value == null || read.value === '')) {
+    // Only an absent or explicitly blank class label falls back to role. An
+    // accessor/reflection failure is retained as malformed, never hidden by a
+    // second source field.
+    if (spec.name === 'class' && (!read.present
+        || (read.status === 'present' && (read.value === null || read.value === '')))) {
       sourceField = 'role';
+      sourcePathField = 'role';
       read = ownField(source, sourceField);
     }
 
@@ -359,25 +409,20 @@ function projectCurrentPublicState(unit, effectMemberObservations) {
         evidenceClass: isRecord(effectMemberObservations)
           ? effectMemberObservations.evidenceClass || 'unknown' : 'unknown',
         temporalScope: 'current_same_response_roster',
-        sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourceField,
+        sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourcePathField,
         memberCount: effects.memberCount,
         malformedMemberCount: effects.malformedMemberCount
       };
       continue;
     }
 
-    const knownness = !read.present ? read.status
-      : read.status !== 'present' ? 'malformed_' + read.status
-        : classifyValue(read.value);
-    const value = read.present && read.status === 'present'
-      ? safePublicValue(spec.name, read.value) : undefined;
+    const observation = classifyPublicFieldRead(spec, read);
     projected[spec.name] = {
-      value: value === undefined ? null : value,
-      knownness: value === undefined && knownness.startsWith('observed_')
-        ? 'malformed_public_value' : knownness,
+      value: observation.value,
+      knownness: observation.knownness,
       evidenceClass: 'observed_context',
       temporalScope: 'current_same_response_roster',
-      sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourceField
+      sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourcePathField
     };
   }
   return projected;
@@ -952,6 +997,34 @@ function makeR173EngineRosterProjection(actor) {
   const reviveShieldTurnsKnown = Boolean(reviveShieldTurnsRow
     && ['observed_numeric_zero', 'observed_numeric_positive'].includes(reviveShieldTurnsRow.knownness)
     && Number.isSafeInteger(reviveShieldTurnsRow.value) && reviveShieldTurnsRow.value >= 0);
+  const currentFieldEvidence = Object.fromEntries(
+    ['resource', 'resourceMax', 'resourceName', 'tokens', 'tokensMax'].map(field => {
+      const row = publicState[field] || {};
+      const value = row.value === undefined ? null : row.value;
+      const knownness = field === 'resourceName'
+        ? (typeof value === 'string' && value.trim() ? 'observed_nonempty_string'
+          : row.knownness || 'resource_name_not_observed')
+        : row.knownness || 'not_observed';
+      return [field, {
+        value, knownness, sourcePath: row.sourcePath || null,
+        temporalScope: row.temporalScope || 'current_same_response_roster'
+      }];
+    })
+  );
+  const resourceRow = currentFieldEvidence.resource;
+  const resourceMaxRow = currentFieldEvidence.resourceMax;
+  const tokensRow = currentFieldEvidence.tokens;
+  const tokensMaxRow = currentFieldEvidence.tokensMax;
+  const validCurrentNumber = row => Boolean(row
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(row.knownness)
+    && typeof row.value === 'number' && Number.isFinite(row.value) && row.value >= 0);
+  const validPositiveNumber = row => validCurrentNumber(row) && row.value > 0;
+  const validCurrentInteger = row => validCurrentNumber(row) && Number.isSafeInteger(row.value);
+  const validPositiveInteger = row => validCurrentInteger(row) && row.value > 0;
+  const resourcePairWithinMaximum = validCurrentNumber(resourceRow)
+    && validPositiveNumber(resourceMaxRow) && resourceRow.value <= resourceMaxRow.value;
+  const tokenPairWithinMaximum = validCurrentInteger(tokensRow)
+    && validPositiveInteger(tokensMaxRow) && tokensRow.value <= tokensMaxRow.value;
   const observed = {
     id: 'game-client:' + actor.side + ':' + encodeURIComponent(actor.slot),
     side: actor.side,
@@ -967,7 +1040,13 @@ function makeR173EngineRosterProjection(actor) {
     petDefenseRaw: profile.petDefenseRaw,
     hp: publicState.hp?.value,
     maxHP: publicState.maxHP?.value,
-    shield: publicState.shield?.value
+    shield: publicState.shield?.value,
+    resource: resourcePairWithinMaximum ? resourceRow.value : undefined,
+    resourceMax: resourcePairWithinMaximum ? resourceMaxRow.value : undefined,
+    advancedResourceName: typeof currentFieldEvidence.resourceName.value === 'string'
+      && currentFieldEvidence.resourceName.value.trim() ? currentFieldEvidence.resourceName.value : undefined,
+    tokens: tokenPairWithinMaximum ? tokensRow.value : undefined,
+    tokensMax: tokenPairWithinMaximum ? tokensMaxRow.value : undefined
   };
   const absentLayers = [
     'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
@@ -979,13 +1058,15 @@ function makeR173EngineRosterProjection(actor) {
   if (reviveShieldTurnsKnown) observed.reviveShieldTurns = reviveShieldTurnsRow.value;
   const missingNativeFields = R173_NATIVE_REQUIRED_FIELDS.filter(field => {
     const value = observed[field];
-    if (field === 'id' || field === 'side' || field === 'class') {
+    if (field === 'id' || field === 'side' || field === 'class' || field === 'advancedResourceName') {
       return typeof value !== 'string' || value.trim() === '';
     }
     if (field === 'position') return !Number.isSafeInteger(value) || value < 1 || value > 5;
-    if (field === 'chaosMarks' || field === 'reviveShieldTurns') {
+    if (field === 'chaosMarks' || field === 'reviveShieldTurns' || field === 'tokens') {
       return !Number.isSafeInteger(value) || value < 0;
     }
+    if (field === 'tokensMax') return !Number.isSafeInteger(value) || value <= 0;
+    if (field === 'resourceMax') return typeof value !== 'number' || !Number.isFinite(value) || value <= 0;
     return typeof value !== 'number' || !Number.isFinite(value) || value < 0;
   });
   const profileMissing = actor.currentPrivateProfile.missingEngineFields.slice();
@@ -1100,9 +1181,52 @@ function makeR173EngineRosterProjection(actor) {
     statusCoverage,
     engineStatusFields,
     nativeCombatant: {
-      schema: 'veyra.native_transition.combatant_contract.v1',
+      schema: 'veyra.native_transition.combatant_contract.v2',
       requiredFields: R173_NATIVE_REQUIRED_FIELDS.slice(),
-      missingFields: missingNativeFields
+      missingFields: missingNativeFields,
+      observedValues: Object.fromEntries(Object.entries(observed)
+        .filter(([, value]) => value !== undefined && value !== null)),
+      fieldEvidence: currentFieldEvidence,
+      sourceFieldStates: {
+        advanced_resource: resourcePairWithinMaximum
+          ? (resourceRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
+          : (resourceRow.knownness === 'observed_numeric_zero'
+            || resourceRow.knownness === 'observed_numeric_positive')
+            && (resourceMaxRow.knownness === 'observed_numeric_zero'
+              || resourceMaxRow.knownness === 'observed_numeric_positive')
+            ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
+        advanced_resource_max: resourcePairWithinMaximum
+          ? 'number_positive'
+          : (resourceRow.knownness === 'observed_numeric_zero'
+            || resourceRow.knownness === 'observed_numeric_positive')
+            && (resourceMaxRow.knownness === 'observed_numeric_zero'
+              || resourceMaxRow.knownness === 'observed_numeric_positive')
+            ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
+        tokens: tokenPairWithinMaximum
+          ? (tokensRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
+          : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
+            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair',
+        tokens_max: tokenPairWithinMaximum
+          ? 'number_positive'
+          : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
+            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair'
+      },
+      resourceStateCoverage: {
+        resource: {
+          known: resourcePairWithinMaximum,
+          knownness: resourcePairWithinMaximum ? 'observed_current_value_with_positive_maximum'
+            : validCurrentNumber(resourceRow) && validPositiveNumber(resourceMaxRow)
+              ? 'contradictory_current_resource_exceeds_maximum' : 'incomplete_or_malformed_current_resource_pair',
+          fields: ['resource', 'resourceMax']
+        },
+        tokens: {
+          known: tokenPairWithinMaximum,
+          knownness: tokenPairWithinMaximum ? 'observed_current_tokens_with_positive_maximum'
+            : validCurrentInteger(tokensRow) && validPositiveInteger(tokensMaxRow)
+              ? 'contradictory_current_tokens_exceed_maximum' : 'incomplete_or_malformed_current_token_pair',
+          fields: ['tokens', 'tokensMax']
+        }
+      }
     },
     missingRequiredFields,
     engineRosterReady,
