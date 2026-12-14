@@ -1063,8 +1063,10 @@ try {
     defaultProfile: { rotationSlots: ['Slash'] }
   });
   assert.equal(targetPolicySet.targetBehavior.status, 'observed_target_rule_alternatives');
+  assert.equal(targetPolicySet.targetBehavior.targetedAttackCount, targetObservedRows.length);
   assert.equal(targetPolicySet.targetBehavior.observedDecisionCount, targetObservedRows.length);
   assert.equal(targetPolicySet.targetBehavior.informativeDecisionCount, targetObservedRows.length);
+  assert.equal(targetPolicySet.targetBehavior.decisionCoverageComplete, true);
   assert.equal(targetPolicySet.targetBehavior.posteriorWeightsExposed, false);
   assert.equal(targetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
   assert.equal(targetPolicySet.targetBehavior.alternatives.length, 7);
@@ -1078,6 +1080,64 @@ try {
   );
   assert.equal(targetPolicySet.policies.length, targetPolicySet.inference.hypothesisCount);
   assert.equal(targetPolicySet.worldProbabilitiesAssigned, false);
+
+  const incompleteTargetRows = targetObservedRows.map((row, index) => {
+    if (index !== 1) return row;
+    const copy = { ...row };
+    delete copy.targetObservation;
+    return copy;
+  });
+  const incompleteTargetPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-target-incomplete-fixture',
+    actorRef: 'self:1',
+    traceRows: incompleteTargetRows,
+    sourceEvidenceRef: 'fixture://r378-target-incomplete',
+    sourceEvidenceSha256: DIGEST('9'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'] }
+  });
+  assert.equal(incompleteTargetPolicySet.targetBehavior.status,
+    'incomplete_decision_observations');
+  assert.equal(incompleteTargetPolicySet.targetBehavior.observedDecisionCount,
+    targetObservedRows.length - 1);
+  assert.equal(incompleteTargetPolicySet.targetBehavior.targetedAttackCount,
+    targetObservedRows.length);
+  assert.equal(incompleteTargetPolicySet.targetBehavior.decisionCoverageComplete, false);
+  assert.equal(incompleteTargetPolicySet.inference.targetPolicyAlternativeCount, 0);
+  assert.equal(incompleteTargetPolicySet.policies.length,
+    incompleteTargetPolicySet.inference.rotationHypothesisCount,
+    'partial target traces must not create target-policy alternatives');
+
+  const singletonTargetRows = targetObservedRows.map(row => ({
+    ...row,
+    targetObservation: {
+      ...row.targetObservation,
+      candidates: [row.targetObservation.candidates.find(candidate =>
+        candidate.key === row.targetObservation.targetKey)],
+      candidateSetSha256: runner.hashJson([
+        row.targetObservation.candidates.find(candidate =>
+          candidate.key === row.targetObservation.targetKey)
+      ])
+    }
+  }));
+  const singletonTargetPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-singleton-target-fixture',
+    actorRef: 'self:1',
+    traceRows: singletonTargetRows,
+    sourceEvidenceRef: 'fixture://r378-singleton-target',
+    sourceEvidenceSha256: DIGEST('a'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'] }
+  });
+  assert.equal(singletonTargetPolicySet.targetBehavior.status,
+    'insufficient_informative_observations');
+  assert.equal(singletonTargetPolicySet.targetBehavior.informativeDecisionCount, 0);
+  assert.equal(singletonTargetPolicySet.inference.targetPolicyAlternativeCount, 0);
+
   const serializedTargetPolicySet = JSON.stringify(targetPolicySet);
   assert.ok(!serializedTargetPolicySet.includes('source-target-a'));
   assert.ok(!serializedTargetPolicySet.includes('source-target-b'));
