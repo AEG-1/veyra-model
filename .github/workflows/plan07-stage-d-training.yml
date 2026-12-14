@@ -193,7 +193,7 @@ jobs:
           retention-days: 30
 
   training-lock-presence:
-    name: Check whether both independent Stage D entry receipts have been published
+    name: Check whether the owner-frozen Gate 0 lock and peer-reviewed R489 receipt are published
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     outputs:
@@ -232,7 +232,7 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Verify registered source and deterministic headless build
         run: npm run build:verify
-      - name: Validate independent #488 Gate 0 and #489 candidate-coverage approvals before roots
+      - name: Validate owner-frozen #488 Gate 0 and peer-reviewed #489 candidate coverage before roots
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/run_stage_d_training.js --check-entry-gates
