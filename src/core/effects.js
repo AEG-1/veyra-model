@@ -68,6 +68,14 @@ function cloneAegisEngineOwnedCombatants(value) {
     throw new TypeError('Aegis Engine snapshot must contain combatant records');
   }
   for (const participant of participants) {
+    // Detached Engine snapshots normalize an omitted ledger to an explicit
+    // empty one before branding. This is safe because structuredClone above
+    // created every participant record in this private graph.
+    if (!Object.prototype.hasOwnProperty.call(participant, 'aegisProtections')) {
+      Object.defineProperty(participant, 'aegisProtections', {
+        value: [], writable: true, enumerable: true, configurable: true
+      });
+    }
     ENGINE_OWNED_AEGIS_COMBATANTS.add(participant);
     assertEngineOwnedAegisParticipant(participant, 'Aegis preview participant');
   }
