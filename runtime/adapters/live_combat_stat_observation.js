@@ -270,30 +270,85 @@ const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
 // status, token or combat-stat projection. Proxy descriptor/prototype traps may
 // re-enter and mutate the source row; every output below comes only from this
 // one captured own-descriptor map, never a later rawUnit read.
-function snapshotOwnRosterFields(rawUnit) {
-  // Capture exactly the consumed field set, including fields that are absent
-  // from ownKeys(). This is one fixed descriptor pass over the row; output
-  // derivation never re-reads rawUnit or asks for a second descriptor.
-  const ownDescriptors = Object.create(null);
-  const descriptorFailures = new Set();
-  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
-    try {
-      const descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
-      if (descriptor) ownDescriptors[field] = descriptor;
-    } catch (_error) {
-      descriptorFailures.add(field);
+// Capture the complete own-data descriptor graph before building a roster row.
+// This rejects accessors without invoking them and records the root's descriptors
+// exactly once. The subsequent native structured-clone check is a trust-boundary
+// guard: native structured clone rejects Proxy objects before calling their traps.
+// A Proxy trap can mutate a later field while descriptors are being enumerated;
+// the clone guard rejects that row rather than publishing a mixed-version snapshot.
+function captureOwnRosterDescriptorGraph(value, path, root, descriptorGraph, seen, depth = 0) {
+  if (value === null || typeof value !== 'object') return;
+  if (seen.has(value)) return;
+  if (depth >= 128) {
+    fail('R246_ROSTER_ROW_DESCRIPTOR_DEPTH_LIMIT',
+      path + ' exceeds the bounded JSON data depth', { path });
+  }
+  seen.add(value);
+
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail('R246_ROSTER_ROW_REFLECTION_INVALID',
+      path + ' could not be captured through own data descriptors', { path });
+  }
+  descriptorGraph.set(value, descriptors);
+
+  for (const key of Reflect.ownKeys(descriptors)) {
+    const descriptor = descriptors[key];
+    const property = typeof key === 'symbol' ? key.toString() : key;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      const code = value === root && key === 'key'
+        ? 'R246_ROSTER_UNIT_KEY_INVALID' : 'R246_ROSTER_ROW_ACCESSOR_INVALID';
+      fail(code,
+        path + '.' + property + ' must be a data property; accessors are never invoked',
+        { path: path + '.' + property, valueType: 'accessor' });
+    }
+    if (typeof descriptor.value === 'function' || typeof descriptor.value === 'symbol') {
+      fail('R246_ROSTER_ROW_SOURCE_DATA_INVALID',
+        path + '.' + property + ' is not JSON-compatible source data',
+        { path: path + '.' + property });
+    }
+    if (descriptor.value !== null && typeof descriptor.value === 'object') {
+      captureOwnRosterDescriptorGraph(
+        descriptor.value, path + '.' + property, root, descriptorGraph, seen, depth + 1);
     }
   }
+}
 
+function snapshotOwnRosterFields(rawUnit, rowPath) {
+  const descriptorGraph = new WeakMap();
+  captureOwnRosterDescriptorGraph(
+    rawUnit, rowPath, rawUnit, descriptorGraph, new WeakSet());
+
+  // Descriptor traps have already had their one opportunity to run. For a
+  // genuine JSON.parse/Response.json object this succeeds without getters. For
+  // a Proxy anywhere in the row graph, native structuredClone throws a
+  // DataCloneError; fail closed before any actor or field state can escape.
+  if (typeof structuredClone !== 'function') {
+    fail('R246_ROSTER_ROW_SNAPSHOT_UNSUPPORTED',
+      rowPath + ' cannot be verified as ordinary JSON data in this runtime', { path: rowPath });
+  }
+  try {
+    structuredClone(rawUnit);
+  } catch (_) {
+    fail('R246_ROSTER_ROW_PROXY_UNSUPPORTED',
+      rowPath + ' is Proxy-backed or not safely cloneable; no roster state was emitted', {
+        path: rowPath
+      });
+  }
+
+  const ownDescriptors = descriptorGraph.get(rawUnit) || Object.create(null);
   const inheritedFields = new Set();
   let prototypeFailure = false;
   let prototype;
   try {
     prototype = Object.getPrototypeOf(rawUnit);
-  } catch (_error) {
+  } catch (_) {
     prototypeFailure = true;
     prototype = null;
   }
+
   const seen = new Set([rawUnit]);
   let depth = 0;
   while (!prototypeFailure && prototype !== null) {
@@ -306,7 +361,7 @@ function snapshotOwnRosterFields(rawUnit) {
     let prototypeDescriptors;
     try {
       prototypeDescriptors = Object.getOwnPropertyDescriptors(prototype);
-    } catch (_error) {
+    } catch (_) {
       prototypeFailure = true;
       break;
     }
@@ -319,18 +374,15 @@ function snapshotOwnRosterFields(rawUnit) {
     }
     try {
       prototype = Object.getPrototypeOf(prototype);
-    } catch (_error) {
+    } catch (_) {
       prototypeFailure = true;
     }
   }
 
   const snapshots = {};
   for (const field of ROSTER_ROW_SOURCE_FIELDS) {
-    if (descriptorFailures.has(field)) {
-      snapshots[field] = { present: false, state: 'reflection_error', value: undefined };
-      continue;
-    }
-    if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)) {
+    const descriptor = ownDescriptors[field];
+    if (!descriptor) {
       snapshots[field] = {
         present: false,
         state: inheritedFields.has(field) ? 'inherited'
@@ -339,11 +391,7 @@ function snapshotOwnRosterFields(rawUnit) {
       };
       continue;
     }
-    const descriptor = ownDescriptors[field];
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      snapshots[field] = { present: true, state: 'accessor', value: undefined };
-      continue;
-    }
+    // Accessors are rejected during the graph capture above.
     snapshots[field] = {
       present: true,
       state: classifyCapturedRosterFieldValue(field, descriptor.value),
@@ -408,7 +456,7 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
     for (const [slot, rawUnitValue] of Object.entries(players)) {
       const rawUnit = recordAt(rawUnitValue, `teams.${side}.players_by_num.${slot}`);
       const rowPath = `teams.${side}.players_by_num.${slot}`;
-      const rowSnapshot = snapshotOwnRosterFields(rawUnit);
+      const rowSnapshot = snapshotOwnRosterFields(rawUnit, rowPath);
       const unitKeySnapshot = rowSnapshot.key;
       if (!unitKeySnapshot.present || unitKeySnapshot.state === 'accessor'
           || unitKeySnapshot.state === 'reflection_error') {
