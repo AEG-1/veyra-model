@@ -3044,10 +3044,8 @@ async function main() {
         alive: effectiveAliveSourceState,
         hp_max: 'number_positive',
         shield: 'number_zero',
-        reviveShieldAmount: allyExtraHpState === null || id === 'native-ally-two'
-          ? allyExtraReviveAmountState : 'absent',
-        reviveShieldTurns: allyExtraHpState === null || id === 'native-ally-two'
-          ? allyExtraReviveTurnsState : 'absent'
+        reviveShieldAmount: id === 'native-ally-two' ? allyExtraReviveAmountState : 'absent',
+        reviveShieldTurns: id === 'native-ally-two' ? allyExtraReviveTurnsState : 'absent'
       }));
       const live = { key, side, alive, hp: liveHp };
       normalizedSourceStates.set(live, trustedStates);
@@ -3208,14 +3206,13 @@ async function main() {
     allyExtraHp: 0,
     allyExtraAlive: false,
     allyExtraAliveSourceState: 'number_zero',
+    allyExtraReviveAmountState: 'number_zero',
+    allyExtraReviveTurnsState: 'number_zero',
     skillKind: 'revive'
   });
-  assert.equal(numericZeroAliveRevive.result.status, 'unresolved',
-    'an exact JSON-number defeated target still needs prior Revive clock evidence');
-  assert.equal(numericZeroAliveRevive.result.reasonCode, 'target_set_input_unknown');
-  assert.deepEqual(numericZeroAliveRevive.result.unresolvedInputs, [
-    'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
-  ]);
+  assert.equal(numericZeroAliveRevive.result.complete, true,
+    'an exact JSON-number zero alive flag is supported when prior Revive amount and clock are observed');
+  assert.deepEqual(numericZeroAliveRevive.result.targets, [{ targetId: 'native-ally-two' }]);
   const attackWithUnobservedReviveClock = makeTargetDomainFixture({
     enemyHpState: 'number_positive', enemyHp: 100, skillKind: 'atk'
   });
