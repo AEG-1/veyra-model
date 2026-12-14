@@ -478,21 +478,39 @@ for (const overlap of ['missing_poison', 'malformed_poison', 'conflicting_poison
   assert.deepEqual(world.units, before, 'rejected Blood Frenzy overlap is mutation-free');
 }
 
-function advanceRecipientOwnedActionHypothesis(units, recipientId) {
-  const recipient = units.find(unit => String(unit.id) === String(recipientId));
+function advanceRecipientOwnedActionHypothesis(world, recipientId) {
   const expired = [];
+  // This is an offline alternative clock, not an Engine state mutation.
+  // Stage a detached hypothesis roster, apply its recipient-owned counter,
+  // then re-admit the complete roster through the private Engine snapshot
+  // constructor so the following Engine transition receives branded,
+  // immutable ledger snapshots.
+  const detached = world.units.map(unit => structuredClone(unit));
+  const recipient = detached.find(unit => String(unit.id) === String(recipientId));
+  if (!recipient) throw new Error('Recipient-owned clock hypothesis requires a named recipient');
+  const nextLinks = [];
   for (const link of recipient.aegisProtections) {
-    if (link.actionsRemaining > 0) {
-      link.actionsRemaining -= 1;
-      if (link.actionsRemaining === 0) {
+    const next = { ...link };
+    if (next.actionsRemaining > 0) {
+      next.actionsRemaining -= 1;
+      if (next.actionsRemaining === 0) {
         expired.push({
           recipientId: String(recipient.id),
-          protectorId: String(link.protectorId)
+          protectorId: String(next.protectorId)
         });
       }
     }
+    if (next.actionsRemaining > 0) nextLinks.push(next);
   }
-  recipient.aegisProtections = recipient.aegisProtections.filter(link => link.actionsRemaining > 0);
+  recipient.aegisProtections = nextLinks;
+  world.units = SourceEffects.cloneAegisEngineOwnedCombatants(detached);
+  world.byId = new Map(world.units.map(unit => [String(unit.id), unit]));
+  world.protector = world.byId.get(PROTECTOR);
+  world.recipient = world.byId.get(RECIPIENT);
+  world.foreignProtector = world.byId.get(FOREIGN_PROTECTOR);
+  world.enemyOne = world.byId.get(ENEMY_ONE);
+  world.enemyTwo = world.byId.get(ENEMY_TWO);
+  world.incomingEnemy = world.byId.get(INCOMING_ENEMY);
   return expired;
 }
 
@@ -590,7 +608,7 @@ function evaluateProtectionCandidate({ expiryClock, duration, nextActor, worldId
   const second = resolveSlash(world, secondActor);
   let recipientClockExpired = [];
   if (expiryClock === 'recipient_action' && nextActor === 'recipient') {
-    recipientClockExpired = advanceRecipientOwnedActionHypothesis(world.units, world.recipient.id);
+    recipientClockExpired = advanceRecipientOwnedActionHypothesis(world, world.recipient.id);
   }
   const impact = resolveIncomingEngineHit(world);
   return {
