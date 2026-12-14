@@ -3997,6 +3997,10 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
       // the original read snapshot across that interval as well.
       validateSourceSnapshots();
       for (const write of writes) write.destination.validate();
+      // Destination reflection can re-enter the unit through a Proxy trap.
+      // Revalidate the original source snapshot after the complete destination
+      // pass, immediately before the separate write pass.
+      validateSourceSnapshots();
       for (const write of writes) write.destination.write(write.value);
       return {
         partyArmorPenTurns: nextTurns,
