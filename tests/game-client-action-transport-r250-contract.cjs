@@ -3021,6 +3021,7 @@ async function main() {
     actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
     skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride
   } = {}) {
+    const normalizedSourceStates = new WeakMap();
     const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
       const effectiveAliveSourceState = aliveSourceState || (alive ? 'boolean_true' : 'boolean_false');
       const unit = {
@@ -3035,18 +3036,17 @@ async function main() {
       }
       const liveHp = ['absent', 'null', 'undefined'].includes(hpState) ? null : hp;
       // This fixture's normalizer stub returns response-derived rows directly.
-      // Mirror the private R244 sidecar reader's output for those rows; do not
-      // rely on the Engine roster's sourceFieldStates as the provider evidence.
+      // Model R244's private provenance sidecar by exact row identity; the
+      // Engine roster's copied sourceFieldStates map is never authoritative.
       const trustedStates = Object.freeze(Object.assign(Object.create(null), {
         hp: hpState,
         alive: effectiveAliveSourceState,
         hp_max: 'number_positive',
         shield: 'number_zero'
       }));
-      return {
-        native: unit,
-        live: { key, side, alive, hp: liveHp, sourceFieldStates: trustedStates }
-      };
+      const live = { key, side, alive, hp: liveHp };
+      normalizedSourceStates.set(live, trustedStates);
+      return { native: unit, live };
     };
     const targetType = targetTypeOverride !== undefined ? targetTypeOverride
       : skillKind === 'heal' ? 'self' : skillKind === 'revive' ? 'ally_dead' : 'enemy';
@@ -3095,7 +3095,9 @@ async function main() {
         };
       },
       readNormalizedSourceFieldState(unit, field) {
-        return unit?.sourceFieldStates?.[field] ?? 'uninspectable';
+        const states = normalizedSourceStates.get(unit);
+        return states && Object.prototype.hasOwnProperty.call(states, field)
+          ? states[field] : 'uninspectable';
       },
       resolveCurrentViewerSkillDescriptorBinding() {
         return { descriptor: { id: 'live-skill-0', targetType } };
