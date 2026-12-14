@@ -799,6 +799,16 @@ function normalizeClientUnitMap(rawMap, side) {
     const advancedResourceMax = source.advanced_resource_max == null ? null
       : clientStateNumber(source.advanced_resource_max, rowPath + '.advanced_resource_max', { min: 0 });
 
+    // Preserve source-member types beside this response-derived normalized row.
+    // R423 consumes this internal snapshot rather than descriptor metadata on
+    // the separate Engine roster, which may have come through a page adapter.
+    const sourceFieldStates = Object.create(null);
+    sourceFieldStates.hp = classifySourceFieldState(source, 'hp');
+    sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    sourceFieldStates.hp_max = classifySourceFieldState(source, 'hp_max');
+    sourceFieldStates.shield = classifySourceFieldState(source, 'shield');
+    Object.freeze(sourceFieldStates);
+
     units.push({
       key,
       slot: String(slot),
@@ -807,6 +817,7 @@ function normalizeClientUnitMap(rawMap, side) {
       alive: Boolean(source.alive),
       aliveSourceType: typeof source.alive,
       aliveSourceState: sourceAliveFlagState(source, 'alive'),
+      sourceFieldStates,
       username: clientStateText(source.username, rowPath + '.username'),
       role,
       hp,
