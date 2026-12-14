@@ -1363,6 +1363,21 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.worlds[0].knownnessSha256, changedValueBelief.worlds[0].knownnessSha256,
     'zero-to-positive changes with unchanged numeric source type preserve knownness identity');
 
+  const negativeNumericSource = structuredClone(source);
+  negativeNumericSource.teams.enemy.players_by_num['1'].effects[0].value = -1;
+  const negativeNumericBelief = makeBelief(negativeNumericSource);
+  assert.notEqual(belief.worlds[0].worldStateSha256,
+    negativeNumericBelief.worlds[0].worldStateSha256,
+    'negative numeric values change exact world identity');
+  assert.equal(belief.worlds[0].knownnessSha256, negativeNumericBelief.worlds[0].knownnessSha256,
+    'zero-to-negative changes preserve the same value-independent numeric knownness');
+  assert.equal(belief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').effectMembers.effects[0].fields.value,
+  'observed_numeric');
+  assert.equal(negativeNumericBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').effectMembers.effects[0].fields.value,
+  'observed_numeric');
+
   const absentSource = payload();
   delete absentSource.teams.enemy.players_by_num['1'].effects;
   const absent = makeBelief(absentSource).opponents.find(row => row.ref === 'enemy:1').effectMemberObservations;
