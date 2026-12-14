@@ -2,7 +2,7 @@
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
 const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
-const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v1';
+const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
 const DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context',
 'cross_source_inference',
@@ -252,8 +252,17 @@ function worldDescriptor(value, index, beliefProvider, decisionPoint) {
   // they intentionally have a null cursor/action index/event order and missing
   // actor combat operands, so no caller may fill these gaps with assumptions.
   const syntheticScenario = isRecord(value.scenario)
-    && value.scenario.syntheticOnly === true
-    && !isRecord(value.scenarioMaterializationIdentity);
+    && value.scenario.syntheticOnly === true;
+  if (syntheticScenario && isRecord(value.worldIdentity)) {
+    const error = new Error(`worlds[${index}] synthetic R173 fixtures cannot claim an upstream #823 worldIdentity`);
+    error.code = 'R824_SYNTHETIC_WORLD_IDENTITY_FORBIDDEN';
+    throw error;
+  }
+  if (syntheticScenario && value.knownnessSha256 != null) {
+    const error = new Error(`worlds[${index}] synthetic R173 fixtures cannot claim an upstream knownness digest`);
+    error.code = 'R824_SYNTHETIC_KNOWNNESS_FORBIDDEN';
+    throw error;
+  }
   const missingEngineFields = Array.isArray(value.controlledActorProfile?.missingEngineFields)
     ? value.controlledActorProfile.missingEngineFields.slice()
     : null;
@@ -431,44 +440,15 @@ function worldDescriptor(value, index, beliefProvider, decisionPoint) {
     evidenceRef = requiredText(value.evidenceRef, `worlds[${index}].evidenceRef`);
     evidenceSha256 = requiredDigest(value.evidenceSha256, `worlds[${index}].evidenceSha256`);
     worldStateSha256 = R173.hashJson(value.scenario.initialState);
-    const syntheticKnownnessSha256 = value.knownnessSha256 == null
-      ? null
-      : requiredDigest(value.knownnessSha256, `worlds[${index}].knownnessSha256`);
-    let syntheticBeliefProviderIdentity = clone(beliefProvider);
-    if (isRecord(value.worldIdentity)) {
-      exactKeys(value.worldIdentity, [
-        'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
-        'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
-      ], `worlds[${index}].worldIdentity`);
-      const identity = value.worldIdentity;
-      const identityProvider = validateIdentity(identity.beliefProviderIdentity,
-        ['id', 'version', 'configSha256', 'sourceSha256'],
-        `worlds[${index}].worldIdentity.beliefProviderIdentity`);
-      const identityKnownnessSha256 = requiredDigest(identity.knownnessSha256,
-        `worlds[${index}].worldIdentity.knownnessSha256`);
-      const reconciles = identity.worldId === worldId
-        && requiredDigest(identity.worldStateSha256, `worlds[${index}].worldIdentity.worldStateSha256`) === worldStateSha256
-        && identity.evidenceClass === evidenceClass
-        && identity.evidenceRef === evidenceRef
-        && requiredDigest(identity.evidenceSha256, `worlds[${index}].worldIdentity.evidenceSha256`) === evidenceSha256
-        && identityKnownnessSha256 === syntheticKnownnessSha256
-        && R173.hashJson(identityProvider) === R173.hashJson(beliefProvider);
-      if (!reconciles) {
-        const error = new Error(`worlds[${index}] worldIdentity does not reconcile with the test-only scenario, knownness and provider inputs`);
-        error.code = 'R824_SYNTHETIC_WORLD_IDENTITY_MISMATCH';
-        throw error;
-      }
-      syntheticBeliefProviderIdentity = identityProvider;
-    }
     provenance = {
       source: 'synthetic_r173_test_scenario',
       worldId,
       worldStateSha256,
-      knownnessSha256: syntheticKnownnessSha256,
+      knownnessSha256: null,
       evidenceClass,
       evidenceRef,
       evidenceSha256,
-      beliefProviderIdentity: syntheticBeliefProviderIdentity,
+      beliefProviderIdentity: clone(beliefProvider),
       decisionPointIdentity: clone(decisionPoint),
       scenarioMaterializationIdentity: null,
       scenarioSha256: R173.hashJson(value.scenario),
@@ -842,6 +822,7 @@ function runOpponentPolicyEnsemble({
       const cell = {
         worldId: world.worldId,
         worldStateSha256: world.worldStateSha256,
+        knownnessSha256: world.provenance.knownnessSha256,
         evidenceClass: world.evidenceClass,
         evidenceRef: world.evidenceRef,
         evidenceSha256: world.evidenceSha256,
