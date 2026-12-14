@@ -81,6 +81,22 @@ def _source_field_state(effect: dict[str, Any], field: str) -> str:
     return "malformed_type"
 
 
+def _validated_skill_book_sha256(skill_book_path: Path) -> str:
+    try:
+        skill_book = json.loads(skill_book_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RawEffectObjectSignatureError("Canonical skill book is unavailable or invalid") from error
+    skills = skill_book.get("skills") if isinstance(skill_book, dict) else None
+    if not isinstance(skills, dict) or any(
+        label not in skills or not isinstance(skills[label], dict)
+        for label in FOCUSED_EFFECT_LABEL_TOKENS.values()
+    ):
+        raise RawEffectObjectSignatureError(
+            "Focused effect-label names do not resolve in the canonical skill book"
+        )
+    return sha256_file(skill_book_path)
+
+
 def _unmodeled_count_bucket(effect: dict[str, Any]) -> str:
     count = sum(1 for key in effect if key not in EFFECT_SOURCE_FIELDS)
     if count == 0:
@@ -330,19 +346,7 @@ def build_report(artifact_dir: Path) -> dict[str, Any]:
     if actual_bytes != info.get("bytes") or actual_sha256 != info.get("sha256"):
         raise RawEffectObjectSignatureError("Raw Parquet size/SHA-256 differs from pinned manifest")
     skill_book_path = Path(__file__).resolve().parents[2] / "data" / "skill_book.json"
-    try:
-        skill_book = json.loads(skill_book_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise RawEffectObjectSignatureError("Canonical skill book is unavailable or invalid") from error
-    skills = skill_book.get("skills") if isinstance(skill_book, dict) else None
-    if not isinstance(skills, dict) or any(
-        label not in skills or not isinstance(skills[label], dict)
-        for label in FOCUSED_EFFECT_LABEL_TOKENS.values()
-    ):
-        raise RawEffectObjectSignatureError(
-            "Focused effect-label names do not resolve in the canonical skill book"
-        )
-    skill_book_sha256 = sha256_file(skill_book_path)
+    skill_book_sha256 = _validated_skill_book_sha256(skill_book_path)
 
     result = summarize_effect_member_signatures(
         _iter_family_records(parquet_path, family="raw", expected_rows=expected_rows),
