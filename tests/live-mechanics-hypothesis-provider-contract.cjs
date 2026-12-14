@@ -615,9 +615,10 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 }
 
 
-// The current event projection proves only that Poison/Bleed/Burn was applied
-// or refreshed, or that Judgment Seal was applied to a recipient. These events
-// do not by themselves establish the missing lifecycle/owner-death behavior.
+// The current event projection proves Poison/Bleed/Burn status rows were
+// applied or refreshed. A Judgment Seal attack/skill row is weaker evidence:
+// it is only a candidate application event and does not prove the modifier landed
+// or establish its source-owned clock / applier-death expiry behavior.
 const poisonObservation = {
   matchId: 7001,
   logId: 41,
@@ -647,19 +648,16 @@ const burnObservation = {
   logId: 43,
   effect: 'Burn'
 };
-const judgmentSealObservation = {
+const judgmentSealAttackObservation = {
   matchId: 7001,
   logId: 44,
-  kind: 'status',
   source: 'pvp_battle_state.php',
+  observationKind: 'attack_exchange_formula_snapshot',
   actor: { key: 'enemy:1', side: 'enemy' },
   target: { key: 'ally:2', side: 'ally' },
-  effect: 'Judgment Seal',
-  effectSource: {
-    status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
-    fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
-  },
-  temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+  skill: { name: 'Judgment Seal' },
+  formulaFieldsPresent: ['damage', 'skill'],
+  temporalScope: 'this_exchange_only'
 };
 const poisonEvidence = {
   ...eventEvidence,
@@ -685,12 +683,13 @@ const judgmentSealEvidence = {
   ...eventEvidence,
   cursor: { ...eventEvidence.cursor, lastLogId: 45 },
   logRows: [44, 45].map(logId => ({
-    logId, kind: 'status', hasDetails: true, hasFormula: true
+    logId, kind: 'attack', hasDetails: true, hasFormula: true
   })),
   supportObservations: [],
-  effectObservations: [
-    judgmentSealObservation,
-    { ...judgmentSealObservation, logId: 45 }
+  effectObservations: [],
+  attackObservations: [
+    judgmentSealAttackObservation,
+    { ...judgmentSealAttackObservation, logId: 45 }
   ]
 };
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
@@ -718,6 +717,17 @@ assert.deepEqual(burnOnly.coverage.unmodeledMechanics.map(row => [
 assert.equal(poisonOnly.scenarios[0].hypothesisTrace.length, 0);
 assert.equal(bleedOnly.scenarios[0].hypothesisTrace.length, 0);
 assert.equal(burnOnly.scenarios[0].hypothesisTrace.length, 0);
+const malformedJudgmentSealAttack = {
+  ...judgmentSealEvidence,
+  attackObservations: [{
+    ...judgmentSealAttackObservation,
+    source: null
+  }]
+};
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: malformedJudgmentSealAttack
+}), null, 'unbound attack rows must not create a Judgment Seal candidate event');
+
 const judgmentSealOnly = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: judgmentSealEvidence
 });
@@ -728,9 +738,9 @@ assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
   row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
 ]), [[
   'Judgment Seal', 'warrior-2',
-  'source_owned_clock_and_applier_death_lifetime_unresolved', [44, 45],
+  'application_and_source_owned_clock_unresolved', [44, 45],
   ['live-response:7001:log:44', 'live-response:7001:log:45']
-]], 'verified Judgment Seal applications remain source-owned unresolved evidence, not a finite effect patch');
+]], 'candidate Judgment Seal attack events remain unresolved evidence, not proof of application or a finite effect patch');
 assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
   'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
 
