@@ -166,10 +166,13 @@ assert.equal(first.sourceReadinessMatrix.rowCount, 174);
 assert.deepEqual(first.sourceReadinessMatrix.classificationCounts, {
   complete: 0,
   conditional: 6,
-  'synthetic-assumption-only': 90,
-  unresolved: 78
-});
+  'synthetic-assumption-only': 96,
+  unresolved: 72
+}, 'the diagnostic matrix reflects six implemented response-bound Heal target domains without promoting their reference-only class-kit membership');
+assert.equal(first.sourceReadinessMatrix.completeDomainCount, 0);
 assert.equal(first.sourceReadinessMatrix.qualificationEligible, false);
+assert.equal(first.sourceReadinessMatrix.actorLoadoutAuthenticated, false,
+  'response-bound target semantics do not authenticate embedded class-kit inventory membership');
 assert.equal(first.sourceReadinessMatrix.actorLoadoutAuthenticated, false);
 assert.equal(first.sourceReadinessMatrix.classResourceMappingComplete, false);
 
@@ -246,7 +249,7 @@ for (const cell of first.cells) {
       first.binding.sourceFiles.independentTests[path]
     )), true);
     const r550SoloFixtureRef = domain.evidence.testRefs.find(ref =>
-      ref.sourcePath === 'tests/offline-candidate-bridge-r550.cjs');
+      ref.testId === 'R550_R511_R514_PALADIN_JUDGMENT_BASH_1V1_FIXTURE');
     assert.equal(Boolean(r550SoloFixtureRef), isBoundPaladinBash,
       'the R550 bridge positive control is attached only to Paladin Judgment Bash 1v1');
     if (r550SoloFixtureRef) {
@@ -298,7 +301,7 @@ for (const cell of first.cells) {
 for (const cell of first.cells) {
   for (const [skillName, expectedDisposition, expectedReason] of [
     ['Aegis Intervention', 'excluded_unsupported', 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED'],
-    ['Heal', 'excluded_incomplete', 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED'],
+    ['Heal', 'excluded_incomplete', 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'],
     ['Sanctified Breach', 'excluded_unsupported', 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED'],
     ['Revive', 'excluded_incomplete', 'R489_REVIVE_NOT_ADMITTED_FROM_TIER1_SYNTHETIC_ONLY'],
     ['Judgment Seal', 'excluded_incomplete', 'R489_JUDGMENT_SEAL_TARGET_AND_LIFECYCLE_UNCORROBORATED']
@@ -307,6 +310,40 @@ for (const cell of first.cells) {
     if (!row) continue;
     assert.equal(row.disposition, expectedDisposition, cell.cellKey + ' ' + skillName);
     assert.equal(row.reasonCode, expectedReason, cell.cellKey + ' ' + skillName);
+    if (skillName === 'Heal') {
+      assert.equal(row.targetSemantics, 'heal_target_semantics_unverified',
+        'the Stage D candidate inventory retains the separate offline R550 target contract');
+      assert.deepEqual(row.currentViewerTargetDomain, {
+        status: 'conditional',
+        targetType: 'descriptor_bound_self_or_ally_alive',
+        evidenceClass: 'R423_current_viewer_only_not_offline_R550_candidate_proof'
+      });
+      assert.equal(row.candidateCompleteness, 'unknown');
+      assert.equal(row.candidateCount, null);
+      assert.equal(row.candidateSet, null);
+      assert.deepEqual(row.outcomeStatus, {
+        status: 'unresolved',
+        reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED',
+        evidenceClass: 'outcome_model_only_not_candidate_set_completeness'
+      });
+      assert.equal(row.evidence.acceptedLiveLegality, false);
+      assert.equal(row.evidence.completenessClaim, 'none');
+      assert.ok(row.evidence.providerRefs.some(ref =>
+        ref.contractId === 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'
+          && ref.evidenceClass === 'offline_R550_candidate_target_partition_unresolved'));
+      assert.ok(row.evidence.providerRefs.some(ref =>
+        ref.contractId === 'R423_HEAL_DESCRIPTOR_BOUND_TARGET_ENUMERATION'
+          && ref.evidenceClass === 'current_viewer_only_target_domain_not_R550_candidate_proof'));
+      assert.ok(row.evidence.providerRefs.some(ref =>
+        ref.contractId === 'R447_HEAL_EVENT_TIME_MULTIPLIER_ENVELOPE'
+          && ref.evidenceClass === 'outcome_model_unresolved_not_candidate_legality'));
+      assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'));
+      assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R423_HEAL_SOURCE_TYPED_TARGET_ENUMERATION'));
+      assert.ok(row.evidence.testRefs.some(ref =>
+        ref.testId === 'R422_R423_HEAL_CURRENT_RESPONSE_DESCRIPTOR_BINDING'
+          && ref.evidenceClass === 'current_viewer_descriptor_and_roster_binding_not_R550'));
+      assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R447_HEAL_MULTIPLIER_MISSING_NEGATIVE'));
+    }
   }
   if (cell.cellKey.endsWith('::1v1')) {
     const paladinBash = cell.domains.find(row =>
@@ -419,4 +456,4 @@ try {
 assert.equal(fs.existsSync(acceptedPath), first.candidateInputs.defaultAcceptedReceiptExists,
   'the generator must not create or mutate the accepted receipt path');
 
-console.log('R489 blocked draft contract passed: deterministic 522-row inventory, exact locked provider/test identities, 72 empty class-cell floors, 12 no-ultimate 1v1 blockers, mandatory exclusions, and accepted-receipt path isolation');
+console.log('R489 blocked draft contract passed: deterministic 522-row inventory, exact locked provider/test identities, 0/6/96/72 Tier-1 matrix counts, 72 empty class-cell floors, 12 no-ultimate 1v1 blockers, mandatory exclusions, and accepted-receipt path isolation');
