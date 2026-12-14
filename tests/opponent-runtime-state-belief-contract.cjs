@@ -191,6 +191,27 @@ function makeBelief(source, options = {}) {
   });
 }
 
+function makeBeliefWithR244PublicEffects(source) {
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const r244NormalizedState = normalizeCurrentViewerState(source, {
+    includeSkillInventory: false
+  });
+  return buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding',
+      r244NormalizedState
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+}
+
 function makeBeliefWithoutR244SkillInventory(source) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   return buildOpponentRuntimeStateBelief({
@@ -215,7 +236,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.15.0');
+  assert.equal(belief.provider.version, '1.16.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1590,7 +1611,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   malformedSource.teams.enemy.players_by_num['1'].effects = [
     { key: 'poison', turns: 2 }, malformedAccessorEffect
   ];
-  const malformedBelief = makeBeliefWithoutR244SkillInventory(malformedSource);
+  const malformedBelief = makeBeliefWithR244PublicEffects(malformedSource);
   const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
   assert.equal(malformedMemberGetterCalls, 0, 'R244/R246 projections must not execute effect member accessors');
   assert.equal(malformedEffects.knownness, 'nonempty_array_with_malformed_members');
@@ -1624,7 +1645,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
     }
   });
   accessorSource.teams.enemy.players_by_num['1'].effects = accessorEffects;
-  const accessorBelief = makeBeliefWithoutR244SkillInventory(accessorSource);
+  const accessorBelief = makeBeliefWithR244PublicEffects(accessorSource);
   const accessorProjection = accessorBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
   assert.equal(effectGetterCalls, 0,
     'effect iterator and member accessors must not execute during model projection');
