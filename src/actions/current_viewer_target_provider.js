@@ -98,7 +98,7 @@ function createReviveRecipientStateProjection({
 
   const allowedStates = {
     hpSourceState: new Set(['number_zero', 'number_positive']),
-    aliveSourceState: new Set(['boolean_true', 'boolean_false']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
     maxHpSourceState: new Set(['number_positive']),
     shieldSourceState: new Set(['number_zero', 'number_positive'])
   };
@@ -113,7 +113,7 @@ function createReviveRecipientStateProjection({
     // same-side candidate. Living allies are not Revive recipients and must
     // not make an otherwise complete candidate set unresolved merely because
     // their optional prior-Revive fields are absent.
-    const defeated = recipient.aliveSourceState === 'boolean_false'
+    const defeated = ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
       && recipient.hpSourceState === 'number_zero';
     if (defeated) {
       for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
