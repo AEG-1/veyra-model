@@ -611,7 +611,7 @@ function runtimeDelta(before, after) {
     cpuSystemMs: (after.cpu.system - before.cpu.system) / 1000
   };
 }
-const CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v2';
+const CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
 const CONTINUATION_TERMINAL_OUTCOME_SCHEMA = 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
 const ACTION_EVENT_TYPES = new Set(['attack_action', 'native_action']);
@@ -758,6 +758,7 @@ function createCandidateContinuationReceipt({
   policy,
   decisionPoint,
   rootAction,
+  verifiedRootAction,
   candidateIndex,
   rankedRow,
   trace,
@@ -784,6 +785,13 @@ function createCandidateContinuationReceipt({
   }
 
   const rootActionKey = R173.counterfactualActionExecutionKey(rootAction);
+  if (!isRecord(verifiedRootAction)
+      || R173.counterfactualActionExecutionKey(verifiedRootAction) !== rootActionKey) {
+    throw continuationReceiptError('R824_ROOT_CANDIDATE_SET_MISMATCH',
+      'original verified candidate does not match the exact executed root-action identity');
+  }
+  const receiptVerifiedRootAction = clone(verifiedRootAction);
+  const receiptVerifiedRootActionSha256 = R173.hashJson(receiptVerifiedRootAction);
   if (rankedRow.actionKey !== rootActionKey
       || rankedRow.executedRootActionId !== String(rootAction.actionId)) {
     throw continuationReceiptError('R824_ROOT_ACTION_EXECUTION_MISMATCH',
@@ -936,6 +944,8 @@ function createCandidateContinuationReceipt({
       candidateHandle: 'candidate:' + candidateIndex,
       action: receiptRootAction,
       actionSha256: receiptRootActionSha256,
+      verifiedRootAction: receiptVerifiedRootAction,
+      verifiedRootActionSha256: receiptVerifiedRootActionSha256,
       executionKey: rootActionKey,
       executionEvent: {
         eventId: String(rootEvent.eventId),
@@ -1006,6 +1016,7 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
   const expectedFields = new Set([
     'candidateHandle',
     'rootActionSha256',
+    'verifiedRootActionSha256',
     'rootActionExecutionKey',
     'rootActionExecutionEventSha256',
     'rootCandidateSetIdentity',
@@ -1049,7 +1060,7 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
   }
   if (receipt.schema !== CONTINUATION_RECEIPT_SCHEMA) {
     throw continuationReceiptError('R824_CONTINUATION_RECEIPT_SCHEMA_UNSUPPORTED',
-      'simulator-created continuation receipt must use the terminal-outcome-bound v2 schema');
+      'simulator-created continuation receipt must use the full-verified-action-bound v3 schema');
   }
   validateCandidateTerminalOutcome(
     receipt.terminalOutcome, receipt.rootDecisionPointIdentity, receipt.terminalStateSha256
@@ -1060,9 +1071,25 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
     throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
       'simulator-created continuation receipt root-action digest does not match its stored action');
   }
+  let receiptVerifiedRootActionSha256 = null;
+  try {
+    if (isRecord(receipt.rootCandidate?.verifiedRootAction)
+        && R173.counterfactualActionExecutionKey(receipt.rootCandidate.verifiedRootAction)
+          === receipt.rootCandidate.executionKey) {
+      receiptVerifiedRootActionSha256 = R173.hashJson(receipt.rootCandidate.verifiedRootAction);
+    }
+  } catch (_error) {
+    receiptVerifiedRootActionSha256 = null;
+  }
+  if (!receiptVerifiedRootActionSha256
+      || receipt.rootCandidate?.verifiedRootActionSha256 !== receiptVerifiedRootActionSha256) {
+    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
+      'simulator-created continuation receipt original verified-action digest is invalid');
+  }
   const actual = {
     candidateHandle: receipt.rootCandidate?.candidateHandle,
     rootActionSha256: receiptRootActionSha256,
+    verifiedRootActionSha256: receiptVerifiedRootActionSha256,
     rootActionExecutionKey: receipt.rootCandidate?.executionKey,
     rootActionExecutionEventSha256: receipt.rootCandidate?.executionEvent?.eventSha256,
     rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
@@ -1147,7 +1174,15 @@ function runOpponentPolicyEnsemble({
     error.code = 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH';
     throw error;
   }
-  const verifiedCandidateKeys = verifiedRootLegalActions.map(action => R173.counterfactualActionExecutionKey(action));
+  const verifiedRootActions = verifiedRootLegalActions.map((action, index) => {
+    const snapshot = clone(action);
+    if (!isRecord(snapshot)) {
+      throw new TypeError('verifiedRootLegalActions[' + index + '] must be a structured action object');
+    }
+    return deepFreeze(snapshot);
+  });
+  const verifiedCandidateKeys = verifiedRootActions.map(action =>
+    R173.counterfactualActionExecutionKey(action));
   if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
     throw new TypeError('verifiedRootLegalActions contains duplicate execution-equivalent candidates');
   }
@@ -1464,6 +1499,7 @@ function runOpponentPolicyEnsemble({
           policy: descriptor,
           decisionPoint: point,
           rootAction: rootActions[index],
+          verifiedRootAction: verifiedRootActions[index],
           candidateIndex: index,
           rankedRow: row,
           trace,

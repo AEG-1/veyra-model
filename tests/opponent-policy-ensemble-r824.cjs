@@ -109,14 +109,38 @@ const rootActions = [{
   actorId: 'controlled-actor',
   skill: 'Slash',
   kind: 'atk',
-  targetId: 'enemy-actor'
+  targetId: 'enemy-actor',
+  legalityEvidence: {
+    schema: 'veyra.r824.test_legal_action_evidence.v1',
+    evidenceClass: 'synthetic_test_only',
+    providerId: 'r824-test-own-candidates',
+    sourceRef: 'candidate-0'
+  },
+  tokenTransitionEvidence: {
+    schema: 'veyra.r824.test_token_transition_evidence.v1',
+    evidenceClass: 'synthetic_test_only',
+    before: { tokens: 3 },
+    after: { tokens: 2 }
+  }
 },
 {
   actionId: 'controlled:slash-secondary',
   actorId: 'controlled-actor',
   skill: 'Slash',
   kind: 'atk',
-  targetId: 'enemy-actor-2'
+  targetId: 'enemy-actor-2',
+  legalityEvidence: {
+    schema: 'veyra.r824.test_legal_action_evidence.v1',
+    evidenceClass: 'synthetic_test_only',
+    providerId: 'r824-test-own-candidates',
+    sourceRef: 'candidate-1'
+  },
+  tokenTransitionEvidence: {
+    schema: 'veyra.r824.test_token_transition_evidence.v1',
+    evidenceClass: 'synthetic_test_only',
+    before: { tokens: 3 },
+    after: { tokens: 2 }
+  }
 }];
 function testLegalActionsProvider(roster, actorId) {
   const actor = roster.find(unit => String(unit.id) === String(actorId));
@@ -443,7 +467,15 @@ try {
     }))
   }))));
   for (const receipt of issuedReceipts) {
+    const candidateIndex = Number(receipt.rootCandidate.candidateHandle.slice('candidate:'.length));
+    const independentlyVerifiedCandidate = rootActions[candidateIndex];
     assert.equal(receipt.schema, Ensemble.CONTINUATION_RECEIPT_SCHEMA);
+    assert.deepEqual(receipt.rootCandidate.verifiedRootAction, independentlyVerifiedCandidate);
+    assert.equal(receipt.rootCandidate.verifiedRootActionSha256,
+      runner.hashJson(independentlyVerifiedCandidate));
+    assert.equal(receipt.rootCandidate.verifiedRootActionSha256,
+      StrategicSha256.sha256Hex(independentlyVerifiedCandidate),
+      'full original-candidate digest must match the browser-safe SHA implementation');
     assert.equal(receipt.terminalOutcome.schema, Ensemble.CONTINUATION_TERMINAL_OUTCOME_SCHEMA);
     assert.equal(receipt.terminalOutcome.rootActorSide, decisionPointIdentity.side);
     assert.equal(receipt.terminalOutcome.terminalStateSha256, receipt.terminalStateSha256);
@@ -466,6 +498,7 @@ try {
     assert.equal(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
       candidateHandle: receipt.rootCandidate.candidateHandle,
       rootActionSha256: receipt.rootCandidate.actionSha256,
+      verifiedRootActionSha256: runner.hashJson(independentlyVerifiedCandidate),
       rootActionExecutionKey: receipt.rootCandidate.executionKey,
       rootActionExecutionEventSha256: receipt.rootCandidate.executionEvent.eventSha256,
       rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
@@ -506,6 +539,26 @@ try {
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
     candidateHandle: 'candidate:forged'
   }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH');
+  const authenticCandidateIndex = Number(
+    authenticReceipt.rootCandidate.candidateHandle.slice('candidate:'.length)
+  );
+  const substitutedCandidate = structuredClone(rootActions[authenticCandidateIndex]);
+  substitutedCandidate.actionId = 'substituted-action-id-with-same-execution-key';
+  substitutedCandidate.legalityEvidence = {
+    ...substitutedCandidate.legalityEvidence,
+    sourceRef: 'substituted-legality-source'
+  };
+  substitutedCandidate.tokenTransitionEvidence = {
+    ...substitutedCandidate.tokenTransitionEvidence,
+    after: { tokens: 99 }
+  };
+  assert.equal(runner.counterfactualActionExecutionKey(substitutedCandidate),
+    authenticReceipt.rootCandidate.executionKey,
+    'negative fixture must preserve the execution key while changing omitted candidate metadata');
+  assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
+    verifiedRootActionSha256: runner.hashJson(substitutedCandidate)
+  }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+  'the receipt must reject an independently supplied candidate with substituted action/evidence metadata');
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
     terminalOutcome: {
       ...authenticReceipt.terminalOutcome,
