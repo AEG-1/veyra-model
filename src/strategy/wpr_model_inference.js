@@ -921,12 +921,14 @@ function evaluateWprBeliefProjection({
       fail('world feature projection must contain typed feature rows',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
-    if (observation.features.some(row =>
-      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')) {
-      fail('exchange-scoped formula observations are not decision-eligible without a source-authenticated event cursor',
-        'WPR_RUNTIME_DECISION_FEATURE_LEAKAGE');
-    }
-    worldRows.push({ observation, worldIdentity });
+    const decisionEligibleFeatures = observation.features.filter(row =>
+      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only'));
+    const excludedExchangeFeatureRowCount = observation.features.length - decisionEligibleFeatures.length;
+    const sanitizedObservation = Object.freeze({
+      ...observation,
+      features: Object.freeze(decisionEligibleFeatures)
+    });
+    worldRows.push({ observation: sanitizedObservation, worldIdentity, excludedExchangeFeatureRowCount });
   }
 
   const policyKeys = new Set();
@@ -1046,6 +1048,13 @@ function evaluateWprBeliefProjection({
       omittedWorldCount: coverage.worldsOmitted,
       complete: worldInventoryComplete,
       likelihoodsAssigned: false
+    }),
+    decisionEligibility: Object.freeze({
+      eventCursorBindingsAccepted: false,
+      exchangeScopedFeatureRowsExcluded: worldRows.reduce(
+        (sum, row) => sum + row.excludedExchangeFeatureRowCount, 0
+      ),
+      exchangeScopedFeatureRowsIncludedInPredictions: false
     }),
     simulatorTrainingBinding: Object.freeze({
       modelVersion: 6,
