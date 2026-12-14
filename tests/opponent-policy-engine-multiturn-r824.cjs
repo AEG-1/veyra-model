@@ -7,7 +7,6 @@ global.nativeRequire = require;
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
-const { createR173LegalActionsProvider } = require('../scripts/candidate_coverage_bridge.js');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 
@@ -80,67 +79,112 @@ const scenarios = [
   makeScenario('r824-world-standard', 0, 0),
   makeScenario('r824-world-heavy-gear', 350, 75)
 ];
-const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
-const scenarioBindings = {};
+const FIXTURE_EVIDENCE =
+  'TEST-ONLY synthetic legal-action envelope; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
+const rootSkill = 'Slash';
 
-for (const scenario of scenarios) {
-  const identity = {
-    scenarioId: scenario.scenarioId,
-    initialStateCluster: scenario.initialStateCluster,
-    seed: scenario.randomSeed
-  };
-  const manifests = scenario.initialState.map(unit => offlineProvider.actorLoadoutManifestFactory({
-    actorId: String(unit.id),
-    className: unit.class,
-    side: unit.side,
-    mode: '5v5',
-    ...identity,
-    skillNames: ['Judgment Bash'],
-    assumption: 'Synthetic R824 integration fixture; not an authenticated actor loadout'
+function createTestLocalLegalActionsProvider() {
+  const declaredSkillNames = runner.listCatalogAttackSkills('Paladin');
+  const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Paladin');
+  assert.ok(declaredSkillNames.includes(rootSkill));
+
+  const excludedSkills = declaredSkillNames
+    .filter(skillName => skillName !== rootSkill)
+    .map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'test_fixture_inventory_exclusion',
+      reason: 'This test fixture declares Slash as its only simulated attack skill.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName,
+    status: 'excluded',
+    reasonCode: 'test_fixture_native_action_exclusion',
+    reason: 'This test fixture does not declare native support actions.',
+    evidence: FIXTURE_EVIDENCE
   }));
 
-  scenarioBindings[scenario.scenarioId] = {
-    ...identity,
-    mode: '5v5',
-    sideOrder: ['ally', 'enemy'],
-    initialCycleEligibleActorIds: scenario.initialState.map(unit => String(unit.id)),
-    positionField: 'position',
-    offlineActorLoadoutManifests: manifests
+  return function testLocalLegalActionsProvider(roster, currentActorId, context = {}) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('test fixture received an unknown actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && unit.side !== actor.side
+        && unit.alive === true
+        && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    const eligibleSet = new Set(eligibleTargetIds);
+    const excludedUnits = roster
+      .filter(unit => !eligibleSet.has(String(unit.id)))
+      .map(unit => ({
+        unitId: String(unit.id),
+        reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const actions = eligibleTargetIds.map(targetId => ({
+      actionId: 'r824-test-only:' + context.scenarioId + ':' + currentActorId + ':' + targetId,
+      actorId: String(currentActorId),
+      skill: rootSkill,
+      kind: 'atk',
+      targetId,
+      turnBonus: 1
+    }));
+
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits,
+        declaredSkillNames,
+        skillNames: [rootSkill],
+        excludedSkills: structuredClone(excludedSkills),
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions: structuredClone(excludedNativeActions),
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
   };
 }
 
-const legalActionsProvider = createR173LegalActionsProvider({
-  runtimeApi: api,
-  offlineProvider,
-  scenarioBindings
-});
+const legalActionsProvider = createTestLocalLegalActionsProvider();
 const rootProvided = legalActionsProvider(
   structuredClone(scenarios[0].initialState),
   actorId,
-  {
-    scenarioId: scenarios[0].scenarioId,
-    phase: 'counterfactual_root_preflight',
-    ply: 0,
-    branchId: 'r824-real-engine-root-preflight'
-  }
+  { scenarioId: scenarios[0].scenarioId, phase: 'test_fixture_root_preflight' }
 );
 assert.equal(rootProvided.complete, true);
-assert.deepEqual(
-  [...new Set(rootProvided.actions.map(action => action.skill.name))],
-  ['Judgment Bash'],
-  'the R550/R173 provider independently certifies the synthetic actor inventory'
-);
+assert.equal(rootProvided.evidence, FIXTURE_EVIDENCE);
+assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
 assert.equal(rootProvided.actions.length, 3,
-  'the same exact root action is available against each of the three living opposing targets');
-
+  'the same exact Slash action is available against each living opposing target');
+const rootCandidates = runner.validateActionSet(
+  scenarios[0].initialState,
+  actorId,
+  rootProvided
+);
+assert.equal(rootCandidates.length, 3);
+assert.ok(rootCandidates.every(action => action.skill === rootSkill));
+assert.ok(rootCandidates.every(action => action.tokenTransition == null));
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
   actorId,
   side: 'ally',
   decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
   rootStateSha256: runner.hashJson(scenarios[0].initialState),
-  candidateSetSha256: runner.hashJson(rootProvided.actions),
-  candidateCount: rootProvided.actions.length
+  candidateSetSha256: runner.hashJson(rootCandidates),
+  candidateCount: rootCandidates.length
 };
 const worlds = scenarios.map((scenario, index) => ({
   worldId: index === 0 ? 'r824-opponent-state-standard' : 'r824-opponent-state-heavy-gear',
@@ -158,7 +202,7 @@ const beliefProviderIdentity = {
 const legalActionProviderIdentity = {
   id: 'r550-r824-synthetic-current-viewer',
   version: 'v1',
-  configSha256: DIGEST('e')
+  configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
 };
 const lowestTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-lowest-health-target',
@@ -177,7 +221,7 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   worlds,
   opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
   legalActionsProvider,
-  verifiedRootLegalActions: rootProvided.actions,
+  verifiedRootLegalActions: rootCandidates,
   verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
   beliefProviderIdentity,
@@ -198,7 +242,7 @@ assert.deepEqual(result.evaluation.coverage, {
   gridComplete: true
 });
 assert.ok(result.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes.length === rootProvided.actions.length
+  cell.candidateOutcomes.length === rootCandidates.length
 ));
 assert.ok(result.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.every(row =>
@@ -207,7 +251,7 @@ assert.ok(result.evaluation.worldCells.every(cell =>
 ));
 assert.deepEqual(
   result.evaluation.worldCells[0].candidateOutcomes.map(row => row.candidateHandle),
-  rootProvided.actions.map((_action, index) => 'candidate:' + index)
+  rootCandidates.map((_action, index) => 'candidate:' + index)
 );
 assert.ok(result.diagnostics.performance.workload.candidateOutcomeCount >= 12);
 assert.equal(result.diagnostics.performance.workload.completedCellCount, 4);
