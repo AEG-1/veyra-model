@@ -74,57 +74,68 @@
   
   const OMIT_JSON_VALUE = Symbol('omit-json-value');
 
-  function inheritedArraySlotExists(value, property, field) {
-  let prototype;
-  try {
-    prototype = Object.getPrototypeOf(value);
-  } catch (_reflectionError) {
-    throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
-      `${field} prototype chain could not be inspected`, {
-        field, path: field, present: false, valueType: 'reflection_error'
-      });
-  }
-  const seen = new Set([value]);
-  let depth = 0;
-  while (prototype !== null) {
-    if (seen.has(prototype)) {
-      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
-        `${field} prototype chain contains a cycle`, {
-          field, path: field, present: false, valueType: 'prototype_cycle'
-        });
-    }
-    if (depth >= 128) {
-      throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
-        `${field} prototype chain exceeds the inspection limit`, {
-          field, path: field, present: false, valueType: 'prototype_depth_limit'
-        });
-    }
-    seen.add(prototype);
-    depth += 1;
-
-    let inherited;
+  function ownArrayPropertyDescriptor(value, property, field) {
     try {
-      inherited = Object.getOwnPropertyDescriptor(prototype, property);
+      return Object.getOwnPropertyDescriptor(value, property);
     } catch (_reflectionError) {
       throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
-        `${field} inherited slot could not be inspected`, {
+        `${field} could not be inspected`, {
           field, path: field, present: false, valueType: 'reflection_error'
         });
     }
-    if (inherited) return true;
+  }
+
+  function inheritedArraySlotExists(value, property, field) {
+    let prototype;
     try {
-      prototype = Object.getPrototypeOf(prototype);
+      prototype = Object.getPrototypeOf(value);
     } catch (_reflectionError) {
       throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
         `${field} prototype chain could not be inspected`, {
           field, path: field, present: false, valueType: 'reflection_error'
         });
     }
-  }
-  return false;
-}
+    const seen = new Set([value]);
+    let depth = 0;
+    while (prototype !== null) {
+      if (seen.has(prototype)) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain contains a cycle`, {
+            field, path: field, present: false, valueType: 'prototype_cycle'
+          });
+      }
+      if (depth >= 128) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain exceeds the inspection limit`, {
+            field, path: field, present: false, valueType: 'prototype_depth_limit'
+          });
+      }
+      seen.add(prototype);
+      depth += 1;
 
-function cloneOwnJsonValue(value, field, seen) {
+      let inherited;
+      try {
+        inherited = Object.getOwnPropertyDescriptor(prototype, property);
+      } catch (_reflectionError) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} inherited slot could not be inspected`, {
+            field, path: field, present: false, valueType: 'reflection_error'
+          });
+      }
+      if (inherited) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${field} prototype chain could not be inspected`, {
+            field, path: field, present: false, valueType: 'reflection_error'
+          });
+      }
+    }
+    return false;
+  }
+
+  function cloneOwnJsonValue(value, field, seen) {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
     if (typeof value === 'undefined' || typeof value === 'function' || typeof value === 'symbol') {
@@ -141,9 +152,22 @@ function cloneOwnJsonValue(value, field, seen) {
     let result;
     if (Array.isArray(value)) {
       result = [];
-      for (let index = 0; index < value.length; index += 1) {
+      const lengthField = `${field}.length`;
+      const lengthDescriptor = ownArrayPropertyDescriptor(value, 'length', lengthField);
+      if (!lengthDescriptor || !own(lengthDescriptor, 'value')
+          || typeof lengthDescriptor.value !== 'number'
+          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+        const valueType = !lengthDescriptor ? 'missing'
+          : !own(lengthDescriptor, 'value') ? 'accessor' : typeof lengthDescriptor.value;
+        throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
+          `${lengthField} must be an own nonnegative safe-integer data property`, {
+            field: lengthField, path: lengthField, present: Boolean(lengthDescriptor), valueType
+          });
+      }
+      const length = lengthDescriptor.value;
+      for (let index = 0; index < length; index += 1) {
         const itemField = `${field}[${index}]`;
-        const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+        const descriptor = ownArrayPropertyDescriptor(value, String(index), itemField);
         if (!descriptor) {
           if (inheritedArraySlotExists(value, String(index), itemField)) {
             throw error('R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
