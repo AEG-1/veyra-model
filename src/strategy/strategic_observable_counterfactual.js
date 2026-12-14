@@ -399,34 +399,37 @@ function scoreLiveCandidatesAcrossHypotheses({
     throw new TypeError('live legalActions must have unique stable execution identities');
   }
   const candidateByKey = new Map(candidateKeys.map((key, index) => [key, {
-    handle: `candidate:${index}`,
-    action: legalActions[index]
+    handle: 'candidate:' + index,
+    action: legalActions[index],
+    inputOrder: index
   }]));
-  const perCandidate = new Map([...candidateByKey].map(([key, row]) => [key, {
-    handle: row.handle,
-    inputOrder: Number(row.handle.slice('candidate:'.length)),
+  const outcomeUnresolvedByKey = new Map();
+  legalActions.forEach((action, index) => {
+    if (action?.outcomeStatus !== 'unresolved') return;
+    const inputs = action.outcomeUnresolvedInputs;
+    if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
+        || !Array.isArray(inputs) || inputs.length === 0
+        || inputs.some(value => typeof value !== 'string' || !value.trim())
+        || new Set(inputs).size !== inputs.length
+        || typeof action.outcomeEvidence !== 'string' || !action.outcomeEvidence.trim()) {
+      throw new TypeError('legal action has malformed unresolved-outcome metadata');
+    }
+    outcomeUnresolvedByKey.set(candidateKeys[index], {
+      reasonCode: action.outcomeReasonCode,
+      unresolvedInputs: inputs.slice(),
+      evidence: action.outcomeEvidence
+    });
+  });
+  const scoreableCandidateKeys = candidateKeys.filter(key => !outcomeUnresolvedByKey.has(key));
+  const scoreableActions = scoreableCandidateKeys.map(key => candidateByKey.get(key).action);
+  const unresolvedActions = candidateKeys.filter(key => outcomeUnresolvedByKey.has(key))
+    .map(key => candidateByKey.get(key).action);
+  const perCandidate = new Map(scoreableCandidateKeys.map(key => [key, {
+    handle: candidateByKey.get(key).handle,
+    inputOrder: candidateByKey.get(key).inputOrder,
     scores: [],
     ranks: []
   }]));
-  const unresolvedOutcomeByKey = new Map();
-  legalActions.forEach((action, index) => {
-    if (action?.outcomeStatus == null) return;
-    if (action.outcomeStatus !== 'unresolved') {
-      throw new TypeError('legal action has an unsupported outcome status');
-    }
-    const reasonCode = action.outcomeReasonCode;
-    const unresolvedInputs = action.outcomeUnresolvedInputs;
-    if (typeof reasonCode !== 'string' || !reasonCode.trim()
-        || !Array.isArray(unresolvedInputs) || unresolvedInputs.length === 0
-        || unresolvedInputs.some(value => typeof value !== 'string' || !value.trim())
-        || new Set(unresolvedInputs).size !== unresolvedInputs.length) {
-      throw new TypeError('legal action has malformed unresolved-outcome metadata');
-    }
-    unresolvedOutcomeByKey.set(candidateKeys[index], {
-      reasonCode,
-      unresolvedInputs: unresolvedInputs.slice()
-    });
-  });
   const uniqueBestByWorld = [];
   for (const [worldIndex, scenario] of scenarios.entries()) {
     if (!scenario || !Array.isArray(scenario.initialState) || !scenario.initialState.length) {
@@ -442,9 +445,15 @@ function scoreLiveCandidatesAcrossHypotheses({
       error.code = 'LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH';
       throw error;
     }
+    // Only outcome-resolvable actions cross the scoring/simulation boundary.
+    // The complete candidate set is still passed separately for identity and
+    // completeness reconciliation; unresolved candidates are never offered as
+    // scoreable actions to the world evaluator.
     const result = scoreScenario({
       initialState: structuredClone(scenario.initialState),
-      legalActions: structuredClone(legalActions),
+      legalActions: structuredClone(scoreableActions),
+      candidateSet: structuredClone(legalActions),
+      unresolvedActions: structuredClone(unresolvedActions),
       scenario: Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
@@ -453,74 +462,62 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldIndex
     });
     if (!result || !Array.isArray(result.rankedActions)
-        || result.rankedActions.length !== candidateKeys.length) {
-      throw new TypeError(`live hypothesis world ${worldIndex} did not score the complete current candidate set`);
+        || result.rankedActions.length !== scoreableCandidateKeys.length) {
+      throw new TypeError(`live hypothesis world ${worldIndex} did not score the complete outcome-resolvable candidate set`);
     }
     const seen = new Set();
     const rows = result.rankedActions.map(row => {
-      if (!row || !row.action) {
-        throw new TypeError(`live hypothesis world ${worldIndex} returned a malformed candidate score row`);
-      }
-      const key = counterfactualActionExecutionKey(row.action);
-      if (!candidateByKey.has(key) || seen.has(key)) {
-        throw new TypeError(`live hypothesis world ${worldIndex} changed the current legal candidate set`);
-      }
-      seen.add(key);
-      if (unresolvedOutcomeByKey.has(key)) {
-        if (row.decisionScore !== null || row.decisionBasis !== 'unresolved_action_outcome'
-            || row.outcomeStatus !== 'unresolved') {
-          throw new TypeError(`live hypothesis world ${worldIndex} attempted to score a candidate with unresolved outcome mechanics`);
-        }
-        return { key, score: null, outcomeUnresolved: true };
-      }
-      if (!Number.isFinite(row.decisionScore)) {
+      if (!row || !row.action || !Number.isFinite(row.decisionScore)) {
         throw new TypeError(`live hypothesis world ${worldIndex} returned an invalid candidate score`);
       }
-      if (row.outcomeStatus === 'unresolved'
-          || row.decisionBasis === 'unresolved_action_outcome') {
-        throw new TypeError(`live hypothesis world ${worldIndex} marked a resolved candidate outcome-unresolved`);
+      const key = counterfactualActionExecutionKey(row.action);
+      if (!scoreableCandidateKeys.includes(key) || seen.has(key)) {
+        throw new TypeError(`live hypothesis world ${worldIndex} attempted to score an unresolved or non-candidate action`);
       }
-      return { key, score: row.decisionScore, outcomeUnresolved: false };
+      seen.add(key);
+      return { key, score: row.decisionScore };
     });
-    if (seen.size !== candidateKeys.length) {
-      throw new TypeError(`live hypothesis world ${worldIndex} omitted a current legal candidate`);
+    if (seen.size !== scoreableCandidateKeys.length) {
+      throw new TypeError(`live hypothesis world ${worldIndex} omitted an outcome-resolvable legal candidate`);
     }
-    const scoredRows = rows.filter(row => !row.outcomeUnresolved)
-      .sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
-    const bestScore = scoredRows[0]?.score ?? null;
-    const bestRows = bestScore == null ? [] : scoredRows.filter(row => row.score === bestScore);
+    rows.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    const bestScore = rows[0]?.score ?? null;
+    const bestRows = bestScore == null ? [] : rows.filter(row => row.score === bestScore);
     uniqueBestByWorld.push(bestRows.length === 1 ? bestRows[0].key : null);
-    scoredRows.forEach((row, rankIndex) => {
+    rows.forEach((row, rankIndex) => {
       const aggregate = perCandidate.get(row.key);
       aggregate.scores.push(row.score);
       aggregate.ranks.push(rankIndex + 1);
     });
   }
-  const rankedRows = [...perCandidate.entries()].map(([key, row]) => {
-    const unresolvedOutcome = unresolvedOutcomeByKey.get(key);
+  const ranked = [...candidateKeys].map(key => {
+    const unresolvedOutcome = outcomeUnresolvedByKey.get(key);
+    const candidate = candidateByKey.get(key);
     if (unresolvedOutcome) {
       return {
-        candidateHandle: row.handle,
+        candidateHandle: candidate.handle,
         status: 'outcome_unresolved',
+        reasonCode: unresolvedOutcome.reasonCode,
+        unresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
+        evidence: unresolvedOutcome.evidence,
         scoreRange: null,
         worstCaseScore: null,
         bestCaseScore: null,
         rankRange: null,
         worstRank: null,
-        meanScore: null,
         worldCount: 0,
-        reasonCode: unresolvedOutcome.reasonCode,
-        unresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
-        inputOrder: row.inputOrder,
-        actionKey: key
+        actionKey: key,
+        inputOrder: candidate.inputOrder
       };
     }
+    const row = perCandidate.get(key);
     const scoreMin = Math.min(...row.scores);
     const scoreMax = Math.max(...row.scores);
     const rankMin = Math.min(...row.ranks);
     const rankMax = Math.max(...row.ranks);
     return {
       candidateHandle: row.handle,
+      status: 'ranked',
       scoreRange: { min: scoreMin, max: scoreMax },
       worstCaseScore: scoreMin,
       bestCaseScore: scoreMax,
@@ -528,56 +525,80 @@ function scoreLiveCandidatesAcrossHypotheses({
       worstRank: rankMax,
       meanScore: row.scores.reduce((sum, value) => sum + value, 0) / row.scores.length,
       worldCount: row.scores.length,
-      actionKey: key
+      actionKey: key,
+      inputOrder: row.inputOrder
     };
+  }).sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'ranked' ? -1 : 1;
+    if (a.status !== 'ranked') return a.inputOrder - b.inputOrder;
+    return b.worstCaseScore - a.worstCaseScore
+      || b.meanScore - a.meanScore || a.worstRank - b.worstRank
+      || a.candidateHandle.localeCompare(b.candidateHandle);
   });
-  const ranked = [
-    ...rankedRows.filter(row => row.status !== 'outcome_unresolved')
-      .sort((a, b) => b.worstCaseScore - a.worstCaseScore
-        || b.meanScore - a.meanScore || a.worstRank - b.worstRank
-        || a.candidateHandle.localeCompare(b.candidateHandle)),
-    ...rankedRows.filter(row => row.status === 'outcome_unresolved')
-      .sort((a, b) => a.inputOrder - b.inputOrder)
-  ];
-  const scoredRanked = ranked.filter(row => row.status !== 'outcome_unresolved');
-  const best = scoredRanked[0] || null;
-  const second = scoredRanked[1] || null;
-  const maximinUnique = Boolean(best && (!second || best.worstCaseScore > second.worstCaseScore));
+  const rankedCandidates = ranked.filter(row => row.status === 'ranked');
+  const maximinLeaders = rankedCandidates.length
+    ? rankedCandidates.filter(row => row.worstCaseScore === rankedCandidates[0].worstCaseScore)
+    : [];
+  const best = rankedCandidates[0] || null;
+  const maximinCandidate = !outcomeUnresolvedByKey.size && maximinLeaders.length === 1
+    ? maximinLeaders[0].candidateHandle : null;
   const allSynthetic = scenarios.every(scenario => scenario.syntheticOnly === true);
-  const sameUniqueWinnerEveryWorld = uniqueBestByWorld.length === scenarios.length
+  const sameUniqueWinnerEveryWorld = !outcomeUnresolvedByKey.size
+    && uniqueBestByWorld.length === scenarios.length
     && uniqueBestByWorld.every(key => key != null && key === uniqueBestByWorld[0]);
-  const unresolvedCandidates = ranked.filter(row => row.status === 'outcome_unresolved')
-    .map(row => ({
-      candidateHandle: row.candidateHandle,
-      reasonCode: row.reasonCode,
-      unresolvedInputs: row.unresolvedInputs.slice()
-    }));
-  const recommendation = unresolvedCandidates.length ? {
-    status: 'withheld_unresolved_action_outcomes',
-    candidateHandle: null,
-    unresolvedCandidates,
-    liveSubmissionAuthorized: false
-  } : allSynthetic || !maximinUnique ? {
-    status: allSynthetic ? 'withheld_synthetic_baseline' : 'withheld_maximin_tie',
-    candidateHandle: null,
-    liveSubmissionAuthorized: false
-  } : {
-    status: hiddenStateSet.complete
-      ? 'conditional_live_candidate_not_qualified'
-      : 'conditional_live_candidate_in_incomplete_hypothesis_set',
-    candidateHandle: best.candidateHandle,
-    worstCaseScore: best.worstCaseScore,
-    uniquelyBestInEveryWorld: sameUniqueWinnerEveryWorld,
-    hypothesisSetComplete: hiddenStateSet.complete,
-    modeledWorldCount: scenarios.length,
-    qualification: 'not_qualified_source_and_legality_authentication_still_required',
-    liveSubmissionAuthorized: false
-  };
+  let recommendation;
+  if (outcomeUnresolvedByKey.size) {
+    recommendation = {
+      status: 'withheld_unresolved_action_outcomes',
+      candidateHandle: null,
+      unresolvedCandidates: [...outcomeUnresolvedByKey.entries()].map(([key, value]) => ({
+        candidateHandle: candidateByKey.get(key).handle,
+        reasonCode: value.reasonCode,
+        unresolvedInputs: value.unresolvedInputs.slice()
+      })),
+      liveSubmissionAuthorized: false
+    };
+  } else if (allSynthetic) {
+    recommendation = {
+      status: 'withheld_synthetic_baseline',
+      candidateHandle: null,
+      liveSubmissionAuthorized: false
+    };
+  } else if (!maximinCandidate) {
+    recommendation = {
+      status: 'withheld_maximin_tie',
+      candidateHandle: null,
+      liveSubmissionAuthorized: false
+    };
+  } else {
+    recommendation = {
+      status: hiddenStateSet.complete
+        ? 'conditional_live_candidate_not_qualified'
+        : 'conditional_live_candidate_in_incomplete_hypothesis_set',
+      candidateHandle: best.candidateHandle,
+      worstCaseScore: best.worstCaseScore,
+      uniquelyBestInEveryWorld: sameUniqueWinnerEveryWorld,
+      hypothesisSetComplete: hiddenStateSet.complete,
+      modeledWorldCount: scenarios.length,
+      qualification: 'not_qualified_source_and_legality_authentication_still_required',
+      liveSubmissionAuthorized: false
+    };
+  }
+  const researchAssessment = summarizeHypothesisResearchR267({
+    rankedActions: rankedCandidates,
+    hiddenStateSet,
+    scenarioCount: scenarios.length
+  });
   return {
     schema: 'veyra.live_hypothesis_candidate_ranking.v1',
     status: 'conditional_live_analysis',
+    rankingStatus: outcomeUnresolvedByKey.size
+      ? 'partial_outcome_unresolved' : 'complete',
     candidateSetSource: 'caller_verified_current_viewer_legal_action_set',
     candidateSetUnchangedAcrossWorlds: true,
+    candidateCount: candidateKeys.length,
+    scoredCandidateCount: scoreableCandidateKeys.length,
+    unresolvedOutcomeCandidateCount: outcomeUnresolvedByKey.size,
     hiddenStateSet,
     worldCount: scenarios.length,
     probabilitiesAssigned: false,
@@ -636,6 +657,11 @@ function projectAndSortRootActions(scenario, legalActionsProvider, perspectiveSi
   };
   const provided = legalActionsProvider(structuredClone(scenario.initialState), actorId, context);
   const validated = validateActionSet(scenario.initialState, actorId, provided);
+  if (validated.some(action => action?.outcomeStatus === 'unresolved')) {
+    const error = new Error('R267 branch comparison cannot simulate a legal action with unresolved outcome mechanics');
+    error.code = 'STRATEGY_ACTION_OUTCOME_UNRESOLVED';
+    throw error;
+  }
   const initialProjection = buildActorObservableSelectorInput({
     roster: scenario.initialState,
     actorId,
