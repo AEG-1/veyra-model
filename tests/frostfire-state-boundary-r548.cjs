@@ -772,6 +772,8 @@ for (const setMode of ['reject', 'swallow']) {
   const originalEffects = [row];
   unit.frostfireEffects = originalEffects;
   let setCalls = 0;
+  let hpWriteCalls = 0;
+  let parentCommittedBeforeHpWrite = false;
   const proxy = new Proxy(unit, {
     set(target, key, value, receiver) {
       if (key === 'frostfireEffects') {
@@ -779,12 +781,23 @@ for (const setMode of ['reject', 'swallow']) {
         if (setMode === 'reject') return false;
         return true;
       }
+      if (key === 'hp') {
+        hpWriteCalls += 1;
+        const parentDescriptor = Reflect.getOwnPropertyDescriptor(target, 'frostfireEffects');
+        parentCommittedBeforeHpWrite = Boolean(parentDescriptor
+          && parentDescriptor.value !== originalEffects
+          && Array.isArray(parentDescriptor.value)
+          && parentDescriptor.value[0] !== row);
+      }
       return Reflect.set(target, key, value, receiver);
     }
   });
   const hpBefore = unit.hp;
   const events = tickFrostfireWhenDue(proxy);
   assert.equal(setCalls, 0, setMode + ' parent Set trap must not be invoked');
+  assert.ok(hpWriteCalls > 0, 'the Frostfire damage must reach the backing unit HP');
+  assert.equal(parentCommittedBeforeHpWrite, true,
+    'the backing parent array must be replaced before the first HP write');
   assert.equal(events.length, 1);
   assert.equal(events[0].dealt, 50);
   assert.equal(events[0].tickTurnsRemaining, 1);
@@ -860,6 +873,7 @@ for (const inheritedKind of ['data', 'accessor']) {
       configurable: true,
       get() { getterCalls += 1; return []; }
     });
+  const inheritedDescriptor = Object.getOwnPropertyDescriptor(prototype, 'frostfireEffects');
   Object.setPrototypeOf(unit, prototype);
   let hasCalls = 0;
   const proxy = new Proxy(unit, {
@@ -880,7 +894,10 @@ for (const inheritedKind of ['data', 'accessor']) {
   assert.equal(getterCalls, 0, 'inherited accessor must not execute');
   assert.equal(unit.hp, hpBefore);
   assert.strictEqual(unit.dotOwnerStartTicksApplied, false);
-  assert.equal(unit.frostfireEffects, undefined);
+  const afterDescriptor = Object.getOwnPropertyDescriptor(prototype, 'frostfireEffects');
+  if (inheritedKind === 'data') assert.strictEqual(afterDescriptor.value, inheritedDescriptor.value);
+  else assert.strictEqual(afterDescriptor.get, inheritedDescriptor.get);
+  assert.equal(getterCalls, 0, 'checking inherited state must not execute its getter');
 }
 
 // Any row accessor is rejected while building the detached data snapshot;
