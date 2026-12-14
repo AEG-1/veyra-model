@@ -219,12 +219,12 @@ const typedIdentityReceipt = offlineProvider.decisionRootReceiptFactory({
   offlineActorLoadoutManifests: typedIdentityRoot.manifests,
   initialCycleEligibleActorIds: typedIdentityRoot.binding.initialCycleEligibleActorIds
 });
-const typedIdentityAudit = offlineProvider.legalSiblingAuditFactory({
+const typedIdentityAudit = structuredClone(offlineProvider.legalSiblingAuditFactory({
   receipt: typedIdentityReceipt,
   roster: typedIdentityRoot.roster,
   mode: typedIdentityRoot.binding.mode,
   offlineActorLoadoutManifests: typedIdentityRoot.manifests
-});
+}));
 const typedIdentityRow = typedIdentityAudit.perSkill.find(row => row.skillName === 'Judgment Bash');
 assert.equal(typedIdentityRow.expected.length, 1);
 assert.equal(typedIdentityRow.actual.length, 1);
