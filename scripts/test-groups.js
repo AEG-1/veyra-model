@@ -102,6 +102,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/feature-boundary-canaries-r513.cjs',
     'tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs',
     'tests/plan07-action-policy-evaluation.cjs',
+    'tests/strategic-multiworld-quality-r558.cjs',
+    'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-stage-d-r557-split-feasibility.cjs',
