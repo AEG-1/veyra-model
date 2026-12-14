@@ -3662,41 +3662,174 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     requestedRate: rate, effectiveRate, balanceProfile, duration: profile.durationOwnerTurns,
     cooldown: cooldownOwnerTurns, recipientId: recipient.id };
 }
+function partyArmorPenStateError(unitId, field, reason) {
+  const error = new TypeError(`Party armor penetration recipient ${unitId} has an unsafe ${field} destination: ${reason}`);
+  error.code = 'STRATEGY_PARTY_AP_STATE_INVALID';
+  error.unitId = String(unitId);
+  error.field = field;
+  error.reason = reason;
+  return error;
+}
+
+/**
+ * Snapshot one party-AP destination without invoking getters or inherited
+ * setters. Configurable fields can be normalized to writable own data fields;
+ * non-configurable fields must already be writable.
+ */
+function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+  }
+
+  if (!descriptor) {
+    let inherited;
+    let extensible;
+    try {
+      inherited = field in unit;
+      extensible = Object.isExtensible(unit);
+    } catch (_reflectionError) {
+      throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+    }
+    if (inherited || !extensible) {
+      throw partyArmorPenStateError(unitId, field, inherited ? 'inherited_property' : 'not_extensible');
+    }
+    return {
+      value: defaultValue,
+      validate() {
+        let current;
+        let inheritedNow;
+        let extensibleNow;
+        try {
+          current = Object.getOwnPropertyDescriptor(unit, field);
+          inheritedNow = field in unit;
+          extensibleNow = Object.isExtensible(unit);
+        } catch (_reflectionError) {
+          throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+        }
+        if (current || inheritedNow || !extensibleNow) {
+          throw partyArmorPenStateError(unitId, field, 'destination_changed_after_preflight');
+        }
+      },
+      write(value) {
+        Object.defineProperty(unit, field, {
+          value, enumerable: true, configurable: true, writable: true
+        });
+      }
+    };
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw partyArmorPenStateError(unitId, field, 'accessor');
+  }
+  if (descriptor.writable !== true && descriptor.configurable !== true) {
+    throw partyArmorPenStateError(unitId, field, 'not_replaceable');
+  }
+
+  return {
+    value: descriptor.value,
+    validate() {
+      let current;
+      try {
+        current = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+      }
+      if (!current || !Object.prototype.hasOwnProperty.call(current, 'value')
+          || current.value !== descriptor.value
+          || current.enumerable !== descriptor.enumerable
+          || current.configurable !== descriptor.configurable
+          || current.writable !== descriptor.writable) {
+        throw partyArmorPenStateError(unitId, field, 'destination_changed_after_preflight');
+      }
+    },
+    write(value) {
+      if (descriptor.configurable) {
+        Object.defineProperty(unit, field, {
+          value, enumerable: descriptor.enumerable, configurable: true, writable: true
+        });
+      } else {
+        Object.defineProperty(unit, field, { value });
+      }
+    }
+  };
+}
+
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
   if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
+
+  const fields = {
+    armorPenBuff: 0,
+    partyArmorPenBuff: 0,
+    partyArmorPenTurns: 0,
+    partyArmorPenApplierId: null,
+    partyArmorPenSkipNextOwnerEnd: false
+  };
   const ids = new Set();
-  for (const unit of units) {
-    if (!unit || typeof unit !== 'object' || unit.id == null) throw new TypeError('Every party armor penetration recipient requires an id');
+  const staged = [];
+  for (let index = 0; index < units.length; index += 1) {
+    const slot = Object.getOwnPropertyDescriptor(units, String(index));
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw new TypeError('Party armor penetration recipients must be a dense array of own data slots');
+    }
+    const unit = slot.value;
+    if (!unit || typeof unit !== 'object' || unit.id == null) {
+      throw new TypeError('Every party armor penetration recipient requires an id');
+    }
     const id = String(unit.id);
     if (ids.has(id)) throw new TypeError(`Duplicate party armor penetration recipient ${id}`);
     ids.add(id);
-    // Stacking/refresh semantics are not established. Refuse to combine a new
-    // party contribution with an active one rather than silently extending it.
-    if ((Number(unit.partyArmorPenTurns) || 0) > 0 || (Number(unit.partyArmorPenBuff) || 0) > 0
-        || unit.partyArmorPenSkipNextOwnerEnd === true) {
+
+    const prepared = {};
+    for (const [field, fallback] of Object.entries(fields)) {
+      prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
+    }
+    // Preserve the existing fail-closed stacking decision, but read only the
+    // descriptor-snapshotted values so an accessor cannot execute mid-batch.
+    if ((Number(prepared.partyArmorPenTurns.value) || 0) > 0
+        || (Number(prepared.partyArmorPenBuff.value) || 0) > 0
+        || prepared.partyArmorPenSkipNextOwnerEnd.value === true) {
       const error = new Error(`Party armor penetration is already active on recipient ${id}; stacking/refresh is unresolved`);
       error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
       error.recipientId = id;
       throw error;
     }
+    const nextArmorPenBuff = (Number(prepared.armorPenBuff.value) || 0) + buffRate;
+    if (!Number.isFinite(nextArmorPenBuff)) {
+      throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
+    }
+    staged.push({
+      unit,
+      id,
+      prepared,
+      next: {
+        armorPenBuff: nextArmorPenBuff,
+        partyArmorPenBuff: buffRate,
+        partyArmorPenTurns: duration,
+        partyArmorPenApplierId: appliedById == null ? null : String(appliedById),
+        partyArmorPenSkipNextOwnerEnd: appliedById != null && id === String(appliedById)
+      }
+    });
   }
+
   if (appliedById != null && !ids.has(String(appliedById))) {
     const error = new Error(`Party armor penetration applier ${appliedById} must be one of the recipients`);
     error.code = 'STRATEGY_PARTY_AP_APPLIER_NOT_RECIPIENT';
     throw error;
   }
-  for (const unit of units) {
-    unit.armorPenBuff = (Number(unit.armorPenBuff) || 0) + buffRate;
-    unit.partyArmorPenBuff = buffRate;
-    unit.partyArmorPenTurns = duration;
-    unit.partyArmorPenApplierId = appliedById == null ? null : String(appliedById);
-    // A full owner-turn duration applied by the actor must survive the
-    // end-of-action decrement for the casting action itself.
-    unit.partyArmorPenSkipNextOwnerEnd = appliedById != null && String(unit.id) === String(appliedById);
+
+  for (const row of staged) {
+    for (const field of Object.keys(fields)) row.prepared[field].validate();
   }
-  return { targets: units.map(unit => unit.id), buffRate, duration, appliedById,
+  for (const row of staged) {
+    for (const field of Object.keys(fields)) row.prepared[field].write(row.next[field]);
+  }
+
+  return { targets: staged.map(row => row.unit.id), buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
 function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true } = {}) {

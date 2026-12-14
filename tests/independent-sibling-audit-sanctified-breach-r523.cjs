@@ -391,4 +391,50 @@ assert.throws(
 assert.deepEqual(directAtomicBreachRoster, directAtomicBreachSnapshot,
   'partyArmorPenetration completes its validation pass before its mutation pass');
 
+
+const readOnlyBreachRoster = structuredClone(breachClockRoster);
+const readOnlyFirst = readOnlyBreachRoster[0];
+const readOnlyLater = readOnlyBreachRoster[1];
+Object.defineProperty(readOnlyLater, 'partyArmorPenTurns', {
+  value: 0, enumerable: true, configurable: false, writable: false
+});
+const readOnlyBreachSnapshot = structuredClone(readOnlyBreachRoster);
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    readOnlyBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-ally-2' && error.field === 'partyArmorPenTurns'
+);
+assert.deepEqual(readOnlyBreachRoster, readOnlyBreachSnapshot);
+assert.equal(readOnlyFirst.partyArmorPenBuff, 0);
+assert.equal(readOnlyFirst.partyArmorPenTurns, 0);
+assert.equal(readOnlyLater.partyArmorPenTurns, 0);
+assert.equal(Object.getOwnPropertyDescriptor(readOnlyLater, 'partyArmorPenTurns').writable, false);
+
+const getterBreachRoster = structuredClone(breachClockRoster);
+let partyApGetterCalls = 0;
+Object.defineProperty(getterBreachRoster[1], 'partyArmorPenBuff', {
+  get() { partyApGetterCalls += 1; return 0; },
+  configurable: true,
+  enumerable: true
+});
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    getterBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-ally-2' && error.field === 'partyArmorPenBuff'
+);
+assert.equal(partyApGetterCalls, 0);
+assert.equal(getterBreachRoster[0].partyArmorPenBuff, 0);
+assert.equal(getterBreachRoster[0].partyArmorPenTurns, 0);
+assert.equal(getterBreachRoster[1].partyArmorPenTurns, 0);
+
 console.log('R523 Sanctified Breach R187 audit and R443 recipient-owner-turn transition contract passed: two exact 5v5 Grace/Zeal roots reproduce one count-only support action each with five living same-side recipients; wrong resource, active party-AP stacking and partial party cases remain quarantined; Tier 1 only');
