@@ -253,7 +253,7 @@ function projectPublicEffectsFromR244Observation(observation) {
   if (!['empty_array', 'nonempty_array'].includes(containerKnownness)) {
     return {
       value: null,
-      knownness: containerKnownness,
+      knownness: containerKnownness === 'source_field_absent' ? 'absent' : containerKnownness,
       memberCount: countRead.present && countRead.status === 'present' ? countRead.value : null,
       malformedMemberCount: null
     };
