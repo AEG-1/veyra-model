@@ -143,6 +143,10 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
   assert.equal(mixedRanking.candidateSetUnchangedAcrossWorlds, true);
   assert.equal(mixedRanking.rankedCandidates.length, mixedActions.length,
     'the result retains every original candidate identity despite scoreable filtering');
+  assert.deepEqual(
+    mixedRanking.rankedCandidates.map(row => row.candidateHandle).sort(),
+    ['candidate:0', 'candidate:1', 'candidate:2'],
+    'the direct consumer keeps a stable opaque handle for every original legal candidate');
   const unresolvedHeal = mixedRanking.rankedCandidates.find(row => row.status === 'outcome_unresolved');
   assert.equal(unresolvedHeal.candidateHandle, 'candidate:2');
   assert.equal(unresolvedHeal.scoreRange, null);
