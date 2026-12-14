@@ -298,9 +298,17 @@ async function main() {
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
   const browserContext = vm.createContext({
-    TextEncoder, URL, URLSearchParams, structuredClone, AbortController,
+    TextEncoder, URL, URLSearchParams, AbortController,
     setTimeout, clearTimeout
   });
+  // Response.json() and structuredClone run in the browser's realm. The
+  // test's host-realm structuredClone returns host-prototype objects, which
+  // correctly fail R246's same-realm plain-data snapshot contract. Model the
+  // JSON response clone with the VM realm's JSON intrinsics instead.
+  vm.runInContext(
+    'globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));',
+    browserContext
+  );
   vm.runInContext(bundle,browserContext,{timeout:15000});
   const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
   assert.ok(engineApi);
