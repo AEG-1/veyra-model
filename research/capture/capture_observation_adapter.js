@@ -36,6 +36,15 @@ const LOADOUT_FIELDS = Object.freeze({
   },
   criticalChance: 'critChance'
 });
+const LOADOUT_FIELD_SPECS = Object.freeze([
+  ...Object.entries(LOADOUT_FIELDS.attack).map(([property, sourceField]) => ({
+    group: 'attack', property, sourceField
+  })),
+  ...Object.entries(LOADOUT_FIELDS.defense).map(([property, sourceField]) => ({
+    group: 'defense', property, sourceField
+  })),
+  { group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance }
+]);
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -177,15 +186,7 @@ function normalizeManifestMember(unitKey, value) {
   let presentFieldCount = 0;
   let validNumericFieldCount = 0;
   let invalidFieldCount = 0;
-  for (const [group, property, sourceField] of [
-    ['attack', 'base', 'atkBase'],
-    ['attack', 'equipment', 'eqAtk'],
-    ['attack', 'pet', 'petAtk'],
-    ['defense', 'base', 'defBase'],
-    ['defense', 'equipment', 'eqDef'],
-    ['defense', 'pet', 'petDef'],
-    ['criticalChance', 'value', 'critChance']
-  ]) {
+  for (const { group, property, sourceField } of LOADOUT_FIELD_SPECS) {
     const field = inspectManifestLoadoutField(
       loadout, loadoutContainer.state, sourceField, unitKey
     );
