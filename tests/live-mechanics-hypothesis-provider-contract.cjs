@@ -1118,6 +1118,8 @@ for (const configure of [
     'application_and_source_owned_clock_unresolved', [42],
     ['live-response:7001:log:42']
   ]]);
+  assert.equal(judgmentSeal.coverage.unmodeledMechanics[0].sourceActorId, 'paladin-1',
+    'the decision schema must preserve the provider-validated source actor identity');
   assert.equal(Object.hasOwn(judgmentSeal.scenarios[0].initialState[2], 'effects'), false,
     'the event must not synthesize a Judgment Seal modifier into the baseline');
   assert.equal(Object.hasOwn(roster[2], 'effects'), false,
