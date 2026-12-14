@@ -270,8 +270,9 @@ function resolveAegisCast(world) {
   const world = cloneWorld('aegis-readonly-later-recipient-preflight');
   const firstRecipient = world.byId.get('ally-4');
   const laterRecipient = world.byId.get('ally-5');
+  const originalLaterLedger = laterRecipient.aegisProtections;
   Object.defineProperty(laterRecipient, 'aegisProtections', {
-    value: [], enumerable: true, configurable: false, writable: false
+    value: originalLaterLedger, enumerable: true, configurable: false, writable: false
   });
   const before = structuredClone(world.units);
   assert.throws(
