@@ -81,7 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           refresh_args=()
-          for module in src/strategy/live_hypothesis_decision.js src/strategy/live_mechanics_hypothesis_provider.js; do
+          for module in src/strategy/live_hypothesis_decision.js src/strategy/live_mechanics_hypothesis_provider.js src/strategy/opponent_runtime_state_belief.js; do
             if ! node -e 'const r=require("./build/module-registry.json"); process.exit(r.modules.some(row => row.id === process.argv[1]) ? 0 : 1)' "$module"; then
               refresh_args+=(--add "$module")
             fi

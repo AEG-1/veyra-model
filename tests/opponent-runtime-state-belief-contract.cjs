@@ -134,8 +134,8 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.perspective.actorRef, 'ally:1');
   assert.equal(belief.coverage.opponentCount, 2);
   assert.equal(belief.coverage.responseBatchContiguous, true);
-  assert.equal(belief.coverage.observedExchangeCount, 3);
-  assert.equal(belief.coverage.decisionEligibleExchangeCount, 3);
+  assert.equal(belief.coverage.observedExchangeCount, 4);
+  assert.equal(belief.coverage.decisionEligibleExchangeCount, 4);
   assert.equal(belief.coverage.currentPrivateProfilesEstablished, 0);
   assert.equal(belief.controlledActor.actorRole, 'controlled_actor');
   assert.equal(belief.controlledActor.ref, 'ally:1');
