@@ -7652,6 +7652,132 @@ async function main() {
       'event propagation remains read-only/shadow-only');
   }
 
+  // Burn must survive the real R246 → R245 sanitization path. Direct
+  // provider fixtures alone cannot prove that the transport forwards the
+  // supported effect identity to the live hypothesis callback.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-burn-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    payload.last_log_id = 13;
+    payload.new_logs = [{
+      id: 13,
+      datetime: 'private-burn-refresh-datetime',
+      content: 'private-burn-refresh-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'ally:1', side: 'ally', name: 'PRIVATE_BURN_ACTOR' },
+        target: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_BURN_TARGET' },
+        formula: {
+          effect: 'Burn',
+          duration_full_turns: 2,
+          privateFormulaField: 'PRIVATE_BURN_FORMULA'
+        }
+      }
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    let capturedBurnEventEvidence = null;
+    let capturedBurnHypothesisSet = null;
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      hypothesisAnalysisProvider(options) {
+        hypothesisCalls += 1;
+        capturedBurnEventEvidence = options.eventEvidence;
+        capturedBurnHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
+        return capturedBurnHypothesisSet;
+      },
+      hypothesisChooseMove({ legalActions }) {
+        return {
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: 1 - index
+          }))
+        };
+      },
+      hypothesisScoreBasis: 'test_burn_transport_projection',
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1,
+      'the same-response Burn status event must reach the real hypothesis callback');
+    const burnEvent = capturedBurnEventEvidence?.effectObservations?.find(row => row.logId === 13);
+    assert.ok(burnEvent,
+      'the R246 Burn observation must survive the sanitized R245 transport projection');
+    assert.equal(burnEvent.kind, 'status');
+    assert.equal(burnEvent.source, 'pvp_battle_state.php');
+    assert.equal(burnEvent.effect, 'Burn',
+      'the R245 transport must preserve the exact supported Burn effect identity');
+    assert.equal(burnEvent.durationFullTurns, 2);
+    assert.equal(burnEvent.temporalScope,
+      'event_application_or_refresh_requires_lifecycle_reducer');
+    assert.deepEqual(burnEvent.effectSource, {
+      status: 'single_field',
+      field: 'effect',
+      fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    });
+    assert.deepEqual(burnEvent.durationFullTurnsSource, {
+      status: 'single_field',
+      field: 'duration_full_turns',
+      fieldState: 'number_positive',
+      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'absent' }
+    });
+    for (const secret of [
+      'PRIVATE_BURN_ACTOR', 'PRIVATE_BURN_TARGET', 'PRIVATE_BURN_FORMULA',
+      'private-burn-refresh-content', 'private-burn-refresh-datetime'
+    ]) {
+      assert.equal(JSON.stringify(burnEvent).includes(secret), false,
+        'the Burn event projection must not retain ' + secret);
+    }
+    assert.equal(capturedBurnHypothesisSet.coverage.hypothesisGroupCount, 0);
+    assert.equal(capturedBurnHypothesisSet.coverage.generatedScenarioCount, 1);
+    assert.equal(capturedBurnHypothesisSet.coverage.mechanicCoverageComplete, false);
+    assert.deepEqual(capturedBurnHypothesisSet.coverage.unmodeledMechanics.map(row => [
+      row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
+    ]), [[
+      'Burn', 'game-client:enemy:1', 'unbounded_application_or_refresh_clock', [13],
+      ['live-response:7001:log:13']
+    ]], 'the actual transport callback must classify Burn as unmodeled, not as a finite world');
+    assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
+      capturedBurnHypothesisSet.coverage.unmodeledMechanics);
+    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.status,
+      'baseline_diagnostic_only_unmodeled_mechanics');
+    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(result.submission.status, 'disabled');
+    assert.equal(submitCalls, 0);
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
