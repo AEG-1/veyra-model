@@ -94,7 +94,7 @@ function linkedCommentIdsForBodies(issueBodies) {
 }
 
 function selectRetentionSet(comments, {
-  keepLatest, keepPerAuthor = 3, keepIds = []
+  keepLatest, keepPerAuthor = 3, keepIds = [], pinMarkers = []
 }) {
   const ordered = comments.slice().sort((a, b) => {
     const left = Date.parse(a.created_at);
@@ -125,7 +125,7 @@ function selectRetentionSet(comments, {
       keep.add(row.id);
       retainedByAuthor.set(author, retainedCount + 1);
     }
-    if (PIN_MARKERS.some(marker => String(row.body || '').includes(marker))) {
+    if (pinMarkers.some(marker => String(row.body || '').includes(marker))) {
       keep.add(row.id);
     }
   }
@@ -153,7 +153,11 @@ async function main(environment = process.env) {
     const retention = selectRetentionSet(comments, {
       keepLatest: config.keepLatest,
       keepPerAuthor: config.keepPerAuthor,
-      keepIds: linkedCommentIds
+      keepIds: linkedCommentIds,
+      // The durable cross-workstream snapshot is the only comment pinned by
+      // marker. Task-thread evidence must be linked from its canonical issue
+      // body; a marker on repetitive status comments cannot disable pruning.
+      pinMarkers: issueNumber === 492 ? PIN_MARKERS : []
     });
     const summary = {
       issue: issueNumber,
