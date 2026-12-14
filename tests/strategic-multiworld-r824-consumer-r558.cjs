@@ -411,9 +411,9 @@ function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
 const originalReceiptEntry = issuedEntries[0];
 const originalReceipt = originalReceiptEntry.outcome.continuationReceipt;
 
-// The execution fingerprint intentionally excludes actionId. The full receipt
-// digest must still be bound to the exact caller-verified candidate, so a
-// same-execution-key replacement cannot reuse the original producer receipt.
+// The execution fingerprint intentionally excludes actionId. The exported
+// consumer must therefore verify that its caller-supplied candidate array still
+// reproduces the decision point's complete ordered candidate-set digest.
 const receiptCandidateIndex = rootCandidates.findIndex(action =>
   String(action.actionId) === String(originalReceipt.rootCandidate.action.actionId));
 assert.notEqual(receiptCandidateIndex, -1);
@@ -424,10 +424,16 @@ const alteredVerifiedRootActions = rootCandidates.map((action, index) =>
 assert.equal(
   runner.counterfactualActionExecutionKey(alteredVerifiedRootActions[receiptCandidateIndex]),
   runner.counterfactualActionExecutionKey(rootCandidates[receiptCandidateIndex]),
-  'the regression must preserve the execution key while changing the exact action digest'
+  'the regression must preserve the execution key while changing action identity'
 );
-expectConsumerRejects(result.evaluation, result.diagnostics,
-  alteredVerifiedRootActions, ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation: result.evaluation,
+  producerDiagnostics: result.diagnostics,
+  decisionPointIdentity,
+  verifiedRootActions: alteredVerifiedRootActions,
+  receiptIssuer: Ensemble
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
+'stale decision-point identity must not authorize a substituted same-key candidate');
 
 const shallowCopyEvaluation = copyEvaluationPreservingReceiptReferences();
 shallowCopyEvaluation.worldCells[originalReceiptEntry.cellIndex]
