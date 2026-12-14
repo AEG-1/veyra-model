@@ -22,6 +22,7 @@ const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
 const MODEL_SELECTION_CANDIDATES = Object.freeze([
   Object.freeze({ id: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic', featureTransform: 'constant_only_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0 }) }),
   Object.freeze({ id: 'state-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'state_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
+  Object.freeze({ id: 'sequence-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'sequence_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-strong', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.1 }) }),
   Object.freeze({ id: 'sequence-quadratic-logistic-l2-default', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.1 }) }),
@@ -213,6 +214,9 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
   if (featureTransform === 'state_only_ablation_v1') {
     return vector.map((value, index) => isPublicSequenceFeature(featureNames[index]) ? 0 : value);
   }
+  if (featureTransform === 'sequence_only_ablation_v1') {
+    return vector.map((value, index) => isPublicSequenceFeature(featureNames[index]) ? value : 0);
+  }
   if (featureTransform === 'identity_plus_elementwise_squares_v1') {
     const expanded = vector.concat(vector.map(value => value * value));
     if (expanded.some(value => !Number.isFinite(value))) {
@@ -228,7 +232,7 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
 function validateModelFamilyTransform(modelFamily, featureTransform, label) {
   const valid = (modelFamily === 'constant_logistic' && featureTransform === 'constant_only_v1')
     || (modelFamily === 'linear_logistic'
-      && ['identity_v1', 'state_only_ablation_v1'].includes(featureTransform))
+      && ['identity_v1', 'state_only_ablation_v1', 'sequence_only_ablation_v1'].includes(featureTransform))
     || (modelFamily === 'quadratic_logistic'
       && featureTransform === 'identity_plus_elementwise_squares_v1');
   if (!valid) {
