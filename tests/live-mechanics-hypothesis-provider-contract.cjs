@@ -615,9 +615,10 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 }
 
 
-// The current event projection only proves that Poison/Bleed/Burn was applied or
-// refreshed. The Engine preserves a prior longer clock, so event duration is
-// not a finite bound on the recipient's current state.
+// The current event projection proves Poison/Bleed/Burn status rows were
+// applied or refreshed. A Judgment Seal attack/skill row is weaker evidence:
+// it is only a candidate application event and does not prove the modifier landed
+// or establish its source-owned clock / applier-death expiry behavior.
 const poisonObservation = {
   matchId: 7001,
   logId: 41,
@@ -647,6 +648,17 @@ const burnObservation = {
   logId: 43,
   effect: 'Burn'
 };
+const judgmentSealAttackObservation = {
+  matchId: 7001,
+  logId: 44,
+  source: 'pvp_battle_state.php',
+  observationKind: 'attack_exchange_formula_snapshot',
+  actor: { key: 'enemy:1', side: 'enemy' },
+  target: { key: 'ally:2', side: 'ally' },
+  skill: { name: 'Judgment Seal' },
+  formulaFieldsPresent: ['damage', 'skill'],
+  temporalScope: 'this_exchange_only'
+};
 const poisonEvidence = {
   ...eventEvidence,
   logRows: [{ logId: 41, kind: 'status', hasDetails: true, hasFormula: true }],
@@ -666,6 +678,19 @@ const burnEvidence = {
   logRows: [{ logId: 43, kind: 'status', hasDetails: true, hasFormula: true }],
   supportObservations: [],
   effectObservations: [burnObservation]
+};
+const judgmentSealEvidence = {
+  ...eventEvidence,
+  cursor: { ...eventEvidence.cursor, lastLogId: 45 },
+  logRows: [44, 45].map(logId => ({
+    logId, kind: 'attack', hasDetails: true, hasFormula: true
+  })),
+  supportObservations: [],
+  effectObservations: [],
+  attackObservations: [
+    judgmentSealAttackObservation,
+    { ...judgmentSealAttackObservation, logId: 45 }
+  ]
 };
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
 assert.equal(poisonOnly.coverage.hypothesisGroupCount, 0);
@@ -692,6 +717,32 @@ assert.deepEqual(burnOnly.coverage.unmodeledMechanics.map(row => [
 assert.equal(poisonOnly.scenarios[0].hypothesisTrace.length, 0);
 assert.equal(bleedOnly.scenarios[0].hypothesisTrace.length, 0);
 assert.equal(burnOnly.scenarios[0].hypothesisTrace.length, 0);
+const malformedJudgmentSealAttack = {
+  ...judgmentSealEvidence,
+  attackObservations: [{
+    ...judgmentSealAttackObservation,
+    source: null
+  }]
+};
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: malformedJudgmentSealAttack
+}), null, 'unbound attack rows must not create a Judgment Seal candidate event');
+
+const judgmentSealOnly = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealEvidence
+});
+assert.equal(judgmentSealOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(judgmentSealOnly.coverage.generatedScenarioCount, 1);
+assert.equal(judgmentSealOnly.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.recipientId, row.sourceActorId, row.disposition, row.eventLogIds, row.evidenceRefs
+]), [[
+  'Judgment Seal', 'warrior-2', 'rogue-1',
+  'application_and_source_owned_clock_unresolved', [44, 45],
+  ['live-response:7001:log:44', 'live-response:7001:log:45']
+]], 'candidate Judgment Seal attack events preserve the source identity as unresolved evidence, not proof of application or a finite effect patch');
+assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
+  'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
 
 // Regression against the maintained Engine transition: a shorter refresh
 // preserves the pre-existing eight-turn counter for all three mechanics.
@@ -958,22 +1009,27 @@ for (const configure of [
     assert.equal(builderCalls, 0, 'the session may not ask the decision builder to score an incomplete recipient subset');
   }
 
-// Poison, Bleed and Burn refresh uncertainty must not erase independent
-// Aegis alternatives, but they must withhold any purported worst-case recommendation.
+// Poison/Bleed/Burn refresh and the Judgment Seal candidate-application
+// event must not erase independent Aegis alternatives, but they withhold a
+// worst-case recommendation until each missing lifecycle rule is sourced.
 {
   const combinedEvidence = {
     ...eventEvidence,
-    cursor: { sinceLogId: 40, lastLogId: 44, status: 'contiguous_response_batch_only' },
+    cursor: { sinceLogId: 40, lastLogId: 45, status: 'contiguous_response_batch_only' },
     logRows: [
       { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
       { logId: 42, kind: 'status', hasDetails: true, hasFormula: true },
       { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
-      { logId: 44, kind: 'status', hasDetails: true, hasFormula: true }
+      { logId: 44, kind: 'status', hasDetails: true, hasFormula: true },
+      { logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }
     ],
     effectObservations: [
       { ...poisonObservation, logId: 42 },
       { ...bleedObservation, logId: 43 },
       { ...burnObservation, logId: 44 }
+    ],
+    attackObservations: [
+      { ...judgmentSealAttackObservation, logId: 45 }
     ]
   };
   const combined = buildLiveMechanicsHypothesisSet({
@@ -989,11 +1045,13 @@ for (const configure of [
   ]), [
     ['Bleed', 'warrior-2', 'unbounded_application_or_refresh_clock', [43]],
     ['Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [44]],
+    ['Judgment Seal', 'warrior-2', 'application_and_source_owned_clock_unresolved', [45]],
     ['Poison', 'warrior-2', 'unbounded_application_or_refresh_clock', [42]]
   ]);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:42'), true);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:43'), true);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:44'), true);
+  assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:45'), true);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'poisonTurns'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedStacks'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedTurns'), false);
@@ -1083,4 +1141,4 @@ for (const configure of [
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
 }
 
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed/Burn refresh clocks fail closed.');
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');

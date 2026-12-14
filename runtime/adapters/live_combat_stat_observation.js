@@ -263,6 +263,14 @@ function buildAttackObservation(log, matchId) {
   const actorKey = requiredText(actor.key, `new_logs[${log.id}].details.actor.key`);
   const targetKey = requiredText(target.key, `new_logs[${log.id}].details.target.key`);
   const fieldNames = Object.keys(formula);
+  // Keep a typed event-duration observation separate from any current
+  // remaining-turn clock. Judgment Seal's duration is not proof that the
+  // modifier landed and is not a recipient/source-owned expiry state.
+  const durationFullTurnsSource = projectSingleSourceField(formula, ['duration_full_turns']);
+  const durationFullTurns = durationFullTurnsSource.status === 'single_field'
+      && durationFullTurnsSource.fieldState === 'number_positive'
+      && Number.isSafeInteger(durationFullTurnsSource.value)
+    ? durationFullTurnsSource.value : null;
   return {
     matchId,
     logId: log.id,
@@ -299,6 +307,8 @@ function buildAttackObservation(log, matchId) {
     },
     auto: Object.prototype.hasOwnProperty.call(details, 'auto') ? details.auto : undefined,
     formulaFieldsPresent: fieldNames,
+    durationFullTurns,
+    durationFullTurnsSource,
     actorCombatStats: {
       attack: copyNestedMappedFields(formula, ACTOR_ATTACK_FIELDS),
       defense: copyMappedFields(formula, ACTOR_DEFENSE_FIELDS)
