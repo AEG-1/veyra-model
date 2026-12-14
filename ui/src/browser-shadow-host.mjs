@@ -486,18 +486,25 @@ function normalizeStartContext(value) {
     assertStartContextFieldAbsent(context, forbidden);
   }
 
+  if (isSoloBattleValue != null && typeof isSoloBattleValue !== 'boolean') {
+    fail('VEYRA_BROWSER_START_CONTEXT_INVALID',
+      'startContext.isSoloBattle must be a boolean when supplied', { field: 'isSoloBattle' });
+  }
   const pageLayout = snapshotStartContextPageLayout(pageLayoutValue);
-  const strategyOptions = strategyOptionsValue && typeof strategyOptionsValue === 'object'
-    ? snapshotStartContextRecord(
+  // Missing/null options mean "use defaults"; any other supplied value must
+  // be an actual plain record. Do not turn malformed configuration into an
+  // empty object, because that silently changes the selected strategy.
+  const strategyOptions = strategyOptionsValue == null
+    ? Object.create(null)
+    : snapshotStartContextRecord(
       strategyOptionsValue, 'startContext.strategyOptions', 'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID'
-    )
-    : Object.create(null);
+    );
   return Object.freeze({
     matchId,
     pageUserId,
     myBattleSide,
     pageLayout,
-    isSoloBattle: typeof isSoloBattleValue === 'boolean' ? isSoloBattleValue : undefined,
+    isSoloBattle: isSoloBattleValue == null ? undefined : isSoloBattleValue,
     engineInputProvider,
     actionResolvers,
     strategyOptions,
