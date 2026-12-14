@@ -15,7 +15,7 @@ const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCH
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
-const { resolveTrustedHypothesisScenarioAegisOverkillPolicy } = __require("src/strategy/live_hypothesis_decision.js");
+const { resolveTrustedHypothesisScenarioAegisOverkillPolicy, resolveTrustedHypothesisScenarioPartyApReapplicationPolicy } = __require("src/strategy/live_hypothesis_decision.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -1863,6 +1863,24 @@ function chooseStrategicMove({
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const aegisOverkillPolicy = resolveHypothesisAegisOverkillPolicy(hypothesisScenario);
+  const partyApReapplicationPolicy = resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(hypothesisScenario);
+  let scenarioActionResolvers = actionResolvers;
+  if (partyApReapplicationPolicy !== null) {
+    scenarioActionResolvers = Object.create(actionResolvers);
+    for (const key of Object.keys(actionResolvers)) {
+      const descriptor = Object.getOwnPropertyDescriptor(actionResolvers, key);
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        throw new TypeError('hypothesis action resolvers must use own data properties');
+      }
+      if (typeof descriptor.value === 'function') {
+        const resolver = descriptor.value;
+        Object.defineProperty(scenarioActionResolvers, key, {
+          value: input => resolver({ ...input, partyApReapplicationPolicy }),
+          enumerable: true, configurable: false, writable: false
+        });
+      }
+    }
+  }
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
   const actorObservableInput = actionValueModel ? buildActorObservableSelectorInput({
@@ -1875,7 +1893,7 @@ function chooseStrategicMove({
   const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   const reports = normalizedActions.map((action, candidateIndex) => {
-    const resolved = resolveDeterministicAction(roster, action, actionResolvers, 0, aegisOverkillPolicy);
+    const resolved = resolveDeterministicAction(roster, action, scenarioActionResolvers, 0, aegisOverkillPolicy);
     const report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
       valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector, aegisOverkillPolicy);
     let search = null;
@@ -1900,7 +1918,7 @@ function chooseStrategicMove({
         rootAction: action,
         rootResolved: resolved,
         perspectiveSide,
-        actionResolvers,
+        actionResolvers: scenarioActionResolvers,
         weights,
         stateEvaluator,
         outcomeEvaluator,
@@ -1922,7 +1940,7 @@ function chooseStrategicMove({
         perspectiveSide,
         replyActorIds,
         legalActionsProvider,
-        actionResolvers,
+        actionResolvers: scenarioActionResolvers,
         weights,
         stateEvaluator,
         outcomeEvaluator,
