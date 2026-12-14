@@ -357,12 +357,25 @@ assert.equal(pageTwo.diagnostics.performance.schedule.exhausted, true);
 assert.equal(pageTwo.diagnostics.performance.schedule.nextCursor, null);
 assert.equal(pageTwo.evaluation.coverage.gridComplete, false,
   'individual terminal page remains partial until all producer pages are assembled');
+let receiptValidationCalls = 0;
+const countedReceiptIssuer = {
+  isSimulatorCreatedContinuationReceipt: receipt =>
+    Ensemble.isSimulatorCreatedContinuationReceipt(receipt),
+  validateSimulatorCreatedContinuationReceipt: (receipt, expected) => {
+    receiptValidationCalls += 1;
+    return Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, expected);
+  }
+};
 const pagedResult = StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
-  receiptIssuer: Ensemble
+  receiptIssuer: countedReceiptIssuer
 });
+// Assembly validates paging, coverage and same-process capability identity;
+// full receipt provenance/root-action validation is deferred to the actual
+// planner call, so the O(cells × candidates) pass is not performed twice.
+assert.equal(receiptValidationCalls, 0);
 assert.equal(pagedResult.evaluation.coverage.gridComplete, true);
 assert.equal(pagedResult.evaluation.worldCells.length, 4);
 assert.equal(pagedResult.evaluation.continuationReceiptCoverage.expectedReceiptCount,
@@ -388,6 +401,19 @@ assert.equal(pagedDecision.multiWorldPlanner.inputEvaluationSchema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
 assert.equal(pagedDecision.multiWorldPlanner.completedCellCount, 4);
 assert.equal(pagedDecision.multiWorldPlanner.probabilitiesAssigned, false);
+assert.equal(receiptValidationCalls,
+  pagedResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  'the maintained planner validates each original issued receipt exactly once after assembly');
+
+const alteredAssemblyActions = rootCandidates.map(action => ({ ...action }));
+alteredAssemblyActions[0].actionId += ':stale-decision-point';
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [pageOne, pageTwo],
+  decisionPointIdentity,
+  verifiedRootActions: alteredAssemblyActions,
+  receiptIssuer: Ensemble
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
+'page assembly must reject an altered ordered root-candidate set before any receipt evaluation');
 
 assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageTwo, pageOne],
