@@ -2,7 +2,7 @@
 
 const HypothesisEngineAssumptions = __require("src/core/hypothesis_engine_assumptions.js");
 
-const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
+const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1.1.0';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
 
@@ -272,17 +272,24 @@ function buildLiveHypothesisSet({
   }
   const normalizedUnmodeledMechanics = unmodeledMechanics.map((item, index) => {
     record(item, 'unmodeledMechanics[' + index + ']');
+    const eventLogIds = item.eventLogIds;
+    const baselineSourcePaths = item.baselineSourcePaths == null ? [] : item.baselineSourcePaths;
+    const hasValidEventLogIds = Array.isArray(eventLogIds)
+      && eventLogIds.every(id => Number.isSafeInteger(id) && id > 0);
+    const hasValidBaselineSourcePaths = Array.isArray(baselineSourcePaths)
+      && baselineSourcePaths.length > 0
+      && baselineSourcePaths.every(path => typeof path === 'string' && path.trim());
     if (typeof item.mechanic !== 'string' || !item.mechanic.trim()
         || typeof item.recipientId !== 'string' || !item.recipientId.trim()
         || typeof item.disposition !== 'string' || !item.disposition.trim()
         || typeof item.rationale !== 'string' || !item.rationale.trim()
-        || !Array.isArray(item.eventLogIds) || item.eventLogIds.length === 0
-        || !item.eventLogIds.every(id => Number.isSafeInteger(id) && id > 0)
+        || !hasValidEventLogIds
+        || (eventLogIds.length === 0 && !hasValidBaselineSourcePaths)
         || !Array.isArray(item.evidenceRefs) || item.evidenceRefs.length === 0
         || !item.evidenceRefs.every(ref => typeof ref === 'string' && ref.trim())
         || (item.sourceActorId != null
           && (typeof item.sourceActorId !== 'string' || !item.sourceActorId.trim()))) {
-      throw new TypeError('unmodeled mechanic entries require a typed identity, disposition, rationale, event ids and evidence refs');
+      throw new TypeError('unmodeled mechanic entries require a typed identity, disposition, rationale and event or baseline source evidence');
     }
     return {
       mechanic: item.mechanic,
@@ -290,7 +297,9 @@ function buildLiveHypothesisSet({
       ...(item.sourceActorId == null ? {} : { sourceActorId: item.sourceActorId }),
       disposition: item.disposition,
       rationale: item.rationale,
-      eventLogIds: [...new Set(item.eventLogIds)].sort((a, b) => a - b),
+      eventLogIds: [...new Set(eventLogIds)].sort((a, b) => a - b),
+      ...(hasValidBaselineSourcePaths
+        ? { baselineSourcePaths: [...new Set(baselineSourcePaths)].sort() } : {}),
       evidenceRefs: [...new Set(item.evidenceRefs)].sort()
     };
   });
