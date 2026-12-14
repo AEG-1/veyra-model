@@ -223,8 +223,16 @@ const evaluatorB = inference.createPopulationBoundWprEvaluator({
 });
 
 const observations = new Map([
-  [worldA.worldId, { features: { self_hp_fraction: 0.9, opponent_pressure: 0.1 } }],
-  [worldB.worldId, { features: { self_hp_fraction: 0.3, opponent_pressure: 0.75 } }]
+  [worldA.worldId, {
+    worldIdentity: worldA,
+    decisionPointIdentity,
+    features: { self_hp_fraction: 0.9, opponent_pressure: 0.1 }
+  }],
+  [worldB.worldId, {
+    worldIdentity: worldB,
+    decisionPointIdentity,
+    features: { self_hp_fraction: 0.3, opponent_pressure: 0.75 }
+  }]
 ]);
 const predictionRows = [];
 for (const stateWorld of worlds) {
@@ -273,6 +281,22 @@ assert.equal(matrix.predictions.length, 4);
 assert.equal(matrix.perWorld.length, 2);
 assert.equal(matrix.liveSubmissionAuthorized, false);
 assert.ok(matrix.probabilityRange.min >= 0 && matrix.probabilityRange.max <= 1);
+
+// The feature payload itself must be bound to the declared state world
+// and exclusive decision point, not merely accompanied by side metadata.
+assert.throws(() => evaluatorA.evaluate({
+  worldIdentity: worldB,
+  decisionPointIdentity,
+  features: observations.get(worldA.worldId).features
+}, makeContext(boundA.domain, opponentA, worldA)),
+error => error.code === 'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
+
+assert.throws(() => evaluatorA.evaluate({
+  worldIdentity: worldA,
+  decisionPointIdentity: { ...decisionPointIdentity, candidateSetSha256: digest({ another: 'candidate-set' }) },
+  features: observations.get(worldA.worldId).features
+}, makeContext(boundA.domain, opponentA, worldA)),
+error => error.code === 'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
 
 // A caller cannot replace the actor/decision cutoff with a post-action snapshot.
 assert.throws(() => evaluatorA.evaluate(observations.get(worldA.worldId), {

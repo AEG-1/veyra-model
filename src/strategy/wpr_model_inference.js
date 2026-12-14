@@ -486,8 +486,7 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
   if (!same(binding.trainingInitialStateClusters.slice().sort(), modelIdentity.trainingInitialStateClusters)
       || !same(binding.trainingInitialStateHashes.map(value => value.toLowerCase()).sort(),
         modelIdentity.trainingInitialStateHashes)
-      || !same(binding.trainingRootIdentities, modelIdentity.trainingRootIdentities)
-      || (modelIdentity.trainerOptions && !same(binding.trainerOptions, modelIdentity.trainerOptions))) {
+      || !same(binding.trainingRootIdentities, modelIdentity.trainingRootIdentities)) {
     fail('WPR calibration model-binding training provenance differs from the model',
       'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_MISMATCH');
   }
@@ -751,6 +750,12 @@ function createPopulationBoundWprEvaluator({
     featureProviderIdentity: runtimeProvider.identity,
     evaluate(observation, context) {
       const normalizedContext = validateRuntimeContext(context, verified);
+      if (!isRecord(observation)
+          || !same(observation.worldIdentity, normalizedContext.worldIdentity)
+          || !same(observation.decisionPointIdentity, normalizedContext.decisionPoint)) {
+        fail('WPR feature observation must carry the exact declared world and exclusive decision-point identity',
+          'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
+      }
       const features = featureProvider(observation, context);
       const raw = predictWprRaw(boundModel.model, features);
       const probability = applyWprCalibration(raw.rawProbability, verified.calibration);
