@@ -1050,6 +1050,36 @@ function projectOpponentRuntimeStateFeatures(belief) {
         });
       }
     }
+    for (const exchange of actor.decisionTimeExchangeObservations || []) {
+      for (const [field, item] of Object.entries(exchange.exchangeResolution || {})) {
+        features.push({
+          actorRef: actor.ref,
+          actorRole,
+          field: 'exchange_resolution.' + field,
+          value: item.value,
+          knownness: item.knownness,
+          evidenceClass: 'observed_context',
+          temporalScope: 'this_exchange_only',
+          eventCursor: exchange.decisionEligibility.eventCursor,
+          evidenceRef: exchange.evidenceRef,
+          evidenceSha256: exchange.evidenceSha256
+        });
+      }
+      for (const [field, item] of Object.entries(exchange.exchangeContext || {})) {
+        features.push({
+          actorRef: actor.ref,
+          actorRole,
+          field: 'exchange_context.' + field,
+          value: item.value,
+          knownness: item.knownness,
+          evidenceClass: 'observed_context',
+          temporalScope: 'this_exchange_only',
+          eventCursor: exchange.decisionEligibility.eventCursor,
+          evidenceRef: exchange.evidenceRef,
+          evidenceSha256: exchange.evidenceSha256
+        });
+      }
+    }
     for (const alternative of actor.latentAlternatives || []) {
       features.push({
         actorRef: actor.ref,
