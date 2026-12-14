@@ -65,6 +65,25 @@ WPR is the forecast of match outcome from a declared decision point and informat
 
 Use the current strategic decision benchmark, policy baselines, move-Elo and WPR contracts where appropriate. Extend their scenario dimensions to include state and opponent-policy variation. Keep official Strategic Move Elo admission limited to its existing verified-source requirements; create a clearly separate exploratory/hypothesis benchmark for unverified latent worlds rather than mixing them into a rated/qualified cohort. Historical opponent actions can describe behavior, not optimality.
 
+## Model fidelity, scale and optimization are required product work
+
+WPR, Strategic Move and the integrated decision path must be substantive, sufficiently expressive models of the game and the opponent-response process. This is a product requirement, not an optional research idea, polish task or future optimization. The work is not complete merely because a basic predictor, a small search wrapper, a benchmark, or a document exists.
+
+**Modelling depth**
+- WPR must learn from a meaningful decision-time representation of the supported game state and its evolution. Investigate and validate the useful feature families established above: actor-specific runtime values where authorized, opponent-state beliefs/uncertainty, response-policy identity, event/turn sequences, interactions, resources, effects, equipment/pet/build-derived values and match context. A static roster aggregate or frequency-only/constant predictor may be a baseline, but cannot be the delivered WPR model.
+- Strategic Move must model action consequences across the same controlled-actor candidate set, multiple plausible opponent-state and response-policy worlds, and meaningful multi-turn continuations. A fixed single-policy, one-step heuristic or small hard-coded action ranking may be a baseline, but cannot stand in for the delivered decision capability.
+- Compare meaningful model/search families with strong named baselines. Use suitable nonlinear, interaction-aware and temporal/sequence-capable approaches where the available evidence and sample size support them. Do not mandate complexity for its own sake: select the approach empirically, explain why it is adequate for the target, and show ablations that establish which state, sequence, belief and policy inputs contribute. A basic baseline is a comparator, not a completion criterion.
+- Preserve separate measured outcomes for WPR prediction, Strategic Move action quality and integrated match/decision quality. WPR needs calibrated predictive quality and uncertainty; Strategic Move needs ranking/regret/tactical and continuation quality; integrated claims must come from the actual combined path.
+
+**Scale and optimization**
+- Define and test a representative operating envelope for the intended product, including controlled-actor candidate count, opponent-state worlds, response-policy families, rollout horizon/turn depth, stochastic repetitions/seeds, supported match modes and expected request/decision cadence. Include both typical and stress workloads; do not select a tiny fixture and call it scale.
+- Report workload size and completed/queued/omitted coverage, decision/rollout latency (p50/p95/p99), throughput, CPU/memory or other relevant resource use, and the exact model/provider/simulator/policy/config identities and execution environment. Record the trade-off between quality, coverage, latency and compute.
+- Optimize the real inference and multi-world search path for that envelope. Evaluate appropriate batching/vectorization, parallel work, memoization/caching, incremental updates, pruning/dominance and budget allocation where useful. Cache keys and invalidation must include the full actor, match/state/loadout revision, feature/schema, model, policy and simulator identities required for correctness.
+- Prove optimizations preserve semantics and output quality with equivalence/regression tests and benchmark comparisons. No silent truncation, arbitrary prefix selection, stale actor-state cache reuse or skipped world/policy cell may be hidden by an aggregate score.
+- Freeze operational budgets and qualification thresholds before untouched confirmation. A smoke test, a small synthetic run, an unprofiled implementation or a statement that optimization can happen later does not demonstrate scalable capability. Report an honest limitation when a target envelope is not yet met, and keep the corresponding workstream open.
+
+A non-trivial model is not automatically a good model, and a fast model is not automatically accurate. Acceptance requires demonstrated predictive/decision value and measured execution at the declared scale, with complexity and optimization justified by evidence. Keep all existing data, privacy, source-provenance and Stage D partition gates intact while developing the model path.
+
 ## Feature and evidence classes
 
 Preserve the distinctions across every adapter, simulator, feature provider, training row, model, inference path and report:
