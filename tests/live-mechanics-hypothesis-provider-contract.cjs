@@ -1223,4 +1223,4 @@ for (const configure of [
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
 }
 
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
