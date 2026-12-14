@@ -506,20 +506,23 @@ async function main() {
   });
   function captureStartConfiguration(startContext) {
     let captured = null;
-    const isolatedEngineApi = new Proxy(engineApi, {
-      get(target,key,receiver) {
-        if (key === 'createGameClientAutoPlayer') {
-          return options => {
-            captured = {
-              actionResolvers:options.actionResolvers,
-              strategyOptions:options.strategyOptions
-            };
-            return { start:() => true, stop:() => true, tickNow:() => true };
+    const isolatedEngineApi = Object.create(null);
+    for (const key of Reflect.ownKeys(engineApi)) {
+      const descriptor = Object.getOwnPropertyDescriptor(engineApi,key);
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor,'value')) continue;
+      const value = key === 'createGameClientAutoPlayer'
+        ? options => {
+          captured = {
+            actionResolvers:options.actionResolvers,
+            strategyOptions:options.strategyOptions
           };
+          return { start:() => true, stop:() => true, tickNow:() => true };
         }
-        return Reflect.get(target,key,receiver);
-      }
-    });
+        : descriptor.value;
+      Object.defineProperty(isolatedEngineApi,key,{
+        value, enumerable:descriptor.enumerable, configurable:true, writable:true
+      });
+    }
     const isolatedHost = createVeyraBrowserShadowHost({
       engineApi:isolatedEngineApi, locationRef:{href:pageHref}, URLCtor:URL,
       URLSearchParamsCtor:URLSearchParams,
