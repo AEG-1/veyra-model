@@ -3,7 +3,7 @@
 
 const { effectivePenetration, armorChannels, exchangeBase, deterministicDamage, resolveCrit, clashScore, barFactor, jsRound } = __require("src/core/combat_math.js");
 const { RandomStream, trigger } = __require("src/core/random_triggers.js");
-const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
+const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
   assertNoActiveReviveShieldLayer, assertDivineBarrierGrantReady, applyDivineBarrierShield,
   applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
   applyRuneboundSlashShield, validateRuneboundSlashLayerState, assertRuneboundSlashGrantReady,
@@ -985,6 +985,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   let aegisRecipients = null;
+  let aegisProtectionBatchPlan = null;
   if (sk.name === 'Aegis Intervention' || aegisProtection != null) {
     const keys = aegisProtection && typeof aegisProtection === 'object' && !Array.isArray(aegisProtection)
       ? Object.keys(aegisProtection).sort() : [];
@@ -1011,14 +1012,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const error = new Error('Every Aegis recipient must be a living member of the Paladin caster team in the supplied roster');
       error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'; throw error;
     }
-    for (const recipient of aegisRecipients) {
-      const links = validateAegisProtectionState(recipient).filter(link => link.actionsRemaining > 0);
-      if (links.some(link => String(link.protectorId) !== String(attacker.id))) {
-        const error = new Error(`Aegis recipient ${recipient.id} already has a different active protector; replacement priority is unresolved`);
-        error.code = 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED';
-        error.recipientId = String(recipient.id); error.protectorIds = links.map(link => String(link.protectorId)); throw error;
-      }
-    }
+    // Preflight original recipient ledgers and write destinations before this
+    // exchange can mutate HP, shields, resources or recipient state.
+    aegisProtectionBatchPlan = prepareAegisProtectionBatch(aegisRecipients, attacker, {
+      sacredOathExtended: sacredOathShield != null
+    });
   }
   const attackerCurrent = { ...attacker,
     attackCore: (attacker.attackCore || 0) * activeModifier(attacker, 'attack_core'),
@@ -1325,8 +1323,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Preview the primary split on retained clones. Final Wish's separate
         // post-hit split is then preflighted against the post-primary states,
         // before any live participant can be mutated.
-        const previewRecipient = structuredClone(targetBeforeHitPreview);
-        const previewProtector = structuredClone(protector);
+        const previewRecipient = cloneAegisEngineOwnedCombatants(targetBeforeHitPreview);
+        const previewProtector = cloneAegisEngineOwnedCombatants(protector);
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
@@ -1470,9 +1468,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     && !evaded && defender.alive === true
     && (predictedPrimaryDamageDealt > 0 || predictedPrimaryDamageBlocked > 0);
 
+  // Aegis expiry advances every recipient ledger on each protector action,
+  // not only the ledger on the directly hit target. Validate the complete
+  // source graph and retain Engine ownership across every replacement in the
+  // preview graph whenever any Aegis ledger is present.
+  const hasAegisLifecycle = (Array.isArray(aegisRecipients) && aegisRecipients.length > 0)
+    || allCombatants.some(unit => validateAegisProtectionState(unit).length > 0);
   // Preview the proc target through the complete pre-proc HP timeline. Aegis
   // uses the retained recipient/protector clones from the primary split.
-  const previewDefender = incomingAegisPreviewTarget || structuredClone(targetBeforeHitPreview);
+  const previewDefender = incomingAegisPreviewTarget
+    || (hasAegisLifecycle
+      ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
+      : structuredClone(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
   if (!incomingAegisPreviewTarget) {
     applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
@@ -1481,9 +1488,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       tag: sk.name || 'attack_preflight'
     });
   }
-  const previewAttackerAfterExchange = structuredClone(attacker);
+  const previewAttackerAfterExchange = hasAegisLifecycle
+    ? cloneAegisEngineOwnedCombatants(attacker)
+    : structuredClone(attacker);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
-  const previewCombatants = structuredClone(allCombatants);
+  const previewCombatants = hasAegisLifecycle
+    ? cloneAegisEngineOwnedCombatants(allCombatants)
+    : structuredClone(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
@@ -1749,11 +1760,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // grants themselves were replayed earlier in their real action order.
   advanceApplierAction(previewCombatants, attacker.id);
   if (aegisRecipients && previewAttackerAfterExchange.alive === true) {
-    const sacredOathExtended = sacredOathShield != null;
-    for (const recipient of aegisRecipients) {
-      applyAegisProtection(previewById.get(String(recipient.id)), previewAttackerAfterExchange,
-        { sacredOathExtended });
-    }
+    applyAegisProtectionToRecipients(
+      aegisRecipients.map(recipient => previewById.get(String(recipient.id))),
+      previewAttackerAfterExchange,
+      { sacredOathExtended: sacredOathShield != null }
+    );
   }
   if (sk.name === 'Heaven Mercy' && !evaded) {
     applyLoggedHeal(previewAttackerAfterExchange, {
@@ -1972,11 +1983,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Any mark placed by this attacker expires after this action; newly created marks are added below.
   // Consume every applier-owned duration after this action, before adding any new riders.
   const expiredSourceEffects = advanceApplierAction(allCombatants, attacker.id);
-  if (aegisRecipients && attacker.alive === true) {
-    const sacredOathExtended = sacredOathShield != null;
-    for (const recipient of aegisRecipients) {
-      riderEvents.push(applyAegisProtection(recipient, attacker, { sacredOathExtended }));
-    }
+  if (aegisProtectionBatchPlan && attacker.alive === true) {
+    // advanceApplierAction() consumes the protector's prior Aegis link first.
+    // Rebuild from that post-clock state, retaining the early destination check.
+    riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
   }
   for (const u of allCombatants) if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
