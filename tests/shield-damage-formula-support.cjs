@@ -628,6 +628,92 @@ async function main() {
     assert.deepEqual(pair.recipient, recipientBefore);
   }
 
+  // Runic Momentum and Runebound Slash grant primitives must not interpret
+  // a missing support/co-grant ledger as proof that the corresponding source
+  // is absent. Both helpers validate the complete explicit shield state before
+  // writing their aggregate or own source layer.
+  {
+    const cases = [
+      {
+        label: 'Runic Momentum / missing Radiant Guard ledger',
+        field: 'radiantGuardShieldLayer',
+        code: 'STRATEGY_RADIANT_GUARD_SHIELD_LAYER_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runic Momentum / missing Runic co-grant ledger',
+        field: 'coGrantShieldBundle',
+        code: 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / missing Sacred Oath ledger',
+        field: 'sacredOathShieldLayer',
+        code: 'STRATEGY_SACRED_OATH_SHIELD_LAYER_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / missing support composite ledger',
+        field: 'radiantGuardSacredOathBundle',
+        code: 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('incomplete-shield-ledger-' + row.field, {
+        className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+      });
+      delete owner[row.field];
+      const before = structuredClone(owner);
+      assert.throws(row.grant.bind(null, owner), error => error.code === row.code,
+        row.label + ' must reject unknown shield-source state');
+      assert.deepEqual(owner, before,
+        row.label + ' must not partially write aggregate shield or a source layer');
+    }
+  }
+
+  // Complete, explicitly empty ledgers retain the existing supported grant
+  // outcomes and formulas for both direct Engine primitives.
+  {
+    const runicOwner = makeCombatant('complete-runic-grant-ledger', {
+      className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+    });
+    const runic = api.effects.applyRunicMomentumShield(runicOwner, 100, {
+      applierId: runicOwner.id, fullRunicEnergyConsumed: true, connectedHit: true
+    });
+    assert.equal(runic.status, 'granted');
+    assert.equal(runic.shieldAdded, 30);
+    assert.equal(runicOwner.shield, 30);
+    assert.equal(runicOwner.runicMomentumLayer.remaining, 30);
+
+    const runeboundOwner = makeCombatant('complete-runebound-grant-ledger', {
+      className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+    });
+    const runebound = api.effects.applyRuneboundSlashShield(runeboundOwner, 100, {
+      applierId: runeboundOwner.id, connectedHit: true
+    });
+    assert.equal(runebound.status, 'granted');
+    assert.equal(runebound.shieldAdded, 25);
+    assert.equal(runeboundOwner.shield, 25);
+    assert.equal(runeboundOwner.runeboundSlashLayer.remaining, 25);
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
