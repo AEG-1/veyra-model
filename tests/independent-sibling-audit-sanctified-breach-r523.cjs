@@ -534,6 +534,58 @@ reentrantApExpiryExpected.partyArmorPenTurns = 2;
 assert.deepEqual(reentrantApExpiry, reentrantApExpiryExpected,
   'a changed Party AP clock is preserved and no other owner-turn state is partially advanced');
 
+// A destination-validation reflection trap can run after the complete
+// source snapshot has already passed validation. The second staged destination
+// is armorPenBuff: mutate the earlier Party AP clock from its descriptor trap.
+// The final source recheck must reject before any staged write or owner-turn
+// mutation overwrites that changed value.
+const destinationReentrantApExpiry = api.effects.makeCombatant({
+  id: 'breach-expiry-destination-reentrant',
+  side: 'ally',
+  maxHP: 100,
+  hp: 100,
+  poisonTurns: 2,
+  burnTurns: 2
+});
+destinationReentrantApExpiry.dotOwnerStartTicksApplied = true;
+destinationReentrantApExpiry.burnDamagePenaltyActive = true;
+destinationReentrantApExpiry.burnActionPending = true;
+destinationReentrantApExpiry.oathShieldCooldown = 2;
+destinationReentrantApExpiry.armorPenBuff = 0.13;
+destinationReentrantApExpiry.partyArmorPenBuff = 0.10;
+destinationReentrantApExpiry.partyArmorPenTurns = 1;
+destinationReentrantApExpiry.partyArmorPenApplierId = 'breach-expiry-applier';
+const destinationReentrantApExpiryBefore = structuredClone(destinationReentrantApExpiry);
+let armorPenBuffDescriptorReads = 0;
+let destinationValidationMutation = false;
+const destinationReentrantApExpiryProxy = new Proxy(destinationReentrantApExpiry, {
+  getOwnPropertyDescriptor(target, property) {
+    if (property === 'armorPenBuff') {
+      armorPenBuffDescriptorReads += 1;
+      if (armorPenBuffDescriptorReads === 5 && !destinationValidationMutation) {
+        destinationValidationMutation = true;
+        target.partyArmorPenTurns = 2;
+      }
+    }
+    return Reflect.getOwnPropertyDescriptor(target, property);
+  }
+});
+assert.throws(
+  () => SourceEffects.advanceOwnerTurn(destinationReentrantApExpiryProxy),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-expiry-destination-reentrant'
+    && error.field === 'partyArmorPenTurns'
+    && error.reason === 'destination_changed_after_preflight',
+  'a later destination-validation trap must not let a stale earlier Party AP write commit'
+);
+assert.equal(armorPenBuffDescriptorReads, 5,
+  'the mutation must occur during the second staged destination validation');
+assert.equal(destinationValidationMutation, true);
+const destinationReentrantExpected = structuredClone(destinationReentrantApExpiryBefore);
+destinationReentrantExpected.partyArmorPenTurns = 2;
+assert.deepEqual(destinationReentrantApExpiry, destinationReentrantExpected,
+  'the newer Party AP clock is preserved and no other owner-turn state is partially advanced');
+
 // Party AP expiry also owns a coupled set of recipient fields. Reject a
 // read-only later write before Poison, cooldown, DoT or any other owner-turn
 // state has advanced.
