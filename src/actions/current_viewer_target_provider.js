@@ -8,12 +8,22 @@ const { skillBook } = __require('src/core/skill_rules.js');
 
 const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1';
 
-function sourceFieldStateOf(unit, field) {
-  const value = unit?.sourceFieldStates?.[field];
-  return typeof value === 'string' && value.length ? value : 'missing';
+// Read provenance only through the R244 normalizer's private WeakMap
+// sidecar. Descriptors on an adapter-provided object cannot authenticate a
+// source type, even when a Proxy fabricates a plausible own data descriptor.
+function responseSourceFieldStateOf(readNormalizedSourceFieldState, normalizedUnit, field) {
+  if (typeof readNormalizedSourceFieldState !== 'function') return 'uninspectable';
+  try {
+    const state = readNormalizedSourceFieldState(normalizedUnit, field);
+    return typeof state === 'string' && state.length ? state : 'uninspectable';
+  } catch (_) {
+    return 'uninspectable';
+  }
 }
 
-function createReviveRecipientStateProjection({ roster, nativeIdToBattleKey, identity, side, skillName }) {
+function createReviveRecipientStateProjection({
+  responseRoster, readNormalizedSourceFieldState, identity, side, skillName
+}) {
   const canonicalDescriptor = skillBook().skills[skillName];
   if (!canonicalDescriptor || typeof canonicalDescriptor !== 'object' || Array.isArray(canonicalDescriptor)) {
     throw Object.assign(new Error('R423 Revive projection requires the canonical skill-book descriptor'), {
@@ -56,13 +66,11 @@ function createReviveRecipientStateProjection({ roster, nativeIdToBattleKey, ide
   const descriptorBindingSha256 = sha256Hex(canonicalDescriptor);
   const targetSide = String(side);
   const targetSideSourcePath = 'teams.' + targetSide + '.players_by_num';
-  const targetDomain = roster.filter(unit => String(unit.side) === targetSide && unit.slotVacant !== true);
+  const targetDomain = responseRoster.filter(unit => String(unit.side) === targetSide);
   const recipients = targetDomain.map(unit => {
-    const nativeId = String(unit.id);
-    const battleKey = Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)
-      ? String(nativeIdToBattleKey[nativeId] ?? '') : '';
+    const battleKey = String(unit.key ?? '');
     if (!battleKey) {
-      throw Object.assign(new Error('R423 Revive projection cannot bind a same-side roster row to its source battle key'), {
+      throw Object.assign(new Error('R423 Revive projection cannot bind a same-side response row to its battle key'), {
         code: 'R423_REVIVE_PROJECTION_TARGET_IDENTITY_MISSING'
       });
     }
@@ -74,10 +82,10 @@ function createReviveRecipientStateProjection({ roster, nativeIdToBattleKey, ide
         targetSide,
         battleKey
       }),
-      hpSourceState: sourceFieldStateOf(unit, 'hp'),
-      aliveSourceState: sourceFieldStateOf(unit, 'alive'),
-      maxHpSourceState: sourceFieldStateOf(unit, 'hp_max'),
-      shieldSourceState: sourceFieldStateOf(unit, 'shield'),
+      hpSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp'),
+      aliveSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive'),
+      maxHpSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp_max'),
+      shieldSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'shield'),
       targetSide,
       targetSideSourcePath,
       sameSideAsActor: true
@@ -121,10 +129,14 @@ function createReviveRecipientStateProjection({ roster, nativeIdToBattleKey, ide
 
 function createCurrentViewerR244TargetProviderR423({
   normalizeGameClientBattleState,
+  readNormalizedSourceFieldState,
   resolveCurrentViewerSkillDescriptorBinding
 } = {}) {
   if (typeof normalizeGameClientBattleState !== 'function') {
     throw new TypeError('normalizeGameClientBattleState is required');
+  }
+  if (typeof readNormalizedSourceFieldState !== 'function') {
+    throw new TypeError('readNormalizedSourceFieldState is required');
   }
   if (typeof resolveCurrentViewerSkillDescriptorBinding !== 'function') {
     throw new TypeError('resolveCurrentViewerSkillDescriptorBinding is required');
@@ -187,8 +199,9 @@ function createCurrentViewerR244TargetProviderR423({
       });
     }
 
+    const responseRoster = [...normalized.teams.ally, ...normalized.teams.enemy];
     const liveByKey = new Map();
-    for (const unit of [...normalized.teams.ally, ...normalized.teams.enemy]) {
+    for (const unit of responseRoster) {
       if (liveByKey.has(String(unit.key))) {
         throw Object.assign(new Error('R423 source roster contains duplicate keys'), {
           code: 'R423_TARGET_CLIENT_ROSTER_DUPLICATE'
@@ -202,19 +215,21 @@ function createCurrentViewerR244TargetProviderR423({
         code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
       });
     }
-    const rosterById = new Map();
+    // The adapter roster binds Engine-local IDs to response battle keys and
+    // verifies value consistency only. Source member types must come from the
+    // normalized same-response R244 rows above, never from adapter metadata.
+    const nativeIdByBattleKey = new Map();
+    const liveByNativeId = new Map();
     const mappedBattleKeys = new Set();
     for (const unit of roster) {
       const id = String(unit?.id ?? '');
       const mappedKey = id && Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, id)
         ? String(nativeIdToBattleKey[id] ?? '') : '';
       const live = mappedKey ? liveByKey.get(mappedKey) : null;
-      const hpSourceState = unit?.sourceFieldStates?.hp;
+      const hpSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, live, 'hp');
       const nativeHasHp = Object.prototype.hasOwnProperty.call(unit || {}, 'hp');
-      // R244 may retain a normalized numeric projection for display when the
-      // wire value is a numeric string, boolean or another coercible shape.
-      // Keep that projection comparable to the same-response roster, but do
-      // not let it establish a complete target domain below.
+      // Numeric display projections remain comparable, but only the R244
+      // response-derived source map below can establish a JSON-number type.
       const hpMatchesSource = hpSourceState === 'absent'
         ? !nativeHasHp && live?.hp === null
         : hpSourceState === 'undefined'
@@ -223,17 +238,18 @@ function createCurrentViewerR244TargetProviderR423({
             ? nativeHasHp && unit.hp === null && live?.hp === null
             : nativeHasHp && typeof unit.hp === 'number' && Number.isFinite(unit.hp)
               && unit.hp === live?.hp;
-      if (!id || !mappedKey || rosterById.has(id) || mappedBattleKeys.has(mappedKey)
+      if (!id || !mappedKey || nativeIdByBattleKey.has(mappedKey)
           || !live || String(unit.side) !== String(live.side)
           || unit.alive !== live.alive || !hpMatchesSource) {
         throw Object.assign(new Error('R423 native/source roster identity mapping is inconsistent'), {
           code: 'R423_TARGET_NATIVE_ROSTER_MISMATCH'
         });
       }
-      rosterById.set(id, unit);
+      nativeIdByBattleKey.set(mappedKey, id);
+      liveByNativeId.set(id, live);
       mappedBattleKeys.add(mappedKey);
     }
-    if (rosterById.size !== liveByKey.size || mappedBattleKeys.size !== liveByKey.size
+    if (liveByNativeId.size !== liveByKey.size || mappedBattleKeys.size !== liveByKey.size
         || [...liveByKey.keys()].some(key => !mappedBattleKeys.has(key))) {
       throw Object.assign(new Error('R423 native roster does not account for every R244 combatant exactly once'), {
         code: 'R423_TARGET_NATIVE_ROSTER_INCOMPLETE'
@@ -243,8 +259,8 @@ function createCurrentViewerR244TargetProviderR423({
     const reviveRecipientStateProjection = skill.kind === 'revive'
         && resolvedDescriptor.identity && typeof resolvedDescriptor.identity === 'object'
       ? createReviveRecipientStateProjection({
-        roster, nativeIdToBattleKey, identity: resolvedDescriptor.identity,
-        side, skillName: skill.name
+        responseRoster, readNormalizedSourceFieldState,
+        identity: resolvedDescriptor.identity, side, skillName: skill.name
       })
       : null;
 
@@ -289,12 +305,12 @@ function createCurrentViewerR244TargetProviderR423({
     // a string/boolean wire value is display evidence, not target eligibility.
     // A self-heal only depends on the acting unit, not unrelated allies.
     const targetDomain = selfHeal
-      ? roster.filter(unit => String(unit.id) === actorId)
-      : roster.filter(unit => String(unit.side) === targetSide && unit.slotVacant !== true);
+      ? [liveByKey.get(String(normalized.turn.key))].filter(Boolean)
+      : responseRoster.filter(unit => String(unit.side) === targetSide);
     const incompleteTargetDomain = targetDomain.some(unit => {
-      const hpSourceState = unit?.sourceFieldStates?.hp;
+      const hpSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp');
       const hpHasNumericJsonType = hpSourceState === 'number_zero' || hpSourceState === 'number_positive';
-      const aliveSourceState = unit?.sourceFieldStates?.alive;
+      const aliveSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive');
       const aliveHasSupportedJsonType = [
         'boolean_true', 'boolean_false', 'number_zero', 'number_one'
       ].includes(aliveSourceState);
@@ -313,17 +329,16 @@ function createCurrentViewerR244TargetProviderR423({
       return unresolved('sameSideRoster.reviveShieldTurns');
     }
 
-    const targetIds = selfHeal ? [actorId] : roster
-      .filter(target => String(target.side) === targetSide
-        && target.slotVacant !== true
-        && (skill.kind === 'atk' || skill.kind === 'heal'
-          ? target.alive === true && Number(target.hp) > 0
-          : skill.kind === 'revive' && target.alive === false && Number(target.hp) === 0))
-      .map(target => String(target.id));
+    const targetIds = targetDomain
+      .filter(target => skill.kind === 'atk' || skill.kind === 'heal'
+        ? target.alive === true && Number(target.hp) > 0
+        : skill.kind === 'revive' && target.alive === false && Number(target.hp) === 0)
+      .map(target => nativeIdByBattleKey.get(String(target.key)));
+    if (targetIds.some(id => !id)) return unresolved('responseTargetMissingNativeIdentity');
 
     for (const id of targetIds) {
-      const target = rosterById.get(id);
-      if (!target || target.slotVacant === true || String(target.side) !== targetSide) {
+      const target = liveByNativeId.get(id);
+      if (!target || String(target.side) !== targetSide) {
         return unresolved('ruleDerivedTargetOutsideRosterPartitionOrVacantSlot');
       }
       if (skill.kind === 'atk' && !(target.alive === true && Number(target.hp) > 0)) {
@@ -339,14 +354,14 @@ function createCurrentViewerR244TargetProviderR423({
     if (new Set(targetIds).size !== targetIds.length) return unresolved('duplicateRuntimeRosterTargetIds');
 
     const eligible = new Set(targetIds);
-    const exclusions = roster.map(unit => {
-      const id = String(unit.id);
+    const exclusions = responseRoster.map(unit => {
+      const id = nativeIdByBattleKey.get(String(unit.key));
+      if (!id) return { unitId: 'unmapped_response_unit', reason: 'native_identity_missing', evidence };
       if (eligible.has(id)) return null;
-      const reason = unit.slotVacant === true ? 'vacant_slot'
-        : String(unit.side) !== targetSide ? 'wrong_side'
-          : selfHeal ? 'not_self_target'
-            : skill.kind === 'atk' || skill.kind === 'heal' ? 'not_living'
-              : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
+      const reason = String(unit.side) !== targetSide ? 'wrong_side'
+        : selfHeal ? 'not_self_target'
+          : skill.kind === 'atk' || skill.kind === 'heal' ? 'not_living'
+            : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
       return { unitId: id, reason, evidence };
     }).filter(Boolean);
     return {
@@ -355,7 +370,7 @@ function createCurrentViewerR244TargetProviderR423({
       decisionBinding: structuredClone(callbackBinding),
       targets: targetIds.map(targetId => ({ targetId })),
       coverage: {
-        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        evaluatedUnitIds: responseRoster.map(unit => nativeIdByBattleKey.get(String(unit.key))),
         eligibleUnitIds: targetIds.slice(),
         excludedUnits: exclusions
       },
