@@ -58,7 +58,7 @@ function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
     // remaining team and enemy HP stay near the original fixture scale, so
     // surviving attacks can still reach a real terminal outcome in 32 plies.
     const allyHp = position === 1 ? 75000 : position === 2 ? 100 : 0;
-    const enemyHp = position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
+    const enemyHp = position <= 3 ? (100 + position * 10 + enemyHpOffset) * 150 : 0;
 
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
     initialState.push(fighter(enemyId, 'enemy', position, enemyAttackEquipment, enemyHp));
@@ -87,19 +87,21 @@ const scenarios = [
 const FIXTURE_EVIDENCE =
   'TEST-ONLY synthetic legal-action envelope; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
 const rootSkill = 'Slash';
+const opponentSkill = 'Judgment Bash';
 
 function createTestLocalLegalActionsProvider() {
   const declaredSkillNames = runner.listCatalogAttackSkills('Paladin');
   const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Paladin');
   assert.ok(declaredSkillNames.includes(rootSkill));
+  assert.ok(declaredSkillNames.includes(opponentSkill));
 
   const excludedSkills = declaredSkillNames
-    .filter(skillName => skillName !== rootSkill)
+    .filter(skillName => ![rootSkill, opponentSkill].includes(skillName))
     .map(skillName => ({
       skillName,
       status: 'excluded',
       reasonCode: 'test_fixture_inventory_exclusion',
-      reason: 'This test fixture declares Slash as its only simulated attack skill.',
+      reason: 'This fixture declares Slash for the controlled root actor and Judgment Bash for simulated opponent responses.',
       evidence: FIXTURE_EVIDENCE
     }));
   const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
@@ -128,10 +130,14 @@ function createTestLocalLegalActionsProvider() {
         reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
         evidence: FIXTURE_EVIDENCE
       }));
+    // Preserve the exact verified root candidate set (Slash), while giving
+    // the simulated foe self:1 the same declared Judgment Bash slot used by
+    // the R378 target-policy fixture. Other actors share that response slot.
+    const actionSkill = String(currentActorId) === actorId ? rootSkill : opponentSkill;
     const actions = eligibleTargetIds.map(targetId => ({
       actionId: 'r824-test-only:' + context.scenarioId + ':' + currentActorId + ':' + targetId,
       actorId: String(currentActorId),
-      skill: rootSkill,
+      skill: actionSkill,
       kind: 'atk',
       targetId,
       turnBonus: 1
@@ -145,7 +151,7 @@ function createTestLocalLegalActionsProvider() {
         eligibleTargetIds,
         excludedUnits,
         declaredSkillNames,
-        skillNames: [rootSkill],
+        skillNames: [rootSkill, opponentSkill],
         excludedSkills: structuredClone(excludedSkills),
         unresolvedSkills: [],
         declaredNativeActionNames,
@@ -214,15 +220,14 @@ const legalActionProviderIdentity = {
   configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
 };
 const observedTargetCandidates = [
-  { key: 'source-target-ally-1', hp: 90, slot: 1, role: 'Paladin' },
-  { key: 'source-target-ally-2', hp: 105, slot: 2, role: 'Paladin' },
-  { key: 'source-target-ally-3', hp: 75, slot: 3, role: 'Paladin' }
+  { key: 'ally-paladin-1', hp: 75000, slot: 1, role: 'Paladin' },
+  { key: 'ally-paladin-2', hp: 100, slot: 2, role: 'Paladin' }
 ];
 const observedTargetCandidateSetSha256 = runner.hashJson(observedTargetCandidates);
 const observedTimeoutTargetTrace = Array.from({ length: 4 }, (_unused, index) => {
   const turnNo = 12 + index;
   const targetKey = index % 2 === 0
-    ? 'source-target-ally-1' : 'source-target-ally-2';
+    ? 'ally-paladin-2' : 'ally-paladin-1';
   return {
     explicitTimeoutMessage: true,
     controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
@@ -236,8 +241,8 @@ const observedTimeoutTargetTrace = Array.from({ length: 4 }, (_unused, index) =>
     timestamp: 5000 + index,
     actorClass: 'Paladin',
     mode: 'team',
-    // Keep the original sustained Judgment Bash cadence from the 5v5
-    // continuation fixture; only the observed target-rule dimension changes.
+    // This observed response skill is available to the simulated foe
+    // actor; the controlled root actor retains its distinct Slash candidate.
     skillName: 'Judgment Bash',
     tokensBefore: 100,
     resourceBefore: 100,
