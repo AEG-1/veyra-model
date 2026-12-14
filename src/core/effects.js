@@ -491,6 +491,22 @@ function cloneAegisProtectionLinks(ledger) {
   return clones;
 }
 
+function aegisProtectionLinksMatch(left, right) {
+  if (left === right) return true;
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index], b = right[index];
+    if (!a || !b
+        || a.protectorId !== b.protectorId
+        || a.actionsRemaining !== b.actionsRemaining
+        || a.sacredOathExtended !== b.sacredOathExtended
+        || Object.prototype.hasOwnProperty.call(a, 'source')
+          !== Object.prototype.hasOwnProperty.call(b, 'source')
+        || a.source !== b.source) return false;
+  }
+  return true;
+}
+
 function prepareAegisProtectionStateWrite(recipient, links) {
   const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
   if (!descriptor) {
@@ -498,25 +514,72 @@ function prepareAegisProtectionStateWrite(recipient, links) {
       throw aegisProtectionStateError(recipient, null,
         'aegisProtections cannot be safely replaced on this combatant');
     }
-    return () => Object.defineProperty(recipient, 'aegisProtections', {
-      value: links, enumerable: true, configurable: true, writable: true
-    });
-  }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+  } else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
       || (descriptor.writable !== true && descriptor.configurable !== true)) {
     throw aegisProtectionStateError(recipient, null,
       'aegisProtections must be replaceable before its lifecycle can advance');
   }
-  if (descriptor.configurable) {
-    return () => Object.defineProperty(recipient, 'aegisProtections', {
+
+  const originalLedger = descriptor ? descriptor.value : undefined;
+  const originalLinks = originalLedger == null
+    ? originalLedger : cloneAegisProtectionLinks(validateAegisProtectionState(recipient));
+  function validateDestinationDescriptor() {
+    const current = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+    if (!descriptor) {
+      if (current || 'aegisProtections' in recipient || !Object.isExtensible(recipient)) {
+        throw aegisProtectionStateError(recipient, null,
+          'aegisProtections destination changed after batch preparation');
+      }
+      return;
+    }
+    if (!current || !Object.prototype.hasOwnProperty.call(current, 'value')
+        || current.enumerable !== descriptor.enumerable
+        || current.configurable !== descriptor.configurable
+        || current.writable !== descriptor.writable) {
+      throw aegisProtectionStateError(recipient, null,
+        'aegisProtections destination descriptor changed after batch preparation');
+    }
+  }
+  function validateUnchangedDestination() {
+    validateDestinationDescriptor();
+    const current = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+    if (!descriptor) return;
+    const currentLedger = validateAegisProtectionState(recipient);
+    const currentLinks = currentLedger == null
+      ? currentLedger : cloneAegisProtectionLinks(currentLedger);
+    if (current.value !== originalLedger || !aegisProtectionLinksMatch(originalLinks, currentLinks)) {
+      throw aegisProtectionStateError(recipient, null,
+        'aegisProtections ledger changed after batch preparation');
+    }
+  }
+
+  let write;
+  if (!descriptor) {
+    write = () => Object.defineProperty(recipient, 'aegisProtections', {
+      value: links, enumerable: true, configurable: true, writable: true
+    });
+  } else if (descriptor.configurable) {
+    write = () => Object.defineProperty(recipient, 'aegisProtections', {
       value: links, enumerable: descriptor.enumerable, configurable: true, writable: true
     });
+  } else {
+    write = () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
   }
-  return () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
-}
-
-function writeAegisProtectionState(recipient, links) {
-  prepareAegisProtectionStateWrite(recipient, links)();
+  // Preserve the historical callable-write contract used by owner-turn
+  // expiry paths; batches additionally invoke its attached validation phase.
+  Object.defineProperty(write, 'validate', {
+    value: validateUnchangedDestination,
+    enumerable: false,
+    configurable: false,
+    writable: false
+  });
+  Object.defineProperty(write, 'validateDestination', {
+    value: validateDestinationDescriptor,
+    enumerable: false,
+    configurable: false,
+    writable: false
+  });
+  return write;
 }
 
 /** Apply or refresh exactly one protector→recipient relation. */
@@ -538,47 +601,144 @@ function readOwnAegisProtectionOption(options) {
   return descriptor.value;
 }
 
-/** Apply or refresh exactly one protector→recipient relation. */
-function applyAegisProtection(recipient, protector, options = {}) {
-  // Resolve configuration without invoking inherited/accessor option values.
+/**
+ * Prepare a complete Aegis recipient batch without mutating any participant.
+ * Every recipient ledger and destination is validated before the returned
+ * commit can write the first ledger. This keeps a read-only later recipient
+ * from leaving an earlier recipient protected after the action has failed.
+ */
+function prepareAegisProtectionBatch(recipients, protector, options = {}) {
   const sacredOathExtended = readOwnAegisProtectionOption(options);
-  assertRealCombatantTarget(recipient, 'Aegis recipient');
-  assertRealCombatantTarget(protector, 'Aegis protector');
-  if (!recipient || !protector || recipient.id == null || protector.id == null
-      || recipient.side == null || protector.side == null) {
-    const error = new TypeError('Aegis protection requires explicit recipient and protector identities');
-    error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_INVALID'; throw error;
-  }
-  if (String(recipient.id) === String(protector.id) || String(recipient.side) !== String(protector.side)) {
-    const error = new Error('Aegis recipient and protector must be distinct members of the same team');
-    error.code = 'STRATEGY_AEGIS_PROTECTION_PAIR_INVALID'; throw error;
-  }
-  if (recipient.alive !== true || !(Number(recipient.hp) > 0)
-      || protector.alive !== true || !(Number(protector.hp) > 0)) {
-    const error = new Error('Aegis activation requires a living recipient and protector');
-    error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_NOT_LIVING'; throw error;
-  }
-  if (typeof sacredOathExtended !== 'boolean') throw new TypeError('sacredOathExtended must be boolean');
-  const sourceLinks = validateAegisProtectionState(recipient);
-  const links = cloneAegisProtectionLinks(sourceLinks) || [];
-  const active = links.filter(link => link.actionsRemaining > 0);
-  const foreign = active.filter(link => String(link.protectorId) !== String(protector.id));
-  if (foreign.length) {
-    const error = new Error(`Aegis already has an active different protector on recipient ${recipient.id}; replacement priority is unresolved`);
-    error.code = 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED';
-    error.recipientId = String(recipient.id); error.protectorIds = foreign.map(link => String(link.protectorId));
+  if (!Array.isArray(recipients) || recipients.length < 1 || recipients.length > 2) {
+    const error = new TypeError('Aegis protection requires a complete one- or two-recipient array');
+    error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID';
     throw error;
   }
+  assertRealCombatantTarget(protector, 'Aegis protector');
+  if (!protector || protector.id == null || protector.side == null) {
+    const error = new TypeError('Aegis protection requires an explicit protector identity');
+    error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_INVALID';
+    throw error;
+  }
+  if (protector.alive !== true || !(Number(protector.hp) > 0)) {
+    const error = new Error('Aegis activation requires a living recipient and protector');
+    error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_NOT_LIVING';
+    throw error;
+  }
+
+  const recipientIds = new Set();
+  const staged = [];
   const duration = sacredOathExtended ? 2 : 1;
-  const prior = links.find(link => String(link.protectorId) === String(protector.id));
-  const next = { protectorId: String(protector.id), actionsRemaining: duration,
-    sacredOathExtended, source: 'Aegis Intervention' };
-  if (prior) Object.assign(prior, next);
-  else links.push(next);
-  writeAegisProtectionState(recipient, links);
-  return { effect: 'aegis_intervention_protection', recipientId: String(recipient.id),
-    protectorId: String(protector.id), actionsRemaining: duration, sacredOathExtended,
-    refreshed: Boolean(prior), refreshScope: 'same_protector_recipient_pair' };
+  for (let index = 0; index < recipients.length; index += 1) {
+    const slot = Object.getOwnPropertyDescriptor(recipients, String(index));
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      const error = new TypeError('Aegis recipient batch must contain dense own data slots');
+      error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID';
+      error.index = index;
+      throw error;
+    }
+    const recipient = slot.value;
+    assertRealCombatantTarget(recipient, 'Aegis recipient');
+    if (!recipient || recipient.id == null || recipient.side == null) {
+      const error = new TypeError('Aegis protection requires explicit recipient identities');
+      error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_INVALID';
+      error.index = index;
+      throw error;
+    }
+    const recipientId = String(recipient.id);
+    if (recipientIds.has(recipientId)) {
+      const error = new Error('Aegis protection recipient IDs must be unique');
+      error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID';
+      error.recipientId = recipientId;
+      throw error;
+    }
+    recipientIds.add(recipientId);
+    if (recipientId === String(protector.id) || String(recipient.side) !== String(protector.side)) {
+      const error = new Error('Aegis recipient and protector must be distinct members of the same team');
+      error.code = 'STRATEGY_AEGIS_PROTECTION_PAIR_INVALID';
+      error.recipientId = recipientId;
+      throw error;
+    }
+    if (recipient.alive !== true || !(Number(recipient.hp) > 0)) {
+      const error = new Error('Aegis activation requires a living recipient and protector');
+      error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_NOT_LIVING';
+      error.recipientId = recipientId;
+      throw error;
+    }
+
+    const sourceLinks = validateAegisProtectionState(recipient);
+    const links = cloneAegisProtectionLinks(sourceLinks) || [];
+    const active = links.filter(link => link.actionsRemaining > 0);
+    const foreign = active.filter(link => String(link.protectorId) !== String(protector.id));
+    if (foreign.length) {
+      const error = new Error(`Aegis already has an active different protector on recipient ${recipient.id}; replacement priority is unresolved`);
+      error.code = 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED';
+      error.recipientId = recipientId;
+      error.protectorIds = foreign.map(link => String(link.protectorId));
+      throw error;
+    }
+    const prior = links.find(link => String(link.protectorId) === String(protector.id));
+    const next = { protectorId: String(protector.id), actionsRemaining: duration,
+      sacredOathExtended, source: 'Aegis Intervention' };
+    if (prior) Object.assign(prior, next);
+    else links.push(next);
+
+    // Crucially, this verifies the original destination descriptor now, not
+    // only a structuredClone whose descriptor attributes may be normalized.
+    const write = prepareAegisProtectionStateWrite(recipient, links);
+    staged.push({
+      recipient,
+      write,
+      result: { effect: 'aegis_intervention_protection', recipientId,
+        protectorId: String(protector.id), actionsRemaining: duration, sacredOathExtended,
+        refreshed: Boolean(prior), refreshScope: 'same_protector_recipient_pair' }
+    });
+  }
+
+  let committed = false;
+  return Object.freeze({
+    reprepare() {
+      if (committed) {
+        const error = new Error('Aegis protection batch has already been committed');
+        error.code = 'STRATEGY_AEGIS_BATCH_ALREADY_COMMITTED';
+        throw error;
+      }
+      // The protector's own action clock may legitimately advance/remove its
+      // prior link after this batch's early authorization preflight. Preserve
+      // the original destination descriptor contract, then rebuild the linked
+      // ledger from the post-clock event state before the grant commit.
+      for (const row of staged) row.write.validateDestination();
+      return prepareAegisProtectionBatch(
+        staged.map(row => row.recipient),
+        protector,
+        { sacredOathExtended }
+      );
+    },
+    commit() {
+      if (committed) {
+        const error = new Error('Aegis protection batch has already been committed');
+        error.code = 'STRATEGY_AEGIS_BATCH_ALREADY_COMMITTED';
+        throw error;
+      }
+      // Revalidate every original recipient ledger/destination immediately
+      // before the first write. A caller cannot mutate a later destination
+      // between prepare and commit and turn a validated batch into a partial
+      // cross-recipient update.
+      for (const row of staged) row.write.validate();
+      for (const row of staged) row.write();
+      committed = true;
+      return staged.map(row => ({ ...row.result }));
+    }
+  });
+}
+
+function applyAegisProtectionToRecipients(recipients, protector, options = {}) {
+  return prepareAegisProtectionBatch(recipients, protector, options).commit();
+}
+
+/** Apply or refresh exactly one protector→recipient relation. */
+function applyAegisProtection(recipient, protector, options = {}) {
+  return applyAegisProtectionToRecipients([recipient], protector, options)[0];
 }
 
 /** Decrement links after the protector completes an action, like other applier-owned effects. */
@@ -627,6 +787,7 @@ function advanceAegisProtectionAction(units, protectorId) {
     const retained = links.filter(link => link.actionsRemaining > 0);
     if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
   }
+  for (const write of pendingWrites) write.validate();
   for (const write of pendingWrites) write();
   return expired;
 }
@@ -4814,7 +4975,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState,
