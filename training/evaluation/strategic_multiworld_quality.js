@@ -789,7 +789,9 @@ function evaluateStrategicMultiWorldQuality({
   const reportByCandidate = new Map();
   for (let index = 0; index < plannerResult.reports.length; index += 1) {
     const report = plannerResult.reports[index];
-    if (!isRecord(report) || !isRecord(report.multiWorld)) fail('each planner report must contain its multiWorld candidate summary');
+    if (!isRecord(report) || !isRecord(report.action) || !isRecord(report.multiWorld)) {
+      fail('each planner report must contain its candidate action and multiWorld candidate summary');
+    }
     const multiWorld = report.multiWorld;
     const handle = text(multiWorld.candidateHandle, 'plannerResult.reports[' + index + '].multiWorld.candidateHandle');
     const match = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
@@ -815,8 +817,15 @@ function evaluateStrategicMultiWorldQuality({
   if (expectedChosen === null && plannerResult.chosenAction !== null) {
     fail('planner action must be withheld on an exact robust tie');
   }
-  if (expectedChosen !== null && !isRecord(plannerResult.chosenAction)) {
-    fail('planner result must return the chosen root action for a unique robust leader');
+  if (expectedChosen !== null) {
+    if (!isRecord(plannerResult.chosenAction)) {
+      fail('planner result must return the chosen root action for a unique robust leader');
+    }
+    const selectedReport = reportByCandidate.get(expectedChosen);
+    if (!selectedReport || !same(plannerResult.chosenAction, selectedReport.action)) {
+      fail('planner chosen action must match the action bound to the recomputed robust winning candidate',
+        'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH');
+    }
   }
 
   const referenceEvaluatorIdentity = normalizeIdentity(referenceEvaluation.referenceEvaluatorIdentity,
