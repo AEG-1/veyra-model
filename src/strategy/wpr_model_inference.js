@@ -19,7 +19,7 @@ const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
 ]);
 const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
 const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v1';
-const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.5.0';
+const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
@@ -1409,18 +1409,34 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     }
     if (!Array.isArray(observation.features)
         || observation.features.some(row => !isRecord(row)
-          || typeof row.field !== 'string' || !row.field.trim())) {
-      fail('world feature projection must contain typed feature rows',
+          || typeof row.field !== 'string' || !row.field.trim()
+          || (Object.prototype.hasOwnProperty.call(row, 'decisionEligible')
+            && typeof row.decisionEligible !== 'boolean'))) {
+      fail('world feature projection must contain typed rows and Boolean decisionEligible flags when supplied',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    // Exchange-only observations and explicitly decision-ineligible hypotheses
+    // are preserved upstream for diagnostics, but must never reach a trained
+    // WPR feature provider as current decision-time inputs.
+    const exchangeScopedFeatures = observation.features.filter(row =>
+      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only');
+    const decisionIneligibleFeatures = observation.features.filter(row =>
+      row.decisionEligible === false);
     const decisionEligibleFeatures = observation.features.filter(row =>
-      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only'));
-    const excludedExchangeFeatureRowCount = observation.features.length - decisionEligibleFeatures.length;
+      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')
+      && row.decisionEligible !== false);
+    const excludedExchangeFeatureRowCount = exchangeScopedFeatures.length;
+    const excludedDecisionIneligibleFeatureRowCount = decisionIneligibleFeatures.length;
     const sanitizedObservation = immutableSnapshot({
       ...observation,
       features: decisionEligibleFeatures
     });
-    worldRows.push({ observation: sanitizedObservation, worldIdentity, excludedExchangeFeatureRowCount });
+    worldRows.push({
+      observation: sanitizedObservation,
+      worldIdentity,
+      excludedExchangeFeatureRowCount,
+      excludedDecisionIneligibleFeatureRowCount
+    });
   }
 
 
@@ -1485,7 +1501,11 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
       exchangeScopedFeatureRowsExcluded: worldRows.reduce(
         (sum, row) => sum + row.excludedExchangeFeatureRowCount, 0
       ),
-      exchangeScopedFeatureRowsIncludedInPredictions: false
+      exchangeScopedFeatureRowsIncludedInPredictions: false,
+      decisionIneligibleFeatureRowsExcluded: worldRows.reduce(
+        (sum, row) => sum + row.excludedDecisionIneligibleFeatureRowCount, 0
+      ),
+      decisionIneligibleFeatureRowsIncludedInPredictions: false
     }),
     simulatorTrainingBinding: prepared.simulatorTrainingBinding,
     qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
