@@ -2467,7 +2467,13 @@ function createNativeLegalActionProvider({
           ...(action.targetId != null ? { targetId: String(action.targetId) } : {}),
           ...(targetIds ? { targetIds } : {}),
           ...(typeof action.mode === 'string' ? { mode: action.mode } : {}),
-          ...(typeof action.variant === 'string' ? { variant: action.variant } : {})
+          ...(typeof action.variant === 'string' ? { variant: action.variant } : {}),
+          ...(action.outcomeStatus === 'unresolved' ? {
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: typeof action.outcomeReasonCode === 'string' ? action.outcomeReasonCode : null,
+            outcomeUnresolvedInputs: Array.isArray(action.outcomeUnresolvedInputs)
+              ? action.outcomeUnresolvedInputs.slice() : []
+          } : {})
         };
         if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
         return projected;
