@@ -6147,8 +6147,8 @@ async function main() {
     assert.equal(emptyTargetSet.coverage.evaluatedUnitIds.length, emptyRevive.bridge.roster.length,
       'the empty partition still accounts for the complete same-response roster');
     assert.equal(emptyTargetSet.coverage.excludedUnits.length, emptyRevive.bridge.roster.length);
-    assert.equal(emptyTargetSet.reviveRecipientStateProjection.completeness, 'incomplete',
-      'diagnostic prior-state unknowns do not become a coverage receipt or block an empty candidate set');
+    assert.equal(emptyTargetSet.reviveRecipientStateProjection.completeness, 'complete',
+      'an exhaustive empty target partition is complete without requiring prior state on living allies');
     const emptyDisposition = emptyRevive.legalActions._nativeDecisionMetadata.skillDispositionReport
       .find(row => row.skillName === 'Revive');
     assert.equal(emptyRevive.legalActions.some(action => action.skill?.name === 'Revive'), false,
@@ -6158,7 +6158,8 @@ async function main() {
     assert.equal(emptyDisposition.reasonCode, 'no_target_candidates');
     assert.equal(emptyDisposition.targetCandidateCount, 0);
     assert.deepEqual(emptyDisposition.targetCoverage.eligibleUnitIds, []);
-    assert.equal(emptyDisposition.reviveRecipientStateProjection.completeness, 'incomplete');
+    assert.equal(emptyDisposition.reviveRecipientStateProjection.completeness, 'complete',
+      'the complete empty recipient projection remains separate from R489 candidate coverage');
     assert.equal(Object.hasOwn(emptyDisposition, 'reviveRecipientStateCoverage'), false,
       'the empty candidate set does not become an R489 prior-state coverage receipt');
   }
@@ -6338,6 +6339,17 @@ async function main() {
     .skillDispositionReport.find(row => row.skillName === 'Revive');
   assert.equal(activePriorReviveAmount.legalActions.some(action => action.skill?.name === 'Revive'), false);
   assert.equal(activePriorReviveAmountDisposition.reasonCode, 'revive_target_shield_state_unknown');
+
+  const malformedPriorReviveAmount = currentGetReviveCase({
+    reviveShieldAmount: '0', reviveShieldTurns: 0
+  });
+  const malformedPriorReviveDisposition = malformedPriorReviveAmount.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(malformedPriorReviveAmount.legalActions.some(action => action.skill?.name === 'Revive'), false);
+  assert.equal(malformedPriorReviveDisposition.status, 'unresolved');
+  assert.deepEqual(malformedPriorReviveDisposition.unresolvedInputs,
+    ['sameSideRoster.reviveShieldAmount'],
+    'a numeric-looking string must not be promoted to an observed zero prior Revive amount');
 
   // The attack branch shares the same exact ledger source-type gate as Heal.
   // Use one independently established 5v5 skill/resource pair so the token
