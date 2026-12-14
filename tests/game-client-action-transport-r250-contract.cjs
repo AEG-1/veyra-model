@@ -8250,6 +8250,18 @@ async function main() {
   // submit a guessed/zero-outcome candidate.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-abstention',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
     const lastLogId = payload.last_log_id;
     let chooseCalls = 0;
     let submitCalls = 0;
@@ -8261,7 +8273,7 @@ async function main() {
       lastLogId,
       sinceLogId: lastLogId,
       expectedTurnNo: 4,
-      engineInputProvider: () => currentGetRevive.bridge,
+      engineInputProvider: () => currentViewerSlashBridge,
       legalActionsProvider: (...args) => currentGetRevive.provider(...args),
       chooseMove({ legalActions }) {
         chooseCalls += 1;
