@@ -1614,12 +1614,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const malformedBelief = makeBeliefWithoutR244SkillInventory(malformedSource);
   const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
   assert.equal(malformedMemberGetterCalls, 0, 'R246 must not inspect or invoke raw effect member accessors');
-  assert.equal(malformedEffects.knownness, 'effect_member_observation_unavailable');
+  assert.equal(malformedEffects.knownness, 'not_bound_to_exact_r244_source_response');
   assert.equal(malformedEffects.value, null,
     'raw malformed effects are withheld until the exact-response R244 sanitizer supplies a sidecar');
   assert.equal(malformedBelief.worlds[0].knownnessMap.opponents
     .find(row => row.unitRef === 'enemy:1').public.effects,
-  'effect_member_observation_unavailable');
+  'not_bound_to_exact_r244_source_response');
 
   // Response-owned iterator and member accessors must remain inert during
   // public effect projection. Only own data descriptors are copied.
@@ -1645,7 +1645,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const accessorProjection = accessorBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
   assert.equal(effectGetterCalls, 0,
     'R246 must not inspect raw response effect iterators or member accessors');
-  assert.equal(accessorProjection.knownness, 'effect_member_observation_unavailable');
+  assert.equal(accessorProjection.knownness, 'not_bound_to_exact_r244_source_response');
   assert.equal(accessorProjection.value, null);
 
   const absentSource = payload();
