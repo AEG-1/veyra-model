@@ -2449,6 +2449,8 @@ function buildOpponentRuntimeStateBelief({
     configSha256: sha256(CONFIG_DESCRIPTOR),
     sourceSha256: requireDigest(providerSourceSha256, 'providerSourceSha256')
   };
+  const runtimeStateByRef = new Map([controlledActor, ...teammates, ...opponents]
+    .map(actor => [actor.ref, actor]));
   const evidenceProjection = {
     source: SOURCE,
     matchId: String(matchId),
@@ -2463,6 +2465,7 @@ function buildOpponentRuntimeStateBelief({
       directCombatStatObservations: controlledActor.directCombatStatObservations,
       statusObservations: controlledActor.statusObservations,
       effectMemberObservations: controlledActor.effectMemberObservations,
+      resourceTransitionEvidenceRevision: controlledActor.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: controlledActor.resourceTransitionObservations,
       engineRosterProjection: controlledActor.engineRosterProjection,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
@@ -2492,9 +2495,8 @@ function buildOpponentRuntimeStateBelief({
         statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch),
         effectMemberObservations: normalizeCurrentEffectMemberObservations(
           effectMemberObservationSnapshot, identity, matchId, observationBatch),
-        resourceTransitionObservations: normalizeActorResourceTransitionObservations({
-          identity, matchId, observationBatch, batchCursor, rosterByKey
-        })
+        resourceTransitionEvidenceRevision: runtimeStateByRef.get(identity.ref)?.resourceTransitionEvidenceRevision || null,
+        resourceTransitionObservations: runtimeStateByRef.get(identity.ref)?.resourceTransitionObservations || []
       };
     }),
     teammates: teammates.map(unit => ({
@@ -2502,6 +2504,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: unit.resourceTransitionObservations,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
@@ -2517,6 +2520,8 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
+      resourceTransitionObservations: unit.resourceTransitionObservations,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
