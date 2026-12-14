@@ -761,6 +761,12 @@ function normalizeClientUnitMap(rawMap, side) {
     ], rowPath);
     const source = snapshot.values;
     const reads = snapshot.reads;
+    // Revive's previous shield amount and recipient-owner-turn clock are
+    // optional same-response observations. Keep them out of the ordinary
+    // roster snapshot so accessor/inherited/malformed optional state is
+    // quarantined to Revive rather than blocking independent sibling actions.
+    const reviveShieldAmountSource = inspectOwnStatusSourceField(raw, 'reviveShieldAmount', rowPath);
+    const reviveShieldTurnsSource = inspectOwnStatusSourceField(raw, 'reviveShieldTurns', rowPath);
     const advancedClassName = clientStateText(
       source.advanced_class_name, rowPath + '.advanced_class_name'
     );
@@ -820,6 +826,8 @@ function normalizeClientUnitMap(rawMap, side) {
     sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
     sourceFieldStates.hp_max = classifySourceFieldState(source, 'hp_max');
     sourceFieldStates.shield = classifySourceFieldState(source, 'shield');
+    sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
+    sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
     Object.freeze(sourceFieldStates);
 
     const normalizedUnit = {
@@ -1352,6 +1360,8 @@ function buildGameClientNativeEngineInput({
       const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', statusSourcePath);
       const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', statusSourcePath);
       const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', statusSourcePath);
+      const reviveShieldAmountSource = inspectOwnStatusSourceField(rawRow, 'reviveShieldAmount', statusSourcePath);
+      const reviveShieldTurnsSource = inspectOwnStatusSourceField(rawRow, 'reviveShieldTurns', statusSourcePath);
       // role is outside this row's consumed source set when the
       // advanced class supplies the class label. In that case, do not inspect
       // its descriptor or value as diagnostic metadata either.
@@ -1371,6 +1381,8 @@ function buildGameClientNativeEngineInput({
       sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.bleedStacks = bleedStacksSource.state;
       sourceFieldStates.bleedTurns = bleedTurnsSource.state;
+      sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
+      sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
       sourceFieldStates.alive = unit.aliveSourceState;
       const nativeUnit = {
         id: nativeId,
@@ -1405,6 +1417,15 @@ function buildGameClientNativeEngineInput({
       if (poisonedSource.hasOwnDataValue) nativeUnit.poisoned = poisonedSource.value;
       if (bleedStacksSource.hasOwnDataValue) nativeUnit.bleedStacks = bleedStacksSource.value;
       if (bleedTurnsSource.hasOwnDataValue) nativeUnit.bleedTurns = bleedTurnsSource.value;
+      // Preserve exact own-data Revive shield observations for the native
+      // catalog. Missing, inherited and accessor-backed fields remain absent
+      // on the Engine roster and retain their source-field state separately.
+      if (reviveShieldAmountSource.hasOwnDataValue) {
+        nativeUnit.reviveShieldAmount = reviveShieldAmountSource.value;
+      }
+      if (reviveShieldTurnsSource.hasOwnDataValue) {
+        nativeUnit.reviveShieldTurns = reviveShieldTurnsSource.value;
+      }
 
       // Match R245's established page-class comparison exactly. Do not use
       // any other page label or an inferred profile as class evidence.
