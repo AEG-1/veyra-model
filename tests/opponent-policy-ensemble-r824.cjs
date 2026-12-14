@@ -116,12 +116,6 @@ const rootActions = [{
     providerId: 'r824-test-own-candidates',
     sourceRef: 'candidate-0'
   },
-  tokenTransitionEvidence: {
-    schema: 'veyra.r824.test_token_transition_evidence.v1',
-    evidenceClass: 'synthetic_test_only',
-    before: { tokens: 3 },
-    after: { tokens: 2 }
-  }
 },
 {
   actionId: 'controlled:slash-secondary',
@@ -135,12 +129,6 @@ const rootActions = [{
     providerId: 'r824-test-own-candidates',
     sourceRef: 'candidate-1'
   },
-  tokenTransitionEvidence: {
-    schema: 'veyra.r824.test_token_transition_evidence.v1',
-    evidenceClass: 'synthetic_test_only',
-    before: { tokens: 3 },
-    after: { tokens: 2 }
-  }
 }];
 function testLegalActionsProvider(roster, actorId) {
   const actor = roster.find(unit => String(unit.id) === String(actorId));
@@ -547,10 +535,6 @@ try {
   substitutedCandidate.legalityEvidence = {
     ...substitutedCandidate.legalityEvidence,
     sourceRef: 'substituted-legality-source'
-  };
-  substitutedCandidate.tokenTransitionEvidence = {
-    ...substitutedCandidate.tokenTransitionEvidence,
-    after: { tokens: 99 }
   };
   assert.equal(runner.counterfactualActionExecutionKey(substitutedCandidate),
     authenticReceipt.rootCandidate.executionKey,
