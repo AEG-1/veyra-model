@@ -1063,6 +1063,7 @@ async function main() {
               status:'shadow_only',
               turnNo:payload.match.turn_no,
               decision:{
+                chosenDecisionBasis:'live_hypothesis_conditional_modeled_world_min_score',
                 liveHypothesisAnalysis:{
                   status:'conditional_live_analysis',
                   scenarioScoreBasis:'deterministic_engine_state_utility_reference',
@@ -1168,7 +1169,8 @@ async function main() {
     'an observed candidate count is not itself a completeness receipt');
   assert.equal(diagnosticStatus.lastResult.legalActionCount,2);
   assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
-    {status:'selected',actionType:'skill',targetCount:2});
+    {status:'selected',actionType:'skill',candidateHandle:'candidate:0',
+      selectionBasis:'live_hypothesis_conditional_modeled_world_min_score',targetCount:2});
   assert.deepEqual({...diagnosticStatus.lastResult.requestOutcome},
     {status:'disabled',requestSent:false});
   assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
@@ -1228,7 +1230,8 @@ async function main() {
   assert.equal(serializedCallback.includes('Taunt'),false,
     'caller-supplied observers receive the same inventory-safe summary');
   assert.deepEqual({...diagnosticStatus.lastResult.selectedAction},
-    {status:'selected',actionType:'skill',targetCount:2});
+    {status:'selected',actionType:'skill',candidateHandle:'candidate:0',
+      selectionBasis:'live_hypothesis_conditional_modeled_world_min_score',targetCount:2});
   for (const secret of ['private-match-id','private-request-id','private-actor-id',
     'private-battle-key','private-target-id','private-target-a','private-target-b',
     'private-hypothesis-target','private-event-log-id']) {
@@ -1301,7 +1304,8 @@ async function main() {
               actorId:'private-actor-id',
               skillNames:['Private Skill']
             },
-            decision:{liveHypothesisAnalysisStatus:{
+            decision:{chosenDecisionBasis:'live_hypothesis_robust_min_score_PRIVATE_ACCOUNT_4401',
+              liveHypothesisAnalysisStatus:{
               status:'incomplete_coverage',
               code:'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE_PRIVATE_ACCOUNT_4401',
               scenarioScoreBasis:'PRIVATE_ACCOUNT_4401_SCORE'
@@ -1357,6 +1361,13 @@ async function main() {
   assert.equal(coverageDiagnosticCallbacks[1].candidateSetCoverage,null);
 
   assert.equal(coverageDiagnosticCallbacks[0].selectedAction.status,'selected');
+  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.candidateHandle,null,
+    'the configured-policy baseline does not borrow a hypothesis candidate handle');
+  assert.equal(coverageDiagnosticCallbacks[0].selectedAction.selectionBasis,'configured_policy');
+  assert.equal(coverageDiagnosticCallbacks[1].selectedAction.candidateHandle,null,
+    'an unrecognized caller-controlled decision basis cannot attach a candidate handle');
+  assert.equal(coverageDiagnosticCallbacks[1].selectedAction.selectionBasis,'not_observed',
+    'unrecognized decision basis strings are collapsed to a fixed diagnostic');
   assert.equal(coverageDiagnosticCallbacks[0].requestOutcome.requestSent,false);
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.status,'incomplete_coverage');
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.diagnosticCode,'not_observed',

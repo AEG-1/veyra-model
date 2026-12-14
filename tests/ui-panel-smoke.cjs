@@ -163,7 +163,10 @@ status={status:'shadow_running',mode:'shadow_only',shadowAvailable:true,shadowRu
     candidateAvailability:'available',
     candidateSetStatus:'completeness_unverified',
     legalActionCount:2,
-    selectedAction:{status:'selected',actionType:'skill',targetCount:1},
+    selectedAction:{
+      status:'selected',actionType:'skill',candidateHandle:'candidate:0',
+      selectionBasis:'live_hypothesis_conditional_modeled_world_min_score',targetCount:1
+    },
     requestOutcome:{status:'disabled',requestSent:false},
     reconciliation:{status:'no_pending_submission'},
     hypothesisAnalysis:{
@@ -251,8 +254,10 @@ assert.equal(renderedStatus.lastResult.candidateAvailability,'available');
 assert.equal(renderedStatus.lastResult.candidateSetStatus,'completeness_unverified',
   'the UI must not turn an observed candidate count into a completeness claim');
 assert.equal(renderedStatus.lastResult.legalActionCount,2);
-assert.deepEqual(renderedStatus.lastResult.selectedAction,
-  {status:'selected',actionType:'skill',targetCount:1});
+assert.deepEqual(renderedStatus.lastResult.selectedAction,{
+  status:'selected',actionType:'skill',candidateHandle:'candidate:0',
+  selectionBasis:'live_hypothesis_conditional_modeled_world_min_score',targetCount:1
+},'the panel preserves the sanitized per-decision candidate handle and selection basis');
 assert.deepEqual(renderedStatus.lastResult.requestOutcome,
   {status:'disabled',requestSent:false});
 assert.deepEqual(renderedStatus.lastResult.reconciliation,{status:'no_pending_submission'});
