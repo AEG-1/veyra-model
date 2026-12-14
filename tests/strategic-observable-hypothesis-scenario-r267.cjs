@@ -1774,6 +1774,56 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(integratedWorldDecision.stateWpr.worldInventory.complete, false,
     'the joined decision must retain the upstream incomplete-world-inventory disposition');
 
+  const v7TrainingBinding = {
+    modelVersion: 7,
+    trainingBoundField: 'full_r173_semantic_identity_v1',
+    runtimeDescriptorFieldsCompared: ['id', 'version', 'configSha256', 'sourceSha256'],
+    exactSimulatorSourceIdentityBoundToTraining: true
+  };
+  const v7JoinedDecision = StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: makeStateWprEvaluation({
+      simulatorTrainingBinding: v7TrainingBinding,
+      simulatorIdentity
+    })
+  });
+  assert.equal(v7JoinedDecision.stateWpr.status, 'aligned_conditional_world_wpr');
+  assert.equal(v7JoinedDecision.stateWpr.probability, null);
+  assert.equal(v7JoinedDecision.stateWpr.liveSubmissionAuthorized, false);
+
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: makeStateWprEvaluation({
+      simulatorTrainingBinding: v7TrainingBinding,
+      simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+    })
+  }), /WPR v7 training identity differs from the exact Strategic Move R173 simulator/,
+  'a v7 state-WPR result with a different R173 source digest cannot join the planner');
+  
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation(realWorldCells),
+    stateWprEvaluation: makeStateWprEvaluation({
+      simulatorTrainingBinding: {
+        ...v7TrainingBinding,
+        exactSimulatorSourceIdentityBoundToTraining: false
+      },
+      simulatorIdentity
+    })
+  }), /simulator training-binding declaration is unsupported/,
+  'v7 cannot claim version-only simulator training provenance');
+
   assert.throws(() => StrategicPolicy.chooseStrategicMove({
     state: rootState,
     actorId: 'r558-actor',
