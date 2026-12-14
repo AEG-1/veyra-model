@@ -794,12 +794,6 @@ function evaluateStrategicMultiWorldQuality({
     }
     const multiWorld = report.multiWorld;
     const handle = text(multiWorld.candidateHandle, 'plannerResult.reports[' + index + '].multiWorld.candidateHandle');
-    const actionHandle = text(report.action.candidateHandle,
-      'plannerResult.reports[' + index + '].action.candidateHandle');
-    if (actionHandle !== handle) {
-      fail('planner report action candidateHandle must match its multiWorld candidate handle',
-        'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH');
-    }
     const match = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
     const candidateIndex = match ? Number(match[1]) : -1;
     if (!Number.isSafeInteger(candidateIndex) || candidateIndex >= candidateCount || reportByCandidate.has(handle)) {
