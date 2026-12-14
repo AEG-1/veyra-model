@@ -1477,17 +1477,26 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
 // cells. These are synthetic contract fixtures, not observed opponent worlds,
 // training examples, calibrated probabilities, or accepted performance evidence.
 {
+  const makeR558Combatant = ({ id, side, className }) => effects.makeCombatant({
+    id, side, maxHP: 1000, hp: 1000, shield: 0, resource: 50, resourceMax: 100,
+    class: className, advancedResourceName: className === 'Assassin' ? 'Focus' : 'Oath',
+    attackCore: 50, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+    tokens: 100, tokensMax: 100, chaosMarks: 0, critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+    backStabPenetration: 0, poisonTurns: 0
+  });
   const rootState = {
     combatants: [
-      { id: 'r558-actor', side: 'ally', alive: true, hp: 100, maxHP: 100, shield: 0 },
-      { id: 'r558-opponent', side: 'enemy', alive: true, hp: 100, maxHP: 100, shield: 0 }
+      makeR558Combatant({ id: 'r558-actor', side: 'ally', className: 'Assassin' }),
+      makeR558Combatant({ id: 'r558-opponent', side: 'enemy', className: 'Paladin' })
     ]
   };
   const legalActions = [
-    { actionId: 'r558-candidate-a', actorId: 'r558-actor',
-      skill: { name: 'R558 synthetic support A', kind: 'support' } },
-    { actionId: 'r558-candidate-b', actorId: 'r558-actor',
-      skill: { name: 'R558 synthetic support B', kind: 'support' } }
+    { actionId: 'r558-candidate-a', actorId: 'r558-actor', targetId: 'r558-opponent',
+      skill: { name: 'Venom Rend' } },
+    { actionId: 'r558-candidate-b', actorId: 'r558-actor', targetId: 'r558-opponent',
+      skill: { name: 'Slash' } }
   ];
   const decisionCursor = { turnNo: 4, actionIndex: 0, eventOrder: 12 };
   const decisionPoint = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
@@ -1582,9 +1591,6 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     state: rootState,
     actorId: 'r558-actor',
     legalActions,
-    actionResolvers: {
-      support: ({ state }) => ({ afterState: state })
-    },
     luckSamples: 0,
     multiWorldEvaluation: makeEvaluation()
   });
