@@ -602,6 +602,17 @@ try {
     maxCells: 2
   });
   assert.equal(pageOne.evaluation.worldCells.length, 2);
+  assert.deepEqual(Object.keys(pageOne.diagnostics).sort(), [
+    'simulatorIdentity',
+    'rolloutConfiguration',
+    'rolloutConfigurationSha256',
+    'utilityEvaluatorIdentity',
+    'legalActionProviderIdentity',
+    'beliefProviderIdentity',
+    'worldProvenance',
+    'performance',
+    'cells'
+  ].sort(), 'R558 v3 scheduler diagnostics must preserve the strict #829 producer root shape');
   assert.equal(pageOne.diagnostics.performance.schedule.startIndex, 0);
   assert.equal(pageOne.diagnostics.performance.schedule.nextIndex, 2);
   assert.equal(pageOne.diagnostics.performance.schedule.scheduledCellCount, 2);
@@ -676,6 +687,30 @@ try {
     resumeCursor: serializedResumeCursor
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume after a perspective/rollout configuration change');
+
+  const reseededWorlds = worlds.map((world, index) => index === 0 ? ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      randomSeed: world.scenario.randomSeed + 1
+    }
+  }) : world);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: reseededWorlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: serializedResumeCursor
+  }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a checkpoint must not resume with a changed scenario RNG seed');
 
   const pageTwo = Ensemble.runOpponentPolicyEnsemble({
     worlds,
