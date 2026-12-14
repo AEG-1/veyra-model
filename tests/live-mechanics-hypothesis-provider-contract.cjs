@@ -154,6 +154,47 @@ assert.equal(twoProtectorSameResponse, null,
 assert.equal(sameResponseBuilderCalls, 0,
   'the decision builder must not receive a latest-protector subset');
 
+// An active, source-present link is not overwritten or converted into duration
+// alternatives, but its independently unresolved allocation rule still receives
+// the two probability-free overkill policies.
+const explicitActive = structuredClone(roster);
+explicitActive[1].aegisProtections = [{
+  protectorId: 'paladin-1',
+  actionsRemaining: 1,
+  sacredOathExtended: false,
+  source: 'Aegis Intervention'
+}];
+const activeLedgerSet = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: explicitActive
+});
+assert.equal(activeLedgerSet.coverage.hypothesisGroupCount, 1,
+  'a source-present active matching Aegis link emits only the allocation group');
+assert.equal(activeLedgerSet.coverage.generatedScenarioCount, 2);
+assert.deepEqual(activeLedgerSet.scenarios.map(scenario =>
+  scenario.hypothesisTrace.map(row => row.groupId)),
+[['aegis-redirect-overkill-allocation'], ['aegis-redirect-overkill-allocation']],
+'no lifecycle duration hypothesis is added when the current ledger is already known');
+assert.deepEqual(activeLedgerSet.scenarios.map(scenario =>
+  scenario.initialState.find(unit => unit.id === 'warrior-2').aegisProtections),
+[explicitActive[1].aegisProtections, explicitActive[1].aegisProtections],
+'the exact active source-present ledger is preserved in both allocation worlds');
+assert.deepEqual(activeLedgerSet.scenarios.map(scenario =>
+  scenario.hypothesisTrace[0].optionId).sort(),
+['cap_each_participant_at_available_hp', 'redistribute_overflow_to_other_participant'].sort());
+assert.equal(activeLedgerSet.scenarios.every(scenario =>
+  scenario.hypothesisTrace[0].evidenceClass === 'simulator_assumption'), true);
+
+const malformedActive = structuredClone(roster);
+malformedActive[1].aegisProtections = [{
+  protectorId: 'paladin-1',
+  actionsRemaining: 3,
+  sacredOathExtended: false,
+  source: 'Aegis Intervention'
+}];
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: malformedActive
+}), null, 'malformed source-present Aegis links fail closed');
+
 const explicitEmpty = structuredClone(roster);
 explicitEmpty[1].aegisProtections = [];
 assert.equal(buildLiveMechanicsHypothesisSet({
