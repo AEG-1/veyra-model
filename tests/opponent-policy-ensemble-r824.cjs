@@ -42,6 +42,7 @@ function makeScenario(scenarioId, marker) {
       side: 'ally',
       class: 'Warrior',
       alive: true,
+      chaosMarks: 0,
       hp: 100,
       maxHP: 100,
       marker: 0
@@ -51,6 +52,7 @@ function makeScenario(scenarioId, marker) {
       side: 'enemy',
       class: 'Warrior',
       alive: true,
+      chaosMarks: 0,
       hp: 100 - marker,
       maxHP: 100,
       marker
