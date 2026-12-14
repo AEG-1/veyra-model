@@ -5843,7 +5843,7 @@ async function main() {
       skills: state.me.skills
     });
     const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
-    const legalActions = provider(bridge.roster, bridge.actorId, {
+    const providerContext = {
       ...bridge.context,
       gameClientState: payload,
       gameClientBattleSide: 'ally',
@@ -5855,7 +5855,8 @@ async function main() {
       gameClientIsSoloBattle: false,
       rootConstruction: root,
       currentViewerSkillDescriptorBinding: descriptorBinding
-    });
+    };
+    const legalActions = provider(bridge.roster, bridge.actorId, providerContext);
     const deadTargetNativeIds = deadTargetSlots.map(slot =>
       Object.keys(bridge.nativeIdToBattleKey)
         .find(id => bridge.nativeIdToBattleKey[id] === 'ally:' + slot)
@@ -5863,10 +5864,182 @@ async function main() {
     assert.equal(deadTargetNativeIds.every(Boolean), true,
       'every defeated same-side fixture row must bind to one native roster identity');
     return {
-      payload, state, bridge, legalActions, provider,
+      payload, state, bridge, legalActions, provider, providerContext,
       deadTargetNativeId: deadTargetNativeIds[0],
       deadTargetNativeIds
     };
+  }
+
+  const directR423ReviveTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+  });
+  function directR423ReviveProjection(fixture) {
+    const actor = fixture.bridge.roster.find(unit => unit.id === fixture.bridge.actorId);
+    return directR423ReviveTargetProvider({
+      roster: fixture.bridge.roster,
+      actor,
+      skill: { name: 'Revive', kind: 'revive' },
+      context: {
+        ...fixture.providerContext,
+        runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+      }
+    });
+  }
+  function assertIncompleteR423ReviveProjection(fixture, label) {
+    const result = directR423ReviveProjection(fixture);
+    assert.equal(result.status, 'unresolved',
+      label + ': the missing prior recipient-owner-turn clock remains a blocker');
+    const projection = result.reviveRecipientStateProjection;
+    assert.ok(projection, label + ': malformed provenance retains an explicit diagnostic projection');
+    assert.equal(projection.completeness, 'incomplete',
+      label + ': uninspectable source metadata cannot produce a complete recipient projection');
+    assert.ok(projection.recipients.some(row => [
+      row.hpSourceState, row.aliveSourceState, row.maxHpSourceState, row.shieldSourceState
+    ].includes('uninspectable')),
+    label + ': the affected recipient source state is explicitly uninspectable');
+    return projection;
+  }
+
+  // R423 runs after the adapter and consumes the Engine roster's R244
+  // sourceFieldStates map. Page-supplied Engine-input adapters can still hand
+  // it accessor-backed rows; inspect descriptors rather than invoking them.
+  {
+    const fixture = currentGetReviveCase();
+    const target = fixture.bridge.roster.find(unit => unit.id === fixture.deadTargetNativeId);
+    const originalMap = target.sourceFieldStates;
+    let getterCalls = 0;
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return originalMap;
+      }
+    });
+    assertIncompleteR423ReviveProjection(fixture, 'own sourceFieldStates accessor');
+    assert.equal(getterCalls, 0,
+      'R423 must not invoke an own sourceFieldStates accessor while building Revive coverage');
+  }
+
+  // An inherited map is not an R244 source observation, even when its getter
+  // would return a perfectly typed map. R423 must reject it by descriptor.
+  {
+    const fixture = currentGetReviveCase();
+    const target = fixture.bridge.roster.find(unit => unit.id === fixture.deadTargetNativeId);
+    const originalMap = target.sourceFieldStates;
+    delete target.sourceFieldStates;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    let getterCalls = 0;
+    Object.defineProperty(prototype, 'sourceFieldStates', {
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return originalMap;
+      }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assertIncompleteR423ReviveProjection(fixture, 'inherited sourceFieldStates accessor');
+    assert.equal(getterCalls, 0,
+      'R423 must not invoke an inherited sourceFieldStates accessor');
+  }
+
+  // A field-state entry must itself be own data. An inherited accessor cannot
+  // certify hp's JSON type, even when a Proxy has trap claims it is absent.
+  {
+    const fixture = currentGetReviveCase();
+    const target = fixture.bridge.roster.find(unit => unit.id === fixture.deadTargetNativeId);
+    const originalMap = target.sourceFieldStates;
+    const mapPrototype = Object.create(Object.getPrototypeOf(originalMap));
+    let getterCalls = 0;
+    let hasCalls = 0;
+    Object.defineProperty(mapPrototype, 'hp', {
+      configurable: true,
+      get() {
+        getterCalls += 1;
+        return 'number_zero';
+      }
+    });
+    const map = Object.create(mapPrototype);
+    for (const field of ['alive', 'hp_max', 'shield']) {
+      Object.defineProperty(map, field, Object.getOwnPropertyDescriptor(originalMap, field));
+    }
+    target.sourceFieldStates = new Proxy(map, {
+      has() {
+        hasCalls += 1;
+        return false;
+      }
+    });
+    const projection = assertIncompleteR423ReviveProjection(fixture, 'inherited hp provenance entry');
+    assert.ok(projection.recipients.some(row => row.hpSourceState === 'uninspectable'));
+    assert.equal(getterCalls, 0,
+      'R423 must not invoke an inherited field-state accessor');
+    assert.equal(hasCalls, 0,
+      'R423 source-field provenance must not depend on Proxy has traps');
+  }
+
+  // Reflection errors on the source-state map are localized to incomplete
+  // evidence. They must not escape as caller exceptions or synthesize a type.
+  {
+    const fixture = currentGetReviveCase();
+    const target = fixture.bridge.roster.find(unit => unit.id === fixture.deadTargetNativeId);
+    let hasCalls = 0;
+    target.sourceFieldStates = new Proxy({}, {
+      getOwnPropertyDescriptor(_target, key) {
+        if (key === 'hp') throw new Error('hostile source-field descriptor');
+        return undefined;
+      },
+      has() {
+        hasCalls += 1;
+        return false;
+      }
+    });
+    const projection = assertIncompleteR423ReviveProjection(fixture, 'source-map descriptor failure');
+    assert.equal(projection.recipients.some(row => row.hpSourceState === 'uninspectable'), true);
+    assert.equal(hasCalls, 0, 'R423 reflection failure handling must not call Proxy has');
+  }
+
+  // Prototype reflection is also caller-controlled. A self-cycle and an
+  // unbounded fresh-prototype Proxy must terminate at the fixed 32-link cap.
+  for (const chainKind of ['cycle', 'fresh']) {
+    const fixture = currentGetReviveCase();
+    const target = fixture.bridge.roster.find(unit => unit.id === fixture.deadTargetNativeId);
+    let prototypeCalls = 0;
+    let hasCalls = 0;
+    let cyclicPrototype;
+    if (chainKind === 'cycle') {
+      cyclicPrototype = new Proxy({}, {
+        getPrototypeOf() {
+          prototypeCalls += 1;
+          return cyclicPrototype;
+        }
+      });
+    }
+    const makeFreshPrototype = () => new Proxy({}, {
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return makeFreshPrototype();
+      }
+    });
+    target.sourceFieldStates = new Proxy({}, {
+      getOwnPropertyDescriptor() {
+        return undefined;
+      },
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return chainKind === 'cycle' ? cyclicPrototype : makeFreshPrototype();
+      },
+      has() {
+        hasCalls += 1;
+        return false;
+      }
+    });
+    const projection = assertIncompleteR423ReviveProjection(fixture, chainKind + ' source-map ancestry');
+    assert.equal(projection.recipients.some(row => row.hpSourceState === 'uninspectable'), true);
+    assert.ok(prototypeCalls >= 1 && prototypeCalls <= 8 * 33,
+      chainKind + ': source-map ancestry inspection must remain bounded per recipient');
+    assert.equal(hasCalls, 0,
+      chainKind + ': bounded source-map ancestry must not invoke Proxy has traps');
   }
 
   const currentGetRevive = currentGetReviveCase();
