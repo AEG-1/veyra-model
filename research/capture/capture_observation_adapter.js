@@ -21,6 +21,8 @@ const {
 } = __require("runtime/adapters/game_client_log_observation.js");
 
 const SCHEMA_VERSION = '1.0.0';
+// Kept as a source-field vocabulary for the historical manifest adapter.
+// Values are validated per-own-descriptor below; no numeric strings are coerced.
 const LOADOUT_FIELDS = Object.freeze({
   attack: {
     base: 'atkBase',
@@ -110,30 +112,100 @@ function sourceRef(envelope, stream, defaults = {}) {
   };
 }
 
+function inspectManifestLoadoutContainer(member, unitKey) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(member, 'loadout');
+  } catch (_reflectionError) {
+    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect the own loadout field', {
+      unitKey: String(unitKey)
+    });
+  }
+  if (!descriptor) return { state: 'absent', value: null };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('R247_LOADOUT_CONTAINER_ACCESSOR', 'loadout must be an own data property', {
+      unitKey: String(unitKey)
+    });
+  }
+  if (descriptor.value === null) return { state: 'explicit_null', value: null };
+  if (!isRecord(descriptor.value)) return { state: 'invalid_type', value: null };
+  return { state: 'present', value: descriptor.value };
+}
+
+function inspectManifestLoadoutField(loadout, containerState, sourceField, unitKey) {
+  const sourcePath = `matches.d.roster[${unitKey}].loadout.${sourceField}`;
+  if (containerState !== 'present') {
+    return { state: `container_${containerState}`, present: false, value: undefined, sourcePath };
+  }
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(loadout, sourceField);
+  } catch (_reflectionError) {
+    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect a loadout field', {
+      unitKey: String(unitKey), sourceField
+    });
+  }
+  if (!descriptor) return { state: 'absent', present: false, value: undefined, sourcePath };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor', present: true, value: undefined, sourcePath };
+  }
+  const value = descriptor.value;
+  if (value === null) return { state: 'explicit_null', present: true, value: undefined, sourcePath };
+  if (typeof value !== 'number') {
+    return { state: 'invalid_type', present: true, value: undefined, sourcePath };
+  }
+  if (!Number.isFinite(value)) {
+    return { state: 'non_finite', present: true, value: undefined, sourcePath };
+  }
+  return {
+    state: value === 0 ? 'numeric_zero' : 'numeric_nonzero',
+    present: true,
+    value,
+    sourcePath
+  };
+}
+
 function normalizeManifestMember(unitKey, value) {
   requireRecord(value, `matches.roster[${unitKey}]`);
   const raw = isRecord(value.raw) ? value.raw : {};
-  const loadout = isRecord(value.loadout) ? value.loadout : {};
+  const loadoutContainer = inspectManifestLoadoutContainer(value, unitKey);
+  const loadout = loadoutContainer.value;
   const sideFromKey = String(unitKey).split(':')[0];
   const side = value.side ?? sideFromKey;
-  const mapLoadout = mapping => {
-    const out = {};
-    for (const [destination, sourceField] of Object.entries(mapping)) {
-      if (Object.prototype.hasOwnProperty.call(loadout, sourceField) && loadout[sourceField] != null) {
-        out[destination] = loadout[sourceField];
-      }
+  const loadoutProjection = { attack: {}, defense: {} };
+  const loadoutFieldStates = { attack: {}, defense: {}, criticalChance: null };
+  let presentFieldCount = 0;
+  let validNumericFieldCount = 0;
+  let invalidFieldCount = 0;
+  for (const [group, property, sourceField] of [
+    ['attack', 'base', 'atkBase'],
+    ['attack', 'equipment', 'eqAtk'],
+    ['attack', 'pet', 'petAtk'],
+    ['defense', 'base', 'defBase'],
+    ['defense', 'equipment', 'eqDef'],
+    ['defense', 'pet', 'petDef'],
+    ['criticalChance', 'value', 'critChance']
+  ]) {
+    const field = inspectManifestLoadoutField(
+      loadout, loadoutContainer.state, sourceField, unitKey
+    );
+    if (field.present) presentFieldCount += 1;
+    const valid = field.state === 'numeric_zero' || field.state === 'numeric_nonzero';
+    if (valid) {
+      validNumericFieldCount += 1;
+      if (group === 'criticalChance') loadoutProjection.criticalChance = field.value;
+      else loadoutProjection[group][property] = field.value;
+    } else if (field.present) {
+      invalidFieldCount += 1;
     }
-    return out;
-  };
-  const loadoutProjection = {
-    attack: mapLoadout(LOADOUT_FIELDS.attack),
-    defense: mapLoadout(LOADOUT_FIELDS.defense),
-    criticalChance: Object.prototype.hasOwnProperty.call(loadout, LOADOUT_FIELDS.criticalChance)
-      ? loadout[LOADOUT_FIELDS.criticalChance] : undefined
-  };
-  const loadoutFieldCount = Object.keys(loadoutProjection.attack).length
-    + Object.keys(loadoutProjection.defense).length
-    + (loadoutProjection.criticalChance === undefined ? 0 : 1);
+    const state = {
+      state: field.state,
+      sourceField,
+      sourcePath: field.sourcePath
+    };
+    if (group === 'criticalChance') loadoutFieldStates.criticalChance = state;
+    else loadoutFieldStates[group][property] = state;
+  }
   const expectedLoadoutFieldCount = 7;
   return {
     unitKey: String(unitKey),
@@ -147,11 +219,17 @@ function normalizeManifestMember(unitKey, value) {
     advancedClassNameAtCapture: raw.advanced_class_name ?? null,
     advancedClassSlugAtCapture: raw.advanced_class_slug ?? null,
     advancedResourceNameAtCapture: raw.advanced_resource_name ?? null,
-    loadout: loadoutFieldCount ? loadoutProjection : null,
+    loadout: validNumericFieldCount ? loadoutProjection : null,
+    loadoutFieldStates,
     loadoutCoverage: {
-      observedFieldCount: loadoutFieldCount,
+      containerState: loadoutContainer.state,
+      observedFieldCount: validNumericFieldCount,
+      validNumericFieldCount,
+      presentFieldCount,
+      invalidFieldCount,
       expectedFieldCount: expectedLoadoutFieldCount,
-      complete: loadoutFieldCount === expectedLoadoutFieldCount,
+      complete: validNumericFieldCount === expectedLoadoutFieldCount,
+      fieldStates: loadoutFieldStates,
       provenance: 'matches.d.roster[unitKey].loadout',
       timestampStatus: 'no_field_specific_observation_timestamp'
     }
