@@ -1887,6 +1887,29 @@ function buildStrategicMoveDecisionPointIdentity({ state, actorId, legalActions,
   };
 }
 
+function strategicR173HashJson(value) {
+  // Matches R173 hashJson: SHA-256 over recursively key-sorted JSON.
+  // Use the browser-safe maintained SHA module so this consumer does not
+  // statically pull the Node-only simulator/training dependency graph.
+  return sha256Hex(value);
+}
+
+function strategicR173ActionExecutionKey(action) {
+  if (!action || typeof action !== 'object' || Array.isArray(action)) {
+    throw new TypeError('R824 candidate binding requires an action object');
+  }
+  const material = structuredClone(action);
+  delete material.actionId;
+  delete material.legalityEvidence;
+  delete material.tokenTransitionEvidence;
+  const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
+  if (typeof skillName !== 'string' || !skillName.trim()) {
+    throw new TypeError('R824 candidate binding requires a skill name');
+  }
+  material.skill = skillName;
+  return strategicR173HashJson(material);
+}
+
 function failStrategicR824ReceiptBinding(message) {
   const error = new Error(message);
   error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
@@ -1915,8 +1938,7 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
   const rolloutConfigurationSha256 = strategicDigest(
     diagnostics.rolloutConfigurationSha256, label + '.rolloutConfigurationSha256'
   );
-  const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
-  if (R173.hashJson(diagnostics.rolloutConfiguration) !== rolloutConfigurationSha256) {
+  if (strategicR173HashJson(diagnostics.rolloutConfiguration) !== rolloutConfigurationSha256) {
     throw new Error(label + ' rollout configuration digest does not match the producer configuration');
   }
   if (!Array.isArray(diagnostics.worldProvenance)
@@ -2289,10 +2311,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               || typeof verifiedRootActions[candidateIndex] !== 'object') {
             throw new TypeError('R558 v3 receipt validation requires the exact caller-supplied ordered root candidate set');
           }
-          const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
           const rootAction = verifiedRootActions[candidateIndex];
-          const rootActionExecutionKey = R173.counterfactualActionExecutionKey(rootAction);
-          const rootActionSha256 = R173.hashJson(rootAction);
+          const rootActionExecutionKey = strategicR173ActionExecutionKey(rootAction);
+          const rootActionSha256 = strategicR173HashJson(rootAction);
           const receipt = outcome.continuationReceipt;
           const continuation = receipt.continuation;
           const rootCandidate = receipt.rootCandidate;
@@ -2310,7 +2331,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           const rootActionSkill = typeof rootAction.skill === 'string'
             ? rootAction.skill : rootAction.skill?.name;
           if (!rootCandidate || !rootExecutionEvent
-              || R173.hashJson(rootCandidate.action) !== rootActionSha256
+              || strategicR173HashJson(rootCandidate.action) !== rootActionSha256
               || rootCandidate.actionSha256 !== rootActionSha256
               || rootCandidate.executionKey !== rootActionExecutionKey
               || rootExecutionEvent.actorId !== point.actorId
@@ -2327,7 +2348,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             failStrategicR824ReceiptBinding(`candidate outcome ${handle} root action/event/source issuance does not bind the active v3 context`);
           }
           if (receipt.rolloutConfigurationSha256 !== receiptContext.rolloutConfigurationSha256
-              || R173.hashJson(receipt.rolloutConfiguration) !== receiptContext.rolloutConfigurationSha256
+              || strategicR173HashJson(receipt.rolloutConfiguration) !== receiptContext.rolloutConfigurationSha256
               || stableSerialize(receipt.rolloutConfiguration)
                 !== stableSerialize(receiptContext.rolloutConfiguration)) {
             failStrategicR824ReceiptBinding(`candidate outcome ${handle} rollout configuration differs from the same R824 producer evaluation`);
@@ -2337,8 +2358,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               || continuation.postDecisionOutcomeIncluded !== false
               || !continuation.observation || typeof continuation.observation !== 'object'
               || Array.isArray(continuation.observation)
-              || receipt.rolloutConfigurationSha256 !== R173.hashJson(receipt.rolloutConfiguration)
-              || continuation.observationSha256 !== R173.hashJson(continuation.observation)
+              || receipt.rolloutConfigurationSha256 !== strategicR173HashJson(receipt.rolloutConfiguration)
+              || continuation.observationSha256 !== strategicR173HashJson(continuation.observation)
               || !continuation.cursor || typeof continuation.cursor !== 'object'
               || stableSerialize(continuation.cursor.rootDecisionCursor)
                 !== stableSerialize(point.decisionCursor)
@@ -2372,7 +2393,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             'stateSha256', 'observationSha256', 'candidateSetSha256', 'candidateCount'
           ], `candidate outcome ${handle}.continuation.decisionPointIdentity`);
           if (continuationPoint.schema !== 'veyra.r824.simulated_continuation_decision_point.v1'
-              || continuationPoint.rootDecisionPointSha256 !== R173.hashJson(point)
+              || continuationPoint.rootDecisionPointSha256 !== strategicR173HashJson(point)
               || continuationPoint.actorId !== point.actorId
               || continuationPoint.side !== point.side
               || stableSerialize(continuationPoint.cursor) !== stableSerialize(continuationCursor)
@@ -2413,7 +2434,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             beliefProviderIdentity: belief,
             scenarioMaterializationIdentity: sourceWorldProvenance.scenarioMaterializationIdentity,
             rootDecisionPointIdentity: point,
-            rootDecisionPointSha256: R173.hashJson(point),
+            rootDecisionPointSha256: strategicR173HashJson(point),
             opponentPolicyIdentity: policy,
             simulatorIdentity: simulator,
             rolloutConfiguration: receiptContext.rolloutConfiguration,
