@@ -6177,13 +6177,13 @@ async function main() {
   const knownZeroRevive = currentGetReviveCase({
     reviveShieldAmount: 0, reviveShieldTurns: 0
   });
-  const knownZeroTarget = knownZero.bridge.roster.find(unit =>
-    knownZero.bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+  const knownZeroTarget = knownZeroRevive.bridge.roster.find(unit =>
+    knownZeroRevive.bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
   assert.equal(knownZeroTarget.reviveShieldAmount, 0);
   assert.equal(knownZeroTarget.reviveShieldTurns, 0);
   assert.equal(knownZeroTarget.sourceFieldStates.reviveShieldAmount, 'number_zero');
   assert.equal(knownZeroTarget.sourceFieldStates.reviveShieldTurns, 'number_zero');
-  const knownZeroDisposition = knownZero.legalActions._nativeDecisionMetadata.skillDispositionReport
+  const knownZeroDisposition = knownZeroRevive.legalActions._nativeDecisionMetadata.skillDispositionReport
     .find(row => row.skillName === 'Revive');
   assert.equal(knownZeroRevive.legalActions.filter(action => action.skill?.name === 'Revive').length, 1,
     'a defeated same-side target with explicit zero amount and zero prior clock is a complete candidate');
