@@ -347,6 +347,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs',
   'tests/plan07-stage-d-one-cell-integration.cjs',
   'tests/plan07-stage-d-training-runner-contract.cjs',
+  'tests/candidate-wpr-budget-contract-r274.cjs',
   'src/entry/headless_automator_entry.js',
   'src/strategy/strategic_counterfactual_runner.js',
   'src/core/turn_scheduler.js',
@@ -363,6 +364,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'data/r173_simulator_identity.json',
   'training/pipeline/engine_selfplay_runner.js',
   'training/pipeline/engine_selfplay_learning.js',
+  'training/pipeline/engine_stage1_candidate_wpr.js',
   'training/wpr/engine_selfplay_wpr_population.js',
   'training/wpr/candidate_continuation_feature_provider.js',
   'training/wpr/candidate_continuation_training_rows.js',
@@ -480,6 +482,15 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
         maxPairs: 12,
         maxPlies: 160,
         seatSwapped: true
+      },
+      candidateWpr: {
+        maxPairs: 12,
+        maxPlies: 160,
+        maxMatches: 24,
+        maxRolloutRowsPerPolicy: 3840,
+        maxRolloutRowsTotal: 7680,
+        maxWprFits: 1,
+        wprTrainerOptionsRef: 'wprFit'
       },
       actionValue: {
         maxPlies: 120,
@@ -2368,10 +2379,9 @@ function runPreparedCell(api, cell, options) {
     actionOracle.blocker = { code: 'ACTION_VALUE_REQUIRES_FIVE_INDEPENDENT_TRAINING_ROOTS', disposition: 'not_run' };
   }
 
-  // A second candidate-vs-baseline tournament is additional compute beyond the
-  // frozen baseline self-play cap. The current Gate 0 draft intentionally has
-  // no budgets.candidateWpr field, so this path must remain NOT_RUN with zero
-  // extra pairs until that exact budget is reviewed and frozen.
+  // A second candidate-vs-baseline tournament is additional compute beyond
+  // baseline self-play. It is admitted only by the exact per-cell budgets.candidateWpr
+  // tuple frozen into Gate 0; without an action-value model it remains NOT_RUN.
   let candidateWpr;
   if (!actionModel) {
     candidateWpr = {
@@ -2511,9 +2521,8 @@ async function runTrainingRun(api = require(BUNDLE_PATH), rawOptions = {}) {
     actionOracleSearchPlies: trainingLock.budgets.actionValue.searchPlies,
     actionOracleNodeBudget: trainingLock.budgets.actionValue.nodeBudget,
     actionOracleMaxCandidates: trainingLock.budgets.actionValue.maxCandidates,
-    // The current Gate 0 lock deliberately omits this additional tournament
-    // budget. A future explicitly locked tuple is preflighted above, before any
-    // training roots are prepared; null keeps the tournament disabled.
+    // This exact per-cell tournament ceiling was validated from the Gate 0
+    // lock before any training roots were prepared; no runtime override exists.
     candidateWprBudget,
     wprTrainerOptions: trainingLock.budgets.wprFit
   };
