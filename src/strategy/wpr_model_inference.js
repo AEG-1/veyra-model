@@ -1128,6 +1128,7 @@ function prepareWprBeliefProjectionModels({
   const bundles = [];
   let commonOwnPolicy = null;
   let commonPopulation = null;
+  let commonSimulatorTrainingBinding = null;
   let commonFeatureProvider = null;
   let commonFeatureProviderImplementation = null;
   let commonFeatureNames = null;
@@ -1150,6 +1151,25 @@ function prepareWprBeliefProjectionModels({
       fail('runtime simulator version differs from the R419-trained WPR model version',
         'WPR_RUNTIME_SIMULATOR_MISMATCH');
     }
+    if (verified.modelIdentity.modelVersion === 7
+        && (!verified.domain.identityBound
+          || !EngineSimulatorIdentity.sameSimulatorIdentity(verified.modelIdentity.simulatorIdentity, simulator)
+          || !EngineSimulatorIdentity.sameSimulatorIdentity(verified.domain.simulatorIdentity, simulator))) {
+      fail('runtime simulator descriptor differs from the exact R173 identity bound by WPR v7 training',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+    const simulatorTrainingBinding = Object.freeze({
+      modelVersion: verified.modelIdentity.modelVersion,
+      trainingBoundField: verified.domain.identityBound
+        ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
+      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
+      exactSimulatorSourceIdentityBoundToTraining: verified.domain.identityBound
+    });
+    if (commonSimulatorTrainingBinding && !same(commonSimulatorTrainingBinding, simulatorTrainingBinding)) {
+      fail('opponent-policy WPR models must share one simulator training-identity version',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MIXED');
+    }
+    commonSimulatorTrainingBinding = simulatorTrainingBinding;
     if (typeof bundle.featureProvider !== 'function') {
       fail('every model bundle must use a featureProvider function',
         'WPR_RUNTIME_FEATURE_PROVIDER_MISSING');
@@ -1192,6 +1212,7 @@ function prepareWprBeliefProjectionModels({
       sourceKind: verified.domain.contract.sourceKind,
       labelSource: verified.domain.contract.labelSource,
       seedProtocol: verified.domain.contract.seedProtocol,
+      identityBound: verified.domain.identityBound,
       controllerCounts: verified.domain.contract.controllerCounts,
       startingAliveCounts: verified.domain.contract.startingAliveCounts,
       teammatePolicyIdentity: {
@@ -1235,6 +1256,7 @@ function prepareWprBeliefProjectionModels({
     bundles: Object.freeze(bundles.map(bundle => Object.freeze(bundle))),
     commonOwnPolicy,
     commonPopulation: Object.freeze(commonPopulation),
+    simulatorTrainingBinding: commonSimulatorTrainingBinding,
     commonFeatureProvider,
     commonFeatureProviderImplementation,
     commonFeatureNames,
@@ -1412,13 +1434,8 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
       ),
       exchangeScopedFeatureRowsIncludedInPredictions: false
     }),
-    simulatorTrainingBinding: Object.freeze({
-      modelVersion: 6,
-      trainingBoundField: 'simulatorVersion',
-      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
-      exactSimulatorSourceIdentityBoundToTraining: false
-    }),
-    qualification: 'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation'
+    simulatorTrainingBinding: prepared.simulatorTrainingBinding,
+    qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
   });
 }
 
