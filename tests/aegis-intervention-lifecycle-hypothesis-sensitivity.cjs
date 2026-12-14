@@ -1180,16 +1180,19 @@ function aegisBoundaryCombatant(overrides = {}) {
 
 {
   let ledgerGetterCalls = 0;
-  const accessorRecipient = { id: 'aegis-accessor-recipient' };
+  const accessorRecipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-accessor-recipient'
+  }));
   Object.defineProperty(accessorRecipient, 'aegisProtections', {
     enumerable: true,
+    configurable: true,
     get() { ledgerGetterCalls += 1; return []; }
   });
   assert.throws(() => SourceEffects.validateAegisProtectionState(accessorRecipient),
     error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
   assert.throws(() => SourceEffects.advanceAegisProtectionAction(
     [accessorRecipient], 'aegis-boundary-protector'
-  ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  ), error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED');
   assert.equal(ledgerGetterCalls, 0,
     'direct validation and owner-action advancement must not invoke a ledger getter');
   assert.deepEqual(Object.keys(accessorRecipient), ['id', 'aegisProtections'],
@@ -1330,7 +1333,9 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
       source: AEGIS
     }]
   }));
-  const readonlyLater = { id: 'aegis-batch-readonly-later' };
+  const readonlyLater = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-readonly-later'
+  }));
   Object.defineProperty(readonlyLater, 'aegisProtections', {
     value: [{
       protectorId: 'aegis-batch-protector',
@@ -1361,7 +1366,9 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     sacredOathExtended: false,
     source: AEGIS
   };
-  const recipient = { id: 'aegis-readonly-recipient' };
+  const recipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-readonly-recipient'
+  }));
   Object.defineProperty(recipient, 'aegisProtections', {
     value: [inputLink], enumerable: true, configurable: false, writable: false
   });
@@ -1390,7 +1397,9 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     sacredOathExtended: false,
     source: AEGIS
   };
-  const second = { id: 'aegis-batch-readonly-recipient' };
+  const second = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-readonly-recipient'
+  }));
   Object.defineProperty(second, 'aegisProtections', {
     value: [secondLink], enumerable: true, configurable: false, writable: false
   });
@@ -1423,11 +1432,10 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
 }
 
 {
-  // A later recipient's Proxy reflection can run caller code while the full
-  // expiry batch is being staged. Validation must cover every original
-  // ledger after all staging but before the first expiry write, or an earlier
-  // staged write can erase a concurrent change.
-  const first = {
+  // Expiry transactions accept only original Engine-owned combatants. A Proxy
+  // wrapper around a valid later recipient must be rejected by identity before
+  // descriptor reflection can execute a trap that mutates an earlier ledger.
+  const first = SourceEffects.makeCombatant(aegisBoundaryCombatant({
     id: 'aegis-batch-proxy-first',
     aegisProtections: [{
       protectorId: 'aegis-batch-protector',
@@ -1435,8 +1443,8 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
       sacredOathExtended: false,
       source: AEGIS
     }]
-  };
-  const laterTarget = {
+  }));
+  const laterTarget = SourceEffects.makeCombatant(aegisBoundaryCombatant({
     id: 'aegis-batch-proxy-later',
     aegisProtections: [{
       protectorId: 'aegis-batch-protector',
@@ -1444,34 +1452,35 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
       sacredOathExtended: false,
       source: AEGIS
     }]
-  };
-  const concurrentLedger = [{
-    protectorId: 'concurrent-owner',
-    actionsRemaining: 2,
-    sacredOathExtended: false,
-    source: AEGIS
-  }];
+  }));
+  const beforeFirst = structuredClone(first.aegisProtections);
+  const beforeLater = structuredClone(laterTarget.aegisProtections);
   let laterReflectionMutatedEarlier = false;
   const later = new Proxy(laterTarget, {
     getOwnPropertyDescriptor(target, key) {
       if (key === 'aegisProtections' && !laterReflectionMutatedEarlier) {
         laterReflectionMutatedEarlier = true;
-        first.aegisProtections = structuredClone(concurrentLedger);
+        first.aegisProtections = [{
+          protectorId: 'concurrent-owner',
+          actionsRemaining: 2,
+          sacredOathExtended: false,
+          source: AEGIS
+        }];
       }
       return Reflect.getOwnPropertyDescriptor(target, key);
     }
   });
   assert.throws(
     () => SourceEffects.advanceAegisProtectionAction([first, later], 'aegis-batch-protector'),
-    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
-    'the expiry batch rejects a ledger changed by a later recipient reflection trap'
+    error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+    'the expiry batch rejects a Proxy participant before any ledger reflection'
   );
-  assert.equal(laterReflectionMutatedEarlier, true,
-    'the later recipient Proxy trap runs during preflight');
-  assert.deepEqual(first.aegisProtections, concurrentLedger,
-    'the first staged expiry write must not overwrite the changed earlier ledger');
-  assert.equal(laterTarget.aegisProtections[0].actionsRemaining, 1,
-    'the later recipient expiry also remains uncommitted after batch validation fails');
+  assert.equal(laterReflectionMutatedEarlier, false,
+    'the later recipient Proxy trap is never invoked');
+  assert.deepEqual(first.aegisProtections, beforeFirst,
+    'rejecting the Proxy leaves the earlier recipient ledger untouched');
+  assert.deepEqual(laterTarget.aegisProtections, beforeLater,
+    'rejecting the Proxy leaves its underlying recipient ledger untouched');
 }
 
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');
