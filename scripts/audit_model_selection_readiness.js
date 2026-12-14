@@ -125,7 +125,7 @@ function auditSources({ trainingRunner, learningModule, candidateWprModule }) {
       'prepareTrainingRunInputsInternal(api, candidateCoverage)'
     ]);
   const candidateWprBudgetSection = section(
-    lock, 'candidateWpr: {', '},\\n      actionValue:', 'R274 Gate 0 candidate-WPR budget'
+    lock, 'candidateWpr: {', '},\n      actionValue:', 'R274 Gate 0 candidate-WPR budget'
   );
   const candidateWprBudgetFrozen = [
     'maxPairs: 12',
