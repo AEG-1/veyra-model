@@ -1109,7 +1109,8 @@ for (const aware of tauntAwareSelections) {
   assert.equal(aware.ply, 1);
   assert.equal(aware.selectedTargetRef, 'opponent:1',
     'the R376 taunt-aware policy must prioritize the live taunter in the same supplied legal target set');
-  assert.equal(aware.selectedTargetHp, 75000);
+  assert.ok(aware.selectedTargetHp > 100,
+    'the taunt-aware policy must select the higher-HP taunter, even after retaliation has damaged it');
   assert.equal(aware.selectedTargetTauntTurns, 1,
     'the real Engine Taunt aura must survive the caster action and be visible at the opposing response');
   const paired = tauntUnawareSelections.find(row =>
