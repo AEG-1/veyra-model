@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.16.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.16.0';
+const PROVIDER_VERSION = '1.17.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.17.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -2330,19 +2330,58 @@ function buildOpponentRuntimeStateBelief({
     throw new TypeError('caller-supplied per-event cursor bindings are not trusted; no source-authenticated event cursor producer exists');
   }
 
-  if (!isRecord(currentViewerBinding)
-      || currentViewerBinding.currentViewerTurnVerified !== true
-      || currentViewerBinding.source !== 'r244_same_response_turn_binding') {
-    throw new TypeError('currentViewerBinding must carry the R244 same-response turn-owner binding');
+  if (!isRecord(currentViewerBinding)) {
+    throw new TypeError('currentViewerBinding must be an object carrying the R244 normalized-state capability');
   }
-  const viewerKey = currentViewerBinding.unitKey;
-  const viewerSide = currentViewerBinding.side;
-  if (typeof viewerKey !== 'string' || !viewerKey.trim()
-      || !['ally', 'enemy'].includes(viewerSide)) {
-    throw new TypeError('currentViewerBinding requires its same-response unitKey and side');
+  const normalizedStateRead = ownField(currentViewerBinding, 'r244NormalizedState');
+  const r244NormalizedState = normalizedStateRead.present && normalizedStateRead.status === 'present'
+    ? normalizedStateRead.value : null;
+  const trustedCurrentViewerBinding =
+    gameClientState.readNormalizedR244CurrentViewerBinding(r244NormalizedState);
+  if (!isRecord(trustedCurrentViewerBinding)) {
+    throw new TypeError('currentViewerBinding requires a normalizer-owned R244 current-viewer capability');
   }
+  // The current-viewer capability and R246 observation batch must share the
+  // exact raw response identity even when optional me.skills/effect sidecars
+  // were deliberately not supplied. Watermark equality alone is insufficient.
+  if (!SourceResponseIdentity.areSameSourceResponse(r244NormalizedState, observationBatch)) {
+    throw new TypeError('R244 current-viewer binding and R246 roster batch must originate from the exact same source response object');
+  }
+  if (String(matchId) !== String(trustedCurrentViewerBinding.matchId)
+      || trustedCurrentViewerBinding.turnNo !== observationBatch.turnNo
+      || trustedCurrentViewerBinding.lastLogId !== batchCursor.lastLogId
+      || typeof trustedCurrentViewerBinding.unitKey !== 'string'
+      || !trustedCurrentViewerBinding.unitKey.trim()
+      || !['ally', 'enemy'].includes(trustedCurrentViewerBinding.side)
+      || typeof trustedCurrentViewerBinding.actorId !== 'string'
+      || !trustedCurrentViewerBinding.actorId.trim()) {
+    throw new TypeError('normalizer-owned R244 current-viewer capability must match the R246 match, turn, cursor and actor');
+  }
+  const callerBindingFields = ['source', 'currentViewerTurnVerified', 'unitKey', 'side'];
+  for (const field of callerBindingFields) {
+    const read = ownField(currentViewerBinding, field);
+    if (!read.present || read.status !== 'present'
+        || read.value !== trustedCurrentViewerBinding[field]) {
+      throw new TypeError('caller currentViewerBinding.' + field + ' must match its normalizer-owned R244 value');
+    }
+  }
+  const callerActorId = ownField(currentViewerBinding, 'actorId');
+  if (callerActorId.present
+      && (callerActorId.status !== 'present'
+        || callerActorId.value !== trustedCurrentViewerBinding.actorId)) {
+    throw new TypeError('caller currentViewerBinding.actorId must match its normalizer-owned R244 value');
+  }
+  const viewerKey = trustedCurrentViewerBinding.unitKey;
+  const viewerSide = trustedCurrentViewerBinding.side;
+  const normalizedViewerBinding = {
+    source: trustedCurrentViewerBinding.source,
+    currentViewerTurnVerified: trustedCurrentViewerBinding.currentViewerTurnVerified,
+    unitKey: viewerKey,
+    side: viewerSide,
+    actorId: trustedCurrentViewerBinding.actorId
+  };
   const normalizedCallerDecisionPointIdentity = validateDecisionPointIdentity(
-    decisionPointIdentity, currentViewerBinding, callerAssertedDecisionCursor);
+    decisionPointIdentity, normalizedViewerBinding, callerAssertedDecisionCursor);
 
   const rosterByKey = new Map();
   const refs = new Set();
@@ -2362,22 +2401,13 @@ function buildOpponentRuntimeStateBelief({
   const perspectiveRef = viewer.identity.ref;
   const expectedNativeActorId = 'game-client:' + viewerSide + ':'
     + encodeURIComponent(viewer.identity.slot);
-  if (currentViewerBinding.actorId != null
-      && currentViewerBinding.actorId !== expectedNativeActorId) {
-    throw new TypeError('currentViewerBinding.actorId must equal the R244 native Engine ID derived from the same-response turn key and roster slot');
+  if (trustedCurrentViewerBinding.actorId !== expectedNativeActorId) {
+    throw new TypeError('normalizer-owned R244 actorId must match the R246 roster slot');
   }
-  if (decisionPointIdentity != null && currentViewerBinding.actorId !== expectedNativeActorId) {
-    throw new TypeError('R558 decision-point actorId must bind the R244 native Engine actor ID');
-  }
-  const r244NormalizedState = currentViewerBinding.r244NormalizedState;
   const actorSkillInventoryObservation =
     gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState);
   const effectMemberObservationSnapshot =
     gameClientState.readNormalizedR244EffectMemberObservations(r244NormalizedState);
-  if ((actorSkillInventoryObservation != null || effectMemberObservationSnapshot != null)
-      && !SourceResponseIdentity.areSameSourceResponse(r244NormalizedState, observationBatch)) {
-    throw new TypeError('R244 controlled-actor/effect observations and R246 roster batch must originate from the exact same source response object');
-  }
   const actorSkillInventory = normalizeCurrentActorSkillInventory(
     actorSkillInventoryObservation,
     {
