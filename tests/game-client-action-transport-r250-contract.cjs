@@ -4879,6 +4879,82 @@ async function main() {
     row.unresolvedInputs?.includes('partyArmorPenRefreshOrStackingState')),
     'the action envelope separately withholds the candidate because prior Party AP state is not projected');
 
+  function r423BreachTargetSet(payload) {
+    const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    const bridge = gameClientState.buildGameClientNativeEngineInput({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      isSoloBattle: false
+    });
+    const rootConstruction = {
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
+    };
+    const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+      ...rootConstruction,
+      pageUserId: 'u-1',
+      pageUserIdType: normalized.decision.pageUserIdType,
+      skills: normalized.me.skills
+    });
+    const provider = R423.createCurrentViewerR244TargetProviderR423({
+      normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+      readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+      resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+    });
+    const targetSet = provider({
+      roster: bridge.roster,
+      actor: bridge.roster.find(unit => unit.id === bridge.actorId),
+      skill: { name: 'Sanctified Breach', kind: 'support' },
+      context: {
+        ...bridge.context,
+        gameClientState: payload,
+        gameClientBattleSide: 'ally',
+        gameClientActorBattleKey: bridge.actorBattleKey,
+        gameClientActorId: bridge.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientPageUserId: 'u-1',
+        gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+        gameClientIsSoloBattle: false,
+        rootConstruction,
+        currentViewerSkillDescriptorBinding: descriptorBinding,
+        runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+      }
+    });
+    return { targetSet, bridge };
+  }
+
+  const completeBreachTargets = r423BreachTargetSet(currentGetBreachPayload);
+  assert.equal(completeBreachTargets.targetSet.complete, true);
+  assert.deepEqual(completeBreachTargets.targetSet.targets, [{ targetCount: 5 }],
+    'R423 returns one count-bound support action for the complete five-recipient partition');
+  assert.deepEqual(completeBreachTargets.targetSet.coverage.eligibleUnitIds,
+    currentViewerBreachDisposition.targetCoverage.eligibleUnitIds,
+    'standalone R423 enumeration and Native catalog target coverage must agree');
+  assert.equal(completeBreachTargets.targetSet.coverage.evaluatedUnitIds.length, 10);
+  assert.equal(completeBreachTargets.targetSet.coverage.excludedUnits.length, 5);
+
+  // A four-living-ally roster must not be rounded up to the captured party
+  // recipient count. The target provider quarantines the whole support set.
+  const incompleteBreachPayload = structuredClone(currentGetBreachPayload);
+  const lastAlly = incompleteBreachPayload.teams.ally.players_by_num['5'];
+  lastAlly.alive = false;
+  lastAlly.hp = 0;
+  const incompleteBreachTargets = r423BreachTargetSet(incompleteBreachPayload);
+  assert.equal(incompleteBreachTargets.targetSet.status, 'unresolved');
+  assert.deepEqual(incompleteBreachTargets.targetSet.unresolvedInputs,
+    ['completeLivingPartyRecipientSet']);
+  assert.equal(incompleteBreachTargets.targetSet.reasonCode, 'target_set_input_unknown');
+  assert.equal(Object.hasOwn(incompleteBreachTargets.targetSet, 'coverage'), false,
+    'an incomplete living-party partition must not emit partial coverage');
+  
   const healProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   const healArgs = {
     actor: tokenActor(),
