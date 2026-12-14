@@ -323,6 +323,77 @@ for (const field of ['rate', 'cost_scaled']) {
   assert.equal(getTrapCalls, 0, field + ': Proxy coercion get trap must not execute');
 }
 
+// R420 must distinguish a genuine sparse hole from an inherited array slot
+// without asking a caller-controlled Proxy [[HasProperty]] trap.
+for (const inheritedKind of ['data', 'accessor']) {
+  let inheritedGetterCalls = 0;
+  let hasTrapCalls = 0;
+  const arrayPrototype = Object.create(Array.prototype);
+  if (inheritedKind === 'data') {
+    Object.defineProperty(arrayPrototype, '0', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: 'inherited-data-slot'
+    });
+  } else {
+    Object.defineProperty(arrayPrototype, '0', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        inheritedGetterCalls += 1;
+        return 'inherited-accessor-slot';
+      }
+    });
+  }
+  const target = [];
+  target.length = 1;
+  Object.setPrototypeOf(target, arrayPrototype);
+  const hiddenInheritedSlot = new Proxy(target, {
+    has(inner, key) {
+      if (key === '0') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, key);
+    }
+  });
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({
+      advanced_effect_json: hiddenInheritedSlot
+    }, 3),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[3].advanced_effect_json[0]'
+      && error.valueType === 'inherited',
+    inheritedKind + ': a false-negative Proxy has trap must not hide an inherited array slot'
+  );
+  assert.equal(hasTrapCalls, 0, inheritedKind + ': array ancestry must not invoke Proxy has');
+  assert.equal(inheritedGetterCalls, 0, inheritedKind + ': inherited array getter must not execute');
+  assert.strictEqual(Object.getPrototypeOf(target), arrayPrototype,
+    inheritedKind + ': inspection must preserve the original custom prototype');
+}
+
+// A genuine sparse hole remains JSON-normalized to null, but its Proxy has trap
+// is irrelevant and must not execute.
+{
+  let hasTrapCalls = 0;
+  const target = new Array(1);
+  const sparseHole = new Proxy(target, {
+    has(inner, key) {
+      if (key === '0') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, key);
+    }
+  });
+  const metadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
+    advanced_effect_json: sparseHole
+  }, 4);
+  assert.deepEqual(metadata.advancedEffectJson, [null]);
+  assert.equal(hasTrapCalls, 0, 'genuine sparse-hole handling must not invoke Proxy has');
+}
+
 // Existing primitive conversions remain intact for metadata observations.
 const primitiveMetadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
   rate: '1.25',
