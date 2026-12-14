@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.9.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.9.0';
+const PROVIDER_VERSION = '1.10.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.10.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -596,6 +596,20 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
       ? 'hash_of_same_response_profile_values_not_a_loadout_revision'
       : 'no_current_profile_revision_exchange_evidence_is_separate'
   };
+}
+
+function statusKnownnessForDigest(row) {
+  const knownness = row && typeof row.knownness === 'string'
+    ? row.knownness : 'status_knownness_not_observed';
+  if (knownness === 'observed_numeric_zero' || knownness === 'observed_numeric_positive') {
+    return 'observed_numeric';
+  }
+  if (knownness === 'observed_boolean_true' || knownness === 'observed_boolean_false') {
+    return 'observed_boolean';
+  }
+  // Preserve malformed/absent/inherited/accessor/reflection categories. Exact
+  // values remain in world/evidence state, not in the knownness digest.
+  return knownness;
 }
 
 function normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch) {
@@ -1220,7 +1234,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
           .map(([field, channel]) => [field, channel.knownness])),
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
-        status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, row.knownness])),
+        status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, statusKnownnessForDigest(row)])),
         engineRoster: {
           readiness: teammate.engineRosterProjection.engineRosterReadiness,
           missingRequiredFields: teammate.engineRosterProjection.missingRequiredFields
@@ -1239,7 +1253,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         teammates: teammateKnownness,
         controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
         controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
-          .map(row => [row.field, row.knownness])),
+          .map(row => [row.field, statusKnownnessForDigest(row)])),
         controlledActorEngineRoster: {
           readiness: worldContext.controlledActorEngineRosterProjection.engineRosterReadiness,
           missingRequiredFields: worldContext.controlledActorEngineRosterProjection.missingRequiredFields
@@ -1289,7 +1303,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               presenceKnownness: item.presenceKnownness,
               sourceFieldState: item.sourceFieldState
             })),
-            status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, row.knownness])),
+            status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, statusKnownnessForDigest(row)])),
             engineRoster: {
               readiness: opponent.engineRosterProjection.engineRosterReadiness,
               missingRequiredFields: opponent.engineRosterProjection.missingRequiredFields
