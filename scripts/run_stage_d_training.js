@@ -1172,6 +1172,7 @@ function createReviveRecipientStateCoverageR489(projection) {
   ].sort();
   const seen = new Set();
   const rows = [];
+  let defeatedRecipientCount = 0;
   for (const recipient of projection.recipients) {
     if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)
         || Object.keys(recipient).sort().join('|') !== recipientFields.join('|')
@@ -1195,9 +1196,12 @@ function createReviveRecipientStateCoverageR489(projection) {
     const defeated = recipient.sameSideAsActor === true
       && ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
       && recipient.hpSourceState === 'number_zero';
-    if (defeated && (!['number_zero', 'number_positive'].includes(recipient.reviveShieldAmountSourceState)
-        || !['number_zero', 'number_positive'].includes(recipient.reviveShieldTurnsSourceState))) {
-      incomplete('R489 Revive coverage requires typed prior amount and owner-turn clock on every defeated recipient');
+    if (defeated) {
+      defeatedRecipientCount += 1;
+      if (!['number_zero', 'number_positive'].includes(recipient.reviveShieldAmountSourceState)
+          || !['number_zero', 'number_positive'].includes(recipient.reviveShieldTurnsSourceState)) {
+        incomplete('R489 Revive coverage requires typed prior amount and owner-turn clock on every defeated recipient');
+      }
     }
     rows.push({
       targetKey: recipient.targetKey,
@@ -1217,6 +1221,9 @@ function createReviveRecipientStateCoverageR489(projection) {
       targetSideSourcePath: recipient.targetSideSourcePath,
       sameSideAsActor: true
     });
+  }
+  if (defeatedRecipientCount === 0) {
+    incomplete('R489 prior-Revive state coverage requires at least one defeated same-side recipient');
   }
   rows.sort((left, right) => left.targetKey.localeCompare(right.targetKey));
   const recipientSetSha256 = digest(rows);
