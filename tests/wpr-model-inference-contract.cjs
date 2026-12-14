@@ -197,12 +197,12 @@ const worldB = world('world-inferred-low-hp', 'cross_source_inference', 0.3, 0.7
 const worlds = [worldA, worldB];
 const beliefProviderIdentity = worldA.beliefProviderIdentity;
 
-function makeContext(domain, opponentPolicyIdentity, worldIdentity, point = decisionPointIdentity) {
+function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
   const normalizedDomain = R419.validatePopulationDomain(domain);
   return {
     schema: 'veyra.wpr.decision_time_context.r558.v1',
-    decisionPointIdentity: point,
-    observationCursor: point.decisionCursor,
+    decisionPointIdentity,
+    observationCursor: decisionPointIdentity.decisionCursor,
     featureCutoff: 'pre_action_exclusive',
     postDecisionOutcomeIncluded: false,
     populationContractSha256: normalizedDomain.sha256,
@@ -251,81 +251,125 @@ const observations = new Map([
   }]
 ]);
 
-// Candidate continuation WPR must use a later, exclusive decision point over
-// the simulated continuation state and link the forecast to its exact root
-// candidate, source-world knownness and R173 trajectory digest.
+// Candidate continuat// The current #824 producer emits only terminal final-state/trajectory digests.
+// It does not emit an immutable candidate-action continuation receipt or a
+// distinct post-candidate/pre-response checkpoint. A caller-authored digest,
+// handle, evidence URI or later observation must therefore never create a
+// candidate-conditioned WPR forecast. R419 v6 also lacks the full simulator
+// training identity required for that forecast. Keep the API explicitly
+// unavailable until both upstream contracts are real and independently bound.
 assert.equal(typeof evaluatorA.evaluateCandidateContinuation, 'function');
-const continuationWorldA = Object.freeze({
-  ...worldA,
-  worldStateSha256: digest({ candidate: 0, world: worldA.worldId, state: 'after-candidate-and-opponent-response' }),
-  evidenceClass: 'simulator_assumption',
-  evidenceRef: 'simulator://r173/candidate:0/' + worldA.worldId + '/policy-a',
-  evidenceSha256: digest({ continuation: 'candidate:0', world: worldA.worldId, policy: opponentA.id })
-});
-const continuationDecisionPointA = Object.freeze({
-  ...decisionPointIdentity,
-  decisionCursor: { turnNo: 10, actionIndex: 0, eventOrder: 51 },
-  rootStateSha256: continuationWorldA.worldStateSha256,
-  candidateSetSha256: digest([{ continuation: 'candidate:0', next: 'legal-action-set' }]),
-  candidateCount: 1
-});
-const continuationObservationA = Object.freeze({
-  worldIdentity: continuationWorldA,
-  decisionPointIdentity: continuationDecisionPointA,
-  features: { self_hp_fraction: 0.62, opponent_pressure: 0.44 }
-});
-const continuationContextA = makeContext(
-  boundA.domain, opponentA, continuationWorldA, continuationDecisionPointA);
-const continuationBindingA = {
+const unavailableContinuationContext = makeContext(boundA.domain, opponentA, worldA);
+const unavailableContinuationObservation = observations.get(worldA.worldId);
+const callerAuthoredContinuationBinding = {
   rootDecisionPointIdentity: decisionPointIdentity,
   candidateHandle: 'candidate:0',
+  candidateActionSha256: digest({ caller: 'selected action 0' }),
   worldId: worldA.worldId,
   knownnessSha256: worldA.knownnessSha256,
   opponentPolicyIdentity: opponentA,
   simulatorIdentity,
-  trajectorySha256: digest({ candidate: 'candidate:0', world: worldA.worldId, policy: opponentA.id })
+  evidenceRef: 'simulator://r173/candidate:0/' + worldA.worldId + '/policy-a',
+  trajectorySha256: digest({ caller: 'invented trajectory for candidate 0' })
 };
-const candidateContinuationPrediction = evaluatorA.evaluateCandidateContinuation(
-  continuationObservationA, continuationContextA, continuationBindingA);
-assert.equal(candidateContinuationPrediction.schema,
-  'veyra.wpr.candidate_continuation_prediction.r558.v1');
-assert.equal(candidateContinuationPrediction.candidateHandle, 'candidate:0');
-assert.deepEqual(candidateContinuationPrediction.rootDecisionPointIdentity, decisionPointIdentity);
-assert.equal(candidateContinuationPrediction.continuationObservation.featureCutoff, 'pre_action_exclusive');
-assert.equal(candidateContinuationPrediction.continuationObservation.postDecisionOutcomeIncluded, false);
-assert.deepEqual(candidateContinuationPrediction.continuationObservation.observationCursor,
-  continuationDecisionPointA.decisionCursor);
-assert.equal(candidateContinuationPrediction.continuationObservation.observationSha256,
-  digest(continuationObservationA));
-assert.equal(candidateContinuationPrediction.prediction.decisionPointIdentity.rootStateSha256,
-  continuationWorldA.worldStateSha256);
-assert.equal(candidateContinuationPrediction.prediction.worldIdentity.worldId, worldA.worldId);
-assert.equal(candidateContinuationPrediction.prediction.probability, evaluatorA.evaluate(
-  continuationObservationA, continuationContextA).probability);
-assert.throws(() => evaluatorA.evaluateCandidateContinuation(
-  continuationObservationA,
-  { ...continuationContextA, postDecisionOutcomeIncluded: true },
-  continuationBindingA
-), error => error.code === 'WPR_RUNTIME_DECISION_CUTOFF_INVALID');
-assert.throws(() => evaluatorA.evaluateCandidateContinuation(
-  continuationObservationA,
-  continuationContextA,
-  { ...continuationBindingA, knownnessSha256: 'f'.repeat(64) }
-), error => error.code === 'WPR_RUNTIME_CANDIDATE_BINDING_MISMATCH');
-assert.throws(() => evaluatorA.evaluateCandidateContinuation(
-  continuationObservationA,
-  continuationContextA,
-  { ...continuationBindingA, candidateHandle: 'candidate:2' }
-), error => error.code === 'WPR_RUNTIME_CANDIDATE_BINDING_INVALID');
-assert.throws(() => evaluatorA.evaluateCandidateContinuation(
-  continuationObservationA,
-  continuationContextA,
-  { ...continuationBindingA, rootDecisionPointIdentity: {
-      ...decisionPointIdentity, decisionCursor: continuationDecisionPointA.decisionCursor
-    } }
-), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POINT_INVALID');
+const assertContinuationUnavailable = (observation, context, binding, label) => {
+  assert.throws(
+    () => evaluatorA.evaluateCandidateContinuation(observation, context, binding),
+    error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE',
+    label
+  );
+};
+assertContinuationUnavailable(
+  unavailableContinuationObservation,
+  unavailableContinuationContext,
+  callerAuthoredContinuationBinding,
+  'caller-authored simulator URI and trajectory digest must not establish candidate provenance'
+);
+assertContinuationUnavailable(
+  unavailableContinuationObservation,
+  unavailableContinuationContext,
+  {
+    ...callerAuthoredContinuationBinding,
+    candidateHandle: 'candidate:1',
+    candidateActionSha256: digest({ caller: 'swapped action 1' })
+  },
+  'a swapped candidate/action label must not produce a forecast'
+);
+assertContinuationUnavailable(
+  unavailableContinuationObservation,
+  unavailableContinuationContext,
+  {
+    ...callerAuthoredContinuationBinding,
+    trajectorySha256: digest({ caller: 'different trajectory' })
+  },
+  'a caller-supplied replacement trajectory digest must not produce a forecast'
+);
+assertContinuationUnavailable(
+  { ...unavailableContinuationObservation, worldIdentity: worldB },
+  unavailableContinuationContext,
+  callerAuthoredContinuationBinding,
+  'a mismatched source world/evidence identity must not produce a forecast'
+);
+assertContinuationUnavailable(
+  unavailableContinuationObservation,
+  unavailableContinuationContext,
+  { ...callerAuthoredContinuationBinding, knownnessSha256: 'f'.repeat(64) },
+  'a mismatched knownness digest must not produce a forecast'
+);
+assertContinuationUnavailable(
+  unavailableContinuationObservation,
+  unavailableContinuationContext,
+  {
+    ...callerAuthoredContinuationBinding,
+    opponentPolicyIdentity: opponentB
+  },
+  'a swapped opponent policy must not produce a forecast'
+);
+assertContinuationUnavailable(
+  unavailableContinuationObservation,
+  unavailableContinuationContext,
+  {
+    ...callerAuthoredContinuationBinding,
+    simulatorIdentity: {
+      ...simulatorIdentity,
+      sourceSha256: 'f'.repeat(64)
+    }
+  },
+  'a mismatched simulator identity must not produce a forecast'
+);
+assertContinuationUnavailable(
+  unavailableContinuationObservation,
+  {
+    ...unavailableContinuationContext,
+    postDecisionOutcomeIncluded: true
+  },
+  callerAuthoredContinuationBinding,
+  'post-decision or terminal observations must not produce a forecast'
+);
+assertContinuationUnavailable(
+  {
+    ...unavailableContinuationObservation,
+    features: {
+      self_hp_fraction: 0.62,
+      opponent_pressure: 0.44,
+      terminalOutcome: 'ally'
+    }
+  },
+  unavailableContinuationContext,
+  callerAuthoredContinuationBinding,
+  'terminal outcome contamination must not produce a forecast'
+);
+// Root-state WPR remains available and unchanged; only the unsupported
+// candidate-conditioned continuation API is fail-closed.
+assert.equal(evaluatorA.evaluate(
+  unavailableContinuationObservation,
+  unavailableContinuationContext
+).probability, evaluatorA.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+).probability);
 
-// The evaluator owns an immutable, verified copy of its model and calibration.
+an immutable, verified copy of its model and calibration.
 // Mutating the caller's original JSON objects after construction must not alter
 // the prediction or invalidate the evaluator's prevalidated model identity.
 const mutableBoundModel = structuredClone(boundA.boundModel);
