@@ -24,7 +24,7 @@ try {
   fs.writeFileSync(path.join(root, 'build/module-registry.json'), JSON.stringify({
     schema: 'veyra.module_registry.test.v1',
     modules: [{ id: 'src/first.js' }, { id: 'src/second.js' }]
-  }, null, 2) + '\\n', 'utf8');
+  }, null, 2) + '\n', 'utf8');
 
   const originalManifest = {
     schema: 'veyra.current_engine_manifest.v1',
