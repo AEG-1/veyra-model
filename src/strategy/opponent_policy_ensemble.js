@@ -690,7 +690,7 @@ function createR378ObservedGameAiPolicyDescriptors({
       };
       const hypothesisSha256 = R173.hashJson(hypothesis);
       const rotationInference = {
-        schema: 'veyra.r378.observed_timeout_ai_rotation_hypothesis.v1',
+        schema: 'veyra.r378.observed_timeout_ai_behavior_hypothesis.v2',
         sourceEvidenceClass,
         sourceEvidenceRef: evidenceRef,
         sourceEvidenceSha256: evidenceSha256,
