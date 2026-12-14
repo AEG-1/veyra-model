@@ -257,18 +257,19 @@ assert.deepEqual(assessment, {
   const unresolvedAnalysis = scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: liveSet,
     legalActions: legalActionsWithUnresolvedHeal,
-    scoreScenario({ legalActions: worldActions }) {
+    scoreScenario({ legalActions: worldActions, candidateSet, unresolvedActions }) {
       unresolvedWorldCalls += 1;
-      assert.equal(worldActions.length, legalActionsWithUnresolvedHeal.length);
+      assert.equal(worldActions.length, legalActionsWithUnresolvedHeal.length - 1,
+        'the world scorer receives only candidates with modeled outcomes');
+      assert.equal(candidateSet.length, legalActionsWithUnresolvedHeal.length,
+        'the complete legal candidate set remains available for identity reconciliation');
+      assert.equal(unresolvedActions.length, 1);
+      assert.equal(unresolvedActions[0].skill.name, 'Heal');
+      assert.equal(worldActions.some(action => action.skill.name === 'Heal'), false,
+        'the unresolved Heal action must never cross the score/simulation callback boundary');
       return {
-        rankedActions: worldActions.map((action, index) => action.outcomeStatus === 'unresolved'
-          ? {
-            action,
-            decisionScore: null,
-            decisionBasis: 'unresolved_action_outcome',
-            outcomeStatus: 'unresolved'
-          }
-          : { action, decisionScore: index === 0 ? 1 : 0.5 })
+        rankedActions: worldActions.map((action, index) =>
+          ({ action, decisionScore: index === 0 ? 1 : 0.5 }))
       };
     }
   });
@@ -286,16 +287,23 @@ assert.deepEqual(assessment, {
   assert.equal(unresolvedAnalysis.recommendation.candidateHandle, null);
   assert.equal(unresolvedAnalysis.recommendation.unresolvedCandidates.length, 1);
   assert.equal(unresolvedAnalysis.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(unresolvedAnalysis.rankingStatus, 'partial_outcome_unresolved');
+  assert.equal(unresolvedAnalysis.candidateCount, 3);
+  assert.equal(unresolvedAnalysis.scoredCandidateCount, 2);
+  assert.equal(unresolvedAnalysis.unresolvedOutcomeCandidateCount, 1);
   assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: liveSet,
     legalActions: legalActionsWithUnresolvedHeal,
-    scoreScenario({ legalActions: worldActions }) {
+    scoreScenario({ legalActions: worldActions, unresolvedActions }) {
       return {
-        rankedActions: worldActions.map(action => ({ action, decisionScore: 1 }))
+        rankedActions: [
+          ...worldActions.map(action => ({ action, decisionScore: 1 })),
+          ...unresolvedActions.map(action => ({ action, decisionScore: 1 }))
+        ]
       };
     }
-  }), /attempted to score a candidate with unresolved outcome mechanics/,
-  'hypothesis consumers must reject any world that assigns a score to an unresolved candidate');
+  }), /did not score the complete outcome-resolvable candidate set/,
+  'the scorer cannot assign a score to an unresolved action or smuggle it through the scoreable result rows');
 }
 
 const truncated = buildHypothesisCompletionSetR267({
