@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 68331,
-      "sha256": "d30bed8d13b3751242ba507b5dfc02026997a89dd44d98269d207dbfe7007571",
+      "bytes": 69859,
+      "sha256": "acb2db867e461ab508ca2408dc085170f3e3ec0ebc11d5bc15e562a691f86073",
       "added": true
     },
     {
@@ -226,16 +226,16 @@
       "id": "src/actions/current_viewer_target_provider.js",
       "oldId": "src/actions/current_viewer_target_provider_r423.js",
       "type": "js",
-      "bytes": 19186,
-      "sha256": "26511580515079cb540dcb66ed64358fc0c3b70b8882faffcf8050891c8a031d",
+      "bytes": 21341,
+      "sha256": "d0dc13303a0c65d68839adc46acabc2e050676847fbb3db8023bdf9443e8b2f4",
       "added": true
     },
     {
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 139163,
-      "sha256": "cd80ade5d2e5e352f8dbcc50a821a2b279a06885372c6297a2ed5ba371cda775"
+      "bytes": 140057,
+      "sha256": "c3c2913e2ef001aaa97291740425586c6da77a95c32daf8122999a5237c9a860"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
