@@ -201,7 +201,16 @@ function createPartyApReapplicationActionResolver(scenario) {
         || action.skill.kind !== 'support') {
       throw new TypeError('Party AP hypothesis resolver requires the supplied Sanctified Breach support candidate');
     }
-    const actorId = String(ownDataValue(actor, 'id', 'Sanctified Breach actor'));
+    const actorId = ownDataValue(actor, 'id', 'Sanctified Breach actor');
+    if (typeof actorId !== 'string' || !actorId.trim()) {
+      throw new TypeError('Sanctified Breach actor id must be a nonempty string');
+    }
+    const actionActorId = ownDataValue(action, 'actorId', 'Sanctified Breach candidate');
+    if (typeof actionActorId !== 'string' || actionActorId !== actorId) {
+      const error = new TypeError('Sanctified Breach candidate actorId must exactly match its resolver actor');
+      error.code = 'PARTY_AP_HYPOTHESIS_ACTION_ACTOR_MISMATCH';
+      throw error;
+    }
     const side = ownDataValue(actor, 'side', 'Sanctified Breach actor');
     if (side !== 'ally' && side !== 'enemy') {
       throw new TypeError('Sanctified Breach actor side must be canonical ally or enemy');
@@ -226,8 +235,15 @@ function createPartyApReapplicationActionResolver(scenario) {
       }
       if (unitSide === side && unitAlive === true && hp > 0) recipients.push(unit);
     }
-    if (recipients.length !== 5 || recipients.every(unit => String(ownDataValue(unit, 'id', 'recipient')) !== actorId)) {
+    const actorRecipient = recipients.find(unit =>
+      ownDataValue(unit, 'id', 'recipient') === actorId);
+    if (recipients.length !== 5 || !actorRecipient) {
       throw new TypeError('Sanctified Breach hypothesis recipient partition must be five living same-side combatants including its actor');
+    }
+    if (actorRecipient !== actor) {
+      const error = new TypeError('Sanctified Breach resolver actor must be the exact actor object in its supplied state');
+      error.code = 'PARTY_AP_HYPOTHESIS_ACTOR_STATE_IDENTITY_MISMATCH';
+      throw error;
     }
     if (action.targetId != null || !Array.isArray(action.targetIds) || action.targetIds.length !== 0
         || action.targetCount !== 5) {
