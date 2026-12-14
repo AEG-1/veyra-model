@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 66548,
-      "sha256": "64d80af5ee86b03628686c9cfd13ccfd1ca9dc3b3180cbbcb7ce309d163ae33e",
+      "bytes": 64773,
+      "sha256": "e39b9a53bba9bc7c2ea9515769d08709f750ae51c8146ab29bd7739d4848284b",
       "added": true
     },
     {
@@ -278,8 +278,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 209035,
-      "sha256": "3185bfcf435f8af3b21bac18862f5d8a79aa56d952d96509ebd5a2d5cd419945"
+      "bytes": 221441,
+      "sha256": "e0f02faa98735f7c46529a4e0c865177069a3bf1eded2b7f629919a3221ef2c8"
     },
     {
       "id": "src/core/engine.js",
@@ -306,8 +306,8 @@
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 81161,
-      "sha256": "065b837b5f9e69c0c59cd611c3cea5141408008cb543a76776db30fbaeea83ef"
+      "bytes": 83608,
+      "sha256": "4dfcd088a9f301613f95465a06440a1afec1d08d1a841ae97430d7fe68cb2683"
     },
     {
       "id": "src/core/random_triggers.js",
