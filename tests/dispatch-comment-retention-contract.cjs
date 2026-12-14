@@ -105,7 +105,7 @@ assert.ok(legacyDispatchRetention.deleteCandidates.some(row => row.id === 100),
 const canonicalDispatchHistory = markedTaskHistory.map(row => ({
   ...row,
   body: row.id === 100
-    ? '<!-- veyra-current-state -->\\n<!-- veyra-dispatch-keep --> canonical snapshot'
+    ? '<!-- veyra-current-state -->\n<!-- veyra-dispatch-keep --> canonical snapshot'
     : row.body
 }));
 const dispatchRetention = retention.selectRetentionSet(canonicalDispatchHistory, {
