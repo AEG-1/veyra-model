@@ -346,6 +346,34 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
 }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
 'WPR rejects a caller-supplied root action digest that differs from the original candidate');
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: { ...wprExpectedBindings,
+    sourceWorldIdentity: { ...wprExpectedBindings.sourceWorldIdentity,
+      evidenceRef: 'fixture://substituted-world-evidence' } },
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'WPR rejects a receipt rebound to another source-world evidence reference');
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: { ...wprExpectedBindings,
+    opponentPolicyIdentity: { ...wprExpectedBindings.opponentPolicyIdentity,
+      id: 'substituted-opponent-policy' } },
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'WPR rejects a receipt rebound to another opponent-policy identity');
+const substitutedRolloutConfiguration = {
+  ...wprExpectedBindings.rolloutConfiguration,
+  horizonPlies: wprExpectedBindings.rolloutConfiguration.horizonPlies - 1
+};
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: { ...wprExpectedBindings,
+    rolloutConfiguration: substitutedRolloutConfiguration,
+    rolloutConfigurationSha256: runner.hashJson(substitutedRolloutConfiguration) },
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'WPR rejects a receipt rebound to another independently hashed rollout configuration');
 assert.throws(() => WprInference.evaluateCandidateContinuation({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
