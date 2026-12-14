@@ -459,8 +459,8 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(poison.value, null);
 }
 
-// A descriptor-denying Proxy cannot degrade a status field to an apparently
-// valid partial row; the entire row is rejected before any observation escapes.
+// A failing optional status descriptor remains explicitly unknown and
+// cannot be upgraded to a usable value or source-derived default.
 {
   const reflectionPayload = makePayload({});
   const raw = reflectionPayload.teams.enemy.players_by_num['1'];
@@ -470,8 +470,11 @@ function makePayload(formula, kind = 'attack') {
       return Reflect.getOwnPropertyDescriptor(target, property);
     }
   });
-  assert.throws(() => extractLiveCombatStatObservationsResearch246(reflectionPayload),
-    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  const batch = extractLiveCombatStatObservationsResearch246(reflectionPayload);
+  const actor = batch.rosterState.find(row => row.side === 'enemy');
+  const bleed = actor.statusObservations.find(row => row.field === 'bleedTurns');
+  assert.equal(bleed.knownness, 'reflection_error');
+  assert.equal(bleed.value, null);
 }
 
 // Turn source evidence must remain an actual JSON number. Coercible
