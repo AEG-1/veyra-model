@@ -659,6 +659,110 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       }]
     }), /Engine assumptions/);
   }
+  // Only the exact scenario object issued by the maintained live scorer may
+  // carry a typed Engine policy into Strategic Move. The policy is extracted
+  // once from the scorer's private trace snapshot, not by rereading a caller
+  // supplied scenario/trace/row in strategic_policy.js.
+  const policyCandidates = [{
+    actionId: 'aegis-overkill-contract-slash',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    kind: 'atk',
+    targetId: 'enemy'
+  }];
+  const issuedPolicies = [];
+  let firstIssuedScenario = null;
+  LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: policySet,
+    actorId: 'actor',
+    legalActions: policyCandidates,
+    scoreScenario({ scenario, legalActions: candidates }) {
+      if (firstIssuedScenario == null) firstIssuedScenario = scenario;
+      issuedPolicies.push(
+        LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario)
+      );
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.deepEqual(issuedPolicies, [
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ], 'the scorer-issued scenario retains the exact typed, unweighted Engine alternative');
+
+  let untrustedReads = 0;
+  const accessorScenario = {};
+  Object.defineProperties(accessorScenario, {
+    hypothesisOnly: {
+      enumerable: true,
+      get() { untrustedReads += 1; throw new Error('scenario getter executed'); }
+    },
+    hypothesisTrace: {
+      enumerable: true,
+      get() { untrustedReads += 1; throw new Error('trace getter executed'); }
+    }
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(accessorScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const proxyScenario = new Proxy({}, {
+    get() { untrustedReads += 1; throw new Error('scenario get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('scenario ownKeys trap executed'); },
+    getOwnPropertyDescriptor() {
+      untrustedReads += 1;
+      throw new Error('scenario descriptor trap executed');
+    }
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(proxyScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const nestedPolicy = {};
+  Object.defineProperty(nestedPolicy, 'aegisOverkillPolicy', {
+    enumerable: true,
+    get() { untrustedReads += 1; throw new Error('Engine assumption getter executed'); }
+  });
+  const nestedRow = new Proxy({
+    engineAssumptions: nestedPolicy,
+    evidenceClass: 'simulator_assumption'
+  }, {
+    get() { untrustedReads += 1; throw new Error('trace row get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('trace row ownKeys trap executed'); }
+  });
+  const nestedTrace = new Proxy([nestedRow], {
+    get() { untrustedReads += 1; throw new Error('trace array get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('trace array ownKeys trap executed'); }
+  });
+  const forgedNestedScenario = {
+    hypothesisOnly: true,
+    hypothesisTrace: nestedTrace
+  };
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(forgedNestedScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const inheritedScenario = Object.create({
+    hypothesisOnly: true,
+    hypothesisTrace: [{ evidenceClass: 'simulator_assumption',
+      engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' } }]
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(inheritedScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy({
+      ...firstIssuedScenario
+    }),
+    /exact scenario issued by the maintained live hypothesis scorer/,
+    'copying a real trace must not copy its private scenario capability'
+  );
+  assert.equal(untrustedReads, 0,
+    'untrusted scenario, trace, row and Engine-assumption getters/Proxy traps never execute');
+
 }
 
 console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');
