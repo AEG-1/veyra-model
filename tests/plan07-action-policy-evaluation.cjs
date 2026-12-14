@@ -850,9 +850,28 @@ function assertR273PolicyPerspectiveLabels() {
       };
     }
   };
+  // This test isolates policy-perspective labelling from the maintained R173
+  // implementation. Supply a matching explicitly synthetic identity provider;
+  // the production identity module correctly rejects a fake runner that does
+  // not match data/r173_simulator_identity.json.
+  const fakeSimulatorIdentity = Object.freeze({
+    id: 'synthetic-r273-seat-swap-test',
+    version: fakeCounterfactual.SIMULATION_VERSION,
+    configSha256: Learning.digest({
+      schema: 'synthetic-r273-seat-swap-configuration.v1',
+      scope: 'seat-swapped-policy-perspective-contract'
+    }),
+    sourceSha256: Learning.digest({
+      schema: 'synthetic-r273-seat-swap-source-fixture.v1',
+      runner: 'fakeCounterfactual'
+    })
+  });
   global.__nativeRequire = require;
   global.__require = moduleId => {
     if (moduleId === 'src/strategy/strategic_counterfactual_runner.js') return fakeCounterfactual;
+    if (moduleId === 'src/strategy/engine_simulator_identity.js') {
+      return { getSimulatorIdentity: () => fakeSimulatorIdentity };
+    }
     if (moduleId === 'training/evaluation/engine_selfplay_elo.js') return { EngineSelfPlayElo: class EngineSelfPlayElo {} };
     if (moduleId === 'training/pipeline/engine_selfplay_learning.js') return Learning;
     if (moduleId === 'src/strategy/strategic_value_observation.js') {
