@@ -340,8 +340,9 @@ assert.equal(validatedWprContinuation.featureCutoff, 'pre_action_exclusive');
 assert.equal(validatedWprContinuation.postDecisionOutcomeIncluded, false);
 assert.equal(validatedWprContinuation.syntheticOnly, true,
   'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
-assert.deepEqual(validatedWprContinuation.continuationObservation,
-  wprContinuationEntry.outcome.continuationReceipt.continuation.observation);
+assert.equal(runner.hashJson(validatedWprContinuation.continuationObservation),
+  runner.hashJson(wprContinuationEntry.outcome.continuationReceipt.continuation.observation),
+  'the validated immutable null-prototype snapshot preserves the exact receipt observation content');
 
 assert.equal(runner.hashJson(validatedWprContinuation.terminalOutcomeIdentity),
   runner.hashJson(wprContinuationEntry.outcome.continuationReceipt.terminalOutcome),
