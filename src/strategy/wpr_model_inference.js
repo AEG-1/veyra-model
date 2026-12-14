@@ -1,7 +1,6 @@
 'use strict';
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
-const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
@@ -286,7 +285,7 @@ function validateWprModel(model) {
       fail('WPR v7 requires the full four-field R173 semantic simulator identity',
         'WPR_RUNTIME_SIMULATOR_IDENTITY_REQUIRED');
     }
-    simulatorIdentity = EngineSimulatorIdentity.validateSimulatorIdentity(
+    simulatorIdentity = validateSimulatorIdentity(
       model.simulatorIdentity, 'model.simulatorIdentity'
     );
     simulatorIdentitySha256 = sha(model.simulatorIdentitySha256, 'model.simulatorIdentitySha256');
@@ -431,7 +430,7 @@ function validatePopulationContract(contract) {
   let simulatorIdentity = null;
   let simulatorIdentitySha256 = null;
   if (identityBound) {
-    simulatorIdentity = EngineSimulatorIdentity.validateSimulatorIdentity(
+    simulatorIdentity = validateSimulatorIdentity(
       contract.simulatorIdentity, 'populationContract.simulatorIdentity'
     );
     simulatorIdentitySha256 = sha(contract.simulatorIdentitySha256,
@@ -731,7 +730,7 @@ function verifyCalibrationBinding(binding, modelIdentity, domain) {
       || !same(binding.trainingInitialStateClusters, clusters)
       || binding.calibrationSha256 !== calibrationIdentity.calibrationSha256
       || (domain.identityBound && (
-        !EngineSimulatorIdentity.sameSimulatorIdentity(binding.simulatorIdentity, domain.simulatorIdentity)
+        !same(binding.simulatorIdentity, domain.simulatorIdentity)
         || binding.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
         || binding.simulatorIdentitySha256 !== sha256Hex(binding.simulatorIdentity)
       ))
@@ -789,8 +788,8 @@ function verifyBoundWprModel(boundModel) {
       || modelIdentity.policyIdentity.configSha256 !== domain.policyIdentity.configSha256
       || modelIdentity.simulatorVersion !== domain.simulatorVersion
       || (domain.identityBound && (
-        !EngineSimulatorIdentity.sameSimulatorIdentity(modelIdentity.simulatorIdentity, domain.simulatorIdentity)
-        || !EngineSimulatorIdentity.sameSimulatorIdentity(boundModel.simulatorIdentity, domain.simulatorIdentity)
+        !same(modelIdentity.simulatorIdentity, domain.simulatorIdentity)
+        || !same(boundModel.simulatorIdentity, domain.simulatorIdentity)
         || boundModel.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
         || boundModel.simulatorIdentitySha256 !== sha256Hex(boundModel.simulatorIdentity)
         || modelIdentity.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
@@ -915,10 +914,10 @@ function validateRuntimeContext(context, verifiedBinding) {
   }
   if (verifiedBinding.modelIdentity.modelVersion === 7) {
     if (!domain.identityBound
-        || !EngineSimulatorIdentity.sameSimulatorIdentity(
+        || !same(
           simulatorIdentity, verifiedBinding.modelIdentity.simulatorIdentity
         )
-        || !EngineSimulatorIdentity.sameSimulatorIdentity(simulatorIdentity, domain.simulatorIdentity)) {
+        || !same(simulatorIdentity, domain.simulatorIdentity)) {
       fail('WPR runtime simulator descriptor differs from the exact full identity bound during v7 training',
         'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
     }
@@ -1153,8 +1152,8 @@ function prepareWprBeliefProjectionModels({
     }
     if (verified.modelIdentity.modelVersion === 7
         && (!verified.domain.identityBound
-          || !EngineSimulatorIdentity.sameSimulatorIdentity(verified.modelIdentity.simulatorIdentity, simulator)
-          || !EngineSimulatorIdentity.sameSimulatorIdentity(verified.domain.simulatorIdentity, simulator))) {
+          || !same(verified.modelIdentity.simulatorIdentity, simulator)
+          || !same(verified.domain.simulatorIdentity, simulator))) {
       fail('runtime simulator descriptor differs from the exact R173 identity bound by WPR v7 training',
         'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
     }
