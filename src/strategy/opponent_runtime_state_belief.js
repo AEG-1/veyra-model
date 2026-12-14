@@ -575,7 +575,7 @@ function makeCurrentStatusObservations(unit, identity, matchId, observationBatch
     const valid = field === 'poisoned'
       ? knownness === 'observed_boolean_true' || knownness === 'observed_boolean_false'
       : knownness === 'observed_numeric_zero' || knownness === 'observed_numeric_positive';
-    const evidenceRef = 'live-response:' + String(matchId) + ':roster:' + identity.slot + ':status:' + field;
+    const evidenceRef = 'live-response:' + String(matchId) + ':roster:' + identity.side + ':' + identity.slot + ':status:' + field;
     const evidence = {
       field,
       value: valid ? value : null,
