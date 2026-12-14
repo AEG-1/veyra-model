@@ -1366,5 +1366,57 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     'optional source metadata is also read only from own data descriptors');
 }
 
+{
+  // A later recipient's Proxy reflection can run caller code while the full
+  // expiry batch is being staged. Validation must cover every original
+  // ledger after all staging but before the first expiry write, or an earlier
+  // staged write can erase a concurrent change.
+  const first = {
+    id: 'aegis-batch-proxy-first',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }]
+  };
+  const laterTarget = {
+    id: 'aegis-batch-proxy-later',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }]
+  };
+  const concurrentLedger = [{
+    protectorId: 'concurrent-owner',
+    actionsRemaining: 2,
+    sacredOathExtended: false,
+    source: AEGIS
+  }];
+  let laterReflectionMutatedEarlier = false;
+  const later = new Proxy(laterTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'aegisProtections' && !laterReflectionMutatedEarlier) {
+        laterReflectionMutatedEarlier = true;
+        first.aegisProtections = structuredClone(concurrentLedger);
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => SourceEffects.advanceAegisProtectionAction([first, later], 'aegis-batch-protector'),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'the expiry batch rejects a ledger changed by a later recipient reflection trap'
+  );
+  assert.equal(laterReflectionMutatedEarlier, true,
+    'the later recipient Proxy trap runs during preflight');
+  assert.deepEqual(first.aegisProtections, concurrentLedger,
+    'the first staged expiry write must not overwrite the changed earlier ledger');
+  assert.equal(laterTarget.aegisProtections[0].actionsRemaining, 1,
+    'the later recipient expiry also remains uncommitted after batch validation fails');
+}
+
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');
 console.log(JSON.stringify(report, null, 2));
