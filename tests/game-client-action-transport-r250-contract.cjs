@@ -5944,7 +5944,13 @@ async function main() {
         return Reflect.has(target, key);
       }
     });
-    assertIncompleteR423ReviveProjection(fixture, 'Proxy sourceFieldStates map capture');
+    const result = directR423ReviveProjection(fixture);
+    assert.equal(result.status, 'unresolved',
+      'the source-map descriptor remains valid but the prior Revive clock remains unresolved');
+    assert.deepEqual(result.unresolvedInputs, ['sameSideRoster.reviveShieldTurns'],
+      'a valid own-data source-map descriptor does not fabricate the missing Revive clock');
+    assert.equal(Object.hasOwn(result, 'reviveRecipientStateProjection'), false,
+      'the complete source-state projection is not redundantly surfaced as incomplete');
     assert.equal(sourceMapGetCalls, 0,
       'R423 must read the sourceFieldStates map from its own data descriptor, never Proxy get');
     assert.equal(sourceMapHasCalls, 0,
