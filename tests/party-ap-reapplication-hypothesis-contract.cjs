@@ -329,6 +329,87 @@ assert.ok(incompleteAlongsideAegis.coverage.unmodeledMechanics.some(row =>
   row.mechanic === 'Party AP reapplication'
     && row.disposition === 'current_roster_baseline_unresolved'));
 
+// Two distinct active Aegis recipient observations produce an existing world
+// product in (16, 64]. Adding four Party AP modes would exceed the global cap,
+// so the provider must leave the Aegis worlds intact and report Party AP as
+// explicitly unmodeled instead of silently dropping its group.
+const cappedAegisEvidence = {
+  ...liveEventEvidence,
+  cursor: { ...sourceCursor, lastLogId: 42 },
+  logRows: [
+    { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
+    { logId: 42, kind: 'support', hasDetails: true, hasFormula: true }
+  ],
+  supportObservations: [
+    {
+      logId: 41,
+      actor: { key: 'ally-1', side: 'ally' },
+      target: { key: 'ally-3', side: 'ally' },
+      skill: { name: 'Aegis Intervention' }
+    },
+    {
+      logId: 42,
+      actor: { key: 'ally-1', side: 'ally' },
+      target: { key: 'ally-4', side: 'ally' },
+      skill: { name: 'Aegis Intervention' }
+    }
+  ]
+};
+const cappedPartyApSet = LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+  matchId: 818,
+  turnNo: 2,
+  actorId: 'ally-2',
+  currentRoster: structuredClone(baseline),
+  nativeIdToBattleKey,
+  eventEvidence: cappedAegisEvidence,
+  decisionModule: LiveHypothesis
+});
+assert.ok(cappedPartyApSet.coverage.theoreticalScenarioCount > 16,
+  'the Aegis world product must make adding four Party AP options exceed 64');
+assert.ok(cappedPartyApSet.coverage.theoreticalScenarioCount <= 64,
+  'the already-retained Aegis world product stays inside the existing cap');
+assert.equal(cappedPartyApSet.coverage.truncated, false,
+  'no existing Aegis alternatives are truncated to make room for Party AP');
+assert.equal(cappedPartyApSet.coverage.mechanicCoverageComplete, false,
+  'the valid but omitted Party AP group is an explicit mechanic coverage gap');
+const cappedPartyApGap = cappedPartyApSet.coverage.unmodeledMechanics.find(row =>
+  row.mechanic === 'Party AP reapplication');
+assert.ok(cappedPartyApGap);
+assert.equal(cappedPartyApGap.disposition, 'scenario_product_limit_exceeded');
+assert.deepEqual(cappedPartyApGap.eventLogIds, [],
+  'current-roster coverage gaps are not misattributed to a combat event');
+assert.ok(cappedPartyApGap.baselineSourcePaths.includes(
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId'));
+assert.ok(cappedPartyApGap.evidenceRefs.includes('live-response:818:turn:2:roster'));
+assert.equal(cappedPartyApSet.coverage.probabilitiesAssigned, false);
+assert.equal(cappedPartyApSet.hiddenStateSet.probabilitiesAssigned, false);
+assert.equal(cappedPartyApSet.scenarios.length, cappedPartyApSet.coverage.theoreticalScenarioCount);
+assert.ok(cappedPartyApSet.scenarios.every(row => row.probability == null),
+  'the cap does not introduce probabilities or weights');
+
+const capCandidate = makeLegalAction();
+let capScorerCalls = 0;
+const capAnalysis = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet: cappedPartyApSet,
+  actorId: 'ally-2',
+  legalActions: [capCandidate],
+  scoreScenario({ legalActions }) {
+    capScorerCalls += 1;
+    assert.equal(legalActions.length, 1);
+    assert.deepEqual(legalActions[0], capCandidate,
+      'all retained Aegis worlds must receive the exact unchanged candidate set');
+    return {
+      rankedActions: legalActions.map(action => ({ action, decisionScore: 0.5 }))
+    };
+  }
+});
+assert.equal(capScorerCalls, cappedPartyApSet.scenarios.length);
+assert.equal(capAnalysis.candidateSetUnchangedAcrossWorlds, true);
+assert.equal(capAnalysis.liveSubmissionAuthorized, false);
+assert.equal(capAnalysis.recommendation.mechanicCoverageComplete, false);
+assert.ok(capAnalysis.recommendation.unmodeledMechanics.some(row =>
+  row.mechanic === 'Party AP reapplication'
+    && row.disposition === 'scenario_product_limit_exceeded'));
 
 const legalAction = makeLegalAction();
 const scenariosByPolicy = new Map();
