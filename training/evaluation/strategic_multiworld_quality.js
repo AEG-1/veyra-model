@@ -575,22 +575,6 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
         || [...cellsByKey.keys()].some(key => !byKey.has(key))) {
       fail(label + ' must cover every planner world-policy cell exactly once');
     }
-    const plannerQualityByKey = new Map(perCell.map(row => [
-    cellKey(row.worldId, row.opponentPolicyIdentity),
-    row.ndcgAtK
-  ]));
-  const comparisonResults = evaluateComparisonEvaluations(comparisonEvaluations, {
-    decisionPoint,
-    candidateCount,
-    cells,
-    cellsByKey,
-    referenceCellsByKey,
-    plannerUtilityEvaluatorIdentity,
-    referenceEvaluatorIdentity,
-    horizonPlies,
-    requestedK,
-    plannerQualityByKey
-  });
   const ndcgValues = perCell.map(row => row.ndcgAtK);
     const deltas = perCell.map(row => row.deltaNdcgVsPlanner);
     const selectedCellCount = normalizedRegrets.length;
@@ -938,6 +922,22 @@ function evaluateStrategicMultiWorldQuality({
     });
   }
 
+  const plannerQualityByKey = new Map(perCell.map(row => [
+    cellKey(row.worldId, row.opponentPolicyIdentity),
+    row.ndcgAtK
+  ]));
+  const comparisonResults = evaluateComparisonEvaluations(comparisonEvaluations, {
+    decisionPoint,
+    candidateCount,
+    cells,
+    cellsByKey,
+    referenceCellsByKey,
+    plannerUtilityEvaluatorIdentity,
+    referenceEvaluatorIdentity,
+    horizonPlies,
+    requestedK,
+    plannerQualityByKey
+  });
   const ndcgValues = perCell.map(row => row.ndcgAtK);
   const chosenStatus = selectedCandidateHandle === null ? 'withheld_robust_tie' : 'evaluated_robust_choice';
   if (selectedCandidateHandle !== null) {
