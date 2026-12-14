@@ -1,5 +1,7 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+
 const assert = require('node:assert/strict');
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 
