@@ -3012,6 +3012,22 @@ function chooseStrategicMove({
   }
   let multiWorldResult = null;
   let multiWorldDecisionPointIdentity = null;
+  let multiWorldEvaluationPayload = multiWorldEvaluation;
+  let multiWorldProducerDiagnostics = null;
+  if (multiWorldEvaluation != null
+      && multiWorldEvaluation !== null
+      && typeof multiWorldEvaluation === 'object'
+      && !Array.isArray(multiWorldEvaluation)
+      && Object.hasOwn(multiWorldEvaluation, 'evaluation')) {
+    strategicExactKeys(multiWorldEvaluation, ['evaluation', 'diagnostics'],
+      'multiWorldEvaluation.producerResult');
+    multiWorldEvaluationPayload = multiWorldEvaluation.evaluation;
+    multiWorldProducerDiagnostics = multiWorldEvaluation.diagnostics;
+  }
+  if (multiWorldEvaluationPayload?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA
+      && multiWorldProducerDiagnostics == null) {
+    throw new TypeError('R558 v3 must be passed as the original R824 producer result { evaluation, diagnostics }; the evaluation alone omits source materialization and rollout identity');
+  }
   if (multiWorldEvaluation != null) {
     if (scheduledSearchRequested || replyActorIds.length) {
       throw new TypeError('multiWorldEvaluation already contains the continuation search; do not combine it with a second local reply/scheduler search');
@@ -3020,14 +3036,15 @@ function chooseStrategicMove({
       schema: STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA,
       actorId: String(actorId),
       side: perspectiveSide,
-      decisionCursor: strategicDecisionCursor(multiWorldEvaluation?.decisionPoint?.decisionCursor,
+      decisionCursor: strategicDecisionCursor(multiWorldEvaluationPayload?.decisionPoint?.decisionCursor,
         'multiWorldEvaluation.decisionPoint.decisionCursor'),
       rootStateSha256: sha256Hex(roster),
       candidateSetSha256: sha256Hex(normalizedActions),
       candidateCount: normalizedActions.length
     };
     multiWorldResult = evaluateStrategicMoveAcrossPolicyWorlds({
-      evaluation: multiWorldEvaluation,
+      evaluation: multiWorldEvaluationPayload,
+      producerDiagnostics: multiWorldProducerDiagnostics,
       decisionPointIdentity: multiWorldDecisionPointIdentity,
       verifiedRootActions: legalActions
     });
