@@ -27,6 +27,28 @@ function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+// Bound WPR artifacts are validated once when an evaluator is constructed.
+// Snapshot the JSON-shaped binding so a caller cannot mutate model weights,
+// calibration knots or population/provenance fields after that validation.
+function immutableSnapshot(value, seen = new WeakMap()) {
+  if (!Array.isArray(value) && !isRecord(value)) return value;
+  if (seen.has(value)) return seen.get(value);
+  if (Array.isArray(value)) {
+    const copy = [];
+    seen.set(value, copy);
+    for (const item of value) copy.push(immutableSnapshot(item, seen));
+    return Object.freeze(copy);
+  }
+  const copy = Object.create(null);
+  seen.set(value, copy);
+  for (const key of Object.keys(value)) {
+    Object.defineProperty(copy, key, {
+      value: immutableSnapshot(value[key], seen),
+      enumerable: true
+    });
+  }
+  return Object.freeze(copy);
+}
 function exactKeys(value, expected, label) {
   if (!isRecord(value) || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
     fail(label + ' must contain exactly: ' + expected.join(', '), 'WPR_RUNTIME_SCHEMA_INVALID');
@@ -641,8 +663,8 @@ function finiteVector(features, featureNames) {
   });
   return vector;
 }
-function predictWprRaw(model, features) {
-  const identity = validateWprModel(model);
+function predictWprRaw(model, features, prevalidatedIdentity = null) {
+  const identity = prevalidatedIdentity || validateWprModel(model);
   const vector = finiteVector(features, identity.featureNames);
   const score = vector.reduce((sum, value, index) => sum + value * model.coefficients[index + 1], model.coefficients[0]);
   const rawProbability = sigmoid(score);
@@ -722,7 +744,8 @@ function validateRuntimeContext(context, verifiedBinding) {
 function createPopulationBoundWprEvaluator({
   boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id
 } = {}) {
-  const verified = verifyBoundWprModel(boundModel);
+  const immutableBoundModel = immutableSnapshot(boundModel);
+  const verified = verifyBoundWprModel(immutableBoundModel);
   if (!verified.calibration) {
     fail('population-bound WPR inference requires a cross-fitted calibration binding',
       'WPR_RUNTIME_CALIBRATION_MISSING');
@@ -762,7 +785,7 @@ function createPopulationBoundWprEvaluator({
           'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
       }
       const features = featureProvider(observation, context);
-      const raw = predictWprRaw(boundModel.model, features);
+      const raw = predictWprRaw(immutableBoundModel.model, features, verified.modelIdentity);
       const probability = applyWprCalibration(raw.rawProbability, verified.calibration);
       if (!(probability >= 0 && probability <= 1) || !Number.isFinite(probability)) {
         fail('calibrated WPR probability is outside [0,1]', 'WPR_RUNTIME_CALIBRATION_OUTPUT_INVALID');
