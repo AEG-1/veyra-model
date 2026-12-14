@@ -58,10 +58,10 @@ assert.equal(typeof offlineProvider.decisionRootReceiptFactory, 'function');
 assert.equal(typeof offlineProvider.legalSiblingAuditFactory, 'function');
 assert.equal(typeof runner.hashJson, 'function');
 
-function makeRoot({ scenarioId, cluster, seed, allySkills }) {
+function makeRoot({ scenarioId, cluster, seed, allySkills, actorId = 'ally-paladin', enemyId = 'enemy-paladin' }) {
   const roster = [
     api.effects.makeCombatant({
-      id: 'ally-paladin', side: 'ally', class: 'Paladin', position: 1,
+      id: actorId, side: 'ally', class: 'Paladin', position: 1,
       hp: 100, maxHP: 100, shield: 0,
       tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
       resource: 0, resourceMax: 100, armorPenBuff: 0,
@@ -71,7 +71,7 @@ function makeRoot({ scenarioId, cluster, seed, allySkills }) {
       defenseCore: 80, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
     }),
     api.effects.makeCombatant({
-      id: 'enemy-paladin', side: 'enemy', class: 'Paladin', position: 1,
+      id: enemyId, side: 'enemy', class: 'Paladin', position: 1,
       hp: 100, maxHP: 100, shield: 0,
       tokens: 100, tokensMax: 100, advancedResourceName: 'Oath',
       resource: 0, resourceMax: 100, armorPenBuff: 0,
@@ -84,12 +84,12 @@ function makeRoot({ scenarioId, cluster, seed, allySkills }) {
   const identity = { scenarioId, initialStateCluster: cluster, seed };
   const manifests = [
     offlineProvider.actorLoadoutManifestFactory({
-      actorId: 'ally-paladin', className: 'Paladin', side: 'ally', mode: '1v1',
+      actorId, className: 'Paladin', side: 'ally', mode: '1v1',
       ...identity, skillNames: allySkills,
       assumption: 'Tier 1 synthetic R550 actor manifest; not an authenticated live loadout'
     }),
     offlineProvider.actorLoadoutManifestFactory({
-      actorId: 'enemy-paladin', className: 'Paladin', side: 'enemy', mode: '1v1',
+      actorId: enemyId, className: 'Paladin', side: 'enemy', mode: '1v1',
       ...identity, skillNames: ['Judgment Bash'],
       assumption: 'Tier 1 synthetic R550 opponent manifest; not an authenticated live loadout'
     })
@@ -97,7 +97,7 @@ function makeRoot({ scenarioId, cluster, seed, allySkills }) {
   const binding = {
     scenarioId, initialStateCluster: cluster, seed, mode: '1v1',
     sideOrder: ['ally', 'enemy'],
-    initialCycleEligibleActorIds: ['ally-paladin', 'enemy-paladin'],
+    initialCycleEligibleActorIds: [actorId, enemyId],
     offlineActorLoadoutManifests: manifests
   };
   return { roster, manifests, binding };
@@ -198,6 +198,56 @@ assert.throws(() => createR173LegalActionSetFromR514({
   offlineActorLoadoutManifests: completeRoot.manifests
 }), error => error.code === 'R550_AUDIT_CANDIDATE_SET_MISMATCH',
 'R550 rejects a digest-valid R514 audit whose expected rows diverge from both actual rows and the R511 candidate set');
+
+// Type coercion must not let numeric 1 impersonate the R511 target ID "1".
+const typedIdentityRoot = makeRoot({
+  scenarioId: 'r550-wrong-typed-target-id',
+  cluster: 'r550-wrong-typed-target-id-cluster',
+  seed: 55003,
+  allySkills: ['Judgment Bash'],
+  enemyId: '1'
+});
+const typedIdentityReceipt = offlineProvider.decisionRootReceiptFactory({
+  roster: typedIdentityRoot.roster,
+  mode: typedIdentityRoot.binding.mode,
+  sideOrder: typedIdentityRoot.binding.sideOrder,
+  actorId: 'ally-paladin',
+  phase: 'counterfactual_root_preflight',
+  scenarioId: typedIdentityRoot.binding.scenarioId,
+  initialStateCluster: typedIdentityRoot.binding.initialStateCluster,
+  seed: typedIdentityRoot.binding.seed,
+  offlineActorLoadoutManifests: typedIdentityRoot.manifests,
+  initialCycleEligibleActorIds: typedIdentityRoot.binding.initialCycleEligibleActorIds
+});
+const typedIdentityAudit = offlineProvider.legalSiblingAuditFactory({
+  receipt: typedIdentityReceipt,
+  roster: typedIdentityRoot.roster,
+  mode: typedIdentityRoot.binding.mode,
+  offlineActorLoadoutManifests: typedIdentityRoot.manifests
+});
+const typedIdentityRow = typedIdentityAudit.perSkill.find(row => row.skillName === 'Judgment Bash');
+assert.equal(typedIdentityRow.expected.length, 1);
+assert.equal(typedIdentityRow.actual.length, 1);
+assert.equal(typedIdentityRow.expected[0].targetId, '1');
+assert.equal(typedIdentityRow.actual[0].targetId, '1');
+for (const row of [...typedIdentityRow.expected, ...typedIdentityRow.actual]) {
+  row.targetId = 1;
+}
+delete typedIdentityAudit.auditSha256;
+typedIdentityAudit.auditSha256 = hashOfflineSelfPlayValueR500(typedIdentityAudit);
+assert.throws(() => createR173LegalActionSetFromR514({
+  runtimeApi: api,
+  roster: typedIdentityRoot.roster,
+  actorId: 'ally-paladin',
+  mode: typedIdentityRoot.binding.mode,
+  scenarioId: typedIdentityRoot.binding.scenarioId,
+  initialStateCluster: typedIdentityRoot.binding.initialStateCluster,
+  seed: typedIdentityRoot.binding.seed,
+  receipt: typedIdentityReceipt,
+  audit: typedIdentityAudit,
+  offlineActorLoadoutManifests: typedIdentityRoot.manifests
+}), error => error.code === 'R550_AUDIT_CANDIDATE_ROW_INVALID',
+'R550 rejects a digest-valid numeric target ID even when String(1) would match R511 target "1"');
 
 const forgedAudit = structuredClone(exactAudit);
 const forgedSkillAudit = forgedAudit.perSkill.find(row => row.skillName === 'Judgment Bash');
