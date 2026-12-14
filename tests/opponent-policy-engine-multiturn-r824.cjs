@@ -314,7 +314,12 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 256
 });
 
-assert.equal(result.evaluation.worldCells.length, 4);
+assert.equal(
+  result.evaluation.worldCells.length,
+  4,
+  'R824 Engine rollout omitted one or more world/policy cells: '
+    + JSON.stringify(result.diagnostics.cells)
+);
 assert.deepEqual(result.evaluation.coverage, {
   expectedCellCount: 4,
   completedCellCount: 4,
