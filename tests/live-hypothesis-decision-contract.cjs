@@ -110,21 +110,22 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
 // A complete Cartesian product of the currently modeled groups is not a
 // worst case when a known status mechanic remains unmodeled.
 {
-  const unmodeledSet = {
-    ...set,
-    coverage: {
-      ...set.coverage,
-      mechanicCoverageComplete: false,
-      unmodeledMechanics: [{
-        mechanic: 'Bleed',
-        recipientId: 'recipient',
-        disposition: 'unbounded_application_or_refresh_clock',
-        rationale: 'A refresh may preserve a longer prior clock.',
-        eventLogIds: [41],
-        evidenceRefs: ['live-response:7001:log:41']
-      }]
-    }
-  };
+  const unmodeledSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: groups,
+    unmodeledMechanics: [{
+      mechanic: 'Bleed',
+      recipientId: 'recipient',
+      disposition: 'unbounded_application_or_refresh_clock',
+      rationale: 'A refresh may preserve a longer prior clock.',
+      eventLogIds: [41],
+      evidenceRefs: ['live-response:7001:log:41']
+    }]
+  });
   const result = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: unmodeledSet,
     actorId: 'actor',
@@ -258,8 +259,8 @@ assert.deepEqual(ranking.rankedCandidates.find(row => row.candidateHandle === 'c
     scoreScenario({ legalActions: candidates }) {
       return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
     }
-  }), error => error && error.code === 'LIVE_HYPOTHESIS_SCENARIO_COVERAGE_INCOMPLETE',
-  'a caller cannot relabel a truncated prefix as worst-case coverage');
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+  'caller-edited coverage metadata cannot replace the exact immutable builder result');
 }
 
 assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
@@ -291,7 +292,8 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   scoreScenario({ legalActions: candidates }) {
     return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
   }
-}), /cannot change actor identity/);
+}), error => error && error.code === 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+'caller-authored scenario replacements are rejected before their fields are read');
 
 assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   matchId: 7001, turnNo: 4, actorId: 'actor', baselineState, sourceCursor,
@@ -690,6 +692,56 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   ], 'the scorer-issued scenario retains the exact typed, unweighted Engine alternative');
 
   let untrustedReads = 0;
+  const mutablePolicySet = policySet;
+  assert.throws(() => Object.defineProperty(
+    mutablePolicySet.scenarios[0].hypothesisTrace[0],
+    'engineAssumptions',
+    {
+      enumerable: true,
+      get() {
+        untrustedReads += 1;
+        return { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' };
+      }
+    }
+  ), TypeError, 'builder-issued trace rows are immutable before they receive private Engine policy provenance');
+  assert.throws(() => Object.defineProperty(
+    mutablePolicySet.scenarios[0],
+    'hypothesisTrace',
+    { enumerable: true, get() { untrustedReads += 1; return []; } }
+  ), TypeError, 'builder-issued scenarios cannot be replaced with accessor-backed traces');
+
+  const forgedTraceRow = {};
+  Object.defineProperty(forgedTraceRow, 'engineAssumptions', {
+    enumerable: true,
+    get() {
+      untrustedReads += 1;
+      return { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' };
+    }
+  });
+  const forgedScenario = new Proxy({
+    hypothesisTrace: [forgedTraceRow],
+    initialState: baselineState
+  }, {
+    get() { untrustedReads += 1; throw new Error('untrusted scenario getter executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('untrusted scenario ownKeys executed'); }
+  });
+  const forgedHypothesisSet = new Proxy({ scenarios: [forgedScenario] }, {
+    get() { untrustedReads += 1; throw new Error('untrusted set getter executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('untrusted set ownKeys executed'); },
+    getOwnPropertyDescriptor() { untrustedReads += 1; throw new Error('untrusted set descriptor executed'); }
+  });
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: forgedHypothesisSet,
+    actorId: 'actor',
+    legalActions: policyCandidates,
+    scoreScenario({ legalActions: candidates }) {
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SET_UNTRUSTED',
+  'caller-controlled hypothesis-set/trace graphs are rejected by identity before any property access');
+  assert.equal(untrustedReads, 0,
+    'mutable trace accessors and Proxy traps are not executed while the scorer establishes policy provenance');
+
   const accessorScenario = {};
   Object.defineProperties(accessorScenario, {
     hypothesisOnly: {
