@@ -408,8 +408,8 @@
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 46389,
-      "sha256": "c436e2d23c2b7df443f57bc22522e2e826b962f26aa6bf289d2000dc40afbec8",
+      "bytes": 47171,
+      "sha256": "fe857bddd2fd259c7f406eb74b115ec775af0d64c09983d29346dcd57f6b3624",
       "added": true
     },
     {
@@ -423,8 +423,8 @@
       "id": "src/strategy/party_ap_reapplication_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 14635,
-      "sha256": "11e3fd8048657628e84ac280210176587afa0653dca171a7c5d77778b8f33f31",
+      "bytes": 15437,
+      "sha256": "1fc104d6b280ed37a5549caa40b1e511dddd36b956c7a2e30a96c458723c637b",
       "added": true
     },
     {
