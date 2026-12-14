@@ -848,6 +848,7 @@ function evaluateWprBeliefProjection({
       || !Number.isSafeInteger(coverage.theoreticalWorldCount)
       || coverage.theoreticalWorldCount < coverage.worldCount
       || !Number.isSafeInteger(coverage.worldsOmitted) || coverage.worldsOmitted < 0
+      || coverage.worldsOmitted !== coverage.theoreticalWorldCount - coverage.worldCount
       || typeof coverage.worldsComplete !== 'boolean'
       || typeof coverage.worldEnumerationStatus !== 'string' || !coverage.worldEnumerationStatus.trim()
       || coverage.worldCount !== featureProjection.worldObservations.length
@@ -983,7 +984,11 @@ function evaluateWprBeliefProjection({
       seedProtocol: verified.domain.contract.seedProtocol,
       controllerCounts: verified.domain.contract.controllerCounts,
       startingAliveCounts: verified.domain.contract.startingAliveCounts,
-      teammatePolicyIdentity: verified.domain.teammatePolicyIdentity
+      teammatePolicyIdentity: {
+        id: verified.domain.contract.teammatePolicyId,
+        version: verified.domain.contract.teammatePolicyVersion,
+        configSha256: verified.domain.contract.teammatePolicyConfigSha256
+      }
     };
     if (commonPopulation && !same(commonPopulation, population)) {
       fail('opponent-policy WPR models must share one R419 population/mode/controller domain',
