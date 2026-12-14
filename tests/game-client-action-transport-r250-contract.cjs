@@ -5018,7 +5018,7 @@ async function main() {
   assert.equal(Object.hasOwn(currentViewerHealAction, 'healMultiplier'), false,
     'a retained candidate must not invent or default its unknown effect multiplier');
   assert.ok(currentViewerHealAction.legalityEvidence.availabilityGates);
-  assert.equal(currentViewerHealAction.legalityEvidence.tokenCost.readiness.status, 'affordable');
+  assert.equal(currentViewerHealAction.legalityEvidence.tokenCost.readiness.status, 'satisfied');
   const currentViewerHealDisposition = currentViewerLegalActions._nativeDecisionMetadata
     .skillDispositionReport.find(row => row.skillName === 'Heal');
   assert.equal(currentViewerHealDisposition?.status, 'legal_candidates_outcome_unresolved');
@@ -5086,41 +5086,6 @@ async function main() {
   assert.equal(healTransportResult.submission.requestSent, false);
   assert.equal(healTransportResult.submission.status, 'disabled');
   assert.equal(healSubmitCalls, 0);
-
-  // Exercise the maintained one-turn path with this complete legal set.
-  // The policy must keep Heal visible but abstain because its HP outcome is
-  // unrankable, and the transport must return before the submit seam.
-  let healSubmitCalls = 0;
-  const healTransportResult = await actionTransport.runGameClientEngineTurn({
-    payload: currentGetHealPayload,
-    pageUserId: 'u-1',
-    myBattleSide: 'ally',
-    matchId: 7001,
-    lastLogId: 12,
-    sinceLogId: 12,
-    expectedTurnNo: currentGetHealState.match.turnNo,
-    engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
-      gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
-    legalActionsProvider(roster, actorId, context) {
-      return currentViewerLegalProvider(roster, actorId, context);
-    },
-    chooseMove: input => StrategicPolicyRuntime.chooseMechanicsMove({ ...input, luckSamples: 0 }),
-    transport: {
-      async submit() {
-        healSubmitCalls += 1;
-        throw new Error('unresolved Heal outcome must be withheld before submit()');
-      }
-    }
-  });
-  assert.equal(healTransportResult.status, 'shadow_only');
-  assert.equal(healTransportResult.legalActionCount, 1);
-  assert.equal(healTransportResult.candidateSetCoverage?.status, 'complete_for_current_viewer_inventory');
-  assert.equal(healTransportResult.selectionStatus, 'abstain_unresolved_action_outcomes');
-  assert.equal(healTransportResult.chosenAction, null);
-  assert.equal(healTransportResult.submission.requestSent, false);
-  assert.equal(healTransportResult.submission.status, 'disabled');
-  assert.equal(healSubmitCalls, 0,
-    'transport must not submit or fingerprint an action while a legal candidate outcome is unresolved');
 
   // Exercise the maintained one-turn runner through the complete current-viewer
   // stack on a synthetic 5v5 state. This proves implementation wiring and
