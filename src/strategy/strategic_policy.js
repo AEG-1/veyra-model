@@ -2130,8 +2130,9 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
     const schedule = diagnostics.performance.schedule;
     strategicExactKeys(schedule, [
       'schema', 'scheduleSha256', 'startIndex', 'nextIndex',
-      'expectedCellCount', 'scheduledCellCount', 'retryCellCount',
-      'newCellCount', 'pendingCellKeys', 'nextCursor', 'exhausted'
+      'expectedCellCount', 'scheduledCellCount', 'attemptedCellCount',
+      'retryCellCount', 'newCellCount', 'branchBudgetLimit', 'branchBudgetUsed',
+      'branchBudgetDeferredCellCount', 'pendingCellKeys', 'nextCursor', 'exhausted'
     ], 'pages[' + pageIndex + '].diagnostics.performance.schedule');
     if (schedule.schema !== scheduleSchema
         || !/^[a-f0-9]{64}$/i.test(schedule.scheduleSha256 || '')
@@ -2139,15 +2140,33 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
         || !Number.isSafeInteger(schedule.nextIndex) || schedule.nextIndex < schedule.startIndex
         || !Number.isSafeInteger(schedule.expectedCellCount) || schedule.expectedCellCount < 4
         || !Number.isSafeInteger(schedule.scheduledCellCount) || schedule.scheduledCellCount < 0
+        || !Number.isSafeInteger(schedule.attemptedCellCount) || schedule.attemptedCellCount < 0
         || !Number.isSafeInteger(schedule.retryCellCount) || schedule.retryCellCount < 0
         || !Number.isSafeInteger(schedule.newCellCount) || schedule.newCellCount < 0
+        || !Number.isSafeInteger(schedule.branchBudgetLimit) || schedule.branchBudgetLimit < 0
+        || !Number.isSafeInteger(schedule.branchBudgetUsed) || schedule.branchBudgetUsed < 0
+        || !Number.isSafeInteger(schedule.branchBudgetDeferredCellCount) || schedule.branchBudgetDeferredCellCount < 0
         || schedule.scheduledCellCount !== schedule.retryCellCount + schedule.newCellCount
+        || schedule.attemptedCellCount + schedule.branchBudgetDeferredCellCount !== schedule.scheduledCellCount
         || schedule.nextIndex - schedule.startIndex !== schedule.newCellCount
+        || schedule.branchBudgetUsed !== schedule.attemptedCellCount * point.candidateCount
+        || schedule.branchBudgetUsed > schedule.branchBudgetLimit
         || !Array.isArray(schedule.pendingCellKeys)
         || schedule.pendingCellKeys.some(key => typeof key !== 'string' || !key.trim())
         || new Set(schedule.pendingCellKeys).size !== schedule.pendingCellKeys.length
+        || schedule.branchBudgetDeferredCellCount > schedule.pendingCellKeys.length
         || typeof schedule.exhausted !== 'boolean') {
       failStrategicR824Schedule('page ' + pageIndex + ' has invalid R824 scheduler counters or cursor metadata');
+    }
+    const workload = diagnostics.performance.workload;
+    if (!workload || typeof workload !== 'object'
+        || workload.expectedCellCount !== schedule.expectedCellCount
+        || workload.scheduledCellCount !== schedule.scheduledCellCount
+        || workload.completedCellCount + workload.omittedCellCount !== schedule.attemptedCellCount
+        || workload.branchBudgetLimit !== schedule.branchBudgetLimit
+        || workload.branchBudgetUsed !== schedule.branchBudgetUsed
+        || workload.branchBudgetDeferredCellCount !== schedule.branchBudgetDeferredCellCount) {
+      failStrategicR824Schedule('page ' + pageIndex + ' schedule counters do not reconcile with producer workload diagnostics');
     }
     if (pageIndex === 0) {
       if (schedule.startIndex !== 0 || schedule.retryCellCount !== 0) {

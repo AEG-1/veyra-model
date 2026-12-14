@@ -327,7 +327,45 @@ const pageOne = Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 256
 });
 assert.equal(pageOne.evaluation.coverage.gridComplete, false);
-assert.ok(pageOne.diagnostics.performance.schedule.nextCursor);
+const pageOneSchedule = pageOne.diagnostics.performance.schedule;
+assert.equal(pageOneSchedule.attemptedCellCount + pageOneSchedule.branchBudgetDeferredCellCount,
+  pageOneSchedule.scheduledCellCount);
+assert.equal(pageOneSchedule.branchBudgetUsed,
+  pageOneSchedule.attemptedCellCount * rootCandidates.length);
+assert.ok(pageOneSchedule.branchBudgetUsed <= pageOneSchedule.branchBudgetLimit);
+assert.ok(pageOneSchedule.nextCursor);
+function pageWithScheduleOverrides(page, overrides) {
+  return {
+    ...page,
+    diagnostics: {
+      ...page.diagnostics,
+      performance: {
+        ...page.diagnostics.performance,
+        schedule: { ...page.diagnostics.performance.schedule, ...overrides }
+      }
+    }
+  };
+}
+const incorrectBranchCharge = pageWithScheduleOverrides(pageOne, {
+  branchBudgetUsed: pageOneSchedule.branchBudgetUsed + 1
+});
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [incorrectBranchCharge],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: Ensemble
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
+'planner rejects a page whose claimed branch usage does not match attempted candidate branches');
+const incorrectDeferredCount = pageWithScheduleOverrides(pageOne, {
+  branchBudgetDeferredCellCount: pageOneSchedule.branchBudgetDeferredCellCount + 1
+});
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [incorrectDeferredCount],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: Ensemble
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
+'planner rejects a page whose deferred cells do not reconcile with scheduled cells');
 assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageOne],
   decisionPointIdentity,
