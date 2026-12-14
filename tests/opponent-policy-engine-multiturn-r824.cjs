@@ -16,14 +16,13 @@ const actorId = 'ally-paladin-1';
 
 /*
  * R173 currently has deterministic no-luck combat resolution. R376's st_rand
- * target policy is the remaining stochastic-looking decision path: it derives
- * a repeatable decision variate from actorRef, ply and targetType. Restoring
- * the same policy snapshot and replaying the same actor-observable decision
- * must therefore give the paired branch the same target draw.
+ * target policy uses a policy-seed/actor/ply/target-type decision key: paired
+ * branches with the same policy seed and decision key reuse one variate, while
+ * independent policy seeds can produce distinct target draws.
  */
 const pairedRandomPolicyDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-paired-random-target-policy',
-  version: 'r376-st-rand-paired-decision-v1',
+  version: 'r376-st-rand-paired-decision-v2',
   seed: 82477,
   defaultProfile: {
     rotationSlots: ['Judgment Bash'],
@@ -76,6 +75,41 @@ assert.ok(pairedRandomInput.candidates.some(candidate => candidate.handle === pa
   'paired target selection must remain within the supplied legal candidate set');
 assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
   'restored paired branches must finish with identical policy state');
+
+const pairedRandomAlternateWorld = structuredClone(pairedRandomInput);
+pairedRandomAlternateWorld.observation.units.find(unit => unit.ref === 'opponent:1').public.hp = 73;
+pairedRandomAlternateWorld.observation.units.find(unit => unit.ref === 'opponent:2').public.hp = 51;
+pairedRandomAlternateWorld.observation.units.find(unit => unit.ref === 'opponent:3').public.hp = 29;
+pairedRandomPolicy.restoreState(pairedRandomBaseline);
+const pairedRandomAlternateWorldChoice = pairedRandomPolicy.selectAction(pairedRandomAlternateWorld);
+assert.equal(pairedRandomAlternateWorldChoice, pairedRandomRootA,
+  'the same seeded actor/ply/target key must reuse its random variate across different world HP states with the same candidate identities');
+assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
+  'same-key paired decisions across distinct worlds must end with identical policy state');
+
+function makeSeededRandomTargetPolicy(seed) {
+  return Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-seed-effective-target-policy-' + seed,
+    version: 'r376-st-rand-seed-effective-v1',
+    seed,
+    defaultProfile: {
+      rotationSlots: ['Judgment Bash'],
+      targetType: 'st_rand'
+    }
+  });
+}
+const seedOneDescriptor = makeSeededRandomTargetPolicy(1);
+const seedTwoDescriptor = makeSeededRandomTargetPolicy(2);
+assert.notEqual(seedOneDescriptor.configSha256, seedTwoDescriptor.configSha256,
+  'different target RNG seeds must have distinct immutable R376 policy identities');
+const seedOneChoice = seedOneDescriptor.createPolicy().selectAction(structuredClone(pairedRandomInput));
+const seedTwoChoice = seedTwoDescriptor.createPolicy().selectAction(structuredClone(pairedRandomInput));
+assert.equal(seedOneChoice, 'candidate:1',
+  'the seeded R376 target stream must use the configured seed for the first paired fixture');
+assert.equal(seedTwoChoice, 'candidate:2',
+  'a distinct configured seed must produce its independently seeded target draw');
+assert.notEqual(seedOneChoice, seedTwoChoice,
+  'different immutable policy seeds must not silently reuse identical st_rand target choices');
 
 function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
   const unit = api.effects.makeCombatant({
