@@ -796,9 +796,100 @@ function applyAegisProtectionToRecipients(recipients, protector, options = {}) {
   return prepareAegisProtectionBatch(recipients, protector, options).commit();
 }
 
-/** Apply or refresh exactly one protector→recipient relation. */
+/** Apply or refresh exactly one protector→recipient relation.
+ * This public low-level helper preserves the historical plain-data-record
+ * contract. Engine resolution uses prepareAegisProtectionBatch() instead,
+ * where every multi-recipient participant must carry the private Engine brand.
+ */
 function applyAegisProtection(recipient, protector, options = {}) {
-  return applyAegisProtectionToRecipients([recipient], protector, options)[0];
+  const sacredOathExtended = readOwnAegisProtectionOption(options);
+  const readParticipant = (unit, label) => {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      const error = new TypeError('Aegis protection requires explicit recipient and protector identities');
+      error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_INVALID';
+      throw error;
+    }
+    const read = field => {
+      const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        const error = new TypeError(label + '.' + field + ' must be an own data property');
+        error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_INVALID';
+        throw error;
+      }
+      return descriptor.value;
+    };
+    const vacant = Object.getOwnPropertyDescriptor(unit, 'slotVacant');
+    if (vacant && !Object.prototype.hasOwnProperty.call(vacant, 'value')) {
+      const error = new TypeError(label + '.slotVacant must be an own data property');
+      error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_INVALID';
+      throw error;
+    }
+    if (vacant && vacant.value === true) {
+      const error = new Error(label + ' cannot be a vacant initiative slot');
+      error.code = 'STRATEGY_VACANT_SLOT_NOT_COMBATANT';
+      throw error;
+    }
+    return {
+      id: read('id'),
+      side: read('side'),
+      alive: read('alive'),
+      hp: read('hp')
+    };
+  };
+  const recipientState = readParticipant(recipient, 'Aegis recipient');
+  const protectorState = readParticipant(protector, 'Aegis protector');
+  if (recipientState.id == null || protectorState.id == null
+      || recipientState.side == null || protectorState.side == null) {
+    const error = new TypeError('Aegis protection requires explicit recipient and protector identities');
+    error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_INVALID';
+    throw error;
+  }
+  if (String(recipientState.id) === String(protectorState.id)
+      || String(recipientState.side) !== String(protectorState.side)) {
+    const error = new Error('Aegis recipient and protector must be distinct members of the same team');
+    error.code = 'STRATEGY_AEGIS_PROTECTION_PAIR_INVALID';
+    throw error;
+  }
+  if (recipientState.alive !== true || !(Number(recipientState.hp) > 0)
+      || protectorState.alive !== true || !(Number(protectorState.hp) > 0)) {
+    const error = new Error('Aegis activation requires a living recipient and protector');
+    error.code = 'STRATEGY_AEGIS_PROTECTION_PARTICIPANT_NOT_LIVING';
+    throw error;
+  }
+  const sourceLinks = validateAegisProtectionState(recipient);
+  const links = cloneAegisProtectionLinks(sourceLinks) || [];
+  const active = links.filter(link => link.actionsRemaining > 0);
+  const foreign = active.filter(link => String(link.protectorId) !== String(protectorState.id));
+  if (foreign.length) {
+    const error = new Error('Aegis already has an active different protector on recipient '
+      + String(recipientState.id) + '; replacement priority is unresolved');
+    error.code = 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED';
+    error.recipientId = String(recipientState.id);
+    error.protectorIds = foreign.map(link => String(link.protectorId));
+    throw error;
+  }
+  const duration = sacredOathExtended ? 2 : 1;
+  const prior = links.find(link => String(link.protectorId) === String(protectorState.id));
+  const next = {
+    protectorId: String(protectorState.id),
+    actionsRemaining: duration,
+    sacredOathExtended,
+    source: 'Aegis Intervention'
+  };
+  if (prior) Object.assign(prior, next);
+  else links.push(next);
+  const write = prepareAegisProtectionStateWrite(recipient, links);
+  write.validate();
+  write();
+  return {
+    effect: 'aegis_intervention_protection',
+    recipientId: String(recipientState.id),
+    protectorId: String(protectorState.id),
+    actionsRemaining: duration,
+    sacredOathExtended,
+    refreshed: Boolean(prior),
+    refreshScope: 'same_protector_recipient_pair'
+  };
 }
 
 /** Decrement links after the protector completes an action, like other applier-owned effects. */
