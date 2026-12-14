@@ -512,7 +512,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     assert.ok(burnEvent, 'the modeled active Burn state must reach the maintained owner-start tick');
     const ownerEnd = effects.advanceOwnerTurn(unit);
     return {
-      tickDamage: burnEvent.hpDamage,
+      tickDamage: burnEvent.dealt,
       tickTurnsRemaining: burnEvent.turnsRemaining,
       outgoingDamageReduction: burnEvent.outgoingDamageReduction,
       burnTurnsAfterOwnerEnd: unit.burnTurns,
