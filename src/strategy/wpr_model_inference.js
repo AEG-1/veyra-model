@@ -1104,7 +1104,6 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     fail('R824 receipt validator did not preserve original same-process receipt identity',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
   }
-  const receiptSchema = receipt.schema;
   if (!['veyra.strategic_move.candidate_continuation_receipt.r824.v1',
     'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
     'veyra.strategic_move.candidate_continuation_receipt.r824.v3'].includes(receiptSchema)
