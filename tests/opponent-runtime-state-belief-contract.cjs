@@ -1546,11 +1546,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.ok(skilllessBelief.worlds[0].evidenceRefs.includes(skilllessEffectObservation.evidenceRef),
     'the world carries the source reference for the effect evidence it materializes');
 
-  const unbound = makeBeliefWithoutR244SkillInventory(payload())
+  const noSkillEffectObservation = makeBeliefWithoutR244SkillInventory(payload())
     .opponents.find(row => row.ref === 'enemy:1').effectMemberObservations;
-  assert.equal(unbound.status, 'unavailable_without_exact_r244_binding');
-  assert.equal(unbound.knownness, 'not_bound_to_exact_r244_source_response');
-  assert.equal(unbound.decisionEligible, false);
+  assert.equal(noSkillEffectObservation.status, 'observed_empty_array');
+  assert.equal(noSkillEffectObservation.knownness, 'empty_array',
+    'disabling private skills does not erase the independent public same-response effects sidecar');
+  assert.equal(noSkillEffectObservation.decisionEligible, false);
 
   const foreignSource = structuredClone(source);
   foreignSource.teams.enemy.players_by_num['1'].effects[0].turns = 9;
