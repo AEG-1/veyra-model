@@ -557,4 +557,141 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   maxWorldPolicyCells: 3
 }), error => error.code === 'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
 
+// Exercise the full declared 32-world × 8-opponent-policy budget. The fixture
+// is synthetic; this measures only the maintained browser-portable WPR consumer
+// on the CI Node host and does not qualify live latency or model quality.
+const scaleBoundModels = [boundA, boundB];
+const scaleConfigChars = ['8', '9', 'a', 'b', 'c', 'd'];
+for (let index = 0; index < scaleConfigChars.length; index++) {
+  const policyIndex = index + 2;
+  scaleBoundModels.push(makeBoundModel(
+    'r558-scale-opponent-policy-' + policyIndex,
+    scaleConfigChars[index]
+  ));
+}
+const scaleEvidenceClasses = [
+  'observed_context', 'cross_source_inference',
+  'historical_inference', 'simulator_assumption'
+];
+const scaleWorldObservations = [];
+for (let index = 0; index < 32; index++) {
+  const hpFraction = 0.25 + (index % 8) * 0.09;
+  const opponentPressure = 0.75 - (index % 8) * 0.08;
+  const worldIdentity = world(
+    'r558-scale-world-' + String(index).padStart(2, '0'),
+    scaleEvidenceClasses[index % scaleEvidenceClasses.length],
+    hpFraction,
+    opponentPressure
+  );
+  const knownnessMap = {
+    knownFields: ['self_hp_fraction', 'opponent_pressure']
+  };
+  scaleWorldObservations.push({
+    schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
+    worldIdentity,
+    decisionPointIdentity,
+    observationCursor: decisionPointIdentity.decisionCursor,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    knownnessMap,
+    knownnessSha256: digest(knownnessMap),
+    features: [
+      {
+        field: 'self_hp_fraction',
+        value: hpFraction,
+        knownness: 'observed_value',
+        evidenceClass: worldIdentity.evidenceClass,
+        temporalScope: 'current_decision_state'
+      },
+      {
+        field: 'opponent_pressure',
+        value: opponentPressure,
+        knownness: 'observed_value',
+        evidenceClass: worldIdentity.evidenceClass,
+        temporalScope: 'current_decision_state'
+      }
+    ]
+  });
+}
+const scaleProjection = {
+  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  provider: beliefProviderIdentity,
+  decisionPointIdentity,
+  decisionPointReady: true,
+  wprReady: true,
+  decisionCursor: decisionPointIdentity.decisionCursor,
+  decisionCursorSha256: digest(decisionPointIdentity.decisionCursor),
+  coverage: {
+    worldCount: scaleWorldObservations.length,
+    theoreticalWorldCount: scaleWorldObservations.length,
+    worldsComplete: true,
+    worldEnumerationStatus: 'complete_enumeration',
+    worldsOmitted: 0
+  },
+  worldObservations: scaleWorldObservations
+};
+const scaleWorkload = {
+  featureProjection: scaleProjection,
+  modelBundles: scaleBoundModels.map((bound, index) => ({
+    id: 'r558-scale-wpr-evaluator-' + index,
+    boundModel: bound.boundModel,
+    featureProvider,
+    featureProviderIdentity: providerIdentity,
+    featureProviderIdentitySha256: providerIdentitySha256
+  })),
+  simulatorIdentity
+};
+const scaleLatenciesMs = [];
+const scaleCpuStart = process.cpuUsage();
+const scaleMemoryStart = process.memoryUsage();
+const scaleWallStart = process.hrtime.bigint();
+for (let attempt = 0; attempt < 55; attempt++) {
+  const started = process.hrtime.bigint();
+  const result = inference.evaluateWprBeliefProjection(scaleWorkload);
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(result.expectedCellCount, 256);
+  assert.equal(result.completedCellCount, 256);
+  assert.equal(result.worldPolicyGridComplete, true);
+  assert.equal(result.probabilitiesAssigned, false);
+  assert.equal(result.worldLikelihoodsAssigned, false);
+  assert.equal(result.weightedProbability, null);
+  assert.equal(result.predictions.length, 256);
+  if (attempt >= 5) scaleLatenciesMs.push(elapsedMs);
+}
+const scaleWallMs = Number(process.hrtime.bigint() - scaleWallStart) / 1e6;
+const scaleCpu = process.cpuUsage(scaleCpuStart);
+const scaleMemoryEnd = process.memoryUsage();
+function nearestRankPercentile(values, fraction) {
+  const sorted = values.slice().sort((left, right) => left - right);
+  return sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)];
+}
+const scaleTotalCells = 256 * scaleLatenciesMs.length;
+const scaleTotalMeasuredMs = scaleLatenciesMs.reduce((sum, value) => sum + value, 0);
+const scaleBenchmark = {
+  evidenceClass: 'synthetic_development_host_only',
+  qualification: 'not_qualified',
+  worlds: 32,
+  opponentPolicies: 8,
+  expectedCellsPerRun: 256,
+  completedCellsPerRun: 256,
+  warmupRepetitions: 5,
+  measuredRepetitions: scaleLatenciesMs.length,
+  latencyMs: {
+    p50: nearestRankPercentile(scaleLatenciesMs, 0.50),
+    p95: nearestRankPercentile(scaleLatenciesMs, 0.95),
+    p99: nearestRankPercentile(scaleLatenciesMs, 0.99),
+    mean: scaleTotalMeasuredMs / scaleLatenciesMs.length
+  },
+  throughputCellsPerSecond: scaleTotalCells / (scaleTotalMeasuredMs / 1000),
+  cpuMsIncludingWarmup: (scaleCpu.user + scaleCpu.system) / 1000,
+  rssBytesAfter: scaleMemoryEnd.rss,
+  heapUsedDeltaBytes: scaleMemoryEnd.heapUsed - scaleMemoryStart.heapUsed,
+  totalHarnessWallMs: scaleWallMs,
+  simulatorSourceTrainingBound: false,
+  worldProbabilitiesAssigned: false,
+  weightedExpectationsAssigned: false
+};
+assert.ok(scaleLatenciesMs.every(value => Number.isFinite(value) && value > 0));
+console.log('WPR synthetic max-grid development benchmark: ' + JSON.stringify(scaleBenchmark));
+
 console.log('WPR R558 runtime inference passed: exact R419 model/population/calibration/provider binding, exclusive decision-time cursor, #823 world provenance, R419 probability parity, complete #823-world × #824-policy matrix and probability-free conditional ranges (synthetic fixtures only; no WPR qualification).');
