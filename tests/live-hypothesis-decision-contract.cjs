@@ -63,6 +63,52 @@ assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id 
   [[], [{ protectorId: 'actor', actionsRemaining: 1, sacredOathExtended: false, source: 'Aegis Intervention' }],
     [{ protectorId: 'actor', actionsRemaining: 2, sacredOathExtended: false, source: 'Aegis Intervention' }]]);
 
+// A custom-prototype Aegis ledger is still observed source state. It must
+// not disappear during structuredClone() and then be shadowed by a hypothesis.
+for (const inheritedKind of ['data', 'accessor']) {
+  const sourceRoster = structuredClone(baselineState);
+  const recipient = sourceRoster.find(unit => unit.id === 'recipient');
+  const originalPrototype = Object.getPrototypeOf(recipient);
+  const inheritedPrototype = Object.create(originalPrototype);
+  let inheritedGetterCalls = 0;
+  const inheritedLedger = [{
+    protectorId:'actor', actionsRemaining:2, sacredOathExtended:false,
+    source:'Observed inherited Aegis ledger'
+  }];
+  if (inheritedKind === 'data') {
+    Object.defineProperty(inheritedPrototype,'aegisProtections',{
+      configurable:true, enumerable:true, writable:true, value:inheritedLedger
+    });
+  } else {
+    Object.defineProperty(inheritedPrototype,'aegisProtections',{
+      configurable:true, enumerable:true,
+      get() {
+        inheritedGetterCalls += 1;
+        return inheritedLedger;
+      }
+    });
+  }
+  Object.setPrototypeOf(recipient,inheritedPrototype);
+  const originalDescriptors = Object.getOwnPropertyDescriptors(recipient);
+  const originalKeys = Reflect.ownKeys(recipient);
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId:7001, turnNo:4, actorId:'actor',
+    baselineState:sourceRoster, sourceCursor,
+    hypothesisGroups:groups
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  inheritedKind + ' custom-prototype Aegis ledger must block a synthetic replacement');
+  assert.equal(inheritedGetterCalls,0,
+    inheritedKind + ' inherited Aegis accessor must never execute');
+  assert.strictEqual(Object.getPrototypeOf(recipient),inheritedPrototype,
+    inheritedKind + ' rejection must preserve the original custom prototype');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(recipient),originalDescriptors,
+    inheritedKind + ' rejection must preserve every own recipient descriptor');
+  assert.deepEqual(Reflect.ownKeys(recipient),originalKeys,
+    inheritedKind + ' rejection must preserve original recipient keys');
+  assert.equal(Object.hasOwn(recipient,'aegisProtections'),false,
+    inheritedKind + ' rejection must not materialize an own synthetic ledger');
+}
+
 for (const explicitLedger of [[], null]) {
   const sourceRoster = structuredClone(baselineState);
   sourceRoster.find(unit => unit.id === 'recipient').aegisProtections = explicitLedger;
@@ -395,6 +441,33 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'patch metadata cannot replace the observed baseline roster during source-field validation');
   }
 
+  // Inherited status/provenance descriptors are checked on the original
+  // recipient, before any clone or counterfactual patch can hide or shadow them.
+  for (const inheritedField of ['sourceFieldStates', 'poisonTurns', 'poisoned']) {
+    const sourceRoster = structuredClone(baselineState);
+    let getterReads = 0;
+    Object.defineProperty(Object.prototype, inheritedField, {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        return inheritedField === 'sourceFieldStates' ? {} : 0;
+      }
+    });
+    try {
+      assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001, turnNo: 4, actorId: 'actor',
+        baselineState: sourceRoster, sourceCursor, hypothesisGroups: poisonGroups
+      }), error => error && [
+        'LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+        'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT'
+      ].includes(error.code));
+    } finally {
+      delete Object.prototype[inheritedField];
+    }
+    assert.equal(getterReads, 0,
+      'Poison source validation never invokes inherited ' + inheritedField + ' getters');
+  }
+
   for (const invalidValue of [-1, 1.5, '3', null, Number.MAX_SAFE_INTEGER + 1]) {
     assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
       matchId: 7001,
@@ -501,6 +574,33 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     'a non-absent sourceFieldStates entry also blocks the entire paired patch');
   }
 
+  // Bleed's paired source state also rejects inherited fields/provenance
+  // on the original recipient without executing inherited getters.
+  for (const inheritedField of ['sourceFieldStates', 'bleedStacks', 'bleedTurns']) {
+    const sourceRoster = structuredClone(baselineState);
+    let getterReads = 0;
+    Object.defineProperty(Object.prototype, inheritedField, {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        return inheritedField === 'sourceFieldStates' ? {} : 1;
+      }
+    });
+    try {
+      assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+        matchId: 7001, turnNo: 4, actorId: 'actor',
+        baselineState: sourceRoster, sourceCursor, hypothesisGroups: bleedGroups
+      }), error => error && [
+        'LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+        'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT'
+      ].includes(error.code));
+    } finally {
+      delete Object.prototype[inheritedField];
+    }
+    assert.equal(getterReads, 0,
+      'Bleed source validation never invokes inherited ' + inheritedField + ' getters');
+  }
+
   const invalidPairs = [
     null, [], { bleedStacks: -1, bleedTurns: 1 },
     { bleedStacks: 4, bleedTurns: 1 }, { bleedStacks: 1.5, bleedTurns: 1 },
@@ -585,6 +685,209 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
     }), error => error && error.code === 'LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
     'a single-field or differently ordered Bleed patch is never allowed');
   }
+}
+
+// Descriptor validation must happen on the original roster, not after
+// structuredClone has erased custom recipient/provenance prototypes. These
+// cases reproduce inherited source fields that the clone would otherwise hide.
+function makePatchGroup(id, path, value) {
+  return [{
+    id,
+    rationale: 'A source-present or inherited field cannot be shadowed by a simulated status patch.',
+    evidenceRefs: ['live-response:7001:log:41'],
+    options: [
+      {
+        id: 'baseline',
+        assumption: 'Preserve the observed baseline unchanged.',
+        evidenceClass: 'observed_context',
+        patches: []
+      },
+      {
+        id: 'counterfactual',
+        assumption: 'A bounded simulator-only alternative.',
+        evidenceClass: 'simulator_assumption',
+        patches: [{ unitId: 'recipient', path, op: 'set', value }]
+      }
+    ]
+  }];
+}
+
+function makeRosterWithRecipientPrototype(configure) {
+  const sourceRoster = structuredClone(baselineState);
+  const recipient = sourceRoster.find(unit => unit.id === 'recipient');
+  const prototype = Object.create(Object.getPrototypeOf(recipient));
+  configure({ recipient, prototype });
+  Object.setPrototypeOf(recipient, prototype);
+  return sourceRoster;
+}
+
+function snapshotSourceRosterBoundary(roster) {
+  const recipient = roster.find(unit => unit.id === 'recipient');
+  const mapDescriptor = Object.getOwnPropertyDescriptor(recipient, 'sourceFieldStates');
+  const sourceMap = mapDescriptor && Object.prototype.hasOwnProperty.call(mapDescriptor, 'value')
+    ? mapDescriptor.value : null;
+  return {
+    rosterPrototype: Object.getPrototypeOf(roster),
+    rosterKeys: Reflect.ownKeys(roster),
+    recipientPrototype: Object.getPrototypeOf(recipient),
+    recipientDescriptors: Object.getOwnPropertyDescriptors(recipient),
+    sourceMap,
+    sourceMapPrototype: sourceMap ? Object.getPrototypeOf(sourceMap) : null,
+    sourceMapDescriptors: sourceMap ? Object.getOwnPropertyDescriptors(sourceMap) : null
+  };
+}
+
+function assertSourceRosterBoundaryUnchanged(roster, before, label) {
+  const recipient = roster.find(unit => unit.id === 'recipient');
+  assert.equal(Object.getPrototypeOf(roster), before.rosterPrototype, label + ': roster prototype');
+  assert.deepEqual(Reflect.ownKeys(roster), before.rosterKeys, label + ': roster keys');
+  assert.equal(Object.getPrototypeOf(recipient), before.recipientPrototype, label + ': recipient prototype');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(recipient), before.recipientDescriptors,
+    label + ': recipient own descriptors');
+  if (before.sourceMap) {
+    assert.equal(Object.getOwnPropertyDescriptor(recipient, 'sourceFieldStates').value, before.sourceMap,
+      label + ': source map identity');
+    assert.equal(Object.getPrototypeOf(before.sourceMap), before.sourceMapPrototype,
+      label + ': source map prototype');
+    assert.deepEqual(Object.getOwnPropertyDescriptors(before.sourceMap), before.sourceMapDescriptors,
+      label + ': source map own descriptors');
+  }
+}
+
+for (const field of ['poisonTurns', 'bleedStacks', 'bleedTurns']) {
+  let getterReads = 0;
+  const isPoison = field === 'poisonTurns';
+  const roster = makeRosterWithRecipientPrototype(({ recipient, prototype }) => {
+    // Own "absent" provenance must not authorize shadowing an inherited field.
+    recipient.sourceFieldStates = isPoison
+      ? { poisonTurns: 'absent' }
+      : { bleedStacks: 'absent', bleedTurns: 'absent' };
+    Object.defineProperty(prototype, field, {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        return isPoison ? 0 : 1;
+      }
+    });
+  });
+  const path = isPoison ? ['poisonTurns'] : ['bleedStacks', 'bleedTurns'];
+  const value = isPoison ? 0 : { bleedStacks: 0, bleedTurns: 0 };
+  const before = snapshotSourceRosterBoundary(roster);
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: roster, sourceCursor,
+    hypothesisGroups: makePatchGroup('inherited-' + field, path, value)
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+  'custom-prototype inherited ' + field + ' must block a counterfactual patch');
+  assert.equal(getterReads, 0,
+    'custom-prototype inherited ' + field + ' getter must never execute');
+  assertSourceRosterBoundaryUnchanged(roster, before, 'inherited ' + field);
+}
+
+// An inherited sourceFieldStates descriptor is invalid even when it would
+// claim that the candidate status field was absent.
+for (const [path, value, field] of [
+  [['poisonTurns'], 0, 'poisonTurns'],
+  [['bleedStacks', 'bleedTurns'], { bleedStacks: 0, bleedTurns: 0 }, 'bleedStacks']
+]) {
+  let getterReads = 0;
+  const roster = makeRosterWithRecipientPrototype(({ prototype }) => {
+    Object.defineProperty(prototype, 'sourceFieldStates', {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        return { [field]: 'absent' };
+      }
+    });
+  });
+  const before = snapshotSourceRosterBoundary(roster);
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: roster, sourceCursor,
+    hypothesisGroups: makePatchGroup('inherited-source-map-' + field, path, value)
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+  'inherited sourceFieldStates must fail closed for ' + field);
+  assert.equal(getterReads, 0, 'inherited sourceFieldStates getter must never execute');
+  assertSourceRosterBoundaryUnchanged(roster, before, 'inherited sourceFieldStates');
+}
+
+// The provenance map itself is own data, but its field-state entry must also
+// be own data. An inherited map entry cannot certify that a status was absent.
+for (const [path, value, field] of [
+  [['poisonTurns'], 0, 'poisonTurns'],
+  [['bleedStacks', 'bleedTurns'], { bleedStacks: 0, bleedTurns: 0 }, 'bleedTurns']
+]) {
+  let getterReads = 0;
+  const roster = makeRosterWithRecipientPrototype(({ recipient }) => {
+    const mapPrototype = {};
+    Object.defineProperty(mapPrototype, field, {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        return 'absent';
+      }
+    });
+    const sourceFieldStates = Object.create(mapPrototype);
+    Object.defineProperty(recipient, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: sourceFieldStates
+    });
+  });
+  const before = snapshotSourceRosterBoundary(roster);
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: roster, sourceCursor,
+    hypothesisGroups: makePatchGroup('inherited-map-entry-' + field, path, value)
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+  'inherited sourceFieldStates entry must fail closed for ' + field);
+  assert.equal(getterReads, 0, 'inherited source-field map entry getter must never execute');
+  assertSourceRosterBoundaryUnchanged(roster, before, 'inherited map entry ' + field);
+}
+
+// Proxy prototype chains are caller-controlled reflection surfaces. A hostile
+// chain that manufactures a new Proxy at every step must fail closed at the
+// fixed ancestry bound instead of stalling a live decision.
+for (const chainKind of ['fresh', 'cycle']) {
+  const roster = structuredClone(baselineState);
+  const recipientIndex = roster.findIndex(unit => unit.id === 'recipient');
+  const originalRecipient = roster[recipientIndex];
+  let prototypeSteps = 0;
+  let cyclePrototype;
+  if (chainKind === 'cycle') {
+    cyclePrototype = new Proxy({}, {
+      getPrototypeOf() {
+        prototypeSteps += 1;
+        return cyclePrototype;
+      }
+    });
+  }
+  const makeFreshPrototype = () => new Proxy({}, {
+    getPrototypeOf() {
+      prototypeSteps += 1;
+      return makeFreshPrototype();
+    }
+  });
+  const hostilePrototype = chainKind === 'cycle'
+    ? cyclePrototype : makeFreshPrototype();
+  roster[recipientIndex] = new Proxy(originalRecipient, {
+    getPrototypeOf() {
+      prototypeSteps += 1;
+      return hostilePrototype;
+    }
+  });
+  const beforeDescriptors = Object.getOwnPropertyDescriptors(originalRecipient);
+  const beforeKeys = Reflect.ownKeys(originalRecipient);
+  assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001, turnNo: 4, actorId: 'actor',
+    baselineState: roster, sourceCursor,
+    hypothesisGroups: makePatchGroup('bounded-prototype-' + chainKind, ['poisonTurns'], 0)
+  }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+  chainKind + ' Proxy prototype ancestry must fail closed with the source-state diagnostic');
+  assert.ok(prototypeSteps >= 1 && prototypeSteps <= 34,
+    chainKind + ' Proxy prototype inspection must terminate within the fixed bound');
+  assert.deepEqual(Object.getOwnPropertyDescriptors(originalRecipient), beforeDescriptors,
+    chainKind + ' Proxy rejection must not mutate the original recipient');
+  assert.deepEqual(Reflect.ownKeys(originalRecipient), beforeKeys,
+    chainKind + ' Proxy rejection must preserve original recipient keys');
 }
 
 console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');
