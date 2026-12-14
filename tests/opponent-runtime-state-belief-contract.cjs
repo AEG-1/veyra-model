@@ -766,6 +766,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
     resource: 'Mana', before: 12, after: 10, max: 100, consumed_before_gain: false
   }));
   source.last_log_id = 6;
+  const baselineBelief = makeBelief(structuredClone(source));
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const currentViewerBinding = makeCurrentViewerBinding(source);
   assert.equal(Object.isFrozen(source), false, 'the caller-owned raw response is not frozen');
@@ -802,6 +803,10 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.opponents.find(row => row.ref === 'enemy:1')
     .resourceTransitionObservations[0].fields.after.value, 10,
     'event/resource projection remains the immutable extracted version');
+  assert.equal(belief.sourceEvidence.sha256, baselineBelief.sourceEvidence.sha256,
+    'post-extraction source-payload mutations cannot change the evidence digest consumed by the provider');
+  assert.equal(typeof require('../runtime/adapters/source_response_identity.js').bindObservationR246Batch,
+    'undefined', 'the response identity module exposes no caller-mintable R246 batch binder');
   assert.throws(() => buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7 },
