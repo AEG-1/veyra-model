@@ -15,7 +15,6 @@ const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
 ]);
 const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
 const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v1';
-const WPR_CANDIDATE_CONTINUATION_PREDICTION_SCHEMA = 'veyra.wpr.candidate_continuation_prediction.r558.v1';
 const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
@@ -930,78 +929,11 @@ function createPopulationBoundWprEvaluator({
     });
   }
 
-  function evaluateCandidateContinuation(observation, context, binding) {
-    const safeBinding = immutableSnapshot(binding);
-    exactKeys(safeBinding, [
-      'rootDecisionPointIdentity', 'candidateHandle', 'worldId',
-      'knownnessSha256', 'opponentPolicyIdentity', 'simulatorIdentity',
-      'trajectorySha256'
-    ], 'candidateContinuationBinding');
-    const rootDecisionPoint = validateDecisionPoint(safeBinding.rootDecisionPointIdentity);
-    const candidateHandle = text(safeBinding.candidateHandle,
-      'candidateContinuationBinding.candidateHandle');
-    const candidateMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(candidateHandle);
-    const candidateIndex = candidateMatch ? Number(candidateMatch[1]) : -1;
-    if (!Number.isSafeInteger(candidateIndex) || candidateIndex < 0
-        || candidateIndex >= rootDecisionPoint.candidateCount) {
-      fail('candidate continuation binding is outside the verified root candidate set',
-        'WPR_RUNTIME_CANDIDATE_BINDING_INVALID');
-    }
-    const input = validateObservationContext(observation, context);
-    const continuationPoint = input.normalizedContext.decisionPoint;
-    const cursorFields = ['turnNo', 'actionIndex', 'eventOrder'];
-    let cursorOrder = 0;
-    for (const field of cursorFields) {
-      const left = rootDecisionPoint.decisionCursor[field];
-      const right = continuationPoint.decisionCursor[field];
-      if (left !== right) {
-        cursorOrder = right > left ? 1 : -1;
-        break;
-      }
-    }
-    if (continuationPoint.side !== rootDecisionPoint.side || cursorOrder <= 0
-        || continuationPoint.rootStateSha256 !== input.normalizedContext.worldIdentity.worldStateSha256) {
-      fail('candidate continuation must be a later same-side exclusive decision point over its exact continuation state',
-        'WPR_RUNTIME_CANDIDATE_CONTINUATION_POINT_INVALID');
-    }
-    const worldId = text(safeBinding.worldId, 'candidateContinuationBinding.worldId');
-    const knownnessSha256 = sha(safeBinding.knownnessSha256,
-      'candidateContinuationBinding.knownnessSha256');
-    const opponentPolicyIdentity = validateOpponentPolicyIdentity(
-      safeBinding.opponentPolicyIdentity, 'candidateContinuationBinding.opponentPolicyIdentity');
-    const simulatorIdentity = validateSimulatorIdentity(
-      safeBinding.simulatorIdentity, 'candidateContinuationBinding.simulatorIdentity');
-    const trajectorySha256 = sha(safeBinding.trajectorySha256,
-      'candidateContinuationBinding.trajectorySha256');
-    if (input.normalizedContext.worldIdentity.worldId !== worldId
-        || input.normalizedContext.worldIdentity.knownnessSha256 !== knownnessSha256
-        || !same(input.normalizedContext.opponentPolicyIdentity, opponentPolicyIdentity)
-        || !same(input.normalizedContext.simulatorIdentity, simulatorIdentity)) {
-      fail('candidate continuation world, knownness, policy or simulator differs from its rollout binding',
-        'WPR_RUNTIME_CANDIDATE_BINDING_MISMATCH');
-    }
-    const prepared = prepareFeatureVector(input.safeObservation, input.safeContext);
-    const prediction = predictionFromPrepared(prepared, input.safeObservation, input.safeContext);
-    return Object.freeze({
-      schema: WPR_CANDIDATE_CONTINUATION_PREDICTION_SCHEMA,
-      rootDecisionPointIdentity: rootDecisionPoint,
-      candidateHandle,
-      worldId,
-      knownnessSha256,
-      opponentPolicyIdentity,
-      simulatorIdentity,
-      trajectorySha256,
-      continuationObservation: Object.freeze({
-        schema: 'veyra.wpr.candidate_continuation_observation.r558.v1',
-        decisionPointIdentity: continuationPoint,
-        observationCursor: continuationPoint.decisionCursor,
-        observationSha256: sha256Hex(input.safeObservation),
-        featureCutoff: input.safeContext.featureCutoff,
-        postDecisionOutcomeIncluded: input.safeContext.postDecisionOutcomeIncluded,
-        worldIdentity: input.normalizedContext.worldIdentity
-      }),
-      prediction
-    });
+  function evaluateCandidateContinuation() {
+    fail(
+      'candidate-conditioned WPR is unavailable until #824 emits an immutable simulator-created continuation receipt binding the exact root decision, executed candidate action, trajectory, source world/knownness, opponent policy, simulator and later pre-action observation, and the R419 training artifact binds the full simulator identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE'
+    );
   }
 
   return Object.freeze({
@@ -1557,7 +1489,6 @@ module.exports = Object.freeze({
   WPR_MODEL_DRAW_TREATMENT,
   WPR_DECISION_CONTEXT_SCHEMA,
   WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA,
-  WPR_CANDIDATE_CONTINUATION_PREDICTION_SCHEMA,
   validateWprModel,
   validatePopulationContract,
   verifyBoundWprModel,
