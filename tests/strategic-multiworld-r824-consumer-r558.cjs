@@ -458,6 +458,34 @@ assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContra
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
 'a continuation contract cannot detach from the exact normalized base population digest');
 
+const substitutedUtilityIdentity = {
+  ...candidateContinuationPopulationContract.contract.utilityEvaluatorIdentity,
+  configSha256: DIGEST('f')
+};
+assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt,
+  ...continuationTrainingContractInput,
+  populationContract: {
+    ...candidateContinuationPopulationContract.contract,
+    utilityEvaluatorIdentity: substitutedUtilityIdentity
+  }
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
+'a continuation population cannot substitute an unbound utility evaluator beside the authentic R824 receipt');
+
+assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt,
+  ...continuationTrainingContractInput,
+  populationContract: {
+    ...candidateContinuationPopulationContract.contract,
+    rolloutConfigurationSha256: DIGEST('f')
+  }
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
+'a continuation population cannot substitute a rollout configuration beside the authentic R824 receipt');
+
 const substitutedCallerAction = {
   ...wprRootAction,
   actionId: String(wprRootAction.actionId) + ':substituted',
