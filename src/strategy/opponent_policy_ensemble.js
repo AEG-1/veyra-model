@@ -784,9 +784,38 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
       'candidate continuation receipt was not issued by this loaded R824 simulator module');
   }
   const expectedFields = new Set([
-    'candidateHandle', 'rootActionSha256', 'sourceWorldId', 'knownnessSha256',
-    'rootDecisionPointSha256', 'opponentPolicyIdentity', 'simulatorIdentity',
-    'trajectorySha256'
+    'candidateHandle',
+    'rootActionSha256',
+    'rootActionExecutionKey',
+    'rootActionExecutionEventSha256',
+    'rootCandidateSetIdentity',
+    'sourceWorldId',
+    'sourceWorldStateSha256',
+    'knownnessSha256',
+    'sourceWorldIdentity',
+    'beliefProviderIdentity',
+    'scenarioMaterializationIdentity',
+    'rootDecisionPointIdentity',
+    'rootDecisionPointSha256',
+    'opponentPolicyIdentity',
+    'simulatorIdentity',
+    'rolloutConfiguration',
+    'rolloutConfigurationSha256',
+    'utilityEvaluatorIdentity',
+    'trajectorySha256',
+    'trajectoryEventCount',
+    'terminalStateSha256',
+    'continuationDecisionPointIdentity',
+    'continuationCursor',
+    'continuationStateSha256',
+    'continuationObservationSha256',
+    'continuationObservation',
+    'continuationLegalCandidateSetSha256',
+    'continuationLegalCandidateCount',
+    'continuationPrefixEventCount',
+    'continuationPrefixSha256',
+    'featureCutoff',
+    'postDecisionOutcomeIncluded'
   ]);
   if (!isRecord(expected) || Object.keys(expected).some(key => !expectedFields.has(key))) {
     throw new TypeError('continuation receipt expected bindings contain unsupported fields');
@@ -800,12 +829,36 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
   const actual = {
     candidateHandle: receipt.rootCandidate?.candidateHandle,
     rootActionSha256: receipt.rootCandidate?.actionSha256,
+    rootActionExecutionKey: receipt.rootCandidate?.executionKey,
+    rootActionExecutionEventSha256: receipt.rootCandidate?.executionEvent?.eventSha256,
+    rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
     sourceWorldId: receipt.sourceWorldIdentity?.worldId,
+    sourceWorldStateSha256: receipt.sourceWorldIdentity?.worldStateSha256,
     knownnessSha256: receipt.sourceWorldIdentity?.knownnessSha256,
+    sourceWorldIdentity: receipt.sourceWorldIdentity,
+    beliefProviderIdentity: receipt.sourceWorldIdentity?.beliefProviderIdentity,
+    scenarioMaterializationIdentity: receipt.sourceWorldIdentity?.scenarioMaterializationIdentity,
+    rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
     rootDecisionPointSha256: R173.hashJson(receipt.rootDecisionPointIdentity),
     opponentPolicyIdentity: receipt.opponentPolicyIdentity,
     simulatorIdentity: receipt.simulatorIdentity,
-    trajectorySha256: receipt.trajectorySha256
+    rolloutConfiguration: receipt.rolloutConfiguration,
+    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+    utilityEvaluatorIdentity: receipt.utilityEvaluatorIdentity,
+    trajectorySha256: receipt.trajectorySha256,
+    trajectoryEventCount: receipt.trajectoryEventCount,
+    terminalStateSha256: receipt.terminalStateSha256,
+    continuationDecisionPointIdentity: receipt.continuation?.decisionPointIdentity,
+    continuationCursor: receipt.continuation?.cursor,
+    continuationStateSha256: receipt.continuation?.stateSha256,
+    continuationObservationSha256: receipt.continuation?.observationSha256,
+    continuationObservation: receipt.continuation?.observation,
+    continuationLegalCandidateSetSha256: receipt.continuation?.legalCandidateSetSha256,
+    continuationLegalCandidateCount: receipt.continuation?.legalCandidateCount,
+    continuationPrefixEventCount: receipt.continuation?.prefixEventCount,
+    continuationPrefixSha256: receipt.continuation?.prefixSha256,
+    featureCutoff: receipt.continuation?.featureCutoff,
+    postDecisionOutcomeIncluded: receipt.continuation?.postDecisionOutcomeIncluded
   };
   for (const [key, value] of Object.entries(expected)) {
     if (R173.hashJson(actual[key]) !== R173.hashJson(value)) {
