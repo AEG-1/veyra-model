@@ -369,8 +369,7 @@ const beliefProjection = {
   worldObservations: worlds.map((world, index) => {
     const observation = observations.get(world.worldId);
     const knownnessMap = {
-      knownFields: ['self_hp_fraction', 'opponent_pressure'],
-      latentOpponentInventory: 'unknown_not_observed'
+      knownFields: ['self_hp_fraction', 'opponent_pressure']
     };
     return {
       schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
