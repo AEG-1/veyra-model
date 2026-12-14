@@ -1014,7 +1014,7 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
       temporalScope: 'current_same_response_roster',
       sourcePath: 'R246 roster.side'
     });
-    const slotNumber = /^\\d+$/.test(String(actor.slot)) ? Number(actor.slot) : null;
+    const slotNumber = /^\d+$/.test(String(actor.slot)) ? Number(actor.slot) : null;
     if (Number.isSafeInteger(slotNumber) && slotNumber >= 1 && slotNumber <= 5) {
       markKnown('position', slotNumber, {
         knownness: 'derived_same_response_roster_slot',
@@ -1091,17 +1091,72 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
         }
       }
     }
+    const invalidate = (field, reason) => {
+      delete partialState[field];
+      delete fieldProvenance[field];
+      markMissing(field, reason);
+    };
+    if (Object.prototype.hasOwnProperty.call(partialState, 'maxHP')
+        && (!Number.isFinite(partialState.maxHP) || partialState.maxHP <= 0)) {
+      invalidate('maxHP', 'malformed_engine_max_hp_out_of_range');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'hp')
+        && (!Number.isFinite(partialState.hp) || partialState.hp < 0
+          || (typeof partialState.maxHP === 'number' && partialState.hp > partialState.maxHP))) {
+      invalidate('hp', 'malformed_engine_hp_out_of_range');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'shield')
+        && (!Number.isFinite(partialState.shield) || partialState.shield < 0)) {
+      invalidate('shield', 'malformed_engine_shield_out_of_range');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'resource')
+        && (!Number.isFinite(partialState.resource) || partialState.resource < 0
+          || (typeof partialState.resourceMax === 'number' && partialState.resource > partialState.resourceMax))) {
+      invalidate('resource', 'malformed_engine_resource_out_of_range');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'resourceMax')
+        && (!Number.isFinite(partialState.resourceMax) || partialState.resourceMax <= 0)) {
+      invalidate('resourceMax', 'malformed_engine_resource_max_out_of_range');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'alive')
+        && typeof partialState.hp === 'number'
+        && partialState.alive !== (partialState.hp > 0)) {
+      invalidate('alive', 'conflicting_engine_alive_hp_state');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'tokens')
+        || Object.prototype.hasOwnProperty.call(partialState, 'tokensMax')) {
+      const tokensValid = Number.isSafeInteger(partialState.tokens)
+        && Number.isSafeInteger(partialState.tokensMax)
+        && partialState.tokensMax > 0
+        && partialState.tokens >= 0 && partialState.tokens <= partialState.tokensMax;
+      if (!tokensValid) {
+        invalidate('tokens', 'incomplete_or_invalid_engine_token_pair');
+        invalidate('tokensMax', 'incomplete_or_invalid_engine_token_pair');
+      }
+    }
+    for (const field of ['poisonTurns', 'bleedStacks', 'bleedTurns']) {
+      if (Object.prototype.hasOwnProperty.call(partialState, field)
+          && (!Number.isSafeInteger(partialState[field]) || partialState[field] < 0 || partialState[field] > 20)) {
+        invalidate(field, 'malformed_engine_status_clock_out_of_range');
+      }
+    }
     const className = partialState.class;
     if (className === 'Saint' && !Object.prototype.hasOwnProperty.call(partialState, 'miracleThreadUsed')) {
       conditionalMissingFields.push('miracleThreadUsed');
+    } else if (className == null) {
+      conditionalMissingFields.push('miracleThreadUsed:class_unknown');
     }
     if (Number.isSafeInteger(partialState.chaosMarks) && partialState.chaosMarks >= 9
         && !Object.prototype.hasOwnProperty.call(partialState, 'chaosRecoveryRate')) {
       conditionalMissingFields.push('chaosRecoveryRate');
+    } else if (!Object.prototype.hasOwnProperty.call(partialState, 'chaosMarks')) {
+      conditionalMissingFields.push('chaosRecoveryRate:chaos_marks_unknown');
     }
     if (Number.isSafeInteger(partialState.partyArmorPenTurns) && partialState.partyArmorPenTurns > 0
         && !Object.prototype.hasOwnProperty.call(partialState, 'partyArmorPenApplierId')) {
       conditionalMissingFields.push('partyArmorPenApplierId');
+    } else if (!Object.prototype.hasOwnProperty.call(partialState, 'partyArmorPenTurns')) {
+      conditionalMissingFields.push('partyArmorPenApplierId:party_armor_pen_clock_unknown');
     }
     const uniqueMissing = [...new Set(missingFields)].sort();
     const uniqueConditionalMissing = [...new Set(conditionalMissingFields)].sort();
@@ -1768,7 +1823,10 @@ function buildOpponentRuntimeStateBelief({
       evidenceRefs
     },
     coverage: {
+      teammateCount: teammates.length,
       opponentCount: opponents.length,
+      currentStatusObservations: [controlledActor, ...teammates, ...opponents]
+        .reduce((sum, unit) => sum + unit.currentStatusObservations.length, 0),
       responseBatchContiguous: batchCursor.contiguous,
       responseBatchStatus: batchCursor.status,
       observedExchangeCount: [controlledActor, ...opponents]
@@ -1778,7 +1836,7 @@ function buildOpponentRuntimeStateBelief({
       opponentsWithExchangeStats: opponents.filter(unit => unit.exchangeObservations.length > 0).length,
       opponentsWithDecisionTimeExchangeStats: opponents
         .filter(unit => unit.decisionTimeExchangeObservations.length > 0).length,
-      currentPrivateProfilesEstablished: [controlledActor, ...opponents]
+      currentPrivateProfilesEstablished: [controlledActor, ...teammates, ...opponents]
         .filter(unit => Object.values(unit.currentPrivateProfile.channels)
           .some(channel => channel.value !== null)).length,
       privateProfileRevisionKnown: false,
@@ -1789,6 +1847,7 @@ function buildOpponentRuntimeStateBelief({
       worldEnumerationStatus: worldCoverage.status,
       worldsOmitted: worldCoverage.omittedCount
     },
+    teammates,
     opponents,
     worlds: worldCoverage.worlds,
     worldCoverage: {
