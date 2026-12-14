@@ -197,9 +197,28 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 
 const explicitEmpty = structuredClone(roster);
 explicitEmpty[1].aegisProtections = [];
-assert.equal(buildLiveMechanicsHypothesisSet({
+const explicitEmptySet = buildLiveMechanicsHypothesisSet({
   ...input, currentRoster: explicitEmpty
-}), null, 'an explicitly observed empty ledger is not overwritten');
+});
+assert.ok(explicitEmptySet,
+  'an explicit empty Aegis ledger does not erase the independent unknown Party AP baseline');
+assert.equal(explicitEmptySet.coverage.hypothesisGroupCount, 0);
+assert.equal(explicitEmptySet.coverage.generatedScenarioCount, 1);
+assert.equal(explicitEmptySet.coverage.truncated, false);
+assert.equal(explicitEmptySet.coverage.mechanicCoverageComplete, false);
+assert.equal(explicitEmptySet.coverage.probabilitiesAssigned, false);
+assert.deepEqual(explicitEmptySet.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.disposition, row.evidenceRefs
+]), [[
+  'Party AP reapplication',
+  'current_roster_baseline_unresolved',
+  ['live-response:7001:turn:4:roster']
+]], 'the only unsupported mechanic is the non-projected Party AP baseline');
+assert.deepEqual(
+  explicitEmptySet.scenarios[0].initialState.find(unit => unit.id === 'warrior-2').aegisProtections,
+  [],
+  'the explicitly empty source-present Aegis ledger remains unchanged in the baseline scenario'
+);
 
 const differentSkill = structuredClone(eventEvidence);
 differentSkill.supportObservations[0].skill.name = 'Blessed Recovery';
