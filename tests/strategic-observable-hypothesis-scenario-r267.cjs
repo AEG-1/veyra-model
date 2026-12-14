@@ -1511,8 +1511,8 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   const simulatorIdentity = identity('r558-simulator-fixture', 'r558.1', '6'.repeat(64), '7'.repeat(64));
   const evaluatorIdentity = policyIdentity('r558-terminal-utility-fixture', '8'.repeat(64));
   const knownnessByWorld = {
-    'r558-world-a': 'd'.repeat(64),
-    'r558-world-b': 'e'.repeat(64)
+    'r558-world-a': null,
+    'r558-world-b': null
   };
   const cell = (worldId, worldStateSha, evidenceRef, policy, utilities, reverse = false) => {
     const candidateOutcomes = utilities.map((utility, index) => ({
@@ -1528,7 +1528,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     return {
       worldId,
       worldStateSha256: worldStateSha,
-      evidenceClass: 'cross_source_inference',
+      evidenceClass: 'simulator_assumption',
       evidenceRef,
       evidenceSha256: evidenceSha,
       knownnessSha256: knownnessByWorld[worldId],
@@ -1575,8 +1575,8 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   });
   assert.equal(evaluated.summary.stateWorldCount, 2);
   assert.deepEqual(evaluated.summary.worldKnownness, [
-    { worldId: 'r558-world-a', knownnessSha256: 'd'.repeat(64) },
-    { worldId: 'r558-world-b', knownnessSha256: 'e'.repeat(64) }
+    { worldId: 'r558-world-a', knownnessSha256: null },
+    { worldId: 'r558-world-b', knownnessSha256: null }
   ]);
   assert.equal(evaluated.summary.opponentPolicyCount, 2);
   assert.equal(evaluated.summary.gridComplete, true);
@@ -1653,7 +1653,25 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     evaluation: makeEvaluation(cursorMismatch), decisionPointIdentity: decisionPoint
   }), /different decision-time cutoff/);
 
-  const worldKnownnessMismatch = worldCells.map((item, index) => index === 1
+  const realKnownnessByWorld = {
+    'r558-world-a': 'd'.repeat(64),
+    'r558-world-b': 'e'.repeat(64)
+  };
+  const realWorldCells = worldCells.map(item => ({
+    ...item,
+    evidenceClass: 'cross_source_inference',
+    evidenceRef: 'source://r558/' + item.worldId,
+    knownnessSha256: realKnownnessByWorld[item.worldId]
+  }));
+  const realWorldEvaluation = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(realWorldCells), decisionPointIdentity: decisionPoint
+  });
+  assert.deepEqual(realWorldEvaluation.summary.worldKnownness, [
+    { worldId: 'r558-world-a', knownnessSha256: 'd'.repeat(64) },
+    { worldId: 'r558-world-b', knownnessSha256: 'e'.repeat(64) }
+  ], 'source-backed world identities retain the exact upstream knownness digest');
+
+  const worldKnownnessMismatch = realWorldCells.map((item, index) => index === 1
     ? { ...item, knownnessSha256: 'f'.repeat(64) }
     : item);
   assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
@@ -1661,7 +1679,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   }), /changes state\/evidence identity across opponent policies/,
   'the same state world must carry one unchanged #823 knownness digest across every opponent policy');
 
-  const missingKnownness = worldCells.map((item, index) => {
+  const missingKnownness = realWorldCells.map((item, index) => {
     if (index !== 0) return item;
     const { knownnessSha256, ...withoutKnownness } = item;
     return withoutKnownness;
@@ -1670,12 +1688,27 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     evaluation: makeEvaluation(missingKnownness), decisionPointIdentity: decisionPoint
   }), /must contain exactly/);
 
-  const malformedKnownness = worldCells.map((item, index) => index === 0
+  const malformedKnownness = realWorldCells.map((item, index) => index === 0
     ? { ...item, knownnessSha256: 'not-a-digest' }
     : item);
   assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation: makeEvaluation(malformedKnownness), decisionPointIdentity: decisionPoint
   }), /must be a SHA-256 digest/);
+
+  const nullKnownnessOnSourceWorld = realWorldCells.map((item, index) => index === 0
+    ? { ...item, knownnessSha256: null }
+    : item);
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(nullKnownnessOnSourceWorld), decisionPointIdentity: decisionPoint
+  }), /may be null only for an explicitly synthetic fixture cell/);
+
+  const syntheticWorldClaimsKnownness = worldCells.map((item, index) => index === 0
+    ? { ...item, knownnessSha256: 'd'.repeat(64) }
+    : item);
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(syntheticWorldClaimsKnownness), decisionPointIdentity: decisionPoint
+  }), /synthetic fixture must not claim an upstream knownnessSha256/);
+
 
   const uncalibratedWeights = worldCells.map((item, index) => index === 0
     ? { ...item, worldProbability: 0.75 }
