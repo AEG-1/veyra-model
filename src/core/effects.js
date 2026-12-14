@@ -4201,9 +4201,9 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, {
 } = {}) {
   let reapplicationPolicy = null;
   if (hypothesisScenario != null) {
-    const liveHypothesis = typeof __require === 'function'
-      ? __require("src/strategy/live_hypothesis_decision.js")
-      : require('../strategy/live_hypothesis_decision.js');
+    // effects.js is loaded through the repository's shared module loader
+    // in both browser and Node targets; never fall back to native Node require.
+    const liveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
     reapplicationPolicy = liveHypothesis.resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(
       hypothesisScenario
     );
