@@ -1040,11 +1040,15 @@ function evaluateWprBeliefProjection({
     opponentPolicies: bundles.map(row => row.opponentPolicyIdentity),
     predictions
   });
+  // Complete evaluation over the emitted worlds is independent from whether
+  // the upstream belief provider enumerated its entire theoretical state space.
+  const worldPolicyGridComplete = matrix.completedCellCount === matrix.expectedCellCount;
   const worldInventoryComplete = coverage.worldsComplete === true
     && coverage.worldCount === coverage.theoreticalWorldCount
     && coverage.worldsOmitted === 0;
   return Object.freeze({
     ...matrix,
+    worldPolicyGridComplete,
     beliefProviderIdentity,
     worldInventory: Object.freeze({
       status: coverage.worldEnumerationStatus,
