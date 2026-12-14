@@ -19,6 +19,7 @@ function resolveCombatClass(unit) {
 }
 
 const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
+const ENGINE_OWNED_AEGIS_LEDGERS = new WeakSet();
 const TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
 
 function assertEngineOwnedAegisParticipant(participant, label) {
@@ -46,7 +47,8 @@ function assertEngineOwnedAegisParticipant(participant, label) {
   const hp = readOwnData('hp');
   const maxHP = readOwnData('maxHP');
   const alive = readOwnData('alive');
-  readOwnData('aegisProtections');
+  const aegisProtections = readOwnData('aegisProtections');
+  if (aegisProtections != null && !ENGINE_OWNED_AEGIS_LEDGERS.has(aegisProtections)) reject();
   const vacant = Object.getOwnPropertyDescriptor(participant, 'slotVacant');
   if ((vacant && !Object.prototype.hasOwnProperty.call(vacant, 'value'))
       || (vacant && vacant.value === true)
@@ -71,11 +73,15 @@ function cloneAegisEngineOwnedCombatants(value) {
     // Detached Engine snapshots normalize an omitted ledger to an explicit
     // empty one before branding. This is safe because structuredClone above
     // created every participant record in this private graph.
-    if (!Object.prototype.hasOwnProperty.call(participant, 'aegisProtections')) {
-      Object.defineProperty(participant, 'aegisProtections', {
-        value: [], writable: true, enumerable: true, configurable: true
-      });
+    const ledgerDescriptor = Object.getOwnPropertyDescriptor(participant, 'aegisProtections');
+    if (ledgerDescriptor && !Object.prototype.hasOwnProperty.call(ledgerDescriptor, 'value')) {
+      throw new TypeError('Aegis Engine snapshot ledger must be an own data property');
     }
+    const sourceLedger = ledgerDescriptor ? ledgerDescriptor.value : [];
+    Object.defineProperty(participant, 'aegisProtections', {
+      value: createEngineOwnedAegisProtectionLedger(sourceLedger),
+      writable: true, enumerable: true, configurable: true
+    });
     ENGINE_OWNED_AEGIS_COMBATANTS.add(participant);
     assertEngineOwnedAegisParticipant(participant, 'Aegis preview participant');
   }
@@ -141,7 +147,7 @@ function makeCombatant(options = {}) {
     radiantGuardShieldLayer = null, sacredOathShieldLayer = null,
     radiantGuardSacredOathBundle = null, aegisProtections = [], ...rest
   } = safeOptions;
-  const clonedAegisProtections = cloneAegisProtectionLinks(aegisProtections);
+  const clonedAegisProtections = createEngineOwnedAegisProtectionLedger(aegisProtections);
   if (!id || !side || !(maxHP > 0) || !Number.isFinite(maxHP)) throw new TypeError('Combatant requires id, side and positive maxHP');
   const initialResource = resource ?? rest.advancedResource ?? rest.advanced_resource ?? 0;
   const initialResourceMax = resourceMax ?? rest.resource_max ?? rest.advancedResourceMax ?? rest.advanced_resource_max ?? 100;
@@ -554,6 +560,15 @@ function cloneAegisProtectionLinks(ledger) {
   return clones;
 }
 
+function createEngineOwnedAegisProtectionLedger(ledger) {
+  if (ledger == null) return ledger;
+  const owned = cloneAegisProtectionLinks(ledger);
+  for (const link of owned) Object.freeze(link);
+  Object.freeze(owned);
+  ENGINE_OWNED_AEGIS_LEDGERS.add(owned);
+  return owned;
+}
+
 function aegisProtectionLinksMatch(left, right) {
   if (left === right) return true;
   if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
@@ -585,7 +600,13 @@ function prepareAegisProtectionStateWrite(recipient, links) {
 
   const originalLedger = descriptor ? descriptor.value : undefined;
   const originalLinks = originalLedger == null
-    ? originalLedger : cloneAegisProtectionLinks(validateAegisProtectionState(recipient));
+    ? [] : cloneAegisProtectionLinks(validateAegisProtectionState(recipient));
+  // Engine-owned combatants only ever publish immutable, privately branded
+  // ledger snapshots. Preserve the legacy mutable-record behavior of the
+  // standalone applyAegisProtection() helper.
+  const committedLinks = ENGINE_OWNED_AEGIS_COMBATANTS.has(recipient)
+    ? createEngineOwnedAegisProtectionLedger(links)
+    : cloneAegisProtectionLinks(links);
   function validateDestinationDescriptor() {
     const current = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
     if (!descriptor) {
@@ -607,10 +628,24 @@ function prepareAegisProtectionStateWrite(recipient, links) {
     validateDestinationDescriptor();
     const current = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
     if (!descriptor) return;
+    // Check identity and Engine ownership before inspecting the nested array.
+    // A Proxy-wrapped ledger can run callbacks from length/descriptor reads;
+    // it must never execute after an earlier batch row has been validated.
+    if (ENGINE_OWNED_AEGIS_COMBATANTS.has(recipient)
+        && current.value != null
+        && !ENGINE_OWNED_AEGIS_LEDGERS.has(current.value)) {
+      const error = new TypeError('Engine-owned Aegis ledger was replaced by an untrusted value');
+      error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+      throw error;
+    }
+    if (current.value !== originalLedger) {
+      throw aegisProtectionStateError(recipient, null,
+        'aegisProtections ledger changed after batch preparation');
+    }
     const currentLedger = validateAegisProtectionState(recipient);
     const currentLinks = currentLedger == null
-      ? currentLedger : cloneAegisProtectionLinks(currentLedger);
-    if (current.value !== originalLedger || !aegisProtectionLinksMatch(originalLinks, currentLinks)) {
+      ? [] : cloneAegisProtectionLinks(currentLedger);
+    if (!aegisProtectionLinksMatch(originalLinks, currentLinks)) {
       throw aegisProtectionStateError(recipient, null,
         'aegisProtections ledger changed after batch preparation');
     }
@@ -619,14 +654,14 @@ function prepareAegisProtectionStateWrite(recipient, links) {
   let write;
   if (!descriptor) {
     write = () => Object.defineProperty(recipient, 'aegisProtections', {
-      value: links, enumerable: true, configurable: true, writable: true
+      value: committedLinks, enumerable: true, configurable: true, writable: true
     });
   } else if (descriptor.configurable) {
     write = () => Object.defineProperty(recipient, 'aegisProtections', {
-      value: links, enumerable: descriptor.enumerable, configurable: true, writable: true
+      value: committedLinks, enumerable: descriptor.enumerable, configurable: true, writable: true
     });
   } else {
-    write = () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
+    write = () => Object.defineProperty(recipient, 'aegisProtections', { value: committedLinks });
   }
   // Preserve the historical callable-write contract used by owner-turn
   // expiry paths; batches additionally invoke its attached validation phase.
