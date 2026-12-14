@@ -337,8 +337,8 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(raw.effects[0].turns, 8);
 }
 
-// A Proxy row is rejected even when a descriptor trap denies actor identity.
-// The row never escapes to a partial actor projection.
+// Descriptor reflection that throws while capturing actor identity fails
+// closed before any partial actor row can escape.
 {
   const source = makePayload({});
   const raw = source.teams.ally.players_by_num['1'];
@@ -349,7 +349,7 @@ function makePayload(formula, kind = 'attack') {
     }
   });
   assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
-    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+    error => error && error.code === 'R246_ROSTER_ROW_REFLECTION_INVALID');
 }
 
 // A descriptor trap that throws for a guaranteed own field is a reflection
