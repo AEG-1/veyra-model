@@ -80,6 +80,25 @@ function assertPreflightFailureWithoutMutation(actor, field, label) {
 }
 
 {
+  const applier = makeActor('r525-divine-barrier-teammate-readonly-shield-applier', 'Saint');
+  const recipient = makeActor('r525-divine-barrier-teammate-readonly-shield-recipient', 'Warrior');
+  effects.applyDivineBarrierShieldToRecipients([recipient], 100, { applier });
+  const layer = recipient.divineBarrierLayer;
+  const originalRemaining = layer.recipientOwnerTurnsRemaining;
+  assert.ok(originalRemaining > 1, 'teammate fixture must exercise a clock-only owner start');
+  const originalShield = recipient.shield;
+  makeReadOnlyOwnData(recipient, 'shield');
+
+  const result = prepare(recipient);
+  assert.equal(result.skip, false);
+  assert.equal(recipient.shield, originalShield,
+    'clock-only teammate Divine Barrier advance must not require or write aggregate shield');
+  assert.equal(recipient.divineBarrierLayer, layer);
+  assert.equal(layer.recipientOwnerTurnsRemaining, originalRemaining - 1,
+    'teammate owner-turn clock must advance while aggregate shield is read-only');
+}
+
+{
   const applier = makeActor('r525-divine-barrier-teammate-applier', 'Saint');
   const recipient = makeActor('r525-divine-barrier-teammate-recipient', 'Warrior');
   effects.applyDivineBarrierShieldToRecipients([recipient], 100, { applier });
