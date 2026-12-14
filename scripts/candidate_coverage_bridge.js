@@ -53,33 +53,36 @@ function candidateTargetSignature(row, label) {
   if (!isRecord(row)) {
     fail(label + ' candidate row must be an object', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
   }
-  const targetId = row.targetId == null ? null : String(row.targetId);
-  if (targetId != null && !targetId.trim()) {
-    fail(label + ' candidate targetId must be nonempty when supplied', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  const targetId = row.targetId == null ? null : row.targetId;
+  if (targetId !== null && (typeof targetId !== 'string' || !targetId.trim())) {
+    fail(label + ' candidate targetId must be null/absent or a nonempty string',
+      'R550_AUDIT_CANDIDATE_ROW_INVALID');
   }
-  if (row.targetIds != null && !Array.isArray(row.targetIds)) {
-    fail(label + ' candidate targetIds must be an array when supplied', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  if (row.targetIds !== undefined && !Array.isArray(row.targetIds)) {
+    fail(label + ' candidate targetIds must be an array when supplied',
+      'R550_AUDIT_CANDIDATE_ROW_INVALID');
   }
-  const targetIds = (row.targetIds ?? []).map(String);
-  if (targetIds.some(id => !id.trim()) || new Set(targetIds).size !== targetIds.length) {
-    fail(label + ' candidate targetIds must be nonempty and duplicate-free', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  const targetIds = row.targetIds === undefined ? [] : row.targetIds;
+  if (targetIds.some(id => typeof id !== 'string' || !id.trim())
+      || new Set(targetIds).size !== targetIds.length) {
+    fail(label + ' candidate targetIds must be nonempty strings and duplicate-free',
+      'R550_AUDIT_CANDIDATE_ROW_INVALID');
   }
   const targetCount = row.targetCount == null ? null : row.targetCount;
   if (targetCount != null && (!Number.isSafeInteger(targetCount) || targetCount < 1)) {
     fail(label + ' candidate targetCount must be a positive safe integer', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
   }
-  const recipientSource = row.targetMetadata?.aegisRecipientIds
-    ?? row.riderOutcomes?.aegisProtection?.recipientIds
-    ?? row.aegisRecipientIds
-    ?? row.recipientIds
-    ?? [];
-  if (!Array.isArray(recipientSource)) {
-    fail(label + ' candidate Aegis recipient IDs must be an array when supplied',
-      'R550_AUDIT_CANDIDATE_ROW_INVALID');
-  }
-  const aegisRecipientIds = recipientSource.map(String);
-  if (aegisRecipientIds.some(id => !id.trim()) || new Set(aegisRecipientIds).size !== aegisRecipientIds.length) {
-    fail(label + ' candidate Aegis recipient IDs must be nonempty and duplicate-free',
+  const recipientSource = [
+    row.targetMetadata?.aegisRecipientIds,
+    row.riderOutcomes?.aegisProtection?.recipientIds,
+    row.aegisRecipientIds,
+    row.recipientIds
+  ].find(value => value !== undefined);
+  const aegisRecipientIds = recipientSource === undefined ? [] : recipientSource;
+  if (!Array.isArray(aegisRecipientIds)
+      || aegisRecipientIds.some(id => typeof id !== 'string' || !id.trim())
+      || new Set(aegisRecipientIds).size !== aegisRecipientIds.length) {
+    fail(label + ' candidate Aegis recipient IDs must be an array of nonempty strings and duplicate-free',
       'R550_AUDIT_CANDIDATE_ROW_INVALID');
   }
   return {
