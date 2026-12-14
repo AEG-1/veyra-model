@@ -1174,16 +1174,24 @@ function makeBelief(source, options = {}) {
     .find(row => row.unitRef === 'enemy:1').public.effects, 'observed_array');
 
   const malformedSource = payload();
+  let malformedMemberGetterCalls = 0;
+  const malformedAccessorEffect = { key: 'poison', kind: 'debuff', label: 'Poison' };
+  Object.defineProperty(malformedAccessorEffect, 'turns', {
+    enumerable: true,
+    get() { malformedMemberGetterCalls += 1; return 4; }
+  });
   malformedSource.teams.enemy.players_by_num['1'].effects = [
-    { key: 'poison', turns: 2 }, 'unexpected-member'
+    { key: 'poison', turns: 2 }, malformedAccessorEffect
   ];
   const malformedBelief = makeBelief(malformedSource);
   const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.equal(malformedMemberGetterCalls, 0, 'R244/R246 projections must not execute effect member accessors');
   assert.equal(malformedEffects.knownness, 'nonempty_array_with_malformed_members');
   assert.equal(malformedEffects.memberCount, 2);
   assert.equal(malformedEffects.malformedMemberCount, 1);
   assert.deepEqual(malformedEffects.value, [
-    { key: 'poison', turns: 2 }, {}
+    { key: 'poison', turns: 2 },
+    { key: 'poison', kind: 'debuff', label: 'Poison' }
   ]);
   assert.equal(malformedBelief.worlds[0].knownnessMap.opponents
     .find(row => row.unitRef === 'enemy:1').public.effects,
