@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 262081,
-      "sha256": "b5d20bdb5ffd1063c2777fff9c9f52cb5f8f05fd93d674c6830dc543707963ea"
+      "bytes": 262619,
+      "sha256": "92c2624ee9be82b42271386f213788ffb33215f1ac29155fc771b55f394023f6"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 138134,
-      "sha256": "75358aad96b01b164de5ddda1a9096bcd9dad552130f30291ce037d95ff86937"
+      "bytes": 140186,
+      "sha256": "e2d333425f71ef29393dafd2a61547ecd132383732399cb5d05ea5c79534f780"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -446,8 +446,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 108535,
-      "sha256": "9e2b6a8a6c9eb837ce6f17129cdb02ce54c72a35884e6a7fed6b2b00c4616bfa"
+      "bytes": 108504,
+      "sha256": "f74dc3b52cd2aa0f3be4fc8ba06ae5f70fc7fffc3bef0cd651bc36536e02b4a4"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
