@@ -286,6 +286,16 @@ assert.deepEqual(assessment, {
   assert.equal(unresolvedAnalysis.recommendation.candidateHandle, null);
   assert.equal(unresolvedAnalysis.recommendation.unresolvedCandidates.length, 1);
   assert.equal(unresolvedAnalysis.recommendation.liveSubmissionAuthorized, false);
+  assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: legalActionsWithUnresolvedHeal,
+    scoreScenario({ legalActions: worldActions }) {
+      return {
+        rankedActions: worldActions.map(action => ({ action, decisionScore: 1 }))
+      };
+    }
+  }), /attempted to score a candidate with unresolved outcome mechanics/,
+  'hypothesis consumers must reject any world that assigns a score to an unresolved candidate');
 }
 
 const truncated = buildHypothesisCompletionSetR267({
