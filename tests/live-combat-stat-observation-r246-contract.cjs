@@ -208,13 +208,25 @@ function makePayload(formula, kind = 'attack') {
     'observed_numeric_zero', 'observed_boolean_false',
     'observed_numeric_positive', 'observed_numeric_positive'
   ]);
+  assert.deepEqual(allyStatus.map(row => row.sourceFieldState), [
+    'number_zero', 'boolean_false', 'number_positive', 'number_positive'
+  ]);
   assert.ok(allyStatus.every(row => row.matchId === 90210
     && row.turnNo === 17 && row.observedAtLogId === 1
     && row.temporalScope === 'current_same_response_roster'
-    && row.sourcePath.startsWith('teams.ally.players_by_num.1.')));
+    && row.evidenceClass === 'observed_context'
+    && row.sourcePath === 'teams.ally.players_by_num.1.' + row.field));
 
   const enemyStatus = byKey.get('synthetic-target').statusObservations;
   const statusByField = new Map(enemyStatus.map(row => [row.field, row]));
+  assert.equal(enemyStatus.length, 4, 'every roster unit receives all four status rows, including absent fields');
+  assert.ok(enemyStatus.every(row => row.matchId === 90210
+    && row.turnNo === 17 && row.observedAtLogId === 1
+    && row.temporalScope === 'current_same_response_roster'
+    && row.sourcePath === 'teams.enemy.players_by_num.1.' + row.field));
+  assert.deepEqual(enemyStatus.map(row => row.sourceFieldState), [
+    'accessor', 'inherited', 'nonempty_string', 'absent'
+  ]);
   assert.equal(statusByField.get('poisonTurns').knownness, 'accessor');
   assert.equal(statusByField.get('poisonTurns').value, null);
   assert.equal(statusByField.get('poisoned').knownness, 'inherited');
@@ -222,6 +234,7 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(statusByField.get('bleedStacks').knownness, 'malformed_numeric_value');
   assert.equal(statusByField.get('bleedStacks').value, null);
   assert.equal(statusByField.get('bleedTurns').knownness, 'absent');
+  assert.ok(enemyStatus.every(row => row.evidenceClass === 'unknown'));
   assert.equal(getterCalls, 0, 'R246 must not invoke status accessors while observing current roster state');
 
   const reflectionPayload = makePayload({});
