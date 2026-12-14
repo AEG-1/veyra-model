@@ -41,6 +41,7 @@ function makeScenario(scenarioId, marker) {
       id: 'controlled-actor',
       side: 'ally',
       class: 'Warrior',
+      alive: true,
       hp: 100,
       maxHP: 100,
       marker: 0
@@ -49,6 +50,7 @@ function makeScenario(scenarioId, marker) {
       id: 'enemy-actor',
       side: 'enemy',
       class: 'Warrior',
+      alive: true,
       hp: 100 - marker,
       maxHP: 100,
       marker
