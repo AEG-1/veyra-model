@@ -8,6 +8,8 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Engine = require('../src/core/engine.js');
 const SourceEffects = global.__require('src/core/effects.js');
+const NativeTransition = global.__require('src/core/native_transition.js');
+const { RandomStream } = global.__require('src/core/random_triggers.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
 
@@ -421,8 +423,46 @@ function resolveAegisCast(world) {
   }], 'the source action clock must not be bypassed or reset from a stale preflight snapshot');
 }
 
+
 function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
+}
+
+{
+  // The maintained Native transition owns a detached committed roster, not
+  // the Engine's separately branded preview graph. An existing one-action
+  // Aegis link must retain its private capability through this adapter so the
+  // protector's ordinary Slash consumes the actual returned afterState clock.
+  const world = cloneWorld('native-aegis-protector-attack-expiry');
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  assert.equal(world.recipient.aegisProtections[0].actionsRemaining, 1);
+  const before = structuredClone(world.units);
+  const transition = NativeTransition.createNativeActionTransition();
+  const result = transition(world.units, {
+    actorId: world.protector.id,
+    targetId: world.enemyTwo.id,
+    skill: getSkill('Slash'),
+    turnBonus: 1,
+    resourceTransition: null,
+    tokenTransition: {
+      cost: 0, gain: 0, max: 100,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    procConfig: [],
+    procCatalogComplete: true,
+    riderOutcomes: {}
+  }, {
+    rng: new RandomStream(63908),
+    eventKey: 'native-aegis-protector-attack-expiry'
+  });
+  const afterRecipient = result.afterState.find(unit => unit.id === RECIPIENT);
+  assert.deepEqual(afterRecipient.aegisProtections, [],
+    'the committed Native attack must expire the one-action Aegis link on its actual afterState');
+  assert.deepEqual(world.units, before,
+    'the Native Aegis lifecycle bridge mutates only its detached committed snapshot');
 }
 
 // Blood Frenzy consumes only the event-time active/inactive Poison status
