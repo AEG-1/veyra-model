@@ -132,11 +132,13 @@ assert.equal(features.recent_opponent_focus_actor_fraction, 1);
 assert.equal(features.recent_opponent_focus_teammate_fraction, 0);
 assert.equal(features.recent_opponent_focus_known_fraction, 1);
 assert.equal(features.recent_opponent_target_switch_fraction, 0);
+assert.equal(features.recent_opponent_target_switch_known_fraction, 0);
 assert.equal(features.self_hp_x_incoming_damage_pressure, 0.7 * 0.09);
 assert.equal(features.opponent_hp_x_outgoing_damage_pressure, 0.5 * 0.2);
 assert.equal(features.self_stun_x_incoming_damage_pressure, 0);
 assert.equal(features.self_resource_x_incoming_damage_pressure, 0.5 * 0.09);
 assert.equal(features.recent_action_side_switch_fraction, 1);
+assert.equal(features.recent_action_side_switch_known_fraction, 1);
 assert.equal(features.last_action_actor_is_self, 1);
 assert.equal(features.last_action_target_is_actor, 1);
 assert.equal(features.last_action_heal_per_self_max_hp, 4 / 100);
@@ -214,6 +216,54 @@ const multiTargetFeatures = bundle.featureProvider(
 assert.equal(multiTargetFeatures.recent_opponent_focus_actor_fraction, 2 / 3);
 assert.equal(multiTargetFeatures.recent_opponent_focus_teammate_fraction, 1 / 3);
 assert.equal(multiTargetFeatures.recent_opponent_target_switch_fraction, 1);
+assert.equal(multiTargetFeatures.recent_opponent_target_switch_known_fraction, 1);
+
+// Unknown actors and targets break adjacency; the metrics report the fraction
+// of neighboring pairs that can actually be compared rather than bridging gaps.
+const unknownActorSideObservation = structuredClone(observation);
+unknownActorSideObservation.publicHistory = [
+  { type: 'attack_action', actorRef: 'ally:1', targetRef: 'enemy:1', turnNo: 5 },
+  { type: 'attack_action', targetRef: 'ally:1', turnNo: 6 },
+  { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', turnNo: 7 },
+  { type: 'attack_action', actorRef: 'enemy:2', targetRef: 'ally:1', turnNo: 8 },
+  { type: 'native_action', actorRef: 'ally:1', targetRef: 'ally:1', turnNo: 9 }
+];
+const unknownActorSideFeatures = bundle.featureProvider(
+  unknownActorSideObservation, contextFor(unknownActorSideObservation)
+);
+assert.equal(unknownActorSideFeatures.recent_action_side_switch_fraction, 0.5);
+assert.equal(unknownActorSideFeatures.recent_action_side_switch_known_fraction, 0.5);
+
+// Unknown opponent targets remain as barriers instead of being removed from
+// the sequence and making non-adjacent known targets appear consecutive.
+const unknownOpponentTargetObservation = structuredClone(multiTargetObservation);
+unknownOpponentTargetObservation.publicHistory = [
+  { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', turnNo: 5 },
+  { type: 'attack_action', actorRef: 'enemy:2', turnNo: 6 },
+  { type: 'attack_action', actorRef: 'enemy:3', targetRef: 'ally:2', turnNo: 7 },
+  { type: 'attack_action', actorRef: 'enemy:4', targetRef: 'ally:2', turnNo: 8 },
+  { type: 'attack_action', actorRef: 'enemy:5', targetRef: 'ally:3', turnNo: 9 }
+];
+const unknownOpponentTargetFeatures = bundle.featureProvider(
+  unknownOpponentTargetObservation, contextFor(unknownOpponentTargetObservation)
+);
+assert.equal(unknownOpponentTargetFeatures.recent_opponent_target_switch_fraction, 0.5);
+assert.equal(unknownOpponentTargetFeatures.recent_opponent_target_switch_known_fraction, 0.5);
+
+// An unknown-side action also breaks target adjacency: it may be opponent
+// activity, but its actor identity is insufficient to classify it as such.
+const unknownOpponentActorObservation = structuredClone(multiTargetObservation);
+unknownOpponentActorObservation.publicHistory = [
+  { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', turnNo: 5 },
+  { type: 'attack_action', targetRef: 'ally:2', turnNo: 6 },
+  { type: 'attack_action', actorRef: 'enemy:3', targetRef: 'ally:2', turnNo: 7 },
+  { type: 'attack_action', actorRef: 'enemy:4', targetRef: 'ally:3', turnNo: 8 }
+];
+const unknownOpponentActorFeatures = bundle.featureProvider(
+  unknownOpponentActorObservation, contextFor(unknownOpponentActorObservation)
+);
+assert.equal(unknownOpponentActorFeatures.recent_opponent_target_switch_fraction, 1);
+assert.equal(unknownOpponentActorFeatures.recent_opponent_target_switch_known_fraction, 1 / 3);
 
 // A missing public damage operand stays explicitly unknown, not a zero label.
 const incomingDamageMissing = structuredClone(observation);
