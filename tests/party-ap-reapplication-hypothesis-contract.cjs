@@ -362,11 +362,19 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
 
   for (const id of ['ally-2', 'ally-3', 'ally-4', 'ally-5']) {
     const recipient = state.find(unit => unit.id === id);
-    assert.equal(recipient.partyArmorPenBuff, 0.10);
-    assert.equal(recipient.armorPenBuff, 0.25);
-    assert.equal(recipient.partyArmorPenTurns, 1);
-    assert.equal(recipient.partyArmorPenApplierId, 'ally-2');
-    assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, id === 'ally-2');
+    if (policy === 'reject_reapplication') {
+      assert.equal(recipient.partyArmorPenBuff, 0);
+      assert.equal(recipient.armorPenBuff, 0.15);
+      assert.equal(recipient.partyArmorPenTurns, 0);
+      assert.equal(recipient.partyArmorPenApplierId, null);
+      assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, false);
+    } else {
+      assert.equal(recipient.partyArmorPenBuff, 0.10);
+      assert.equal(recipient.armorPenBuff, 0.25);
+      assert.equal(recipient.partyArmorPenTurns, 1);
+      assert.equal(recipient.partyArmorPenApplierId, 'ally-2');
+      assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, id === 'ally-2');
+    }
   }
 
   // The production strategy wrapper must pass only the policy issued for this
