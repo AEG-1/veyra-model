@@ -26,6 +26,7 @@ const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
 const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
 
 function freezeNormalizedSnapshot(value) {
   if (Array.isArray(value)) {
@@ -54,6 +55,14 @@ function readNormalizedR244SkillInventoryObservation(normalizedState) {
 function readNormalizedR244EffectMemberObservations(normalizedState) {
   if (normalizedState === null || typeof normalizedState !== 'object') return null;
   return R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.get(normalizedState) || null;
+}
+
+// This private capability captures the exact R244 turn owner/account gate at
+// normalization time. Callers may transport its opaque owning normalizedState,
+// but cannot manufacture or rewrite its actor identity.
+function readNormalizedR244CurrentViewerBinding(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState) || null;
 }
 
 function readNormalizedR244StatusFieldSnapshot(unit, field) {
@@ -1285,6 +1294,22 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     // Exact-response identity is a trust boundary for both public roster
     // observations and the optional private skill-inventory capability.
     SourceResponseIdentity.bindNormalizedR244State(normalizedState, payload);
+    const currentTurnRows = normalizedState.teams[normalizedState.turn.side]
+      .filter(unit => unit.key === normalizedState.turn.key);
+    if (currentTurnRows.length === 1) {
+      const currentTurnUnit = currentTurnRows[0];
+      R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.set(normalizedState, Object.freeze({
+        source: 'r244_same_response_turn_binding',
+        currentViewerTurnVerified: true,
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        unitKey: normalizedState.turn.key,
+        side: normalizedState.turn.side,
+        actorId: 'game-client:' + normalizedState.turn.side + ':'
+          + encodeURIComponent(currentTurnUnit.slot)
+      }));
+    }
     const effectActors = ['ally', 'enemy'].flatMap(side =>
       normalizedState.teams[side].map(unit => ({
         actorSide: unit.side,
@@ -1591,6 +1616,7 @@ module.exports = {
   createGameClientRuntimeSkillInventoryProvider,
   readNormalizedR244SourceFieldState,
   readNormalizedR244SkillInventoryObservation,
-  readNormalizedR244EffectMemberObservations
+  readNormalizedR244EffectMemberObservations,
+  readNormalizedR244CurrentViewerBinding
 };
 
