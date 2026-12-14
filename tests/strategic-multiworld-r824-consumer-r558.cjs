@@ -414,9 +414,10 @@ const originalReceipt = originalReceiptEntry.outcome.continuationReceipt;
 // The execution fingerprint intentionally excludes actionId. The exported
 // consumer must therefore verify that its caller-supplied candidate array still
 // reproduces the decision point's complete ordered candidate-set digest.
-const receiptCandidateIndex = rootCandidates.findIndex(action =>
-  String(action.actionId) === String(originalReceipt.rootCandidate.action.actionId));
-assert.notEqual(receiptCandidateIndex, -1);
+const receiptCandidateHandle = originalReceipt.rootCandidate.candidateHandle;
+assert.match(receiptCandidateHandle, /^candidate:\\d+$/);
+const receiptCandidateIndex = Number(receiptCandidateHandle.slice('candidate:'.length));
+assert.ok(receiptCandidateIndex >= 0 && receiptCandidateIndex < rootCandidates.length);
 const alteredVerifiedRootActions = rootCandidates.map((action, index) =>
   index === receiptCandidateIndex
     ? { ...action, actionId: String(action.actionId) + ':changed-after-verification' }
