@@ -292,6 +292,32 @@ function resolveAegisCast(world) {
   assert.equal(Object.getOwnPropertyDescriptor(laterRecipient, 'aegisProtections').writable, false);
 }
 
+{
+  // A prepared batch may be held while other event work runs. If a later
+  // recipient's destination changes before commit, revalidate every member
+  // before writing the first recipient.
+  const world = cloneWorld('aegis-stale-later-recipient-destination');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  const before = structuredClone(world.units);
+  const batch = SourceEffects.prepareAegisProtectionBatch(
+    [firstRecipient, laterRecipient],
+    world.protector,
+    { sacredOathExtended: false }
+  );
+  Object.defineProperty(laterRecipient, 'aegisProtections', {
+    value: [], enumerable: true, configurable: false, writable: false
+  });
+  assert.throws(() => batch.commit(),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.recipientId === String(laterRecipient.id),
+    'the whole recipient batch must revalidate a later write destination before commit');
+  assert.deepEqual(world.units, before,
+    'a stale later destination must not permit the first recipient to receive a partial grant');
+  assert.deepEqual(firstRecipient.aegisProtections, []);
+  assert.deepEqual(laterRecipient.aegisProtections, []);
+}
+
 function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
 }
