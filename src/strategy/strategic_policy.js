@@ -2121,15 +2121,19 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
       previousUtility = utility;
     }
   }
+  // Median utility and rank are scalar summaries, so reuse one scratch
+  // buffer rather than allocating two typed arrays for every root candidate.
+  // Each call overwrites every cell before sorting; no sorted data is retained.
+  const medianScratch = new Float64Array(cellCount);
   const medianColumn = (buffer, candidateIndex) => {
-    const column = new Float64Array(cellCount);
     const offset = candidateIndex * cellCount;
     for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
-      column[cellIndex] = buffer[offset + cellIndex];
+      medianScratch[cellIndex] = buffer[offset + cellIndex];
     }
-    column.sort();
+    medianScratch.sort();
     const middle = Math.floor(cellCount / 2);
-    return cellCount % 2 ? column[middle] : (column[middle - 1] + column[middle]) / 2;
+    return cellCount % 2
+      ? medianScratch[middle] : (medianScratch[middle - 1] + medianScratch[middle]) / 2;
   };
   const rankedCandidates = Array.from({ length: candidateCount }, (_, candidateIndex) => {
     const offset = candidateIndex * cellCount;
