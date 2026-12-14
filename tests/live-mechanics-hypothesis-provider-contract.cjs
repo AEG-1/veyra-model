@@ -222,9 +222,26 @@ assert.deepEqual(
 
 const differentSkill = structuredClone(eventEvidence);
 differentSkill.supportObservations[0].skill.name = 'Blessed Recovery';
-assert.equal(buildLiveMechanicsHypothesisSet({
+const unrelatedSupportSet = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: differentSkill
-}), null, 'unrelated support skills do not produce Aegis worlds');
+});
+assert.ok(unrelatedSupportSet,
+  'an unrelated support event does not manufacture Aegis worlds or erase the independent Party AP gap');
+assert.equal(unrelatedSupportSet.coverage.hypothesisGroupCount, 0);
+assert.equal(unrelatedSupportSet.coverage.generatedScenarioCount, 1);
+assert.equal(unrelatedSupportSet.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(unrelatedSupportSet.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.disposition, row.evidenceRefs
+]), [[
+  'Party AP reapplication',
+  'current_roster_baseline_unresolved',
+  ['live-response:7001:turn:4:roster']
+]], 'only the independent Party AP baseline remains explicitly unresolved');
+assert.deepEqual(
+  unrelatedSupportSet.scenarios[0].initialState.find(unit => unit.id === 'warrior-2').aegisProtections,
+  undefined,
+  'an unrelated support event cannot invent an Aegis recipient ledger'
+);
 
 const gapped = structuredClone(eventEvidence);
 gapped.cursor.status = 'response_batch_has_cursor_gaps';
