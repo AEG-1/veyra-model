@@ -316,6 +316,78 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(Object.hasOwn(row, 'attack_core_effective'), false);
 }
 
+// One row snapshot binds structural identity, public HP/tokens, statuses and
+// combat stats even when a hostile prototype trap mutates the raw row after the
+// own-descriptor map has been captured. No projection may mix pre/post values.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  Object.assign(raw, {
+    hp: 88, tokens: 0, tokens_max: 40, attack_core_effective: 135,
+    effects: [{ key: 'poison', kind: 'debuff', turns: 2 }]
+  });
+  const originalPrototype = Object.getPrototypeOf(raw);
+  const descriptorReads = Object.create(null);
+  let prototypeReads = 0;
+  const tracked = ['key', 'hp', 'tokens', 'tokens_max', 'attack_core_effective', 'effects'];
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (tracked.includes(property)) {
+        descriptorReads[property] = (descriptorReads[property] || 0) + 1;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    },
+    getPrototypeOf(target) {
+      prototypeReads += 1;
+      // This is a permitted hostile re-entrant mutation. All own descriptors
+      // were already captured; emitted state must remain on the pre-mutation row.
+      target.key = 'mutated-actor';
+      target.hp = 999;
+      target.tokens = 12;
+      target.tokens_max = 80;
+      target.attack_core_effective = 999;
+      target.effects[0].turns = 9;
+      return Reflect.getPrototypeOf(target);
+    }
+  });
+
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.side === 'ally');
+  assert.equal(prototypeReads, 1);
+  for (const field of tracked) {
+    assert.equal(descriptorReads[field], 1, field + ' must be captured exactly once per row');
+  }
+  assert.equal(actor.unitKey, 'synthetic-actor');
+  assert.equal(actor.fields.hp, 88);
+  assert.equal(actor.fieldStates.hp, 'number_positive');
+  assert.equal(actor.fields.tokens, 0);
+  assert.equal(actor.tokenFieldStates.tokens, 'number_zero');
+  assert.equal(actor.fields.tokensMax, 40);
+  assert.equal(actor.tokenFieldStates.tokensMax, 'number_positive');
+  assert.equal(actor.combatStatValues.attack_core_effective, 135);
+  assert.equal(actor.combatStatFieldStates.attack_core_effective, 'number_positive');
+  assert.equal(actor.fieldStates.effects, 'nonempty_array');
+  assert.equal(Object.hasOwn(actor.fields, 'effects'), false,
+    'raw nested effects must be withheld for the R244 sanitized sidecar');
+  assert.equal(raw.key, 'mutated-actor');
+  assert.equal(raw.hp, 999);
+  assert.equal(raw.tokens, 12);
+  assert.equal(raw.attack_core_effective, 999);
+  assert.equal(raw.effects[0].turns, 9);
+}
+
+// A descriptor trap that cannot provide the row-wide descriptor snapshot fails
+// closed before a forged or partially captured actor can escape.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    ownKeys() { throw new Error('hostile own-key trap'); }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_UNIT_KEY_INVALID');
+}
+
 // Missing, null, zero and malformed direct-stat values remain distinct.
 {
   const source = makePayload({});
