@@ -887,6 +887,7 @@ async function main() {
       };
     },
     createGameClientAutoPlayer(options) {
+      diagnosticOnResult=options.onResult;
       return {
         start() {
           void options.transport.readBattleState(7001, 12).catch(options.onError);
@@ -1021,6 +1022,7 @@ async function main() {
 
   let diagnosticClock=2000;
   let submitCalls=0;
+  let diagnosticOnResult=null;
   const diagnosticKillSwitch = createTestKillSwitch();
   let ownedLegalProviderCalls=0;
   const diagnosticEngineApi = {
@@ -1108,6 +1110,34 @@ async function main() {
                       rankRange:{best:2,worst:4}
                     }))
                   ]
+                },
+                multiWorldPlanner:{
+                  schema:'veyra.strategic_move.multi_world_policy_evaluation.r558.v2',
+                  aggregation:'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+                  probabilitiesAssigned:false,
+                  worldInventoryComplete:true,
+                  stateWorldCount:2,
+                  worldKnownness:[
+                    {worldId:'private-world-id-1',knownnessSha256:'a'.repeat(64)},
+                    {worldId:'private-world-id-2',knownnessSha256:'b'.repeat(64)}
+                  ],
+                  opponentPolicyCount:3,
+                  completedCellCount:6,
+                  expectedCellCount:6,
+                  candidateOutcomeCount:12,
+                  workBudget:{maxCells:256,maxCandidateOutcomes:131072,maxRootCandidates:512},
+                  gridComplete:true,
+                  missingCellKeys:[],
+                  horizonPlies:4,
+                  beliefProviderIdentity:{id:'private-provider-id',configSha256:'private-provider-config'},
+                  simulatorIdentity:{id:'private-simulator-id',configSha256:'private-simulator-config'},
+                  utilityEvaluatorIdentity:{id:'private-evaluator-id',configSha256:'private-evaluator-config'},
+                  recommendation:{
+                    status:'conditional_robust_candidate_over_enumerated_cells',
+                    candidateHandle:'candidate:99',
+                    liveSubmissionAuthorized:false,
+                    qualification:'private-qualification-detail'
+                  }
                 }
               },
               actorId:'private-actor-id',
@@ -1175,6 +1205,60 @@ async function main() {
     {status:'disabled',requestSent:false});
   assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
   assert.equal(diagnosticStatus.lastResult.localStateReadAgeMs,175);
+  assert.deepEqual({...diagnosticStatus.lastResult.multiWorldAnalysis},{
+    schema:'r558_v2',
+    aggregation:'maximin_over_enumerated_cells',
+    probabilitiesAssigned:false,
+    worldInventoryComplete:true,
+    stateWorldCount:2,
+    knownnessDigestWorldCount:2,
+    opponentPolicyCount:3,
+    completedCellCount:6,
+    expectedCellCount:6,
+    candidateOutcomeCount:12,
+    gridComplete:true,
+    missingCellCount:0,
+    horizonPlies:4,
+    recommendationStatus:'conditional_robust_candidate',
+    qualification:'research_only_unqualified',
+    liveSubmissionAuthorized:false
+  },'the browser retains bounded R558 world/policy coverage without identities or recommendation handles');
+  const serializedMultiWorldDiagnostics=JSON.stringify(diagnosticStatus)+JSON.stringify(reportedDiagnostics);
+  for (const secret of ['private-world-id-1','private-world-id-2','private-provider-id',
+    'private-simulator-id','private-evaluator-id','private-provider-config',
+    'private-simulator-config','private-evaluator-config','private-qualification-detail',
+    'candidate:99','a'.repeat(64),'b'.repeat(64)]) {
+    assert.equal(serializedMultiWorldDiagnostics.includes(secret),false,
+      'multi-world browser diagnostics exclude raw identities, digests and candidate handles');
+  }
+  assert.equal(diagnosticStatus.lastResult.multiWorldAnalysis.liveSubmissionAuthorized,false);
+
+  // Revoked provider proxies must degrade to unavailable diagnostics, not
+  // throw out of the browser host's result projection.
+  assert.equal(typeof diagnosticOnResult,'function');
+  const revokedPlanner=Proxy.revocable({}, {});
+  revokedPlanner.revoke();
+  diagnosticOnResult({
+    status:'shadow_only',
+    decision:{multiWorldPlanner:revokedPlanner.proxy}
+  });
+  assert.equal(diagnosticHost.getStatus().lastResult.multiWorldAnalysis,null,
+    'a revoked multi-world planner proxy is treated as unavailable');
+
+  const revokedWorldKnownness=Proxy.revocable([], {});
+  revokedWorldKnownness.revoke();
+  diagnosticOnResult({
+    status:'shadow_only',
+    decision:{
+      multiWorldPlanner:{
+        schema:'veyra.strategic_move.multi_world_policy_evaluation.r558.v2',
+        worldKnownness:revokedWorldKnownness.proxy
+      }
+    }
+  });
+  assert.equal(diagnosticHost.getStatus().lastResult.multiWorldAnalysis.knownnessDigestWorldCount,0,
+    'a revoked world-knownness array is treated as unavailable without breaking the summary');
+
   assert.deepEqual({...diagnosticStatus.lastResult.hypothesisAnalysis}, {
     status:'conditional_live_analysis',
     diagnosticCode:'not_observed',
@@ -1350,7 +1434,30 @@ async function main() {
                     scoreRange:{min:-0.5,max:0.1},
                     rankRange:{best:2,worst:3}
                   }
-                ]
+                ],
+                multiWorldPlanner:{
+                  schema:'veyra.strategic_move.multi_world_policy_evaluation.r558.v2',
+                  aggregation:'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+                  probabilitiesAssigned:false,
+                  worldInventoryComplete:false,
+                  stateWorldCount:3,
+                  worldKnownness:[
+                    {worldId:'private-synthetic-world',knownnessSha256:null}
+                  ],
+                  opponentPolicyCount:2,
+                  completedCellCount:5,
+                  expectedCellCount:6,
+                  candidateOutcomeCount:10,
+                  gridComplete:false,
+                  missingCellKeys:['private-missing-world-policy-cell'],
+                  horizonPlies:4,
+                  recommendation:{
+                    status:'withheld_robust_tie',
+                    candidateHandle:null,
+                    liveSubmissionAuthorized:false,
+                    qualification:'private-tie-detail'
+                  }
+                }
               }
             }
           });
@@ -1378,6 +1485,8 @@ async function main() {
   assert.equal(coverageDiagnosticHost.startShadow(),true);
   assert.equal(coverageDiagnosticCallbacks.length,3,
     'coverage and unresolved-outcome results reach the sanitized observer');
+  assert.equal(coverageDiagnosticCallbacks[0].multiWorldAnalysis,null,
+    'the browser does not invent a multi-world summary when the Engine did not supply one');
   const trustedCoverageStatus=coverageDiagnosticCallbacks[0].hypothesisAnalysis;
   assert.equal(trustedCoverageStatus.status,'incomplete_coverage');
   assert.equal(trustedCoverageStatus.diagnosticCode,'mechanics_coverage_incomplete',
@@ -1418,6 +1527,30 @@ async function main() {
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.scenarioScoreBasis,null,
     'caller-controlled score-basis strings are not reflected into browser diagnostics');
   const unresolvedOutcomeDiagnostics=coverageDiagnosticCallbacks[2];
+  assert.deepEqual({...unresolvedOutcomeDiagnostics.multiWorldAnalysis},{
+    schema:'r558_v2',
+    aggregation:'maximin_over_enumerated_cells',
+    probabilitiesAssigned:false,
+    worldInventoryComplete:false,
+    stateWorldCount:3,
+    knownnessDigestWorldCount:0,
+    opponentPolicyCount:2,
+    completedCellCount:5,
+    expectedCellCount:6,
+    candidateOutcomeCount:10,
+    gridComplete:false,
+    missingCellCount:1,
+    horizonPlies:4,
+    recommendationStatus:'withheld_robust_tie',
+    qualification:'research_only_unqualified',
+    liveSubmissionAuthorized:false
+  },'incomplete/tied world-policy coverage remains visible but never becomes a recommendation');
+  const unresolvedMultiWorldJson=JSON.stringify(unresolvedOutcomeDiagnostics);
+  for (const secret of ['private-synthetic-world','private-missing-world-policy-cell',
+    'private-tie-detail']) {
+    assert.equal(unresolvedMultiWorldJson.includes(secret),false,
+      'withheld multi-world diagnostics omit raw world and missing-cell identities');
+  }
   assert.equal(unresolvedOutcomeDiagnostics.selectedAction.status,'withheld_unresolved_outcome',
     'the host distinguishes safe policy abstention from a generic missing selection');
   assert.deepEqual({...unresolvedOutcomeDiagnostics.selectedAction},{
