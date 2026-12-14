@@ -796,6 +796,61 @@ assert.equal(
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount
 );
 
+// A caller-injected object is not an authenticated R419 prediction. In
+// particular, a fabricated high probability and plausible-looking calibration
+// metadata must not be surfaced as an available forecast or affect ranking.
+const fabricatedContinuationForecast = {
+  schema: 'veyra.wpr.candidate_continuation_forecast.r419.v999',
+  probability: 0.999,
+  rawProbability: 0.999,
+  calibrationKind: 'cluster_cross_fitted_platt',
+  modelSha256: DIGEST('f'),
+  calibrationSha256: DIGEST('e')
+};
+const unvalidatedEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: {
+    evaluation: result.evaluation,
+    diagnostics: result.diagnostics,
+    receiptIssuer: Ensemble
+  },
+  candidateContinuationWprEvaluator: () => fabricatedContinuationForecast
+});
+const unvalidatedWpr = unvalidatedEvaluatorDecision.multiWorldPlanner.candidateContinuationWpr;
+assert.equal(unvalidatedWpr.status, 'unvalidated_evaluator_output');
+assert.equal(unvalidatedWpr.evaluatedReceiptCount,
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.equal(unvalidatedWpr.availableForecastCount, 0);
+assert.equal(unvalidatedWpr.unvalidatedEvaluatorOutputCount,
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.ok(unvalidatedWpr.dispositions.every(row =>
+  row.status === 'unvalidated_evaluator_output'
+    && row.reasonCode === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
+    && !Object.hasOwn(row, 'forecast')),
+'a caller-provided probability must be discarded rather than exposed as an authenticated forecast');
+assert.equal(unvalidatedEvaluatorDecision.chosenAction.actionId,
+  consumerDecisionWithoutContinuationWpr.chosenAction.actionId);
+assert.deepEqual(
+  unvalidatedEvaluatorDecision.rankedActions.map(row => ({
+    actionId: row.action.actionId,
+    decisionScore: row.decisionScore,
+    utility: row.multiWorld.worstCaseUtility,
+    regret: row.multiWorld.worstCaseRegret,
+    rankRange: row.multiWorld.rankRange
+  })),
+  consumerDecisionWithoutContinuationWpr.rankedActions.map(row => ({
+    actionId: row.action.actionId,
+    decisionScore: row.decisionScore,
+    utility: row.multiWorld.worstCaseUtility,
+    regret: row.multiWorld.worstCaseRegret,
+    rankRange: row.multiWorld.rankRange
+  })),
+  'an unvalidated caller forecast is diagnostic-only and cannot change strategic utility, regret, ranking or action identity'
+);
+
 assert.equal(consumerDecision.chosenAction.actionId, consumerDecisionWithoutContinuationWpr.chosenAction.actionId,
   'continuation WPR model-unavailable diagnostics do not change the selected verified action');
 assert.deepEqual(
