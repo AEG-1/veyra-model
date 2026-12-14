@@ -195,37 +195,12 @@ const beliefProviderIdentity = {
 const worlds = scenarios.map((scenario, index) => {
   const worldId = index === 0
     ? 'r824-opponent-state-standard' : 'r824-opponent-state-heavy-gear';
-  const worldState = scenario.initialState;
-  const knownnessMap = {
-    fixtureScope: 'synthetic_test_only',
-    controlledActorProfile: 'synthetic_test_input',
-    opponentEquipment: 'simulator_assumption',
-    opponentPrivateSkillInventory: 'explicit_unknown'
-  };
-  const evidenceClass = 'simulator_assumption';
-  const evidenceRef = 'fixture://r824-opponent-state-world-' + index;
-  const evidenceSha256 = DIGEST(index === 0 ? 'a' : 'b');
-  const worldIdentity = {
-    worldId,
-    worldStateSha256: runner.hashJson(worldState),
-    evidenceClass,
-    evidenceRef,
-    evidenceSha256,
-    beliefProviderIdentity,
-    knownnessSha256: runner.hashJson(knownnessMap)
-  };
   return {
     worldId,
     scenario,
-    worldState,
-    worldStateSha256: worldIdentity.worldStateSha256,
-    knownnessMap,
-    knownnessSha256: worldIdentity.knownnessSha256,
-    worldIdentity,
-    provider: beliefProviderIdentity,
-    evidenceClass,
-    evidenceRef,
-    evidenceSha256
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824-opponent-state-world-' + index,
+    evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
   };
 });
 const legalActionProviderIdentity = {
@@ -287,9 +262,11 @@ assert.equal(result.diagnostics.performance.workload.completedCellCount, 4);
 assert.equal(result.diagnostics.simulatorIdentity.id, 'veyra-strategic-counterfactual-runner');
 assert.equal(result.diagnostics.simulatorIdentity.version, runner.SIMULATION_VERSION);
 assert.equal(result.evaluation.worldCells[0].beliefProviderIdentity.id, beliefProviderIdentity.id);
-assert.equal(result.evaluation.worldCells[0].knownnessSha256, worlds[0].knownnessSha256);
-assert.equal(result.evaluation.worldCells[0].worldStateSha256, worlds[0].worldStateSha256);
-assert.ok(result.evaluation.worldCells.every(cell => typeof cell.knownnessSha256 === 'string'));
+assert.equal(result.evaluation.worldCells[0].knownnessSha256, null);
+assert.ok(result.evaluation.worldCells.every(cell => cell.knownnessSha256 === null),
+  'synthetic Engine fixtures must not claim a source-derived #823 knownness digest');
+assert.equal(result.evaluation.worldCells[0].worldStateSha256,
+  runner.hashJson(worlds[0].scenario.initialState));
 assert.deepEqual(result.evaluation.worldCells[0].decisionCursor, decisionPointIdentity.decisionCursor);
 assert.ok(result.evaluation.worldCells.every(cell => cell.horizonPlies === 32));
 
