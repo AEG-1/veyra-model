@@ -8,9 +8,78 @@ const { skillBook } = __require('src/core/skill_rules.js');
 
 const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1';
 
+// R423 consumes R244's source-field provenance from the Engine roster. The
+// roster may come through a page-provided Engine-input adapter, so never use
+// ordinary property lookup for this evidence: an own/inherited accessor or a
+// Proxy get/has trap must not manufacture a source type or execute code.
+function inheritedSourceFieldDescriptorStatus(value, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(value);
+  } catch {
+    return 'uninspectable';
+  }
+  const visited = new Set();
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 32 || visited.has(prototype)) return 'uninspectable';
+    visited.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch {
+      return 'uninspectable';
+    }
+    if (descriptor) return 'inherited';
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch {
+      return 'uninspectable';
+    }
+  }
+  return 'absent';
+}
+
 function sourceFieldStateOf(unit, field) {
-  const value = unit?.sourceFieldStates?.[field];
-  return typeof value === 'string' && value.length ? value : 'missing';
+  if (!unit || typeof unit !== 'object') return 'uninspectable';
+
+  let sourceMapDescriptor;
+  try {
+    sourceMapDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  } catch {
+    return 'uninspectable';
+  }
+  if (!sourceMapDescriptor) {
+    return inheritedSourceFieldDescriptorStatus(unit, 'sourceFieldStates') === 'absent'
+      ? 'missing' : 'uninspectable';
+  }
+  if (!Object.prototype.hasOwnProperty.call(sourceMapDescriptor, 'value')) {
+    return 'uninspectable';
+  }
+
+  const sourceFieldStates = sourceMapDescriptor.value;
+  if (!sourceFieldStates || typeof sourceFieldStates !== 'object') return 'uninspectable';
+  try {
+    if (Array.isArray(sourceFieldStates)) return 'uninspectable';
+  } catch {
+    return 'uninspectable';
+  }
+
+  let fieldDescriptor;
+  try {
+    fieldDescriptor = Object.getOwnPropertyDescriptor(sourceFieldStates, field);
+  } catch {
+    return 'uninspectable';
+  }
+  if (!fieldDescriptor) {
+    return inheritedSourceFieldDescriptorStatus(sourceFieldStates, field) === 'absent'
+      ? 'missing' : 'uninspectable';
+  }
+  if (!Object.prototype.hasOwnProperty.call(fieldDescriptor, 'value')) return 'uninspectable';
+
+  const value = fieldDescriptor.value;
+  return typeof value === 'string' && value.length ? value : 'uninspectable';
 }
 
 function createReviveRecipientStateProjection({ roster, nativeIdToBattleKey, identity, side, skillName }) {
@@ -209,7 +278,7 @@ function createCurrentViewerR244TargetProviderR423({
       const mappedKey = id && Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, id)
         ? String(nativeIdToBattleKey[id] ?? '') : '';
       const live = mappedKey ? liveByKey.get(mappedKey) : null;
-      const hpSourceState = unit?.sourceFieldStates?.hp;
+      const hpSourceState = sourceFieldStateOf(unit, 'hp');
       const nativeHasHp = Object.prototype.hasOwnProperty.call(unit || {}, 'hp');
       // R244 may retain a normalized numeric projection for display when the
       // wire value is a numeric string, boolean or another coercible shape.
@@ -292,9 +361,9 @@ function createCurrentViewerR244TargetProviderR423({
       ? roster.filter(unit => String(unit.id) === actorId)
       : roster.filter(unit => String(unit.side) === targetSide && unit.slotVacant !== true);
     const incompleteTargetDomain = targetDomain.some(unit => {
-      const hpSourceState = unit?.sourceFieldStates?.hp;
+      const hpSourceState = sourceFieldStateOf(unit, 'hp');
       const hpHasNumericJsonType = hpSourceState === 'number_zero' || hpSourceState === 'number_positive';
-      const aliveSourceState = unit?.sourceFieldStates?.alive;
+      const aliveSourceState = sourceFieldStateOf(unit, 'alive');
       const aliveHasSupportedJsonType = [
         'boolean_true', 'boolean_false', 'number_zero', 'number_one'
       ].includes(aliveSourceState);
