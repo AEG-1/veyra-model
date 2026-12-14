@@ -8,19 +8,19 @@ const featureNames = ['signal'];
 
 const projectionNames = [
   'self_hp_fraction', 'recent_action_count_norm', 'last_action_damage_known',
-  'self_hp_x_incoming_damage_pressure'
+  'self_hp_x_incoming_damage_pressure', 'sequence_lag_1_actor_is_opponent'
 ];
 assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
-  [0.5, 0.25, 1, 0.1], projectionNames, 'identity_v1'
-), [0.5, 0.25, 1, 0.1]);
+  [0.5, 0.25, 1, 0.1, 1], projectionNames, 'identity_v1'
+), [0.5, 0.25, 1, 0.1, 1]);
 assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
-  [0.5, 0.25, 1, 0.1], projectionNames, 'state_only_ablation_v1'
-), [0.5, 0, 0, 0],
-'state-only ablation removes recent history, last-action and sequence-interaction inputs');
+  [0.5, 0.25, 1, 0.1, 1], projectionNames, 'state_only_ablation_v1'
+), [0.5, 0, 0, 0, 0],
+'state-only ablation removes aggregate and explicit ordered action-lag inputs');
 assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
-  [0.5, 0.25, 1, 0.1], projectionNames, 'sequence_only_ablation_v1'
-), [0, 0.25, 1, 0.1],
-'sequence-only ablation isolates recent history, last-action and temporal interaction inputs');
+  [0.5, 0.25, 1, 0.1, 1], projectionNames, 'sequence_only_ablation_v1'
+), [0, 0.25, 1, 0.1, 1],
+'sequence-only ablation retains aggregate and explicit ordered action-lag inputs');
 assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
   [0.5, -0.25], ['self_hp_fraction', 'recent_incoming_damage_momentum_norm'],
   'identity_plus_elementwise_squares_v1'
