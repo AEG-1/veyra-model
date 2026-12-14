@@ -18,7 +18,12 @@ function ownDataValue(record, key, label) {
   if (!record || typeof record !== 'object') {
     throw new TypeError(label + ' must be an object');
   }
-  const descriptor = Object.getOwnPropertyDescriptor(record, key);
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_reflectionError) {
+    throw new TypeError(label + '.' + key + ' descriptor inspection failed');
+  }
   if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
     throw new TypeError(label + '.' + key + ' must be an own data property');
   }
@@ -26,35 +31,43 @@ function ownDataValue(record, key, label) {
 }
 
 function validateReapplicationBaseline(baselineState, actorId) {
-  if (!Array.isArray(baselineState) || baselineState.length === 0) {
+  if (!Array.isArray(baselineState)) {
+    throw new TypeError('Party AP reapplication requires a nonempty baseline roster');
+  }
+  const length = ownDataValue(baselineState, 'length', 'baseline roster');
+  if (!Number.isSafeInteger(length) || length < 1) {
     throw new TypeError('Party AP reapplication requires a nonempty baseline roster');
   }
   const ids = new Set();
   const records = [];
-  for (let index = 0; index < baselineState.length; index += 1) {
-    if (!Object.prototype.hasOwnProperty.call(baselineState, index)) {
-      throw new TypeError('Party AP reapplication baseline roster must be dense');
-    }
-    const unit = baselineState[index];
+  for (let index = 0; index < length; index += 1) {
+    const unit = ownDataValue(baselineState, String(index), 'baseline roster');
     const id = ownDataValue(unit, 'id', 'baseline unit');
-    if (id == null || ids.has(String(id))) {
-      throw new TypeError('Party AP reapplication baseline requires unique unit ids');
+    if (typeof id !== 'string' || !id.trim() || ids.has(id)) {
+      throw new TypeError('Party AP reapplication baseline requires unique nonempty string unit ids');
     }
-    ids.add(String(id));
-    records.push({
-      unit,
-      id: String(id),
-      side: ownDataValue(unit, 'side', 'baseline unit'),
-      alive: ownDataValue(unit, 'alive', 'baseline unit'),
-      hp: ownDataValue(unit, 'hp', 'baseline unit')
-    });
+    ids.add(id);
+    const side = ownDataValue(unit, 'side', 'baseline unit');
+    if (side !== 'ally' && side !== 'enemy') {
+      throw new TypeError('Party AP reapplication baseline unit side must be canonical ally or enemy');
+    }
+    const alive = ownDataValue(unit, 'alive', 'baseline unit');
+    const hp = ownDataValue(unit, 'hp', 'baseline unit');
+    if (typeof alive !== 'boolean' || typeof hp !== 'number'
+        || !Number.isFinite(hp) || hp < 0) {
+      throw new TypeError('Party AP reapplication baseline unit life state is malformed for ' + id);
+    }
+    records.push({ unit, id, side, alive, hp });
   }
-  const actor = records.find(row => row.id === String(actorId));
-  if (!actor || actor.alive !== true || !(Number.isFinite(actor.hp) && actor.hp > 0)) {
+  if (typeof actorId !== 'string' || !actorId.trim()) {
+    throw new TypeError('Party AP reapplication actor id must be a nonempty string');
+  }
+  const actor = records.find(row => row.id === actorId);
+  if (!actor || actor.alive !== true || actor.hp <= 0) {
     throw new TypeError('Party AP reapplication actor must be a living baseline combatant');
   }
   const recipients = records.filter(row =>
-    row.side === actor.side && row.alive === true && Number.isFinite(row.hp) && row.hp > 0
+    row.side === actor.side && row.alive === true && row.hp > 0
   );
   if (recipients.length !== 5) {
     const error = new TypeError('R187 Party AP reapplication hypotheses require exactly five living same-side recipients');
@@ -71,7 +84,7 @@ function validateReapplicationBaseline(baselineState, actorId) {
     if (!Number.isFinite(armorPenBuff) || armorPenBuff < 0
         || !Number.isFinite(partyBuff) || partyBuff < 0 || partyBuff > armorPenBuff
         || !Number.isSafeInteger(turns) || turns < 0
-        || !(applierId === null || typeof applierId === 'string')
+        || !(applierId === null || (typeof applierId === 'string' && applierId.trim() !== ''))
         || typeof skip !== 'boolean') {
       throw new TypeError('Party AP reapplication baseline recipient state is malformed for ' + row.id);
     }
@@ -83,7 +96,7 @@ function validateReapplicationBaseline(baselineState, actorId) {
     throw error;
   }
   return {
-    actorId: String(actorId),
+    actorId,
     recipientIds: recipients.map(row => row.id),
     activeRecipientCount: activeRecipients
   };
@@ -173,18 +186,28 @@ function createPartyApReapplicationActionResolver(scenario) {
     }
     const actorId = String(ownDataValue(actor, 'id', 'Sanctified Breach actor'));
     const side = ownDataValue(actor, 'side', 'Sanctified Breach actor');
+    if (side !== 'ally' && side !== 'enemy') {
+      throw new TypeError('Sanctified Breach actor side must be canonical ally or enemy');
+    }
     const alive = ownDataValue(actor, 'alive', 'Sanctified Breach actor');
     if (alive !== true) throw new TypeError('Sanctified Breach hypothesis actor must be alive');
+    const stateLength = ownDataValue(state, 'length', 'Sanctified Breach hypothesis roster');
+    if (!Number.isSafeInteger(stateLength) || stateLength < 1) {
+      throw new TypeError('Sanctified Breach hypothesis roster must be nonempty');
+    }
     const recipients = [];
-    for (let index = 0; index < state.length; index += 1) {
-      if (!Object.prototype.hasOwnProperty.call(state, index)) {
-        throw new TypeError('Sanctified Breach hypothesis roster must be dense');
+    for (let index = 0; index < stateLength; index += 1) {
+      const unit = ownDataValue(state, String(index), 'Sanctified Breach hypothesis roster');
+      const unitSide = ownDataValue(unit, 'side', 'hypothesis combatant');
+      if (unitSide !== 'ally' && unitSide !== 'enemy') {
+        throw new TypeError('Sanctified Breach hypothesis combatant side must be canonical ally or enemy');
       }
-      const unit = state[index];
-      if (ownDataValue(unit, 'side', 'hypothesis combatant') !== side) continue;
-      if (ownDataValue(unit, 'alive', 'hypothesis combatant') !== true) continue;
+      const unitAlive = ownDataValue(unit, 'alive', 'hypothesis combatant');
       const hp = ownDataValue(unit, 'hp', 'hypothesis combatant');
-      if (Number.isFinite(hp) && hp > 0) recipients.push(unit);
+      if (typeof unitAlive !== 'boolean' || typeof hp !== 'number' || !Number.isFinite(hp) || hp < 0) {
+        throw new TypeError('Sanctified Breach hypothesis combatant life state is malformed');
+      }
+      if (unitSide === side && unitAlive === true && hp > 0) recipients.push(unit);
     }
     if (recipients.length !== 5 || recipients.every(unit => String(ownDataValue(unit, 'id', 'recipient')) !== actorId)) {
       throw new TypeError('Sanctified Breach hypothesis recipient partition must be five living same-side combatants including its actor');
