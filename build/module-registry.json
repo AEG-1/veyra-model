@@ -431,8 +431,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 97995,
-      "sha256": "b8b9e9f93442bcd5722c1b51c0330b4aced8cc6354ef706e3d78dd50e7afb4fc",
+      "bytes": 103036,
+      "sha256": "9a6cac57e3769739ea39fa7b0bf2b82ce6a3d34a3aa952e7b8bddb34c6166d18",
       "added": true
     },
     {
@@ -612,8 +612,8 @@
       "id": "training/wpr/candidate_continuation_wpr_model.js",
       "oldId": null,
       "type": "js",
-      "bytes": 20552,
-      "sha256": "71423237888f6fa57d6b26b086b0881eb2bb2d7e2412fc99e9a73166e79f315f",
+      "bytes": 37629,
+      "sha256": "a3c78d48698a1923da760270cb74d7e1644a93a3cd182be1b0e2079d09b0f6eb",
       "added": true
     },
     {
