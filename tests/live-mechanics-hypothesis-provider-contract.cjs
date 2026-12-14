@@ -1150,6 +1150,11 @@ for (const { name, observation } of rejectedStatusRows) {
   assert.deepEqual(withoutPartyApCoverage(accessorSet), [],
     'an accessor-backed Poison operand is not promoted into a mechanic candidate');
   assert.equal(getterCalls, 0);
+  const safeRecipient = accessorSet.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
+  assert.equal(Object.hasOwn(safeRecipient, 'poisonTurns'), false,
+    'the scenario baseline omits the rejected getter-backed status operand');
+  assert.equal(safeRecipient.sourceFieldStates.poisonTurns, 'accessor',
+    'the safe baseline retains the source knownness label without retaining the getter');
 }
 
 // A missing, accessor-backed or inconsistent producer field-state map is not
