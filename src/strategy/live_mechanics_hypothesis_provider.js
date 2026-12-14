@@ -188,7 +188,7 @@ function buildLiveMechanicsHypothesisSet({
   const unmodeledByMechanicRecipient = new Map();
   function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
     disposition = 'unbounded_application_or_refresh_clock') {
-    const key = mechanic + ':' + recipientId;
+    const key = mechanic + ':' + recipientId + ':' + disposition;
     let unmodeled = unmodeledByMechanicRecipient.get(key);
     if (!unmodeled) {
       unmodeled = {
@@ -200,9 +200,6 @@ function buildLiveMechanicsHypothesisSet({
         evidenceRefs: []
       };
       unmodeledByMechanicRecipient.set(key, unmodeled);
-    } else if (unmodeled.disposition !== disposition) {
-      // Do not merge contradictory uncertainty classes under one event bucket.
-      return false;
     }
     if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
     const evidenceRef = liveRef(matchId, logId);
