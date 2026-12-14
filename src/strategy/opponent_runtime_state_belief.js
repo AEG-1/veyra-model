@@ -5,7 +5,7 @@ const { sha256Hex } = __require('src/core/sha256.js');
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
 const PROVIDER_VERSION = '1.11.0';
 const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.11.0';
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.5.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',

@@ -11,6 +11,7 @@ const { extractLiveCombatStatObservationsResearch246 } =
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   BELIEF_SCHEMA,
+  FEATURE_SCHEMA,
   ENGINE_PROFILE_FIELDS,
   buildOpponentRuntimeStateBelief,
   projectOpponentRuntimeStateFeatures
@@ -1140,6 +1141,12 @@ function makeBelief(source, options = {}) {
   wrongTypeSource.teams.enemy.players_by_num['1'].effects = { key: 'poison' };
   assert.equal(makeBelief(wrongTypeSource).opponents.find(row => row.ref === 'enemy:1')
     .publicState.effects.knownness, 'malformed_array_type');
+}
+
+{
+  const featureProjection = projectOpponentRuntimeStateFeatures(makeBelief(payload()));
+  assert.equal(featureProjection.schema, FEATURE_SCHEMA);
+  assert.equal(featureProjection.schema, 'veyra.opponent_runtime_state_features.v1.5.0');
 }
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
