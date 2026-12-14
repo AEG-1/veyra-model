@@ -497,6 +497,74 @@ async function main() {
   assert.equal(optionProxyErrors[0]?.code,'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID');
   optionProxyHost.stop();
 
+  // Start snapshots must not retain Object.prototype as a live resolver
+  // source. A page script can mutate that prototype after the context is read.
+  let inheritedResolverCalls = 0;
+  const inheritedSlashResolver = () => { inheritedResolverCalls += 1; };
+  Object.defineProperty(Object.prototype,'Slash',{
+    value:inheritedSlashResolver, configurable:true, enumerable:false, writable:true
+  });
+  function captureStartConfiguration(startContext) {
+    let captured = null;
+    const isolatedEngineApi = new Proxy(engineApi, {
+      get(target,key,receiver) {
+        if (key === 'createGameClientAutoPlayer') {
+          return options => {
+            captured = {
+              actionResolvers:options.actionResolvers,
+              strategyOptions:options.strategyOptions
+            };
+            return { start:() => true, stop:() => true, tickNow:() => true };
+          };
+        }
+        return Reflect.get(target,key,receiver);
+      }
+    });
+    const isolatedHost = createVeyraBrowserShadowHost({
+      engineApi:isolatedEngineApi, locationRef:{href:pageHref}, URLCtor:URL,
+      URLSearchParamsCtor:URLSearchParams,
+      fetchImpl:async()=>{ throw new Error('the stubbed poller must not issue a request'); },
+      getStartContext:()=>startContext,
+      setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock
+    });
+    assert.equal(isolatedHost.startShadow(),true,
+      'a valid Start context creates an Engine poller with detached configuration');
+    isolatedHost.stop();
+    return captured;
+  }
+  try {
+    const defaultConfiguration = captureStartConfiguration(startContextBase());
+    assert.ok(defaultConfiguration);
+    assert.equal(Object.getPrototypeOf(defaultConfiguration.actionResolvers),null,
+      'the absent action-resolver default is null-prototype');
+    assert.equal(Object.getPrototypeOf(defaultConfiguration.strategyOptions),null,
+      'the absent strategy-options default is null-prototype');
+    assert.equal(defaultConfiguration.actionResolvers.Slash,undefined,
+      'an inherited skill-name resolver cannot enter the default action configuration');
+
+    const ownedResolver = () => 'owned';
+    const suppliedConfiguration = captureStartConfiguration({
+      ...startContextBase(),
+      actionResolvers:{ Heal:ownedResolver },
+      strategyOptions:{ mode:'conservative' }
+    });
+    assert.ok(suppliedConfiguration);
+    assert.equal(Object.getPrototypeOf(suppliedConfiguration.actionResolvers),null,
+      'a supplied action-resolver snapshot has no Object.prototype');
+    assert.equal(Object.getPrototypeOf(suppliedConfiguration.strategyOptions),null,
+      'a supplied strategy-options snapshot has no Object.prototype');
+    assert.equal(suppliedConfiguration.actionResolvers.Slash,undefined,
+      'a poisoned Object.prototype resolver is unavailable after supplied config snapshot');
+    assert.strictEqual(suppliedConfiguration.actionResolvers.Heal,ownedResolver,
+      'an explicitly owned action resolver remains available');
+    assert.equal(suppliedConfiguration.strategyOptions.mode,'conservative',
+      'an explicitly owned strategy option remains available');
+    assert.equal(inheritedResolverCalls,0,
+      'no inherited Object.prototype resolver is invoked during Start or Stop');
+  } finally {
+    delete Object.prototype.Slash;
+  }
+
   let receivedStartOptions = null;
   const host = createVeyraBrowserShadowHost({
     engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
