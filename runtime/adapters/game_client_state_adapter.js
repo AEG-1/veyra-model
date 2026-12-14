@@ -3,6 +3,7 @@
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
+const { sha256Hex } = __require("src/core/sha256.js");
 
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
@@ -1368,10 +1369,6 @@ function createGameClientRuntimeSkillInventoryProvider({
         pageUserId: String(pageUserId), meUserId: normalized.me.userId
       });
     }
-    const skillNames = normalized.me.skills.map(skill => skill.name);
-    if (new Set(skillNames).size !== skillNames.length) {
-      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS', 'duplicate display names cannot be projected into the native name-only inventory contract', { skillNames });
-    }
     if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true) {
       fail('GAME_CLIENT_VIEWER_NOT_CURRENT_ALIVE_ACTOR', 'server-returned me.skills can only be bound to the living current account turn owner', {
         decision: normalized.decision, alive: normalized.me.alive
@@ -1387,10 +1384,62 @@ function createGameClientRuntimeSkillInventoryProvider({
         mappedBattleKey: mappedBattleKey == null ? null : String(mappedBattleKey), turnKey: normalized.turn.key
       });
     }
+
+    // The inventory exposed to Native comes only from the normalizer-owned
+    // WeakMap capability for this exact normalized response object. Rebuilding
+    // a names-only list here would discard the response cursor and the
+    // descriptor/source-knownness distinctions needed by downstream audits.
+    const inventoryObservation = readNormalizedR244SkillInventoryObservation(normalized);
+    if (!inventoryObservation
+        || inventoryObservation.schemaVersion !== '1.0.0'
+        || inventoryObservation.source !== 'r244_normalized_me_skills'
+        || inventoryObservation.sourceEndpoint !== 'pvp_battle_state.php'
+        || inventoryObservation.sourcePath !== 'me.skills'
+        || inventoryObservation.temporalScope !== 'current_same_response_actor_inventory'
+        || String(inventoryObservation.matchId) !== String(normalized.match.matchId)
+        || inventoryObservation.turnNo !== normalized.match.turnNo
+        || inventoryObservation.lastLogId !== normalized.stream.lastLogId
+        || inventoryObservation.actorUnitKey !== normalized.turn.key
+        || inventoryObservation.actorSide !== normalized.turn.side
+        || !Array.isArray(inventoryObservation.skills)) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_CAPABILITY_INVALID',
+        'R244 current-viewer inventory must be the normalizer-owned same-response capability');
+    }
+    const skillNames = inventoryObservation.skills.map(skill => skill.name);
+    const normalizedSkillNames = normalized.me.skills.map(skill => skill.name);
+    if (new Set(skillNames).size !== skillNames.length) {
+      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS',
+        'duplicate display names cannot be projected into the native name-only inventory contract', { skillNames });
+    }
+    if (skillNames.length !== normalizedSkillNames.length
+        || skillNames.some((name, index) => name !== normalizedSkillNames[index])) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_SNAPSHOT_MISMATCH',
+        'R244 normalizer-owned skill descriptors must exactly match the same normalized response inventory');
+    }
+    const sourceObservationCore = {
+      schemaVersion: inventoryObservation.schemaVersion,
+      source: inventoryObservation.source,
+      sourceEndpoint: inventoryObservation.sourceEndpoint,
+      sourcePath: inventoryObservation.sourcePath,
+      temporalScope: inventoryObservation.temporalScope,
+      bindingStatus: 'r244_current_page_account_living_turn_owner',
+      matchId: inventoryObservation.matchId,
+      turnNo: inventoryObservation.turnNo,
+      lastLogId: inventoryObservation.lastLogId,
+      actorUnitKey: inventoryObservation.actorUnitKey,
+      actorSide: inventoryObservation.actorSide,
+      sourceFieldState: inventoryObservation.sourceFieldState,
+      skills: inventoryObservation.skills.map((skill, index) => ({ index, ...skill }))
+    };
+    const sourceObservation = freezeNormalizedSnapshot({
+      ...sourceObservationCore,
+      inventoryRevision: sha256Hex(JSON.stringify(sourceObservationCore))
+    });
     return {
       complete: true,
-      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors are same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
-      skillNames
+      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors and source-field states are normalizer-owned same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
+      skillNames,
+      sourceObservation
     };
   };
 }
