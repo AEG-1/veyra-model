@@ -364,6 +364,25 @@ assert.deepEqual(validatedWprContinuation.continuationPolicyIdentity, {
 }, 'R419 continuation rows get their controlled-side policy only from the R824 receipt rollout configuration');
 assert.equal(wprExpectedBindings.rolloutConfiguration.continuationPolicy,
   'actor_observable_policy');
+const missingPolicyIdentityConfiguration = {
+  ...wprExpectedBindings.rolloutConfiguration,
+  continuationPolicy: 'material_baseline',
+  continuationPolicyIdentity: null
+};
+const missingPolicyIdentityReceipt = {
+  ...wprContinuationEntry.outcome.continuationReceipt,
+  rolloutConfiguration: missingPolicyIdentityConfiguration
+};
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: missingPolicyIdentityReceipt,
+  expectedBindings: {
+    ...wprExpectedBindings,
+    rolloutConfiguration: missingPolicyIdentityConfiguration,
+    rolloutConfigurationSha256: runner.hashJson(missingPolicyIdentityConfiguration)
+  },
+  receiptValidator: candidate => candidate
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE',
+'R419 refuses v3 receipts without a versioned controlled-actor policy identity even when the replacement rollout digest is self-consistent');
 
 
 // The training-row boundary must unwrap and validate the continuation
