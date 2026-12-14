@@ -34,7 +34,7 @@ function fighter(id, side, position, attackEquipment, hp) {
     retaliationCritChance: 0,
     retaliationCritMultiplier: 1,
     evadeChance: 0,
-    attackCore: 1000,
+    attackCore: 10000,
     attackEquipment,
     petAttackContribution: 0,
     defenseCore: 5,
@@ -53,8 +53,8 @@ function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
   for (let position = 1; position <= 5; position += 1) {
     const allyId = 'ally-paladin-' + position;
     const enemyId = 'enemy-paladin-' + position;
-    const allyHp = position <= 2 ? 5000 + position * 100 : 0;
-    const enemyHp = position <= 3 ? 5500 + position * 100 + enemyHpOffset : 0;
+    const allyHp = position <= 2 ? 80 + position * 10 : 0;
+    const enemyHp = position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
 
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
     initialState.push(fighter(enemyId, 'enemy', position, enemyAttackEquipment, enemyHp));
