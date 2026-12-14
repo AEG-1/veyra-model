@@ -336,8 +336,10 @@ function makePayload(formula, kind = 'attack') {
         descriptorReads[property] = (descriptorReads[property] || 0) + 1;
       }
       if (property === 'key') {
-        // Key is deliberately last in the capture order. This successful trap
-        // mutates fields only after their descriptors have already been read.
+        // Prove every other tracked row field was captured before this
+        // successful key descriptor trap can mutate the backing row.
+        assert.ok(tracked.filter(field => field !== 'key')
+          .every(field => descriptorReads[field] === 1));
         target.hp = 777;
         target.tokens = 11;
         target.tokens_max = 90;
