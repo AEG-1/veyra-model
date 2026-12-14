@@ -1623,12 +1623,9 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(planned.chosenDecisionBasis, 'robust_maximin_across_state_policy_worlds');
   assert.equal(planned.multiWorldPlanner.completedCellCount, 4);
   assert.equal(planned.rankedActions.every(row => row.multiWorld), true);
-  assert.equal(planned.rankedActions.every(row =>
-    row.action.candidateHandle === row.multiWorld.candidateHandle), true,
-  'each report action carries the same stable candidate handle as its multi-world utility summary');
-  assert.equal(planned.chosenAction.candidateHandle,
-    planned.multiWorldPlanner.chosenCandidateHandle,
-    'chosenAction is bound to the candidate handle selected by the multi-world evaluator');
+  assert.deepEqual(planned.chosenAction, planned.rankedActions.find(row =>
+    row.multiWorld.candidateHandle === planned.multiWorldPlanner.chosenCandidateHandle).action,
+  'chosenAction is the exact action attached to the report selected by multi-world candidate identity');
   assert.equal(planned.rankedActions[0].localDecisionScoreBeforeMultiWorld, null);
   assert.equal(planned.rankedActions[0].search.status, 'consumed_precomputed_multi_world_rollout_cells');
   assert.equal(rootStateWprCalls, 1);
@@ -1759,9 +1756,8 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     stateWprEvaluation: makeStateWprEvaluation()
   });
   assert.equal(integratedWorldDecision.chosenAction.actionId, 'r558-candidate-a');
-  assert.equal(integratedWorldDecision.chosenAction.candidateHandle, 'candidate:0');
-  assert.equal(integratedWorldDecision.rankedActions.every(row =>
-    row.action.candidateHandle === row.multiWorld.candidateHandle), true);
+  assert.deepEqual(integratedWorldDecision.chosenAction, integratedWorldDecision.rankedActions.find(row =>
+    row.multiWorld.candidateHandle === integratedWorldDecision.multiWorldPlanner.chosenCandidateHandle).action);
   assert.equal(integratedWorldDecision.multiWorldPlanner.chosenCandidateHandle, 'candidate:0');
   assert.equal(integratedWorldDecision.multiWorldPlanner.probabilitiesAssigned, false);
   assert.equal(integratedWorldDecision.stateWpr.status, 'aligned_conditional_world_wpr');
