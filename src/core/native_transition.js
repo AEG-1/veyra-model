@@ -14,7 +14,8 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateManaShieldLayerState, validateDivineBarrierLayerState, validateRunicMomentumLayerState,
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
-  inspectShieldLedger, validateAegisProtectionState, advanceAegisProtectionAction, validateTauntState } = __require("src/core/effects.js");
+  inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
+  advanceAegisProtectionAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
@@ -839,8 +840,26 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       validateResolverMutation(resolverBefore, output.afterState, output, action, token);
       // Aegis is source-action-owned: even a non-attack action by the protector
       // consumes one unit of its remaining protection duration after the action.
-      const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
-      if (aegisExpired.length) output.aegisExpired = aegisExpired;
+      // Resolver outputs are detached simulation records, not Engine-branded
+      // participants. Only when a ledger exists do we take a private plain-data
+      // Engine snapshot, brand that graph, and advance/commit its expiry state.
+      // A non-Aegis partial scenario stays on its existing path.
+      const hasAegisLedger = output.afterState.some(unit => {
+        const descriptor = unit && typeof unit === 'object'
+          ? Object.getOwnPropertyDescriptor(unit, 'aegisProtections') : null;
+        if (!descriptor) return false;
+        if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          validateAegisProtectionState(unit);
+        }
+        if (descriptor.value == null) return false;
+        if (!Array.isArray(descriptor.value)) validateAegisProtectionState(unit);
+        return descriptor.value.length > 0;
+      });
+      if (hasAegisLedger) {
+        output.afterState = cloneAegisEngineOwnedCombatants(output.afterState);
+        const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
+        if (aegisExpired.length) output.aegisExpired = aegisExpired;
+      }
       if (!Array.isArray(output.uncertainty)) {
         uncertainty.push(`resolver uncertainty ledger missing:${action.skill.name}`);
       } else uncertainty = output.uncertainty.slice();
