@@ -1056,34 +1056,68 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     'a Burn application clears the pending one-action penalty latch');
 }
 
-// Malformed or ambiguous status rows remain excluded; no duration value
-// generates a status counter world, while independent Party AP roster coverage
-// remains explicitly unknown.
-for (const invalid of [
-  { ...poisonObservation, effect: 'poison' },
-  { ...poisonObservation, durationFullTurns: '2' },
-  { ...poisonObservation, durationFullTurns: 0 },
-  { ...poisonObservation, temporalScope: 'current_remaining_status' },
-  { ...bleedObservation, effectSource: { status: 'ambiguous_multiple_fields' } },
-  { ...bleedObservation, target: { key: 'unmapped:target', side: 'ally' } }
-]) {
+// Status observation negatives deliberately distinguish an ignored
+// unknown/out-of-scope row (which leaves the independent Party AP baseline
+// diagnostic) from malformed duration, ambiguous field provenance or an
+// unmapped participant identity (which reject the observation batch).
+const ignoredStatusRows = [
+  {
+    name: 'unknown effect label',
+    observation: { ...poisonObservation, effect: 'poison' }
+  },
+  {
+    name: 'out-of-scope temporal row',
+    observation: { ...poisonObservation, temporalScope: 'current_remaining_status' }
+  }
+];
+for (const { name, observation } of ignoredStatusRows) {
   const result = buildLiveMechanicsHypothesisSet({
     ...input,
     eventEvidence: {
       ...poisonEvidence,
-      cursor: { ...poisonEvidence.cursor, lastLogId: invalid.logId },
-      logRows: [{ logId: invalid.logId, kind: 'status', hasDetails: true, hasFormula: true }],
-      effectObservations: [invalid]
+      cursor: { ...poisonEvidence.cursor, lastLogId: observation.logId },
+      logRows: [{ logId: observation.logId, kind: 'status', hasDetails: true, hasFormula: true }],
+      effectObservations: [observation]
     }
   });
-  assert.ok(result,
-    'malformed or unbound status observations are quarantined without erasing independent Party AP roster coverage');
+  assert.ok(result, name + ' does not erase independent Party AP roster coverage');
   assert.equal(result.coverage.hypothesisGroupCount, 0);
   assert.equal(result.coverage.generatedScenarioCount, 1);
   assert.deepEqual(withoutPartyApCoverage(result), [],
-    'malformed or unbound status evidence creates no Poison/Bleed mechanic candidate');
+    name + ' creates no Poison/Bleed mechanic candidate');
   assert.equal(result.coverage.mechanicCoverageComplete, false);
   assert.equal(result.coverage.probabilitiesAssigned, false);
+}
+
+const rejectedStatusRows = [
+  {
+    name: 'string duration',
+    observation: { ...poisonObservation, durationFullTurns: '2' }
+  },
+  {
+    name: 'zero duration',
+    observation: { ...poisonObservation, durationFullTurns: 0 }
+  },
+  {
+    name: 'ambiguous effect source',
+    observation: { ...bleedObservation, effectSource: { status: 'ambiguous_multiple_fields' } }
+  },
+  {
+    name: 'unmapped target identity',
+    observation: { ...bleedObservation, target: { key: 'unmapped:target', side: 'ally' } }
+  }
+];
+for (const { name, observation } of rejectedStatusRows) {
+  const result = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: {
+      ...poisonEvidence,
+      cursor: { ...poisonEvidence.cursor, lastLogId: observation.logId },
+      logRows: [{ logId: observation.logId, kind: 'status', hasDetails: true, hasFormula: true }],
+      effectObservations: [observation]
+    }
+  });
+  assert.equal(result, null, name + ' must reject the malformed/unbound status observation');
 }
 
 
