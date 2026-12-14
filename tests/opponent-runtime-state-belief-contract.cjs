@@ -456,7 +456,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(e1Conditional.probability, null);
   assert.equal(e1Conditional.probabilityStatus, 'uncalibrated_not_assigned');
   assert.ok(e1Conditional.exchangeFieldEvidence.petDefenseContribution.sourcePath
-    .endsWith('.defense.pet.contribution'));
+    .endsWith('.pet_defense_contribution'));
   assert.equal(e1Conditional.exchangeFieldEvidence.petDefenseContribution.logId, 4);
   assert.equal(e1Conditional.exchangeFieldEvidence.petDefenseContribution.role, 'target');
 
