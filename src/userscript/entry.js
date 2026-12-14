@@ -72,12 +72,18 @@
         return true;
       }
     });
-    Object.defineProperty(root, INSTALL_KEY, {
-      value: installed,
-      configurable: true,
-      enumerable: false,
-      writable: false
-    });
+    try {
+      Object.defineProperty(root, INSTALL_KEY, {
+        value: installed,
+        configurable: true,
+        enumerable: false,
+        writable: false
+      });
+    } catch (_) {
+      // The static alert is still useful on a non-extensible page global even
+      // when no controller/duplicate-install handle can safely be registered.
+      return null;
+    }
     return installed;
   }
 
@@ -293,31 +299,47 @@
     pageHideRemoveEventListener = null;
   }
 
+  function cleanupMountedResources() {
+    // One failed teardown operation must not strand the remaining resources.
+    // Host errors stay private; the panel/listener/mount are independently
+    // released even if Stop or a page-controlled lifecycle hook fails.
+    try { host.stop(); } catch (_) {}
+    if (pageHideListener && pageHideRemoveEventListener) {
+      try { Reflect.apply(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
+    }
+    pageHideListener = null;
+    pageHideRemoveEventListener = null;
+    try { panel.destroy(); } catch (_) {}
+    try { mountRoot.remove(); } catch (_) {}
+  }
+
   const installed = Object.freeze({
     getStatus: () => host.getStatus(),
     refresh: () => panel.refresh(),
     destroy() {
       if (destroyed) return false;
       destroyed = true;
-      try { host.stop(); } finally {
-        if (pageHideListener && pageHideRemoveEventListener) {
-          try { Reflect.apply(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
-        }
-        pageHideListener = null;
-        pageHideRemoveEventListener = null;
-        panel.destroy();
-        mountRoot.remove();
-        try {
-          if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
-        } catch (_) { /* leave an inert duplicate guard */ }
-      }
+      cleanupMountedResources();
+      try {
+        if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
+      } catch (_) { /* leave an inert duplicate guard */ }
       return true;
     }
   });
-  Object.defineProperty(root, INSTALL_KEY, {
-    value: installed,
-    configurable: true,
-    enumerable: false,
-    writable: false
-  });
+  try {
+    Object.defineProperty(root, INSTALL_KEY, {
+      value: installed,
+      configurable: true,
+      enumerable: false,
+      writable: false
+    });
+  } catch (_) {
+    destroyed = true;
+    cleanupMountedResources();
+    try {
+      if (ownDataGlobal(INSTALL_KEY) === installed) delete root[INSTALL_KEY];
+    } catch (_) {}
+    try { showBootstrapFailure('VEYRA_BOOTSTRAP_INSTALL_REGISTRATION_FAILED'); } catch (_) {}
+    return;
+  }
 })(globalThis);

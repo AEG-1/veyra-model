@@ -130,8 +130,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 112538,
-      "sha256": "bf28ace39223a7b6a67efac2bbcb87493c93711969885e08614b61d6ba1e6dd9",
+      "bytes": 114149,
+      "sha256": "aa766c452f30b20e706c2ad7a9e0d30846e0194823b04d8d9c95a44c69aff185",
       "added": true
     },
     {
@@ -162,8 +162,8 @@
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 31901,
-      "sha256": "302afda908424c268c94de8921f1fa2fb07580de8a7f743944b575c902089c94",
+      "bytes": 32512,
+      "sha256": "a42b3a5199bc4ebc9937847d1ebe6ca31582883bd64e8b4b04dec3746cc90892",
       "added": true
     },
     {
@@ -278,8 +278,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 221441,
-      "sha256": "e0f02faa98735f7c46529a4e0c865177069a3bf1eded2b7f629919a3221ef2c8"
+      "bytes": 223363,
+      "sha256": "57f90aa1164787f345c0abb3af62769d3a902689e370959aad465837bf873d5d"
     },
     {
       "id": "src/core/engine.js",
@@ -392,16 +392,16 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 26526,
-      "sha256": "a5ba51b322f0d36fc6d858df8720e2558600c0d535714ca9c552599a78918cae",
+      "bytes": 26734,
+      "sha256": "dd3d329199cda3e4a81f2c474b502ebe404cde07fe5831a900eae4c2303e5679",
       "added": true
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 30758,
-      "sha256": "2488d87a55bc02000f76ee84164161966a143d084592ac8aaac343a0b4ac34b1",
+      "bytes": 34927,
+      "sha256": "12d90c309322f6254b05e8df2c55e81e2e41fe9e5072fa0733cf2f95962c7724",
       "added": true
     },
     {

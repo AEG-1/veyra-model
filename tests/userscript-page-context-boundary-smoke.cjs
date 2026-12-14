@@ -618,6 +618,141 @@ function exerciseRemoveLifecycleMethodAccessorBoundary() {
 }
 exerciseRemoveLifecycleMethodAccessorBoundary();
 
+// If the Window refuses the final install-sentinel definition after the
+// host, panel timer and pagehide listener are installed, bootstrap must roll
+// back every partial resource and leave only a static, redacted failure alert.
+function exerciseInstallSentinelRegistrationFailureRollsBack() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const listeners = new Map();
+  const clearedIntervals = [];
+  const activeIntervals = new Map();
+  const testState = { hostStopCalls: 0, panelDestroyCalls: 0, fetchCalls: 0 };
+  let pagehideCallback = null;
+  let nextInterval = 0;
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    AbortController,
+    performance: { now: () => 1000 },
+    fetch: async () => {
+      testState.fetchCalls += 1;
+      throw new Error('unexpected request during bootstrap rollback');
+    },
+    setInterval(callback, delay) {
+      const handle = ++nextInterval;
+      activeIntervals.set(handle, { callback, delay });
+      return handle;
+    },
+    clearInterval(handle) {
+      clearedIntervals.push(handle);
+      activeIntervals.delete(handle);
+    },
+    setTimeout: () => ++nextInterval,
+    clearTimeout: () => {},
+    addEventListener(name, callback, options) {
+      listeners.set(name, { callback, once: options?.once === true });
+      if (name === 'pagehide') pagehideCallback = callback;
+    },
+    removeEventListener(name, callback) {
+      const current = listeners.get(name);
+      if (current?.callback === callback) listeners.delete(name);
+    },
+    __VEYRA_REGISTRATION_FAILURE_TEST_STATE: testState
+  });
+
+  const patchPrelude = [
+    '(() => {',
+    '  const nativeDefine = Object.defineProperty;',
+    '  Object.defineProperty = function(target, key, descriptor) {',
+    "    if (target === globalThis && key === '__VEYRA_SHADOW_CONTROLLER_R508__') {",
+    "      throw new TypeError('simulated page-global install registration failure');",
+    '    }',
+    '    const result = Reflect.apply(nativeDefine, Object, [target, key, descriptor]);',
+    "    if (target === globalThis && key === '__VEYRA_BROWSER_SHADOW_HOST_R508') {",
+    '      const api = descriptor.value;',
+    '      const wrapped = Object.freeze({',
+    '        ...api,',
+    '        createVeyraBrowserShadowHost(options) {',
+    '          const host = api.createVeyraBrowserShadowHost(options);',
+    '          return Object.freeze({',
+    '            getStatus: (...args) => host.getStatus(...args),',
+    '            startShadow: (...args) => host.startShadow(...args),',
+    '            tickNow: (...args) => host.tickNow(...args),',
+    '            stop(...args) {',
+    '              globalThis.__VEYRA_REGISTRATION_FAILURE_TEST_STATE.hostStopCalls += 1;',
+    '              host.stop(...args);',
+    "              throw new Error('PRIVATE_HOST_STOP_FAILURE');",
+    '            }',
+    '          });',
+    '        }',
+    '      });',
+    '      Reflect.apply(nativeDefine, Object, [target, key, {',
+    '        value: wrapped, configurable: true, enumerable: false, writable: false',
+    '      }]);',
+    '    }',
+    "    if (target === globalThis && key === '__VEYRA_STATUS_PANEL_R508') {",
+    '      const api = descriptor.value;',
+    '      const wrapped = Object.freeze({',
+    '        ...api,',
+    '        mountVeyraStatusPanel(options) {',
+    '          const panel = api.mountVeyraStatusPanel(options);',
+    '          return Object.freeze({',
+    '            element: panel.element,',
+    '            refresh: (...args) => panel.refresh(...args),',
+    '            destroy() {',
+    '              globalThis.__VEYRA_REGISTRATION_FAILURE_TEST_STATE.panelDestroyCalls += 1;',
+    '              panel.destroy();',
+    "              throw new Error('PRIVATE_PANEL_DESTROY_FAILURE');",
+    '            }',
+    '          });',
+    '        }',
+    '      });',
+    '      Reflect.apply(nativeDefine, Object, [target, key, {',
+    '        value: wrapped, configurable: true, enumerable: false, writable: false',
+    '      }]);',
+    '    }',
+    '    return result;',
+    '  };',
+    '})();'
+  ].join('\n');
+  vm.runInContext(patchPrelude, context);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+
+  assert.equal(body.children.length, 1,
+    'the failed partial mount is removed and replaced by one static failure alert');
+  const fallback = body.children[0];
+  assert.equal(fallback.attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_INSTALL_REGISTRATION_FAILED');
+  const visibleText = fallback.children[0].children.map(child => child.textContent).join(' ');
+  assert.match(visibleText, /No game action was taken/);
+  assert.equal(visibleText.includes('PRIVATE_HOST_STOP_FAILURE'), false);
+  assert.equal(visibleText.includes('PRIVATE_PANEL_DESTROY_FAILURE'), false);
+  assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
+    'a controller is not exposed when its duplicate-install handle could not be registered');
+  assert.equal(testState.hostStopCalls, 1,
+    'registration failure attempts Stop even when the host teardown reports an error');
+  assert.equal(testState.panelDestroyCalls, 1,
+    'registration failure destroys the panel even when its teardown reports an error');
+  assert.equal(clearedIntervals.length, 1,
+    'panel destruction clears its live status refresh timer');
+  assert.equal(activeIntervals.size, 0,
+    'no panel refresh callback is left scheduled after rollback');
+  assert.equal(listeners.has('pagehide'), false,
+    'registration failure removes the already-installed pagehide listener');
+  assert.equal(testState.fetchCalls, 0,
+    'bootstrap rollback sends no state request or action request');
+  assert.equal(typeof pagehideCallback, 'function',
+    'the failure was injected after the pagehide listener was registered');
+  pagehideCallback({ persisted: true });
+  assert.equal(testState.hostStopCalls, 1,
+    'a retained pagehide callback is inert after the failed installation is destroyed');
+}
+exerciseInstallSentinelRegistrationFailureRollsBack();
+
 for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 process.stdout.write(
