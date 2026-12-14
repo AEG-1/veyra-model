@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
+const ContinuationFeatures = require('../training/wpr/candidate_continuation_feature_provider.js');
 
 const featureNames = ['signal'];
 
@@ -33,6 +34,46 @@ assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
 assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   [1], ['signal'], 'unversioned_transform'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
+
+ // Exercise both ablations against the complete maintained provider schema,
+ // not a hand-picked vector that can omit newly added ordered event lags.
+const providerFeatureNames = ContinuationFeatures.FEATURE_NAMES.slice();
+const expectedLagFeatureNames = Array.from(
+  { length: ContinuationFeatures.SEQUENCE_ACTION_STEPS },
+  (_, stepIndex) => ContinuationFeatures.SEQUENCE_ACTION_FEATURES.map(name =>
+    'sequence_lag_' + (stepIndex + 1) + '_' + name
+  )
+).flat();
+assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
+assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
+  'every declared action lag must be present in the maintained public feature schema');
+const sequenceInteractionNames = new Set([
+  'self_hp_x_incoming_damage_pressure',
+  'opponent_hp_x_outgoing_damage_pressure',
+  'self_stun_x_incoming_damage_pressure',
+  'self_resource_x_incoming_damage_pressure'
+]);
+const publicSequenceFeatureNames = new Set(providerFeatureNames.filter(name =>
+  name.startsWith('recent_')
+    || name.startsWith('last_action_')
+    || name.startsWith('sequence_lag_')
+    || sequenceInteractionNames.has(name)
+));
+const fullSchemaProbe = providerFeatureNames.map((name, index) =>
+  (index + 1) / (providerFeatureNames.length + 1)
+);
+const fullStateOnly = ContinuationModel.projectCandidateContinuationVector(
+  fullSchemaProbe, providerFeatureNames, 'state_only_ablation_v1'
+);
+const fullSequenceOnly = ContinuationModel.projectCandidateContinuationVector(
+  fullSchemaProbe, providerFeatureNames, 'sequence_only_ablation_v1'
+);
+assert.deepEqual(fullStateOnly, fullSchemaProbe.map((value, index) =>
+  publicSequenceFeatureNames.has(providerFeatureNames[index]) ? 0 : value
+), 'state-only ablation must remove every aggregate, last-action, interaction and ordered-lag feature');
+assert.deepEqual(fullSequenceOnly, fullSchemaProbe.map((value, index) =>
+  publicSequenceFeatureNames.has(providerFeatureNames[index]) ? value : 0
+), 'sequence-only ablation must retain every aggregate, last-action, interaction and ordered-lag feature');
 
 const rows = [];
 const clusterIds = Array.from({ length: 6 }, (_, index) =>
