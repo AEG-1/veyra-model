@@ -15,6 +15,7 @@ const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCH
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
+const { resolveTrustedHypothesisScenarioAegisOverkillPolicy } = __require("src/strategy/live_hypothesis_decision.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -1811,29 +1812,8 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
  * independently validated action resolvers keyed by skill name or action kind.
  */
 function resolveHypothesisAegisOverkillPolicy(hypothesisScenario) {
-  if (hypothesisScenario == null) return null;
-  if (!hypothesisScenario || typeof hypothesisScenario !== 'object'
-      || Array.isArray(hypothesisScenario) || hypothesisScenario.hypothesisOnly !== true
-      || !Array.isArray(hypothesisScenario.hypothesisTrace)) {
-    throw new TypeError('Aegis overkill policy may be supplied only by a hypothesis-only scenario trace');
-  }
-  const assumptions = hypothesisScenario.hypothesisTrace
-    .filter(row => row && Object.hasOwn(row, 'engineAssumptions'));
-  if (assumptions.length === 0) return null;
-  if (assumptions.length !== 1) {
-    throw new TypeError('a hypothesis scenario may carry at most one Engine assumption record');
-  }
-  const engineAssumptions = assumptions[0].engineAssumptions;
-  if (!engineAssumptions || typeof engineAssumptions !== 'object' || Array.isArray(engineAssumptions)
-      || Object.keys(engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
-      || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
-        .includes(engineAssumptions.aegisOverkillPolicy)
-      || assumptions[0].evidenceClass !== 'simulator_assumption') {
-    throw new TypeError('Aegis overkill Engine assumptions require one supported policy marked simulator_assumption');
-  }
-  return engineAssumptions.aegisOverkillPolicy;
+  return resolveTrustedHypothesisScenarioAegisOverkillPolicy(hypothesisScenario);
 }
-
 function chooseStrategicMove({
   state,
   actorId,
