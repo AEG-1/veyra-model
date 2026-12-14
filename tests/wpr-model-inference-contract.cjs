@@ -332,6 +332,23 @@ assert.throws(() => R419.validatePopulationDomain({
 }), error => error.code === 'WPR_SIMULATOR_IDENTITY_MISMATCH',
 'R419 v2 population validates the four-field descriptor digest');
 
+// A v7 model may be internally self-consistent and still belong to another
+// simulator implementation. R419 must compare the complete model identity to
+// the population contract before examining rollout rows or binding it.
+const foreignSimulatorModel = structuredClone(boundV7A.model);
+foreignSimulatorModel.simulatorIdentity.configSha256 = 'e'.repeat(64);
+foreignSimulatorModel.simulatorIdentitySha256 = digest(foreignSimulatorModel.simulatorIdentity);
+const { modelSha256: ignoredForeignModelSha256, ...foreignSimulatorModelCore } = foreignSimulatorModel;
+foreignSimulatorModel.modelSha256 = digest(foreignSimulatorModelCore);
+assert.equal(inference.validateWprModel(foreignSimulatorModel).modelVersion, 7);
+assert.throws(() => R419.bindWprModelToPopulation({
+  model: foreignSimulatorModel,
+  trainingRollouts: boundV7A.trainingRollouts,
+  domainContract: boundV7A.domain,
+  calibration: null
+}), error => error.code === 'WPR_SIMULATOR_IDENTITY_MISMATCH',
+'R419 v2 rejects a self-consistent WPR v7 model from another simulator configuration before row validation');
+
 assert.throws(() => inference.verifyBoundWprModel({
   ...boundV7A.boundModel,
   simulatorIdentity: { ...simulatorIdentity, configSha256: 'f'.repeat(64) }
