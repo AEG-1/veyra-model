@@ -417,23 +417,35 @@ function buildLiveMechanicsHypothesisSet({
     if (row.effect === 'Poison') {
       const turns = inspectProjectedOwnField(recipient, 'poisonTurns');
       const poisoned = inspectProjectedOwnField(recipient, 'poisoned');
-      if (!turns.valid || !poisoned.valid) return null;
-      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
-      if (poisoned.present && typeof poisoned.value !== 'boolean') return null;
-      if (turns.present && poisoned.present
-          && ((turns.value > 0) !== poisoned.value)) return null;
+      const invalidPoisonState = !turns.valid || !poisoned.valid
+        || (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0))
+        || (poisoned.present && typeof poisoned.value !== 'boolean')
+        || (turns.present && poisoned.present
+          && ((turns.value > 0) !== poisoned.value));
+      if (invalidPoisonState) {
+        recordUnmodeledMechanic('Poison', recipientId, row.logId,
+          'The current same-response Poison turns/flag projection is malformed or internally inconsistent. This event cannot be used to create duration alternatives or overwrite current state; retain it as unmodeled event evidence.',
+          null, 'current_roster_status_state_invalid');
+        continue;
+      }
       // The legacy boolean can establish inactive state, but "true" does not
       // identify the remaining clock and therefore cannot bound the worlds.
       currentStatusStateKnown = turns.present || (poisoned.present && poisoned.value === false);
     } else {
       const stacks = inspectProjectedOwnField(recipient, 'bleedStacks');
       const turns = inspectProjectedOwnField(recipient, 'bleedTurns');
-      if (!stacks.valid || !turns.valid) return null;
-      if (stacks.present && (!Number.isInteger(stacks.value)
-          || stacks.value < 0 || stacks.value > 3)) return null;
-      if (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0)) return null;
-      if (stacks.present && turns.present
-          && ((stacks.value === 0) !== (turns.value === 0))) return null;
+      const invalidBleedState = !stacks.valid || !turns.valid
+        || (stacks.present && (!Number.isInteger(stacks.value)
+          || stacks.value < 0 || stacks.value > 3))
+        || (turns.present && (!Number.isSafeInteger(turns.value) || turns.value < 0))
+        || (stacks.present && turns.present
+          && ((stacks.value === 0) !== (turns.value === 0)));
+      if (invalidBleedState) {
+        recordUnmodeledMechanic('Bleed', recipientId, row.logId,
+          'The current same-response Bleed stack/turn projection is malformed or internally inconsistent. This event cannot be used to create paired state alternatives or overwrite current state; retain it as unmodeled event evidence.',
+          null, 'current_roster_status_state_invalid');
+        continue;
+      }
       // Bleed's stack count and owner-turn counter are one atomic Engine
       // state. A partial source projection cannot be patched or scored as if
       // the missing partner were known.
