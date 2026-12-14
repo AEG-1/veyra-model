@@ -5,7 +5,7 @@ const REPOSITORY = 'AEG-1/veyra-model';
 // Active canonical work threads only. Closed predecessor/evidence archives
 // (for example #252) remain untouched.
 const RETENTION_ISSUE_NUMBERS = Object.freeze([492, 489, 488, 487, 491, 564, 494, 495, 496]);
-const PIN_MARKERS = ['<!-- veyra-dispatch-keep -->', '<!-- keep -->'];
+const PIN_MARKERS = ['<!-- veyra-current-state -->', '<!-- veyra-dispatch-keep -->'];
 
 function positiveInteger(value, fallback, label, maximum) {
   const parsed = value == null || value === '' ? fallback : Number(value);
@@ -125,7 +125,7 @@ function selectRetentionSet(comments, {
       keep.add(row.id);
       retainedByAuthor.set(author, retainedCount + 1);
     }
-    if (pinMarkers.some(marker => String(row.body || '').includes(marker))) {
+    if (pinMarkers.length > 0 && pinMarkers.every(marker => String(row.body || '').includes(marker))) {
       keep.add(row.id);
     }
   }
@@ -154,9 +154,9 @@ async function main(environment = process.env) {
       keepLatest: config.keepLatest,
       keepPerAuthor: config.keepPerAuthor,
       keepIds: linkedCommentIds,
-      // The durable cross-workstream snapshot is the only comment pinned by
-      // marker. Task-thread evidence must be linked from its canonical issue
-      // body; a marker on repetitive status comments cannot disable pruning.
+      // Only the one canonical snapshot carrying BOTH markers is pinned.
+      // Legacy keep-only status comments must age out under ordinary retention.
+      // Task-thread evidence must be linked from its canonical issue body.
       pinMarkers: issueNumber === 492 ? PIN_MARKERS : []
     });
     const summary = {
