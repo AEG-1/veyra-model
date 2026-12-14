@@ -37,8 +37,13 @@ assert.equal(referenceRows.every(row => row.classification !== 'complete'), true
 
 const healRows = matrix.rows.filter(row => row.skillName === 'Heal');
 assert.equal(healRows.length, 6);
-assert.equal(healRows.every(row => row.classification === 'unresolved'), true);
-assert.equal(healRows.every(row => row.targetDomain.status === 'unresolved'), true);
+assert.equal(healRows.every(row => row.classification === 'synthetic-assumption-only'), true,
+  'response-bound Heal target handling is implemented, but the embedded class-kit rows remain unauthenticated reference membership');
+assert.equal(healRows.every(row => row.targetDomain.status === 'conditional'
+  && row.targetDomain.targetType === 'descriptor_bound_self_or_ally_alive'), true);
+assert.equal(healRows.every(row => row.targetDomain.sourcePath
+  === 'src/actions/current_viewer_target_provider.js + src/actions/current_viewer_skill_descriptor_metadata.js'), true);
+assert.equal(healRows.every(row => row.inventoryMembership.status === 'reference_only'), true);
 assert.equal(healRows.every(row => row.availability.resourceReadiness.status === 'not_applicable'
   && row.availability.resourceReadiness.resourceIdentityRequired === false), true);
 
@@ -153,9 +158,10 @@ function expectedTargetDomain(skill, skillName, mode) {
   }
   if (skill.kind === 'heal') {
     return {
-      status: 'unresolved',
-      targetType: null,
-      rule: 'Self-versus-ally Heal target semantics remain descriptor-dependent; an external Tier 1/2 manifest cannot establish Tier 0'
+      status: 'conditional',
+      targetType: 'descriptor_bound_self_or_ally_alive',
+      rule: 'The exact same-response R422 current-viewer descriptor binds me.skills.target; R423 accepts self or ally_alive and validates source-typed living HP/alive state on the acting unit or complete same-side roster. The recipient set remains response-bound; reference class-kit membership is not actor-loadout evidence.',
+      sourcePath: 'src/actions/current_viewer_target_provider.js + src/actions/current_viewer_skill_descriptor_metadata.js'
     };
   }
   if (skill.kind === 'revive') {
@@ -326,12 +332,15 @@ for (const expected of expectedRows) {
 assert.deepEqual(classificationCounts, {
   complete: 0,
   conditional: 6,
-  'synthetic-assumption-only': 90,
-  unresolved: 78
+  'synthetic-assumption-only': 96,
+  unresolved: 72
 });
 assert.deepEqual(matrix.summary.classificationCounts, classificationCounts);
 assert.equal(matrix.rows.filter(row => row.skillName === 'Heal').length, 6);
-assert.equal(matrix.rows.filter(row => row.skillName === 'Heal' && row.classification === 'unresolved').length, 6);
+assert.equal(matrix.rows.filter(row => row.skillName === 'Heal'
+  && row.classification === 'synthetic-assumption-only').length, 6);
+assert.equal(matrix.rows.filter(row => row.skillName === 'Heal'
+  && row.inventoryMembership.status === 'capture_audited_membership').length, 0);
 assert.equal(matrix.rows.filter(row => row.skillName === 'Revive' && row.classification === 'conditional').length, 6);
 assert.equal(matrix.rows.filter(row => row.skillName === 'Sanctified Breach' && row.mode === '1v1'
   && row.classification === 'unresolved').length, 3);
@@ -342,6 +351,6 @@ assert.equal(matrix.classResourceMappingComplete, false);
 assert.equal(matrix.evidenceTier, 'TIER1_DIAGNOSTIC_ONLY');
 assert.equal(matrix.qualificationEligible, false);
 
-console.log('R509 exhaustive matrix row audit passed: all 174 rows independently reconstructed; 0 complete, 6 conditional, 90 synthetic-assumption-only, 78 unresolved; Heal and unsupported-mode/resource scopes remain quarantined');
+console.log('R509 exhaustive matrix row audit passed: all 174 rows independently reconstructed; 0 complete, 6 conditional, 96 synthetic-assumption-only, 72 unresolved; Heal target domains are descriptor-bound while class-kit membership and unsupported-mode/resource scopes remain quarantined');
 
 console.log(`Phase 1 action-domain matrix passed: ${matrix.summary.rowCount} rows; ${matrix.sha256}`);

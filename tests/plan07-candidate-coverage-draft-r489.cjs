@@ -166,10 +166,13 @@ assert.equal(first.sourceReadinessMatrix.rowCount, 174);
 assert.deepEqual(first.sourceReadinessMatrix.classificationCounts, {
   complete: 0,
   conditional: 6,
-  'synthetic-assumption-only': 90,
-  unresolved: 78
-});
+  'synthetic-assumption-only': 96,
+  unresolved: 72
+}, 'the diagnostic matrix reflects six implemented response-bound Heal target domains without promoting their reference-only class-kit membership');
+assert.equal(first.sourceReadinessMatrix.completeDomainCount, 0);
 assert.equal(first.sourceReadinessMatrix.qualificationEligible, false);
+assert.equal(first.sourceReadinessMatrix.actorLoadoutAuthenticated, false,
+  'response-bound target semantics do not authenticate embedded class-kit inventory membership');
 assert.equal(first.sourceReadinessMatrix.actorLoadoutAuthenticated, false);
 assert.equal(first.sourceReadinessMatrix.classResourceMappingComplete, false);
 
@@ -419,4 +422,4 @@ try {
 assert.equal(fs.existsSync(acceptedPath), first.candidateInputs.defaultAcceptedReceiptExists,
   'the generator must not create or mutate the accepted receipt path');
 
-console.log('R489 blocked draft contract passed: deterministic 522-row inventory, exact locked provider/test identities, 72 empty class-cell floors, 12 no-ultimate 1v1 blockers, mandatory exclusions, and accepted-receipt path isolation');
+console.log('R489 blocked draft contract passed: deterministic 522-row inventory, exact locked provider/test identities, 0/6/96/72 Tier-1 matrix counts, 72 empty class-cell floors, 12 no-ultimate 1v1 blockers, mandatory exclusions, and accepted-receipt path isolation');
