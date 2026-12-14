@@ -1,0 +1,887 @@
+'use strict';
+
+const { sha256Hex, stable } = __require('src/core/sha256.js');
+
+const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
+const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
+const R273_FEATURE_PROVIDER_IDENTITY_SCHEMA = 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
+const R419_POPULATION_SCHEMA = 'veyra.wpr.population_domain.r419.v1';
+const R419_BOUND_MODEL_SCHEMA = 'veyra.wpr.population_bound_model.r419.v1';
+const R419_CALIBRATION_BINDING_SCHEMA = 'veyra.wpr.population_calibration_binding.r419.v1';
+const R369_CALIBRATION_MODEL_BINDING_SCHEMA = 'veyra.r369.wpr_calibration_model_binding.v1';
+const R558_DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
+const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
+  'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
+]);
+const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
+const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v1';
+const MAX_WPR_WORLD_CELLS = 256;
+
+function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+function exactKeys(value, expected, label) {
+  if (!isRecord(value) || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
+    fail(label + ' must contain exactly: ' + expected.join(', '), 'WPR_RUNTIME_SCHEMA_INVALID');
+  }
+}
+function text(value, label) {
+  if (typeof value !== 'string' || !value.trim()) fail(label + ' must be a nonempty string');
+  return value.trim();
+}
+function sha(value, label) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
+    fail(label + ' must be a SHA-256 digest', 'WPR_RUNTIME_DIGEST_INVALID');
+  }
+  return value.toLowerCase();
+}
+function finite(value, label) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    fail(label + ' must be a finite number', 'WPR_RUNTIME_FEATURE_INVALID');
+  }
+  return value;
+}
+function same(left, right) {
+  return stable(left) === stable(right);
+}
+function sortedUnique(values) {
+  return [...new Set(values)].sort();
+}
+function validateCursor(value, label = 'decisionCursor') {
+  exactKeys(value, ['turnNo', 'actionIndex', 'eventOrder'], label);
+  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+    if (!Number.isSafeInteger(value[field]) || value[field] < 0) {
+      fail(label + '.' + field + ' must be a nonnegative safe integer', 'WPR_RUNTIME_DECISION_CURSOR_INVALID');
+    }
+  }
+  return { turnNo: value.turnNo, actionIndex: value.actionIndex, eventOrder: value.eventOrder };
+}
+function validateDecisionPoint(value) {
+  exactKeys(value, [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ], 'decisionPointIdentity');
+  if (value.schema !== R558_DECISION_POINT_SCHEMA) {
+    fail('decisionPointIdentity schema is unsupported', 'WPR_RUNTIME_DECISION_POINT_INVALID');
+  }
+  const candidateCount = value.candidateCount;
+  if (!Number.isSafeInteger(candidateCount) || candidateCount < 1 || candidateCount > 512) {
+    fail('decisionPointIdentity.candidateCount must be from 1 through 512', 'WPR_RUNTIME_DECISION_POINT_INVALID');
+  }
+  return Object.freeze({
+    schema: R558_DECISION_POINT_SCHEMA,
+    actorId: text(value.actorId, 'decisionPointIdentity.actorId'),
+    side: text(value.side, 'decisionPointIdentity.side'),
+    decisionCursor: Object.freeze(validateCursor(value.decisionCursor)),
+    rootStateSha256: sha(value.rootStateSha256, 'decisionPointIdentity.rootStateSha256'),
+    candidateSetSha256: sha(value.candidateSetSha256, 'decisionPointIdentity.candidateSetSha256'),
+    candidateCount
+  });
+}
+function validateFeatureProviderIdentity(identity, identitySha256, label = 'featureProviderIdentity') {
+  exactKeys(identity, ['schema', 'id', 'version', 'configSha256', 'sourceSha256'], label);
+  if (identity.schema !== R273_FEATURE_PROVIDER_IDENTITY_SCHEMA) {
+    fail(label + ' schema is unsupported', 'WPR_RUNTIME_FEATURE_PROVIDER_INVALID');
+  }
+  const normalized = {
+    schema: R273_FEATURE_PROVIDER_IDENTITY_SCHEMA,
+    id: text(identity.id, label + '.id'),
+    version: text(identity.version, label + '.version'),
+    configSha256: sha(identity.configSha256, label + '.configSha256'),
+    sourceSha256: sha(identity.sourceSha256, label + '.sourceSha256')
+  };
+  const expected = sha256Hex(normalized);
+  if (sha(identitySha256, label + 'Sha256') !== expected) {
+    fail(label + ' digest does not match its descriptor', 'WPR_RUNTIME_FEATURE_PROVIDER_DIGEST_MISMATCH');
+  }
+  return { identity: Object.freeze(normalized), identitySha256: expected };
+}
+function validateOwnPolicyIdentity(value, label = 'policyIdentity') {
+  exactKeys(value, ['id', 'version', 'configSha256'], label);
+  return Object.freeze({
+    id: text(value.id, label + '.id'),
+    version: text(value.version, label + '.version'),
+    configSha256: sha(value.configSha256, label + '.configSha256')
+  });
+}
+function validateOpponentPolicyIdentity(value, label = 'opponentPolicyIdentity') {
+  return validateOwnPolicyIdentity(value, label);
+}
+function validateSimulatorIdentity(value, label = 'simulatorIdentity') {
+  exactKeys(value, ['id', 'version', 'configSha256', 'sourceSha256'], label);
+  return Object.freeze({
+    id: text(value.id, label + '.id'),
+    version: text(value.version, label + '.version'),
+    configSha256: sha(value.configSha256, label + '.configSha256'),
+    sourceSha256: sha(value.sourceSha256, label + '.sourceSha256')
+  });
+}
+function validateWorldIdentity(value, label = 'worldIdentity') {
+  exactKeys(value, [
+    'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
+    'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
+  ], label);
+  if (!R558_WORLD_EVIDENCE_CLASSES.includes(value.evidenceClass)) {
+    fail(label + '.evidenceClass is unsupported', 'WPR_RUNTIME_WORLD_EVIDENCE_INVALID');
+  }
+  exactKeys(value.beliefProviderIdentity, ['id', 'version', 'configSha256', 'sourceSha256'],
+    label + '.beliefProviderIdentity');
+  const beliefProviderIdentity = Object.freeze({
+    id: text(value.beliefProviderIdentity.id, label + '.beliefProviderIdentity.id'),
+    version: text(value.beliefProviderIdentity.version, label + '.beliefProviderIdentity.version'),
+    configSha256: sha(value.beliefProviderIdentity.configSha256, label + '.beliefProviderIdentity.configSha256'),
+    sourceSha256: sha(value.beliefProviderIdentity.sourceSha256, label + '.beliefProviderIdentity.sourceSha256')
+  });
+  return Object.freeze({
+    worldId: text(value.worldId, label + '.worldId'),
+    worldStateSha256: sha(value.worldStateSha256, label + '.worldStateSha256'),
+    evidenceClass: value.evidenceClass,
+    evidenceRef: text(value.evidenceRef, label + '.evidenceRef'),
+    evidenceSha256: sha(value.evidenceSha256, label + '.evidenceSha256'),
+    beliefProviderIdentity,
+    knownnessSha256: sha(value.knownnessSha256, label + '.knownnessSha256')
+  });
+}
+function validateWprTrainerOptions(value) {
+  exactKeys(value, ['epochs', 'learningRate', 'lambda'], 'model.trainerOptions');
+  if (!Number.isSafeInteger(value.epochs) || value.epochs < 1
+      || !(typeof value.learningRate === 'number' && Number.isFinite(value.learningRate) && value.learningRate > 0)
+      || !(typeof value.lambda === 'number' && Number.isFinite(value.lambda) && value.lambda >= 0)) {
+    fail('model.trainerOptions are invalid', 'WPR_RUNTIME_MODEL_INVALID');
+  }
+  return { epochs: value.epochs, learningRate: value.learningRate, lambda: value.lambda };
+}
+function validateWprModel(model) {
+  if (!isRecord(model) || model.kind !== 'engine_self_play_wpr' || model.version !== 6) {
+    fail('unsupported WPR model; feature-provider-bound version 6 is required', 'WPR_RUNTIME_MODEL_VERSION_UNSUPPORTED');
+  }
+  if (model.outcomeTarget !== WPR_MODEL_OUTCOME_TARGET || model.drawTreatment !== WPR_MODEL_DRAW_TREATMENT) {
+    fail('WPR model outcome/draw contract is invalid', 'WPR_RUNTIME_MODEL_OUTCOME_CONTRACT_INVALID');
+  }
+  const counts = model.trainingOutcomeCounts;
+  const countKeys = ['totalRollouts', 'decisiveRollouts', 'drawRollouts', 'policySideWins', 'opponentSideWins'];
+  if (!isRecord(counts) || Object.keys(counts).sort().join('|') !== countKeys.slice().sort().join('|')
+      || countKeys.some(key => !Number.isSafeInteger(counts[key]) || counts[key] < 0)
+      || counts.totalRollouts !== model.trainingRolloutCount
+      || counts.totalRollouts !== counts.decisiveRollouts + counts.drawRollouts
+      || counts.decisiveRollouts !== counts.policySideWins + counts.opponentSideWins
+      || counts.decisiveRollouts < 20 || counts.policySideWins < 1 || counts.opponentSideWins < 1) {
+    fail('WPR model training outcome counts are inconsistent', 'WPR_RUNTIME_MODEL_OUTCOME_COUNTS_INVALID');
+  }
+  const policyIdentity = {
+    id: text(model.policyId, 'model.policyId'),
+    version: text(model.policyVersion, 'model.policyVersion'),
+    configSha256: sha(model.policyConfigSha256, 'model.policyConfigSha256')
+  };
+  const simulatorVersion = text(model.simulatorVersion, 'model.simulatorVersion');
+  const clusters = model.trainingInitialStateClusters;
+  const hashes = model.trainingInitialStateHashes;
+  if (!Array.isArray(clusters) || clusters.length < 5
+      || !Number.isSafeInteger(model.trainingDecisiveInitialStateClusterCount)
+      || model.trainingDecisiveInitialStateClusterCount < 5
+      || model.trainingDecisiveInitialStateClusterCount > clusters.length
+      || !Number.isSafeInteger(model.trainingDrawOnlyInitialStateClusterCount)
+      || model.trainingDrawOnlyInitialStateClusterCount < 0
+      || model.trainingDecisiveInitialStateClusterCount + model.trainingDrawOnlyInitialStateClusterCount !== clusters.length
+      || !/^[a-f0-9]{64}$/i.test(model.trainingDecisiveInitialStateClustersSha256 || '')
+      || clusters.some(value => typeof value !== 'string' || !value.trim())
+      || new Set(clusters).size !== clusters.length
+      || !Array.isArray(hashes) || hashes.length < 1
+      || hashes.some(value => !/^[a-f0-9]{64}$/i.test(value))
+      || new Set(hashes.map(value => value.toLowerCase())).size !== hashes.length
+      || !/^[a-f0-9]{64}$/i.test(model.trainingRowsSha256 || '')) {
+    fail('WPR model training root/cluster provenance is invalid', 'WPR_RUNTIME_MODEL_PROVENANCE_INVALID');
+  }
+  const rootIdentities = model.trainingRootIdentities;
+  const rootIdentitiesValid = rootIdentities === undefined || (
+    Array.isArray(rootIdentities)
+    && rootIdentities.length === hashes.length
+    && rootIdentities.every(row => row && /^[a-f0-9]{64}$/i.test(row.initialStateSha256 || '')
+      && typeof row.cluster === 'string' && row.cluster.length > 0 && clusters.includes(row.cluster))
+    && new Set(rootIdentities.map(row => row.initialStateSha256.toLowerCase())).size === rootIdentities.length
+    && same(rootIdentities.map(row => row.initialStateSha256.toLowerCase()),
+      rootIdentities.map(row => row.initialStateSha256.toLowerCase()).sort())
+    && same(rootIdentities.map(row => row.initialStateSha256.toLowerCase()),
+      hashes.map(value => value.toLowerCase()).sort())
+    && same(sortedUnique(rootIdentities.map(row => row.cluster)), clusters.slice().sort())
+  );
+  if (!rootIdentitiesValid) fail('WPR model root-to-cluster mapping is invalid', 'WPR_RUNTIME_MODEL_ROOT_IDENTITY_INVALID');
+  if (!Array.isArray(model.featureNames) || !model.featureNames.length
+      || model.featureNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(model.featureNames).size !== model.featureNames.length
+      || !Array.isArray(model.coefficients) || model.coefficients.length !== model.featureNames.length + 1
+      || model.coefficients.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
+    fail('WPR model feature/coefficients are invalid', 'WPR_RUNTIME_MODEL_FEATURE_SCHEMA_INVALID');
+  }
+  const provider = validateFeatureProviderIdentity(
+    model.rolloutFeatureProviderIdentity, model.rolloutFeatureProviderIdentitySha256, 'model.rolloutFeatureProviderIdentity'
+  );
+  const trainerOptions = Object.prototype.hasOwnProperty.call(model, 'trainerOptions')
+    ? validateWprTrainerOptions(model.trainerOptions) : null;
+  const core = {
+    policyId: model.policyId,
+    policyVersion: model.policyVersion,
+    policyConfigSha256: model.policyConfigSha256,
+    simulatorVersion,
+    rolloutFeatureProviderIdentity: provider.identity,
+    rolloutFeatureProviderIdentitySha256: provider.identitySha256,
+    featureNames: model.featureNames,
+    coefficients: model.coefficients,
+    outcomeTarget: model.outcomeTarget,
+    drawTreatment: model.drawTreatment,
+    trainingOutcomeCounts: model.trainingOutcomeCounts,
+    trainingDecisiveInitialStateClusterCount: model.trainingDecisiveInitialStateClusterCount,
+    trainingDecisiveInitialStateClustersSha256: model.trainingDecisiveInitialStateClustersSha256,
+    trainingDrawOnlyInitialStateClusterCount: model.trainingDrawOnlyInitialStateClusterCount,
+    trainingRowsSha256: model.trainingRowsSha256,
+    trainingInitialStateClusters: clusters,
+    trainingInitialStateHashes: hashes,
+    ...(rootIdentities ? { trainingRootIdentities: rootIdentities } : {}),
+    ...(trainerOptions ? { trainerOptions } : {})
+  };
+  if (sha(model.modelSha256, 'model.modelSha256') !== sha256Hex(core)) {
+    fail('WPR model digest does not match its training/provenance payload', 'WPR_RUNTIME_MODEL_DIGEST_MISMATCH');
+  }
+  return Object.freeze({
+    modelSha256: model.modelSha256,
+    trainingRowsSha256: model.trainingRowsSha256,
+    policyIdentity: Object.freeze(policyIdentity),
+    simulatorVersion,
+    featureNames: Object.freeze(model.featureNames.slice()),
+    featureProviderIdentity: provider.identity,
+    featureProviderIdentitySha256: provider.identitySha256
+  });
+}
+function validatePopulationContract(contract) {
+  if (!isRecord(contract) || contract.schema !== R419_POPULATION_SCHEMA) {
+    fail('R419 WPR population contract is required', 'WPR_RUNTIME_POPULATION_CONTRACT_INVALID');
+  }
+  const populationId = text(contract.populationId, 'populationContract.populationId');
+  const populations = [
+    'engine_vs_defense_ai',
+    'engine_plus_game_ai_teammates_vs_defense_ai',
+    'engine_vs_engine'
+  ];
+  if (!populations.includes(populationId)) fail('WPR populationId is unsupported');
+  if (!['1v1', '5v5'].includes(contract.matchMode)) fail('WPR population matchMode must be 1v1 or 5v5');
+  if (contract.sourceKind !== 'engine_simulator' || contract.labelSource !== 'engine_terminal_outcome'
+      || contract.seedProtocol !== 'deterministic_no_luck') {
+    fail('WPR population source/label/seed contract is unsupported');
+  }
+  const policyIdentity = {
+    id: text(contract.policyId, 'populationContract.policyId'),
+    version: text(contract.policyVersion, 'populationContract.policyVersion'),
+    configSha256: sha(contract.policyConfigSha256, 'populationContract.policyConfigSha256')
+  };
+  const simulatorVersion = text(contract.simulatorVersion, 'populationContract.simulatorVersion');
+  const opponentPolicyIdentity = {
+    id: text(contract.opponentPolicyId, 'populationContract.opponentPolicyId'),
+    version: text(contract.opponentPolicyVersion, 'populationContract.opponentPolicyVersion'),
+    configSha256: sha(contract.opponentPolicyConfigSha256, 'populationContract.opponentPolicyConfigSha256')
+  };
+  const teammatePolicyIdentity = {
+    id: contract.teammatePolicyId == null ? null : text(contract.teammatePolicyId, 'populationContract.teammatePolicyId'),
+    version: contract.teammatePolicyVersion == null ? null : text(contract.teammatePolicyVersion, 'populationContract.teammatePolicyVersion'),
+    configSha256: contract.teammatePolicyConfigSha256 == null ? null : sha(contract.teammatePolicyConfigSha256, 'populationContract.teammatePolicyConfigSha256')
+  };
+  if ((teammatePolicyIdentity.id === null) !== (teammatePolicyIdentity.version === null)
+      || (teammatePolicyIdentity.id === null) !== (teammatePolicyIdentity.configSha256 === null)) {
+    fail('WPR teammate policy identity fields must be supplied together');
+  }
+  if (opponentPolicyIdentity.id === policyIdentity.id && populationId !== 'engine_vs_engine') {
+    fail('WPR opponent policy must differ from the candidate policy outside Engine-vs-Engine');
+  }
+  const normalizeController = (value, label) => {
+    exactKeys(value, ['engine', 'gameAi', 'player'], label);
+    const result = {};
+    for (const key of ['engine', 'gameAi', 'player']) {
+      if (!Number.isSafeInteger(value[key]) || value[key] < 0) fail(label + '.' + key + ' must be a nonnegative safe integer');
+      result[key] = value[key];
+    }
+    return Object.freeze(result);
+  };
+  exactKeys(contract.controllerCounts, ['ally', 'enemy'], 'populationContract.controllerCounts');
+  const controllerCounts = Object.freeze({
+    ally: normalizeController(contract.controllerCounts.ally, 'populationContract.controllerCounts.ally'),
+    enemy: normalizeController(contract.controllerCounts.enemy, 'populationContract.controllerCounts.enemy')
+  });
+  const expectedSlots = contract.matchMode === '1v1' ? 1 : 5;
+  if (['ally', 'enemy'].some(side =>
+    controllerCounts[side].engine + controllerCounts[side].gameAi + controllerCounts[side].player !== expectedSlots)) {
+    fail('WPR controllerCounts do not match the declared match mode');
+  }
+  exactKeys(contract.startingAliveCounts, ['ally', 'enemy'], 'populationContract.startingAliveCounts');
+  const startingAliveCounts = {};
+  for (const side of ['ally', 'enemy']) {
+    const value = contract.startingAliveCounts[side];
+    if (!Number.isSafeInteger(value) || value < 1 || value > expectedSlots) {
+      fail('WPR startingAliveCounts.' + side + ' is outside the declared roster');
+    }
+    startingAliveCounts[side] = value;
+  }
+  const a = controllerCounts.ally, e = controllerCounts.enemy;
+  if (populationId === 'engine_vs_defense_ai') {
+    if (a.engine !== expectedSlots || a.gameAi !== 0 || a.player !== 0
+        || e.engine !== 0 || e.gameAi !== expectedSlots || e.player !== 0
+        || teammatePolicyIdentity.id !== null) fail('engine_vs_defense_ai population controller roles are invalid');
+  } else if (populationId === 'engine_plus_game_ai_teammates_vs_defense_ai') {
+    if (a.engine !== 1 || a.gameAi !== expectedSlots - 1 || a.player !== 0
+        || e.engine !== 0 || e.gameAi !== expectedSlots || e.player !== 0
+        || teammatePolicyIdentity.id === null) fail('hybrid Engine/game-AI population controller roles are invalid');
+  } else if (populationId === 'engine_vs_engine') {
+    if (a.engine < 1 || e.engine < 1 || a.gameAi || a.player || e.gameAi || e.player
+        || teammatePolicyIdentity.id !== null) fail('engine_vs_engine population controller roles are invalid');
+  }
+  const normalized = Object.freeze({
+    schema: R419_POPULATION_SCHEMA,
+    populationId,
+    matchMode: contract.matchMode,
+    sourceKind: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    policyId: policyIdentity.id,
+    policyVersion: policyIdentity.version,
+    policyConfigSha256: policyIdentity.configSha256,
+    simulatorVersion,
+    opponentPolicyId: opponentPolicyIdentity.id,
+    opponentPolicyVersion: opponentPolicyIdentity.version,
+    opponentPolicyConfigSha256: opponentPolicyIdentity.configSha256,
+    teammatePolicyId: teammatePolicyIdentity.id,
+    teammatePolicyVersion: teammatePolicyIdentity.version,
+    teammatePolicyConfigSha256: teammatePolicyIdentity.configSha256,
+    controllerCounts,
+    startingAliveCounts: Object.freeze(startingAliveCounts)
+  });
+  return {
+    contract: normalized,
+    sha256: sha256Hex(normalized),
+    policyIdentity: Object.freeze(policyIdentity),
+    opponentPolicyIdentity: Object.freeze(opponentPolicyIdentity),
+    simulatorVersion
+  };
+}
+function sigmoid(value) {
+  if (value >= 0) {
+    const exp = Math.exp(-value);
+    return 1 / (1 + exp);
+  }
+  const exp = Math.exp(value);
+  return exp / (1 + exp);
+}
+function probabilityLogit(value) {
+  const p = Math.min(1 - 1e-6, Math.max(1e-6, value));
+  return Math.log(p / (1 - p));
+}
+function validateCalibrationArtifact(calibration, modelIdentity) {
+  if (!isRecord(calibration) || calibration.version !== 2
+      || !['cluster_cross_fitted_platt', 'cluster_cross_fitted_isotonic', 'cluster_cross_fitted_identity_fallback'].includes(calibration.kind)) {
+    fail('cross-fitted WPR calibration artifact is required', 'WPR_RUNTIME_CALIBRATION_INVALID');
+  }
+  const body = { ...calibration };
+  delete body.calibrationSha256;
+  if (sha(calibration.calibrationSha256, 'calibration.calibrationSha256') !== sha256Hex(body)) {
+    fail('WPR calibration artifact digest mismatch', 'WPR_RUNTIME_CALIBRATION_DIGEST_MISMATCH');
+  }
+  if (!Array.isArray(calibration.trainingClusters) || calibration.trainingClusters.length < 2
+      || calibration.trainingClusters.some(row => typeof row !== 'string' || !row.trim())
+      || new Set(calibration.trainingClusters).size !== calibration.trainingClusters.length
+      || !Array.isArray(calibration.trainingInitialStateHashes) || calibration.trainingInitialStateHashes.length < 1
+      || calibration.trainingInitialStateHashes.some(value => !/^[a-f0-9]{64}$/i.test(value))
+      || !Array.isArray(calibration.trainingRootIdentities)
+      || calibration.trainingRootIdentities.length !== calibration.trainingInitialStateHashes.length) {
+    fail('WPR calibration training provenance is invalid', 'WPR_RUNTIME_CALIBRATION_PROVENANCE_INVALID');
+  }
+  const trainingRoots = calibration.trainingRootIdentities;
+  if (trainingRoots.some(row => !isRecord(row) || !calibration.trainingClusters.includes(row.cluster)
+      || !/^[a-f0-9]{64}$/i.test(row.initialStateSha256 || ''))
+      || new Set(trainingRoots.map(row => row.initialStateSha256.toLowerCase())).size !== trainingRoots.length
+      || !same(sortedUnique(trainingRoots.map(row => row.cluster)), calibration.trainingClusters.slice().sort())
+      || !same(trainingRoots.map(row => row.initialStateSha256.toLowerCase()).sort(),
+        calibration.trainingInitialStateHashes.map(value => value.toLowerCase()).sort())) {
+    fail('WPR calibration training roots do not reconcile to clusters/hashes', 'WPR_RUNTIME_CALIBRATION_PROVENANCE_INVALID');
+  }
+  const provider = validateFeatureProviderIdentity(
+    calibration.rolloutFeatureProviderIdentity, calibration.rolloutFeatureProviderIdentitySha256,
+    'calibration.rolloutFeatureProviderIdentity'
+  );
+  if (provider.identitySha256 !== modelIdentity.featureProviderIdentitySha256
+      || !same(provider.identity, modelIdentity.featureProviderIdentity)) {
+    fail('WPR calibration feature provider differs from the model', 'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
+  }
+  if (!Number.isSafeInteger(calibration.foldCount) || calibration.foldCount < 2 || calibration.foldCount > 5
+      || !Number.isSafeInteger(calibration.outOfFoldCount) || calibration.outOfFoldCount < 20
+      || !/^[a-f0-9]{64}$/i.test(calibration.outOfFoldSha256 || '')) {
+    fail('WPR calibration out-of-fold provenance is invalid', 'WPR_RUNTIME_CALIBRATION_PROVENANCE_INVALID');
+  }
+  const binding = calibration.modelBinding;
+  if (!isRecord(binding) || binding.schema !== R369_CALIBRATION_MODEL_BINDING_SCHEMA) {
+    fail('WPR calibration model-binding artifact is missing', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  const bindingBody = { ...binding };
+  delete bindingBody.bindingSha256;
+  if (sha(binding.bindingSha256, 'calibration.modelBinding.bindingSha256') !== sha256Hex(bindingBody)) {
+    fail('WPR calibration model-binding digest mismatch', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  const requiredBindingDigests = [
+    'modelSha256', 'trainingRowsSha256', 'trainingRootIdentitiesSha256',
+    'featureNamesSha256', 'trainerOptionsSha256', 'rolloutFeatureProviderIdentitySha256',
+    'foldAssignmentsSha256'
+  ];
+  for (const key of requiredBindingDigests) sha(binding[key], 'calibration.modelBinding.' + key);
+  if (!Number.isInteger(binding.foldCount) || binding.foldCount !== calibration.foldCount
+      || !Array.isArray(binding.trainingInitialStateClusters)
+      || !Array.isArray(binding.trainingInitialStateHashes)
+      || !Array.isArray(binding.trainingRootIdentities)
+      || !Array.isArray(binding.featureNames)
+      || !Array.isArray(binding.foldAssignments)
+      || !isRecord(binding.policyIdentity)
+      || !isRecord(binding.trainerOptions)
+      || !isRecord(binding.evaluatorIdentity)
+      || binding.simulatorVersion !== modelIdentity.simulatorVersion) {
+    fail('WPR calibration model-binding metadata is invalid', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  const bindingPolicy = validateOwnPolicyIdentity(binding.policyIdentity, 'calibration.modelBinding.policyIdentity');
+  if (!same(bindingPolicy, modelIdentity.policyIdentity)
+      || binding.modelSha256 !== modelIdentity.modelSha256
+      || binding.trainingRowsSha256 !== modelIdentity.trainingRowsSha256
+      || !same(binding.featureNames, modelIdentity.featureNames)) {
+    fail('WPR calibration model binding differs from the WPR weights/schema', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_MISMATCH');
+  }
+  const bindingProvider = validateFeatureProviderIdentity(
+    binding.rolloutFeatureProviderIdentity, binding.rolloutFeatureProviderIdentitySha256,
+    'calibration.modelBinding.rolloutFeatureProviderIdentity'
+  );
+  if (bindingProvider.identitySha256 !== modelIdentity.featureProviderIdentitySha256
+      || !same(bindingProvider.identity, modelIdentity.featureProviderIdentity)) {
+    fail('WPR calibration model binding feature provider differs from the model', 'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
+  }
+  if (sha(binding.trainerOptionsSha256, 'calibration.modelBinding.trainerOptionsSha256')
+      !== sha256Hex(binding.trainerOptions)) {
+    fail('WPR calibration model binding trainer options digest mismatch', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  const modelBindingCore = { ...binding };
+  delete modelBindingCore.bindingSha256;
+  // The inner binding digest was checked above. The source training module separately
+  // validates the R369 evaluator identity against its implementation manifest.
+  if (binding.calibrationMethod !== (calibration.kind === 'cluster_cross_fitted_isotonic' ? 'isotonic' : 'platt')
+      || !same(binding.trainingInitialStateClusters, calibration.trainingClusters)
+      || !same(binding.trainingInitialStateHashes, calibration.trainingInitialStateHashes)
+      || !same(binding.trainingRootIdentities, calibration.trainingRootIdentities)
+      || !same(binding.featureNames, modelIdentity.featureNames)
+      || !same(binding.rolloutFeatureProviderIdentity, modelIdentity.featureProviderIdentity)
+      || !same(binding.foldAssignments, calibration.foldAssignments)) {
+    fail('WPR calibration artifact differs from its bound training roots/features', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_MISMATCH');
+  }
+  if (calibration.kind === 'cluster_cross_fitted_platt') {
+    if (!isRecord(calibration.coefficients)
+        || !Number.isFinite(calibration.coefficients.intercept)
+        || !Number.isFinite(calibration.coefficients.slope)
+        || calibration.coefficients.slope < 0) {
+      fail('WPR Platt calibration coefficients are invalid', 'WPR_RUNTIME_CALIBRATION_INVALID');
+    }
+  } else if (calibration.kind === 'cluster_cross_fitted_isotonic') {
+    if (!Array.isArray(calibration.knots) || calibration.knots.length < 2
+        || calibration.knots.some((row, index) => !isRecord(row)
+          || !Number.isFinite(row.x) || !Number.isFinite(row.p) || row.p <= 0 || row.p >= 1
+          || (index > 0 && !(calibration.knots[index - 1].x < row.x
+            && calibration.knots[index - 1].p <= row.p)))) {
+      fail('WPR isotonic calibration knots are invalid', 'WPR_RUNTIME_CALIBRATION_INVALID');
+    }
+  } else if (calibration.fallbackReason !== 'negative_platt_slope_would_reverse_raw_model_ranking') {
+    fail('WPR calibration identity fallback reason is invalid', 'WPR_RUNTIME_CALIBRATION_INVALID');
+  }
+  return Object.freeze({
+    kind: calibration.kind,
+    version: calibration.version,
+    calibrationSha256: calibration.calibrationSha256,
+    outOfFoldCount: calibration.outOfFoldCount
+  });
+}
+function verifyCalibrationBinding(binding, modelIdentity, domain) {
+  if (!isRecord(binding) || binding.schema !== R419_CALIBRATION_BINDING_SCHEMA) {
+    fail('population-bound WPR calibration envelope is required', 'WPR_RUNTIME_CALIBRATION_BINDING_INVALID');
+  }
+  const calibrationIdentity = validateCalibrationArtifact(binding.calibration, modelIdentity);
+  const clusters = sortedUnique(modelIdentity.trainingInitialStateClusters);
+  if (binding.modelSha256 !== modelIdentity.modelSha256
+      || binding.trainingRowsSha256 !== modelIdentity.trainingRowsSha256
+      || binding.featureNamesSha256 !== sha256Hex(modelIdentity.featureNames)
+      || binding.populationContractSha256 !== domain.sha256
+      || !same(binding.trainingInitialStateClusters, clusters)
+      || binding.calibrationSha256 !== calibrationIdentity.calibrationSha256
+      || !same(sortedUnique(binding.calibration.trainingClusters), clusters)) {
+    fail('WPR calibration binding differs from its exact model/population/training roots',
+      'WPR_RUNTIME_CALIBRATION_BINDING_MISMATCH');
+  }
+  const core = {
+    schema: R419_CALIBRATION_BINDING_SCHEMA,
+    modelSha256: binding.modelSha256,
+    trainingRowsSha256: binding.trainingRowsSha256,
+    featureNamesSha256: binding.featureNamesSha256,
+    populationContractSha256: binding.populationContractSha256,
+    trainingInitialStateClusters: binding.trainingInitialStateClusters,
+    calibrationSha256: binding.calibrationSha256
+  };
+  if (sha256Hex(core) !== sha(binding.bindingSha256, 'calibrationBinding.bindingSha256')) {
+    fail('WPR calibration binding digest mismatch', 'WPR_RUNTIME_CALIBRATION_BINDING_DIGEST_MISMATCH');
+  }
+  return binding.calibration;
+}
+function verifyBoundWprModel(boundModel) {
+  const expected = [
+    'schema', 'modelSha256', 'trainingRowsSha256', 'populationContract',
+    'populationContractSha256', 'trainingInitialStateClusters',
+    'trainingInitialStateHashes', 'calibrationBinding', 'bindingSha256', 'model'
+  ];
+  exactKeys(boundModel, expected, 'boundWprModel');
+  if (boundModel.schema !== R419_BOUND_MODEL_SCHEMA) {
+    fail('R419 population-bound WPR envelope is unsupported', 'WPR_RUNTIME_POPULATION_BINDING_INVALID');
+  }
+  const modelIdentity = validateWprModel(boundModel.model);
+  const domain = validatePopulationContract(boundModel.populationContract);
+  if (boundModel.modelSha256 !== modelIdentity.modelSha256
+      || boundModel.trainingRowsSha256 !== modelIdentity.trainingRowsSha256
+      || modelIdentity.policyIdentity.id !== domain.policyIdentity.id
+      || modelIdentity.policyIdentity.version !== domain.policyIdentity.version
+      || modelIdentity.policyIdentity.configSha256 !== domain.policyIdentity.configSha256
+      || modelIdentity.simulatorVersion !== domain.simulatorVersion
+      || domain.sha256 !== sha(boundModel.populationContractSha256, 'populationContractSha256')) {
+    fail('WPR model and population binding identities differ', 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
+  }
+  const trainingClusters = sortedUnique(modelIdentity.trainingInitialStateClusters);
+  const trainingHashes = sortedUnique(boundModel.model.trainingInitialStateHashes.map(value => value.toLowerCase()));
+  if (!same(boundModel.trainingInitialStateClusters, trainingClusters)
+      || !same(boundModel.trainingInitialStateHashes, trainingHashes)) {
+    fail('WPR population binding training roots/clusters differ from the model', 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
+  }
+  const calibration = boundModel.calibrationBinding == null
+    ? null : verifyCalibrationBinding(boundModel.calibrationBinding, modelIdentity, domain);
+  const core = {
+    schema: R419_BOUND_MODEL_SCHEMA,
+    modelSha256: boundModel.modelSha256,
+    trainingRowsSha256: boundModel.trainingRowsSha256,
+    populationContract: domain.contract,
+    populationContractSha256: domain.sha256,
+    trainingInitialStateClusters: trainingClusters,
+    trainingInitialStateHashes: trainingHashes,
+    calibrationBindingSha256: boundModel.calibrationBinding?.bindingSha256 || null
+  };
+  if (sha256Hex(core) !== sha(boundModel.bindingSha256, 'boundWprModel.bindingSha256')) {
+    fail('WPR population-bound envelope digest mismatch', 'WPR_RUNTIME_POPULATION_BINDING_DIGEST_MISMATCH');
+  }
+  return { modelIdentity, domain, calibration };
+}
+function finiteVector(features, featureNames) {
+  if (!isRecord(features)) fail('WPR feature provider must return a feature object', 'WPR_RUNTIME_FEATURE_SCHEMA_INVALID');
+  const keys = Object.keys(features).sort();
+  if (!same(keys, featureNames.slice().sort())) {
+    fail('WPR runtime feature names differ from the exact trained schema', 'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
+  }
+  const vector = featureNames.map(name => {
+    const value = features[name];
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      fail('WPR feature ' + name + ' must be finite', 'WPR_RUNTIME_FEATURE_INVALID');
+    }
+    return value;
+  });
+  return vector;
+}
+function predictWprRaw(model, features) {
+  const identity = validateWprModel(model);
+  const vector = finiteVector(features, identity.featureNames);
+  const score = vector.reduce((sum, value, index) => sum + value * model.coefficients[index + 1], model.coefficients[0]);
+  const rawProbability = sigmoid(score);
+  return Object.freeze({
+    rawProbability,
+    modelSha256: identity.modelSha256,
+    policyIdentity: identity.policyIdentity,
+    simulatorVersion: identity.simulatorVersion,
+    featureProviderIdentity: identity.featureProviderIdentity,
+    featureProviderIdentitySha256: identity.featureProviderIdentitySha256,
+    outcomeTarget: WPR_MODEL_OUTCOME_TARGET,
+    drawTreatment: WPR_MODEL_DRAW_TREATMENT
+  });
+}
+function applyWprCalibration(rawProbability, calibration) {
+  const x = probabilityLogit(rawProbability);
+  if (calibration.kind === 'cluster_cross_fitted_identity_fallback') return rawProbability;
+  if (calibration.kind === 'cluster_cross_fitted_platt') {
+    return sigmoid(calibration.coefficients.intercept + calibration.coefficients.slope * x);
+  }
+  if (calibration.kind === 'cluster_cross_fitted_isotonic') {
+    const knots = calibration.knots;
+    if (x <= knots[0].x) return knots[0].p;
+    if (x >= knots[knots.length - 1].x) return knots[knots.length - 1].p;
+    let right = 1;
+    while (right < knots.length && knots[right].x < x) right++;
+    const left = knots[right - 1], upper = knots[right];
+    const span = upper.x - left.x;
+    const fraction = span > 0 ? (x - left.x) / span : 0;
+    return Math.min(1 - 1e-6, Math.max(1e-6, left.p + fraction * (upper.p - left.p)));
+  }
+  fail('unsupported WPR calibration kind', 'WPR_RUNTIME_CALIBRATION_INVALID');
+}
+function validateRuntimeContext(context, verifiedBinding) {
+  exactKeys(context, [
+    'schema', 'decisionPointIdentity', 'observationCursor', 'featureCutoff',
+    'postDecisionOutcomeIncluded', 'populationContractSha256', 'matchMode',
+    'controllerCounts', 'startingAliveCounts', 'opponentPolicyIdentity',
+    'simulatorIdentity', 'worldIdentity'
+  ], 'decisionContext');
+  if (context.schema !== WPR_DECISION_CONTEXT_SCHEMA
+      || context.featureCutoff !== 'pre_action_exclusive'
+      || context.postDecisionOutcomeIncluded !== false) {
+    fail('WPR runtime context must be exclusive pre-action and must exclude post-decision outcomes',
+      'WPR_RUNTIME_DECISION_CUTOFF_INVALID');
+  }
+  const decisionPoint = validateDecisionPoint(context.decisionPointIdentity);
+  const observedCursor = validateCursor(context.observationCursor, 'decisionContext.observationCursor');
+  if (!same(observedCursor, decisionPoint.decisionCursor)) {
+    fail('WPR feature observation cursor differs from its exclusive decision point',
+      'WPR_RUNTIME_DECISION_CURSOR_MISMATCH');
+  }
+  const domain = verifiedBinding.domain;
+  if (context.populationContractSha256 !== domain.sha256
+      || context.matchMode !== domain.contract.matchMode
+      || !same(context.controllerCounts, domain.contract.controllerCounts)
+      || !same(context.startingAliveCounts, domain.contract.startingAliveCounts)) {
+    fail('WPR runtime roster population differs from the model binding', 'WPR_RUNTIME_POPULATION_CONTEXT_MISMATCH');
+  }
+  const opponentPolicyIdentity = validateOpponentPolicyIdentity(context.opponentPolicyIdentity);
+  if (!same(opponentPolicyIdentity, domain.opponentPolicyIdentity)) {
+    fail('WPR runtime opponent policy differs from the population-bound training domain',
+      'WPR_RUNTIME_OPPONENT_POLICY_MISMATCH');
+  }
+  const simulatorIdentity = validateSimulatorIdentity(context.simulatorIdentity);
+  if (simulatorIdentity.version !== verifiedBinding.modelIdentity.simulatorVersion) {
+    fail('WPR runtime simulator version differs from the trained model', 'WPR_RUNTIME_SIMULATOR_MISMATCH');
+  }
+  const worldIdentity = validateWorldIdentity(context.worldIdentity);
+  return {
+    decisionPoint,
+    worldIdentity,
+    opponentPolicyIdentity,
+    simulatorIdentity
+  };
+}
+function createPopulationBoundWprEvaluator({
+  boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id
+} = {}) {
+  const verified = verifyBoundWprModel(boundModel);
+  if (!verified.calibration) {
+    fail('population-bound WPR inference requires a cross-fitted calibration binding',
+      'WPR_RUNTIME_CALIBRATION_MISSING');
+  }
+  if (typeof featureProvider !== 'function') {
+    fail('population-bound WPR inference requires a featureProvider function',
+      'WPR_RUNTIME_FEATURE_PROVIDER_MISSING');
+  }
+  const runtimeProvider = validateFeatureProviderIdentity(
+    featureProviderIdentity, featureProviderIdentitySha256, 'runtime.featureProviderIdentity'
+  );
+  if (runtimeProvider.identitySha256 !== verified.modelIdentity.featureProviderIdentitySha256
+      || !same(runtimeProvider.identity, verified.modelIdentity.featureProviderIdentity)) {
+    fail('runtime WPR feature provider differs from the trained model provider',
+      'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
+  }
+  const evaluatorId = text(id || ('r419-' + verified.domain.contract.populationId + '-' + verified.modelIdentity.policyIdentity.version),
+    'evaluatorId');
+  return Object.freeze({
+    schema: 'veyra.wpr.population_bound_runtime_evaluator.r558.v1',
+    id: evaluatorId,
+    populationId: verified.domain.contract.populationId,
+    matchMode: verified.domain.contract.matchMode,
+    populationContractSha256: verified.domain.sha256,
+    modelSha256: verified.modelIdentity.modelSha256,
+    calibrationSha256: verified.calibration.calibrationSha256,
+    policyIdentity: verified.modelIdentity.policyIdentity,
+    opponentPolicyIdentity: verified.domain.opponentPolicyIdentity,
+    simulatorVersion: verified.modelIdentity.simulatorVersion,
+    featureProviderIdentity: runtimeProvider.identity,
+    evaluate(observation, context) {
+      const normalizedContext = validateRuntimeContext(context, verified);
+      const features = featureProvider(observation, context);
+      const raw = predictWprRaw(boundModel.model, features);
+      const probability = applyWprCalibration(raw.rawProbability, verified.calibration);
+      if (!(probability >= 0 && probability <= 1) || !Number.isFinite(probability)) {
+        fail('calibrated WPR probability is outside [0,1]', 'WPR_RUNTIME_CALIBRATION_OUTPUT_INVALID');
+      }
+      return Object.freeze({
+        schema: 'veyra.wpr.conditional_prediction.r558.v1',
+        probability,
+        rawProbability: raw.rawProbability,
+        calibrationKind: verified.calibration.kind,
+        calibrationSha256: verified.calibration.calibrationSha256,
+        modelSha256: verified.modelIdentity.modelSha256,
+        policyIdentity: verified.modelIdentity.policyIdentity,
+        opponentPolicyIdentity: normalizedContext.opponentPolicyIdentity,
+        populationContractSha256: verified.domain.sha256,
+        populationId: verified.domain.contract.populationId,
+        matchMode: verified.domain.contract.matchMode,
+        simulatorIdentity: normalizedContext.simulatorIdentity,
+        simulatorVersion: verified.modelIdentity.simulatorVersion,
+        featureProviderIdentity: runtimeProvider.identity,
+        featureProviderIdentitySha256: runtimeProvider.identitySha256,
+        decisionPointIdentity: normalizedContext.decisionPoint,
+        worldIdentity: normalizedContext.worldIdentity,
+        outcomeTarget: WPR_MODEL_OUTCOME_TARGET,
+        drawTreatment: WPR_MODEL_DRAW_TREATMENT,
+        forecast: 'terminal_match_outcome_from_exclusive_pre_action_state',
+        qualification: 'conditional_population_bound_prediction_not_a_model_qualification_or_live_winrate'
+      });
+    }
+  });
+}
+function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds, opponentPolicies, predictions } = {}) {
+  const decisionPoint = validateDecisionPoint(decisionPointIdentity);
+  if (!Array.isArray(stateWorlds) || stateWorlds.length < 1 || stateWorlds.length > 32) {
+    fail('stateWorlds must contain from 1 through 32 explicitly enumerated states');
+  }
+  if (!Array.isArray(opponentPolicies) || opponentPolicies.length < 1 || opponentPolicies.length > 8) {
+    fail('opponentPolicies must contain from 1 through 8 frozen policies');
+  }
+  if (!Array.isArray(predictions)) fail('predictions must be an array');
+  const worlds = stateWorlds.map((row, index) => validateWorldIdentity(row, 'stateWorlds[' + index + ']'));
+  const worldIds = worlds.map(row => row.worldId);
+  if (new Set(worldIds).size !== worldIds.length) fail('stateWorlds contains duplicate worldId values');
+  const policies = opponentPolicies.map((row, index) => validateOpponentPolicyIdentity(row, 'opponentPolicies[' + index + ']'));
+  const policyKeys = policies.map(row => stable(row));
+  if (new Set(policyKeys).size !== policyKeys.length) fail('opponentPolicies contains duplicate frozen identities');
+  const expectedCellCount = worlds.length * policies.length;
+  if (expectedCellCount > MAX_WPR_WORLD_CELLS || predictions.length !== expectedCellCount) {
+    fail('WPR prediction grid must exactly cover every enumerated state-world × opponent-policy cell',
+      'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
+  }
+  const worldById = new Map(worlds.map(row => [row.worldId, row]));
+  const policyByKey = new Map(policies.map(row => [stable(row), row]));
+  const seen = new Set();
+  let ownPolicyIdentity = null;
+  let simulatorIdentity = null;
+  let providerIdentity = null;
+  let minimumProbability = Infinity;
+  let maximumProbability = -Infinity;
+  const perWorld = new Map(worlds.map(world => [world.worldId, {
+    worldId: world.worldId, minProbability: Infinity, maxProbability: -Infinity, cellCount: 0
+  }]));
+  const normalized = predictions.map((row, index) => {
+    exactKeys(row, ['worldId', 'opponentPolicyIdentity', 'prediction'], 'predictions[' + index + ']');
+    const world = worldById.get(text(row.worldId, 'predictions[' + index + '].worldId'));
+    const opponent = validateOpponentPolicyIdentity(row.opponentPolicyIdentity,
+      'predictions[' + index + '].opponentPolicyIdentity');
+    if (!world) fail('WPR prediction refers to a world outside the declared inventory',
+      'WPR_RUNTIME_WORLD_GRID_INVALID');
+    const policyKey = stable(opponent);
+    if (!policyByKey.has(policyKey)) fail('WPR prediction refers to an undeclared opponent policy',
+      'WPR_RUNTIME_WORLD_GRID_INVALID');
+    const cellKey = world.worldId + '::' + policyKey;
+    if (seen.has(cellKey)) fail('WPR prediction grid contains a duplicate cell', 'WPR_RUNTIME_WORLD_GRID_INVALID');
+    seen.add(cellKey);
+    const prediction = row.prediction;
+    if (!isRecord(prediction) || prediction.schema !== 'veyra.wpr.conditional_prediction.r558.v1') {
+      fail('WPR conditional prediction schema is unsupported', 'WPR_RUNTIME_PREDICTION_INVALID');
+    }
+    if (!same(prediction.worldIdentity, world)
+        || !same(prediction.opponentPolicyIdentity, opponent)
+        || !same(prediction.decisionPointIdentity, decisionPoint)) {
+      fail('WPR prediction provenance differs from its declared decision/world/policy cell',
+        'WPR_RUNTIME_PREDICTION_PROVENANCE_MISMATCH');
+    }
+    const probability = finite(prediction.probability, 'prediction.probability');
+    const rawProbability = finite(prediction.rawProbability, 'prediction.rawProbability');
+    if (probability < 0 || probability > 1 || rawProbability < 0 || rawProbability > 1
+        || !/^[a-f0-9]{64}$/i.test(prediction.modelSha256 || '')
+        || !/^[a-f0-9]{64}$/i.test(prediction.calibrationSha256 || '')
+        || !/^[a-f0-9]{64}$/i.test(prediction.populationContractSha256 || '')) {
+      fail('WPR prediction values or model/calibration identities are invalid',
+        'WPR_RUNTIME_PREDICTION_INVALID');
+    }
+    const own = validateOwnPolicyIdentity(prediction.policyIdentity, 'prediction.policyIdentity');
+    const simulator = validateSimulatorIdentity(prediction.simulatorIdentity, 'prediction.simulatorIdentity');
+    const provider = validateFeatureProviderIdentity(
+      prediction.featureProviderIdentity, prediction.featureProviderIdentitySha256,
+      'prediction.featureProviderIdentity'
+    );
+    if (prediction.outcomeTarget !== WPR_MODEL_OUTCOME_TARGET
+        || prediction.drawTreatment !== WPR_MODEL_DRAW_TREATMENT
+        || prediction.forecast !== 'terminal_match_outcome_from_exclusive_pre_action_state') {
+      fail('WPR prediction outcome/forecast semantics are unsupported', 'WPR_RUNTIME_PREDICTION_INVALID');
+    }
+    if (ownPolicyIdentity && !same(ownPolicyIdentity, own)) {
+      fail('WPR conditional worlds mix the controlled policy identity', 'WPR_RUNTIME_POLICY_MIXED');
+    }
+    if (simulatorIdentity && !same(simulatorIdentity, simulator)) {
+      fail('WPR conditional worlds mix simulator identities', 'WPR_RUNTIME_SIMULATOR_MIXED');
+    }
+    if (providerIdentity && !same(providerIdentity, provider.identity)) {
+      fail('WPR conditional worlds mix feature-provider identities', 'WPR_RUNTIME_FEATURE_PROVIDER_MIXED');
+    }
+    ownPolicyIdentity = own;
+    simulatorIdentity = simulator;
+    providerIdentity = provider.identity;
+    minimumProbability = Math.min(minimumProbability, probability);
+    maximumProbability = Math.max(maximumProbability, probability);
+    const worldSummary = perWorld.get(world.worldId);
+    worldSummary.minProbability = Math.min(worldSummary.minProbability, probability);
+    worldSummary.maxProbability = Math.max(worldSummary.maxProbability, probability);
+    worldSummary.cellCount++;
+    return Object.freeze({
+      worldId: world.worldId,
+      opponentPolicyIdentity: opponent,
+      probability,
+      rawProbability,
+      modelSha256: prediction.modelSha256,
+      calibrationSha256: prediction.calibrationSha256,
+      populationContractSha256: prediction.populationContractSha256
+    });
+  });
+  if (seen.size !== expectedCellCount) fail('WPR prediction grid is missing one or more declared cells',
+    'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
+  const perWorldSummary = [...perWorld.values()].map(row => {
+    if (row.cellCount !== policies.length) fail('WPR state world lacks a complete opponent-policy comparison',
+      'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
+    return Object.freeze({
+      worldId: row.worldId, minProbability: row.minProbability,
+      maxProbability: row.maxProbability, cellCount: row.cellCount
+    });
+  });
+  return Object.freeze({
+    schema: WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA,
+    status: 'complete_conditional_world_matrix',
+    decisionPointIdentity: decisionPoint,
+    ownPolicyIdentity,
+    simulatorIdentity,
+    featureProviderIdentity: providerIdentity,
+    stateWorldCount: worlds.length,
+    opponentPolicyCount: policies.length,
+    expectedCellCount,
+    completedCellCount: normalized.length,
+    probabilitiesAssigned: false,
+    worldLikelihoodsAssigned: false,
+    weightedProbability: null,
+    aggregation: 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies',
+    probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
+    perWorld: Object.freeze(perWorldSummary),
+    predictions: Object.freeze(normalized),
+    liveSubmissionAuthorized: false,
+    qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
+  });
+}
+
+module.exports = Object.freeze({
+  WPR_MODEL_OUTCOME_TARGET,
+  WPR_MODEL_DRAW_TREATMENT,
+  WPR_DECISION_CONTEXT_SCHEMA,
+  WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA,
+  validateWprModel,
+  validatePopulationContract,
+  verifyBoundWprModel,
+  predictWprRaw,
+  applyWprCalibration,
+  createPopulationBoundWprEvaluator,
+  evaluateWprConditionalWorldMatrix
+});
