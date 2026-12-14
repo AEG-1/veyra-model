@@ -1622,7 +1622,7 @@ function makeExchangeScopedProfileAlternatives({
   });
 }
 
-function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
+function normalizeCurrentActorSkillDescriptorMetadata(metadata, index, evidenceRef) {
   const label = 'normalized controlled actor skill[' + index + '].descriptorMetadata';
   if (!isRecord(metadata)) {
     throw new TypeError(label + ' must be the R422 own-data descriptor snapshot');
@@ -1655,7 +1655,9 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
         sourcePath: 'me.skills[' + index + '].' + spec.sourceFields[0],
         temporalScope: 'current_same_response_actor_inventory',
         evidenceClass: 'unknown',
-        decisionEligible: false
+        evidenceRef,
+        decisionEligible: false,
+        sourceValueType: 'absent'
       };
       continue;
     }
@@ -1670,7 +1672,9 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
         sourcePath,
         temporalScope: 'current_same_response_actor_inventory',
         evidenceClass: 'unknown',
-        decisionEligible: false
+        evidenceRef,
+        decisionEligible: false,
+        sourceValueType: 'unavailable'
       };
       continue;
     }
@@ -1696,7 +1700,8 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
         knownness = 'malformed_normalized_number';
       } else {
         value = valueRead.value;
-        knownness = value === 0 ? 'observed_numeric_zero'
+        knownness = value === 0
+          ? (typeof rawValue === 'number' ? 'observed_numeric_zero' : 'observed_numeric_coerced_zero')
           : typeof rawValue === 'number' ? 'observed_numeric' : 'observed_numeric_coerced';
       }
     } else if (spec.kind === 'text') {
@@ -1743,6 +1748,7 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
       sourceValueType: Array.isArray(rawValue) ? 'array' : rawValue === null ? 'null' : typeof rawValue,
       temporalScope: 'current_same_response_actor_inventory',
       evidenceClass: knownness.startsWith('observed_') ? 'observed_context' : 'unknown',
+      evidenceRef,
       decisionEligible: false
     };
   }
@@ -1847,8 +1853,10 @@ function normalizeCurrentActorSkillInventory(observation, {
     if (!descriptorMetadataRead.present || descriptorMetadataRead.status !== 'present') {
       throw new TypeError('normalized controlled actor skill[' + index + '].descriptorMetadata is required');
     }
+    const skillEvidenceRef = 'live-response:' + String(matchId)
+      + ':me.skills@last_log_id:' + lastLogId;
     const descriptorMetadata = normalizeCurrentActorSkillDescriptorMetadata(
-      descriptorMetadataRead.value, index
+      descriptorMetadataRead.value, index, skillEvidenceRef
     );
     const sourceFields = ownField(skill, 'sourceFieldsPresent');
     if (!sourceFields.present || sourceFields.status !== 'present' || !isRecord(sourceFields.value)) {
