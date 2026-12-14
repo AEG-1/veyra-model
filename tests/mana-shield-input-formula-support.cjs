@@ -450,6 +450,21 @@ for (const row of nativeManaShieldCases) {
   nativeManaShieldRuns.push(actual);
 }
 
+// Positive control: fully specified same-event operands still produce the
+// maintained activation outcome and do not enter the unresolved-proc ledger.
+{
+  const actual = runNativeManaShieldDisposition({
+    name: 'fully-specified-activation',
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 }
+  });
+  assert.equal(actual.procResult.triggered, true);
+  assert.equal(actual.procResult.applied.status, 'activated');
+  assert.equal(actual.procResult.applied.grantAmount, 31);
+  assert.equal(actual.result.uncertainty.some(item =>
+    item.includes('proc resolution unresolved:Mana Shield fully-specified-activation')),
+  false, 'a fully specified positive Mana Shield activation must remain a resolved Native outcome');
+}
+
 // The real Strategic Move consumer must abstain before ranking a legal action
 // whose otherwise-resolved proc carries missing Mana Shield amount inputs.
 (async () => {
