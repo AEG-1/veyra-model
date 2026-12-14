@@ -233,30 +233,6 @@ function classifyCapturedRosterFieldValue(field, value) {
   }
 }
 
-function snapshotOwnRosterField(rawUnit, field) {
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
-  } catch (_) {
-    return { present: false, state: 'reflection_error', value: undefined };
-  }
-  if (!descriptor) {
-    return { present: false, state: inspectInheritedRosterField(rawUnit, field), value: undefined };
-  }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return { present: true, state: 'accessor', value: undefined };
-  }
-  return {
-    present: true,
-    state: classifyCapturedRosterFieldValue(field, descriptor.value),
-    value: descriptor.value
-  };
-}
-
-function snapshotOwnCombatStatField(rawUnit, field, rowPath) {
-  return snapshotOwnRosterField(rawUnit, field);
-}
-
 const CURRENT_STATUS_FIELDS = Object.freeze([
   { field: 'poisonTurns', valueType: 'nonnegative_safe_integer' },
   { field: 'poisoned', valueType: 'boolean' },
@@ -264,95 +240,151 @@ const CURRENT_STATUS_FIELDS = Object.freeze([
   { field: 'bleedTurns', valueType: 'nonnegative_safe_integer' }
 ]);
 
-function inspectInheritedRosterField(record, field) {
+const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
+  username: 'username',
+  role: 'role',
+  hp: 'hp',
+  hpMax: 'hp_max',
+  alive: 'alive',
+  shield: 'shield',
+  tokens: 'tokens',
+  tokensMax: 'tokens_max',
+  advancedClassName: 'advanced_class_name',
+  advancedClassSlug: 'advanced_class_slug',
+  advancedResourceName: 'advanced_resource_name',
+  advancedResource: 'advanced_resource',
+  advancedResourceMax: 'advanced_resource_max',
+  effects: 'effects'
+});
+
+const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
+  'key',
+  ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
+  ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
+  ...CURRENT_COMBAT_STAT_FIELDS
+])]);
+
+// Capture the row's own descriptors once, before deriving any actor, public,
+// status, token or combat-stat projection. Proxy descriptor/prototype traps may
+// re-enter and mutate the source row; every output below comes only from this
+// one captured own-descriptor map, never a later rawUnit read.
+function snapshotOwnRosterFields(rawUnit) {
+  let ownDescriptors;
+  try {
+    ownDescriptors = Object.getOwnPropertyDescriptors(rawUnit);
+  } catch (_error) {
+    return Object.fromEntries(ROSTER_ROW_SOURCE_FIELDS.map(field => [field, {
+      present: false, state: 'reflection_error', value: undefined
+    }]));
+  }
+
+  const inheritedFields = new Set();
+  let prototypeFailure = false;
   let prototype;
   try {
-    prototype = Object.getPrototypeOf(record);
-  } catch (_) {
-    return 'reflection_error';
+    prototype = Object.getPrototypeOf(rawUnit);
+  } catch (_error) {
+    prototypeFailure = true;
+    prototype = null;
   }
-  const seen = new Set([record]);
+  const seen = new Set([rawUnit]);
   let depth = 0;
-  while (prototype !== null) {
-    if (seen.has(prototype)) return 'prototype_cycle';
-    if (depth >= 128) return 'prototype_depth_limit';
+  while (!prototypeFailure && prototype !== null) {
+    if (seen.has(prototype) || depth >= 128) {
+      prototypeFailure = true;
+      break;
+    }
     seen.add(prototype);
     depth += 1;
-    let descriptor;
+    let prototypeDescriptors;
     try {
-      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
-    } catch (_) {
-      return 'reflection_error';
+      prototypeDescriptors = Object.getOwnPropertyDescriptors(prototype);
+    } catch (_error) {
+      prototypeFailure = true;
+      break;
     }
-    if (descriptor) return 'inherited';
+    for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+      if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)
+          && !inheritedFields.has(field)
+          && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
+        inheritedFields.add(field);
+      }
+    }
     try {
       prototype = Object.getPrototypeOf(prototype);
-    } catch (_) {
-      return 'reflection_error';
+    } catch (_error) {
+      prototypeFailure = true;
     }
   }
-  return 'absent';
+
+  const snapshots = {};
+  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)) {
+      snapshots[field] = {
+        present: false,
+        state: inheritedFields.has(field) ? 'inherited'
+          : prototypeFailure ? 'reflection_error' : 'absent',
+        value: undefined
+      };
+      continue;
+    }
+    const descriptor = ownDescriptors[field];
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      snapshots[field] = { present: true, state: 'accessor', value: undefined };
+      continue;
+    }
+    snapshots[field] = {
+      present: true,
+      state: classifyCapturedRosterFieldValue(field, descriptor.value),
+      value: descriptor.value
+    };
+  }
+  return snapshots;
 }
 
-function observeCurrentStatusField(rawUnit, spec, identity, matchId, lastLogId, turnNo) {
+function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLogId, turnNo) {
   const field = spec.field;
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
-  } catch (_) {
-    descriptor = null;
-    return {
-      field, value: null, knownness: 'reflection_error', sourceFieldState: 'reflection_error',
-      evidenceClass: 'unknown', temporalScope: 'current_same_response_roster',
-      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
-      matchId, turnNo, observedAtLogId: lastLogId
-    };
-  }
-  if (!descriptor) {
-    const state = inspectInheritedRosterField(rawUnit, field);
-    return {
-      field, value: null, knownness: state, sourceFieldState: state,
-      evidenceClass: 'unknown', temporalScope: 'current_same_response_roster',
-      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
-      matchId, turnNo, observedAtLogId: lastLogId
-    };
-  }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return {
-      field, value: null, knownness: 'accessor', sourceFieldState: 'accessor',
-      evidenceClass: 'unknown', temporalScope: 'current_same_response_roster',
-      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
-      matchId, turnNo, observedAtLogId: lastLogId
-    };
-  }
-
-  const rawValue = descriptor.value;
-  const safeSource = {};
-  Object.defineProperty(safeSource, field, { value: rawValue, enumerable: true });
-  const sourceFieldState = classifySourceFieldState(safeSource, field);
-  const typeValid = spec.valueType === 'boolean'
-    ? typeof rawValue === 'boolean'
-    : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
-  const value = typeValid ? rawValue : null;
-  let knownness;
-  if (!typeValid) {
-    knownness = rawValue === null ? 'malformed_explicit_null'
-      : rawValue === undefined ? 'malformed_explicit_undefined'
-        : sourceFieldState === 'non_finite_number' ? 'malformed_non_finite_number'
-          : spec.valueType === 'boolean' ? 'malformed_boolean_value'
-            : typeof rawValue === 'number' ? 'malformed_nonnegative_safe_integer'
-              : 'malformed_numeric_value';
-  } else if (spec.valueType === 'boolean') {
-    knownness = rawValue ? 'observed_boolean_true' : 'observed_boolean_false';
-  } else {
-    knownness = rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
-  }
-  return {
-    field, value, knownness, sourceFieldState,
-    evidenceClass: value === null ? 'unknown' : 'observed_context',
+  const captured = rowSnapshot[field] || {
+    present: false, state: 'reflection_error', value: undefined
+  };
+  const base = {
+    field,
+    value: null,
+    knownness: captured.state,
+    sourceFieldState: captured.state,
+    evidenceClass: 'unknown',
     temporalScope: 'current_same_response_roster',
     sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
     matchId, turnNo, observedAtLogId: lastLogId
+  };
+  if (!captured.present || captured.state === 'accessor'
+      || captured.state === 'reflection_error' || captured.state === 'inherited') {
+    return base;
+  }
+
+  const rawValue = captured.value;
+  const typeValid = spec.valueType === 'boolean'
+    ? typeof rawValue === 'boolean'
+    : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
+  if (!typeValid) {
+    return {
+      ...base,
+      knownness: rawValue === null ? 'malformed_explicit_null'
+        : rawValue === undefined ? 'malformed_explicit_undefined'
+          : captured.state === 'non_finite_number' ? 'malformed_non_finite_number'
+            : spec.valueType === 'boolean' ? 'malformed_boolean_value'
+              : typeof rawValue === 'number' ? 'malformed_nonnegative_safe_integer'
+                : 'malformed_numeric_value'
+    };
+  }
+
+  return {
+    ...base,
+    value: rawValue,
+    knownness: spec.valueType === 'boolean'
+      ? rawValue ? 'observed_boolean_true' : 'observed_boolean_false'
+      : rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive',
+    evidenceClass: 'observed_context'
   };
 }
 
@@ -365,7 +397,8 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
     for (const [slot, rawUnitValue] of Object.entries(players)) {
       const rawUnit = recordAt(rawUnitValue, `teams.${side}.players_by_num.${slot}`);
       const rowPath = `teams.${side}.players_by_num.${slot}`;
-      const unitKeySnapshot = snapshotOwnRosterField(rawUnit, 'key');
+      const rowSnapshot = snapshotOwnRosterFields(rawUnit);
+      const unitKeySnapshot = rowSnapshot.key;
       if (!unitKeySnapshot.present || unitKeySnapshot.state === 'accessor'
           || unitKeySnapshot.state === 'reflection_error') {
         fail('R246_ROSTER_UNIT_KEY_INVALID',
@@ -385,7 +418,7 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         side,
         slot: String(slot),
         statusObservations: CURRENT_STATUS_FIELDS.map(spec =>
-          observeCurrentStatusField(rawUnit, spec, { side, slot: String(slot) },
+          observeCurrentStatusField(rowSnapshot, spec, { side, slot: String(slot) },
             matchId, lastLogId, turnNo)),
         // Every public field is captured from one own descriptor. Accessors are
         // represented in fieldStates and are never evaluated.
@@ -393,28 +426,14 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         fields: {},
         fieldStates: {}
       };
-      const fields = {
-        username: 'username',
-        role: 'role',
-        hp: 'hp',
-        hpMax: 'hp_max',
-        alive: 'alive',
-        shield: 'shield',
-        tokens: 'tokens',
-        tokensMax: 'tokens_max',
-        advancedClassName: 'advanced_class_name',
-        advancedClassSlug: 'advanced_class_slug',
-        advancedResourceName: 'advanced_resource_name',
-        advancedResource: 'advanced_resource',
-        advancedResourceMax: 'advanced_resource_max',
-        effects: 'effects'
-      };
-      const fieldSnapshots = Object.fromEntries(Object.entries(fields).map(([destination, field]) =>
-        [destination, snapshotOwnRosterField(rawUnit, field)]));
+      const fieldSnapshots = Object.fromEntries(Object.entries(PUBLIC_ROSTER_FIELD_MAP)
+        .map(([destination, field]) => [destination, rowSnapshot[field]]));
       for (const [destination, snapshot] of Object.entries(fieldSnapshots)) {
         unit.fieldStates[destination] = snapshot.state;
-        if (snapshot.present && snapshot.state !== 'accessor'
-            && snapshot.state !== 'reflection_error') {
+        // The raw effects array is intentionally not projected here. Its
+        // nested members are owned by the exact-response R244 sanitized sidecar.
+        if (destination !== 'effects' && snapshot.present
+            && snapshot.state !== 'accessor' && snapshot.state !== 'reflection_error') {
           unit.fields[destination] = snapshot.value;
         }
       }
@@ -423,7 +442,7 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         tokensMax: fieldSnapshots.tokensMax.state
       };
       const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, snapshotOwnCombatStatField(rawUnit, field, rowPath)
+        field, rowSnapshot[field]
       ]));
       unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
         combatStatSnapshots[field].present);
