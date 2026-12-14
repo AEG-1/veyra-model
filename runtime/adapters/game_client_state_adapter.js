@@ -18,6 +18,25 @@ const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'va
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
 // adapter that later supplies a separate Engine roster.
 const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
+// Preserve the exact first own-descriptor observation for optional fields that
+// are later projected into the Native Engine roster. This prevents a mutable
+// Proxy descriptor trap from changing the value after its source-state proof
+// has already been recorded.
+const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
+
+function readNormalizedR244StatusFieldSnapshot(unit, field) {
+  const snapshots = unit && typeof unit === 'object'
+    ? R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.get(unit) : null;
+  const snapshot = snapshots && Object.prototype.hasOwnProperty.call(snapshots, field)
+    ? snapshots[field] : null;
+  if (!snapshot) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_STATUS_SNAPSHOT_MISSING',
+      'same-response Revive source field is missing its normalizer-owned snapshot', {
+        field, valueType: 'uninspectable'
+      });
+  }
+  return snapshot;
+}
 
 function readNormalizedR244SourceFieldState(unit, field) {
   if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
@@ -864,6 +883,10 @@ function normalizeClientUnitMap(rawMap, side) {
       effectsFieldState
     };
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
+    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze({
+      reviveShieldAmount: Object.freeze({ ...reviveShieldAmountSource }),
+      reviveShieldTurns: Object.freeze({ ...reviveShieldTurnsSource })
+    }));
     units.push(normalizedUnit);
   }
   return units;
@@ -1360,8 +1383,12 @@ function buildGameClientNativeEngineInput({
       const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', statusSourcePath);
       const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', statusSourcePath);
       const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', statusSourcePath);
-      const reviveShieldAmountSource = inspectOwnStatusSourceField(rawRow, 'reviveShieldAmount', statusSourcePath);
-      const reviveShieldTurnsSource = inspectOwnStatusSourceField(rawRow, 'reviveShieldTurns', statusSourcePath);
+      // Reuse the exact descriptor/value snapshots captured during R244
+      // normalization. Do not reflect either optional Revive field a second
+      // time: a changing Proxy descriptor could otherwise split the private
+      // source-state proof from the value copied into the Native roster.
+      const reviveShieldAmountSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldAmount');
+      const reviveShieldTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'reviveShieldTurns');
       // role is outside this row's consumed source set when the
       // advanced class supplies the class label. In that case, do not inspect
       // its descriptor or value as diagnostic metadata either.
