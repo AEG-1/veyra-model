@@ -103,33 +103,25 @@ function createReviveRecipientStateProjection({
     shieldSourceState: new Set(['number_zero', 'number_positive'])
   };
   const unresolvedFields = [];
-  let defeatedRecipientCount = 0;
   for (const recipient of recipients) {
     for (const [field, allowed] of Object.entries(allowedStates)) {
       if (!allowed.has(recipient[field])) {
         unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
       }
     }
-    // Prior Revive state is required only for an actual defeated same-side
-    // candidate. Preserve the typed absence on living rows in the projection
-    // and receipt, but do not let those irrelevant fields block an otherwise
-    // complete target set.
+    // Prior Revive protection is relevant only for a currently defeated
+    // same-side candidate. Living allies are not Revive recipients and do not
+    // block an otherwise complete target set when their optional prior fields
+    // are absent.
     const defeated = ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
       && recipient.hpSourceState === 'number_zero';
     if (defeated) {
-      defeatedRecipientCount += 1;
       for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
         if (!['number_zero', 'number_positive'].includes(recipient[field])) {
           unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
         }
       }
     }
-  }
-  // An empty candidate partition is complete for action enumeration, but it
-  // is not a prior-recipient-state coverage receipt: there are no defeated
-  // rows whose prior Revive layer state was actually established.
-  if (defeatedRecipientCount === 0) {
-    unresolvedFields.push('sameSideRoster.noDefeatedReviveRecipients');
   }
   if (!identityComplete) unresolvedFields.push('currentViewerIdentity:unresolved');
   unresolvedFields.sort();
