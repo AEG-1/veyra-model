@@ -235,6 +235,57 @@ assert.deepEqual(assessment, {
     }
   }), /actor identity, side or roster position/,
   'hypotheses cannot alter the decision actor identity or team');
+
+  // A legally enumerated action with an unknown effect magnitude remains in
+  // every world, but it is never assigned a score or allowed to produce a
+  // conditional recommendation from the remaining scored subset.
+  const legalActionsWithUnresolvedHeal = [
+    ...legalActions,
+    {
+      actionId: 'heal-unknown-outcome',
+      actorId: 'paladin-1',
+      skill: { name: 'Heal' },
+      kind: 'heal',
+      targetId: 'ally-2',
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'heal_multiplier_incomplete',
+      outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
+      outcomeEvidence: 'synthetic fixture: pre-Poison multiplier intentionally absent'
+    }
+  ];
+  let unresolvedWorldCalls = 0;
+  const unresolvedAnalysis = scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: legalActionsWithUnresolvedHeal,
+    scoreScenario({ legalActions: worldActions }) {
+      unresolvedWorldCalls += 1;
+      assert.equal(worldActions.length, legalActionsWithUnresolvedHeal.length);
+      return {
+        rankedActions: worldActions.map((action, index) => action.outcomeStatus === 'unresolved'
+          ? {
+            action,
+            decisionScore: null,
+            decisionBasis: 'unresolved_action_outcome',
+            outcomeStatus: 'unresolved'
+          }
+          : { action, decisionScore: index === 0 ? 1 : 0.5 })
+      };
+    }
+  });
+  assert.equal(unresolvedWorldCalls, liveSet.scenarios.length);
+  assert.equal(unresolvedAnalysis.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(unresolvedAnalysis.rankedCandidates.length, legalActionsWithUnresolvedHeal.length);
+  const unresolvedHealRank = unresolvedAnalysis.rankedCandidates.find(row =>
+    row.status === 'outcome_unresolved');
+  assert.ok(unresolvedHealRank);
+  assert.equal(unresolvedHealRank.candidateHandle, 'candidate:2');
+  assert.equal(unresolvedHealRank.scoreRange, null);
+  assert.equal(unresolvedHealRank.rankRange, null);
+  assert.equal(unresolvedHealRank.worldCount, 0);
+  assert.equal(unresolvedAnalysis.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(unresolvedAnalysis.recommendation.candidateHandle, null);
+  assert.equal(unresolvedAnalysis.recommendation.unresolvedCandidates.length, 1);
+  assert.equal(unresolvedAnalysis.recommendation.liveSubmissionAuthorized, false);
 }
 
 const truncated = buildHypothesisCompletionSetR267({
