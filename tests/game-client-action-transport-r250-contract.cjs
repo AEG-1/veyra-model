@@ -5087,6 +5087,146 @@ async function main() {
   assert.equal(healTransportResult.submission.status, 'disabled');
   assert.equal(healSubmitCalls, 0);
 
+  // R553 must retain the exhaustive ally_alive Heal partition, not merely
+  // the self-target special case above. A second, independently legal attack
+  // makes the policy prove that an unresolved Heal outcome blocks selection
+  // globally rather than silently choosing the best-scored sibling.
+  {
+    const payload = battlePayload();
+    const allies = {};
+    const enemies = {};
+    for (let slot = 1; slot <= 5; slot += 1) {
+      const actor = slot === 1;
+      allies[String(slot)] = {
+        key: 'ally:' + slot,
+        ...(actor ? { user_id: 'u-1' } : {}),
+        alive: true,
+        hp: actor ? 100 : 35 + slot,
+        hp_max: 100,
+        role: actor ? 'Cleric' : 'Warrior',
+        advanced_class_name: actor ? 'Cleric' : 'Warrior',
+        ...(actor ? { tokens: 40, tokens_max: 40, advanced_resource: 0,
+          advanced_resource_max: 100, advanced_resource_name: 'Grace' } : {})
+      };
+      enemies[String(slot)] = {
+        key: 'enemy:' + slot,
+        alive: true,
+        hp: 100,
+        hp_max: 100,
+        role: 'Warrior',
+        advanced_class_name: 'Warrior'
+      };
+    }
+    payload.me = {
+      ...payload.me,
+      user_id: 'u-1',
+      in_match: true,
+      alive: true,
+      tokens: 40,
+      advanced_resource: 0,
+      advanced_resource_max: 100,
+      skills: [
+        { id: 'live-heal-5v5', name: 'Heal', target: 'ally_alive', cost: 5,
+          resource_cost: 0, requires_full_resource: 0 },
+        { id: 'live-slash-5v5', name: 'Slash', target: 'enemy', cost: 0,
+          resource_cost: 0, requires_full_resource: 0 }
+      ]
+    };
+    payload.turn = { user_id: 'u-1', side: 'ally', key: 'ally:1' };
+    payload.teams = {
+      ally: { players_by_num: allies },
+      enemy: { players_by_num: enemies }
+    };
+
+    const state = gameClientState.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const root = {
+      matchId: state.match.matchId,
+      lastLogId: state.stream.lastLogId,
+      turnNo: state.match.turnNo,
+      actorBattleKey: state.turn.key,
+      viewerUserId: state.me.userId,
+      viewerSide: state.turn.side
+    };
+    const bridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+      ...root,
+      pageUserId: 'u-1',
+      pageUserIdType: state.decision.pageUserIdType,
+      skills: state.me.skills
+    });
+    const legalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+    const legalActions = legalProvider(bridge.roster, bridge.actorId, {
+      ...bridge.context,
+      gameClientState: payload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridge.actorBattleKey,
+      gameClientActorId: bridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: false,
+      rootConstruction: root,
+      currentViewerSkillDescriptorBinding: descriptorBinding
+    });
+
+    const healActions = legalActions.filter(action => action.skill?.name === 'Heal');
+    const slashActions = legalActions.filter(action => action.skill?.name === 'Slash');
+    const expectedLivingAllyIds = Object.entries(bridge.nativeIdToBattleKey)
+      .filter(([, battleKey]) => /^ally:[1-5]$/.test(battleKey))
+      .map(([nativeId]) => nativeId).sort();
+    assert.equal(expectedLivingAllyIds.length, 5);
+    assert.equal(healActions.length, 5,
+      'every living same-side recipient, including the acting Cleric, remains a legal Heal candidate');
+    assert.deepEqual(healActions.map(action => String(action.targetId)).sort(), expectedLivingAllyIds,
+      'the complete Heal candidate set must equal the five-member living ally partition exactly');
+    assert.equal(healActions.every(action => action.outcomeStatus === 'unresolved'
+      && action.outcomeReasonCode === 'heal_multiplier_incomplete'
+      && !Object.hasOwn(action, 'healMultiplier')), true,
+    'all legal Heal recipients remain explicitly unrankable without a source-backed multiplier');
+    const healCoverage = legalActions._nativeDecisionMetadata.skillDispositionReport
+      .find(row => row.skillName === 'Heal');
+    assert.equal(healCoverage.status, 'legal_candidates_outcome_unresolved');
+    assert.equal(healCoverage.legalActionCount, 5);
+    assert.equal(healCoverage.targetCandidateCount, 5);
+    assert.deepEqual(healCoverage.envelopeRejections, [],
+      'outcome uncertainty must not be misreported as target or legality rejection');
+    assert.equal(slashActions.length, 5,
+      'the same current-viewer inventory retains the independently legal enemy Slash partition');
+
+    let unresolvedHealResolverCalls = 0;
+    const mixedDecision = StrategicPolicyRuntime.chooseMechanicsMove({
+      state: { combatants: bridge.roster },
+      actorId: bridge.actorId,
+      legalActions,
+      actionResolvers: {
+        Heal: () => {
+          unresolvedHealResolverCalls += 1;
+          throw new Error('an unresolved Heal outcome must never be simulated');
+        }
+      },
+      luckSamples: 0
+    });
+    assert.equal(mixedDecision.selectionStatus, 'abstain_unresolved_action_outcomes',
+      'any legal unresolved Heal outcome withholds global action selection');
+    assert.equal(mixedDecision.chosenAction, null);
+    assert.equal(mixedDecision.chosenScore, null);
+    assert.equal(mixedDecision.rankedActions.length, legalActions.length);
+    const rankedHeal = mixedDecision.rankedActions.filter(row => row.action.skill.name === 'Heal');
+    const rankedSlash = mixedDecision.rankedActions.filter(row => row.action.skill.name === 'Slash');
+    assert.equal(rankedHeal.length, 5);
+    assert.equal(rankedHeal.every(row => row.decisionScore === null
+      && row.decisionBasis === 'unresolved_action_outcome'), true);
+    assert.equal(rankedSlash.length, 5);
+    assert.equal(rankedSlash.every(row => Number.isFinite(row.decisionScore)), true,
+      'the test proves abstention even when an independently legal sibling action is scoreable');
+    assert.equal(mixedDecision.selectionBlockers.length, 5);
+    assert.equal(unresolvedHealResolverCalls, 0);
+  }
+
   // Exercise the maintained one-turn runner through the complete current-viewer
   // stack on a synthetic 5v5 state. This proves implementation wiring and
   // exhaustive target partitioning for one observed-in-fixture actor skill;
