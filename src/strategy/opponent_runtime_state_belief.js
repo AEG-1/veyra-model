@@ -2329,6 +2329,7 @@ function buildActorRuntimeState({
         status: 'not_observed_private_opponent_inventory',
         knownness: 'unknown',
         evidenceClass: 'unknown',
+        source: null,
         sourcePath: null,
         inventoryRevision: null,
         skills: []
@@ -2339,6 +2340,7 @@ function buildActorRuntimeState({
           status: 'not_supplied_to_belief_provider',
           knownness: 'unknown',
           evidenceClass: 'unknown',
+          source: null,
           sourcePath: null,
           inventoryRevision: null,
           skills: []
