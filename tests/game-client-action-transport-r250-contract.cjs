@@ -5418,10 +5418,19 @@ async function main() {
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);
-    assert.deepEqual(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics
+    const liveUnmodeledMechanics = liveResult.decision.liveHypothesisAnalysis.hypothesisSet
+      .mechanicCoverage.unmodeledMechanics;
+    assert.deepEqual(liveUnmodeledMechanics
       .map(row => [row.mechanic, row.recipientId, row.eventLogIds]), [
+      ['Party AP reapplication', 'game-client:ally:2', []],
       ['Poison', 'game-client:ally:2', [14]]
     ]);
+    const partyApCoverageGap = liveUnmodeledMechanics.find(row =>
+      row.mechanic === 'Party AP reapplication');
+    assert.equal(partyApCoverageGap.disposition, 'current_roster_baseline_unresolved');
+    assert.ok(partyApCoverageGap.baselineSourcePaths.includes(
+      'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId'));
+    assert.ok(partyApCoverageGap.evidenceRefs.some(ref => ref.endsWith(':roster')));
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.rankingScope,
       'enumerated_mechanics_only_unmodeled_states_remain');
     assert.equal(liveResult.decision.liveHypothesisAnalysis.recommendation.status,
