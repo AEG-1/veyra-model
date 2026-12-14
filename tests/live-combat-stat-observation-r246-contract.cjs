@@ -204,6 +204,14 @@ const before = structuredClone(payload);
 const batch = extractLiveCombatStatObservationsResearch246(payload);
 assert.equal(batch.attackObservations.length, 1);
 const [observation] = batch.attackObservations;
+assert.equal(observation.actor.key, 'synthetic-actor',
+  'attack actor identity must share the normalized key field used by sanitized event consumers');
+assert.equal(observation.actor.unitKey, 'synthetic-actor',
+  'the existing actor unitKey remains backward compatible');
+assert.equal(observation.target.key, 'synthetic-target',
+  'attack target identity must share the normalized key field used by sanitized event consumers');
+assert.equal(observation.target.unitKey, 'synthetic-target',
+  'the existing target unitKey remains backward compatible');
 assert.equal(observation.observationKind, 'attack_exchange_formula_snapshot');
 assert.equal(observation.temporalScope, 'this_exchange_only');
 assert.equal(observation.currentStatsPromotion,
