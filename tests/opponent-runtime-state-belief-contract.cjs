@@ -82,10 +82,11 @@ function payload({ changed = false } = {}) {
   };
 }
 
-function normalizeCurrentViewerState(source) {
+function normalizeCurrentViewerState(source, { includeSkillInventory = true } = {}) {
   return gameClientState.normalizeGameClientBattleState(source, {
     pageUserId: 'controlled-user',
-    myBattleSide: 'ally'
+    myBattleSide: 'ally',
+    includeSkillInventory
   });
 }
 
@@ -616,7 +617,7 @@ function makeBelief(source, options = {}) {
 
   const missingSource = payload();
   delete missingSource.me.skills;
-  const missingR244State = normalizeCurrentViewerState(missingSource);
+  const missingR244State = normalizeCurrentViewerState(missingSource, { includeSkillInventory: false });
   const missingBatch = extractLiveCombatStatObservationsResearch246(missingSource, { sinceLogId: 3 });
   const missingSkillBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
