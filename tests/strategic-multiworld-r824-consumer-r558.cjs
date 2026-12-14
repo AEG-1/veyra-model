@@ -251,6 +251,12 @@ const highestTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
   seed: 82411,
   defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_high' }
 });
+const actorObservableContinuationPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r419-r376-controlled-actor-continuation',
+  version: 'r376-synthetic-fixture',
+  seed: 82412,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+});
 
 const result = Ensemble.runOpponentPolicyEnsemble({
   worlds,
@@ -262,7 +268,8 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   beliefProviderIdentity,
   decisionPointIdentity,
   worldInventory: { complete: false },
-  continuationPolicy: 'material_baseline',
+  continuationPolicy: 'actor_observable_policy',
+  actorObservableContinuationPolicy,
   horizonPlies: 32,
   maxCandidates: 32,
   maxCells: 4,
@@ -350,6 +357,13 @@ assert.equal(validatedWprContinuation.syntheticOnly, true,
   'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
 assert.equal(validatedWprContinuation.verifiedRootActionSha256, runner.hashJson(wprRootAction),
   'direct WPR validation retains the independently supplied original verified-root-action digest');
+assert.deepEqual(validatedWprContinuation.continuationPolicyIdentity, {
+  id: actorObservableContinuationPolicy.id,
+  version: actorObservableContinuationPolicy.version,
+  configSha256: actorObservableContinuationPolicy.configSha256
+}, 'R419 continuation rows get their controlled-side policy only from the R824 receipt rollout configuration');
+assert.equal(wprExpectedBindings.rolloutConfiguration.continuationPolicy,
+  'actor_observable_policy');
 
 
 // The training-row boundary must unwrap and validate the continuation
@@ -362,9 +376,9 @@ const candidatePopulationBaseContract = {
   sourceKind: 'engine_simulator',
   labelSource: 'engine_terminal_outcome',
   seedProtocol: 'deterministic_no_luck',
-  policyId: 'r419-test-candidate-policy',
-  policyVersion: 'v1',
-  policyConfigSha256: DIGEST('a'),
+  policyId: validatedWprContinuation.continuationPolicyIdentity.id,
+  policyVersion: validatedWprContinuation.continuationPolicyIdentity.version,
+  policyConfigSha256: validatedWprContinuation.continuationPolicyIdentity.configSha256,
   simulatorVersion: validatedWprContinuation.simulatorIdentity.version,
   simulatorIdentity: validatedWprContinuation.simulatorIdentity,
   simulatorIdentitySha256: runner.hashJson(validatedWprContinuation.simulatorIdentity),
@@ -413,6 +427,9 @@ const candidateContinuationPopulationContract =
     utilityEvaluatorIdentity: wprContinuationEntry.cell.utilityEvaluatorIdentity,
     rolloutConfigurationSha256: validatedWprContinuation.rolloutConfigurationSha256,
     branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
+    rootActionSemantics: 'exogenous_verified_candidate_not_policy_selected',
+    targetPolicySemantics: 'controlled_actor_continuation_policy_after_root_action',
+    policyIdentitySource: 'r824_rollout_configuration.continuationPolicyIdentity',
     minimumIndependentMatchClusters: 5
   });
 const continuationTrainingContractInput = {
@@ -431,6 +448,10 @@ assert.equal(validatedTrainingContract.basePopulation.sha256,
 assert.equal(validatedTrainingContract.featureProviderIdentitySha256,
   continuationFeatureBundle.identitySha256);
 assert.deepEqual(validatedTrainingContract.featureNames, ContinuationFeatures.FEATURE_NAMES);
+assert.equal(validatedTrainingContract.rootActionSemantics,
+  'exogenous_verified_candidate_not_policy_selected');
+assert.equal(validatedTrainingContract.targetPolicySemantics,
+  'controlled_actor_continuation_policy_after_root_action');
 
 const substitutedFeatureProvider = (observation, context) =>
   continuationFeatureBundle.featureProvider(observation, context);
@@ -528,6 +549,26 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receiptValidator: receipt => receipt
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VERIFIED_ROOT_ACTION_MISMATCH',
 'WPR receipt validation independently rejects a caller digest for a same-execution-key metadata substitution');
+const relabelledBase = WprInference.validatePopulationContract({
+  ...normalizedCandidatePopulationBase.contract,
+  policyId: 'r419-caller-forged-continuation-policy',
+  policyVersion: 'forged-v99',
+  policyConfigSha256: DIGEST('e')
+});
+const relabelledPopulation = R419Population.validateCandidateContinuationPopulationContract({
+  ...candidateContinuationPopulationContract.contract,
+  basePopulationContract: relabelledBase.contract,
+  basePopulationContractSha256: relabelledBase.sha256
+});
+assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt,
+  ...continuationTrainingContractInput,
+  populationContract: relabelledPopulation.contract
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
+'a caller cannot relabel an authentic R824 continuation receipt by rewriting its otherwise valid R419 base population policy');
+
 assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
