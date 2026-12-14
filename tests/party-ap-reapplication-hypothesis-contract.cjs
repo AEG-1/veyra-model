@@ -427,7 +427,7 @@ assert.throws(
       }]
     }
   }),
-  /exact scenario issued by the maintained live hypothesis scorer/
+  /exact scorer-issued hypothesis scenario/
 );
 assert.equal(JSON.stringify(invalidState), invalidBefore);
 
