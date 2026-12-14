@@ -26,12 +26,12 @@ const decisionPointIdentity = {
   candidateSetSha256: DIGEST('b'),
   candidateCount: 2
 };
-function makeUnit(id, side, hp, marker) {
+function makeUnit(id, side, hp, position) {
   const unit = api.effects.makeCombatant({
     id,
     side,
     class: 'Warrior',
-    position: 1,
+    position,
     hp,
     maxHP: 100,
     shield: 0,
@@ -54,7 +54,7 @@ function makeUnit(id, side, hp, marker) {
     petDefenseContribution: 0,
     petDefenseRaw: 0
   });
-  unit.position = 1;
+  unit.position = position;
   return unit;
 }
 
@@ -70,9 +70,9 @@ function makeScenario(scenarioId, marker) {
     initiativeOrder: ['controlled-actor', 'enemy-actor', 'enemy-actor-2'],
     syntheticOnly: true,
     initialState: [
-      makeUnit('controlled-actor', 'ally', 100, 0),
-      makeUnit('enemy-actor', 'enemy', 100 - marker, marker),
-      makeUnit('enemy-actor-2', 'enemy', 100, marker + 1)
+      makeUnit('controlled-actor', 'ally', 100, 1),
+      makeUnit('enemy-actor', 'enemy', 100 - marker, 1),
+      makeUnit('enemy-actor-2', 'enemy', 100, 2)
     ]
   };
 }
