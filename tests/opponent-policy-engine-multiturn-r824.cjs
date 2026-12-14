@@ -354,9 +354,53 @@ const highestTargetPolicy = highestTargetPolicySet.policies[highestTargetHypothe
 assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
 assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
 
+const lowestTargetSelections = [];
+const highestTargetSelections = [];
+function trackTargetPolicy(descriptor, observations) {
+  return Object.freeze({
+    id: descriptor.id,
+    version: descriptor.version,
+    configSha256: descriptor.configSha256,
+    createPolicy() {
+      const delegate = descriptor.createPolicy();
+      return {
+        id: delegate.id,
+        version: delegate.version,
+        configSha256: delegate.configSha256,
+        selectAction(input) {
+          const selectedHandle = delegate.selectAction(input);
+          const actorRef = input.observation.perspective.actorRef;
+          const actor = input.observation.units.find(unit => unit.ref === actorRef);
+          const selected = input.candidates.find(candidate => candidate.handle === selectedHandle);
+          const state = delegate.snapshotState();
+          observations.push({
+            ply: input.ply,
+            actorRef,
+            actorHp: actor?.public?.hp,
+            actorAlive: actor?.public?.alive,
+            targetType: state.actors?.[actorRef]?.targetType,
+            candidateTargets: input.candidates.map(candidate => candidate.target).sort(),
+            selectedHandle,
+            selectedTarget: selected?.target
+          });
+          return selectedHandle;
+        },
+        snapshotState() {
+          return delegate.snapshotState();
+        },
+        restoreState(snapshot) {
+          return delegate.restoreState(snapshot);
+        }
+      };
+    }
+  });
+}
+const trackedLowestTargetPolicy = trackTargetPolicy(lowestTargetPolicy, lowestTargetSelections);
+const trackedHighestTargetPolicy = trackTargetPolicy(highestTargetPolicy, highestTargetSelections);
+
 const result = Ensemble.runOpponentPolicyEnsemble({
   worlds,
-  opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
   legalActionsProvider,
   verifiedRootLegalActions: rootCandidates,
   verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
@@ -441,11 +485,51 @@ assert.equal(result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
 const sameWorldCells = result.evaluation.worldCells.filter(cell =>
   cell.worldId === 'r824-opponent-state-standard');
 assert.equal(sameWorldCells.length, 2);
+const targetComparedCandidateIndex = 1;
+// Root candidate 0 targets enemy-paladin-1, the designated response actor.
+// Candidate 1 targets enemy-paladin-2 and leaves enemy-paladin-1 alive.
+assert.equal(rootCandidates[targetComparedCandidateIndex].targetId, 'enemy-paladin-2');
 assert.notEqual(
-  sameWorldCells[0].candidateOutcomes[0].trajectorySha256,
-  sameWorldCells[1].candidateOutcomes[0].trajectorySha256,
-  'different stateful R376 target policies must produce different Engine continuations for the same forced root action'
+  sameWorldCells[0].candidateOutcomes[targetComparedCandidateIndex].trajectorySha256,
+  sameWorldCells[1].candidateOutcomes[targetComparedCandidateIndex].trajectorySha256,
+  'R378 target alternatives must diverge for the same forced root candidate while the designated responder remains alive'
 );
+function findSameStateTargetSelectionDifference(lowRows, highRows) {
+  for (const low of lowRows) {
+    if (low.actorRef !== 'self:1' || low.actorAlive !== true
+        || !(low.actorHp > 0) || low.targetType !== 'st_low'
+        || !low.selectedTarget || low.candidateTargets.length < 2) continue;
+    const high = highRows.find(row =>
+      row.actorRef === 'self:1'
+        && row.actorAlive === true
+        && row.actorHp === low.actorHp
+        && row.ply === low.ply
+        && row.targetType === 'st_high'
+        && JSON.stringify(row.candidateTargets) === JSON.stringify(low.candidateTargets)
+        && row.selectedTarget
+    );
+    if (high && high.selectedTarget !== low.selectedTarget) return { low, high };
+  }
+  return null;
+}
+const targetSelectionDifference = findSameStateTargetSelectionDifference(
+  lowestTargetSelections,
+  highestTargetSelections
+);
+assert.ok(targetSelectionDifference,
+  'R378 policies must receive a living self:1 actor with the same target candidate set and choose different legal response targets');
+assert.equal(targetSelectionDifference.low.actorRef, 'self:1');
+assert.equal(targetSelectionDifference.high.actorRef, 'self:1');
+assert.equal(targetSelectionDifference.low.actorAlive, true);
+assert.equal(targetSelectionDifference.high.actorAlive, true);
+assert.equal(targetSelectionDifference.low.targetType, 'st_low');
+assert.equal(targetSelectionDifference.high.targetType, 'st_high');
+assert.ok(targetSelectionDifference.low.candidateTargets.includes(
+  targetSelectionDifference.low.selectedTarget
+));
+assert.ok(targetSelectionDifference.high.candidateTargets.includes(
+  targetSelectionDifference.high.selectedTarget
+));
 
 
 const engineActorRefs = [];
