@@ -28,7 +28,7 @@ on:
       - package-lock.json
       - .github/workflows/plan07-r489-candidate-coverage-draft.yml
   pull_request:
-    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
+    branches: [main]
     paths:
       - scripts/generate_candidate_coverage_draft.js
       - scripts/run_stage_d_training.js
