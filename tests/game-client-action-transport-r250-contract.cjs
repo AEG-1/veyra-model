@@ -4805,9 +4805,9 @@ async function main() {
     delete inheritedActor[field];
     Object.setPrototypeOf(inheritedActor, { [field]: inheritedValue });
     const inheritedResult = healProvider({ ...healArgs, actor: inheritedActor });
-    assert.equal(inheritedResult.status, 'unresolved',
-      field + ' inherited from a prototype cannot establish the current Heal envelope');
-    assert.ok(inheritedResult.unresolvedInputs.includes(reason));
+    assert.equal(inheritedResult.outcomeStatus, 'unresolved',
+      field + ' inherited from a prototype cannot establish a source-backed Heal outcome');
+    assert.ok(inheritedResult.outcomeUnresolvedInputs.includes(reason));
 
     const accessorActor = { ...healArgs.actor };
     const accessorValue = accessorActor[field];
@@ -4821,9 +4821,9 @@ async function main() {
       }
     });
     const accessorResult = healProvider({ ...healArgs, actor: accessorActor });
-    assert.equal(accessorResult.status, 'unresolved',
-      field + ' supplied by an accessor cannot establish the current Heal envelope');
-    assert.ok(accessorResult.unresolvedInputs.includes(reason));
+    assert.equal(accessorResult.outcomeStatus, 'unresolved',
+      field + ' supplied by an accessor cannot establish a source-backed Heal outcome');
+    assert.ok(accessorResult.outcomeUnresolvedInputs.includes(reason));
     assert.equal(getterReads, 0,
       field + ' accessor must not execute during source-evidence validation');
   }
