@@ -762,44 +762,65 @@ function verifyCalibrationBinding(binding, modelIdentity, domain) {
   return binding.calibration;
 }
 function verifyBoundWprModel(boundModel) {
+  if (!isRecord(boundModel)) {
+    fail('R419 population-bound WPR envelope is required', 'WPR_RUNTIME_POPULATION_BINDING_INVALID');
+  }
+  const modelIdentity = validateWprModel(boundModel.model);
+  const domain = validatePopulationContract(boundModel.populationContract);
+  const expectedSchema = domain.identityBound
+    ? R419_BOUND_MODEL_SCHEMA_V2 : R419_BOUND_MODEL_SCHEMA;
   const expected = [
     'schema', 'modelSha256', 'trainingRowsSha256', 'populationContract',
     'populationContractSha256', 'trainingInitialStateClusters',
     'trainingInitialStateHashes', 'calibrationBindingSha256', 'calibrationBinding',
     'bindingSha256', 'model'
   ];
+  if (domain.identityBound) expected.push('simulatorIdentity', 'simulatorIdentitySha256');
   exactKeys(boundModel, expected, 'boundWprModel');
-  if (boundModel.schema !== R419_BOUND_MODEL_SCHEMA) {
-    fail('R419 population-bound WPR envelope is unsupported', 'WPR_RUNTIME_POPULATION_BINDING_INVALID');
+  if (boundModel.schema !== expectedSchema
+      || modelIdentity.modelVersion !== (domain.identityBound ? 7 : 6)) {
+    fail('R419 bound-model and population simulator-identity versions disagree',
+      'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
   }
-  const modelIdentity = validateWprModel(boundModel.model);
-  const domain = validatePopulationContract(boundModel.populationContract);
   if (boundModel.modelSha256 !== modelIdentity.modelSha256
       || boundModel.trainingRowsSha256 !== modelIdentity.trainingRowsSha256
       || modelIdentity.policyIdentity.id !== domain.policyIdentity.id
       || modelIdentity.policyIdentity.version !== domain.policyIdentity.version
       || modelIdentity.policyIdentity.configSha256 !== domain.policyIdentity.configSha256
       || modelIdentity.simulatorVersion !== domain.simulatorVersion
+      || (domain.identityBound && (
+        !EngineSimulatorIdentity.sameSimulatorIdentity(modelIdentity.simulatorIdentity, domain.simulatorIdentity)
+        || !EngineSimulatorIdentity.sameSimulatorIdentity(boundModel.simulatorIdentity, domain.simulatorIdentity)
+        || boundModel.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
+        || boundModel.simulatorIdentitySha256 !== sha256Hex(boundModel.simulatorIdentity)
+        || modelIdentity.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
+      ))
       || domain.sha256 !== sha(boundModel.populationContractSha256, 'populationContractSha256')
       || boundModel.calibrationBindingSha256 !== (boundModel.calibrationBinding?.bindingSha256 || null)) {
-    fail('WPR model and population binding identities differ', 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
+    fail('WPR model and population binding identities differ',
+      'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
   }
   const trainingClusters = sortedUnique(modelIdentity.trainingInitialStateClusters);
   const trainingHashes = sortedUnique(boundModel.model.trainingInitialStateHashes.map(value => value.toLowerCase()));
   if (!same(boundModel.trainingInitialStateClusters, trainingClusters)
       || !same(boundModel.trainingInitialStateHashes, trainingHashes)) {
-    fail('WPR population binding training roots/clusters differ from the model', 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
+    fail('WPR population binding training roots/clusters differ from the model',
+      'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
   }
   const calibration = boundModel.calibrationBinding == null
     ? null : verifyCalibrationBinding(boundModel.calibrationBinding, modelIdentity, domain);
   const core = {
-    schema: R419_BOUND_MODEL_SCHEMA,
+    schema: expectedSchema,
     modelSha256: boundModel.modelSha256,
     trainingRowsSha256: boundModel.trainingRowsSha256,
     populationContract: domain.contract,
     populationContractSha256: domain.sha256,
     trainingInitialStateClusters: trainingClusters,
     trainingInitialStateHashes: trainingHashes,
+    ...(domain.identityBound ? {
+      simulatorIdentity: boundModel.simulatorIdentity,
+      simulatorIdentitySha256: boundModel.simulatorIdentitySha256
+    } : {}),
     calibrationBindingSha256: boundModel.calibrationBinding?.bindingSha256 || null
   };
   if (sha256Hex(core) !== sha(boundModel.bindingSha256, 'boundWprModel.bindingSha256')) {
@@ -891,6 +912,19 @@ function validateRuntimeContext(context, verifiedBinding) {
   const simulatorIdentity = validateSimulatorIdentity(context.simulatorIdentity);
   if (simulatorIdentity.version !== verifiedBinding.modelIdentity.simulatorVersion) {
     fail('WPR runtime simulator version differs from the trained model', 'WPR_RUNTIME_SIMULATOR_MISMATCH');
+  }
+  if (verifiedBinding.modelIdentity.modelVersion === 7) {
+    if (!domain.identityBound
+        || !EngineSimulatorIdentity.sameSimulatorIdentity(
+          simulatorIdentity, verifiedBinding.modelIdentity.simulatorIdentity
+        )
+        || !EngineSimulatorIdentity.sameSimulatorIdentity(simulatorIdentity, domain.simulatorIdentity)) {
+      fail('WPR runtime simulator descriptor differs from the exact full identity bound during v7 training',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  } else if (domain.identityBound) {
+    fail('version-only WPR v6 cannot consume an R419 v2 full-identity population',
+      'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
   }
   const worldIdentity = validateWorldIdentity(context.worldIdentity);
   return {
@@ -985,6 +1019,14 @@ function createPopulationBoundWprEvaluator({
       calibrationKind: verified.calibration.kind,
       calibrationSha256: verified.calibration.calibrationSha256,
       modelSha256: verified.modelIdentity.modelSha256,
+      modelVersion: verified.modelIdentity.modelVersion,
+      simulatorTrainingBinding: Object.freeze({
+        modelVersion: verified.modelIdentity.modelVersion,
+        trainingBoundField: verified.domain.identityBound
+          ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
+        runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
+        exactSimulatorSourceIdentityBoundToTraining: verified.domain.identityBound
+      }),
       policyIdentity: verified.modelIdentity.policyIdentity,
       opponentPolicyIdentity: input.normalizedContext.opponentPolicyIdentity,
       populationContractSha256: verified.domain.sha256,
@@ -1017,10 +1059,20 @@ function createPopulationBoundWprEvaluator({
     matchMode: verified.domain.contract.matchMode,
     populationContractSha256: verified.domain.sha256,
     modelSha256: verified.modelIdentity.modelSha256,
+    modelVersion: verified.modelIdentity.modelVersion,
     calibrationSha256: verified.calibration.calibrationSha256,
     policyIdentity: verified.modelIdentity.policyIdentity,
     opponentPolicyIdentity: verified.domain.opponentPolicyIdentity,
     simulatorVersion: verified.modelIdentity.simulatorVersion,
+    simulatorIdentity: verified.modelIdentity.simulatorIdentity,
+    simulatorIdentitySha256: verified.modelIdentity.simulatorIdentitySha256,
+    simulatorTrainingBinding: Object.freeze({
+      modelVersion: verified.modelIdentity.modelVersion,
+      trainingBoundField: verified.domain.identityBound
+        ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
+      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
+      exactSimulatorSourceIdentityBoundToTraining: verified.domain.identityBound
+    }),
     featureProviderIdentity: runtimeProvider.identity,
     // Used by the projection consumer to extract one immutable feature vector
     // per world observation, then reuse it across all opponent-policy models.
