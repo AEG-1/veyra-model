@@ -2118,6 +2118,7 @@
     const CANDIDATE_CONTINUATION_POPULATION_SCHEMA = 'veyra.wpr.candidate_continuation_population.r419.v1';
     const CANDIDATE_CONTINUATION_ROW_SCHEMA = 'veyra.wpr.candidate_continuation_training_row.r419.v1';
     const CANDIDATE_CONTINUATION_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
+    const CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA = 'veyra.wpr.candidate_continuation_split_manifest.r419.v1';
     const CANDIDATE_CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v2';
 
     function continuationExactFields(value, fields, label) {
@@ -2515,6 +2516,155 @@
       });
     }
 
+
+    // Continuation-WPR split assignment is grouped by the source match cluster,
+    // not by candidate, root decision point, world or opponent-policy cell. The
+    // manifest is an explicit locked assignment: this helper never chooses a
+    // split from outcomes or silently randomizes/rebalances the observed rows.
+    function candidateContinuationSplitManifestSha256(core) {
+      if (!isRecord(core)) fail('candidate-continuation split manifest core is required',
+        'WPR_CONTINUATION_SPLIT_MANIFEST_INVALID');
+      return canonicalSha(core);
+    }
+
+    function validateCandidateContinuationSplitManifest(splitManifest, observedClusterIds, populationContract) {
+      const domain = validateCandidateContinuationPopulationContract(populationContract);
+      const fields = [
+        'schema', 'target', 'populationContractSha256', 'splitPolicyIdentity',
+        'trainingClusters', 'modelSelectionClusters', 'calibrationClusters', 'finalTestClusters', 'sha256'
+      ];
+      continuationExactFields(splitManifest, fields, 'candidateContinuationSplitManifest');
+      if (splitManifest.schema !== CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA
+          || splitManifest.target !== CANDIDATE_CONTINUATION_TARGET
+          || sha(splitManifest.populationContractSha256,
+            'candidateContinuationSplitManifest.populationContractSha256') !== domain.sha256) {
+        fail('candidate-continuation split manifest is not bound to the exact target/population contract',
+          'WPR_CONTINUATION_SPLIT_MANIFEST_BINDING_MISMATCH');
+      }
+      continuationExactFields(splitManifest.splitPolicyIdentity, ['id', 'version', 'configSha256'],
+        'candidateContinuationSplitManifest.splitPolicyIdentity');
+      const splitPolicyIdentity = Object.freeze({
+        id: nonempty(splitManifest.splitPolicyIdentity.id, 'splitPolicyIdentity.id'),
+        version: nonempty(splitManifest.splitPolicyIdentity.version, 'splitPolicyIdentity.version'),
+        configSha256: sha(splitManifest.splitPolicyIdentity.configSha256, 'splitPolicyIdentity.configSha256')
+      });
+      if (!Array.isArray(observedClusterIds) || observedClusterIds.length === 0
+          || observedClusterIds.some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value))
+          || new Set(observedClusterIds).size !== observedClusterIds.length) {
+        fail('observed candidate-continuation source-match clusters are invalid',
+          'WPR_CONTINUATION_SPLIT_OBSERVED_CLUSTERS_INVALID');
+      }
+      const roles = [
+        ['training', 'trainingClusters'],
+        ['modelSelection', 'modelSelectionClusters'],
+        ['calibration', 'calibrationClusters'],
+        ['finalTest', 'finalTestClusters']
+      ];
+      const seen = new Map();
+      const core = {
+        schema: CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA,
+        target: CANDIDATE_CONTINUATION_TARGET,
+        populationContractSha256: domain.sha256,
+        splitPolicyIdentity
+      };
+      for (const [role, field] of roles) {
+        const values = splitManifest[field];
+        if (!Array.isArray(values) || values.length === 0
+            || values.some(value => typeof value !== 'string' || !/^[a-f0-9]{64}$/.test(value))) {
+          fail('candidate-continuation split manifest ' + field + ' must be a nonempty list of SHA-256 cluster IDs',
+            'WPR_CONTINUATION_SPLIT_MANIFEST_INVALID');
+        }
+        const normalized = values.slice().sort();
+        if (new Set(values).size !== values.length || values.some((value, index) => value !== normalized[index])) {
+          fail('candidate-continuation split manifest ' + field + ' must be unique and canonically sorted',
+            'WPR_CONTINUATION_SPLIT_MANIFEST_INVALID');
+        }
+        for (const clusterId of normalized) {
+          if (seen.has(clusterId)) {
+            fail('source-match cluster is assigned to both ' + seen.get(clusterId) + ' and ' + role,
+              'WPR_CONTINUATION_SPLIT_LEAKAGE');
+          }
+          seen.set(clusterId, role);
+        }
+        core[field] = Object.freeze(normalized);
+      }
+      const observed = observedClusterIds.slice().sort();
+      const assigned = [...seen.keys()].sort();
+      if (assigned.length !== observed.length || assigned.some((clusterId, index) => clusterId !== observed[index])) {
+        fail('candidate-continuation split manifest must assign every observed source-match cluster exactly once',
+          'WPR_CONTINUATION_SPLIT_COVERAGE_MISMATCH');
+      }
+      const expectedSha = candidateContinuationSplitManifestSha256(core);
+      if (sha(splitManifest.sha256, 'candidateContinuationSplitManifest.sha256') !== expectedSha) {
+        fail('candidate-continuation split manifest digest mismatch',
+          'WPR_CONTINUATION_SPLIT_MANIFEST_DIGEST_MISMATCH');
+      }
+      return Object.freeze({ ...core, sha256: expectedSha });
+    }
+
+    function partitionCandidateContinuationTrainingRows({
+      rows,
+      populationContract,
+      splitManifest,
+      allowSyntheticFixtures = false
+    } = {}) {
+      const cohort = validateCandidateContinuationTrainingRows(rows, populationContract, { allowSyntheticFixtures });
+      const split = validateCandidateContinuationSplitManifest(
+        splitManifest, cohort.sourceMatchClusterIds, populationContract
+      );
+      const roleByCluster = new Map();
+      const roles = [
+        ['training', 'trainingClusters'],
+        ['modelSelection', 'modelSelectionClusters'],
+        ['calibration', 'calibrationClusters'],
+        ['finalTest', 'finalTestClusters']
+      ];
+      for (const [role, field] of roles) {
+        for (const clusterId of split[field]) roleByCluster.set(clusterId, role);
+      }
+      const splits = {};
+      for (const [role] of roles) {
+        const roleRows = rows.filter(row => roleByCluster.get(row.sourceMatchClusterId) === role);
+        const clusterIds = split[role + 'Clusters'];
+        splits[role] = Object.freeze({
+          sourceMatchClusterIds: clusterIds,
+          rowCount: roleRows.length,
+          sourceMatchClusterCount: clusterIds.length,
+          rootDecisionPointCount: new Set(roleRows.map(row => row.rootDecisionPointSha256)).size,
+          completeWorldPolicyCellCount: new Set(roleRows.map(row => canonicalSha({
+            sourceMatchClusterId: row.sourceMatchClusterId,
+            rootDecisionPointSha256: row.rootDecisionPointSha256,
+            sourceWorldIdentity: row.sourceWorldIdentity,
+            opponentPolicyIdentity: row.opponentPolicyIdentity
+          }))).size,
+          outcomeCounts: Object.freeze(roleRows.reduce((counts, row) => {
+            counts[row.terminalOutcome] = (counts[row.terminalOutcome] || 0) + 1;
+            return counts;
+          }, { policy_side_win: 0, opponent_side_win: 0, draw: 0 })),
+          rows: Object.freeze(roleRows.slice())
+        });
+      }
+      return Object.freeze({
+        schema: 'veyra.wpr.candidate_continuation_split_assignment.r419.v1',
+        status: 'source_match_cluster_partition_validated',
+        target: CANDIDATE_CONTINUATION_TARGET,
+        groupKey: 'sourceMatchClusterId',
+        populationContractSha256: cohort.populationContractSha256,
+        trainingRowsSha256: cohort.trainingRowsSha256,
+        splitManifest: split,
+        splitManifestSha256: split.sha256,
+        sourceMatchClusterCount: cohort.sourceMatchClusterCount,
+        clusterRoleById: Object.freeze(Object.fromEntries([...roleByCluster.entries()].sort(([a], [b]) =>
+          a < b ? -1 : a > b ? 1 : 0
+        ))),
+        splits: Object.freeze(splits),
+        trainingEligible: cohort.trainingEligible,
+        modelStatus: 'unavailable_no_dedicated_continuation_trainer_or_calibration',
+        calibrationStatus: 'unavailable',
+        scoringAvailable: false
+      });
+    }
+
     return Object.freeze({
       SCHEMA,
       SCHEMA_V2,
@@ -2551,7 +2701,11 @@
       validateCandidateContinuationPopulationContract,
       createCandidateContinuationTrainingRows,
       validateCandidateContinuationTrainingRows,
-      prepareCandidateContinuationWprTrainingCohort
+      prepareCandidateContinuationWprTrainingCohort,
+      CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA,
+      candidateContinuationSplitManifestSha256,
+      validateCandidateContinuationSplitManifest,
+      partitionCandidateContinuationTrainingRows
     });
   };
     module.exports = createWprPopulationGate(

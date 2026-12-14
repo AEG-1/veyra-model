@@ -1324,6 +1324,74 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   split[1].sourceMatchClusterId = Learning.digest({ forged: true });
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(split, contract, { allowSyntheticFixtures: true }),
     error => error.code === 'WPR_CONTINUATION_SPLIT_CLUSTER_MISMATCH');
+
+  const splitManifestCore = {
+    schema: R419.CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA,
+    target: R419.CANDIDATE_CONTINUATION_TARGET,
+    populationContractSha256: validDomain.sha256,
+    splitPolicyIdentity: {
+      id: 'r419-continuation-source-match-split',
+      version: 'v1',
+      configSha256: '9'.repeat(64)
+    },
+    trainingClusters: result.sourceMatchClusterIds.slice(0, 6),
+    modelSelectionClusters: result.sourceMatchClusterIds.slice(6, 8),
+    calibrationClusters: result.sourceMatchClusterIds.slice(8, 9),
+    finalTestClusters: result.sourceMatchClusterIds.slice(9, 10)
+  };
+  const splitManifest = {
+    ...splitManifestCore,
+    sha256: R419.candidateContinuationSplitManifestSha256(splitManifestCore)
+  };
+  const partition = R419.partitionCandidateContinuationTrainingRows({
+    rows,
+    populationContract: contract,
+    splitManifest,
+    allowSyntheticFixtures: true
+  });
+  assert.equal(partition.groupKey, 'sourceMatchClusterId');
+  assert.equal(partition.sourceMatchClusterCount, 10);
+  assert.equal(partition.trainingEligible, false,
+    'synthetic source-match clusters can test split mechanics but never become training-eligible');
+  assert.equal(partition.modelStatus, 'unavailable_no_dedicated_continuation_trainer_or_calibration');
+  assert.equal(partition.scoringAvailable, false);
+  assert.deepEqual(partition.splits.training.sourceMatchClusterIds, splitManifest.trainingClusters);
+  assert.deepEqual(partition.splits.modelSelection.sourceMatchClusterIds, splitManifest.modelSelectionClusters);
+  assert.deepEqual(partition.splits.calibration.sourceMatchClusterIds, splitManifest.calibrationClusters);
+  assert.deepEqual(partition.splits.finalTest.sourceMatchClusterIds, splitManifest.finalTestClusters);
+  assert.equal(partition.splits.training.rowCount, 12);
+  assert.equal(partition.splits.modelSelection.rowCount, 4);
+  assert.equal(partition.splits.calibration.rowCount, 2);
+  assert.equal(partition.splits.finalTest.rowCount, 2);
+  for (const row of rows) {
+    assert.ok(partition.clusterRoleById[row.sourceMatchClusterId],
+      'every candidate branch must inherit the role assigned to its whole source-match cluster');
+  }
+
+  const overlappingSplitCore = {
+    ...splitManifestCore,
+    trainingClusters: [...splitManifestCore.trainingClusters, splitManifestCore.finalTestClusters[0]].sort()
+  };
+  const overlappingSplit = {
+    ...overlappingSplitCore,
+    sha256: R419.candidateContinuationSplitManifestSha256(overlappingSplitCore)
+  };
+  assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
+    rows, populationContract: contract, splitManifest: overlappingSplit, allowSyntheticFixtures: true
+  }), error => error.code === 'WPR_CONTINUATION_SPLIT_LEAKAGE');
+
+  const omittedClusterSplitCore = {
+    ...splitManifestCore,
+    modelSelectionClusters: splitManifestCore.modelSelectionClusters.slice(0, 1)
+  };
+  const omittedClusterSplit = {
+    ...omittedClusterSplitCore,
+    sha256: R419.candidateContinuationSplitManifestSha256(omittedClusterSplitCore)
+  };
+  assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
+    rows, populationContract: contract, splitManifest: omittedClusterSplit, allowSyntheticFixtures: true
+  }), error => error.code === 'WPR_CONTINUATION_SPLIT_COVERAGE_MISMATCH');
+
 });
 
 process.stdout.write('R419 cross-population root-cluster matrix and population metric checks complete\n');
