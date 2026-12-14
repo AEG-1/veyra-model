@@ -2,6 +2,9 @@
 
 require('../scripts/test-support/register-source-loader.cjs');
 
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const { createR173LegalActionsProvider } = require('../scripts/candidate_coverage_bridge.js');
