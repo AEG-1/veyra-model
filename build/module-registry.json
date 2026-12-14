@@ -98,8 +98,8 @@
       "id": "research/capture/capture_observation_adapter.js",
       "oldId": "research/capture/capture_observation_adapter_research247.js",
       "type": "js",
-      "bytes": 27436,
-      "sha256": "819fff7f329007d5f4595680acd99800690cce8fabc73685153ecb975cb61fb1",
+      "bytes": 30628,
+      "sha256": "4916a0b8f7771fe924b7dd39a9cb028489d7caca2ad64288c5c8ee9714d9704b",
       "added": true
     },
     {
@@ -114,8 +114,8 @@
       "id": "research/capture/capture_turn_cycle_observer.js",
       "oldId": "research/capture/capture_turn_cycle_observer_r439.js",
       "type": "js",
-      "bytes": 37995,
-      "sha256": "be20391f247a0254c752244a05e55b7560a1253d3b15138b1ff55af27f6aaaa0",
+      "bytes": 39310,
+      "sha256": "188a45761e69de75db0626b8e13ce4a3316c806277f6b83455ea5e5258c14087",
       "added": true
     },
     {
