@@ -325,7 +325,7 @@ function runProbe(name, dimensions, repetitions) {
     assert.equal(result.status, 'complete_conditional_quality_evaluation');
     assert.equal(result.qualification, 'not_qualified');
     assert.equal(result.grid.completedCellCount, workload.cellCount);
-    assert.equal(result.grid.expectedCellCount, workload.cellCount);
+    assert.equal(result.grid.candidateOutcomeCount, workload.cellCount * workload.candidateCount);
     assert.equal(result.grid.enumeratedGridComplete, true);
     assert.equal(result.grid.stateWorldCount, workload.worldCount);
     assert.equal(result.grid.opponentPolicyCount, workload.policyCount);
