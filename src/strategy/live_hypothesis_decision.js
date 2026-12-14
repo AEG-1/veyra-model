@@ -44,7 +44,7 @@ function engineAssumptionsFromTrustedTrace(trace) {
       if (!['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
         .includes(assumptions[key])) throw new TypeError('Aegis overkill Engine assumption is unsupported');
     } else if (key === 'partyApReapplicationPolicy') {
-      if (!['refresh_latest', 'replace_latest', 'additive_refresh_latest'].includes(assumptions[key])) {
+      if (!['reject_reapplication', 'refresh_latest', 'replace_latest', 'additive_refresh_latest'].includes(assumptions[key])) {
         throw new TypeError('Party AP reapplication Engine assumption is unsupported');
       }
     } else {
