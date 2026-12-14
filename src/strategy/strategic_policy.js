@@ -2082,6 +2082,14 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
       || verifiedRootActions.length !== point.candidateCount) {
     throw new TypeError('verifiedRootActions must be the exact ordered root candidate set');
   }
+  const verifiedCandidateSetSha256 = sha256Hex(
+    verifiedRootActions.map(action => normalizeAction(action, point.actorId))
+  );
+  if (verifiedCandidateSetSha256 !== point.candidateSetSha256) {
+    const error = new Error('verified root candidate actions do not reproduce the supplied decision-point candidate-set digest');
+    error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+    throw error;
+  }
   const pointKey = stableSerialize(point);
   let expectedCellCount = null;
   let scheduleSha256 = null;
@@ -2400,15 +2408,10 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
     cells: allPageDiagnostics.flatMap(page => page.cells)
   };
   const assembled = { evaluation, diagnostics, receiptIssuer };
-  // Validate the assembled source/evidence/receipt bindings now, before a
-  // caller can pass the aggregate into live candidate selection.
-  evaluateStrategicMoveAcrossPolicyWorlds({
-    evaluation,
-    producerDiagnostics: diagnostics,
-    decisionPointIdentity: point,
-    verifiedRootActions,
-    receiptIssuer
-  });
+  // Full source/evidence/receipt binding and candidate ranking run once in
+  // chooseStrategicMove/evaluateStrategicMoveAcrossPolicyWorlds. Running the
+  // planner here and discarding its result would repeat the O(cells × candidates)
+  // receipt validation and ranking work immediately before the decision.
   return assembled;
 }
 
