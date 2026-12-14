@@ -1180,6 +1180,71 @@ function frostfireCounterStateError(index, field, reason) {
   return error;
 }
 
+function frostfireParentIsInherited(target) {
+  const visited = new Set();
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(target);
+  } catch {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+  }
+
+  for (let depth = 0; prototype !== null; depth += 1) {
+    if (depth >= 32 || visited.has(prototype)) {
+      throw frostfireCounterStateError(null, 'frostfireEffects', 'prototype_chain_invalid');
+    }
+    visited.add(prototype);
+
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, 'frostfireEffects');
+    } catch {
+      throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+    }
+    if (descriptor) return true;
+
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch {
+      throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+    }
+  }
+  return false;
+}
+
+function replaceFrostfireParent(target, descriptor, nextEffects) {
+  if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || descriptor.writable !== true) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'not_writable');
+  }
+
+  let committed;
+  try {
+    committed = Reflect.defineProperty(target, 'frostfireEffects', {
+      value: nextEffects,
+      writable: descriptor.writable,
+      enumerable: descriptor.enumerable,
+      configurable: descriptor.configurable
+    });
+  } catch {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'write_failure');
+  }
+  if (!committed) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'write_failure');
+  }
+
+  let after;
+  try {
+    after = Object.getOwnPropertyDescriptor(target, 'frostfireEffects');
+  } catch {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
+  }
+  if (!after || !Object.prototype.hasOwnProperty.call(after, 'value')
+      || after.value !== nextEffects) {
+    throw frostfireCounterStateError(null, 'frostfireEffects', 'not_committed');
+  }
+}
+
 function inspectFrostfireCounterPair(effect, index) {
   if (!effect || typeof effect !== 'object' || Array.isArray(effect)) {
     throw frostfireCounterStateError(index, 'effect', 'invalid_record');
@@ -1356,10 +1421,12 @@ function addFrostfire(target, totalDamage, turns = 2) {
       if (index === firstActiveIndex) next.push(effect);
       if (!activeSet.has(index)) next.push(effectRecords[index]);
     }
-    target.frostfireEffects = next;
+    replaceFrostfireParent(target, effectsDescriptor, next);
   } else {
     existingEffects.push(effect);
-    if (existingEffects !== originalEffects) target.frostfireEffects = existingEffects;
+    if (existingEffects !== originalEffects) {
+      replaceFrostfireParent(target, effectsDescriptor, existingEffects);
+    }
   }
   return {
     applied: true, refreshed, replacedActiveCount: activeIndexes.length,
@@ -1564,13 +1631,7 @@ function tickFrostfireWhenDue(unit) {
     throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
   }
   if (!effectsDescriptor) {
-    let inherited;
-    try {
-      inherited = 'frostfireEffects' in unit;
-    } catch {
-      throw frostfireCounterStateError(null, 'frostfireEffects', 'reflection_failure');
-    }
-    if (inherited) {
+    if (frostfireParentIsInherited(unit)) {
       throw frostfireCounterStateError(null, 'frostfireEffects', 'missing_own_data');
     }
     return [];
@@ -1664,15 +1725,9 @@ function tickFrostfireWhenDue(unit) {
     pendingTicks.push({ index, amount, totalDamage: counters.totalDamage, turnsRemaining });
   }
 
-  const events = [];
-  for (const tick of pendingTicks) {
-    const damageEvent = applyDamage(unit, tick.amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' });
-    events.push({ ...damageEvent,
-      totalDamage: tick.totalDamage, tickTurnsRemaining: tick.turnsRemaining - 1 });
-  }
-
-  // Build the retained list from descriptor-captured rows; avoid Array#filter
-  // over caller-owned slots, which would invoke indexed [[Get]] operations.
+  // Build and verify the retained parent replacement before the first HP
+  // write. A caller-owned unit Proxy may reject or swallow [[Set]] even when
+  // its own descriptor reports a writable data property.
   const retainedEffects = [];
   for (let index = 0; index < records.length; index += 1) {
     if (updatedSnapshots[index].turnsRemaining > 0
@@ -1680,7 +1735,14 @@ function tickFrostfireWhenDue(unit) {
       retainedEffects.push(updatedRecords[index]);
     }
   }
-  unit.frostfireEffects = retainedEffects;
+  replaceFrostfireParent(unit, effectsDescriptor, retainedEffects);
+
+  const events = [];
+  for (const tick of pendingTicks) {
+    const damageEvent = applyDamage(unit, tick.amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' });
+    events.push({ ...damageEvent,
+      totalDamage: tick.totalDamage, tickTurnsRemaining: tick.turnsRemaining });
+  }
   return events;
 }
 
