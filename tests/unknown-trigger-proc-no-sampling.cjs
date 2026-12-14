@@ -5,7 +5,8 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const { createNativeActionTransition } = global.__require('src/core/native_transition.js');
-const { RandomStream } = global.__require('src/core/random_triggers.js');
+const { RandomStream: NativeRandomStream } = global.__require('src/core/random_triggers.js');
+const RuntimeRandomStream = api.triggers.RandomStream;
 
 function fighter(id, side) {
   const unit = api.effects.makeCombatant({
@@ -59,7 +60,7 @@ function runDirect(procConfig, eventKey) {
   const defender = fighter('no-sample-defender', 'enemy');
   const result = api.engine.resolveAttack({
     attacker, defender, skill: { name: 'Slash' }, eventKey,
-    rng: new RandomStream(81014),
+    rng: new RuntimeRandomStream(81014),
     procConfig, combatants: [attacker, defender],
     resourceTransition: null, riderOutcomes: {}
   });
@@ -72,8 +73,8 @@ function runDirect(procConfig, eventKey) {
 for (const row of unknownTriggerCases) {
   const baseline = runDirect([], 'no-sample:' + row.effect);
   let draws = 0;
-  const originalNext = RandomStream.prototype.next;
-  RandomStream.prototype.next = function countedNext() {
+  const originalNext = RuntimeRandomStream.prototype.next;
+  RuntimeRandomStream.prototype.next = function countedNext() {
     draws += 1;
     return originalNext.call(this);
   };
@@ -85,7 +86,7 @@ for (const row of unknownTriggerCases) {
       chance: row.chance
     }], 'no-sample:' + row.effect);
   } finally {
-    RandomStream.prototype.next = originalNext;
+    RuntimeRandomStream.prototype.next = originalNext;
   }
 
   assert.equal(draws, 0, row.effect + ' must not consume a trigger draw');
@@ -154,7 +155,7 @@ for (const row of unknownTriggerCases) {
     riderOutcomes: {}
   };
   const result = transition([actor, target], action, {
-    rng: new RandomStream(81015),
+    rng: new NativeRandomStream(81015),
     eventKey: action.actionId
   });
   assert.ok(result.uncertainty.some(item =>
