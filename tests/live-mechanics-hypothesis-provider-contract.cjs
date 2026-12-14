@@ -1083,4 +1083,101 @@ for (const configure of [
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
 }
 
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed/Burn refresh clocks fail closed.');
+// Judgment Seal attack identity is only a candidate application event. The
+// provider preserves its response-bound source/recipient pair as unmodeled
+// evidence without claiming a modifier application, finite source clock or
+// post-death expiry rule.
+{
+  const judgmentEvidence = {
+    ...structuredClone(eventEvidence),
+    cursor: { sinceLogId: 40, lastLogId: 42, status: 'contiguous_response_batch_only' },
+    logRows: [{ logId: 42, kind: 'attack', hasDetails: true, hasFormula: true }],
+    attackObservations: [{
+      logId: 42,
+      actor: { key: 'ally:1', side: 'ally' },
+      target: { key: 'enemy:1', side: 'enemy' },
+      skill: { name: 'Judgment Seal' },
+      temporalScope: 'this_exchange_only',
+      formulaFieldsPresent: ['damage_taken']
+    }],
+    supportObservations: []
+  };
+  const judgmentSeal = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: judgmentEvidence
+  });
+  assert.equal(judgmentSeal.coverage.hypothesisGroupCount, 0);
+  assert.equal(judgmentSeal.coverage.generatedScenarioCount, 1,
+    'an unverified Judgment Seal event can produce only the unchanged diagnostic baseline');
+  assert.equal(judgmentSeal.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(judgmentSeal.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.recipientId, row.sourceActorId, row.disposition,
+    row.eventLogIds, row.evidenceRefs
+  ]), [[
+    'Judgment Seal', 'rogue-1', 'paladin-1',
+    'application_and_source_owned_clock_unresolved', [42],
+    ['live-response:7001:log:42']
+  ]]);
+  assert.equal(Object.hasOwn(judgmentSeal.scenarios[0].initialState[2], 'effects'), false,
+    'the event must not synthesize a Judgment Seal modifier into the baseline');
+  assert.equal(Object.hasOwn(roster[2], 'effects'), false,
+    'hypothesis construction must not mutate the caller roster');
+
+  const unrelated = structuredClone(judgmentEvidence);
+  unrelated.attackObservations[0].skill.name = 'Judgment Bash';
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: unrelated
+  }), null, 'a similarly named unrelated attack does not become Judgment Seal evidence');
+
+  const unmappedTarget = structuredClone(judgmentEvidence);
+  unmappedTarget.attackObservations[0].target.key = 'enemy:99';
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: unmappedTarget
+  }), null, 'an unmatched Judgment Seal target fails closed instead of being guessed');
+
+  const wrongKind = structuredClone(judgmentEvidence);
+  wrongKind.logRows[0].kind = 'support';
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: wrongKind
+  }), null, 'an attack observation cannot be rebound to a non-attack source row');
+
+  const malformedObservations = structuredClone(judgmentEvidence);
+  malformedObservations.attackObservations = {};
+  assert.equal(buildLiveMechanicsHypothesisSet({
+    ...input, eventEvidence: malformedObservations
+  }), null, 'a malformed attack observation collection invalidates the response');
+
+  const secondSourceRoster = [
+    ...structuredClone(roster),
+    { id: 'saint-2', side: 'ally', position: 3, hp: 90, alive: true }
+  ];
+  const multipleSources = {
+    ...judgmentEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 43, status: 'contiguous_response_batch_only' },
+    logRows: [42, 43].map(logId => ({
+      logId, kind: 'attack', hasDetails: true, hasFormula: true
+    })),
+    attackObservations: [
+      judgmentEvidence.attackObservations[0],
+      {
+        ...judgmentEvidence.attackObservations[0],
+        logId: 43,
+        actor: { key: 'ally:3', side: 'ally' }
+      }
+    ]
+  };
+  const multipleSourceResult = buildLiveMechanicsHypothesisSet({
+    ...input,
+    currentRoster: secondSourceRoster,
+    nativeIdToBattleKey: { ...nativeIdToBattleKey, 'saint-2': 'ally:3' },
+    eventEvidence: multipleSources
+  });
+  assert.deepEqual(multipleSourceResult.coverage.unmodeledMechanics.map(row => [
+    row.recipientId, row.sourceActorId, row.eventLogIds
+  ]), [
+    ['rogue-1', 'paladin-1', [42]],
+    ['rogue-1', 'saint-2', [43]]
+  ], 'different source actors must not be collapsed for one target');
+}
+
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed/Burn refresh clocks fail closed and Judgment Seal attack events remain actor/recipient-bound but unmodeled.');
