@@ -44,6 +44,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/aegis-intervention-lifecycle-hypothesis-sensitivity.cjs',
     'tests/independent-sibling-audit-divine-barrier-r525.cjs',
     'tests/independent-sibling-audit-radiant-guard-r526.cjs',
+    'tests/native-turn-support-shield-transaction-contract.cjs',
     'tests/independent-sibling-audit-taunt-r182-r527.cjs',
     'tests/independent-sibling-audit-rampage-howl-r182-r528.cjs',
     'tests/independent-sibling-audit-elemental-dominion-r182-r529.cjs',
