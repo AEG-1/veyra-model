@@ -1953,12 +1953,13 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
   for (let index = 0; index < evaluation.worldCells.length; index += 1) {
     const cell = evaluation.worldCells[index];
     strategicExactKeys(cell, [
-      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef', 'evidenceSha256',
+      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef', 'evidenceSha256', 'knownnessSha256',
       'beliefProviderIdentity', 'decisionCursor', 'opponentPolicyIdentity',
       'simulatorIdentity', 'utilityEvaluatorIdentity', 'horizonPlies', 'candidateOutcomes'
     ], `multiWorldEvaluation.worldCells[${index}]`);
     const worldId = strategicText(cell.worldId, `worldCells[${index}].worldId`);
     const worldStateSha256 = strategicDigest(cell.worldStateSha256, `worldCells[${index}].worldStateSha256`);
+    const knownnessSha256 = strategicDigest(cell.knownnessSha256, `worldCells[${index}].knownnessSha256`);
     if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(cell.evidenceClass)) {
       throw new TypeError(`worldCells[${index}].evidenceClass is unsupported`);
     }
@@ -1996,7 +1997,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
 
     const previousWorld = worldById.get(worldId);
     const worldIdentity = { worldStateSha256, evidenceClass: cell.evidenceClass, evidenceRef,
-      evidenceSha256, beliefProviderIdentity: belief };
+      evidenceSha256, knownnessSha256, beliefProviderIdentity: belief };
     if (previousWorld && strategicIdentityKey(previousWorld) !== strategicIdentityKey(worldIdentity)) {
       throw new Error(`world ${worldId} changes state/evidence identity across opponent policies`);
     }
@@ -2123,6 +2124,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
       probabilitiesAssigned: false,
       worldInventoryComplete: evaluation.worldInventory.complete,
       stateWorldCount: worldById.size,
+      worldKnownness: [...worldById.entries()].map(([worldId, identity]) => ({ worldId, knownnessSha256: identity.knownnessSha256 })),
       opponentPolicyCount: policies.size,
       completedCellCount: cells.length,
       expectedCellCount,
