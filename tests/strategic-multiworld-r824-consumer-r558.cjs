@@ -394,7 +394,7 @@ const candidateContinuationPopulationContract =
     featureProviderIdentity: continuationFeatureBundle.identity,
     featureProviderIdentitySha256: continuationFeatureBundle.identitySha256,
     featureNames: continuationFeatureBundle.featureNames,
-    utilityEvaluatorIdentity: validatedWprContinuation.utilityEvaluatorIdentity,
+    utilityEvaluatorIdentity: wprContinuationEntry.cell.utilityEvaluatorIdentity,
     rolloutConfigurationSha256: validatedWprContinuation.rolloutConfigurationSha256,
     branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
     minimumIndependentMatchClusters: 5
