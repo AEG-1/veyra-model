@@ -581,8 +581,140 @@ try {
     legalActionProviderIdentity,
     beliefProviderIdentity,
     decisionPointIdentity,
-    maxCells: 1
+    maxCells: 0
   }), /maxCells/);
+
+  // Resume the same coverage-balanced world × policy schedule over bounded
+  // pages. The one failed cell is retained as pending and retried, never lost.
+  omitFixtureCell = true;
+  const pageOne = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2
+  });
+  assert.equal(pageOne.evaluation.worldCells.length, 2);
+  assert.equal(pageOne.diagnostics.schedule.startIndex, 0);
+  assert.equal(pageOne.diagnostics.schedule.nextIndex, 2);
+  assert.equal(pageOne.diagnostics.schedule.scheduledCellCount, 2);
+  assert.equal(pageOne.diagnostics.schedule.retryCellCount, 0);
+  assert.ok(pageOne.diagnostics.schedule.nextCursor);
+  assert.deepEqual(pageOne.evaluation.worldCells.map(cell => cell.worldId),
+    ['world-a', 'world-b'],
+    'the first page must cover both state worlds rather than a Cartesian prefix');
+  assert.equal(new Set(pageOne.evaluation.worldCells.map(cell =>
+    cell.opponentPolicyIdentity.id)).size, 2,
+    'the first page must cover distinct response policies');
+
+  const cursorTamper = {
+    ...pageOne.diagnostics.schedule.nextCursor,
+    nextIndex: 3
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: cursorTamper
+  }), error => error.code === 'R824_SCHEDULE_CURSOR_INVALID',
+  'modified cursor positions must fail the checkpoint digest');
+
+  const changedPolicyConfig = policies.map((policy, index) => index === 1
+    ? { ...policy, configSha256: DIGEST('8') } : policy);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: changedPolicyConfig,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: pageOne.diagnostics.schedule.nextCursor
+  }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a checkpoint must not resume against a changed policy identity');
+
+  const pageTwo = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: pageOne.diagnostics.schedule.nextCursor
+  });
+  assert.equal(pageTwo.evaluation.worldCells.length, 1);
+  assert.equal(pageTwo.diagnostics.schedule.startIndex, 2);
+  assert.equal(pageTwo.diagnostics.schedule.nextIndex, 4);
+  assert.equal(pageTwo.diagnostics.schedule.retryCellCount, 0);
+  assert.equal(pageTwo.diagnostics.schedule.pendingCellKeys.length, 1);
+  assert.ok(pageTwo.diagnostics.schedule.pendingCellKeys[0].includes('policy-aggressive'));
+  assert.ok(pageTwo.diagnostics.schedule.nextCursor);
+
+  omitFixtureCell = false;
+  const pageThree = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: pageTwo.diagnostics.schedule.nextCursor
+  });
+  assert.equal(pageThree.evaluation.worldCells.length, 1);
+  assert.equal(pageThree.diagnostics.schedule.retryCellCount, 1);
+  assert.equal(pageThree.diagnostics.schedule.newCellCount, 0);
+  assert.equal(pageThree.diagnostics.schedule.nextCursor, null);
+  assert.equal(pageThree.diagnostics.schedule.exhausted, true);
+
+  const pagedCells = [...pageOne.evaluation.worldCells,
+    ...pageTwo.evaluation.worldCells, ...pageThree.evaluation.worldCells];
+  const pagedKeys = pagedCells.map(cell => JSON.stringify([
+    cell.worldId,
+    cell.opponentPolicyIdentity.id,
+    cell.opponentPolicyIdentity.version,
+    cell.opponentPolicyIdentity.configSha256
+  ]));
+  assert.equal(new Set(pagedKeys).size, 4,
+    'all four world-policy cells must be delivered exactly once after retry');
+  assert.equal(new Set(pagedCells.flatMap(cell => cell.candidateOutcomes.map(row =>
+    row.candidateHandle))).size, 2,
+    'the exact same own candidate handles must be present across every page');
+  assert.ok(pagedCells.every(cell => cell.candidateOutcomes.length === rootActions.length));
+  assert.equal(pageThree.evaluation.coverage.gridComplete, false,
+    'a retry page remains explicitly partial; consumers must aggregate the pages before whole-grid use');
   const wrongIdentity = descriptor('policy-wrong',
   DIGEST('4'),
   'candidate:0');

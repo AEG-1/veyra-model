@@ -474,7 +474,7 @@ function cellKey(worldId, policy) {
   policy.version,
   policy.configSha256]);
 }
-function scheduleCells(worlds, policies, maxCells) {
+function scheduleCells(worlds, policies) {
   const pairs = [];
   const seen = new Set();
   const add = (worldIndex,
@@ -509,8 +509,80 @@ function scheduleCells(worlds, policies, maxCells) {
   b) => a.round - b.round || a.worldIndex - b.worldIndex || a.policyIndex - b.policyIndex);
   for (const item of remainder)add(item.worldIndex,
   item.policyIndex);
-  return pairs.slice(0,
-  maxCells);
+  return pairs;
+}
+const SCHEDULE_CURSOR_SCHEMA = 'veyra.r824.opponent_policy_ensemble_schedule_cursor.v1';
+
+function schedulePairKey(pair, worlds, policies) {
+  return cellKey(worlds[pair.worldIndex].worldId, policies[pair.policyIndex]);
+}
+
+function scheduleCursorPayload(scheduleSha256, nextIndex, pendingCellKeys) {
+  return {
+    schema: SCHEDULE_CURSOR_SCHEMA,
+    scheduleSha256,
+    nextIndex,
+    pendingCellKeys: pendingCellKeys.slice()
+  };
+}
+
+function createScheduleCursor(scheduleSha256, nextIndex, pendingCellKeys) {
+  const payload = scheduleCursorPayload(scheduleSha256, nextIndex, pendingCellKeys);
+  return Object.freeze({
+    ...payload,
+    pendingCellKeys: Object.freeze(payload.pendingCellKeys),
+    checkpointSha256: R173.hashJson(payload)
+  });
+}
+
+// This serializable checkpoint is a scheduler continuation hint, not an authorization token.
+function validateScheduleCursor(value, scheduleSha256, schedulePairs, worlds, policies) {
+  if (value == null) return { nextIndex: 0, pendingCellKeys: [] };
+  const invalid = (message, code = 'R824_SCHEDULE_CURSOR_INVALID') => {
+    const error = new Error(message);
+    error.code = code;
+    throw error;
+  };
+  try {
+    exactKeys(value, [
+      'schema', 'scheduleSha256', 'nextIndex', 'pendingCellKeys', 'checkpointSha256'
+    ], 'resumeCursor');
+  } catch (error) {
+    invalid(error.message);
+  }
+  if (value.schema !== SCHEDULE_CURSOR_SCHEMA) {
+    invalid('resumeCursor schema is unsupported');
+  }
+  if (value.scheduleSha256 !== scheduleSha256) {
+    invalid('resumeCursor belongs to a different world/policy/candidate/simulator schedule',
+      'R824_SCHEDULE_CURSOR_INPUT_MISMATCH');
+  }
+  if (!Number.isSafeInteger(value.nextIndex)
+      || value.nextIndex < 0 || value.nextIndex > schedulePairs.length
+      || !Array.isArray(value.pendingCellKeys)) {
+    invalid('resumeCursor position or pending-cell inventory is invalid');
+  }
+  const orderedKeys = schedulePairs.map(pair => schedulePairKey(pair, worlds, policies));
+  const processedKeys = new Set(orderedKeys.slice(0, value.nextIndex));
+  const pending = new Set();
+  for (const key of value.pendingCellKeys) {
+    if (typeof key !== 'string' || !processedKeys.has(key) || pending.has(key)) {
+      invalid('resumeCursor contains a duplicate, unknown, or not-yet-scheduled pending cell');
+    }
+    pending.add(key);
+  }
+  const canonicalPending = orderedKeys.slice(0, value.nextIndex).filter(key => pending.has(key));
+  if (JSON.stringify(canonicalPending) !== JSON.stringify(value.pendingCellKeys)) {
+    invalid('resumeCursor pending cells are not in canonical schedule order');
+  }
+  const payload = scheduleCursorPayload(scheduleSha256, value.nextIndex, canonicalPending);
+  if (value.checkpointSha256 !== R173.hashJson(payload)) {
+    invalid('resumeCursor checkpoint digest is invalid');
+  }
+  return {
+    nextIndex: value.nextIndex,
+    pendingCellKeys: canonicalPending
+  };
 }
 function percentile(sorted, p) {
   if (! sorted.length)return null;
@@ -889,6 +961,7 @@ function runOpponentPolicyEnsemble({
   horizonPlies = 16,
   maxCandidates = 128,
   maxCells = 256,
+  resumeCursor = null,
   maxTotalBranches = 10000,
   weights = {
   }
@@ -956,10 +1029,8 @@ function runOpponentPolicyEnsemble({
   if (! Number.isSafeInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > 256) {
     throw new RangeError('maxCandidates must be in [1,256] for the maintained runner');
   }
-  if (! Number.isSafeInteger(maxCells) || maxCells < Math.max(2,
-  worlds.length,
-  opponentPolicies.length) || maxCells > 256) {
-    throw new RangeError('maxCells must cover every world and policy and be in [max(worlds, policies, 2),256]');
+  if (!Number.isSafeInteger(maxCells) || maxCells < 1 || maxCells > 256) {
+    throw new RangeError('maxCells must be an integer in [1,256]');
   }
   if (! Number.isSafeInteger(maxTotalBranches) || maxTotalBranches < 1 || maxTotalBranches > 10000) {
     throw new RangeError('maxTotalBranches must be in [1,10000]');
@@ -1009,10 +1080,8 @@ function runOpponentPolicyEnsemble({
       throw error;
     }
   }
-  const selectedPairs = scheduleCells(normalizedWorlds,
-  normalizedPolicies,
-  maxCells);
-  const expectedCellCount = normalizedWorlds.length * normalizedPolicies.length;
+  const schedulePairs = scheduleCells(normalizedWorlds, normalizedPolicies);
+  const expectedCellCount = schedulePairs.length;
   // Simulator identity describes the shared R173 implementation, not
   // this producer's continuation/search budget. Training and every R173
   // consumer must bind the same four-field identity for the same runner.
@@ -1036,6 +1105,49 @@ function runOpponentPolicyEnsemble({
     weights
   };
   const rolloutConfigurationSha256 = R173.hashJson(rolloutConfiguration);
+  const scheduleSha256 = R173.hashJson({
+    schema: SCHEDULE_CURSOR_SCHEMA,
+    decisionPointIdentity: point,
+    verifiedRootCandidateKeys: verifiedCandidateKeys,
+    legalActionProviderIdentity: legalProvider,
+    beliefProviderIdentity: belief,
+    worldInventory: inventory,
+    worlds: normalizedWorlds.map(world => ({
+      worldId: world.worldId,
+      worldStateSha256: world.worldStateSha256,
+      evidenceClass: world.evidenceClass,
+      evidenceRef: world.evidenceRef,
+      evidenceSha256: world.evidenceSha256,
+      knownnessSha256: world.provenance.knownnessSha256,
+      scenarioSha256: world.provenance.scenarioSha256,
+      scenarioMaterializationIdentity: world.provenance.scenarioMaterializationIdentity
+    })),
+    opponentPolicies: normalizedPolicies.map(policy => ({
+      id: policy.id,
+      version: policy.version,
+      configSha256: policy.configSha256
+    })),
+    simulatorIdentity,
+    rolloutConfiguration,
+    rolloutConfigurationSha256
+  });
+  const cursorState = validateScheduleCursor(
+    resumeCursor, scheduleSha256, schedulePairs, normalizedWorlds, normalizedPolicies
+  );
+  const pendingSet = new Set(cursorState.pendingCellKeys);
+  const retryPairs = schedulePairs.filter(pair =>
+    pendingSet.has(schedulePairKey(pair, normalizedWorlds, normalizedPolicies))
+  ).slice(0, maxCells);
+  const selectedRetryKeys = new Set(retryPairs.map(pair =>
+    schedulePairKey(pair, normalizedWorlds, normalizedPolicies)
+  ));
+  const remainingPendingKeys = cursorState.pendingCellKeys.filter(key =>
+    !selectedRetryKeys.has(key)
+  );
+  const newCellCapacity = maxCells - retryPairs.length;
+  const nextIndex = Math.min(schedulePairs.length, cursorState.nextIndex + newCellCapacity);
+  const newPairs = schedulePairs.slice(cursorState.nextIndex, nextIndex);
+  const selectedPairs = retryPairs.concat(newPairs);
   const utilityEvaluatorIdentity = {
     id: UTILITY_ID,
     version: UTILITY_VERSION,
@@ -1229,18 +1341,17 @@ function runOpponentPolicyEnsemble({
   const representedPolicyKeys = new Set(worldCells.map(cell => JSON.stringify([cell.opponentPolicyIdentity.id,
   cell.opponentPolicyIdentity.version,
   cell.opponentPolicyIdentity.configSha256])));
-  if (representedWorldIds.size !== normalizedWorlds.length || representedPolicyKeys.size !== normalizedPolicies.length) {
-    const failures = diagnostics.filter(row => row.status === 'omitted')
-      .map(row => `${row.cellKey}: ${row.errorCode}: ${row.errorMessage}`).join(' | ');
-    const error = new Error(`the completed partial grid does not represent every declared world and opponent policy; cell failures: ${failures}`);
-    error.code = 'R824_WORLD_POLICY_GRID_UNEVALUABLE';
-    error.cellFailures = diagnostics.filter(row => row.status === 'omitted');
-    error.worldCount = representedWorldIds.size;
-    error.policyCount = representedPolicyKeys.size;
-    error.omittedCellCount = diagnostics.filter(row => row.status === 'omitted').length;
-    throw error;
-  }
-  if (worldCells.length < 2)throw new Error('at least two complete world-policy cells are required');
+  // A page may intentionally cover only part of the grid. The complete
+  // schedule and explicit nextCursor make that partial coverage resumable.
+  const failedCellKeys = diagnostics.filter(row => row.status === 'omitted')
+    .map(row => row.cellKey);
+  const pendingKeys = new Set([...remainingPendingKeys, ...failedCellKeys]);
+  const canonicalPendingKeys = schedulePairs
+    .map(pair => schedulePairKey(pair, normalizedWorlds, normalizedPolicies))
+    .filter(key => pendingKeys.has(key));
+  const nextCursor = nextIndex < schedulePairs.length || canonicalPendingKeys.length > 0
+    ? createScheduleCursor(scheduleSha256, nextIndex, canonicalPendingKeys)
+    : null;
   const completedKeys = new Set(worldCells.map(cell => cellKey(cell.worldId,
   cell.opponentPolicyIdentity)));
   const missingCellKeys = [];
@@ -1268,12 +1379,26 @@ function runOpponentPolicyEnsemble({
     missingReceiptKeys: missingContinuationReceiptKeys,
     complete: issuedContinuationReceiptCount === expectedCellCount * point.candidateCount
   };
+  const scheduleDiagnostics = {
+    schema: SCHEDULE_CURSOR_SCHEMA,
+    scheduleSha256,
+    startIndex: cursorState.nextIndex,
+    nextIndex,
+    expectedCellCount,
+    scheduledCellCount: selectedPairs.length,
+    retryCellCount: retryPairs.length,
+    newCellCount: newPairs.length,
+    pendingCellKeys: canonicalPendingKeys,
+    nextCursor,
+    exhausted: nextCursor === null
+  };
   const performance = {
     workload: {
       stateWorldCount: normalizedWorlds.length,
       opponentPolicyCount: normalizedPolicies.length,
       expectedCellCount,
       scheduledCellCount: selectedPairs.length,
+      remainingUnvisitedCellCount: schedulePairs.length - nextIndex,
       completedCellCount: worldCells.length,
       omittedCellCount: diagnostics.filter(row => row.status === 'omitted').length,
       candidateCount: candidateActionKeysByIndex.size || null,
@@ -1313,6 +1438,7 @@ function runOpponentPolicyEnsemble({
       worldCells
     },
     diagnostics: {
+      schedule: scheduleDiagnostics,
       simulatorIdentity,
       rolloutConfiguration,
       rolloutConfigurationSha256,
@@ -1327,6 +1453,7 @@ function runOpponentPolicyEnsemble({
 }
 module.exports = Object.freeze({
   EVALUATION_SCHEMA,
+  SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   createR376OpponentPolicyDescriptor,
   createR377OpponentPolicyDescriptor,
