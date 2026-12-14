@@ -226,7 +226,7 @@ assert.equal(unknownBaseline.actionScores, null);
 assert.equal(unknownBaseline.ranking, null);
 
 function cloneWorld(worldId) {
-  const units = structuredClone(initialRoot.units);
+  const units = SourceEffects.cloneAegisEngineOwnedCombatants(initialRoot.units);
   const byId = new Map(units.map(unit => [String(unit.id), unit]));
   return {
     worldId,
