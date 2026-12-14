@@ -157,7 +157,26 @@ function coercionSentinel(counter, label) {
   const before = structuredClone(payload);
   const normalized = normalize(payload);
   const observation = gameClientState.readNormalizedR244SkillInventoryObservation(normalized);
+  const viewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalized);
   assert.ok(observation, 'a verified living current-account turn owns a private skill snapshot');
+  assert.deepEqual(viewerBinding, {
+    source: 'r244_same_response_turn_binding',
+    currentViewerTurnVerified: true,
+    matchId: 7001,
+    turnNo: 4,
+    lastLogId: 12,
+    unitKey: 'ally:1',
+    side: 'ally',
+    actorId: 'game-client:ally:1'
+  });
+  assert.equal(Object.isFrozen(viewerBinding), true,
+    'the current-viewer identity is a normalizer-owned immutable capability');
+  normalized.turn.key = 'enemy:1';
+  normalized.turn.side = 'enemy';
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(normalized).unitKey, 'ally:1',
+    'mutating the public normalized projection cannot rewrite the private actor binding');
+  normalized.turn.key = 'ally:1';
+  normalized.turn.side = 'ally';
   assert.deepEqual({
     schemaVersion: observation.schemaVersion,
     source: observation.source,
@@ -197,6 +216,8 @@ function coercionSentinel(counter, label) {
     'copying visible normalized fields cannot forge the private R244 capability');
   assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(copiedState), null,
     'copying visible normalized fields cannot forge public effect provenance');
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(copiedState), null,
+    'copying visible normalized fields cannot forge the current-viewer identity capability');
 
   const wrongTurnPayload = battlePayload();
   wrongTurnPayload.turn.user_id = 'another-account';
@@ -205,6 +226,8 @@ function coercionSentinel(counter, label) {
     'a response that is not the page account own-turn cannot issue an inventory capability');
   assert.equal(gameClientState.readNormalizedR244EffectMemberObservations(wrongTurn), null,
     'a response that is not the page account own-turn cannot issue a response-bound roster capability');
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue a current-viewer identity capability');
 
   const inventoryDisabled = gameClientState.normalizeGameClientBattleState(payload, {
     pageUserId: 'u-1',
@@ -219,6 +242,10 @@ function coercionSentinel(counter, label) {
   assert.equal(effects.source, 'r244_normalized_roster_effect_members');
   assert.equal(effects.actors.find(row => row.actorUnitKey === 'ally:1').effectsFieldState,
     'empty_array');
+  const inventoryDisabledBinding =
+    gameClientState.readNormalizedR244CurrentViewerBinding(inventoryDisabled);
+  assert.deepEqual(inventoryDisabledBinding, viewerBinding,
+    'disabling optional private skill projection preserves the independent exact viewer-turn capability');
 }
 
 // The native bridge uses role only as a fallback when no advanced class
