@@ -288,6 +288,9 @@ function makeBelief(source, options = {}) {
     'observed_numeric');
   assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').sourceFieldState,
     'observed_numeric');
+  assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
+    'observed_numeric',
+    'the direct-stat adapter numeric-zero label is normalized to value-independent type knownness');
   assert.equal(directStatEnemy.currentPrivateProfile.channels.petDefenseContribution.knownness,
     'observed_numeric_zero',
     'the detailed current-profile observation retains its precise zero classification');
