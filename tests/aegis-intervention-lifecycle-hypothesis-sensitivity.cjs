@@ -439,6 +439,10 @@ function resolveSlash(world, attacker) {
   SourceEffects.applyAegisProtection(world.recipient, world.protector, {
     sacredOathExtended: false
   });
+  // Native transitions require explicit raw combat-stat channels. The shared
+  // synthetic root predates this Native boundary and omits petDefenseRaw;
+  // supply its known synthetic zero here rather than weakening validation.
+  world.protector.petDefenseRaw = 0;
   assert.equal(world.recipient.aegisProtections[0].actionsRemaining, 1);
   const before = structuredClone(world.units);
   const transition = NativeTransition.createNativeActionTransition();
