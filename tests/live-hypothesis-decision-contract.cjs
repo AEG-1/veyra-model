@@ -587,4 +587,78 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 }
 
+// Aegis overkill allocation is a typed Engine assumption, never a roster
+// patch and never a probability. It survives into the scenario trace for the
+// hypothesis-only policy consumer.
+{
+  const policySet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'The source does not select how excess redirected damage is allocated.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'cap',
+          assumption: 'Cap each original share at available HP and discard excess.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+        },
+        {
+          id: 'redistribute',
+          assumption: 'Transfer only excess share to the other participant.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+        }
+      ]
+    }]
+  });
+  assert.equal(policySet.coverage.generatedScenarioCount, 2);
+  assert.equal(policySet.coverage.probabilitiesAssigned, false);
+  assert.deepEqual(policySet.scenarios.map(row =>
+    row.hypothesisTrace[0].engineAssumptions.aegisOverkillPolicy
+  ), [
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ]);
+  assert.equal(policySet.scenarios.every(row => row.hypothesisOnly === true), true);
+  assert.equal(policySet.scenarios.every(row => row.initialState
+    .find(unit => unit.id === 'recipient').hp === 70), true,
+  'Engine assumptions do not patch the observed HP state');
+
+  const invalidPolicies = [
+    { evidenceClass: 'cross_source_inference', engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' } },
+    { evidenceClass: 'simulator_assumption', engineAssumptions: { aegisOverkillPolicy: 'choose_winner' } },
+    { evidenceClass: 'simulator_assumption', engineAssumptions: {
+      aegisOverkillPolicy: 'cap_at_each_participant_hp', recipientPriority: 'protector'
+    } }
+  ];
+  for (const invalid of invalidPolicies) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState,
+      sourceCursor,
+      hypothesisGroups: [{
+        id: 'invalid-aegis-overkill-policy',
+        rationale: 'Invalid Engine assumptions must be rejected before scenario generation.',
+        evidenceRefs: ['live-response:7001:log:41'],
+        options: ['one', 'two'].map(id => ({
+          id,
+          assumption: 'Synthetic option.',
+          patches: [],
+          ...invalid
+        }))
+      }]
+    }), /Engine assumptions/);
+  }
+}
+
 console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');
