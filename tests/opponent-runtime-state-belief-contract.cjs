@@ -1374,6 +1374,37 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(explicitNull.effectsFieldState, 'null');
   assert.equal(explicitNull.knownness, 'explicit_null');
 
+  // The public roster provenance remains available when private skill
+  // inventory capture is explicitly disabled. This does not issue or expose
+  // the controlled actor's me.skills capability.
+  const skilllessSource = payload();
+  skilllessSource.teams.enemy.players_by_num['1'].effects = [
+    { key: 'burn', kind: 'debuff', label: 'Burn', turns: 3, value: 'active' }
+  ];
+  const skilllessNormalized = normalizeCurrentViewerState(skilllessSource, {
+    includeSkillInventory: false
+  });
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(skilllessNormalized), null);
+  const skilllessBelief = makeBelief(skilllessSource, {
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding',
+      r244NormalizedState: skilllessNormalized
+    }
+  });
+  assert.equal(skilllessBelief.controlledActor.actorSkillInventory.status,
+    'not_supplied_to_belief_provider');
+  assert.deepEqual(skilllessBelief.controlledActor.actorSkillInventory.skills, []);
+  const skilllessEffectObservation = skilllessBelief.opponents
+    .find(row => row.ref === 'enemy:1').effectMemberObservations;
+  assert.equal(skilllessEffectObservation.knownness, 'nonempty_array');
+  assert.equal(skilllessEffectObservation.effects[0].fields.key.value, 'burn');
+  assert.ok(skilllessBelief.worlds[0].evidenceRefs.includes(skilllessEffectObservation.evidenceRef),
+    'the world carries the source reference for the effect evidence it materializes');
+
   const unbound = makeBeliefWithoutR244SkillInventory(payload())
     .opponents.find(row => row.ref === 'enemy:1').effectMemberObservations;
   assert.equal(unbound.status, 'unavailable_without_exact_r244_binding');
