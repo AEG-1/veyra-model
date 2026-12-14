@@ -863,8 +863,8 @@ const runicPlusAegisSet = buildLiveMechanicsHypothesisSet({
   currentRoster: magicKnightRoster,
   eventEvidence: runicPlusAegisEvidence
 });
-assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 1);
-assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 3);
+assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 2);
+assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 6);
 assert.equal(runicPlusAegisSet.coverage.mechanicCoverageComplete, false);
 assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic),
   ['Runic Momentum']);
