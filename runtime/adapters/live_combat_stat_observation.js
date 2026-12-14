@@ -16,6 +16,38 @@ const { classifySourceFieldState } = __require("runtime/adapters/source_field_st
 
 const SOURCE = 'pvp_battle_state.php';
 const SIDES = Object.freeze(['ally', 'enemy']);
+const CURRENT_STATUS_FIELDS = Object.freeze(['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
+
+function inspectOwnStatusSourceField(source, field) {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(source, field);
+    if (!descriptor) {
+      let prototype = Object.getPrototypeOf(source);
+      const seen = new Set();
+      while (prototype && !seen.has(prototype)) {
+        seen.add(prototype);
+        if (Object.getOwnPropertyDescriptor(prototype, field)) {
+          return { state: 'inherited', hasOwnDataValue: false };
+        }
+        prototype = Object.getPrototypeOf(prototype);
+      }
+      return { state: 'absent', hasOwnDataValue: false };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { state: 'accessor', hasOwnDataValue: false };
+    }
+    const wrapper = Object.create(null);
+    Object.defineProperty(wrapper, field, { value: descriptor.value, enumerable: true });
+    return {
+      state: classifySourceFieldState(wrapper, field),
+      hasOwnDataValue: true,
+      value: descriptor.value
+    };
+  } catch (_error) {
+    return { state: 'reflection_error', hasOwnDataValue: false };
+  }
+}
+
 const CURRENT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective', 'equipment_attack', 'equipment_attack_base',
   'defense_core', 'defense_core_base', 'defense_core_effective', 'equipment_defense', 'equipment_defense_base',
@@ -245,6 +277,17 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
       unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
         .filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field))
         .map(field => [field, rawUnit[field]]));
+      const statusSnapshots = Object.fromEntries(CURRENT_STATUS_FIELDS.map(field =>
+        [field, inspectOwnStatusSourceField(rawUnit, field)]));
+      unit.statusFieldStates = Object.fromEntries(Object.entries(statusSnapshots)
+        .map(([field, snapshot]) => [field, snapshot.state]));
+      unit.statusFieldsPresent = CURRENT_STATUS_FIELDS.filter(field =>
+        statusSnapshots[field].hasOwnDataValue);
+      unit.statusFieldValues = Object.fromEntries(CURRENT_STATUS_FIELDS
+        .filter(field => statusSnapshots[field].hasOwnDataValue)
+        .map(field => [field, statusSnapshots[field].value]));
+      // Status clocks remain exact same-response values. Accessors and inherited
+      // values are represented as knownness states and are never invoked/copied.
       // Deliberately do not infer core attack/defense, equipment, or pet stats
       // from visible card values; only explicitly present server fields are listed.
       units.push(unit);
@@ -512,7 +555,7 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const rosterState = includeRosterState
     ? normalizeRosterState(payload, matchId, lastLogId, turnNo) : []; 
   return {
-    schemaVersion: '1.2.0',
+    schemaVersion: '1.3.0',
     source: SOURCE,
     matchId,
     turnNo,
@@ -756,6 +799,7 @@ module.exports = {
   TARGET_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
   EXCHANGE_FIELDS,
-  RESOLUTION_FIELDS
+  RESOLUTION_FIELDS,
+  CURRENT_STATUS_FIELDS
 };
 
