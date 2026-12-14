@@ -56,9 +56,10 @@ const unknownTriggerCases = [
   }
 ];
 
-function runDirect(procConfig, eventKey) {
+function runDirect(procConfig, eventKey, prepare = null) {
   const attacker = fighter('no-sample-attacker', 'ally');
   const defender = fighter('no-sample-defender', 'enemy');
+  if (typeof prepare === 'function') prepare(attacker, defender);
   const result = api.engine.resolveAttack({
     attacker, defender, skill: { name: 'Slash' }, eventKey,
     rng: new RuntimeRandomStream(81014),
@@ -126,6 +127,114 @@ for (const row of unknownTriggerCases) {
   assert.deepEqual(Engine.collectProcResolutionUncertainty(result.procs), [],
     'an explicitly applied Poison proc remains scoreable under the fail-closed shared status contract');
   assert.equal(defender.poisonTurns, 2);
+}
+
+// Confirmed triggers can also be known not to apply for two exact Engine
+// reasons: the attack was evaded, or the selected recipient is no longer alive
+// after the exchange. These are explicit outcomes, not missing applied payloads.
+const knownNoApplicationCases = [
+  {
+    name: 'evaded',
+    expected: 'not_applied_evaded',
+    prepare(_attacker, defender) { defender.evadeChance = 1; },
+    verify(result, defender) {
+      assert.equal(result.damage.evasion.triggered, true);
+      assert.equal(defender.alive, true);
+    }
+  },
+  {
+    name: 'recipient-unavailable',
+    expected: 'not_applied_recipient_unavailable',
+    prepare(attacker, defender) {
+      attacker.attackCore = 100000;
+      defender.hp = 1;
+      defender.alive = true;
+    },
+    verify(result, defender) {
+      assert.equal(result.damage.target.killed, true);
+      assert.equal(defender.alive, false);
+    }
+  }
+];
+
+function createKnownNoApplicationAction(actor, target, name) {
+  return {
+    actionId: 'known-no-application-' + name,
+    actorId: actor.id,
+    targetId: target.id,
+    targetIds: [],
+    skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+    tokenTransition: {
+      cost: 0, gain: 0, max: 10,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: false
+    },
+    resourceTransition: null,
+    resourceTransitionDeclared: true,
+    turnBonus: 1,
+    turnBonusDeclared: true,
+    procCatalogComplete: true,
+    procConfig: [{
+      name: 'Poison ' + name,
+      effect: 'poison',
+      chance: 1,
+      duration: 2
+    }],
+    riderOutcomes: {}
+  };
+}
+
+for (const row of knownNoApplicationCases) {
+  const direct = runDirect([{
+    name: 'Poison ' + row.name,
+    effect: 'poison',
+    chance: 1,
+    duration: 2
+  }], 'known-no-application-direct:' + row.name, row.prepare);
+  row.verify(direct.result, direct.defender);
+  assert.equal(direct.result.procs[0].triggered, true);
+  assert.equal(direct.result.procs[0].applied.status, row.expected);
+  assert.equal(direct.defender.poisonTurns, 0);
+  assert.deepEqual(Engine.collectProcResolutionUncertainty(direct.result.procs), [],
+    row.name + ' is a typed, known non-application rather than unresolved mechanics');
+
+  // Exercise the same Engine outcome through Native's public event projection.
+  const nativeActor = fighter('known-no-application-native-actor-' + row.name, 'ally');
+  const nativeTarget = fighter('known-no-application-native-target-' + row.name, 'enemy');
+  row.prepare(nativeActor, nativeTarget);
+  const nativeAction = createKnownNoApplicationAction(nativeActor, nativeTarget, row.name);
+  const transition = createNativeActionTransition({
+    publicEventProjector: ({ result }) => [{ procResults: structuredClone(result.procs) }]
+  });
+  const nativeResult = transition([nativeActor, nativeTarget], nativeAction, {
+    rng: new NativeRandomStream(81017),
+    eventKey: nativeAction.actionId
+  });
+  const nativeProc = nativeResult.events[0].procResults[0];
+  assert.equal(nativeProc.triggered, true);
+  assert.equal(nativeProc.applied.status, row.expected);
+  assert.equal(nativeResult.uncertainty.some(item => item.includes('proc resolution')), false,
+    row.name + ' must not create false Native proc uncertainty');
+
+  // Deterministic one-ply Strategic Move uses the direct Engine preview and
+  // must keep this completely resolved action rankable as well.
+  const policyActor = fighter('known-no-application-policy-actor-' + row.name, 'ally');
+  const policyTarget = fighter('known-no-application-policy-target-' + row.name, 'enemy');
+  row.prepare(policyActor, policyTarget);
+  const policyAction = createKnownNoApplicationAction(policyActor, policyTarget, row.name);
+  const policy = global.__require('src/strategy/strategic_policy.js');
+  const decision = policy.chooseStrategicMove({
+    state: { combatants: [policyActor, policyTarget] },
+    actorId: policyActor.id,
+    legalActions: [policyAction],
+    luckSamples: 0,
+    randomSeed: 81018
+  });
+  assert.ok(decision.chosenAction,
+    row.name + ' remains eligible for deterministic Strategic Move ranking');
+  assert.equal(decision.selectionStatus, 'ranked');
+  assert.equal(decision.rankedActions[0].rankingEligible, true);
+  assert.equal(decision.rankedActions[0].procResolutionUncertainty.length, 0);
 }
 
 // The native strategy transition must carry the unresolved result into its
