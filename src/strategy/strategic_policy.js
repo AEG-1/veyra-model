@@ -2623,11 +2623,7 @@ function chooseStrategicMove({
       const aggregate = multiWorldResult.rankedCandidates.find(row => row.candidateIndex === candidateIndex);
       if (!aggregate) throw new Error(`multi-world result omitted root candidate index ${candidateIndex}`);
       const report = {
-        action: {
-          ...actionLineItem(action),
-          actionId: action.actionId ?? action.id ?? null,
-          candidateHandle: `candidate:${candidateIndex}`
-        },
+        action: { ...actionLineItem(action), actionId: action.actionId ?? action.id ?? null },
         deterministic: null,
         luck: null,
         search: { status: 'consumed_precomputed_multi_world_rollout_cells' },
