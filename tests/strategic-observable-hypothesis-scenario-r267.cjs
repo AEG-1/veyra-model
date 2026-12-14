@@ -1658,7 +1658,8 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   const v3Evaluated = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation: v3Evaluation,
     producerDiagnostics: v3ProducerDiagnostics,
-    decisionPointIdentity: decisionPoint
+    decisionPointIdentity: decisionPoint,
+    verifiedRootActions: legalActions
   });
   assert.equal(v3Evaluated.summary.inputEvaluationSchema,
     'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
