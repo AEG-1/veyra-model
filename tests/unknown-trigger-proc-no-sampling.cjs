@@ -136,7 +136,10 @@ const knownNoApplicationCases = [
   {
     name: 'evaded',
     expected: 'not_applied_evaded',
-    prepare(_attacker, defender) { defender.evadeChance = 1; },
+    prepare(_attacker, defender) {
+      defender.class = 'Assassin';
+      defender.evadeChance = 1;
+    },
     verify(result, defender) {
       assert.equal(result.damage.evasion.triggered, true);
       assert.equal(defender.alive, true);
