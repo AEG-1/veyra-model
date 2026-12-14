@@ -145,6 +145,12 @@ assert.equal(features.last_action_heal_per_self_max_hp, 4 / 100);
 assert.equal(features.last_action_heal_known, 1);
 assert.equal(features.last_action_damage_known, 0);
 assert.equal(features.sequence_lag_1_present, 1);
+assert.equal(features.sequence_lag_1_events_since_cutoff_norm, 0,
+  'the newest action immediately precedes the latest public-history event');
+assert.equal(features.sequence_lag_2_events_since_cutoff_norm, 1 / 7);
+assert.equal(features.sequence_lag_3_events_since_cutoff_norm, 2 / 7);
+assert.equal(features.sequence_lag_4_events_since_cutoff_norm, 0,
+  'an absent action slot has no event age');
 assert.equal(features.sequence_lag_1_actor_is_self, 1);
 assert.equal(features.sequence_lag_1_target_is_self, 1);
 assert.equal(features.sequence_lag_1_type_native, 1);
@@ -162,6 +168,27 @@ assert.equal(features.sequence_lag_3_actor_is_self, 1);
 assert.equal(features.sequence_lag_3_target_is_opponent, 1);
 assert.equal(features.sequence_lag_3_damage_per_self_max_hp, 18 / 100);
 assert.equal(features.sequence_lag_4_present, 0);
+
+ // Every public-history event advances temporal distance, not only recognized
+ // attack/native actions. A later non-action event makes an earlier action
+ // older at the same continuation cutoff.
+const eventGapObservation = structuredClone(observation);
+eventGapObservation.publicHistory = [
+  { ...observation.publicHistory[0] },
+  { type: 'non_action_event', turnNo: 5 },
+  { ...observation.publicHistory[1] },
+  { type: 'non_action_event', turnNo: 7 }
+];
+const eventGapFeatures = bundle.featureProvider(
+  eventGapObservation, contextFor(eventGapObservation)
+);
+assert.equal(eventGapFeatures.sequence_lag_1_present, 1);
+assert.equal(eventGapFeatures.sequence_lag_1_events_since_cutoff_norm, 1 / 7);
+assert.equal(eventGapFeatures.sequence_lag_2_present, 1);
+assert.equal(eventGapFeatures.sequence_lag_2_events_since_cutoff_norm, 3 / 7);
+assert.equal(eventGapFeatures.sequence_lag_3_present, 0);
+assert.equal(eventGapFeatures.sequence_lag_3_events_since_cutoff_norm, 0);
+
 assert.equal(features.legal_action_count_norm, 2 / 32);
 assert.equal(features.legal_attack_action_fraction, 0.5);
 assert.equal(features.actor_known_skill_available_fraction, 0.5);
