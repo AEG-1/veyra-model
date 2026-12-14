@@ -325,6 +325,11 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(observedSkill.descriptorMetadata.fields.rate.temporalScope,
     'current_same_response_actor_inventory');
   assert.equal(observedSkill.descriptorMetadata.fields.rate.decisionEligible, false);
+  assert.equal(observedSkill.descriptorMetadata.fields.rate.evidenceRef,
+    belief.controlledActor.actorSkillInventory.evidenceRef);
+  assert.equal(observedSkill.descriptorMetadata.fields.rate.sourceValueType, 'number');
+  assert.equal(Object.hasOwn(observedSkill.descriptorMetadata, 'rawDescriptor'), false);
+  assert.equal(Object.hasOwn(observedSkill.descriptorMetadata, 'future_runtime_descriptor'), false);
   assert.ok(observedSkill.descriptorMetadata.unmodeledSourceFields.includes('future_runtime_descriptor'),
     'future descriptor keys remain discoverable by name without copying their unmodeled values');
   const observedAdvancedSkill = belief.controlledActor.actorSkillInventory.skills[1];
@@ -1984,6 +1989,14 @@ function makeBeliefWithoutR244SkillInventory(source) {
     .descriptorMetadata.fields.rate;
   assert.equal(numericZero.value, 0);
   assert.equal(numericZero.knownness, 'observed_numeric_zero');
+
+  const numericStringRate = payload();
+  numericStringRate.me.skills[0].rate = '2.5';
+  const coercedRate = makeBelief(numericStringRate).controlledActor.actorSkillInventory.skills[0]
+    .descriptorMetadata.fields.rate;
+  assert.equal(coercedRate.value, 2.5);
+  assert.equal(coercedRate.knownness, 'observed_numeric_coerced');
+  assert.equal(coercedRate.sourceValueType, 'string');
 
   const unavailable = makeBelief(payload()).controlledActor.actorSkillInventory.skills[1]
     .descriptorMetadata.fields.available;
