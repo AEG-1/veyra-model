@@ -213,8 +213,11 @@ function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
     worldIdentity
   };
 }
+let exchangeFeatureRowsDeliveredToProvider = 0;
 function featureProvider(observation) {
   if (Array.isArray(observation.features)) {
+    exchangeFeatureRowsDeliveredToProvider += observation.features.filter(row =>
+      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
     return Object.fromEntries(observation.features.map(row => [row.field, row.value]));
   }
   return observation.features;
@@ -461,14 +464,18 @@ exchangeLeak.worldObservations[0].features.push({
   evidenceClass: 'observed_context',
   temporalScope: 'this_exchange_only'
 });
-assert.throws(() => inference.evaluateWprBeliefProjection({
+const exchangeLeakResult = inference.evaluateWprBeliefProjection({
   featureProjection: exchangeLeak,
   modelBundles: [
     { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
     { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
   ],
   simulatorIdentity
-}), error => error.code === 'WPR_RUNTIME_DECISION_FEATURE_LEAKAGE');
+});
+assert.equal(exchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsExcluded, 1);
+assert.equal(exchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
+assert.equal(exchangeFeatureRowsDeliveredToProvider, 0,
+  'diagnostic exchange-scoped fields must be stripped before invoking any model feature provider');
 
 const partialWorldInventory = structuredClone(beliefProjection);
 partialWorldInventory.coverage = {
