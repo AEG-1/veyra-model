@@ -382,7 +382,10 @@ function makePayload(formula, kind = 'attack') {
   const source = makePayload({});
   const raw = source.teams.ally.players_by_num['1'];
   source.teams.ally.players_by_num['1'] = new Proxy(raw, {
-    ownKeys() { throw new Error('hostile own-key trap'); }
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'key') throw new Error('hostile key descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
   });
   assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
     error => error && error.code === 'R246_ROSTER_UNIT_KEY_INVALID');
