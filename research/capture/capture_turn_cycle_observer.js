@@ -576,8 +576,9 @@ function buildTurnCycleLedgerFromRowsResearch439(rows, rosterEntries, {
       side: item.side,
       slot: item.slot,
       name: item.name,
-      className: item.className ?? null,
-      manifestLoadoutEvidence: clone(item.manifestLoadoutEvidence ?? null)
+      ...(item.className == null ? {} : { className: item.className }),
+      ...(item.manifestLoadoutEvidence == null
+        ? {} : { manifestLoadoutEvidence: clone(item.manifestLoadoutEvidence) })
     })),
     ownerTurns: order.annotatedOwnerTurns,
     observedOrderCycles: order.cycles,
