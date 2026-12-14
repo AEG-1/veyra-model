@@ -402,7 +402,8 @@ try {
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
   assert.equal(observedTraceDigestInputs.length,
     result.evaluation.worldCells.length * rootActions.length * 2,
-    'every completed candidate branch exposes exactly its event-array and terminal-state digest inputs');
+    'every completed candidate branch exposes exactly its event-array and terminal-state digest inputs; cell diagnostics: '
+      + JSON.stringify(result.diagnostics.cells));
   assert.ok(observedTraceDigestInputs.every(input => traceDigestHashCounts.get(input) === 1),
     'each branch trajectory and terminal state must be SHA-256 hashed exactly once and reused by receipt and outcome');
   assert.equal(result.evaluation.worldCells.length,
