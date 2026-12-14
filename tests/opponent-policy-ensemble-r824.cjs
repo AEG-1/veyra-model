@@ -1025,6 +1025,127 @@ try {
   assert.equal(observedPolicySet.inference.candidatesTested, 6);
   assert.equal(observedPolicySet.inference.skipVariantsTested, 6);
 
+  // R378 also carries observed target-choice context into explicit R376
+  // target-rule alternatives. Candidate inventories are decision-time
+  // observations bound to the same selected target on each source action.
+  const observedTargetCandidates = [
+    { key: 'source-target-a', hp: 25, slot: 1, role: 'Warrior' },
+    { key: 'source-target-b', hp: 100, slot: 2, role: 'Mage' },
+    { key: 'source-target-c', hp: 65, slot: 3, role: 'Cleric' }
+  ];
+  const observedTargetCandidateSetSha256 = runner.hashJson(observedTargetCandidates);
+  const targetObservedRows = observedRows.map((row, index) => {
+    const targetKey = index % 2 === 0 ? 'source-target-a' : 'source-target-b';
+    return {
+      ...row,
+      targetId: targetKey,
+      targetObservation: {
+        schema: 'veyra.r378.observed_target_decision.v1',
+        candidateSetSha256: observedTargetCandidateSetSha256,
+        candidates: observedTargetCandidates,
+        targetKey
+      }
+    };
+  });
+  const targetPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-target-alternatives-fixture',
+    actorRef: 'self:1',
+    traceRows: targetObservedRows,
+    sourceEvidenceRef: 'fixture://r378-observed-target-decisions',
+    sourceEvidenceSha256: DIGEST('c'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: {
+      exclusiveLogId: 1100,
+      turnNo: 20,
+      timestamp: 2000
+    },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'] }
+  });
+  assert.equal(targetPolicySet.targetBehavior.status, 'observed_target_rule_alternatives');
+  assert.equal(targetPolicySet.targetBehavior.observedDecisionCount, targetObservedRows.length);
+  assert.equal(targetPolicySet.targetBehavior.informativeDecisionCount, targetObservedRows.length);
+  assert.equal(targetPolicySet.targetBehavior.posteriorWeightsExposed, false);
+  assert.equal(targetPolicySet.targetBehavior.worldProbabilitiesAssigned, false);
+  assert.equal(targetPolicySet.targetBehavior.alternatives.length, 7);
+  assert.deepEqual(
+    targetPolicySet.targetBehavior.alternatives.map(row => row.rank),
+    [1, 2, 3, 4, 5, 6, 7]
+  );
+  assert.equal(
+    targetPolicySet.inference.hypothesisCount,
+    targetPolicySet.inference.rotationHypothesisCount * 7
+  );
+  assert.equal(targetPolicySet.policies.length, targetPolicySet.inference.hypothesisCount);
+  assert.equal(targetPolicySet.worldProbabilitiesAssigned, false);
+  const serializedTargetPolicySet = JSON.stringify(targetPolicySet);
+  assert.ok(!serializedTargetPolicySet.includes('source-target-a'));
+  assert.ok(!serializedTargetPolicySet.includes('source-target-b'));
+  assert.ok(!serializedTargetPolicySet.includes('source-target-c'));
+
+  const targetPolicyInput = {
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [
+        { ref: 'self:1', side: 'self', public: {} },
+        { ref: 'opponent:1', side: 'opponent', public: {
+          alive: true, hp: 25, maxHP: 100, role: 'Warrior'
+        } },
+        { ref: 'opponent:2', side: 'opponent', public: {
+          alive: true, hp: 100, maxHP: 100, role: 'Mage'
+        } },
+        { ref: 'opponent:3', side: 'opponent', public: {
+          alive: true, hp: 65, maxHP: 100, role: 'Cleric'
+        } }
+      ]
+    },
+    candidates: [
+      { handle: 'candidate:jb-target-1', skill: 'Judgment Bash', kind: 'atk', target: 'opponent:1' },
+      { handle: 'candidate:jb-target-2', skill: 'Judgment Bash', kind: 'atk', target: 'opponent:2' },
+      { handle: 'candidate:jb-target-3', skill: 'Judgment Bash', kind: 'atk', target: 'opponent:3' }
+    ],
+    ply: 0
+  };
+  const lowestTargetHypothesis = targetPolicySet.hypotheses.find(hypothesis =>
+    hypothesis.targetType === 'st_low'
+      && JSON.stringify(hypothesis.rotationSlots)
+        === JSON.stringify(['Judgment Bash', 'Slash'])
+  );
+  const highestTargetHypothesis = targetPolicySet.hypotheses.find(hypothesis =>
+    hypothesis.targetType === 'st_high'
+      && JSON.stringify(hypothesis.rotationSlots)
+        === JSON.stringify(['Judgment Bash', 'Slash'])
+  );
+  assert.ok(lowestTargetHypothesis);
+  assert.ok(highestTargetHypothesis);
+  const lowestTargetHandle = targetPolicySet.policies[
+    lowestTargetHypothesis.hypothesisIndex
+  ].createPolicy().selectAction(targetPolicyInput);
+  const highestTargetHandle = targetPolicySet.policies[
+    highestTargetHypothesis.hypothesisIndex
+  ].createPolicy().selectAction(targetPolicyInput);
+  assert.equal(lowestTargetHandle, 'candidate:jb-target-1');
+  assert.equal(highestTargetHandle, 'candidate:jb-target-2',
+    'different R376 target-rule hypotheses must produce different target selections');
+
+  const badTargetDigestRows = targetObservedRows.map((row, index) => index === 0
+    ? { ...row, targetObservation: {
+      ...row.targetObservation,
+      candidateSetSha256: DIGEST('d')
+    } }
+    : row);
+  assert.throws(() => Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-target-bad-digest',
+    actorRef: 'self:1',
+    traceRows: badTargetDigestRows,
+    sourceEvidenceRef: 'fixture://r378-observed-target-bad-digest',
+    sourceEvidenceSha256: DIGEST('e'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'] }
+  }), error => error.code === 'R378_OBSERVED_TARGET_CANDIDATE_SET_DIGEST_MISMATCH');
+
   // R376 supports repeated skills in its saved rotation slots. R378 must
   // recover a repeated-slot pattern rather than only permutations.
   const repeatedObservedSkills = [
