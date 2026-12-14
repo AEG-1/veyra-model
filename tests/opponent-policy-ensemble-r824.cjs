@@ -6,6 +6,7 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const runner = require('../src/strategy/strategic_counterfactual_runner.js');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
@@ -25,38 +26,53 @@ const decisionPointIdentity = {
   candidateSetSha256: DIGEST('b'),
   candidateCount: 2
 };
+function makeUnit(id, side, hp, marker) {
+  const unit = api.effects.makeCombatant({
+    id,
+    side,
+    class: 'Warrior',
+    position: 1,
+    hp,
+    maxHP: 100,
+    shield: 0,
+    tokens: 100,
+    tokensMax: 100,
+    advancedResourceName: 'Rage',
+    resource: 0,
+    resourceMax: 100,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    attackCore: 1000,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 5,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  unit.position = 1;
+  unit.marker = marker;
+  return unit;
+}
+
 function makeScenario(scenarioId, marker) {
   return {
     scenarioId,
-    sourceMatchId: `synthetic-${scenarioId}`,
+    sourceMatchId: \`synthetic-\${scenarioId}\`,
     sourceMatchStartedAtMs: 100,
     sourceMatchFinalAtMs: 300,
     scenarioStartedAtMs: 110,
     randomSeed: 821 + marker,
     initialActorId: 'controlled-actor',
-    initiativeOrder: ['controlled-actor',
-    'enemy-actor'],
+    initiativeOrder: ['controlled-actor', 'enemy-actor'],
     syntheticOnly: true,
-    initialState: [{
-      id: 'controlled-actor',
-      side: 'ally',
-      class: 'Warrior',
-      alive: true,
-      chaosMarks: 0,
-      hp: 100,
-      maxHP: 100,
-      marker: 0
-    },
-    {
-      id: 'enemy-actor',
-      side: 'enemy',
-      class: 'Warrior',
-      alive: true,
-      chaosMarks: 0,
-      hp: 100 - marker,
-      maxHP: 100,
-      marker
-    }]
+    initialState: [
+      makeUnit('controlled-actor', 'ally', 100, 0),
+      makeUnit('enemy-actor', 'enemy', 100 - marker, marker)
+    ]
   };
 }
 const worlds = [{
