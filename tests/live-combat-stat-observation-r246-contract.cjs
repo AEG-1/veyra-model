@@ -100,6 +100,72 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
+// Current combat-stat source state/value must come from one own descriptor
+// snapshot. Accessors are rejected without invoking the getter.
+{
+  const source = makePayload({});
+  const unit = source.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(unit, 'attack_core_effective', {
+    configurable: true,
+    enumerable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  assert.throws(
+    () => extractLiveCombatStatObservationsResearch246(source),
+    error => error?.code === 'R246_ROSTER_COMBAT_STAT_ACCESSOR_INVALID'
+      && error.path === 'teams.ally.players_by_num.1.attack_core_effective',
+    'an accessor-backed direct stat must fail closed'
+  );
+  assert.equal(getterCalls, 0, 'the direct-stat getter must never execute');
+}
+
+// A Proxy that changes the descriptor on each read must not split knownness
+// from the value. R246 observes exactly the first descriptor snapshot once.
+{
+  const source = makePayload({});
+  const row = source.teams.ally.players_by_num['1'];
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'attack_core_effective') {
+        descriptorReads += 1;
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: descriptorReads === 1 ? 0 : 999
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(unit => unit.unitKey === 'synthetic-actor');
+  assert.equal(descriptorReads, 1, 'each direct-stat field descriptor is sampled once');
+  assert.ok(actor.combatStatFieldsPresent.includes('attack_core_effective'));
+  assert.equal(actor.combatStatFieldStates.attack_core_effective, 'number_zero');
+  assert.equal(actor.combatStatValues.attack_core_effective, 0,
+    'the projected value must be the exact value used for its knownness classification');
+}
+
+// Missing, null, explicit zero and malformed text remain distinct under the
+// descriptor-backed direct-stat projection.
+{
+  const source = makePayload({});
+  const ally = source.teams.ally.players_by_num['1'];
+  const enemy = source.teams.enemy.players_by_num['1'];
+  ally.attack_core_effective = 0;
+  enemy.attack_core_effective = null;
+  enemy.equipment_attack = '0';
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const rows = new Map(batch.rosterState.map(unit => [unit.unitKey, unit]));
+  assert.equal(rows.get('synthetic-actor').combatStatFieldStates.attack_core_effective, 'number_zero');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.attack_core_effective, 'null');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.equipment_attack, 'nonempty_string');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.pet_defense_contribution, 'absent');
+}
+
 // Current roster token values retain match/cursor/turn/side context and
 // distinguish absent, null, explicit zero and positive values without
 // inferring token debits or gains between observations.

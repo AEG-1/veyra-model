@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { extractLiveCombatStatObservationsResearch246 } =
   require('../runtime/adapters/live_combat_stat_observation.js');
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   BELIEF_SCHEMA,
@@ -43,7 +44,20 @@ function payload({ changed = false } = {}) {
     hp: 90, hp_max: 100, shield: 0, tokens: 5, tokens_max: 40,
     role: 'Ranger', advanced_resource: 7, advanced_resource_max: 100, advanced_resource_name: 'Focus', effects: [] };
   return {
-    ok: true, season_match: { id: 7001 }, match: { turn_no: 7, ended: false }, last_log_id: 5,
+    ok: true,
+    season_match: { id: 7001 },
+    me: {
+      user_id: 'controlled-user',
+      in_match: true,
+      alive: true,
+      skills: [
+        { id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0, resource_cost: 0, requires_full_resource: 0 },
+        { id: 'adv:live-skill-2', name: 'Arcane Burst', target: 'enemy', cost: 3, resource_cost: 12, requires_full_resource: 1, advanced_skill_id: 22 }
+      ]
+    },
+    turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
+    match: { turn_no: 7, ended: false },
+    last_log_id: 5,
     new_logs: [
       log(4, { ...ally, side: 'ally' }, { ...enemy1, side: 'enemy' }, {
         attack_core_effective: 130, equipment_attack: 30, pet_attack_contribution: 15, pet_attack_raw_total: 20,
@@ -62,6 +76,13 @@ function payload({ changed = false } = {}) {
     teams: { ally: { players_by_num: { '1': ally } },
       enemy: { players_by_num: { '1': enemy1, '2': enemy2 } } }
   };
+}
+
+function normalizeCurrentViewerState(source) {
+  return gameClientState.normalizeGameClientBattleState(source, {
+    pageUserId: 'controlled-user',
+    myBattleSide: 'ally'
+  });
 }
 
 function makeDecisionPointIdentity() {
@@ -124,6 +145,7 @@ function makeActorSkillInventory() {
 
 function makeBelief(source, options = {}) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const r244NormalizedState = normalizeCurrentViewerState(source);
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
@@ -134,7 +156,7 @@ function makeBelief(source, options = {}) {
       side: 'ally',
       currentViewerTurnVerified: true,
       source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: makeActorSkillInventory()
+      r244NormalizedState
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256,
@@ -481,19 +503,24 @@ function makeBelief(source, options = {}) {
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  const emptySource = payload();
+  emptySource.me.skills = [];
+  const emptyState = normalizeCurrentViewerState(emptySource);
+  const batch = extractLiveCombatStatObservationsResearch246(emptySource, { sinceLogId: 3 });
   const emptySkillBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: {
       unitKey: 'ally-key-1', side: 'ally',
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: { ...makeActorSkillInventory(), skills: [] }
+      r244NormalizedState: emptyState
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   });
   assert.equal(emptySkillBelief.controlledActor.actorSkillInventory.status, 'observed_empty');
+  assert.equal(emptySkillBelief.controlledActor.actorSkillInventory.sourceFieldState, 'empty_array');
+
   const missingSkillBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
@@ -507,13 +534,40 @@ function makeBelief(source, options = {}) {
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.status,
     'not_supplied_to_belief_provider');
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+
+  // A matching caller-supplied source label and response envelope is not proof.
+  const forgedEnvelopeBelief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1', side: 'ally',
+      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
+      skillInventoryObservation: { ...makeActorSkillInventory() }
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.status,
+    'not_supplied_to_belief_provider');
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.evidenceClass, 'unknown');
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.source, null);
+  assert.equal(forgedEnvelopeBelief.sourceEvidence.evidenceRefs.some(ref =>
+    ref.includes('me.skills')), false,
+  'a forged source-label envelope cannot add an observed-skill evidence reference');
+
+  // A genuine R244 snapshot with a different response cursor is rejected.
+  const staleSource = payload();
+  staleSource.last_log_id = 4;
+  staleSource.new_logs = staleSource.new_logs.filter(row => row.id <= 4);
+  const staleR244State = normalizeCurrentViewerState(staleSource);
   assert.throws(() => buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: {
       unitKey: 'ally-key-1', side: 'ally',
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: { ...makeActorSkillInventory(), matchId: 7002 }
+      r244NormalizedState: staleR244State
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
