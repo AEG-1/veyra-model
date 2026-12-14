@@ -2,11 +2,11 @@
 
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 
-const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v1';
+const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v2';
 const FEATURE_PROVIDER_IDENTITY_SCHEMA =
   'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
 const FEATURE_PROVIDER_ID = 'veyra-candidate-continuation-public-sequence-features';
-const FEATURE_PROVIDER_VERSION = '1.0.0';
+const FEATURE_PROVIDER_VERSION = '2.0.0';
 const OBSERVATION_SCHEMA = 'veyra_decision_observation_v1';
 const FEATURE_CONTEXT_SCHEMA = 'veyra.wpr.candidate_continuation_feature_context.r419.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
@@ -45,6 +45,25 @@ const FEATURE_NAMES = Object.freeze([
   'recent_heal_known_fraction',
   'recent_skill_diversity_norm',
   'recent_turn_span_norm',
+  'recent_incoming_damage_recency_weighted_norm',
+  'recent_incoming_damage_known_fraction',
+  'recent_outgoing_damage_recency_weighted_norm',
+  'recent_outgoing_damage_known_fraction',
+  'recent_incoming_damage_momentum_norm',
+  'recent_outgoing_damage_momentum_norm',
+  'recent_opponent_focus_actor_fraction',
+  'recent_opponent_focus_known_fraction',
+  'recent_action_side_switch_fraction',
+  'last_action_actor_is_self',
+  'last_action_actor_is_teammate',
+  'last_action_actor_is_opponent',
+  'last_action_target_is_actor',
+  'last_action_target_is_teammate',
+  'last_action_target_known',
+  'last_action_damage_per_self_max_hp',
+  'last_action_damage_known',
+  'last_action_heal_per_self_max_hp',
+  'last_action_heal_known',
   'legal_action_count_norm',
   'legal_attack_action_fraction',
   'legal_support_action_fraction',
@@ -75,6 +94,9 @@ const FEATURE_CONFIG = Object.freeze({
     resource: 'current_resource_divided_by_positive_resource_max',
     counters: 'mean_known_nonnegative_counter_clipped_to_five_then_divided_by_five',
     damageAndHeal: 'sum_of_last_eight_public_event_amounts_divided_by_actor_max_hp',
+    sequenceDynamics: 'ordered_last_eight_action_events_with_linear_recency_weights_and_newer_minus_older_half_delta',
+    targetFocus: 'opponent_action_target_refs_reduced_to_controlled_actor_or_teammate_role_counts',
+    lastAction: 'last_public_action_reduced_to_actor_target_roles_and_known_numeric_damage_heal',
     eventAndActionCounts: 'count_divided_by_eight_or_thirty_two_then_clipped_to_one'
   },
   exclusions: [
@@ -308,7 +330,16 @@ function buildCandidateContinuationFeatures(observation, context) {
   const skillNames = new Set();
   const turnNumbers = [];
   const actionTypes = new Set(['attack_action', 'native_action']);
-  for (const event of recent) {
+  const actionSequence = [];
+  const incomingDamageRows = [];
+  const outgoingDamageRows = [];
+  let incomingActionCount = 0;
+  let outgoingActionCount = 0;
+  let opponentTargetActionCount = 0;
+  let opponentTargetKnownCount = 0;
+  let opponentTargetActorCount = 0;
+  for (let eventIndex = 0; eventIndex < recent.length; eventIndex += 1) {
+    const event = recent[eventIndex];
     if (!isRecord(event)) fail('publicHistory entries must be objects');
     if (event.actorRef != null && !sideByRef.has(event.actorRef)) {
       fail('public history actor reference is not in the exact continuation roster');
@@ -316,15 +347,45 @@ function buildCandidateContinuationFeatures(observation, context) {
     if (event.targetRef != null && !sideByRef.has(event.targetRef)) {
       fail('public history target reference is not in the exact continuation roster');
     }
-    if (actionTypes.has(event.type)) {
-      if (event.actorRef === actorRef) actorActionCount++;
-      else if (sideByRef.get(event.actorRef) === actorSide) teammateActionCount++;
-      else if (sideByRef.has(event.actorRef)) opponentActionCount++;
-      if (typeof event.skillName === 'string' && event.skillName.trim()) skillNames.add(event.skillName);
-    }
     const damage = optionalNonnegative(event, 'damage', 'publicHistory event');
-    if (damage !== null) { damageTotal += damage; damageKnown++; }
     const heal = optionalNonnegative(event, 'heal', 'publicHistory event');
+    if (actionTypes.has(event.type)) {
+      const eventActorSide = event.actorRef == null ? null : sideByRef.get(event.actorRef);
+      const eventTargetSide = event.targetRef == null ? null : sideByRef.get(event.targetRef);
+      if (event.actorRef === actorRef) actorActionCount++;
+      else if (eventActorSide === actorSide) teammateActionCount++;
+      else if (eventActorSide !== null && eventActorSide !== undefined) opponentActionCount++;
+      if (typeof event.skillName === 'string' && event.skillName.trim()) skillNames.add(event.skillName);
+      const sequenceRow = {
+        actorRef: event.actorRef ?? null,
+        actorSide: eventActorSide ?? null,
+        targetRef: event.targetRef ?? null,
+        targetSide: eventTargetSide ?? null,
+        damage,
+        heal,
+        recencyWeight: eventIndex + 1,
+        eventIndex
+      };
+      actionSequence.push(sequenceRow);
+      if (eventActorSide === actorSide && eventTargetSide !== null && eventTargetSide !== actorSide) {
+        outgoingActionCount++;
+        if (damage !== null) outgoingDamageRows.push(sequenceRow);
+      }
+      if (eventActorSide !== null && eventActorSide !== actorSide
+          && eventTargetSide === actorSide) {
+        incomingActionCount++;
+        opponentTargetActionCount++;
+        if (event.targetRef !== null && event.targetRef !== undefined) {
+          opponentTargetKnownCount++;
+          if (event.targetRef === actorRef) opponentTargetActorCount++;
+        }
+        if (damage !== null) incomingDamageRows.push(sequenceRow);
+      } else if (eventActorSide !== null && eventActorSide !== actorSide) {
+        opponentTargetActionCount++;
+        if (event.targetRef !== null && event.targetRef !== undefined) opponentTargetKnownCount++;
+      }
+    }
+    if (damage !== null) { damageTotal += damage; damageKnown++; }
     if (heal !== null) { healTotal += heal; healKnown++; }
     if (event.turnNo !== undefined) {
       if (!Number.isSafeInteger(event.turnNo) || event.turnNo < 0) {
@@ -335,6 +396,11 @@ function buildCandidateContinuationFeatures(observation, context) {
   }
 
   const maxHP = actorMaxHP && actorMaxHP > 0 ? actorMaxHP : null;
+  const opponentMaxHpValues = opponentUnits
+    .map(unit => optionalNonnegative(unit.public, 'maxHP', 'units[].public'))
+    .filter(value => value !== null && value > 0);
+  const opponentMaxHP = opponentMaxHpValues.length
+    ? mean(opponentMaxHpValues) : null;
   const legalActions = observation.legalActions;
   let attackCount = 0;
   let supportCount = 0;
@@ -388,6 +454,59 @@ function buildCandidateContinuationFeatures(observation, context) {
   features.recent_skill_diversity_norm = clamp01(skillNames.size / HISTORY_WINDOW);
   features.recent_turn_span_norm = turnNumbers.length
     ? clamp01((Math.max(...turnNumbers) - Math.min(...turnNumbers)) / HISTORY_WINDOW) : 0;
+
+  const weightedDamage = (rows, denominator) => {
+    const weightTotal = rows.reduce((sum, row) => sum + row.recencyWeight, 0);
+    if (!denominator || denominator <= 0 || weightTotal <= 0) return 0;
+    const total = rows.reduce((sum, row) => sum + row.damage * row.recencyWeight, 0);
+    return clamp01((total / weightTotal) / denominator);
+  };
+  const halfPoint = Math.floor(recent.length / 2);
+  const halfDelta = (rows, denominator) => {
+    if (!denominator || denominator <= 0) return 0;
+    const older = rows.filter(row => row.eventIndex < halfPoint)
+      .reduce((sum, row) => sum + row.damage, 0);
+    const newer = rows.filter(row => row.eventIndex >= halfPoint)
+      .reduce((sum, row) => sum + row.damage, 0);
+    return Math.max(-1, Math.min(1, (newer - older) / denominator));
+  };
+  features.recent_incoming_damage_recency_weighted_norm = weightedDamage(incomingDamageRows, maxHP);
+  features.recent_incoming_damage_known_fraction = incomingActionCount
+    ? incomingDamageRows.length / incomingActionCount : 0;
+  features.recent_outgoing_damage_recency_weighted_norm = weightedDamage(outgoingDamageRows, opponentMaxHP);
+  features.recent_outgoing_damage_known_fraction = outgoingActionCount
+    ? outgoingDamageRows.length / outgoingActionCount : 0;
+  features.recent_incoming_damage_momentum_norm = halfDelta(incomingDamageRows, maxHP);
+  features.recent_outgoing_damage_momentum_norm = halfDelta(outgoingDamageRows, opponentMaxHP);
+  features.recent_opponent_focus_actor_fraction = opponentTargetKnownCount
+    ? opponentTargetActorCount / opponentTargetKnownCount : 0;
+  features.recent_opponent_focus_known_fraction = opponentTargetActionCount
+    ? opponentTargetKnownCount / opponentTargetActionCount : 0;
+  const knownActionSides = actionSequence.map(row => row.actorSide)
+    .filter(side => side === 'ally' || side === 'enemy');
+  let actionSideSwitches = 0;
+  for (let index = 1; index < knownActionSides.length; index += 1) {
+    if (knownActionSides[index] !== knownActionSides[index - 1]) actionSideSwitches++;
+  }
+  features.recent_action_side_switch_fraction = knownActionSides.length > 1
+    ? actionSideSwitches / (knownActionSides.length - 1) : 0;
+  const lastAction = actionSequence.length ? actionSequence[actionSequence.length - 1] : null;
+  features.last_action_actor_is_self = lastAction && lastAction.actorRef === actorRef ? 1 : 0;
+  features.last_action_actor_is_teammate = lastAction
+    && lastAction.actorSide === actorSide && lastAction.actorRef !== actorRef ? 1 : 0;
+  features.last_action_actor_is_opponent = lastAction
+    && (lastAction.actorSide === 'ally' || lastAction.actorSide === 'enemy')
+    && lastAction.actorSide !== actorSide ? 1 : 0;
+  features.last_action_target_is_actor = lastAction && lastAction.targetRef === actorRef ? 1 : 0;
+  features.last_action_target_is_teammate = lastAction
+    && lastAction.targetSide === actorSide && lastAction.targetRef !== actorRef ? 1 : 0;
+  features.last_action_target_known = lastAction && lastAction.targetRef !== null ? 1 : 0;
+  features.last_action_damage_per_self_max_hp = lastAction && lastAction.damage !== null && maxHP
+    ? clamp01(lastAction.damage / maxHP) : 0;
+  features.last_action_damage_known = lastAction && lastAction.damage !== null ? 1 : 0;
+  features.last_action_heal_per_self_max_hp = lastAction && lastAction.heal !== null && maxHP
+    ? clamp01(lastAction.heal / maxHP) : 0;
+  features.last_action_heal_known = lastAction && lastAction.heal !== null ? 1 : 0;
   features.legal_action_count_norm = clamp01(legalActions.length / 32);
   features.legal_attack_action_fraction = legalActions.length ? attackCount / legalActions.length : 0;
   features.legal_support_action_fraction = legalActions.length ? supportCount / legalActions.length : 0;

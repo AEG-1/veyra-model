@@ -122,6 +122,20 @@ assert.equal(features.opponent_hp_fraction_mean, 0.5);
 assert.equal(features.recent_event_count_norm, 3 / 8);
 assert.equal(features.recent_actor_action_count_norm, 2 / 8);
 assert.equal(features.recent_opponent_action_count_norm, 1 / 8);
+assert.equal(features.recent_incoming_damage_recency_weighted_norm, 9 / 100);
+assert.equal(features.recent_incoming_damage_known_fraction, 1);
+assert.equal(features.recent_outgoing_damage_recency_weighted_norm, 18 / 90);
+assert.equal(features.recent_outgoing_damage_known_fraction, 1);
+assert.equal(features.recent_incoming_damage_momentum_norm, 9 / 100);
+assert.equal(features.recent_outgoing_damage_momentum_norm, -18 / 90);
+assert.equal(features.recent_opponent_focus_actor_fraction, 1);
+assert.equal(features.recent_opponent_focus_known_fraction, 1);
+assert.equal(features.recent_action_side_switch_fraction, 1);
+assert.equal(features.last_action_actor_is_self, 1);
+assert.equal(features.last_action_target_is_actor, 1);
+assert.equal(features.last_action_heal_per_self_max_hp, 4 / 100);
+assert.equal(features.last_action_heal_known, 1);
+assert.equal(features.last_action_damage_known, 0);
 assert.equal(features.legal_action_count_norm, 2 / 32);
 assert.equal(features.legal_attack_action_fraction, 0.5);
 assert.equal(features.actor_known_skill_available_fraction, 0.5);
@@ -147,6 +161,35 @@ const laterFeatures = bundle.featureProvider(laterHistory, contextFor(laterHisto
 assert.ok(laterFeatures.recent_event_count_norm > features.recent_event_count_norm);
 assert.ok(laterFeatures.recent_opponent_action_count_norm > features.recent_opponent_action_count_norm);
 assert.ok(laterFeatures.recent_damage_per_self_max_hp > features.recent_damage_per_self_max_hp);
+assert.ok(laterFeatures.recent_incoming_damage_recency_weighted_norm
+  > features.recent_incoming_damage_recency_weighted_norm);
+assert.equal(laterFeatures.last_action_actor_is_opponent, 1);
+assert.equal(laterFeatures.last_action_target_is_actor, 1);
+
+// Preserve the event multiset and numeric outcome but change its chronology.
+// The sequence basis must change, even though unordered aggregate counts do not.
+const reordered = structuredClone(observation);
+reordered.publicHistory = [
+  { ...observation.publicHistory[1], turnNo: 5 },
+  { ...observation.publicHistory[0], turnNo: 6 },
+  { ...observation.publicHistory[2], turnNo: 7 }
+];
+const reorderedFeatures = bundle.featureProvider(reordered, contextFor(reordered));
+assert.equal(reorderedFeatures.recent_event_count_norm, features.recent_event_count_norm);
+assert.equal(reorderedFeatures.recent_damage_per_self_max_hp, features.recent_damage_per_self_max_hp);
+assert.notEqual(reorderedFeatures.recent_incoming_damage_momentum_norm,
+  features.recent_incoming_damage_momentum_norm);
+assert.notEqual(reorderedFeatures.recent_action_side_switch_fraction,
+  features.recent_action_side_switch_fraction);
+
+// A missing public damage operand stays explicitly unknown, not a zero label.
+const incomingDamageMissing = structuredClone(observation);
+delete incomingDamageMissing.publicHistory[1].damage;
+const incomingUnknownFeatures = bundle.featureProvider(
+  incomingDamageMissing, contextFor(incomingDamageMissing)
+);
+assert.equal(incomingUnknownFeatures.recent_incoming_damage_recency_weighted_norm, 0);
+assert.equal(incomingUnknownFeatures.recent_incoming_damage_known_fraction, 0);
 
 const missingPublic = structuredClone(observation);
 delete missingPublic.units[0].public.shield;
