@@ -1684,7 +1684,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         actorProfiles[teammate.ref] = { ...teammate.currentPrivateProfile.profileValues };
       }
       const assumptions = [];
-      const evidenceRefs = teammates.flatMap(teammate => teammate.evidenceRefs);
+      const effectEvidenceRefs = [worldContext.controlledActorRuntimeState, ...opponents]
+        .map(actor => actor.effectMemberObservations?.evidenceRef)
+        .filter(ref => typeof ref === 'string' && ref.length > 0);
+      const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs), ...effectEvidenceRefs];
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
