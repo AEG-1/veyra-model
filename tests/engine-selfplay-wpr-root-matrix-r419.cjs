@@ -10,6 +10,7 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const Pipeline = require('../training/pipeline/engine_learning_pipeline.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
+const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
 const POPULATIONS = [
   'engine_vs_defense_ai',
   'engine_plus_game_ai_teammates_vs_defense_ai',
@@ -1429,6 +1430,34 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
     rows, populationContract: contract, splitManifest: unsortedSplit, allowSyntheticFixtures: true
   }), error => error.code === 'WPR_CONTINUATION_SPLIT_MANIFEST_INVALID');
+
+  // The numerical solver is a deterministic weighted binary-logistic core.
+  // The source-bound model entry point below still rejects these synthetic
+  // receipt rows; this fixture tests only the optimizer, not model admission.
+  const numericFitInput = {
+    featureVectors: [[-2], [-1], [1], [2]],
+    labels: [0, 0, 1, 1],
+    sampleWeights: [1, 1, 1, 1],
+    epochs: 400,
+    learningRate: 0.05,
+    lambda: 0.01
+  };
+  const numericFitA = ContinuationModel.fitWeightedBinaryLogistic(numericFitInput);
+  const numericFitB = ContinuationModel.fitWeightedBinaryLogistic(numericFitInput);
+  assert.deepEqual(numericFitA, numericFitB, 'identical vectors/options produce identical coefficients');
+  assert.equal(numericFitA.coefficients.length, 2);
+  assert.ok(numericFitA.coefficients.every(Number.isFinite));
+  assert.ok(numericFitA.coefficients[1] > 0, 'the positive feature tracks the positive training label');
+  assert.ok(Number.isFinite(numericFitA.objective));
+  assert.throws(() => ContinuationModel.fitWeightedBinaryLogistic({
+    ...numericFitInput, featureVectors: [[-2], [NaN], [1], [2]]
+  }), error => error.code === 'WPR_CONTINUATION_MODEL_TRAINING_DATA_INVALID');
+
+  // Synthetic fixture receipts can validate cohort/split mechanics, but never
+  // cross the actual candidate-continuation model-fit boundary.
+  assert.throws(() => ContinuationModel.fitCandidateContinuationWprModel({
+    rows, populationContract: contract, splitManifest
+  }), error => error.code === 'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
 
 
 });
