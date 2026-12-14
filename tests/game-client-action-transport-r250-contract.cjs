@@ -4815,6 +4815,59 @@ async function main() {
   assert.ok(currentGetBreachEnvelope.unresolvedInputs.includes('partyArmorPenRefreshOrStackingState'),
     'the exact R244 projection must fail closed on its unknown party stack/refresh ledger');
 
+  // The Native catalog has an offline-only Sanctified Breach recipient shortcut.
+  // A current-viewer R244 call must not use that shortcut to claim a complete
+  // party target partition: R423 deliberately leaves Support target semantics
+  // unresolved until the same-response skill descriptor maps the target kind.
+  const currentGetBreachRoot = {
+    matchId: currentGetBreachNormalized.match.matchId,
+    lastLogId: currentGetBreachNormalized.stream.lastLogId,
+    turnNo: currentGetBreachNormalized.match.turnNo,
+    actorBattleKey: currentGetBreachNormalized.turn.key,
+    viewerUserId: currentGetBreachNormalized.me.userId,
+    viewerSide: currentGetBreachNormalized.turn.side
+  };
+  const currentGetBreachDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
+    ...currentGetBreachRoot,
+    pageUserId: 'u-1',
+    pageUserIdType: currentGetBreachNormalized.decision.pageUserIdType,
+    skills: currentGetBreachNormalized.me.skills
+  });
+  const currentViewerBreachLegalProvider =
+    CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const currentViewerBreachLegalActions = currentViewerBreachLegalProvider(
+    currentGetBreachBridge.roster,
+    currentGetBreachBridge.actorId,
+    {
+      ...currentGetBreachBridge.context,
+      gameClientState: currentGetBreachPayload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: currentGetBreachBridge.actorBattleKey,
+      gameClientActorId: currentGetBreachBridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: currentGetBreachBridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: false,
+      rootConstruction: currentGetBreachRoot,
+      currentViewerSkillDescriptorBinding: currentGetBreachDescriptorBinding
+    }
+  );
+  assert.equal(currentViewerBreachLegalActions.some(action =>
+    action.skill?.name === 'Sanctified Breach'), false,
+  'a current-viewer Support action must not use the offline party-recipient shortcut');
+  const currentViewerBreachDisposition =
+    currentViewerBreachLegalActions._nativeDecisionMetadata.skillDispositionReport
+      .find(row => row.skillName === 'Sanctified Breach');
+  assert.equal(currentViewerBreachDisposition?.status, 'unresolved');
+  assert.equal(currentViewerBreachDisposition?.reasonCode, 'target_set_input_unknown');
+  assert.deepEqual(currentViewerBreachDisposition?.unresolvedInputs,
+    ['nativeSkillTargetSemantics']);
+  assert.equal(currentViewerBreachDisposition?.targetSetProbe, true);
+  assert.equal(currentViewerBreachDisposition?.targetCandidateCount, 0);
+  assert.equal(currentViewerBreachDisposition?.targetCandidateCountKnown, false);
+  assert.equal(Object.hasOwn(currentViewerBreachDisposition || {}, 'targetCoverage'), false,
+    'an unsupported current-viewer Support target mapping must not emit complete target coverage');
+
   const healProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   const healArgs = {
     actor: tokenActor(),
