@@ -1140,7 +1140,7 @@ function createReviveRecipientStateCoverageR489(projection) {
   ].sort();
   if (!projection || typeof projection !== 'object' || Array.isArray(projection)
       || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
-      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1'
+      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2'
       || projection.completeness !== 'complete'
       || !Array.isArray(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
       || !Array.isArray(projection.recipients) || projection.recipients.length === 0
@@ -1167,7 +1167,8 @@ function createReviveRecipientStateCoverageR489(projection) {
 
   const recipientFields = [
     'targetKey', 'hpSourceState', 'aliveSourceState', 'maxHpSourceState',
-    'shieldSourceState', 'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
+    'shieldSourceState', 'reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState',
+    'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
   ].sort();
   const seen = new Set();
   const rows = [];
@@ -1182,10 +1183,21 @@ function createReviveRecipientStateCoverageR489(projection) {
     }
     seen.add(recipient.targetKey);
     if (!['number_zero', 'number_positive'].includes(recipient.hpSourceState)
-        || !['boolean_true', 'boolean_false'].includes(recipient.aliveSourceState)
+        || !['boolean_true', 'boolean_false', 'number_zero', 'number_one'].includes(recipient.aliveSourceState)
         || recipient.maxHpSourceState !== 'number_positive'
-        || !['number_zero', 'number_positive'].includes(recipient.shieldSourceState)) {
+        || !['number_zero', 'number_positive'].includes(recipient.shieldSourceState)
+        || typeof recipient.reviveShieldAmountSourceState !== 'string'
+        || !recipient.reviveShieldAmountSourceState
+        || typeof recipient.reviveShieldTurnsSourceState !== 'string'
+        || !recipient.reviveShieldTurnsSourceState) {
       incomplete('R489 Revive coverage cannot promote absent, null, malformed or non-JSON-number recipient states');
+    }
+    const defeated = recipient.sameSideAsActor === true
+      && ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
+      && recipient.hpSourceState === 'number_zero';
+    if (defeated && (!['number_zero', 'number_positive'].includes(recipient.reviveShieldAmountSourceState)
+        || !['number_zero', 'number_positive'].includes(recipient.reviveShieldTurnsSourceState))) {
+      incomplete('R489 Revive coverage requires typed prior amount and owner-turn clock on every defeated recipient');
     }
     rows.push({
       targetKey: recipient.targetKey,
@@ -1193,6 +1205,8 @@ function createReviveRecipientStateCoverageR489(projection) {
       aliveSourceState: recipient.aliveSourceState,
       maxHpSourceState: recipient.maxHpSourceState,
       shieldSourceState: recipient.shieldSourceState,
+      reviveShieldAmountSourceState: recipient.reviveShieldAmountSourceState,
+      reviveShieldTurnsSourceState: recipient.reviveShieldTurnsSourceState,
       descriptorBindingSha256,
       responseIdentitySha256: projection.responseIdentitySha256,
       turnIdentitySha256: projection.turnIdentitySha256,
@@ -1207,7 +1221,7 @@ function createReviveRecipientStateCoverageR489(projection) {
   rows.sort((left, right) => left.targetKey.localeCompare(right.targetKey));
   const recipientSetSha256 = digest(rows);
   return {
-    schema: 'veyra.r489.revive_recipient_state_coverage.v2',
+    schema: 'veyra.r489.revive_recipient_state_coverage.v3',
     completeness: 'complete',
     descriptorBindingSha256,
     responseIdentitySha256: projection.responseIdentitySha256,
@@ -1225,7 +1239,7 @@ function validateReviveRecipientStateCoverage(domain, expected) {
   const coverage = domain.recipientStateCoverage;
   const invalid = () => fail('Revive requires the exact same-response, typed recipient-state set and descriptor bindings',
     'STAGE_D_CANDIDATE_COVERAGE_REVIVE_TARGET_STATE_INCOMPLETE');
-  if (!coverage || coverage.schema !== 'veyra.r489.revive_recipient_state_coverage.v2'
+  if (!coverage || coverage.schema !== 'veyra.r489.revive_recipient_state_coverage.v3'
       || coverage.completeness !== 'complete'
       || coverage.descriptorBindingSha256 !== expected.skillDescriptorSha256
       || typeof coverage.responseIdentitySha256 !== 'string' || !/^[a-f0-9]{64}$/.test(coverage.responseIdentitySha256)
@@ -1245,9 +1259,13 @@ function validateReviveRecipientStateCoverage(domain, expected) {
         || typeof target.targetKey !== 'string' || !target.targetKey.trim()
         || targetKeys.has(target.targetKey)
         || !['number_zero', 'number_positive'].includes(target.hpSourceState)
-        || !['boolean_true', 'boolean_false'].includes(target.aliveSourceState)
+        || !['boolean_true', 'boolean_false', 'number_zero', 'number_one'].includes(target.aliveSourceState)
         || target.maxHpSourceState !== 'number_positive'
         || !['number_zero', 'number_positive'].includes(target.shieldSourceState)
+        || typeof target.reviveShieldAmountSourceState !== 'string'
+        || !target.reviveShieldAmountSourceState
+        || typeof target.reviveShieldTurnsSourceState !== 'string'
+        || !target.reviveShieldTurnsSourceState
         || target.descriptorBindingSha256 !== expected.skillDescriptorSha256
         || target.responseIdentitySha256 !== coverage.responseIdentitySha256
         || target.turnIdentitySha256 !== coverage.turnIdentitySha256
@@ -1262,12 +1280,19 @@ function validateReviveRecipientStateCoverage(domain, expected) {
       invalid();
     }
     targetKeys.add(target.targetKey);
+    const defeated = target.sameSideAsActor === true
+      && ['boolean_false', 'number_zero'].includes(target.aliveSourceState)
+      && target.hpSourceState === 'number_zero';
+    if (defeated && (!['number_zero', 'number_positive'].includes(target.reviveShieldAmountSourceState)
+        || !['number_zero', 'number_positive'].includes(target.reviveShieldTurnsSourceState))) invalid();
     targetRows.push({
       targetKey: target.targetKey,
       hpSourceState: target.hpSourceState,
       aliveSourceState: target.aliveSourceState,
       maxHpSourceState: target.maxHpSourceState,
       shieldSourceState: target.shieldSourceState,
+      reviveShieldAmountSourceState: target.reviveShieldAmountSourceState,
+      reviveShieldTurnsSourceState: target.reviveShieldTurnsSourceState,
       descriptorBindingSha256: target.descriptorBindingSha256,
       responseIdentitySha256: target.responseIdentitySha256,
       turnIdentitySha256: target.turnIdentitySha256,
