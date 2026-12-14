@@ -49,6 +49,54 @@ function assertPreflightFailureWithoutMutation(actor, field, label) {
     label + ': rejected expiry must not consume the owner-start phase');
 }
 
+function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
+  const before = structuredClone(actor);
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, expectedCode, label + ': exact unresolved owner-start boundary');
+    return true;
+  });
+  assert.deepEqual(actor, before, label + ': unresolved owner-start must not mutate shield, source ledger or phase state');
+}
+
+{
+  const actor = makeActor('r549-runic-momentum-residual', 'Magic Knight');
+  effects.applyRunicMomentumShield(actor, 100, {
+    fullRunicEnergyConsumed: true,
+    connectedHit: true
+  });
+  assertUnresolvedOwnerStartDoesNotMutate(
+    actor,
+    'NATIVE_TURN_RUNIC_MOMENTUM_RESIDUAL_EXPIRY_UNRESOLVED',
+    'Runic Momentum'
+  );
+}
+
+{
+  const actor = makeActor('r550-runebound-slash-residual', 'Magic Knight');
+  effects.applyRuneboundSlashShield(actor, 100, {
+    connectedHit: true
+  });
+  assertUnresolvedOwnerStartDoesNotMutate(
+    actor,
+    'NATIVE_TURN_RUNEBOUND_SLASH_RESIDUAL_EXPIRY_UNRESOLVED',
+    'Runebound Slash'
+  );
+}
+
+{
+  const actor = makeActor('r551-runic-skill-cogrant-residual', 'Magic Knight');
+  effects.applyRunicSkillShieldCoGrantBundle(actor, 100, {
+    skillName: 'Eclipse Sever',
+    fullRunicEnergyConsumed: true,
+    connectedHit: true
+  });
+  assertUnresolvedOwnerStartDoesNotMutate(
+    actor,
+    'NATIVE_TURN_RUNIC_SKILL_COGRANT_RESIDUAL_EXPIRY_UNRESOLVED',
+    'Runic/skill co-grant'
+  );
+}
+
 {
   const actor = makeActor('r526-rg-readonly-layer');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
