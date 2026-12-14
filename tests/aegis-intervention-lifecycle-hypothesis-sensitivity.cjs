@@ -1183,11 +1183,15 @@ function aegisBoundaryCombatant(overrides = {}) {
   const accessorRecipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
     id: 'aegis-accessor-recipient'
   }));
+  const accessorRecipientKeysBefore = Object.keys(accessorRecipient).sort();
   Object.defineProperty(accessorRecipient, 'aegisProtections', {
     enumerable: true,
     configurable: true,
     get() { ledgerGetterCalls += 1; return []; }
   });
+  const accessorDescriptorBefore = Object.getOwnPropertyDescriptor(
+    accessorRecipient, 'aegisProtections'
+  );
   assert.throws(() => SourceEffects.validateAegisProtectionState(accessorRecipient),
     error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
   assert.throws(() => SourceEffects.advanceAegisProtectionAction(
@@ -1195,11 +1199,12 @@ function aegisBoundaryCombatant(overrides = {}) {
   ), error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED');
   assert.equal(ledgerGetterCalls, 0,
     'direct validation and owner-action advancement must not invoke a ledger getter');
-  assert.deepEqual(Object.keys(accessorRecipient), ['id', 'aegisProtections'],
-    'rejected accessor descriptor remains present but is not read or replaced');
-  assert.equal(typeof Object.getOwnPropertyDescriptor(
+  assert.deepEqual(Object.keys(accessorRecipient).sort(), accessorRecipientKeysBefore,
+    'rejected accessor descriptor remains present but does not change the combatant property set');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(
     accessorRecipient, 'aegisProtections'
-  ).get, 'function', 'the original accessor descriptor remains unchanged');
+  ), accessorDescriptorBefore,
+  'the original accessor descriptor remains unchanged');
 }
 
 {
