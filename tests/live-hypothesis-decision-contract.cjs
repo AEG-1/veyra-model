@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 
 const baselineState = [
   { id: 'actor', side: 'ally', position: 1, hp: 100, alive: true },
@@ -683,4 +684,60 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 }
 
-console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');
+// The stochastic mechanics entry point must reject unresolved legal outcomes
+// before invoking value-context, action-transition, or cooperative-yield code.
+async function verifyStochasticUnresolvedOutcomeBoundary() {
+  const stochasticState = {
+    combatants: [
+      { id: 'actor', side: 'ally', position: 1, hp: 100, maxHP: 100, alive: true },
+      { id: 'recipient', side: 'ally', position: 2, hp: 70, maxHP: 100, alive: true },
+      { id: 'enemy', side: 'enemy', position: 1, hp: 80, maxHP: 100, alive: true }
+    ]
+  };
+  let valueContextCalls = 0;
+  let transitionCalls = 0;
+  let yieldCalls = 0;
+  await assert.rejects(StrategicPolicy.chooseStrategicMoveStochastic({
+    state: stochasticState,
+    actorId: 'actor',
+    legalActions: [{
+      actorId: 'actor',
+      skill: { name: 'Heal' },
+      kind: 'heal',
+      targetId: 'recipient',
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'heal_multiplier_incomplete',
+      outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
+      outcomeEvidence: 'event_time_heal_multiplier_unavailable'
+    }],
+    transitionAction() {
+      transitionCalls += 1;
+      throw new Error('unresolved Heal must never reach stochastic transition');
+    },
+    valueContextProvider() {
+      valueContextCalls += 1;
+      throw new Error('unresolved Heal must be rejected before value-context evaluation');
+    },
+    informationMode: 'full_information',
+    maxPlies: 1,
+    maxScenarios: 2,
+    minimumInfoSetScenarios: 2,
+    nodeBudget: 100,
+    yieldControl() {
+      yieldCalls += 1;
+    }
+  }), error => error && error.code === 'STRATEGY_ACTION_OUTCOME_UNRESOLVED');
+  assert.equal(valueContextCalls, 0,
+    'stochastic unresolved-outcome rejection precedes root value evaluation');
+  assert.equal(transitionCalls, 0,
+    'unresolved Heal never enters a stochastic action-transition callback');
+  assert.equal(yieldCalls, 0,
+    'unresolved Heal is rejected before stochastic scenario execution yields');
+}
+
+verifyStochasticUnresolvedOutcomeBoundary().then(() => {
+  console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
