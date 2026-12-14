@@ -176,6 +176,29 @@ const exactAudit = offlineProvider.legalSiblingAuditFactory({
   mode: completeRoot.binding.mode,
   offlineActorLoadoutManifests: completeRoot.manifests
 });
+const expectedOnlyAudit = structuredClone(exactAudit);
+const expectedOnlyRow = expectedOnlyAudit.perSkill.find(row => row.skillName === 'Judgment Bash');
+assert.equal(expectedOnlyRow.status, 'exact');
+assert.equal(expectedOnlyRow.matched, true);
+assert.equal(expectedOnlyRow.expected.length, 1);
+assert.equal(expectedOnlyRow.actual.length, 1);
+expectedOnlyRow.expected[0].targetId = 'tampered-expected-only';
+delete expectedOnlyAudit.auditSha256;
+expectedOnlyAudit.auditSha256 = hashOfflineSelfPlayValueR500(expectedOnlyAudit);
+assert.throws(() => createR173LegalActionSetFromR514({
+  runtimeApi: api,
+  roster: completeRoot.roster,
+  actorId: 'ally-paladin',
+  mode: completeRoot.binding.mode,
+  scenarioId: completeRoot.binding.scenarioId,
+  initialStateCluster: completeRoot.binding.initialStateCluster,
+  seed: completeRoot.binding.seed,
+  receipt: exactReceipt,
+  audit: expectedOnlyAudit,
+  offlineActorLoadoutManifests: completeRoot.manifests
+}), error => error.code === 'R550_AUDIT_CANDIDATE_SET_MISMATCH',
+'R550 rejects a digest-valid R514 audit whose expected rows diverge from both actual rows and the R511 candidate set');
+
 const forgedAudit = structuredClone(exactAudit);
 const forgedSkillAudit = forgedAudit.perSkill.find(row => row.skillName === 'Judgment Bash');
 assert.equal(forgedSkillAudit.status, 'exact');
