@@ -2312,11 +2312,15 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           }
           const rootAction = verifiedRootActions[candidateIndex];
           const rootActionExecutionKey = strategicR173ActionExecutionKey(rootAction);
-          const rootActionSha256 = strategicR173HashJson(rootAction);
           const receipt = outcome.continuationReceipt;
           const continuation = receipt.continuation;
           const rootCandidate = receipt.rootCandidate;
+          const receiptRootAction = rootCandidate?.action;
           const rootExecutionEvent = rootCandidate?.executionEvent;
+          const receiptRootActionSha256 = receiptRootAction
+            ? strategicR173HashJson(receiptRootAction) : null;
+          const receiptRootActionExecutionKey = receiptRootAction
+            ? strategicR173ActionExecutionKey(receiptRootAction) : null;
           const expectedSourceWorldIdentity = {
             worldId,
             worldStateSha256,
@@ -2327,25 +2331,25 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             beliefProviderIdentity: belief,
             scenarioMaterializationIdentity: sourceWorldProvenance.scenarioMaterializationIdentity
           };
-          const rootActionSkill = typeof rootAction.skill === 'string'
-            ? rootAction.skill : rootAction.skill?.name;
+          const receiptRootActionSkill = typeof receiptRootAction?.skill === 'string'
+            ? receiptRootAction.skill : receiptRootAction?.skill?.name;
           const rootReceiptBindingChecks = {
-            rootCandidatePresent: Boolean(rootCandidate),
+            rootCandidatePresent: Boolean(rootCandidate && receiptRootAction),
             executionEventPresent: Boolean(rootExecutionEvent),
-            actionDigestMatches: Boolean(rootCandidate)
-              && strategicR173HashJson(rootCandidate.action) === rootActionSha256,
-            declaredActionDigestMatches: Boolean(rootCandidate)
-              && rootCandidate.actionSha256 === rootActionSha256,
-            executionKeyMatches: Boolean(rootCandidate)
+            actionDigestMatches: receiptRootActionSha256 !== null
+              && rootCandidate.actionSha256 === receiptRootActionSha256,
+            executionKeyMatchesVerifiedCandidate: receiptRootActionExecutionKey !== null
+              && receiptRootActionExecutionKey === rootActionExecutionKey
               && rootCandidate.executionKey === rootActionExecutionKey,
             eventActorMatches: Boolean(rootExecutionEvent)
               && rootExecutionEvent.actorId === point.actorId,
-            eventActionIdMatches: Boolean(rootExecutionEvent)
-              && rootExecutionEvent.actionId === String(rootAction.actionId),
-            eventSkillMatches: Boolean(rootExecutionEvent)
-              && rootExecutionEvent.skill === String(rootActionSkill),
-            eventTargetMatches: Boolean(rootExecutionEvent)
-              && rootExecutionEvent.targetId === (rootAction.targetId == null ? null : String(rootAction.targetId)),
+            eventActionIdMatchesReceiptAction: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.actionId === String(receiptRootAction?.actionId),
+            eventSkillMatchesReceiptAction: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.skill === String(receiptRootActionSkill),
+            eventTargetMatchesReceiptAction: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.targetId === (receiptRootAction?.targetId == null
+                ? null : String(receiptRootAction.targetId)),
             eventTypeSupported: Boolean(rootExecutionEvent)
               && ['attack_action', 'native_action'].includes(rootExecutionEvent.eventType),
             eventDigestValid: Boolean(rootExecutionEvent)
@@ -2437,7 +2441,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           }
           issuer.validateSimulatorCreatedContinuationReceipt(receipt, {
             candidateHandle: handle,
-            rootActionSha256,
+            rootActionSha256: receiptRootActionSha256,
             rootActionExecutionKey,
             rootActionExecutionEventSha256: rootExecutionEvent.eventSha256,
             rootCandidateSetIdentity: {
