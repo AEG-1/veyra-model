@@ -1118,15 +1118,30 @@ try {
   );
   assert.ok(lowestTargetHypothesis);
   assert.ok(highestTargetHypothesis);
-  const lowestTargetHandle = targetPolicySet.policies[
+  assert.equal(targetPolicySet.inference.targetPolicyAlternativeCount, 7);
+  const lowestTargetPolicy = targetPolicySet.policies[
     lowestTargetHypothesis.hypothesisIndex
-  ].createPolicy().selectAction(targetPolicyInput);
-  const highestTargetHandle = targetPolicySet.policies[
+  ].createPolicy();
+  const highestTargetPolicy = targetPolicySet.policies[
     highestTargetHypothesis.hypothesisIndex
-  ].createPolicy().selectAction(targetPolicyInput);
+  ].createPolicy();
+  const lowestTargetHandle = lowestTargetPolicy.selectAction(targetPolicyInput);
+  const highestTargetHandle = highestTargetPolicy.selectAction(targetPolicyInput);
   assert.equal(lowestTargetHandle, 'candidate:jb-target-1');
   assert.equal(highestTargetHandle, 'candidate:jb-target-2',
     'different R376 target-rule hypotheses must produce different target selections');
+  assert.equal(
+    lowestTargetPolicy.snapshotState().actors['self:1'].rotationInference.schema,
+    'veyra.r378.observed_timeout_ai_behavior_hypothesis.v2'
+  );
+  assert.equal(
+    lowestTargetPolicy.snapshotState().actors['self:1'].targetType,
+    'st_low'
+  );
+  assert.equal(
+    highestTargetPolicy.snapshotState().actors['self:1'].targetType,
+    'st_high'
+  );
 
   const badTargetDigestRows = targetObservedRows.map((row, index) => index === 0
     ? { ...row, targetObservation: {
@@ -1145,6 +1160,20 @@ try {
     side: 'foe',
     defaultProfile: { rotationSlots: ['Slash'] }
   }), error => error.code === 'R378_OBSERVED_TARGET_CANDIDATE_SET_DIGEST_MISMATCH');
+  const badTargetBindingRows = targetObservedRows.map((row, index) => index === 0
+    ? { ...row, targetId: 'source-target-not-selected' }
+    : row);
+  assert.throws(() => Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-target-bad-binding',
+    actorRef: 'self:1',
+    traceRows: badTargetBindingRows,
+    sourceEvidenceRef: 'fixture://r378-observed-target-bad-binding',
+    sourceEvidenceSha256: DIGEST('f'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'] }
+  }), error => error.code === 'R378_OBSERVED_TARGET_ACTION_BINDING_MISMATCH');
 
   // R376 supports repeated skills in its saved rotation slots. R378 must
   // recover a repeated-slot pattern rather than only permutations.
