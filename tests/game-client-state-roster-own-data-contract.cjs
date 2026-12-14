@@ -8,6 +8,8 @@ const path = require('node:path');
 global.__require = id => require(path.resolve(__dirname, '..', id));
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
 
 function battlePayload() {
   return {
@@ -1103,6 +1105,162 @@ for (const [field, inheritedValue] of [
       && error.valueType === 'reflection_error'
   );
   assert.equal(thrownCodeReads, 0);
+}
+
+// A missing prior Revive recipient clock cannot change an exhaustive empty
+// ally_dead partition. Keep Revive unresolved when a defeated recipient exists,
+// but do not report uncertainty about a target that is not present.
+{
+  const payload = battlePayload();
+  payload.me.skills = [{
+    id: 'live-revive-empty',
+    name: 'Revive',
+    type: 'revive',
+    target: 'ally_dead',
+    cost: 10,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const rootConstruction = {
+    matchId: state.match.matchId,
+    lastLogId: state.stream.lastLogId,
+    turnNo: state.match.turnNo,
+    actorBattleKey: state.turn.key,
+    viewerUserId: state.me.userId,
+    viewerSide: state.turn.side
+  };
+  const descriptorBinding = currentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    ...rootConstruction,
+    pageUserId: 'u-1',
+    pageUserIdType: typeof 'u-1',
+    skills: state.me.skills
+  });
+  const providerContext = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1',
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+    gameClientIsSoloBattle: true,
+    rootConstruction,
+    currentViewerSkillDescriptorBinding: descriptorBinding
+  };
+  const targetProvider = currentViewerTargetProvider.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding:
+      currentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetSet = targetProvider({
+    roster: bridge.roster,
+    actor: bridge.roster.find(unit => unit.id === bridge.actorId),
+    skill: { name: 'Revive', kind: 'revive' },
+    context: {
+      ...providerContext,
+      runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+    }
+  });
+
+  assert.equal(targetSet.complete, true,
+    'the complete same-response roster proves that no defeated same-side recipient exists');
+  assert.deepEqual(targetSet.targets, [],
+    'an empty ally_dead partition must not manufacture a Revive candidate');
+  assert.deepEqual(targetSet.coverage.eligibleUnitIds, [],
+    'no defeated recipient is classified as eligible');
+  assert.deepEqual(targetSet.coverage.evaluatedUnitIds.slice().sort(),
+    bridge.roster.map(unit => unit.id).sort(),
+    'the empty partition still evaluates the full Engine roster');
+  assert.equal(targetSet.coverage.excludedUnits.length, bridge.roster.length,
+    'every roster member remains explicitly excluded from the empty Revive set');
+  assert.equal(targetSet.coverage.excludedUnits.find(row =>
+    row.unitId === bridge.actorId)?.reason, 'not_defeated');
+  assert.equal(targetSet.coverage.excludedUnits.some(row => row.reason === 'wrong_side'), true);
+  assert.equal(Object.hasOwn(targetSet, 'status'), false,
+    'missing prior-clock evidence is not reported when no defeated recipient exists');
+  assert.equal(targetSet.reviveRecipientStateProjection.completeness, 'incomplete',
+    'the separate HP/maxHP/shield diagnostic remains incomplete and does not become an R489 receipt');
+}
+
+// A genuinely defeated ally still makes the missing recipient-owner-turn clock
+// material. Preserve the existing fail-closed branch when that candidate exists.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2', alive: false, hp: 0, hp_max: 100, shield: 0
+  };
+  payload.teams.enemy.players_by_num['1'].hp_max = 100;
+  payload.me.skills = [{
+    id: 'live-revive-dead',
+    name: 'Revive',
+    type: 'revive',
+    target: 'ally_dead',
+    cost: 10,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const rootConstruction = {
+    matchId: state.match.matchId,
+    lastLogId: state.stream.lastLogId,
+    turnNo: state.match.turnNo,
+    actorBattleKey: state.turn.key,
+    viewerUserId: state.me.userId,
+    viewerSide: state.turn.side
+  };
+  const descriptorBinding = currentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    ...rootConstruction,
+    pageUserId: 'u-1',
+    pageUserIdType: typeof 'u-1',
+    skills: state.me.skills
+  });
+  const targetProvider = currentViewerTargetProvider.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding:
+      currentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetSet = targetProvider({
+    roster: bridge.roster,
+    actor: bridge.roster.find(unit => unit.id === bridge.actorId),
+    skill: { name: 'Revive', kind: 'revive' },
+    context: {
+      ...bridge.context,
+      gameClientState: payload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridge.actorBattleKey,
+      gameClientActorId: bridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: false,
+      rootConstruction,
+      currentViewerSkillDescriptorBinding: descriptorBinding,
+      runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+    }
+  });
+  assert.equal(targetSet.status, 'unresolved');
+  assert.deepEqual(targetSet.unresolvedInputs, ['sameSideRoster.reviveShieldTurns'],
+    'a real defeated recipient preserves the exact unobserved clock blocker');
 }
 
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
