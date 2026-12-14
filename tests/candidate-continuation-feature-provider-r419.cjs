@@ -259,11 +259,11 @@ const unknownActorSideFeatures = bundle.featureProvider(
 );
 assert.equal(unknownActorSideFeatures.recent_action_side_switch_fraction, 0.5);
 assert.equal(unknownActorSideFeatures.recent_action_side_switch_known_fraction, 0.5);
-assert.equal(unknownActorSideFeatures.sequence_lag_3_present, 1);
-assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_known, 0);
-assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_is_self, 0);
-assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_is_teammate, 0);
-assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_is_opponent, 0);
+assert.equal(unknownActorSideFeatures.sequence_lag_4_present, 1);
+assert.equal(unknownActorSideFeatures.sequence_lag_4_actor_known, 0);
+assert.equal(unknownActorSideFeatures.sequence_lag_4_actor_is_self, 0);
+assert.equal(unknownActorSideFeatures.sequence_lag_4_actor_is_teammate, 0);
+assert.equal(unknownActorSideFeatures.sequence_lag_4_actor_is_opponent, 0);
 
 // Unknown opponent targets remain as barriers instead of being removed from
 // the sequence and making non-adjacent known targets appear consecutive.
