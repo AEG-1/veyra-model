@@ -3039,8 +3039,6 @@ function assertDivineBarrierGrantReady(recipient) {
   assertNoActiveRunicMomentumShieldLayer(recipient, 'Divine Barrier');
   assertNoActiveRuneboundSlashShieldLayer(recipient, 'Divine Barrier');
   inspectShieldLedger(recipient);
-  assertNoActiveRunicMomentumShieldLayer(recipient, 'Divine Barrier');
-  assertNoActiveRuneboundSlashShieldLayer(recipient, 'Divine Barrier');
   if (!Object.prototype.hasOwnProperty.call(recipient, 'shield')
       || typeof recipient.shield !== 'number' || !Number.isFinite(recipient.shield) || recipient.shield !== 0
       || recipient.divineBarrierLayer !== null
