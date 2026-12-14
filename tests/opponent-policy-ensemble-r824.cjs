@@ -247,6 +247,7 @@ descriptor('policy-conservative',
 DIGEST('3'),
 'candidate:1')];
 let invocation = 0;
+let omitFixtureCell = true;
 runner.runCounterfactualActionComparison = args => {
   invocation += 1;
   assert.equal(args.informationMode,
@@ -277,7 +278,7 @@ runner.runCounterfactualActionComparison = args => {
   }
   args.opponentPolicy.restoreState(policyBaseline);
   const scenario = args.scenarios[0];
-  if (scenario.scenarioId === 'scenario-b' && args.opponentPolicyId === 'policy-aggressive') {
+  if (omitFixtureCell && scenario.scenarioId === 'scenario-b' && args.opponentPolicyId === 'policy-aggressive') {
     const error = new Error('deliberately omitted fixture cell');
     error.code = 'R824_TEST_CELL_OMITTED';
     throw error;
@@ -443,6 +444,7 @@ try {
     }
     return testLegalActionsProvider(roster, actorId, context);
   };
+  omitFixtureCell = false;
   const unavailableRun = Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
@@ -457,6 +459,7 @@ try {
     maxCandidates: 2,
     maxCells: 4
   });
+  omitFixtureCell = true;
   const unavailableRows = unavailableRun.evaluation.worldCells.flatMap(cell =>
     cell.candidateOutcomes);
   assert.equal(unavailableRows.length, 8);
