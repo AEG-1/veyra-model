@@ -2072,6 +2072,26 @@
               || canonicalSha(context.startingAliveCounts) !== canonicalSha(domain.contract.startingAliveCounts)) {
             fail('runtime observation is outside this WPR model population domain', 'WPR_RUNTIME_POPULATION_MISMATCH');
           }
+          if (domain.identityBound) {
+            let runtimeSimulatorIdentity;
+            try {
+              runtimeSimulatorIdentity = EngineSimulatorIdentity.validateSimulatorIdentity(
+                context.simulatorIdentity, 'runtime.simulatorIdentity'
+              );
+            } catch (_) {
+              fail('R419 v2 runtime observations require the exact full R173 simulator identity',
+                'WPR_RUNTIME_SIMULATOR_IDENTITY_REQUIRED');
+            }
+            if (!EngineSimulatorIdentity.sameSimulatorIdentity(
+              runtimeSimulatorIdentity, domain.contract.simulatorIdentity
+            )) {
+              fail('runtime simulator identity differs from the bound R419 v2 training identity',
+                'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+            }
+          } else if (Object.prototype.hasOwnProperty.call(context, 'simulatorIdentity')) {
+            fail('R419 v1 runtime cannot claim a full simulator training identity',
+              'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
+          }
           const features = featureProvider(observation, context);
           const probability = applyCalibration(Learning.predictWpr(boundModel.model, features), calibration);
           return Object.freeze({ probability, populationId: domain.contract.populationId,
