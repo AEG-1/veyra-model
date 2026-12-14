@@ -79,16 +79,6 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 
 const STATUS_PROC_INVALID_FIELDS = new WeakMap();
 const STATUS_PROC_HEADER_FIELDS = Object.freeze(['effect', 'name', 'chance', 'recipient']);
-
-// These proc families have a documented amount/formula but no observed trigger
-// eligibility. Never turn a caller-supplied chance (including Keraunion's
-// estimate-only 0.3) into a random event until a same-event trigger is bound.
-const NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS = Object.freeze({
-  palladion_reflection: 'trigger_eligibility_unknown',
-  mirror_aegis_counter: 'trigger_eligibility_unknown',
-  varkhoryn_crit_curse: 'trigger_eligibility_unknown',
-  keraunion_thunder_chain: 'estimate_only_do_not_sample'
-});
 const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   poison: Object.freeze(['duration']),
   frostfire: Object.freeze(['rate', 'totalDamage', 'duration', 'useObservedProfile', 'unitId']),
@@ -2088,20 +2078,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Unregistered effects are not given a default chance.
   const procs = [];
   for (const proc of procConfig) {
-    const nonSampledReason = Object.prototype.hasOwnProperty.call(NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS, proc.effect)
-      ? NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS[proc.effect] : null;
-    // Do not sample an unverified trigger merely because a caller supplied a
-    // numeric chance. Keep the probability absent and the recipient unresolved.
-    const out = nonSampledReason != null
-      ? { status: 'unknown_probability', triggered: null, label: proc.name, reason: nonSampledReason }
-      : (stunProcTriggerOutcomes.has(proc)
-        ? stunProcTriggerOutcomes.get(proc)
-        : trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name));
+    const out = stunProcTriggerOutcomes.has(proc)
+      ? stunProcTriggerOutcomes.get(proc)
+      : trigger(rng.fork(`${eventKey}:proc:${proc.name}`), proc.chance, proc.name);
     const procTarget = proc.recipient === 'attacker' ? attacker : defender;
     let applied = null;
-    if (nonSampledReason != null) {
-      applied = { status: 'trigger_eligibility_unknown_no_sample', reason: nonSampledReason, sampled: false };
-    } else if (out.triggered === true && !evaded && procTarget.alive) {
+    if (out.triggered === true && !evaded && procTarget.alive) {
       if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { turns: procTarget.poisonTurns }; }
       else if (proc.effect === 'frostfire') {
         let rate = proc.rate;
@@ -2197,8 +2179,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         applied = { status: 'varkhoryn_outcome_required', effect: proc.effect };
       } else applied = { status: 'unsupported_proc_effect', effect: proc.effect || null };
     }
-    procs.push({ ...out, effect: proc.effect || null,
-      recipientId: nonSampledReason != null ? null : procTarget.id, applied });
+    procs.push({ ...out, effect: proc.effect || null, recipientId: procTarget.id, applied });
   }
   // Meteor Sigil's delayed explosion already has a native owner-turn resolver.
   // The attack path previously failed to enqueue it, so the skill could deal its

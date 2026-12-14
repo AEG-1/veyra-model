@@ -791,8 +791,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         'varkhoryn_outcome_required',
         'mana_shield_refresh_lower_grant_unresolved',
         'mana_shield_generic_overlap_unresolved',
-        'unsupported_proc_effect',
-        'trigger_eligibility_unknown_no_sample'
+        'mana_shield_generic_overlap_unresolved',
+        'unsupported_proc_effect'
       ]);
       for (const procResult of result.procs || []) {
         const status = procResult?.applied?.status;
