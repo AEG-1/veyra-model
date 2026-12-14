@@ -269,13 +269,18 @@ const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
 // re-enter and mutate the source row; every output below comes only from this
 // one captured own-descriptor map, never a later rawUnit read.
 function snapshotOwnRosterFields(rawUnit) {
-  let ownDescriptors;
-  try {
-    ownDescriptors = Object.getOwnPropertyDescriptors(rawUnit);
-  } catch (_error) {
-    return Object.fromEntries(ROSTER_ROW_SOURCE_FIELDS.map(field => [field, {
-      present: false, state: 'reflection_error', value: undefined
-    }]));
+  // Capture exactly the consumed field set, including fields that are absent
+  // from ownKeys(). This is one fixed descriptor pass over the row; output
+  // derivation never re-reads rawUnit or asks for a second descriptor.
+  const ownDescriptors = Object.create(null);
+  const descriptorFailures = new Set();
+  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
+      if (descriptor) ownDescriptors[field] = descriptor;
+    } catch (_error) {
+      descriptorFailures.add(field);
+    }
   }
 
   const inheritedFields = new Set();
@@ -319,6 +324,10 @@ function snapshotOwnRosterFields(rawUnit) {
 
   const snapshots = {};
   for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+    if (descriptorFailures.has(field)) {
+      snapshots[field] = { present: false, state: 'reflection_error', value: undefined };
+      continue;
+    }
     if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)) {
       snapshots[field] = {
         present: false,
