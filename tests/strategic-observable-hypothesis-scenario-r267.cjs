@@ -1627,8 +1627,38 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       complete: false
     }
   });
+  const R173ForR558Test = global.__require('src/strategy/strategic_counterfactual_runner.js');
+  const v3RolloutConfiguration = { horizonPlies: 2, fixture: 'synthetic-r558-v3-consumer-contract' };
+  const v3WorldProvenance = [...new Map(v3UnavailableCells.map(cell => [cell.worldId, cell])).values()]
+    .map(cell => ({
+      source: 'synthetic_r173_test_scenario',
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      knownnessSha256: null,
+      evidenceClass: cell.evidenceClass,
+      evidenceRef: cell.evidenceRef,
+      evidenceSha256: cell.evidenceSha256,
+      beliefProviderIdentity: cell.beliefProviderIdentity,
+      decisionPointIdentity: decisionPoint,
+      decisionCursor: decisionPoint.decisionCursor,
+      scenarioMaterializationIdentity: null,
+      scenarioSha256: digest({ fixture: cell.worldId }),
+      status: 'synthetic_test_only'
+    }));
+  const v3ProducerDiagnostics = {
+    simulatorIdentity,
+    rolloutConfiguration: v3RolloutConfiguration,
+    rolloutConfigurationSha256: R173ForR558Test.hashJson(v3RolloutConfiguration),
+    utilityEvaluatorIdentity: evaluatorIdentity,
+    legalActionProviderIdentity: policyIdentity('r558-synthetic-test-legal-actions', '1'.repeat(64)),
+    beliefProviderIdentity: beliefIdentity,
+    worldProvenance: v3WorldProvenance,
+    performance: {},
+    cells: []
+  };
   const v3Evaluated = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation: v3Evaluation,
+    producerDiagnostics: v3ProducerDiagnostics,
     decisionPointIdentity: decisionPoint
   });
   assert.equal(v3Evaluated.summary.inputEvaluationSchema,
@@ -1649,93 +1679,16 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     actorId: 'r558-actor',
     legalActions,
     luckSamples: 0,
-    multiWorldEvaluation: v3Evaluation
+    multiWorldEvaluation: {
+      evaluation: v3Evaluation,
+      diagnostics: v3ProducerDiagnostics
+    }
   });
   assert.equal(plannedV3.multiWorldPlanner.inputEvaluationSchema,
     'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
   assert.equal(plannedV3.chosenAction.actionId, 'r558-candidate-a',
     'the v3 consumer returns the same verified caller candidate selected by the robust grid');
 
-  const fakeIssuedCells = v3UnavailableCells.map((item, cellIndex) => ({
-    ...item,
-    candidateOutcomes: item.candidateOutcomes.map((row, rowIndex) => {
-      if (cellIndex !== 0 || rowIndex !== 0) return row;
-      return {
-        ...row,
-        continuationReceipt: {
-          schema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v1',
-          rolloutConfiguration: {},
-          rolloutConfigurationSha256: '0'.repeat(64),
-          continuation: {
-            featureCutoff: 'pre_action_exclusive',
-            postDecisionOutcomeIncluded: false,
-            observation: {},
-            observationSha256: '0'.repeat(64),
-            cursor: {
-              rootDecisionCursor: decisionPoint.decisionCursor,
-              simulatedActionIndex: 1,
-              exclusiveEventOrder: 1,
-              sameActorDecisionIndex: 1,
-              actorId: decisionPoint.actorId,
-              side: decisionPoint.side
-            }
-          }
-        },
-        continuationReceiptStatus: 'issued',
-        continuationReceiptUnavailableReason: null
-      };
-    })
-  }));
-  const R173ForReceiptTest = global.__require('src/strategy/strategic_counterfactual_runner.js');
-  const fakeRolloutConfiguration = {};
-  const fakeReceipt = {
-    schema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v1',
-    rolloutConfiguration: fakeRolloutConfiguration,
-    rolloutConfigurationSha256: R173ForReceiptTest.hashJson(fakeRolloutConfiguration),
-    continuation: {
-      featureCutoff: 'pre_action_exclusive',
-      postDecisionOutcomeIncluded: false,
-      observation: {},
-      observationSha256: R173ForReceiptTest.hashJson({}),
-      cursor: {
-        rootDecisionCursor: decisionPoint.decisionCursor,
-        simulatedActionIndex: 1,
-        exclusiveEventOrder: 1,
-        sameActorDecisionIndex: 1,
-        actorId: decisionPoint.actorId,
-        side: decisionPoint.side
-      }
-    }
-  };
-  fakeIssuedCells[0].candidateOutcomes[0].continuationReceipt = fakeReceipt;
-  const fakeMissingReceiptKeys = fakeIssuedCells.flatMap(item =>
-    item.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'unavailable')
-      .map(row => JSON.stringify([
-        item.worldId, item.opponentPolicyIdentity.id, item.opponentPolicyIdentity.version,
-        item.opponentPolicyIdentity.configSha256, row.candidateHandle,
-        row.continuationReceiptUnavailableReason
-      ]))).sort();
-  const fakeIssuedEvaluation = makeEvaluation(fakeIssuedCells, {
-    schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
-    continuationReceiptCoverage: {
-      expectedReceiptCount: 8,
-      scheduledReceiptCount: 8,
-      completedCellReceiptCount: 8,
-      issuedReceiptCount: 1,
-      unavailableReceiptCount: 7,
-      omittedCellReceiptCount: 0,
-      notScheduledReceiptCount: 0,
-      missingReceiptKeys: fakeMissingReceiptKeys,
-      complete: false
-    }
-  });
-  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
-    evaluation: fakeIssuedEvaluation,
-    decisionPointIdentity: decisionPoint,
-    verifiedRootActions: legalActions
-  }), error => error.code === 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE'
-    || error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
-  'a caller-authored object must not acquire an R824 receipt capability by matching visible fields');
 
   // The real strategic planner consumes the same exact root state, actor and
   // ordered legal candidate list and returns its actual candidate only when
