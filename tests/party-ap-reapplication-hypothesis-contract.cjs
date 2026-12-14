@@ -301,6 +301,35 @@ assert.deepEqual(incompletePartyApSet.coverage.unmodeledMechanics[0].evidenceRef
 assert.equal(incompletePartyApSet.scenarios.length, 1,
   'an unmodeled Party AP baseline permits only the diagnostic baseline scenario');
 
+const incompleteWithAegisEvidence = {
+  ...liveEventEvidence,
+  logRows: [{ logId: 41, kind: 'support', hasDetails: true, hasFormula: true }],
+  supportObservations: [{
+    logId: 41,
+    actor: { key: 'ally-1', side: 'ally' },
+    target: { key: 'ally-3', side: 'ally' },
+    skill: { name: 'Aegis Intervention' }
+  }]
+};
+const incompleteAlongsideAegis = LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+  matchId: 818,
+  turnNo: 2,
+  actorId: 'ally-2',
+  currentRoster: incompletePartyApRoster,
+  nativeIdToBattleKey,
+  eventEvidence: incompleteWithAegisEvidence,
+  decisionModule: LiveHypothesis
+});
+assert.equal(incompleteAlongsideAegis.coverage.hypothesisGroupCount, 2,
+  'independent Aegis duration and overkill groups remain available');
+assert.equal(incompleteAlongsideAegis.coverage.generatedScenarioCount, 6);
+assert.equal(incompleteAlongsideAegis.coverage.mechanicCoverageComplete, false,
+  'independent Aegis worlds must not hide an unknown Party AP baseline');
+assert.ok(incompleteAlongsideAegis.coverage.unmodeledMechanics.some(row =>
+  row.mechanic === 'Party AP reapplication'
+    && row.disposition === 'current_roster_baseline_unresolved'));
+
+
 const legalAction = makeLegalAction();
 const scenariosByPolicy = new Map();
 let scorerCalls = 0;
