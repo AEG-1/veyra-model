@@ -77,7 +77,9 @@ function buildLiveMechanicsHypothesisSet({
       || !Array.isArray(eventEvidence.logRows)
       || !Array.isArray(eventEvidence.supportObservations)
       || (eventEvidence.effectObservations != null
-        && !Array.isArray(eventEvidence.effectObservations))) return null;
+        && !Array.isArray(eventEvidence.effectObservations))
+      || (eventEvidence.attackObservations != null
+        && !Array.isArray(eventEvidence.attackObservations))) return null;
 
   const nativeByBattleKey = new Map();
   for (const [nativeId, battleKeyValue] of Object.entries(nativeIdToBattleKey)) {
@@ -186,8 +188,11 @@ function buildLiveMechanicsHypothesisSet({
   // visible as unmodeled mechanics instead of inventing a finite clock range.
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
-  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale) {
-    const key = mechanic + ':' + recipientId;
+  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale, sourceActorId = null) {
+    // Include the observed source actor in the grouping key when the event
+    // family identifies one. Two casters targeting the same recipient must
+    // not be collapsed into a single untraceable source relation.
+    const key = mechanic + ':' + recipientId + ':' + (sourceActorId ?? '');
     let unmodeled = unmodeledByMechanicRecipient.get(key);
     if (!unmodeled) {
       unmodeled = {
@@ -198,12 +203,45 @@ function buildLiveMechanicsHypothesisSet({
         eventLogIds: [],
         evidenceRefs: []
       };
+      if (sourceActorId !== null) unmodeled.sourceActorId = sourceActorId;
       unmodeledByMechanicRecipient.set(key, unmodeled);
     }
     if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
     const evidenceRef = liveRef(matchId, logId);
     if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
   }
+  // R246 attack rows bind a skill event to its actor and target, but do not
+  // prove that the skill's secondary modifier was applied. Preserve a
+  // Judgment Seal event as unmodeled evidence only: neither the target's
+  // current modifier state nor the live source-owned expiry/death rule is
+  // available in this response. In particular, do not create an Engine patch
+  // or treat the modeled source-action clock as live-game truth.
+  for (const row of eventEvidence.attackObservations || []) {
+    if (row?.skill?.name !== 'Judgment Seal') continue;
+    const sourceLog = Number.isSafeInteger(row.logId)
+      ? sourceLogById.get(row.logId) : null;
+    if (!sourceLog || sourceLog.kind !== 'attack'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+        || row.temporalScope !== 'this_exchange_only'
+        || !Number.isSafeInteger(row.logId)
+        || row.logId <= eventEvidence.cursor.sinceLogId
+        || row.logId > eventEvidence.cursor.lastLogId
+        || typeof row.actor?.key !== 'string' || !row.actor.key.trim()
+        || !['ally', 'enemy'].includes(row.actor.side)
+        || typeof row.target?.key !== 'string' || !row.target.key.trim()
+        || !['ally', 'enemy'].includes(row.target.side)) return null;
+    const sourceActorId = nativeByBattleKey.get(row.actor.key);
+    const recipientId = nativeByBattleKey.get(row.target.key);
+    const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
+    const recipient = recipientId ? unitsById.get(recipientId) : null;
+    if (!sourceActor || !recipient
+        || row.actor.side !== sourceActor.side
+        || row.target.side !== recipient.side) return null;
+    recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
+      'A same-response attack observation identifies a Judgment Seal skill event and binds its source actor and target, but the exchange-only record does not prove the damage_taken modifier applied or expose the recipient modifier state. The Engine models a source-owned action clock; live expiry and applier-death cleanup remain unresolved. No finite clock, effect patch or candidate is emitted.',
+      sourceActorId);
+  }
+
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
@@ -322,7 +360,8 @@ function buildLiveMechanicsHypothesisSet({
       evidenceRefs: row.evidenceRefs.sort()
     }))
     .sort((a, b) => a.mechanic.localeCompare(b.mechanic)
-      || a.recipientId.localeCompare(b.recipientId));
+      || a.recipientId.localeCompare(b.recipientId)
+      || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   const hypothesisGroups = [...aegisHypothesisGroups];
 
