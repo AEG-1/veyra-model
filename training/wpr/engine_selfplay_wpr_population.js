@@ -4,7 +4,7 @@
    * This module deliberately sits beside the R408 WPR learner rather than
    * changing its model math or weakening its source/root validation.
    */
-  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline, RootSource, EngineSimulatorIdentity) {
+  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline, RootSource, EngineSimulatorIdentity, CandidateContinuationTrainingRows) {
     if (!Learning || typeof Learning.validateWprModel !== 'function'
         || typeof Learning.validateRollout !== 'function'
         || typeof Learning.evaluateWpr !== 'function'
@@ -12,7 +12,8 @@
         || typeof Learning.predictWpr !== 'function'
         || typeof Pipeline?.validateWprCalibrationArtifact !== 'function'
         || typeof EngineSimulatorIdentity?.validateSimulatorIdentity !== 'function'
-        || typeof EngineSimulatorIdentity?.sameSimulatorIdentity !== 'function') {
+        || typeof EngineSimulatorIdentity?.sameSimulatorIdentity !== 'function'
+        || typeof CandidateContinuationTrainingRows?.validateCandidateContinuationTrainingRowIdentity !== 'function') {
       throw new TypeError('R419 requires the canonical engine self-play WPR learner');
     }
   
@@ -2199,8 +2200,7 @@
     }
 
     function validateCandidateContinuationTrainingRows(rows, populationContract, {
-      allowSyntheticFixtures = false,
-      rowValidator = null
+      allowSyntheticFixtures = false
     } = {}) {
       const domain = validateCandidateContinuationPopulationContract(populationContract);
       if (!Array.isArray(rows) || !rows.length) fail('candidate-continuation rows are required',
@@ -2208,7 +2208,7 @@
       const contract = domain.contract, base = domain.basePopulation;
       const fields = [
         'schema', 'target', 'receiptSchema', 'receiptSha256', 'syntheticOnly',
-        'terminalOutcome', 'terminalOutcomeSide', 'terminalStateSha256',
+        'terminalOutcome', 'terminalOutcomeSide', 'terminalOutcomeIdentity', 'terminalStateSha256',
         'sourceMatchIdSha256', 'sourceMatchClusterId', 'populationContractSha256',
         'populationId', 'matchMode', 'policyIdentity', 'rootDecisionPointIdentity',
         'rootDecisionPointSha256', 'rootCandidateSetIdentity', 'candidateHandle',
@@ -2240,14 +2240,7 @@
           fail(label + ' schema/target/receipt contract is invalid', 'WPR_CONTINUATION_ROW_INVALID');
         }
         if (!row.syntheticOnly) {
-          if (typeof rowValidator !== 'function') {
-            fail(label + ' requires the exact loaded WPR module identity validator for a non-synthetic row',
-              'WPR_CONTINUATION_AUTHENTIC_ROW_VALIDATOR_REQUIRED');
-          }
-          if (rowValidator(row) !== row) {
-            fail(label + ' WPR row validator did not preserve same-process row identity',
-              'WPR_CONTINUATION_AUTHENTIC_ROW_IDENTITY_INVALID');
-          }
+          CandidateContinuationTrainingRows.validateCandidateContinuationTrainingRowIdentity(row);
         }
         if (row.syntheticOnly) {
           syntheticFixtureCount++;
@@ -2258,9 +2251,26 @@
         if (receipts.has(row.receiptSha256)) fail(label + ' duplicates a receipt',
           'WPR_CONTINUATION_RECEIPT_DUPLICATE');
         receipts.add(row.receiptSha256);
-        if (!['policy_side_win', 'opponent_side_win', 'draw'].includes(row.terminalOutcome)
-            || row.terminalOutcomeSide !== row.rootDecisionPointIdentity?.side) {
-          fail(label + ' has no root-side-bound terminal outcome', 'WPR_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+        const terminalOutcome = row.terminalOutcomeIdentity;
+        continuationExactFields(terminalOutcome, [
+          'schema', 'rootActorSide', 'winnerSide', 'outcome', 'terminalStateSha256'
+        ], label + '.terminalOutcomeIdentity');
+        if (terminalOutcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
+            || !['ally', 'enemy'].includes(terminalOutcome.rootActorSide)
+            || !['ally', 'enemy', 'draw'].includes(terminalOutcome.winnerSide)
+            || !['policy_side_win', 'opponent_side_win', 'draw'].includes(terminalOutcome.outcome)
+            || terminalOutcome.rootActorSide !== row.rootDecisionPointIdentity?.side
+            || terminalOutcome.outcome !== row.terminalOutcome
+            || terminalOutcome.rootActorSide !== row.terminalOutcomeSide
+            || terminalOutcome.terminalStateSha256 !== row.terminalStateSha256) {
+          fail(label + ' terminal outcome identity is not an exact root-side/final-state binding',
+            'WPR_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+        }
+        const expectedTerminalClass = terminalOutcome.winnerSide === 'draw' ? 'draw'
+          : terminalOutcome.winnerSide === terminalOutcome.rootActorSide ? 'policy_side_win' : 'opponent_side_win';
+        if (terminalOutcome.outcome !== expectedTerminalClass) {
+          fail(label + ' terminal label does not agree with the digest-bound winner side',
+            'WPR_CONTINUATION_TERMINAL_OUTCOME_INVALID');
         }
         sha(row.terminalStateSha256, label + '.terminalStateSha256');
         const matchSha = sha(row.sourceMatchIdSha256, label + '.sourceMatchIdSha256');
@@ -2494,6 +2504,7 @@
       __require("training/pipeline/engine_selfplay_learning.js"),
       __require("training/pipeline/engine_learning_pipeline.js"),
       __require("training/pipeline/engine_simulator_root_source.js"),
-      __require("src/strategy/engine_simulator_identity.js")
+      __require("src/strategy/engine_simulator_identity.js"),
+      __require("training/wpr/candidate_continuation_training_rows.js")
     );
   

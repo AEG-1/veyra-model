@@ -1112,10 +1112,28 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     fail('R824 receipt does not contain a later same-actor exclusive pre-action continuation observation',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_CUTOFF_INVALID');
   }
+  const continuationPoint = receipt.continuation.decisionPointIdentity;
+  const continuationCursor = receipt.continuation.cursor;
+  if (continuationPoint.schema !== 'veyra.r824.simulated_continuation_decision_point.v1'
+      || continuationPoint.rootDecisionPointSha256 !== sha256Hex(stable(point))
+      || continuationPoint.actorId !== point.actorId
+      || continuationPoint.side !== point.side
+      || !isRecord(continuationPoint.cursor)
+      || sha256Hex(stable(continuationPoint.cursor)) !== sha256Hex(stable(continuationCursor))
+      || continuationPoint.stateSha256 !== receipt.continuation.stateSha256
+      || continuationPoint.observationSha256 !== receipt.continuation.observationSha256
+      || continuationPoint.candidateSetSha256 !== receipt.continuation.legalCandidateSetSha256
+      || continuationPoint.candidateCount !== receipt.continuation.legalCandidateCount
+      || !Number.isSafeInteger(continuationPoint.candidateCount)
+      || continuationPoint.candidateCount < 1) {
+    fail('R824 continuation point/cursor/observation/candidate-set links do not reconcile to the exact root decision',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POINT_BINDING_INVALID');
+  }
   const terminalStateSha256 = sha(receipt.terminalStateSha256,
     'candidateContinuation.receipt.terminalStateSha256');
   let terminalOutcome = null;
   let terminalOutcomeSide = null;
+  let terminalOutcomeIdentity = null;
   if (receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2') {
     const outcome = receipt.terminalOutcome;
     exactKeys(outcome, ['outcome', 'rootActorSide', 'schema', 'terminalStateSha256', 'winnerSide'],
@@ -1138,6 +1156,7 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     }
     terminalOutcome = outcome.outcome;
     terminalOutcomeSide = outcome.rootActorSide;
+    terminalOutcomeIdentity = immutableSnapshot(outcome);
   }
   return Object.freeze({
     schema: 'veyra.wpr.candidate_continuation_receipt_validation.r558.v1',
@@ -1145,6 +1164,7 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     receiptSha256: sha(receipt.receiptSha256, 'candidateContinuation.receipt.receiptSha256'),
     terminalOutcome,
     terminalOutcomeSide,
+    terminalOutcomeIdentity,
     terminalStateSha256,
     syntheticOnly: receipt.syntheticOnly === true,
     candidateHandle: expectedBindings.candidateHandle,

@@ -334,6 +334,26 @@ assert.equal(validatedWprContinuation.syntheticOnly, true,
   'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
 assert.deepEqual(validatedWprContinuation.continuationObservation,
   wprContinuationEntry.outcome.continuationReceipt.continuation.observation);
+
+assert.deepEqual(validatedWprContinuation.terminalOutcomeIdentity,
+  wprContinuationEntry.outcome.continuationReceipt.terminalOutcome);
+assert.equal(validatedWprContinuation.terminalOutcome,
+  validatedWprContinuation.terminalOutcomeIdentity.outcome);
+assert.equal(validatedWprContinuation.terminalOutcomeSide,
+  validatedWprContinuation.terminalOutcomeIdentity.rootActorSide);
+assert.equal(validatedWprContinuation.terminalStateSha256,
+  validatedWprContinuation.terminalOutcomeIdentity.terminalStateSha256);
+assert.equal(Object.isFrozen(wprContinuationEntry.outcome.continuationReceipt.terminalOutcome), true,
+  'the full v2 terminal outcome identity is immutable inside the producer receipt');
+const malformedTerminalOutcomeReceipt = structuredClone(wprContinuationEntry.outcome.continuationReceipt);
+malformedTerminalOutcomeReceipt.terminalOutcome.outcome = 'opponent_side_win';
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: malformedTerminalOutcomeReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: receipt => receipt
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID',
+'WPR independently rejects an outcome class inconsistent with the receipt-bound root side/winner tuple');
+
 assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,

@@ -1280,6 +1280,12 @@ test('R419 continuation target keeps all candidate branches in one source-match 
       receiptSha256: Learning.digest({ matchId, candidate }), syntheticOnly: true,
       terminalOutcome: candidate === 0 ? 'policy_side_win' : 'opponent_side_win',
       terminalOutcomeSide: 'ally', terminalStateSha256: Learning.digest({ terminal: matchId, candidate }),
+      terminalOutcomeIdentity: {
+        schema: 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1',
+        rootActorSide: 'ally', winnerSide: candidate === 0 ? 'ally' : 'enemy',
+        outcome: candidate === 0 ? 'policy_side_win' : 'opponent_side_win',
+        terminalStateSha256: Learning.digest({ terminal: matchId, candidate })
+      },
       sourceMatchIdSha256: matchSha, sourceMatchClusterId: clusterId,
       populationContractSha256: base.sha256, populationId: base.contract.populationId, matchMode: base.contract.matchMode,
       policyIdentity: { id: base.contract.policyId, version: base.contract.policyVersion, configSha256: base.contract.policyConfigSha256 },
@@ -1310,7 +1316,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   const callerAuthored = structuredClone(rows);
   callerAuthored.forEach(row => { row.syntheticOnly = false; });
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(callerAuthored, contract),
-    error => error.code === 'WPR_CONTINUATION_AUTHENTIC_ROW_VALIDATOR_REQUIRED');
+    error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_ROW_NOT_AUTHENTICATED');
   const missingBranch = rows.filter((row, i) => i !== 1);
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(missingBranch, contract, { allowSyntheticFixtures: true }),
     error => error.code === 'WPR_CONTINUATION_CANDIDATE_BRANCH_COVERAGE_INCOMPLETE');

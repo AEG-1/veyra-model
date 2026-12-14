@@ -79,7 +79,7 @@ function createCandidateContinuationTrainingRow({
     continuationCursor: validated.continuationCursor,
     continuationObservationSha256: validated.continuationObservationSha256
   });
-  const features = immutableSnapshot(featureProvider(
+  const features = WprInference.immutableSnapshot(featureProvider(
     validated.continuationObservation, featureContext
   ));
   if (!isRecord(features)) {
@@ -95,7 +95,7 @@ function createCandidateContinuationTrainingRow({
     schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
     sourceMatchIdSha256
   }));
-  const row = Object.freeze({
+  const row = WprInference.immutableSnapshot({
     schema: 'veyra.wpr.candidate_continuation_training_row.r419.v1',
     target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
     receiptSchema: validated.receiptSchema,
@@ -103,6 +103,7 @@ function createCandidateContinuationTrainingRow({
     syntheticOnly: false,
     terminalOutcome: validated.terminalOutcome,
     terminalOutcomeSide: validated.terminalOutcomeSide,
+    terminalOutcomeIdentity: validated.terminalOutcomeIdentity,
     terminalStateSha256: validated.terminalStateSha256,
     sourceMatchIdSha256,
     sourceMatchClusterId,
