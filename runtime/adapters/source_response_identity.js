@@ -34,6 +34,11 @@ function bindObservationR246Batch(observationBatch, payload) {
   observationBatches.set(observationBatch, identityFor(payload));
 }
 
+function readNormalizedR244SourceResponseIdentity(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return normalizedStates.get(normalizedState) || null;
+}
+
 function areSameSourceResponse(normalizedState, observationBatch) {
   if (normalizedState === null || typeof normalizedState !== 'object'
       || observationBatch === null || typeof observationBatch !== 'object') return false;
@@ -47,5 +52,6 @@ function areSameSourceResponse(normalizedState, observationBatch) {
 module.exports = Object.freeze({
   bindNormalizedR244State,
   bindObservationR246Batch,
+  readNormalizedR244SourceResponseIdentity,
   areSameSourceResponse
 });
