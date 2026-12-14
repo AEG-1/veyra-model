@@ -735,12 +735,12 @@ assert.equal(judgmentSealOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(judgmentSealOnly.coverage.generatedScenarioCount, 1);
 assert.equal(judgmentSealOnly.coverage.mechanicCoverageComplete, false);
 assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
-  row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
+  row.mechanic, row.recipientId, row.sourceActorId, row.disposition, row.eventLogIds, row.evidenceRefs
 ]), [[
-  'Judgment Seal', 'warrior-2',
+  'Judgment Seal', 'warrior-2', 'rogue-1',
   'application_and_source_owned_clock_unresolved', [44, 45],
   ['live-response:7001:log:44', 'live-response:7001:log:45']
-]], 'candidate Judgment Seal attack events remain unresolved evidence, not proof of application or a finite effect patch');
+]], 'candidate Judgment Seal attack events preserve the source identity as unresolved evidence, not proof of application or a finite effect patch');
 assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
   'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
 
