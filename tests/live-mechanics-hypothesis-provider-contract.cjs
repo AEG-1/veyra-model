@@ -55,7 +55,7 @@ const input = {
   decisionModule: LiveHypothesisDecision
 };
 const set = buildLiveMechanicsHypothesisSet(input);
-assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
+assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1.1.0');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.coverage.hypothesisGroupCount, 2);
 assert.equal(set.coverage.generatedScenarioCount, 6);
