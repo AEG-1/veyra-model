@@ -464,7 +464,7 @@ function classifyResourceTransitionField(formula, field, valueType) {
   if (read.value === null) return { value: null, knownness: 'explicit_null' };
   if (valueType === 'string') {
     return typeof read.value === 'string' && read.value.trim()
-      ? { value: read.value, knownness: 'observed_nonempty_string' }
+      ? { value: read.value, knownness: 'nonempty_string' }
       : { value: null, knownness: typeof read.value === 'string' ? 'malformed_empty_string' : 'malformed_string_type' };
   }
   if (valueType === 'boolean') {
@@ -1801,10 +1801,14 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         actorProfiles[teammate.ref] = { ...teammate.currentPrivateProfile.profileValues };
       }
       const assumptions = [];
-      const effectEvidenceRefs = [worldContext.controlledActorRuntimeState, ...opponents]
+      const actorStates = [worldContext.controlledActorRuntimeState, ...teammates, ...opponents];
+      const effectEvidenceRefs = actorStates
         .map(actor => actor.effectMemberObservations?.evidenceRef)
         .filter(ref => typeof ref === 'string' && ref.length > 0);
-      const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs), ...effectEvidenceRefs];
+      const resourceEvidenceRefs = actorStates.flatMap(actor =>
+        (actor.resourceTransitionObservations || []).map(row => row.evidenceRef));
+      const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
+        ...effectEvidenceRefs, ...resourceEvidenceRefs];
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
