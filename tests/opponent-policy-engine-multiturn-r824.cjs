@@ -46,7 +46,7 @@ function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
   return unit;
 }
 
-function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
+function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset, targetPolicyCombat = false) {
   const initialState = [];
   const initiativeOrder = [];
 
@@ -57,16 +57,16 @@ function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
     // enemy cycle so a later same-actor decision can be receipted. The
     // remaining team and enemy HP stay near the original low-HP fixture scale,
     // so surviving attacks reach a real terminal outcome within 32 plies.
-    const allyHp = position === 1 ? 75000 : position === 2 ? 100 : 0;
-    // Root Slash deals at most 2,500 against the profiled foe's stronger
-    // defense, so enemy-paladin-1 survives the forced root and can expose
-    // its R378 target choice. The other foes remain at the original low HP.
-    const enemyHp = position === 1 ? 5000
+    const allyHp = targetPolicyCombat
+      ? (position === 1 ? 75000 : position === 2 ? 100 : 0)
+      : (position <= 2 ? 80 + position * 10 : 0);
+    // The target-policy Engine test needs the profiled foe to survive root
+    // Slash and needs enough foe damage to terminate within 32 plies.
+    // Keep these artificial combat stats isolated from the established R377
+    // teammate-policy fixture, whose original low-HP/defense inputs remain.
+    const enemyHp = targetPolicyCombat && position === 1 ? 5000
       : position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
-    // Judgment Bash is a defensive-family attack. Raise only the synthetic
-    // foe defense stat so the 75k controlled actor can reach a real terminal
-    // result within the fixed 32-ply horizon; attackCore alone does not do it.
-    const enemyDefenseCore = position <= 3 ? 12500 : 5;
+    const enemyDefenseCore = targetPolicyCombat && position <= 3 ? 12500 : 5;
 
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
     initialState.push(fighter(enemyId, 'enemy', position, enemyAttackEquipment, enemyHp, enemyDefenseCore));
@@ -89,8 +89,8 @@ function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
 }
 
 const scenarios = [
-  makeScenario('r824-world-standard', 0, 0),
-  makeScenario('r824-world-heavy-gear', 350, 75)
+  makeScenario('r824-world-standard', 0, 0, true),
+  makeScenario('r824-world-heavy-gear', 350, 75, true)
 ];
 const FIXTURE_EVIDENCE =
   'TEST-ONLY synthetic legal-action envelope; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
@@ -233,6 +233,44 @@ const worlds = scenarios.map((scenario, index) => {
     evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
   };
 });
+
+// The existing R377 teammate-policy contrast and capacity probe retain the
+// original low-HP / defenseCore fixture. Only the R378 target-policy Engine
+// regression uses the longer-lived targetPolicyCombat scenarios above.
+const hybridScenarios = [
+  makeScenario('r824-hybrid-world-standard', 0, 0),
+  makeScenario('r824-hybrid-world-heavy-gear', 350, 75)
+];
+const hybridRootProvided = legalActionsProvider(
+  structuredClone(hybridScenarios[0].initialState),
+  actorId,
+  { scenarioId: hybridScenarios[0].scenarioId, phase: 'r377_hybrid_root_preflight' }
+);
+assert.equal(hybridRootProvided.complete, true);
+const hybridRootCandidates = runner.validateActionSet(
+  hybridScenarios[0].initialState,
+  actorId,
+  hybridRootProvided
+);
+assert.equal(hybridRootCandidates.length, rootCandidates.length);
+assert.deepEqual(
+  hybridRootCandidates.map(row => runner.counterfactualActionExecutionKey(row)),
+  rootCandidates.map(row => runner.counterfactualActionExecutionKey(row))
+);
+const hybridDecisionPointIdentity = {
+  ...decisionPointIdentity,
+  rootStateSha256: runner.hashJson(hybridScenarios[0].initialState),
+  candidateSetSha256: runner.hashJson(hybridRootCandidates),
+  candidateCount: hybridRootCandidates.length
+};
+const hybridWorlds = hybridScenarios.map((scenario, index) => ({
+  worldId: index === 0
+    ? 'r824-opponent-state-standard' : 'r824-opponent-state-heavy-gear',
+  scenario,
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'fixture://r824-hybrid-opponent-state-world-' + index,
+  evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+}));
 const legalActionProviderIdentity = {
   id: 'r824-test-local-synthetic-legal-actions',
   version: 'v1',
@@ -497,14 +535,14 @@ const hybridPolicies = [
   })
 ];
 const hybridResult = Ensemble.runOpponentPolicyEnsemble({
-  worlds,
+  worlds: hybridWorlds,
   opponentPolicies: hybridPolicies,
   legalActionsProvider,
-  verifiedRootLegalActions: rootCandidates,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'material_baseline',
   horizonPlies: 32,
@@ -515,7 +553,7 @@ const hybridResult = Ensemble.runOpponentPolicyEnsemble({
 assert.equal(hybridResult.evaluation.worldCells.length, 4);
 assert.equal(hybridResult.evaluation.coverage.gridComplete, true);
 assert.ok(hybridResult.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes.length === rootCandidates.length
+  cell.candidateOutcomes.length === hybridRootCandidates.length
     && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
 ), 'R377 hybrid policies must preserve the full forced-root candidate set through terminal continuations');
 assert.ok(engineActorRefs.length > 0 && engineActorRefs.every(actorRef => actorRef === 'self:1'),
@@ -579,11 +617,11 @@ const stressResult = Ensemble.runOpponentPolicyEnsemble({
   worlds: stressWorlds,
   opponentPolicies: stressPolicies,
   legalActionsProvider,
-  verifiedRootLegalActions: rootCandidates,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'material_baseline',
   horizonPlies: 32,
@@ -614,7 +652,7 @@ assert.ok(Object.keys(stressWorkload.continuationReceiptUnavailableReasonCounts)
 assert.equal(stressResult.evaluation.coverage.gridComplete, true);
 assert.equal(stressResult.evaluation.worldCells.length, 256);
 assert.ok(stressResult.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes.length === rootCandidates.length
+  cell.candidateOutcomes.length === hybridRootCandidates.length
     && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
 ));
 assert.equal(
