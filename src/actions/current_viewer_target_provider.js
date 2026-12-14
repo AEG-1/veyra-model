@@ -361,7 +361,7 @@ function createCurrentViewerR244TargetProviderR423({
           ];
         });
       if (unresolvedReviveState.length) {
-        return unresolved(...new Set(unresolvedReviveState));
+        return unresolved(...unresolvedReviveState);
       }
     }
 
