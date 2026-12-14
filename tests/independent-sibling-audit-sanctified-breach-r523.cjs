@@ -391,4 +391,74 @@ assert.throws(
 assert.deepEqual(directAtomicBreachRoster, directAtomicBreachSnapshot,
   'partyArmorPenetration completes its validation pass before its mutation pass');
 
+// A later recipient with a read-only destination must reject before the
+// first party contribution is written. The old validation pass covered active
+// stacking state but did not preflight these five actual write targets.
+const readOnlyPartyApRoster = structuredClone(breachClockRoster);
+const readOnlyPartyApRecipient = readOnlyPartyApRoster.find(unit => unit.id === 'breach-ally-5');
+Object.defineProperty(readOnlyPartyApRecipient, 'partyArmorPenBuff', {
+  value: 0, enumerable: true, configurable: false, writable: false
+});
+const readOnlyPartyApBefore = structuredClone(readOnlyPartyApRoster);
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    readOnlyPartyApRoster.filter(unit => unit.side === 'ally'),
+    0.10, 1, { appliedById: 'breach-ally-1' }
+  ),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.recipientId === 'breach-ally-5'
+    && error.field === 'partyArmorPenBuff',
+  'a read-only later recipient destination must reject before any party-AP write'
+);
+assert.deepEqual(readOnlyPartyApRoster, readOnlyPartyApBefore,
+  'read-only destination rejection must leave all earlier party recipients unchanged');
+assert.equal(Object.getOwnPropertyDescriptor(readOnlyPartyApRecipient, 'partyArmorPenBuff').writable, false);
+
+const accessorPartyApRoster = structuredClone(breachClockRoster);
+let partyApTurnsGetterCalls = 0;
+const accessorPartyApRecipient = accessorPartyApRoster.find(unit => unit.id === 'breach-ally-5');
+Object.defineProperty(accessorPartyApRecipient, 'partyArmorPenTurns', {
+  enumerable: true,
+  configurable: true,
+  get() { partyApTurnsGetterCalls += 1; return 0; }
+});
+const accessorPartyApBefore = structuredClone(accessorPartyApRoster.filter(unit => unit.id !== 'breach-ally-5'));
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    accessorPartyApRoster.filter(unit => unit.side === 'ally'),
+    0.10, 1, { appliedById: 'breach-ally-1' }
+  ),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.recipientId === 'breach-ally-5'
+    && error.field === 'partyArmorPenTurns',
+  'an accessor-backed later recipient clock must reject without executing the getter'
+);
+assert.equal(partyApTurnsGetterCalls, 0);
+assert.deepEqual(accessorPartyApRoster.filter(unit => unit.id !== 'breach-ally-5'), accessorPartyApBefore,
+  'accessor rejection must leave the earlier party recipients unchanged');
+
+// Owner-turn expiry is a second coupled state transition. A read-only
+// destination must be discovered before Poison, status, timer or AP state moves.
+const readOnlyPartyApExpiry = api.effects.makeCombatant({
+  id: 'breach-expiry-read-only', side: 'ally', maxHP: 100, hp: 100
+});
+readOnlyPartyApExpiry.armorPenBuff = 0.13;
+readOnlyPartyApExpiry.partyArmorPenBuff = 0.10;
+readOnlyPartyApExpiry.partyArmorPenTurns = 1;
+readOnlyPartyApExpiry.partyArmorPenApplierId = 'breach-expiry-applier';
+Object.defineProperty(readOnlyPartyApExpiry, 'partyArmorPenBuff', {
+  value: 0.10, enumerable: true, configurable: false, writable: false
+});
+const readOnlyPartyApExpiryBefore = structuredClone(readOnlyPartyApExpiry);
+assert.throws(
+  () => api.effects.advanceOwnerTurn(readOnlyPartyApExpiry),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.recipientId === 'breach-expiry-read-only'
+    && error.field === 'partyArmorPenBuff',
+  'owner-turn expiry must preflight all AP destinations before any owner-turn mutation'
+);
+assert.deepEqual(readOnlyPartyApExpiry, readOnlyPartyApExpiryBefore,
+  'rejected AP expiry must leave all owner-turn and AP state unchanged');
+assert.equal(Object.getOwnPropertyDescriptor(readOnlyPartyApExpiry, 'partyArmorPenBuff').writable, false);
+
 console.log('R523 Sanctified Breach R187 audit and R443 recipient-owner-turn transition contract passed: two exact 5v5 Grace/Zeal roots reproduce one count-only support action each with five living same-side recipients; wrong resource, active party-AP stacking and partial party cases remain quarantined; Tier 1 only');

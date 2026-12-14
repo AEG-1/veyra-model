@@ -3662,42 +3662,296 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     requestedRate: rate, effectiveRate, balanceProfile, duration: profile.durationOwnerTurns,
     cooldown: cooldownOwnerTurns, recipientId: recipient.id };
 }
-function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
-  if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
-  if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
-  if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
+function partyArmorPenStateError(unitId, field, reason) {
+  const error = new TypeError('Party armor penetration state requires own, inspectable data properties');
+  error.code = 'STRATEGY_PARTY_AP_STATE_INVALID';
+  if (unitId != null) error.recipientId = String(unitId);
+  if (field != null) error.field = field;
+  if (reason != null) error.reason = reason;
+  throw error;
+}
+
+function readPartyArmorPenData(unit, unitId, field, fallback) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    partyArmorPenStateError(unitId, field, 'reflection_failure');
+  }
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = field in unit;
+    } catch (_reflectionError) {
+      partyArmorPenStateError(unitId, field, 'reflection_failure');
+    }
+    if (inherited) partyArmorPenStateError(unitId, field, 'inherited_value');
+    return { value: fallback, descriptor: null };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    partyArmorPenStateError(unitId, field, 'accessor');
+  }
+  return { value: descriptor.value, descriptor };
+}
+
+function preparePartyArmorPenStateWrite(unit, unitId, field, nextValue) {
+  const before = readPartyArmorPenData(unit, unitId, field, undefined);
+  const descriptor = before.descriptor;
+  if (!descriptor) {
+    let extensible;
+    try {
+      extensible = Object.isExtensible(unit);
+    } catch (_reflectionError) {
+      partyArmorPenStateError(unitId, field, 'reflection_failure');
+    }
+    if (!extensible) partyArmorPenStateError(unitId, field, 'not_extensible');
+    return {
+      validate() {
+        const current = readPartyArmorPenData(unit, unitId, field, undefined);
+        let stillExtensible;
+        try {
+          stillExtensible = Object.isExtensible(unit);
+        } catch (_reflectionError) {
+          partyArmorPenStateError(unitId, field, 'reflection_failure');
+        }
+        if (current.descriptor || !stillExtensible) {
+          partyArmorPenStateError(unitId, field, 'stale_destination');
+        }
+      },
+      write() {
+        Object.defineProperty(unit, field, {
+          value: nextValue, enumerable: true, configurable: true, writable: true
+        });
+      }
+    };
+  }
+
+  if (descriptor.writable !== true && descriptor.configurable !== true) {
+    partyArmorPenStateError(unitId, field, 'not_writable');
+  }
+  return {
+    validate() {
+      const current = readPartyArmorPenData(unit, unitId, field, undefined).descriptor;
+      if (!current
+          || current.enumerable !== descriptor.enumerable
+          || current.configurable !== descriptor.configurable
+          || current.writable !== descriptor.writable
+          || !Object.is(current.value, descriptor.value)) {
+        partyArmorPenStateError(unitId, field, 'stale_destination');
+      }
+    },
+    write() {
+      if (descriptor.configurable) {
+        Object.defineProperty(unit, field, {
+          value: nextValue,
+          enumerable: descriptor.enumerable,
+          configurable: descriptor.configurable,
+          writable: descriptor.writable
+        });
+      } else {
+        Object.defineProperty(unit, field, { value: nextValue });
+      }
+    }
+  };
+}
+
+function partyArmorPenIdentity(value) {
+  return (typeof value === 'string' && value.trim() !== '')
+    || (typeof value === 'number' && Number.isFinite(value))
+    || typeof value === 'bigint';
+}
+
+function partyArmorPenetration(units, buffRate = 0.10, duration = 1, options = {}) {
+  if (!Array.isArray(units)) {
+    throw new TypeError('Party armor penetration requires a recipient array');
+  }
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(units, 'length');
+  } catch (_reflectionError) {
+    throw new TypeError('Party armor penetration recipient array length is uninspectable');
+  }
+  if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 1
+      || lengthDescriptor.value > 64) {
+    throw new TypeError('Party armor penetration requires a nonempty dense bounded recipient array');
+  }
+  if (typeof buffRate !== 'number' || !(buffRate >= 0) || !Number.isFinite(buffRate)) {
+    throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
+  }
+  if (!Number.isSafeInteger(duration) || duration < 1) {
+    throw new TypeError('Party armor penetration duration must be a positive safe integer');
+  }
+  if (options === undefined) options = {};
+  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+    throw new TypeError('Party armor penetration options must be a record');
+  }
+  const appliedByState = readPartyArmorPenData(options, null, 'appliedById', null);
+  const appliedById = appliedByState.value === undefined ? null : appliedByState.value;
+  if (appliedById != null && !partyArmorPenIdentity(appliedById)) {
+    partyArmorPenStateError(null, 'appliedById', 'invalid_identity');
+  }
+
   const ids = new Set();
-  for (const unit of units) {
-    if (!unit || typeof unit !== 'object' || unit.id == null) throw new TypeError('Every party armor penetration recipient requires an id');
-    const id = String(unit.id);
-    if (ids.has(id)) throw new TypeError(`Duplicate party armor penetration recipient ${id}`);
-    ids.add(id);
-    // Stacking/refresh semantics are not established. Refuse to combine a new
-    // party contribution with an active one rather than silently extending it.
-    if ((Number(unit.partyArmorPenTurns) || 0) > 0 || (Number(unit.partyArmorPenBuff) || 0) > 0
-        || unit.partyArmorPenSkipNextOwnerEnd === true) {
-      const error = new Error(`Party armor penetration is already active on recipient ${id}; stacking/refresh is unresolved`);
-      error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
-      error.recipientId = id;
+  const recipients = [];
+  const stagedWrites = [];
+  for (let index = 0; index < lengthDescriptor.value; index += 1) {
+    let slot;
+    try {
+      slot = Object.getOwnPropertyDescriptor(units, String(index));
+    } catch (_reflectionError) {
+      throw new TypeError('Party armor penetration recipient slot is uninspectable');
+    }
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw new TypeError('Party armor penetration recipient arrays must contain dense own data slots');
+    }
+    const unit = slot.value;
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      throw new TypeError('Every party armor penetration recipient requires a combatant record');
+    }
+    const id = readPartyArmorPenData(unit, null, 'id', undefined).value;
+    if (!partyArmorPenIdentity(id)) {
+      partyArmorPenStateError(null, 'id', 'invalid_identity');
+    }
+    const idKey = String(id);
+    if (ids.has(idKey)) {
+      const error = new TypeError('Party armor penetration requires unique recipient IDs');
+      error.code = 'STRATEGY_PARTY_AP_RECIPIENT_SET_INVALID';
+      error.recipientId = idKey;
       throw error;
     }
+    ids.add(idKey);
+
+    const turns = readPartyArmorPenData(unit, idKey, 'partyArmorPenTurns', 0).value;
+    const partyBuff = readPartyArmorPenData(unit, idKey, 'partyArmorPenBuff', 0).value;
+    const applierId = readPartyArmorPenData(unit, idKey, 'partyArmorPenApplierId', null).value;
+    const skipNextOwnerEnd = readPartyArmorPenData(unit, idKey, 'partyArmorPenSkipNextOwnerEnd', false).value;
+    const armorPenBuff = readPartyArmorPenData(unit, idKey, 'armorPenBuff', 0).value;
+    if (typeof turns !== 'number' || !Number.isSafeInteger(turns) || turns < 0) {
+      partyArmorPenStateError(idKey, 'partyArmorPenTurns', 'invalid_value');
+    }
+    if (typeof partyBuff !== 'number' || !Number.isFinite(partyBuff) || partyBuff < 0) {
+      partyArmorPenStateError(idKey, 'partyArmorPenBuff', 'invalid_value');
+    }
+    if (applierId !== null && !partyArmorPenIdentity(applierId)) {
+      partyArmorPenStateError(idKey, 'partyArmorPenApplierId', 'invalid_value');
+    }
+    if (typeof skipNextOwnerEnd !== 'boolean') {
+      partyArmorPenStateError(idKey, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
+    }
+    if (typeof armorPenBuff !== 'number' || !Number.isFinite(armorPenBuff)) {
+      partyArmorPenStateError(idKey, 'armorPenBuff', 'invalid_value');
+    }
+
+    // Stacking/refresh semantics remain unresolved. Retain the existing
+    // fail-closed policy; this change only makes each recipient update atomic.
+    if (turns > 0 || partyBuff > 0 || skipNextOwnerEnd === true) {
+      const error = new Error(`Party armor penetration is already active on recipient ${idKey}; stacking/refresh is unresolved`);
+      error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
+      error.recipientId = idKey;
+      throw error;
+    }
+    const nextArmorPenBuff = armorPenBuff + buffRate;
+    if (!Number.isFinite(nextArmorPenBuff)) {
+      partyArmorPenStateError(idKey, 'armorPenBuff', 'next_value_invalid');
+    }
+    const nextApplierId = appliedById == null ? null : String(appliedById);
+    const nextSkipNextOwnerEnd = appliedById != null && idKey === String(appliedById);
+    stagedWrites.push([
+      preparePartyArmorPenStateWrite(unit, idKey, 'armorPenBuff', nextArmorPenBuff),
+      preparePartyArmorPenStateWrite(unit, idKey, 'partyArmorPenBuff', buffRate),
+      preparePartyArmorPenStateWrite(unit, idKey, 'partyArmorPenTurns', duration),
+      preparePartyArmorPenStateWrite(unit, idKey, 'partyArmorPenApplierId', nextApplierId),
+      preparePartyArmorPenStateWrite(unit, idKey, 'partyArmorPenSkipNextOwnerEnd', nextSkipNextOwnerEnd)
+    ]);
+    recipients.push({ id, idKey });
   }
   if (appliedById != null && !ids.has(String(appliedById))) {
     const error = new Error(`Party armor penetration applier ${appliedById} must be one of the recipients`);
     error.code = 'STRATEGY_PARTY_AP_APPLIER_NOT_RECIPIENT';
     throw error;
   }
-  for (const unit of units) {
-    unit.armorPenBuff = (Number(unit.armorPenBuff) || 0) + buffRate;
-    unit.partyArmorPenBuff = buffRate;
-    unit.partyArmorPenTurns = duration;
-    unit.partyArmorPenApplierId = appliedById == null ? null : String(appliedById);
-    // A full owner-turn duration applied by the actor must survive the
-    // end-of-action decrement for the casting action itself.
-    unit.partyArmorPenSkipNextOwnerEnd = appliedById != null && String(unit.id) === String(appliedById);
-  }
-  return { targets: units.map(unit => unit.id), buffRate, duration, appliedById,
+
+  // Revalidate every destination before the first write. A read-only, accessor
+  // or stale later recipient must not leave an earlier party member buffed.
+  for (const row of stagedWrites) for (const write of row) write.validate();
+  for (const row of stagedWrites) for (const write of row) write.write();
+  return { targets: recipients.map(row => row.id), buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
+}
+
+function preparePartyArmorPenOwnerTurnPlan(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    partyArmorPenStateError(null, null, 'invalid_recipient');
+  }
+  const unitIdValue = readPartyArmorPenData(unit, null, 'id', null).value;
+  const unitId = unitIdValue == null ? null : String(unitIdValue);
+  const turns = readPartyArmorPenData(unit, unitId, 'partyArmorPenTurns', 0);
+  const partyBuff = readPartyArmorPenData(unit, unitId, 'partyArmorPenBuff', 0);
+  const applier = readPartyArmorPenData(unit, unitId, 'partyArmorPenApplierId', null);
+  const skip = readPartyArmorPenData(unit, unitId, 'partyArmorPenSkipNextOwnerEnd', false);
+  const armor = readPartyArmorPenData(unit, unitId, 'armorPenBuff', 0);
+  if (typeof turns.value !== 'number' || !Number.isSafeInteger(turns.value) || turns.value < 0) {
+    partyArmorPenStateError(unitId, 'partyArmorPenTurns', 'invalid_value');
+  }
+  if (typeof partyBuff.value !== 'number' || !Number.isFinite(partyBuff.value) || partyBuff.value < 0) {
+    partyArmorPenStateError(unitId, 'partyArmorPenBuff', 'invalid_value');
+  }
+  if (applier.value !== null && !partyArmorPenIdentity(applier.value)) {
+    partyArmorPenStateError(unitId, 'partyArmorPenApplierId', 'invalid_value');
+  }
+  if (typeof skip.value !== 'boolean') {
+    partyArmorPenStateError(unitId, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
+  }
+  if (typeof armor.value !== 'number' || !Number.isFinite(armor.value)) {
+    partyArmorPenStateError(unitId, 'armorPenBuff', 'invalid_value');
+  }
+
+  let nextTurns = turns.value;
+  let nextPartyBuff = partyBuff.value;
+  let nextApplier = applier.value;
+  let nextSkip = skip.value;
+  let nextArmor = armor.value;
+  if (turns.value > 0) {
+    if (skip.value) {
+      nextSkip = false;
+    } else {
+      nextTurns = turns.value - 1;
+      if (nextTurns === 0) {
+        nextArmor = Math.max(0, armor.value - partyBuff.value);
+        nextPartyBuff = 0;
+        nextApplier = null;
+      }
+    }
+  } else {
+    nextSkip = false;
+  }
+
+  const writes = [];
+  const stage = (field, current, next, descriptor, writeWhenUnchanged = false) => {
+    if (writeWhenUnchanged || !Object.is(current, next)) {
+      writes.push(preparePartyArmorPenStateWrite(unit, unitId, field, next));
+    }
+  };
+  stage('partyArmorPenTurns', turns.value, nextTurns, turns.descriptor);
+  stage('partyArmorPenBuff', partyBuff.value, nextPartyBuff, partyBuff.descriptor);
+  stage('partyArmorPenApplierId', applier.value, nextApplier, applier.descriptor);
+  stage('partyArmorPenSkipNextOwnerEnd', skip.value, nextSkip, skip.descriptor,
+    !skip.descriptor && turns.value === 0);
+  stage('armorPenBuff', armor.value, nextArmor, armor.descriptor);
+  return {
+    commit() {
+      for (const write of writes) write.validate();
+      for (const write of writes) write.write();
+      return {
+        partyArmorPenTurns: nextTurns,
+        partyArmorPenBuff: nextPartyBuff,
+        partyArmorPenApplierId: nextApplier,
+        partyArmorPenSkipNextOwnerEnd: nextSkip,
+        armorPenBuff: nextArmor
+      };
+    }
+  };
 }
 function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true } = {}) {
   const field = 'stunTurns';
@@ -3827,6 +4081,7 @@ function inspectMiracleThreadHealCut(unit, {
 }
 
 function advanceOwnerTurn(unit) {
+  const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
   // expiry must not clamp away another source or hide a malformed aggregate.
@@ -3952,22 +4207,7 @@ function advanceOwnerTurn(unit) {
       unit.reviveShieldAmount = 0;
     }
   }
-  if (unit.partyArmorPenTurns > 0) {
-    if (unit.partyArmorPenSkipNextOwnerEnd === true) {
-      // The first owner-end after application belongs to the casting action;
-      // do not consume the newly granted full turn on the application action.
-      unit.partyArmorPenSkipNextOwnerEnd = false;
-    } else {
-      unit.partyArmorPenTurns--;
-      if (unit.partyArmorPenTurns === 0) {
-        unit.armorPenBuff = Math.max(0, (unit.armorPenBuff || 0) - (unit.partyArmorPenBuff || 0));
-        unit.partyArmorPenBuff = 0;
-        unit.partyArmorPenApplierId = null;
-      }
-    }
-  } else {
-    unit.partyArmorPenSkipNextOwnerEnd = false;
-  }
+  partyArmorPenOwnerTurnPlan.commit();
   if (recipientTimedEffectPlan) {
     // Commit recipient-owned clocks at the previous phase point. Applier-owned
     // rows remain live until their own action advances them.
