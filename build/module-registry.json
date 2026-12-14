@@ -67,6 +67,14 @@
       "added": true
     },
     {
+      "id": "data/r173_simulator_identity.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 447,
+      "sha256": "e6b11d8a07a1c3c0c851a2df804d8c9f63f9310a7938161d30c3478aecee809c",
+      "added": true
+    },
+    {
       "id": "data/skill_book.json",
       "oldId": "data/skill_book.json",
       "type": "json",
@@ -392,8 +400,8 @@
       "id": "src/strategy/engine_simulator_identity.js",
       "oldId": null,
       "type": "js",
-      "bytes": 2812,
-      "sha256": "90988ca0d3b399a58d0e157271277ade625732f88ae1217bce1afaae3162068c",
+      "bytes": 3203,
+      "sha256": "ab76076c283debf4ba698fdcb3742abb4f4277aab5f722091495b4e5b67e2535",
       "added": true
     },
     {

@@ -1,7 +1,7 @@
 'use strict';
 
 const Counterfactual = __require('src/strategy/strategic_counterfactual_runner.js');
-const Registry = __require('build/module-registry.json');
+const Manifest = __require('data/r173_simulator_identity.json');
 
 const SIMULATOR_MODULE_ID = 'src/strategy/strategic_counterfactual_runner.js';
 const SIMULATOR_ID = 'veyra-strategic-counterfactual-runner';
@@ -36,25 +36,33 @@ function validateSimulatorIdentity(value, label = 'simulatorIdentity') {
 function getSimulatorIdentity() {
   if (typeof Counterfactual.SIMULATION_VERSION !== 'string'
       || !Counterfactual.SIMULATION_VERSION.trim()
-      || typeof Counterfactual.hashJson !== 'function'
-      || !Array.isArray(Registry.modules)) {
-    fail('maintained R173 simulator or source registry is unavailable');
+      || typeof Counterfactual.hashJson !== 'function') {
+    fail('maintained R173 simulator exports are unavailable');
   }
-  const matches = Registry.modules.filter(row => row && row.id === SIMULATOR_MODULE_ID);
-  if (matches.length !== 1 || !Number.isSafeInteger(matches[0].bytes) || matches[0].bytes < 1
-      || !/^[a-f0-9]{64}$/i.test(matches[0].sha256 || '')) {
-    fail('maintained R173 simulator must have exactly one registered source identity');
+  const manifestKeys = [
+    'configurationSchema', 'id', 'schema', 'scope', 'sourceModuleId', 'sourceSha256', 'version'
+  ];
+  if (!Manifest || typeof Manifest !== 'object' || Array.isArray(Manifest)
+      || Object.keys(Manifest).sort().join('|') !== manifestKeys.slice().sort().join('|')
+      || Manifest.schema !== 'veyra.r173_simulator_identity_manifest.v1'
+      || Manifest.id !== SIMULATOR_ID
+      || Manifest.sourceModuleId !== SIMULATOR_MODULE_ID
+      || Manifest.configurationSchema !== SIMULATOR_CONFIGURATION_SCHEMA
+      || Manifest.scope !== 'implementation_semantics_only'
+      || Manifest.version !== Counterfactual.SIMULATION_VERSION
+      || !/^[a-f0-9]{64}$/i.test(Manifest.sourceSha256 || '')) {
+    fail('R173 simulator identity manifest is invalid or does not match the maintained runner');
   }
   const configuration = {
-    schema: SIMULATOR_CONFIGURATION_SCHEMA,
-    simulationVersion: Counterfactual.SIMULATION_VERSION,
-    scope: 'implementation_semantics_only'
+    schema: Manifest.configurationSchema,
+    simulationVersion: Manifest.version,
+    scope: Manifest.scope
   };
   return validateSimulatorIdentity({
-    id: SIMULATOR_ID,
-    version: Counterfactual.SIMULATION_VERSION,
+    id: Manifest.id,
+    version: Manifest.version,
     configSha256: Counterfactual.hashJson(configuration),
-    sourceSha256: matches[0].sha256
+    sourceSha256: Manifest.sourceSha256
   });
 }
 
