@@ -466,10 +466,40 @@ assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.status,
 assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.evaluatorInvoked, true);
 assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.modelUnavailableCount,
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
-assert.ok(consumerDecision.rankedActions.every(row =>
-  row.multiWorld.candidateContinuationWpr.status === 'model_unavailable'
-    && row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount > 0),
-'per-candidate continuation WPR status is visible without being treated as a score');
+const issuedReceiptCountByCandidate = new Map(
+  rootCandidates.map((_, index) => [`candidate:${index}`, 0])
+);
+for (const cell of result.evaluation.worldCells) {
+  for (const outcome of cell.candidateOutcomes) {
+    if (outcome.continuationReceiptStatus === 'issued') {
+      issuedReceiptCountByCandidate.set(
+        outcome.candidateHandle,
+        issuedReceiptCountByCandidate.get(outcome.candidateHandle) + 1
+      );
+    }
+  }
+}
+for (const row of consumerDecision.rankedActions) {
+  const candidateHandle = row.multiWorld.candidateHandle;
+  const expectedIssuedCount = issuedReceiptCountByCandidate.get(candidateHandle);
+  assert.notEqual(expectedIssuedCount, undefined);
+  if (expectedIssuedCount > 0) {
+    assert.equal(row.multiWorld.candidateContinuationWpr.status, 'model_unavailable');
+    assert.equal(row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, expectedIssuedCount);
+    assert.equal(row.multiWorld.candidateContinuationWpr.modelUnavailableCount, expectedIssuedCount);
+  } else {
+    assert.equal(row.multiWorld.candidateContinuationWpr.status, 'no_authentic_receipts_available');
+    assert.equal(row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0);
+    assert.equal(row.multiWorld.candidateContinuationWpr.receiptUnavailableCount,
+      result.evaluation.worldCells.length);
+  }
+}
+assert.equal(
+  consumerDecision.rankedActions.reduce((sum, row) =>
+    sum + row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount, 0),
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount
+);
+
 assert.equal(consumerDecision.chosenAction.actionId, consumerDecisionWithoutContinuationWpr.chosenAction.actionId,
   'continuation WPR model-unavailable diagnostics do not change the selected verified action');
 assert.deepEqual(
@@ -711,6 +741,22 @@ function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
 
 const originalReceiptEntry = issuedEntries[0];
 const originalReceipt = originalReceiptEntry.outcome.continuationReceipt;
+
+// A candidate-outcome terminal label is only a diagnostic mirror. A caller
+// cannot replace it with a different but internally consistent winner and
+// thereby supply an alternate supervised label beside the authentic receipt.
+const alteredTerminalDiagnostic = copyEvaluationPreservingReceiptReferences();
+const alteredTerminalRow = alteredTerminalDiagnostic.worldCells[originalReceiptEntry.cellIndex]
+  .candidateOutcomes[originalReceiptEntry.outcomeIndex];
+const alteredWinnerSide = originalReceipt.terminalOutcome.rootActorSide === 'ally' ? 'enemy' : 'ally';
+alteredTerminalRow.terminalOutcome = {
+  ...alteredTerminalRow.terminalOutcome,
+  winnerSide: alteredWinnerSide,
+  outcome: alteredWinnerSide === originalReceipt.terminalOutcome.rootActorSide
+    ? 'policy_side_win' : 'opponent_side_win'
+};
+expectConsumerRejects(alteredTerminalDiagnostic, result.diagnostics, rootCandidates,
+  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
 
 // The execution fingerprint intentionally excludes actionId. The exported
 // consumer must therefore verify that its caller-supplied candidate array still
