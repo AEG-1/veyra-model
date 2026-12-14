@@ -22,6 +22,10 @@ assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
   'identity_plus_elementwise_squares_v1'
 ), [0.5, -0.25, 0.25, 0.0625],
 'quadratic family appends a deterministic elementwise-square basis');
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, -0.25], ['self_hp_fraction', 'recent_incoming_damage_momentum_norm'],
+  'constant_only_v1'
+), [0], 'constant baseline ignores features and retains only the fitted intercept');
 assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   [1], ['signal'], 'unversioned_transform'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
@@ -128,8 +132,16 @@ buildFamilyRows(trainingFamilyRows, 'training', trainingFamilyClusters);
 buildFamilyRows(selectionFamilyRows, 'model-selection', selectionFamilyClusters);
 const familyTrainingLabels = trainingFamilyRows.map(row => row.terminalOutcome === 'policy_side_win' ? 1 : 0);
 const familyTrainingWeights = trainingFamilyRows.map(() => 1 / familySignalValues.length);
+const baselineTrainerOptions = { epochs: 1200, learningRate: 0.05, lambda: 0 };
 const linearTrainerOptions = { epochs: 1200, learningRate: 0.05, lambda: 0.01 };
 const quadraticTrainerOptions = { epochs: 1400, learningRate: 0.025, lambda: 0.1 };
+const baselineFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: trainingFamilyRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector([row.features.signal], ['signal'], 'constant_only_v1')),
+  labels: familyTrainingLabels,
+  sampleWeights: familyTrainingWeights,
+  ...baselineTrainerOptions
+});
 const linearFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
   featureVectors: trainingFamilyRows.map(row =>
     ContinuationModel.projectCandidateContinuationVector([row.features.signal], ['signal'], 'identity_v1')),
@@ -146,6 +158,11 @@ const quadraticFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
 });
 const familySelection = ContinuationModel.selectCandidateContinuationTrainer({
   candidateFits: [
+    {
+      candidateId: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic',
+      featureTransform: 'constant_only_v1', trainerOptions: baselineTrainerOptions,
+      coefficients: baselineFamilyFit.coefficients
+    },
     {
       candidateId: 'linear-logistic', modelFamily: 'linear_logistic',
       featureTransform: 'identity_v1', trainerOptions: linearTrainerOptions,
@@ -165,6 +182,9 @@ assert.equal(familySelection.selectedModelFamily, 'quadratic_logistic');
 assert.ok(familySelection.candidateScores.find(score => score.candidateId === 'quadratic-logistic').weightedLogLoss
   < familySelection.candidateScores.find(score => score.candidateId === 'linear-logistic').weightedLogLoss,
 'held-out match clusters select nonlinear curvature when it improves weighted log loss');
+assert.ok(familySelection.candidateScores.find(score => score.candidateId === 'quadratic-logistic').weightedLogLoss
+  < familySelection.candidateScores.find(score => score.candidateId === 'cluster-prevalence-baseline').weightedLogLoss,
+'held-out nonlinear model beats the training-only cluster-weighted prevalence baseline');
 assert.notEqual(trainingFamilyClusters[0], selectionFamilyClusters[0],
   'family comparison uses distinct source-match clusters for fitting and selection');
 
