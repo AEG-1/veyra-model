@@ -249,7 +249,7 @@ for (const cell of first.cells) {
       first.binding.sourceFiles.independentTests[path]
     )), true);
     const r550SoloFixtureRef = domain.evidence.testRefs.find(ref =>
-      ref.sourcePath === 'tests/offline-candidate-bridge-r550.cjs');
+      ref.testId === 'R550_R511_R514_PALADIN_JUDGMENT_BASH_1V1_FIXTURE');
     assert.equal(Boolean(r550SoloFixtureRef), isBoundPaladinBash,
       'the R550 bridge positive control is attached only to Paladin Judgment Bash 1v1');
     if (r550SoloFixtureRef) {
