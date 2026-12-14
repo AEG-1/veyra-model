@@ -369,8 +369,8 @@
       "id": "src/entry/player_decision_kernel.js",
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
-      "bytes": 3752,
-      "sha256": "b173bd9921c834cdda544e8790e635ff204ab8970962ae0cd3f5b6f85dec6c5c",
+      "bytes": 3849,
+      "sha256": "0926f2a1265b04f056823c45378de4768a3321e306e3e78d90f2cc47465dc683",
       "added": true
     },
     {
@@ -469,6 +469,14 @@
       "type": "js",
       "bytes": 25068,
       "sha256": "d6a79403d4d17dc9ef10a1ab692f71eee1eec30ea9e67d623331858dc12d713d"
+    },
+    {
+      "id": "src/strategy/wpr_model_inference.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 66861,
+      "sha256": "9edbaab0147d630ae4df3cb2ea981d36978406eab98bac58df9e9041f85da89e",
+      "added": true
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",

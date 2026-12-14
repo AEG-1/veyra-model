@@ -40,7 +40,7 @@
         "sha256": "8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759"
       }
     },
-    "registeredModules": 75,
+    "registeredModules": 76,
     "moduleRegistry": "build/module-registry.json",
     "sourceVerificationCommand": "npm run verify:source",
     "outputs": {
@@ -51,8 +51,8 @@
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
-        "bytes": 1512707,
-        "sha256": "07a7add757f0dda9b43b32190f510fbb6fe8f0df0478541894e8cc3fb44b8332",
+        "bytes": 1579746,
+        "sha256": "774a36550174c964b162be1aa4c98fbdaf1e91c2055039d35807507e85f4aa8d",
         "format": "browser_iife",
         "nodeBuiltins": false,
         "trainingPipelineIncluded": false,

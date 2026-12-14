@@ -25,6 +25,8 @@ assert.equal(typeof api.targetProvider.createCurrentViewerR244TargetProviderR423
 assert.equal(typeof api.actionEnvelope.createCurrentViewerActionEnvelopeProvider, 'function');
 assert.equal(api.policy.modelInfo.featureCount, 66);
 assert.equal(api.modelInference.validateActionValueModel(api.policy.model), true);
+assert.equal(typeof api.wprModelInference?.createPopulationBoundWprEvaluator, 'function');
+assert.equal(typeof api.wprModelInference?.evaluateWprConditionalWorldMatrix, 'function');
 const modelFeatures = Object.fromEntries(api.policy.model.featureNames.map((name, index) => [name, (index - 22) / 19]));
 assert.equal(api.modelInference.predictActionValue(api.policy.model, modelFeatures), -0.5043815544167276);
 assert.equal(api.policy.modelInfo.status, 'frozen_synthetic_research_policy');

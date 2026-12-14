@@ -91,6 +91,7 @@ const TEST_GROUPS = Object.freeze({
   ]),
   'training-evaluation': Object.freeze([
     'tests/model-inference-equivalence.cjs',
+    'tests/wpr-model-inference-contract.cjs',
     'tests/offline-provider-inventory-provenance.cjs',
     'tests/offline-action-domain-matrix-r509.cjs',
     'tests/offline-actor-loadout-manifest-r510.cjs',
