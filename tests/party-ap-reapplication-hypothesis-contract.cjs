@@ -393,7 +393,7 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
   assert.equal(decision.chosenAction.actionId, 'sanctified-breach');
   assert.equal(decision.rankedActions[0].deterministic.stateDelta.resolverEvents[0].policy, policy);
   assert.equal(decision.rankedActions[0].deterministic.tokenTransition.after, 0);
-  assert.equal(decision.rankedActions[0].deterministic.actorHpDelta, 0);
+  assert.equal(decision.rankedActions[0].deterministic.stateDelta.actorHpDelta, 0);
 }
 
 const defaultState = structuredClone(baseline.slice(0, 5));
