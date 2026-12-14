@@ -517,7 +517,7 @@ function makePayload(formula, kind = 'attack') {
     }
   });
   assert.throws(() => extractLiveCombatStatObservationsResearch246(reflectionPayload),
-    error => error && error.code === 'R246_ROSTER_ROW_REFLECTION_INVALID');
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
 }
 
 // Turn source evidence must remain an actual JSON number. Coercible
