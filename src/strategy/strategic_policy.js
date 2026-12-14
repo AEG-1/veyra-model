@@ -2024,7 +2024,11 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     if (!Array.isArray(cell.candidateOutcomes) || cell.candidateOutcomes.length !== point.candidateCount) {
       throw new Error(`world-policy cell ${worldId}/${policy.id} does not cover every root candidate`);
     }
-    const outcomeByHandle = new Map();
+    // Candidate handles are the stable numeric indices from the verified root
+    // set. Store only the utility after validating the complete terminal receipt;
+    // a Map of objects per cell is unnecessary for downstream aggregation.
+    const candidateUtilities = new Float64Array(point.candidateCount);
+    const candidateSeen = new Uint8Array(point.candidateCount);
     for (let rowIndex = 0; rowIndex < cell.candidateOutcomes.length; rowIndex += 1) {
       const outcome = cell.candidateOutcomes[rowIndex];
       strategicExactKeys(outcome, [
@@ -2033,7 +2037,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
       ], `worldCells[${index}].candidateOutcomes[${rowIndex}]`);
       const handle = strategicText(outcome.candidateHandle, 'candidateOutcomes.candidateHandle');
       const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
-      if (!handleMatch || Number(handleMatch[1]) >= point.candidateCount || outcomeByHandle.has(handle)) {
+      const candidateIndex = handleMatch ? Number(handleMatch[1]) : -1;
+      if (!Number.isSafeInteger(candidateIndex) || candidateIndex < 0
+          || candidateIndex >= point.candidateCount || candidateSeen[candidateIndex]) {
         throw new Error(`world-policy cell ${worldId}/${policy.id} has an unknown or duplicate candidate handle`);
       }
       if (typeof outcome.utility !== 'number' || !Number.isFinite(outcome.utility)) {
@@ -2045,17 +2051,17 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
           || (!outcome.terminal && outcome.completedPlies !== cell.horizonPlies)) {
         throw new Error(`candidate outcome ${handle} is incomplete for its declared horizon`);
       }
-      const finalStateSha256 = strategicDigest(outcome.finalStateSha256, `candidate outcome ${handle}.finalStateSha256`);
-      const trajectorySha256 = strategicDigest(outcome.trajectorySha256, `candidate outcome ${handle}.trajectorySha256`);
-      outcomeByHandle.set(handle, { utility: outcome.utility, completedPlies: outcome.completedPlies,
-        terminal: outcome.terminal, finalStateSha256, trajectorySha256 });
+      strategicDigest(outcome.finalStateSha256, `candidate outcome ${handle}.finalStateSha256`);
+      strategicDigest(outcome.trajectorySha256, `candidate outcome ${handle}.trajectorySha256`);
+      candidateUtilities[candidateIndex] = outcome.utility;
+      candidateSeen[candidateIndex] = 1;
     }
     for (let candidateIndex = 0; candidateIndex < point.candidateCount; candidateIndex += 1) {
-      if (!outcomeByHandle.has(`candidate:${candidateIndex}`)) {
+      if (candidateSeen[candidateIndex] !== 1) {
         throw new Error(`world-policy cell ${worldId}/${policy.id} is missing candidate:${candidateIndex}`);
       }
     }
-    cells.push({ worldId, policy, outcomeByHandle, cellKey });
+    cells.push({ worldId, policy, candidateUtilities, cellKey });
   }
 
   if (worldById.size < 2 || policies.size < 2) {
@@ -2079,47 +2085,77 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     throw new Error('multiWorldEvaluation coverage receipt does not match the supplied state-world × opponent-policy grid');
   }
 
-  const candidateRows = Array.from({ length: point.candidateCount }, (_, index) => ({
-    candidateHandle: `candidate:${index}`, candidateIndex: index, utilities: [], ranks: [], regrets: []
-  }));
-  for (const cell of cells) {
-    const rows = candidateRows.map(row => ({
-      candidateIndex: row.candidateIndex,
-      utility: cell.outcomeByHandle.get(row.candidateHandle).utility
-    }));
-    const bestUtility = Math.max(...rows.map(row => row.utility));
-    // One sort per cell followed by a linear pass yields O(C log C), rather
-    // than filtering all C candidates again for every row (O(C²)).
-    const ordered = rows.slice().sort((a, b) => b.utility - a.utility || a.candidateIndex - b.candidateIndex);
+  const cellCount = cells.length;
+  const candidateCount = point.candidateCount;
+  // Flat numeric buffers replace per-candidate JS arrays and per-cell maps of
+  // objects. The layout is candidate-major so each candidate's summary column
+  // is contiguous when calculating its median across the enumerated cells.
+  const utilityByCandidate = new Float64Array(candidateCount * cellCount);
+  const regretByCandidate = new Float64Array(candidateCount * cellCount);
+  const rankByCandidate = new Uint16Array(candidateCount * cellCount);
+  const candidateOrder = Array.from({ length: candidateCount }, (_, index) => index);
+  for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+    const values = cells[cellIndex].candidateUtilities;
+    let bestUtility = -Infinity;
+    for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+      if (values[candidateIndex] > bestUtility) bestUtility = values[candidateIndex];
+    }
+    // One index sort per cell plus one linear pass computes competition ranks.
+    const ordered = candidateOrder.slice().sort((left, right) =>
+      values[right] - values[left] || left - right);
     let aheadCount = 0;
     let previousUtility = null;
     let competitionRank = 1;
-    for (const row of ordered) {
-      if (previousUtility === null || row.utility !== previousUtility) competitionRank = aheadCount + 1;
-      const aggregate = candidateRows[row.candidateIndex];
-      aggregate.utilities.push(row.utility);
-      aggregate.regrets.push(bestUtility - row.utility);
-      aggregate.ranks.push(competitionRank);
+    for (const candidateIndex of ordered) {
+      const utility = values[candidateIndex];
+      if (previousUtility === null || utility !== previousUtility) competitionRank = aheadCount + 1;
+      const offset = candidateIndex * cellCount + cellIndex;
+      utilityByCandidate[offset] = utility;
+      regretByCandidate[offset] = bestUtility - utility;
+      rankByCandidate[offset] = competitionRank;
       aheadCount += 1;
-      previousUtility = row.utility;
+      previousUtility = utility;
     }
   }
-  const median = values => {
-    const sorted = values.slice().sort((a, b) => a - b);
-    const middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+  const medianColumn = (buffer, candidateIndex) => {
+    const column = new Array(cellCount);
+    const offset = candidateIndex * cellCount;
+    for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+      column[cellIndex] = buffer[offset + cellIndex];
+    }
+    column.sort((left, right) => left - right);
+    const middle = Math.floor(cellCount / 2);
+    return cellCount % 2 ? column[middle] : (column[middle - 1] + column[middle]) / 2;
   };
-  const rankedCandidates = candidateRows.map(row => ({
-    candidateHandle: row.candidateHandle,
-    candidateIndex: row.candidateIndex,
-    worstCaseUtility: Math.min(...row.utilities),
-    bestCaseUtility: Math.max(...row.utilities),
-    medianUtilityAcrossEnumeratedCells: median(row.utilities),
-    utilityRange: { min: Math.min(...row.utilities), max: Math.max(...row.utilities) },
-    worstCaseRegret: Math.max(...row.regrets),
-    rankRange: { best: Math.min(...row.ranks), worst: Math.max(...row.ranks) },
-    medianRankAcrossEnumeratedCells: median(row.ranks)
-  })).sort((a, b) => b.worstCaseUtility - a.worstCaseUtility
+  const rankedCandidates = Array.from({ length: candidateCount }, (_, candidateIndex) => {
+    const offset = candidateIndex * cellCount;
+    let worstCaseUtility = Infinity;
+    let bestCaseUtility = -Infinity;
+    let worstCaseRegret = -Infinity;
+    let bestRank = Infinity;
+    let worstRank = -Infinity;
+    for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+      const utility = utilityByCandidate[offset + cellIndex];
+      const regret = regretByCandidate[offset + cellIndex];
+      const rank = rankByCandidate[offset + cellIndex];
+      if (utility < worstCaseUtility) worstCaseUtility = utility;
+      if (utility > bestCaseUtility) bestCaseUtility = utility;
+      if (regret > worstCaseRegret) worstCaseRegret = regret;
+      if (rank < bestRank) bestRank = rank;
+      if (rank > worstRank) worstRank = rank;
+    }
+    return {
+      candidateHandle: `candidate:${candidateIndex}`,
+      candidateIndex,
+      worstCaseUtility,
+      bestCaseUtility,
+      medianUtilityAcrossEnumeratedCells: medianColumn(utilityByCandidate, candidateIndex),
+      utilityRange: { min: worstCaseUtility, max: bestCaseUtility },
+      worstCaseRegret,
+      rankRange: { best: bestRank, worst: worstRank },
+      medianRankAcrossEnumeratedCells: medianColumn(rankByCandidate, candidateIndex)
+    };
+  }).sort((a, b) => b.worstCaseUtility - a.worstCaseUtility
     || a.worstCaseRegret - b.worstCaseRegret
     || a.rankRange.worst - b.rankRange.worst
     || a.candidateIndex - b.candidateIndex);
