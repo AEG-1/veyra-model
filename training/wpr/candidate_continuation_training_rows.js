@@ -1,6 +1,7 @@
 'use strict';
 
 const WprInference = __require('src/strategy/wpr_model_inference.js');
+const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
 const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
 const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 const { sha256Hex, stable } = __require('src/core/sha256.js');
@@ -70,21 +71,23 @@ function validateCandidateContinuationTrainingContract({
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
   }
 
-  let expectedProviderIdentity;
-  try {
-    expectedProviderIdentity = CandidateContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
-      sourceSha256: populationContract.featureProviderIdentity?.sourceSha256
-    });
-  } catch (_) {
+  const registeredProvider = SelfPlay.resolveRegisteredCandidateContinuationFeatureProvider();
+  if (registeredProvider.provider !== CandidateContinuationFeatures.buildCandidateContinuationFeatures
+      || registeredProvider.schema !== CandidateContinuationFeatures.FEATURE_SCHEMA
+      || !same(registeredProvider.featureNames, CandidateContinuationFeatures.FEATURE_NAMES)
+      || featureProvider !== registeredProvider.provider) {
     failBinding();
   }
+  const expectedProviderIdentity = CandidateContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
+    sourceSha256: registeredProvider.sourceSha256
+  });
   const expectedProviderIdentitySha256 = sha256Hex(stable(expectedProviderIdentity));
   if (!same(populationContract.featureProviderIdentity, expectedProviderIdentity)
       || populationContract.featureProviderIdentitySha256 !== expectedProviderIdentitySha256
       || !same(featureProviderIdentity, expectedProviderIdentity)
       || featureProviderIdentitySha256 !== expectedProviderIdentitySha256
-      || !same(featureNames, CandidateContinuationFeatures.FEATURE_NAMES)
-      || !same(populationContract.featureNames, CandidateContinuationFeatures.FEATURE_NAMES)) {
+      || !same(featureNames, registeredProvider.featureNames)
+      || !same(populationContract.featureNames, registeredProvider.featureNames)) {
     failBinding();
   }
 
@@ -92,7 +95,7 @@ function validateCandidateContinuationTrainingContract({
     basePopulation: baseDomain,
     featureProviderIdentity: expectedProviderIdentity,
     featureProviderIdentitySha256: expectedProviderIdentitySha256,
-    featureNames: CandidateContinuationFeatures.FEATURE_NAMES
+    featureNames: registeredProvider.featureNames
   });
 }
 
