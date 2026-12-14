@@ -274,10 +274,10 @@ function resolveSlash(world, attacker) {
 // simulator allocation alternatives.
 {
   function engineRedirectWorld({ recipientHp = 1, protectorHp = 200, recipientMaxHP = 100,
-    recipientPoisoned = false } = {}) {
+    recipientPoisoned = false, attackerClass = 'Paladin' } = {}) {
     const attacker = SourceEffects.makeCombatant({
-      id: 'overkill-engine-attacker', side: 'enemy', class: 'Paladin',
-      hp: 100, maxHP: 100, shield: 0, attackCore: 10,
+      id: 'overkill-engine-attacker', side: 'enemy', class: attackerClass,
+      hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, attackCore: 10,
       attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
       petAttackContribution: 0, petDefenseContribution: 0,
       critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
@@ -334,13 +334,13 @@ function resolveSlash(world, attacker) {
   assert.equal(spilledAttack.damage.aegisRedirect.reconciled, true);
 
   const finalWishWorld = engineRedirectWorld({
-    recipientHp: 5000, protectorHp: 200, recipientMaxHP: 100000, recipientPoisoned: true
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
   });
   assert.throws(() => actionFor(finalWishWorld, 'Final Wish'), error =>
     error?.code === 'STRATEGY_FINAL_WISH_AEGIS_OVERKILL_UNRESOLVED',
   'Final Wish post-hit Aegis overkill remains fail-closed without a hypothesis policy');
   const finalWishCapWorld = engineRedirectWorld({
-    recipientHp: 5000, protectorHp: 200, recipientMaxHP: 100000, recipientPoisoned: true
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
   });
   const finalWishCap = actionFor(finalWishCapWorld, 'Final Wish', 'cap_at_each_participant_hp');
   const finalWishBurst = finalWishCap.riderEvents.find(row => row.source === 'Final Wish');
@@ -349,7 +349,7 @@ function resolveSlash(world, attacker) {
   assert.ok(finalWishBurst.aegisRedirect.wastedDamage > 0);
 
   const finalWishSpillWorld = engineRedirectWorld({
-    recipientHp: 5000, protectorHp: 200, recipientMaxHP: 100000, recipientPoisoned: true
+    recipientHp: 50000, protectorHp: 10000, recipientMaxHP: 1000000, recipientPoisoned: true, attackerClass: 'Assassin'
   });
   const finalWishSpill = actionFor(finalWishSpillWorld, 'Final Wish', 'redistribute_overflow_to_other_participant');
   const finalWishSpillBurst = finalWishSpill.riderEvents.find(row => row.source === 'Final Wish');
