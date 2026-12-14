@@ -843,6 +843,7 @@ for (const [label, configure, path] of [
 {
   const payload = battlePayload();
   const skill = payload.me.skills[0];
+  delete skill.target;
   const inheritedPrototype = Object.create(Object.getPrototypeOf(skill));
   Object.defineProperty(inheritedPrototype, 'target', {
     configurable: true,
