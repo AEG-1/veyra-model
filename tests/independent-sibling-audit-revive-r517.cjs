@@ -12,6 +12,7 @@ const actorId = 'ally-1';
 const OMIT_REVIVE_SHIELD_CLOCK = Symbol('omit-revive-shield-clock');
 let reviveShieldClockGetterCalls = 0;
 let reviveShieldClockDescriptorTrapCalls = 0;
+let reviveShieldClockHasTrapCalls = 0;
 
 function makeRoster({
   seed = 51701,
@@ -71,6 +72,27 @@ function makeRoster({
               throw new Error('Revive clock descriptor reflection must be isolated');
             }
             return Reflect.getOwnPropertyDescriptor(target, key);
+          }
+        });
+      } else if (reviveShieldClockMode === 'proxy_has_trap') {
+        const prototype = Object.create(Object.getPrototypeOf(unit));
+        Object.defineProperty(prototype, 'reviveShieldTurns', {
+          configurable: true,
+          get() {
+            reviveShieldClockGetterCalls += 1;
+            throw new Error('Inherited Revive clock getter must never execute');
+          }
+        });
+        Object.setPrototypeOf(unit, prototype);
+        return new Proxy(unit, {
+          has(target, key) {
+            if (key === 'reviveShieldTurns') {
+              reviveShieldClockHasTrapCalls += 1;
+              // A hostile Proxy can claim that the inherited clock is absent.
+              // The native guard must follow actual descriptors, not this trap.
+              return false;
+            }
+            return Reflect.has(target, key);
           }
         });
       } else if (reviveShieldClock !== OMIT_REVIVE_SHIELD_CLOCK) {
@@ -311,6 +333,31 @@ assert.deepEqual(
 );
 assert.equal(proxyClock.legalActions.some(action => action.skill.name === 'Slash'), true,
   'the independent Slash sibling remains legal when the optional clock descriptor fails');
+
+// A Proxy has trap cannot hide a real inherited clock. The provider walks the
+// prototype chain with descriptors only, without invoking the has trap.
+const proxyHasSeed = 51731;
+const proxyHasBaseline = makeDirectNativeResult({ seed: proxyHasSeed, includeSlash: true });
+reviveShieldClockGetterCalls = 0;
+reviveShieldClockHasTrapCalls = 0;
+const proxyHasClock = makeDirectNativeResult({
+  seed: proxyHasSeed,
+  reviveShieldClockMode: 'proxy_has_trap',
+  includeSlash: true
+});
+assert.equal(reviveShieldClockHasTrapCalls, 0,
+  'Revive clock ancestry inspection must not invoke Proxy has traps');
+assert.equal(reviveShieldClockGetterCalls, 0,
+  'Revive clock ancestry inspection must not invoke inherited getters');
+assert.equal(proxyHasClock.legalActions.some(action => action.skill.name === 'Revive'), false,
+  'an inherited clock remains quarantined when a Proxy has trap claims it is absent');
+assert.deepEqual(
+  nonReviveDispositions(proxyHasClock.legalActions._nativeDecisionMetadata),
+  nonReviveDispositions(proxyHasBaseline.legalActions._nativeDecisionMetadata),
+  'the hidden inherited clock leaves independent non-Revive skill dispositions unchanged'
+);
+assert.equal(proxyHasClock.legalActions.some(action => action.skill.name === 'Slash'), true,
+  'the independently supported Slash sibling remains legal after the Proxy has trap case');
 
 // Explicit zero is distinct from an omitted clock and is accepted by the
 // current native contract because it proves there is no active prior clock.
