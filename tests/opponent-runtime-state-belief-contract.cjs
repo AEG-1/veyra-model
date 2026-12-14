@@ -638,8 +638,10 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(conditionalWorld.simulatable, false);
   assert.equal(conditionalWorld.worldState.engineRosterProjection.scenarioDecisionReady, false);
   assert.equal(belief.decisionPointReady, false);
-  assert.equal(belief.wprReady, false);
-  const feature = projectOpponentRuntimeStateFeatures(belief).features.find(row =>
+  const featureProjection = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(featureProjection.decisionPointReady, false);
+  assert.equal(featureProjection.wprReady, false);
+  const feature = featureProjection.features.find(row =>
     row.actorRef === 'enemy:1' && row.field === 'latent_profile.conditional-latest-exchange-profile');
   assert.equal(feature.knownness, 'conditional_hypothesis');
   assert.equal(feature.compositeAcrossExchanges, true);
