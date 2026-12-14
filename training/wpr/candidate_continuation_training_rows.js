@@ -38,7 +38,7 @@ function validateCandidateContinuationTrainingContract({
       || populationContract.labelSource !== 'r824_authenticated_terminal_state_outcome'
       || populationContract.rootActionSemantics !== 'exogenous_verified_candidate_not_policy_selected'
       || populationContract.targetPolicySemantics !== 'controlled_actor_continuation_policy_after_root_action'
-      || populationContract.policyIdentitySource !== 'r824_rollout_configuration_continuationPolicyIdentity'
+      || populationContract.policyIdentitySource !== 'r824_rollout_configuration.continuationPolicyIdentity'
       || populationContract.drawTreatment !== 'excluded_from_binary_fit_and_binary_metrics'
       || populationContract.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
       || populationContract.branchGrouping !== 'source_match_cluster_shared_across_candidate_branches_and_roots'
