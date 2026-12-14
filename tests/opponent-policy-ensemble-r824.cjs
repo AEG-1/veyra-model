@@ -372,7 +372,15 @@ try {
     cell.candidateOutcomes.map(row => row.continuationReceipt));
   assert.equal(issuedReceipts.length, result.evaluation.worldCells.length * 2);
   assert.ok(issuedReceipts.every(receipt => receipt
-    && Ensemble.isSimulatorCreatedContinuationReceipt(receipt)));
+    && Ensemble.isSimulatorCreatedContinuationReceipt(receipt)),
+  JSON.stringify(result.evaluation.worldCells.map(cell => ({
+    worldId: cell.worldId,
+    outcomes: cell.candidateOutcomes.map(row => ({
+      candidateHandle: row.candidateHandle,
+      status: row.continuationReceiptStatus,
+      reason: row.continuationReceiptUnavailableReason
+    }))
+  }))));
   for (const receipt of issuedReceipts) {
     assert.equal(receipt.schema, Ensemble.CONTINUATION_RECEIPT_SCHEMA);
     assert.equal(receipt.syntheticOnly, true);
