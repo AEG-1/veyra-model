@@ -101,6 +101,37 @@ const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   varkhoryn_crit_curse: Object.freeze([])
 });
 
+// Keep proc-outcome interpretation shared by Native and deterministic policy
+// consumers. A missing or unknown applied status is not a resolved no-op.
+const PROC_RESOLUTION_UNRESOLVED_STATUSES = Object.freeze([
+  'unknown_frostfire_rate_or_amount',
+  'unknown_shield_rate',
+  'unknown_shield_core_attack_used',
+  'unknown_shield_flat_bonus',
+  'varkhoryn_outcome_required',
+  'mana_shield_refresh_lower_grant_unresolved',
+  'mana_shield_generic_overlap_unresolved',
+  'unsupported_proc_effect',
+  'trigger_eligibility_unknown_no_sample'
+]);
+const PROC_RESOLUTION_SUCCESS_STATUSES = Object.freeze([
+  'resolved', 'applied', 'activated', 'refreshed', 'no_frostfire_damage'
+]);
+
+function collectProcResolutionUncertainty(procResults) {
+  if (!Array.isArray(procResults)) return [];
+  const uncertainty = [];
+  for (const procResult of procResults) {
+    const status = procResult?.applied?.status;
+    if (typeof status !== 'string' || PROC_RESOLUTION_SUCCESS_STATUSES.includes(status)) continue;
+    const label = procResult.name || procResult.effect || 'unnamed';
+    const disposition = PROC_RESOLUTION_UNRESOLVED_STATUSES.includes(status)
+      ? 'unresolved' : 'status unrecognized';
+    uncertainty.push(`proc resolution ${disposition}:${label}:${status}`);
+  }
+  return uncertainty;
+}
+
 function snapshotStatusProcConfig(procConfig) {
   if (!Array.isArray(procConfig) || Object.getPrototypeOf(procConfig) !== Array.prototype) {
     const error = new TypeError('procConfig must be a plain array of observed proc records');
@@ -2362,5 +2393,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty };
 
