@@ -1131,6 +1131,19 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
   });
 }
 
+function evaluateCandidateContinuationWithReceiptValidator({
+  receipt, expectedBindings, receiptValidator
+} = {}) {
+  validateCandidateContinuationReceipt({ receipt, expectedBindings, receiptValidator });
+  // A valid receipt binds the root action to a later exclusive pre-action
+  // observation. The current R419 artifacts still predict only terminal-match
+  // outcomes from the root decision point, so they cannot score this target.
+  fail(
+    'candidate-continuation receipt is authentic and source-bound, but no continuation-target R419 model/population/calibration is installed',
+    'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE'
+  );
+}
+
 function createPopulationBoundWprEvaluator({
   boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id,
   continuationReceiptValidator = null
@@ -1266,20 +1279,11 @@ function createPopulationBoundWprEvaluator({
 
   function evaluateCandidateContinuation(input = {}) {
     exactKeys(input, ['receipt', 'expectedBindings'], 'candidateContinuation');
-    const validated = validateCandidateContinuationReceipt({
+    return evaluateCandidateContinuationWithReceiptValidator({
       receipt: input.receipt,
       expectedBindings: input.expectedBindings,
       receiptValidator: continuationReceiptValidator
     });
-    // A genuine simulator-created receipt now establishes the action → later
-    // same-actor pre-action observation lineage. It does not make the current
-    // root-decision terminal-match model a continuation model: scoring remains
-    // blocked until a separately trained/calibrated R419 continuation target,
-    // horizon and feature provider are bound to this exact row.
-    fail(
-      'candidate-continuation receipt is authentic and source-bound, but no continuation-target R419 model/population/calibration is installed',
-      'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE'
-    );
   }
 
   return Object.freeze({
@@ -1913,6 +1917,7 @@ module.exports = Object.freeze({
   predictWprRaw,
   applyWprCalibration,
   validateCandidateContinuationReceipt,
+  evaluateCandidateContinuation: evaluateCandidateContinuationWithReceiptValidator,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
   evaluateWprConditionalWorldMatrix,
