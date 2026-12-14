@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const SourceEffects = api.effects;
 const R187 = require('../data/nonultimate_advanced_resource_readiness_rules_research187.json');
 const skillBook = require('../data/skill_book.json');
 
