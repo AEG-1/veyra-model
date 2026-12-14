@@ -2644,8 +2644,35 @@
           rows: Object.freeze(roleRows.slice())
         });
       }
+      const trainingRows = splits.training.rows;
+      const decisiveTrainingRows = trainingRows.filter(row => row.terminalOutcome !== 'draw');
+      const decisiveTrainingClusters = new Set(decisiveTrainingRows.map(row => row.sourceMatchClusterId));
+      const trainingOutcomeCounts = splits.training.outcomeCounts;
+      const minimumIndependentMatchClusters =
+        validateCandidateContinuationPopulationContract(populationContract).contract.minimumIndependentMatchClusters;
+      const trainingSupportReasons = [];
+      if (splits.training.sourceMatchClusterCount < minimumIndependentMatchClusters) {
+        trainingSupportReasons.push('independent_match_clusters_below_floor');
+      }
+      if (decisiveTrainingClusters.size < 5) trainingSupportReasons.push('decisive_match_clusters_below_floor');
+      if (decisiveTrainingRows.length < 20) trainingSupportReasons.push('decisive_rows_below_floor');
+      if (trainingOutcomeCounts.policy_side_win < 1 || trainingOutcomeCounts.opponent_side_win < 1) {
+        trainingSupportReasons.push('binary_outcome_class_missing');
+      }
+      const trainingSplitSupportEligible = trainingSupportReasons.length === 0;
+      const trainingSplitSupport = Object.freeze({
+        status: trainingSplitSupportEligible ? 'minimum_binary_training_support_met' : 'insufficient_training_partition_support',
+        eligible: trainingSplitSupportEligible,
+        minimumIndependentMatchClusters,
+        decisiveMatchClusterCount: decisiveTrainingClusters.size,
+        decisiveRowCount: decisiveTrainingRows.length,
+        minimumDecisiveMatchClusters: 5,
+        minimumDecisiveRows: 20,
+        outcomeCounts: trainingOutcomeCounts,
+        reasonCodes: Object.freeze(trainingSupportReasons)
+      });
       return Object.freeze({
-        schema: 'veyra.wpr.candidate_continuation_split_assignment.r419.v1',
+        schema: 'veyra.wpr.candidate_continuation_split_assignment.r419.v2',
         status: 'source_match_cluster_partition_validated',
         target: CANDIDATE_CONTINUATION_TARGET,
         groupKey: 'sourceMatchClusterId',
@@ -2658,7 +2685,10 @@
           a < b ? -1 : a > b ? 1 : 0
         ))),
         splits: Object.freeze(splits),
-        trainingEligible: cohort.trainingEligible,
+        cohortTrainingEligible: cohort.trainingEligible,
+        trainingSplitSupport,
+        trainingEligible: cohort.trainingEligible && trainingSplitSupportEligible,
+        nonTrainingSplitSupportStatus: 'not_assessed_role_specific_floors_not_declared',
         modelStatus: 'unavailable_no_dedicated_continuation_trainer_or_calibration',
         calibrationStatus: 'unavailable',
         scoringAvailable: false
