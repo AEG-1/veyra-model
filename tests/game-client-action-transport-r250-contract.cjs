@@ -2928,6 +2928,7 @@ async function main() {
   // a missing/incorrect mapping fails closed before returning any target set.
   const targetProvider = R423.createCurrentViewerR244TargetProviderR423({
     normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
     resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName) {
       assert.equal(actorId, observedProviderContext.gameClientActorId);
       assert.equal(skillName, 'Slash');
@@ -2993,6 +2994,7 @@ async function main() {
       normalized.teams.enemy[0].key = normalized.teams.ally[0].key;
       return normalized;
     },
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
     resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
   });
   let duplicateRosterKeyError;
@@ -3019,19 +3021,32 @@ async function main() {
     actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
     skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride
   } = {}) {
+    const normalizedSourceStates = new WeakMap();
     const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
+      const effectiveAliveSourceState = aliveSourceState || (alive ? 'boolean_true' : 'boolean_false');
       const unit = {
         id, side, alive,
         sourceFieldStates: {
           hp: hpState,
-          alive: aliveSourceState || (alive ? 'boolean_true' : 'boolean_false')
+          alive: effectiveAliveSourceState
         }
       };
       if (hpState !== 'absent') {
         unit.hp = hpState === 'null' ? null : hpState === 'undefined' ? undefined : hp;
       }
       const liveHp = ['absent', 'null', 'undefined'].includes(hpState) ? null : hp;
-      return { native: unit, live: { key, side, alive, hp: liveHp } };
+      // This fixture's normalizer stub returns response-derived rows directly.
+      // Model R244's private provenance sidecar by exact row identity; the
+      // Engine roster's copied sourceFieldStates map is never authoritative.
+      const trustedStates = Object.freeze(Object.assign(Object.create(null), {
+        hp: hpState,
+        alive: effectiveAliveSourceState,
+        hp_max: 'number_positive',
+        shield: 'number_zero'
+      }));
+      const live = { key, side, alive, hp: liveHp };
+      normalizedSourceStates.set(live, trustedStates);
+      return { native: unit, live };
     };
     const targetType = targetTypeOverride !== undefined ? targetTypeOverride
       : skillKind === 'heal' ? 'self' : skillKind === 'revive' ? 'ally_dead' : 'enemy';
@@ -3078,6 +3093,11 @@ async function main() {
           turn: { key: 'ally:1' },
           teams
         };
+      },
+      readNormalizedSourceFieldState(unit, field) {
+        const states = normalizedSourceStates.get(unit);
+        return states && Object.prototype.hasOwnProperty.call(states, field)
+          ? states[field] : 'uninspectable';
       },
       resolveCurrentViewerSkillDescriptorBinding() {
         return { descriptor: { id: 'live-skill-0', targetType } };
@@ -5822,7 +5842,10 @@ async function main() {
     };
     if (typeof mutatePayload === 'function') mutatePayload(payload);
 
-    const state = gameClientState.normalizeGameClientBattleState(payload, {
+    // Match the maintained readBattleState() contract: R244 receives the
+    // unmodified graph produced by JSON.parse / native Response.json().
+    const parsedPayload = JSON.parse(JSON.stringify(payload));
+    const state = gameClientState.normalizeGameClientBattleState(parsedPayload, {
       pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const root = {
@@ -5834,7 +5857,7 @@ async function main() {
       viewerSide: state.turn.side
     };
     const bridge = gameClientState.buildGameClientNativeEngineInput({
-      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+      payload: parsedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
       ...root,
@@ -5843,9 +5866,9 @@ async function main() {
       skills: state.me.skills
     });
     const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
-    const legalActions = provider(bridge.roster, bridge.actorId, {
+    const providerContext = {
       ...bridge.context,
-      gameClientState: payload,
+      gameClientState: parsedPayload,
       gameClientBattleSide: 'ally',
       gameClientActorBattleKey: bridge.actorBattleKey,
       gameClientActorId: bridge.actorId,
@@ -5855,7 +5878,8 @@ async function main() {
       gameClientIsSoloBattle: false,
       rootConstruction: root,
       currentViewerSkillDescriptorBinding: descriptorBinding
-    });
+    };
+    const legalActions = provider(bridge.roster, bridge.actorId, providerContext);
     const deadTargetNativeIds = deadTargetSlots.map(slot =>
       Object.keys(bridge.nativeIdToBattleKey)
         .find(id => bridge.nativeIdToBattleKey[id] === 'ally:' + slot)
@@ -5863,10 +5887,229 @@ async function main() {
     assert.equal(deadTargetNativeIds.every(Boolean), true,
       'every defeated same-side fixture row must bind to one native roster identity');
     return {
-      payload, state, bridge, legalActions, provider,
+      payload: parsedPayload, state, bridge, legalActions, provider, providerContext,
       deadTargetNativeId: deadTargetNativeIds[0],
       deadTargetNativeIds
     };
+  }
+
+  const directR423ReviveTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+  });
+  function directR423ReviveProjection(fixture) {
+    const actor = fixture.bridge.roster.find(unit => unit.id === fixture.bridge.actorId);
+    return directR423ReviveTargetProvider({
+      roster: fixture.bridge.roster,
+      actor,
+      skill: { name: 'Revive', kind: 'revive' },
+      context: {
+        ...fixture.providerContext,
+        runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+      }
+    });
+  }
+  function assertIncompleteR423ReviveProjection(fixture, label) {
+    const result = directR423ReviveProjection(fixture);
+    assert.equal(result.status, 'unresolved',
+      label + ': the missing prior recipient-owner-turn clock remains a blocker');
+    const projection = result.reviveRecipientStateProjection;
+    assert.ok(projection, label + ': malformed provenance retains an explicit diagnostic projection');
+    assert.equal(projection.completeness, 'incomplete',
+      label + ': uninspectable source metadata cannot produce a complete recipient projection');
+    assert.ok(projection.recipients.some(row => [
+      row.hpSourceState, row.aliveSourceState, row.maxHpSourceState, row.shieldSourceState
+    ].includes('uninspectable')),
+    label + ': the affected recipient source state is explicitly uninspectable');
+    return projection;
+  }
+
+  // The normalized R244 row preserves source-member types from the same
+  // parsed response. This internal null-prototype map is the provenance source
+  // R423 must use; Engine-roster metadata is only an identity/value bridge.
+  {
+    const fixture = currentGetReviveCase();
+    const responseTarget = fixture.state.teams.ally.find(unit => unit.key === 'ally:2');
+    assert.ok(responseTarget && responseTarget.sourceFieldStates);
+    assert.equal(Object.getPrototypeOf(responseTarget.sourceFieldStates), null,
+      'R244 source member types are held in an internal null-prototype map');
+    assert.equal(Object.isFrozen(responseTarget.sourceFieldStates), true,
+      'R244 source member types are immutable after normalization');
+    assert.deepEqual({ ...responseTarget.sourceFieldStates }, {
+      hp: 'number_zero',
+      alive: 'boolean_false',
+      hp_max: 'number_positive',
+      shield: 'number_zero'
+    });
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(responseTarget, 'hp'), 'number_zero',
+      'the trusted reader recognizes the exact R244 normalized row');
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+      structuredClone(responseTarget), 'hp'
+    ), 'uninspectable',
+    'a structurally identical clone cannot inherit response-provenance identity');
+    const forgedResponseRow = new Proxy(responseTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'sourceFieldStates') {
+          return {
+            configurable: true, enumerable: true, writable: true,
+            value: { hp: 'number_positive' }
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      getPrototypeOf() { return null; }
+    });
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(forgedResponseRow, 'hp'), 'uninspectable',
+      'a Proxy cannot forge R244 response identity with a plausible descriptor or prototype report');
+  }
+
+  function assertResponseBoundIncompleteProjection(fixture, expectedHpState, label) {
+    const result = directR423ReviveProjection(fixture);
+    assert.equal(result.status, 'unresolved',
+      label + ': the prior Revive recipient-owner-turn clock remains unresolved');
+    const projection = result.reviveRecipientStateProjection;
+    assert.ok(projection, label + ': malformed response provenance retains a diagnostic projection');
+    assert.equal(projection.completeness, 'incomplete',
+      label + ': a non-JSON-number HP observation cannot be promoted to a complete target domain');
+    assert.ok(projection.recipients.some(row => row.hpSourceState === expectedHpState),
+      label + ': projection must retain the source type from the parsed same-response roster');
+    return projection;
+  }
+
+  // A page-supplied Engine-input adapter can fabricate a plausible own-data
+  // sourceFieldStates descriptor, get value and has answer. The actual response
+  // contains numeric-string HP, so R244's trusted same-response map says
+  // nonempty_string. R423 must ignore every Engine-roster source-map trap.
+  {
+    const fixture = currentGetReviveCase({ hp: '0' });
+    const responseTarget = fixture.state.teams.ally.find(unit => unit.key === 'ally:2');
+    assert.equal(responseTarget.sourceFieldStates.hp, 'nonempty_string');
+    assert.equal(responseTarget.hp, 0,
+      'R244 may keep the numeric display projection without changing wire type');
+
+    const targetIndex = fixture.bridge.roster.findIndex(unit =>
+      fixture.bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+    const target = fixture.bridge.roster[targetIndex];
+    const fabricatedMap = Object.assign(Object.create(null), target.sourceFieldStates, {
+      hp: 'number_zero'
+    });
+    let descriptorCalls = 0;
+    let getCalls = 0;
+    let hasCalls = 0;
+    let prototypeCalls = 0;
+    fixture.bridge.roster[targetIndex] = new Proxy(target, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'sourceFieldStates') {
+          descriptorCalls += 1;
+          return {
+            configurable: true, enumerable: true, writable: true, value: fabricatedMap
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      get(target, key, receiver) {
+        if (key === 'sourceFieldStates') {
+          getCalls += 1;
+          return fabricatedMap;
+        }
+        return Reflect.get(target, key, receiver);
+      },
+      has(target, key) {
+        if (key === 'sourceFieldStates') {
+          hasCalls += 1;
+          return false;
+        }
+        return Reflect.has(target, key);
+      },
+      getPrototypeOf(target) {
+        prototypeCalls += 1;
+        return Reflect.getPrototypeOf(target);
+      }
+    });
+
+    const projection = assertResponseBoundIncompleteProjection(
+      fixture, 'nonempty_string', 'fabricated own Engine source-map descriptor'
+    );
+    assert.equal(projection.recipients.some(row => row.hpSourceState === 'number_zero'), false,
+      'fabricated Engine metadata cannot overwrite the original parsed-response source type');
+    assert.equal(descriptorCalls, 0,
+      'R423 never asks the Engine roster for a sourceFieldStates descriptor');
+    assert.equal(getCalls, 0,
+      'R423 never reads Engine roster sourceFieldStates through Proxy get');
+    assert.equal(hasCalls, 0,
+      'R423 never reads Engine roster sourceFieldStates through Proxy has');
+    assert.equal(prototypeCalls, 0,
+      'R423 does not inspect Engine roster prototype ancestry for source evidence');
+  }
+
+  // An inherited Engine-roster map is equally untrusted. A Proxy that reports
+  // null from getPrototypeOf can hide the inherited fabricated field state;
+  // R423 must still use the original response-derived nonempty_string type.
+  {
+    const fixture = currentGetReviveCase({ hp: '0' });
+    const responseTarget = fixture.state.teams.ally.find(unit => unit.key === 'ally:2');
+    assert.equal(responseTarget.sourceFieldStates.hp, 'nonempty_string');
+
+    const targetIndex = fixture.bridge.roster.findIndex(unit =>
+      fixture.bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+    const target = fixture.bridge.roster[targetIndex];
+    const originalPrototype = Object.getPrototypeOf(target);
+    const inheritedPrototype = Object.create(originalPrototype);
+    const fabricatedMap = Object.assign(Object.create(null), target.sourceFieldStates, {
+      hp: 'number_zero'
+    });
+    Object.defineProperty(inheritedPrototype, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: fabricatedMap
+    });
+    delete target.sourceFieldStates;
+    Object.setPrototypeOf(target, inheritedPrototype);
+
+    let descriptorCalls = 0;
+    let getCalls = 0;
+    let hasCalls = 0;
+    let prototypeCalls = 0;
+    fixture.bridge.roster[targetIndex] = new Proxy(target, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'sourceFieldStates') {
+          descriptorCalls += 1;
+          return undefined;
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      get(target, key, receiver) {
+        if (key === 'sourceFieldStates') {
+          getCalls += 1;
+          return fabricatedMap;
+        }
+        return Reflect.get(target, key, receiver);
+      },
+      has(target, key) {
+        if (key === 'sourceFieldStates') {
+          hasCalls += 1;
+          return false;
+        }
+        return Reflect.has(target, key);
+      },
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return null;
+      }
+    });
+
+    const projection = assertResponseBoundIncompleteProjection(
+      fixture, 'nonempty_string', 'hidden inherited Engine source map'
+    );
+    assert.equal(projection.recipients.some(row => row.hpSourceState === 'number_zero'), false,
+      'an inherited Engine source map cannot certify the raw response type');
+    assert.equal(descriptorCalls, 0,
+      'R423 never queries the Engine roster source-map descriptor');
+    assert.equal(getCalls, 0,
+      'R423 never reads the inherited Engine source map');
+    assert.equal(hasCalls, 0,
+      'R423 never invokes the Engine Proxy has trap');
+    assert.equal(prototypeCalls, 0,
+      'R423 does not depend on a Proxy prototype answer for response provenance');
   }
 
   const currentGetRevive = currentGetReviveCase();
