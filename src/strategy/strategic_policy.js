@@ -2329,22 +2329,40 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           };
           const rootActionSkill = typeof rootAction.skill === 'string'
             ? rootAction.skill : rootAction.skill?.name;
-          if (!rootCandidate || !rootExecutionEvent
-              || strategicR173HashJson(rootCandidate.action) !== rootActionSha256
-              || rootCandidate.actionSha256 !== rootActionSha256
-              || rootCandidate.executionKey !== rootActionExecutionKey
-              || rootExecutionEvent.actorId !== point.actorId
-              || rootExecutionEvent.actionId !== String(rootAction.actionId)
-              || rootExecutionEvent.skill !== String(rootActionSkill)
-              || rootExecutionEvent.targetId !== (rootAction.targetId == null ? null : String(rootAction.targetId))
-              || !['attack_action', 'native_action'].includes(rootExecutionEvent.eventType)
-              || !/^[a-f0-9]{64}$/i.test(rootExecutionEvent.eventSha256 || '')
-              || receipt.syntheticOnly !== (sourceWorldProvenance.source === 'synthetic_r173_test_scenario')
-              || receipt.transferability !== 'same_process_capability_only'
-              || !Object.isFrozen(receipt)
-              || !Object.isFrozen(receipt.rootCandidate)
-              || !Object.isFrozen(receipt.sourceWorldIdentity)) {
-            failStrategicR824ReceiptBinding(`candidate outcome ${handle} root action/event/source issuance does not bind the active v3 context`);
+          const rootReceiptBindingChecks = {
+            rootCandidatePresent: Boolean(rootCandidate),
+            executionEventPresent: Boolean(rootExecutionEvent),
+            actionDigestMatches: Boolean(rootCandidate)
+              && strategicR173HashJson(rootCandidate.action) === rootActionSha256,
+            declaredActionDigestMatches: Boolean(rootCandidate)
+              && rootCandidate.actionSha256 === rootActionSha256,
+            executionKeyMatches: Boolean(rootCandidate)
+              && rootCandidate.executionKey === rootActionExecutionKey,
+            eventActorMatches: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.actorId === point.actorId,
+            eventActionIdMatches: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.actionId === String(rootAction.actionId),
+            eventSkillMatches: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.skill === String(rootActionSkill),
+            eventTargetMatches: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.targetId === (rootAction.targetId == null ? null : String(rootAction.targetId)),
+            eventTypeSupported: Boolean(rootExecutionEvent)
+              && ['attack_action', 'native_action'].includes(rootExecutionEvent.eventType),
+            eventDigestValid: Boolean(rootExecutionEvent)
+              && /^[a-f0-9]{64}$/i.test(rootExecutionEvent.eventSha256 || ''),
+            syntheticScopeMatches: receipt.syntheticOnly
+              === (sourceWorldProvenance.source === 'synthetic_r173_test_scenario'),
+            sameProcessCapabilityOnly: receipt.transferability === 'same_process_capability_only',
+            receiptFrozen: Object.isFrozen(receipt),
+            rootCandidateFrozen: Boolean(rootCandidate) && Object.isFrozen(rootCandidate),
+            sourceWorldFrozen: Object.isFrozen(receipt.sourceWorldIdentity)
+          };
+          const failedRootReceiptChecks = Object.keys(rootReceiptBindingChecks)
+            .filter(key => rootReceiptBindingChecks[key] !== true);
+          if (failedRootReceiptChecks.length) {
+            failStrategicR824ReceiptBinding(
+              `candidate outcome ${handle} root receipt context mismatch: ${failedRootReceiptChecks.join(', ')}`
+            );
           }
           if (receipt.rolloutConfigurationSha256 !== receiptContext.rolloutConfigurationSha256
               || strategicR173HashJson(receipt.rolloutConfiguration) !== receiptContext.rolloutConfigurationSha256
