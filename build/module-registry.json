@@ -155,7 +155,7 @@
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
       "bytes": 74878,
-      "sha256": "e565f38b79afbd5eba5ee67f0964fed6a4f6afe15dff7515857a440ba21456d7",
+      "sha256": "46c03a0aff0c0ec788b5f90728a5d1f4697eb9a631f4b6a4d929411f964df2d4",
       "added": true
     },
     {
@@ -424,7 +424,7 @@
       "oldId": null,
       "type": "js",
       "bytes": 116752,
-      "sha256": "bf328556d203def0af5e0d16a1bab9c48852f705b19a9307811594fbaddf8c7e",
+      "sha256": "c274b6d950d39e5f1c842655455377bc53ce3bec87d9d41caedd4fa60fd50650",
       "added": true
     },
     {
