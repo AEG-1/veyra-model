@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.5.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.5.0';
+const PROVIDER_VERSION = '1.6.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.6.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -17,6 +17,14 @@ const ENGINE_PROFILE_FIELDS = Object.freeze([
   'petDefenseRaw'
 ]);
 const AUXILIARY_PROFILE_FIELDS = Object.freeze(['petAttackRaw']);
+const DIRECT_COMBAT_STAT_FIELDS = Object.freeze([
+  'attack_core', 'attack_core_base', 'attack_core_effective',
+  'equipment_attack', 'equipment_attack_base',
+  'defense_core', 'defense_core_base', 'defense_core_effective',
+  'equipment_defense', 'equipment_defense_base',
+  'pet_attack', 'pet_attack_raw_total', 'pet_attack_contribution',
+  'pet_defense', 'pet_defense_raw_total', 'pet_defense_contribution'
+]);
 
 const CURRENT_PROFILE_SOURCE_FIELDS = Object.freeze({
   attackCore: Object.freeze(['attack_core_effective']),
@@ -93,6 +101,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   worldLikelihoods: 'uncalibrated_not_assigned',
   engineProfileFields: ENGINE_PROFILE_FIELDS,
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
+  directCombatStatFields: DIRECT_COMBAT_STAT_FIELDS,
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
@@ -446,6 +455,49 @@ function currentStatFieldPresence(unit) {
   return read.value.filter(value => typeof value === 'string');
 }
 
+function makeDirectCombatStatObservations(unit, identity, matchId, observationBatch) {
+  const valuesRead = ownField(unit, 'combatStatValues');
+  const statesRead = ownField(unit, 'combatStatFieldStates');
+  const values = valuesRead.present && valuesRead.status === 'present' && isRecord(valuesRead.value)
+    ? valuesRead.value : {};
+  const states = statesRead.present && statesRead.status === 'present' && isRecord(statesRead.value)
+    ? statesRead.value : {};
+  const fieldsPresent = new Set(currentStatFieldPresence(unit));
+  return DIRECT_COMBAT_STAT_FIELDS.map(field => {
+    const listedPresent = fieldsPresent.has(field);
+    const valuePresent = Object.prototype.hasOwnProperty.call(values, field);
+    let normalized = { value: null, knownness: 'source_field_absent' };
+    let presenceKnownness = 'source_field_absent';
+    if (listedPresent && valuePresent) {
+      normalized = strictProfileNumber({ present: true, status: 'present', value: values[field] });
+      presenceKnownness = 'source_field_present';
+    } else if (listedPresent) {
+      normalized = { value: null, knownness: 'adapter_presence_without_value' };
+      presenceKnownness = 'adapter_presence_without_value';
+    } else if (valuePresent) {
+      normalized = { value: null, knownness: 'adapter_value_without_presence' };
+      presenceKnownness = 'adapter_value_without_presence';
+    }
+    const sourceFieldState = Object.prototype.hasOwnProperty.call(states, field)
+      && typeof states[field] === 'string'
+      ? states[field] : valuePresent ? classifyValue(values[field]) : 'absent';
+    const known = normalized.value !== null;
+    return {
+      field,
+      value: normalized.value,
+      knownness: normalized.knownness,
+      presenceKnownness,
+      sourceFieldState,
+      evidenceClass: known ? 'observed_context' : 'unknown',
+      temporalScope: 'current_same_response_roster',
+      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
+      matchId: String(matchId),
+      turnNo: observationBatch.turnNo,
+      observedAtLogId: observationBatch.lastLogId
+    };
+  });
+}
+
 function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
   const sourceValues = ownField(unit, 'combatStatValues');
   const sourceStates = ownField(unit, 'combatStatFieldStates');
@@ -702,6 +754,8 @@ function buildActorRuntimeState({
   const publicState = projectCurrentPublicState(unit);
   const currentPrivateProfile = makeCurrentPrivateProfile(unit, identity.ref, matchId, observationBatch);
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
+  const directCombatStatObservations = makeDirectCombatStatObservations(
+    unit, identity, matchId, observationBatch);
   const observations = [];
   const unmatchedObservationRefs = [];
   for (const observation of observationBatch.attackObservations) {
@@ -784,6 +838,7 @@ function buildActorRuntimeState({
         : 'hash_of_exchange_evidence_not_a_loadout_revision'
     },
     directCombatStatFieldsPresent,
+    directCombatStatObservations,
     unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS.map(path => ({
       path,
       value: null,
@@ -888,6 +943,13 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorDirectCombatStatFieldsPresent: [
           ...(worldContext.controlledActorDirectCombatStatFieldsPresent || [])
         ].sort(),
+        controlledActorDirectCombatStats: (worldContext.controlledActorDirectCombatStatObservations || [])
+          .map(item => ({
+            field: item.field,
+            knownness: item.knownness,
+            presenceKnownness: item.presenceKnownness,
+            sourceFieldState: item.sourceFieldState
+          })),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
           skills: controlledActorSkillInventory.skills.map(skill => ({
@@ -912,6 +974,12 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
             directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
+            directCombatStats: opponent.directCombatStatObservations.map(item => ({
+              field: item.field,
+              knownness: item.knownness,
+              presenceKnownness: item.presenceKnownness,
+              sourceFieldState: item.sourceFieldState
+            })),
             selectedAlternative: {
               id: selectedAlternative.id,
               evidenceClass: selectedAlternative.evidenceClass,
@@ -933,6 +1001,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatFieldsPresent: [
           ...(worldContext.controlledActorDirectCombatStatFieldsPresent || [])
         ].sort(),
+        directCombatStatObservations: stableValue(
+          worldContext.controlledActorDirectCombatStatObservations),
         unobservedPrivateDimensions: stableValue(
           worldContext.controlledActorUnobservedPrivateDimensions)
       };
@@ -945,6 +1015,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           publicState: stableValue(opponent.publicState),
           currentPrivateProfile: stableValue(opponent.currentPrivateProfile),
           directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
+          directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
           selectedAlternative: stableValue({
@@ -1172,6 +1243,7 @@ function buildOpponentRuntimeStateBelief({
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
+      directCombatStatObservations: controlledActor.directCombatStatObservations,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
       actorSkillInventoryEvidenceRef: actorSkillInventory.evidenceRef || null,
@@ -1201,6 +1273,7 @@ function buildOpponentRuntimeStateBelief({
     opponents: opponents.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
+      directCombatStatObservations: unit.directCombatStatObservations,
       exchangeObservations: unit.exchangeObservations.map(row => ({
         logId: row.logId,
         role: row.role,
@@ -1227,6 +1300,7 @@ function buildOpponentRuntimeStateBelief({
     controlledActorSlot: controlledActor.slot,
     controlledActorPublicState: controlledActor.publicState,
     controlledActorDirectCombatStatFieldsPresent: controlledActor.directCombatStatFieldsPresent,
+    controlledActorDirectCombatStatObservations: controlledActor.directCombatStatObservations,
     controlledActorUnobservedPrivateDimensions: controlledActor.unobservedPrivateDimensions,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
