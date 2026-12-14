@@ -5,8 +5,44 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.20.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.20.0';
+const PROVIDER_VERSION = '1.21.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.21.0';
+const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
+const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
+const SKILL_DESCRIPTOR_SOURCE_FIELDS = Object.freeze([
+  'id', 'name', 'target', 'cost', 'resource_cost', 'requires_full_resource',
+  'advanced_skill_id', 'skill_numeric_id', 'type', 'effect_id', 'rate',
+  'flat_bonus', 'cost_base', 'cost_scaled', 'cost_multiplier',
+  'free_token_chance', 'advanced_class_id', 'advanced_effect_key',
+  'damage_mult', 'resCost', 'full', 'free_token_chance_mode', 'icon',
+  'cooldown_remaining', 'cooldownRemaining', 'charges_remaining',
+  'chargesRemaining', 'available', 'allowed_modes', 'modes',
+  'advanced_effect_json'
+]);
+const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
+  { field: 'skillNumericId', sourceFields: ['skill_numeric_id'], kind: 'integer', minimum: 0 },
+  { field: 'descriptorType', sourceFields: ['type'], kind: 'text' },
+  { field: 'effectId', sourceFields: ['effect_id'], kind: 'integer', minimum: 0 },
+  { field: 'rate', sourceFields: ['rate'], kind: 'number' },
+  { field: 'flatBonus', sourceFields: ['flat_bonus'], kind: 'number' },
+  { field: 'costBase', sourceFields: ['cost_base'], kind: 'number' },
+  { field: 'costScaled', sourceFields: ['cost_scaled'], kind: 'number' },
+  { field: 'costMultiplier', sourceFields: ['cost_multiplier'], kind: 'number' },
+  { field: 'freeTokenChance', sourceFields: ['free_token_chance'], kind: 'number' },
+  { field: 'freeTokenChanceMode', sourceFields: ['free_token_chance_mode'], kind: 'text' },
+  { field: 'icon', sourceFields: ['icon'], kind: 'text' },
+  { field: 'advancedSkillId', sourceFields: ['advanced_skill_id'], kind: 'integer', minimum: 0 },
+  { field: 'advancedClassId', sourceFields: ['advanced_class_id'], kind: 'integer', minimum: 0 },
+  { field: 'advancedEffectKey', sourceFields: ['advanced_effect_key'], kind: 'text' },
+  { field: 'advancedEffectJson', sourceFields: ['advanced_effect_json'], kind: 'json' },
+  { field: 'damageMultiplier', sourceFields: ['damage_mult'], kind: 'number' },
+  { field: 'descriptorResourceCost', sourceFields: ['resource_cost', 'resCost'], kind: 'number', minimum: 0 },
+  { field: 'requiresFullResource', sourceFields: ['requires_full_resource', 'full'], kind: 'boolean' },
+  { field: 'cooldownRemaining', sourceFields: ['cooldown_remaining', 'cooldownRemaining'], kind: 'number', minimum: 0 },
+  { field: 'chargesRemaining', sourceFields: ['charges_remaining', 'chargesRemaining'], kind: 'number', minimum: 0 },
+  { field: 'available', sourceFields: ['available'], kind: 'boolean' },
+  { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
+]);
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.7.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -1582,6 +1618,148 @@ function makeExchangeScopedProfileAlternatives({
   });
 }
 
+function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
+  const label = 'normalized controlled actor skill[' + index + '].descriptorMetadata';
+  if (!isRecord(metadata)) {
+    throw new TypeError(label + ' must be the R422 own-data descriptor snapshot');
+  }
+  const schema = ownField(metadata, 'schema');
+  const descriptorSchema = ownField(metadata, 'descriptorSchema');
+  const rawDescriptor = ownField(metadata, 'rawDescriptor');
+  const sourceFields = ownField(metadata, 'sourceFieldsPresent');
+  if (!schema.present || schema.status !== 'present'
+      || schema.value !== SKILL_DESCRIPTOR_METADATA_SCHEMA
+      || !descriptorSchema.present || descriptorSchema.status !== 'present'
+      || !['legacy', 'rich_base', 'rich_advanced'].includes(descriptorSchema.value)
+      || !rawDescriptor.present || rawDescriptor.status !== 'present' || !isRecord(rawDescriptor.value)
+      || !sourceFields.present || sourceFields.status !== 'present'
+      || !Array.isArray(sourceFields.value)
+      || sourceFields.value.some(field => typeof field !== 'string' || !field.trim())) {
+    throw new TypeError(label + ' has an unsupported schema or malformed source descriptor');
+  }
+  const raw = rawDescriptor.value;
+  const sourcePresent = new Set(sourceFields.value);
+  const projectedFieldNames = [];
+  const fields = {};
+  for (const spec of SKILL_DESCRIPTOR_FIELD_SPECS) {
+    const sourceField = spec.sourceFields.find(field => sourcePresent.has(field));
+    const sourcePath = sourceField ? 'me.skills[' + index + '].' + sourceField : null;
+    if (!sourceField) {
+      fields[spec.field] = {
+        value: null,
+        knownness: 'source_field_absent',
+        sourceField: null,
+        sourcePath: 'me.skills[' + index + '].' + spec.sourceFields[0],
+        temporalScope: 'current_same_response_actor_inventory',
+        evidenceClass: 'unknown',
+        decisionEligible: false
+      };
+      continue;
+    }
+    const rawRead = ownField(raw, sourceField);
+    if (!rawRead.present || rawRead.status !== 'present') {
+      fields[spec.field] = {
+        value: null,
+        knownness: rawRead.status === 'accessor' ? 'malformed_accessor'
+          : rawRead.status === 'reflection_error' ? 'malformed_reflection_error'
+            : 'malformed_source_snapshot',
+        sourceField,
+        sourcePath,
+        temporalScope: 'current_same_response_actor_inventory',
+        evidenceClass: 'unknown',
+        decisionEligible: false
+      };
+      continue;
+    }
+    const rawValue = rawRead.value;
+    let valueRead = ownField(metadata, spec.field);
+    let value = null;
+    let knownness = null;
+    if (rawValue === null) {
+      knownness = 'explicit_null';
+    } else if (rawValue === '') {
+      knownness = 'empty_string';
+    } else if (spec.kind === 'string_array' && Array.isArray(rawValue) && rawValue.length === 0) {
+      knownness = 'observed_empty_array';
+      value = [];
+    } else if (spec.kind === 'json' && rawValue === '') {
+      knownness = 'empty_string';
+    } else if (!valueRead.present || valueRead.status !== 'present') {
+      knownness = 'malformed_normalized_value';
+    } else if (spec.kind === 'number' || spec.kind === 'integer') {
+      if (typeof valueRead.value !== 'number' || !Number.isFinite(valueRead.value)
+          || (spec.kind === 'integer' && !Number.isSafeInteger(valueRead.value))
+          || (spec.minimum != null && valueRead.value < spec.minimum)) {
+        knownness = 'malformed_normalized_number';
+      } else {
+        value = valueRead.value;
+        knownness = value === 0 ? 'observed_numeric_zero' : 'observed_numeric';
+      }
+    } else if (spec.kind === 'text') {
+      if (typeof valueRead.value !== 'string' || !valueRead.value.trim()) {
+        knownness = 'malformed_normalized_text';
+      } else {
+        value = valueRead.value;
+        knownness = 'observed_nonempty_string';
+      }
+    } else if (spec.kind === 'boolean') {
+      if (typeof valueRead.value !== 'boolean') {
+        knownness = 'malformed_normalized_boolean';
+      } else {
+        value = valueRead.value;
+        knownness = value ? 'observed_boolean_true' : 'observed_boolean_false';
+      }
+    } else if (spec.kind === 'string_array') {
+      if (!Array.isArray(valueRead.value)
+          || valueRead.value.some(item => typeof item !== 'string' || !item.trim())) {
+        knownness = 'malformed_normalized_string_array';
+      } else {
+        value = valueRead.value.slice();
+        knownness = value.length === 0 ? 'observed_empty_array' : 'observed_nonempty_array';
+      }
+    } else if (spec.kind === 'json') {
+      if (valueRead.value === null) {
+        knownness = 'explicit_null';
+      } else {
+        value = stableValue(valueRead.value);
+        knownness = Array.isArray(valueRead.value)
+          ? valueRead.value.length === 0 ? 'observed_empty_array' : 'observed_nonempty_array'
+          : isRecord(valueRead.value)
+            ? Object.keys(valueRead.value).length === 0 ? 'observed_empty_object' : 'observed_nonempty_object'
+            : 'observed_json_value';
+      }
+    }
+    fields[spec.field] = {
+      value,
+      knownness,
+      sourceField,
+      sourcePath,
+      temporalScope: 'current_same_response_actor_inventory',
+      evidenceClass: knownness.startsWith('observed_') ? 'observed_context' : 'unknown',
+      decisionEligible: false
+    };
+    projectedFieldNames.push(spec.field);
+  }
+
+  const knownSourceFields = new Set(SKILL_DESCRIPTOR_SOURCE_FIELDS);
+  const unmodeledSourceFields = [...sourcePresent]
+    .filter(field => !knownSourceFields.has(field))
+    .sort();
+  return {
+    schema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
+    descriptorSchema: descriptorSchema.value,
+    fields,
+    unmodeledSourceFields,
+    sourceFieldCount: sourcePresent.size,
+    sourcePath: 'me.skills[' + index + ']',
+    source: 'pvp_battle_state.php',
+    temporalScope: 'current_same_response_actor_inventory',
+    evidenceClass: 'observed_context',
+    decisionEligible: false,
+    serverActionAcceptance: 'not_established_by_skill_descriptor'
+  };
+}
+
 function normalizeCurrentActorSkillInventory(observation, {
   matchId,
   turnNo,
@@ -1659,6 +1837,13 @@ function normalizeCurrentActorSkillInventory(observation, {
     const name = readText('name');
     const targetType = readText('targetType');
     const panel = readText('panel');
+    const descriptorMetadataRead = ownField(skill, 'descriptorMetadata');
+    if (!descriptorMetadataRead.present || descriptorMetadataRead.status !== 'present') {
+      throw new TypeError('normalized controlled actor skill[' + index + '].descriptorMetadata is required');
+    }
+    const descriptorMetadata = normalizeCurrentActorSkillDescriptorMetadata(
+      descriptorMetadataRead.value, index
+    );
     const sourceFields = ownField(skill, 'sourceFieldsPresent');
     if (!sourceFields.present || sourceFields.status !== 'present' || !isRecord(sourceFields.value)) {
       throw new TypeError('normalized controlled actor skill[' + index + '].sourceFieldsPresent is required');
@@ -1707,7 +1892,8 @@ function normalizeCurrentActorSkillInventory(observation, {
           : 'observed_numeric'
       },
       isAdvanced: { value: isAdvanced.value, knownness: 'derived_from_current_skill_identity' },
-      sourceFieldsPresent
+      sourceFieldsPresent,
+      descriptorMetadata
     };
   });
   const safeEnvelope = {
@@ -1722,6 +1908,9 @@ function normalizeCurrentActorSkillInventory(observation, {
     lastLogId,
     actorUnitKey,
     actorSide,
+    descriptorProjectionSchema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
+    decisionEligible: false,
+    serverActionAcceptance: 'not_established_by_skill_descriptor',
     skills
   };
   return {
@@ -1732,10 +1921,13 @@ function normalizeCurrentActorSkillInventory(observation, {
     sourcePath: 'me.skills',
     temporalScope: 'current_same_response_actor_inventory',
     sourceFieldState: observation.sourceFieldState,
+    descriptorProjectionSchema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
     matchId: String(matchId),
     turnNo,
     observedAtLogId: lastLogId,
     actorRef: actorSide + ':' + actorUnitKey,
+    decisionEligible: false,
+    serverActionAcceptance: 'not_established_by_skill_descriptor',
     inventoryRevision: sha256(safeEnvelope),
     evidenceRef: 'live-response:' + String(matchId) + ':me.skills@last_log_id:' + lastLogId,
     skills
@@ -2119,7 +2311,13 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           requiresFullResource: { ...skill.requiresFullResource },
           advancedSkillId: { ...skill.advancedSkillId },
           isAdvanced: { ...skill.isAdvanced },
-          sourceFieldsPresent: { ...skill.sourceFieldsPresent }
+          sourceFieldsPresent: { ...skill.sourceFieldsPresent },
+          descriptorMetadata: {
+            ...skill.descriptorMetadata,
+            fields: Object.fromEntries(Object.entries(skill.descriptorMetadata.fields)
+              .map(([field, row]) => [field, { ...row, value: Array.isArray(row.value) ? row.value.slice() : row.value }])),
+            unmodeledSourceFields: skill.descriptorMetadata.unmodeledSourceFields.slice()
+          }
         }))
       };
       const actorProfiles = {
@@ -2225,7 +2423,13 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             resourceCost: fieldKnownnessForDigest(skill.resourceCost.knownness),
             requiresFullResource: fieldKnownnessForDigest(skill.requiresFullResource.knownness),
             advancedSkillId: fieldKnownnessForDigest(skill.advancedSkillId.knownness),
-            isAdvanced: fieldKnownnessForDigest(skill.isAdvanced.knownness)
+            isAdvanced: fieldKnownnessForDigest(skill.isAdvanced.knownness),
+            descriptorMetadata: {
+              schema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
+              fields: Object.fromEntries(Object.entries(skill.descriptorMetadata.fields)
+                .map(([field, row]) => [field, fieldKnownnessForDigest(row.knownness)])),
+              unmodeledSourceFields: skill.descriptorMetadata.unmodeledSourceFields.slice()
+            }
           }))
         },
         opponents: opponents.map((opponent, opponentIndex) => {
