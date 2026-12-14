@@ -1108,6 +1108,34 @@ async function main() {
                       rankRange:{best:2,worst:4}
                     }))
                   ]
+                },
+                multiWorldPlanner:{
+                  schema:'veyra.strategic_move.multi_world_policy_evaluation.r558.v2',
+                  aggregation:'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+                  probabilitiesAssigned:false,
+                  worldInventoryComplete:true,
+                  stateWorldCount:2,
+                  worldKnownness:[
+                    {worldId:'private-world-id-1',knownnessSha256:'a'.repeat(64)},
+                    {worldId:'private-world-id-2',knownnessSha256:'b'.repeat(64)}
+                  ],
+                  opponentPolicyCount:3,
+                  completedCellCount:6,
+                  expectedCellCount:6,
+                  candidateOutcomeCount:12,
+                  workBudget:{maxCells:256,maxCandidateOutcomes:131072,maxRootCandidates:512},
+                  gridComplete:true,
+                  missingCellKeys:[],
+                  horizonPlies:4,
+                  beliefProviderIdentity:{id:'private-provider-id',configSha256:'private-provider-config'},
+                  simulatorIdentity:{id:'private-simulator-id',configSha256:'private-simulator-config'},
+                  utilityEvaluatorIdentity:{id:'private-evaluator-id',configSha256:'private-evaluator-config'},
+                  recommendation:{
+                    status:'conditional_robust_candidate_over_enumerated_cells',
+                    candidateHandle:'candidate:99',
+                    liveSubmissionAuthorized:false,
+                    qualification:'private-qualification-detail'
+                  }
                 }
               },
               actorId:'private-actor-id',
@@ -1175,6 +1203,33 @@ async function main() {
     {status:'disabled',requestSent:false});
   assert.equal(diagnosticStatus.lastResult.reconciliation.status,'no_pending_submission');
   assert.equal(diagnosticStatus.lastResult.localStateReadAgeMs,175);
+  assert.deepEqual({...diagnosticStatus.lastResult.multiWorldAnalysis},{
+    schema:'r558_v2',
+    aggregation:'maximin_over_enumerated_cells',
+    probabilitiesAssigned:false,
+    worldInventoryComplete:true,
+    stateWorldCount:2,
+    knownnessDigestWorldCount:2,
+    opponentPolicyCount:3,
+    completedCellCount:6,
+    expectedCellCount:6,
+    candidateOutcomeCount:12,
+    gridComplete:true,
+    missingCellCount:0,
+    horizonPlies:4,
+    recommendationStatus:'conditional_robust_candidate',
+    qualification:'research_only_unqualified',
+    liveSubmissionAuthorized:false
+  },'the browser retains bounded R558 world/policy coverage without identities or recommendation handles');
+  const serializedMultiWorldDiagnostics=JSON.stringify(diagnosticStatus)+JSON.stringify(reportedDiagnostics);
+  for (const secret of ['private-world-id-1','private-world-id-2','private-provider-id',
+    'private-simulator-id','private-evaluator-id','private-provider-config',
+    'private-simulator-config','private-evaluator-config','private-qualification-detail',
+    'candidate:99','a'.repeat(64),'b'.repeat(64)]) {
+    assert.equal(serializedMultiWorldDiagnostics.includes(secret),false,
+      'multi-world browser diagnostics exclude raw identities, digests and candidate handles');
+  }
+  assert.equal(diagnosticStatus.lastResult.multiWorldAnalysis.liveSubmissionAuthorized,false);
   assert.deepEqual({...diagnosticStatus.lastResult.hypothesisAnalysis}, {
     status:'conditional_live_analysis',
     diagnosticCode:'not_observed',
