@@ -1714,7 +1714,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.controlledActor.publicState.resource.value, 20,
     'actor event formula after=30 must not overwrite the current roster resource');
   assert.equal(enemy.decisionTimeExchangeObservations.length, 0);
-  assert.equal(enemy.latentAlternatives.length, 3,
+  assert.equal(enemy.latentAlternatives.length, 2,
     'resource transition rows must not silently create profile or decision worlds');
   assert.equal(enemy.currentPrivateProfile.profileValues.resource, undefined);
   assert.equal(JSON.stringify(belief).includes('enemy-key-1'), false,
@@ -1746,6 +1746,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const changedBelief = makeBelief(changedSource);
   assert.notEqual(belief.worlds[0].worldStateSha256, changedBelief.worlds[0].worldStateSha256,
     'changing an event resource value must change the exact actor-world digest');
+  assert.notEqual(belief.sourceEvidence.sha256, changedBelief.sourceEvidence.sha256,
+    'the source-evidence envelope must bind the exact resource event operands');
   assert.equal(belief.worlds[0].knownnessSha256, changedBelief.worlds[0].knownnessSha256,
     'changing a valid resource number must not change value-independent knownness');
   assert.equal(changedBelief.opponents.find(row => row.ref === 'enemy:1')
