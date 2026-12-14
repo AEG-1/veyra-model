@@ -55,6 +55,7 @@ function battlePayload(effects, { present = true } = {}) {
     season_match: { id: 7001 },
     match_id: 7001,
     match: { match_id: 7001, turn_no: 4, ended: false },
+    last_log_id: 0,
     me: {
       user_id: 'viewer-1',
       in_match: true,
