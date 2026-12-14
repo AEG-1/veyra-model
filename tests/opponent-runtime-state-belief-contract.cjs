@@ -942,6 +942,7 @@ function makeBelief(source, options = {}) {
   assert.equal(world.worldState.teammates.length, 4);
   assert.equal(world.worldState.engineRosterProjection.actors.length, 10);
   assert.equal(world.worldState.engineRosterProjection.rosterShape.actorCount, 10);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.actorCount, 10);
   assert.equal(world.worldState.engineRosterProjection.rosterShape.allyCount, 5);
   assert.equal(world.worldState.engineRosterProjection.rosterShape.enemyCount, 5);
   assert.equal(world.worldState.engineRosterProjection.supportedNativeShape, true);
