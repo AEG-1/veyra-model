@@ -913,16 +913,17 @@ for (const configure of [
         }
       }
     });
-    assert.deepEqual(builderCalls, [4],
-      'the complete four-recipient Aegis set reaches the global scenario-count guard');
+    assert.deepEqual(builderCalls, [5],
+      'four recipient lifecycle groups plus the shared two-option allocation-policy group reach the global scenario-count guard');
     assert.equal(oversizedAegisSet, null,
       '81 complete worlds are refused rather than truncating one eligible Aegis recipient');
   }
 
   // Six unresolved Aegis recipients (three on each side) each have two
-  // remaining-clock alternatives after one protector-owned action. The full
-  // set is exactly 64 worlds; the default five-recipient session bound must
-  // withhold ranking rather than evicting one recipient and scoring 32.
+  // remaining-clock alternatives after one protector-owned action. The global
+  // two-policy allocation axis would produce 128 worlds; the default
+  // five-recipient session bound withholds ranking before any prefix or
+  // selected-recipient subset can be scored.
   {
     const sixRecipientRoster = [
       { id: 'paladin-1', side: 'ally', position: 1, hp: 100, alive: true },
