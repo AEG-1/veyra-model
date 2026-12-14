@@ -149,7 +149,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.5.0');
+  assert.equal(belief.provider.version, '1.6.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -251,6 +251,51 @@ function makeBelief(source, options = {}) {
     row.path === 'pet.identity' && row.valueKnownness === 'explicit_unknown_null'));
   assert.equal(world.knownnessMap.controlledActorLoadoutRevision,
     'not_exposed_in_current_source_contract');
+
+  const directStatSource = payload();
+  Object.assign(directStatSource.teams.enemy.players_by_num['1'], {
+    attack_core: 140, attack_core_base: 130, attack_core_effective: 135,
+    equipment_attack: 26, equipment_attack_base: 22,
+    defense_core: 72, defense_core_base: 68, defense_core_effective: 70,
+    equipment_defense: 12, equipment_defense_base: 10,
+    pet_attack: 18, pet_attack_raw_total: 20, pet_attack_contribution: 15,
+    pet_defense: 0, pet_defense_raw_total: 0, pet_defense_contribution: 0
+  });
+  const directStatBelief = makeBelief(directStatSource);
+  const directStatEnemy = directStatBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.equal(directStatEnemy.directCombatStatObservations.length, 16);
+  const directStatByName = new Map(directStatEnemy.directCombatStatObservations
+    .map(row => [row.field, row]));
+  assert.equal(directStatByName.get('attack_core_effective').value, 135);
+  assert.equal(directStatByName.get('attack_core_effective').sourcePath,
+    'teams.enemy.players_by_num.1.attack_core_effective');
+  assert.equal(directStatByName.get('pet_defense_contribution').value, 0);
+  assert.equal(directStatByName.get('pet_defense_contribution').knownness, 'observed_numeric_zero');
+  assert.equal(directStatByName.get('equipment_attack_base').value, 22);
+  assert.equal(directStatByName.get('equipment_attack_base').temporalScope,
+    'current_same_response_roster');
+  assert.equal(directStatEnemy.currentPrivateProfile.channels.attackCore.value, 135,
+    'only established Engine profile fields feed the current profile');
+  const directWorldEnemy = directStatBelief.worlds[0].worldState.opponents
+    .find(row => row.unitRef === 'enemy:1');
+  assert.equal(directWorldEnemy.directCombatStatObservations.length, 16);
+  assert.equal(directWorldEnemy.directCombatStatObservations.find(row =>
+    row.field === 'equipment_attack_base').value, 22);
+  const directKnownness = directStatBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').directCombatStats;
+  assert.equal(directKnownness.length, 16);
+  assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
+    'observed_numeric_zero');
+
+  const alternateDirectStatSource = structuredClone(directStatSource);
+  alternateDirectStatSource.teams.enemy.players_by_num['1'].equipment_attack_base = 23;
+  const alternateDirectStatBelief = makeBelief(alternateDirectStatSource);
+  assert.notEqual(directStatBelief.worlds[0].worldStateSha256,
+    alternateDirectStatBelief.worlds[0].worldStateSha256,
+    'an observed direct stat outside the current Engine profile subset still changes the state-world identity');
+  assert.equal(directStatBelief.worlds[0].knownnessSha256,
+    alternateDirectStatBelief.worlds[0].knownnessSha256,
+    'changing a present direct stat value does not change field knownness');
 
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
