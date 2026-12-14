@@ -1676,7 +1676,7 @@ function tickFrostfireWhenDue(unit) {
     const record = slot.value;
     // Capture every own data descriptor once. An active row Proxy's [[Set]]
     // trap is never used to consume its clocks; the tick replaces the row with
-    // a plain data snapshot after the damage event has succeeded.
+    // a plain data snapshot before the first HP mutation.
     const snapshot = snapshotFrostfireRecord(record, index);
     records.push(record);
     counterSnapshots.push(snapshot);
