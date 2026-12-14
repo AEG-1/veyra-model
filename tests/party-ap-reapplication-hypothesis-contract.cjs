@@ -210,7 +210,7 @@ assert.equal(hostileProxyGetCalls, 0,
   'baseline descriptor validation must not fall back to ordinary property reads');
 
 const set = buildPartyApHypotheses(baseline);
-assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
+assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1.1.0');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.hiddenStateSet.probabilitiesAssigned, false);
 assert.equal(set.coverage.hypothesisGroupCount, 1);
@@ -274,7 +274,7 @@ assert.equal(LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
 }), null, 'an explicitly inactive Party AP ledger does not generate reapplication worlds');
 const incompletePartyApRoster = structuredClone(baseline);
 delete incompletePartyApRoster[2].partyArmorPenApplierId;
-assert.equal(LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+const incompletePartyApSet = LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
   matchId: 818,
   turnNo: 2,
   actorId: 'ally-2',
@@ -282,7 +282,24 @@ assert.equal(LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
   nativeIdToBattleKey,
   eventEvidence: liveEventEvidence,
   decisionModule: LiveHypothesis
-}), null, 'an incomplete Party AP ledger must not be defaulted into a reapplication baseline');
+});
+assert.ok(incompletePartyApSet,
+  'an incomplete Party AP baseline remains visible even when no other mechanic group is present');
+assert.equal(incompletePartyApSet.coverage.mechanicCoverageComplete, false,
+  'unknown Party AP source state must not be reported as complete mechanic coverage');
+assert.equal(incompletePartyApSet.coverage.unmodeledMechanics.length, 1);
+assert.equal(incompletePartyApSet.coverage.unmodeledMechanics[0].mechanic, 'Party AP reapplication');
+assert.equal(incompletePartyApSet.coverage.unmodeledMechanics[0].disposition,
+  'current_roster_baseline_unresolved');
+assert.deepEqual(incompletePartyApSet.coverage.unmodeledMechanics[0].eventLogIds, [],
+  'roster-only uncertainty must not be attributed to an unrelated combat log row');
+assert.ok(incompletePartyApSet.coverage.unmodeledMechanics[0].baselineSourcePaths.includes(
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId'));
+assert.deepEqual(incompletePartyApSet.coverage.unmodeledMechanics[0].evidenceRefs, [
+  'live-response:818:turn:2:roster'
+]);
+assert.equal(incompletePartyApSet.scenarios.length, 1,
+  'an unmodeled Party AP baseline permits only the diagnostic baseline scenario');
 
 const legalAction = makeLegalAction();
 const scenariosByPolicy = new Map();
