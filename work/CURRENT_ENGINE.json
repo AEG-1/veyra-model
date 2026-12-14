@@ -40,7 +40,7 @@
         "sha256": "8b748c8998ed5bd88cb38b701c7e365855d1e991fdfd32dc158c6844b5f8f759"
       }
     },
-    "registeredModules": 76,
+    "registeredModules": 77,
     "moduleRegistry": "build/module-registry.json",
     "sourceVerificationCommand": "npm run verify:source",
     "outputs": {
@@ -51,8 +51,8 @@
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
-        "bytes": 1616381,
-        "sha256": "2f81a0f581a9026c537a5e1298bf9ebe34e7bf619bdf543659df50b6cfcce7db",
+        "bytes": 1690589,
+        "sha256": "91ccee2c1878e37acf50bef4a802e2ccbcade9ef58c55db728fc32509811496e",
         "format": "browser_iife",
         "nodeBuiltins": false,
         "trainingPipelineIncluded": false,
@@ -62,8 +62,8 @@
       },
       "headlessRuntime": {
         "path": "dist/veyra-headless-runtime-r508.cjs",
-        "bytes": 2156796,
-        "sha256": "ec9e90e9bce9f57c9c5cee96eedcfd7a72284c63a6c674cc869f30bbbc55ca48",
+        "bytes": 2231004,
+        "sha256": "1e05472748a6d03cf4b505040f6fedc702e3deb3a1c7d9031a3ee27892537341",
         "format": "node_commonjs",
         "trainingPipelineIncluded": true,
         "offlineSelfPlayIncluded": true
