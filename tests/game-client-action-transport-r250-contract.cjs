@@ -5002,24 +5002,90 @@ async function main() {
       currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
     }
   );
-  assert.deepEqual(currentViewerLegalActions, [],
-    'the full R553 current-viewer provider must not emit a Heal action without an event-time pre-Poison multiplier');
-  const currentViewerHealDisposition = currentViewerLegalActions._nativeDecisionMetadata
-    .skillDispositionReport.find(row => row.skillName === 'Heal');
-  assert.equal(currentViewerHealDisposition?.status, 'unresolved');
-  assert.equal(currentViewerHealDisposition?.reasonCode, 'action_envelope_input_unknown');
-  assert.equal(currentViewerHealDisposition?.legalActionCount, 0);
-  assert.deepEqual(currentViewerHealDisposition?.unresolvedInputs, [
+  assert.equal(currentViewerLegalActions.length, 1,
+    'the complete R553 provider retains the independently legal self-Heal candidate');
+  const currentViewerHealAction = currentViewerLegalActions[0];
+  assert.equal(currentViewerHealAction.skill.name, 'Heal');
+  assert.equal(String(currentViewerHealAction.targetId), String(currentGetHealActor.id));
+  assert.equal(currentViewerHealAction.outcomeStatus, 'unresolved');
+  assert.equal(currentViewerHealAction.outcomeReasonCode, 'heal_multiplier_incomplete');
+  assert.deepEqual(currentViewerHealAction.outcomeUnresolvedInputs, [
     'eventTimeHealMultiplier',
     'healMultiplierCompleteness',
     'healMultiplierSourceEvidence',
     'healMultiplierStagePrePoison'
   ]);
-  assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.reasonCode,
-    'action_envelope_input_unknown');
-  assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.targetId,
-    currentGetHealActor.id,
-    'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
+  assert.equal(Object.hasOwn(currentViewerHealAction, 'healMultiplier'), false,
+    'a retained candidate must not invent or default its unknown effect multiplier');
+  assert.ok(currentViewerHealAction.legalityEvidence.availabilityGates);
+  assert.equal(currentViewerHealAction.legalityEvidence.tokenCost.readiness.status, 'affordable');
+  const currentViewerHealDisposition = currentViewerLegalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Heal');
+  assert.equal(currentViewerHealDisposition?.status, 'legal_candidates_outcome_unresolved');
+  assert.equal(currentViewerHealDisposition?.reasonCode, 'heal_multiplier_incomplete');
+  assert.equal(currentViewerHealDisposition?.legalActionCount, 1);
+  assert.equal(currentViewerHealDisposition?.targetCandidateCount, 1);
+  assert.equal(currentViewerHealDisposition?.outcomeStatus, 'unresolved');
+  assert.deepEqual(currentViewerHealDisposition?.outcomeUnresolvedInputs,
+    currentViewerHealAction.outcomeUnresolvedInputs);
+  assert.deepEqual(currentViewerHealDisposition?.envelopeRejections, [],
+    'outcome incompleteness does not masquerade as a candidate-legality rejection');
+
+  // The live selector must preserve the candidate but withhold a choice:
+  // neither the native Heal resolver nor a value-model feature callback may
+  // evaluate an HP delta using an invented multiplier.
+  let healResolverCalls = 0;
+  const healDecision = StrategicPolicyRuntime.chooseMechanicsMove({
+    state: { combatants: currentGetHealBridge.roster },
+    actorId: currentGetHealBridge.actorId,
+    legalActions: currentViewerLegalActions,
+    actionResolvers: { Heal: () => { healResolverCalls += 1; throw new Error('unresolved Heal must not be simulated'); } },
+    luckSamples: 0
+  });
+  assert.equal(healDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(healDecision.chosenAction, null);
+  assert.equal(healDecision.chosenScore, null);
+  assert.equal(healDecision.rankedActions.length, 1);
+  assert.equal(healDecision.rankedActions[0].decisionScore, null);
+  assert.equal(healDecision.rankedActions[0].decisionBasis, 'unresolved_action_outcome');
+  assert.deepEqual(healDecision.selectionBlockers[0].unresolvedInputs,
+    currentViewerHealAction.outcomeUnresolvedInputs);
+  assert.equal(healResolverCalls, 0,
+    'strategy must not call the maintained Heal resolver without its source-backed pre-Poison multiplier');
+
+  // Exercise the same candidate and abstention through the one-turn transport.
+  // Candidate completeness is still visible, but the transport returns before
+  // fingerprint/submission, even if a submit seam is supplied by the caller.
+  let healSubmitCalls = 0;
+  const healTransportResult = await actionTransport.runGameClientEngineTurn({
+    payload: currentGetHealPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    matchId: 7001,
+    lastLogId: 12,
+    sinceLogId: 12,
+    expectedTurnNo: currentGetHealState.match.turnNo,
+    engineInputProvider: ({ payload, pageUserId, myBattleSide }) =>
+      gameClientState.buildGameClientNativeEngineInput({ payload, pageUserId, myBattleSide }),
+    legalActionsProvider(roster, actorId, context) {
+      return currentViewerLegalProvider(roster, actorId, context);
+    },
+    chooseMove: input => StrategicPolicyRuntime.chooseMechanicsMove({ ...input, luckSamples: 0 }),
+    transport: {
+      async submit() {
+        healSubmitCalls += 1;
+        throw new Error('unresolved Heal outcome must be withheld before submit()');
+      }
+    }
+  });
+  assert.equal(healTransportResult.status, 'shadow_only');
+  assert.equal(healTransportResult.legalActionCount, 1);
+  assert.equal(healTransportResult.candidateSetCoverage?.status, 'complete_for_current_viewer_inventory');
+  assert.equal(healTransportResult.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(healTransportResult.chosenAction, null);
+  assert.equal(healTransportResult.submission.requestSent, false);
+  assert.equal(healTransportResult.submission.status, 'disabled');
+  assert.equal(healSubmitCalls, 0);
 
   // Exercise the maintained one-turn runner through the complete current-viewer
   // stack on a synthetic 5v5 state. This proves implementation wiring and
