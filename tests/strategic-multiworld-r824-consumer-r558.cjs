@@ -437,7 +437,7 @@ const originalReceipt = originalReceiptEntry.outcome.continuationReceipt;
 // consumer must therefore verify that its caller-supplied candidate array still
 // reproduces the decision point's complete ordered candidate-set digest.
 const receiptCandidateHandle = originalReceipt.rootCandidate.candidateHandle;
-assert.match(receiptCandidateHandle, /^candidate:\\d+$/);
+assert.match(receiptCandidateHandle, /^candidate:\d+$/);
 const receiptCandidateIndex = Number(receiptCandidateHandle.slice('candidate:'.length));
 assert.ok(receiptCandidateIndex >= 0 && receiptCandidateIndex < rootCandidates.length);
 const alteredVerifiedRootActions = rootCandidates.map((action, index) =>
