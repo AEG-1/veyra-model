@@ -2184,7 +2184,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     if (nonSampledReason != null) {
       applied = { status: 'trigger_eligibility_unknown_no_sample', reason: nonSampledReason, sampled: false };
     } else if (out.triggered === true && !evaded && procTarget.alive) {
-      if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { turns: procTarget.poisonTurns }; }
+      if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { status: 'applied', turns: procTarget.poisonTurns }; }
       else if (proc.effect === 'frostfire') {
         let rate = proc.rate;
         let rateProfile = null;
@@ -2208,6 +2208,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         else if (!(totalDamage > 0)) applied = { status: 'no_frostfire_damage', damageBasis,
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
         else applied = { ...addFrostfire(procTarget, totalDamage, proc.duration ?? 2),
+          status: 'applied',
           rate: rate ?? null,
           rateSource: proc.totalDamage != null ? 'explicit_total' : (proc.rate != null ? 'explicit' : 'current_loadout_confirmed_unit_profile'),
           damageBasis: proc.totalDamage != null ? 'explicit_total' : damageBasis,
@@ -2233,9 +2234,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Apply Oathshield before Stun so a rejected shield transition cannot
         // leave a partially applied Stun status.
         addStun(procTarget, stunInput.duration);
-        applied = { turns: procTarget.stunTurns };
+        applied = { status: 'applied', turns: procTarget.stunTurns };
         if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
-      } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
+      } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { status: 'applied', stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {
         // Mana Shield's amount helper requires an explicitly supplied
         // coreAttackUsed operand. Do not replace that event-time input with the
@@ -2270,11 +2271,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           applied = activateManaShield(procTarget, coreAttackUsed, rate, flatBonus);
         }
       } else if (proc.effect === 'crit_curse') {
-        applied = applyCritCurse(procTarget, { chancePenalty: proc.chancePenalty ?? 0.30,
-          damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse' });
+        applied = { status: 'applied', ...applyCritCurse(procTarget, {
+          chancePenalty: proc.chancePenalty ?? 0.30,
+          damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse'
+        }) };
       } else if (proc.effect === 'varkhoryn_curse') {
-        applied = applyVarkhorynCurse(procTarget, { curse: proc.curse ?? null,
+        const curseOutcome = applyVarkhorynCurse(procTarget, { curse: proc.curse ?? null,
           turns: proc.duration ?? 1, source: proc.source || 'Varkhoryn' });
+        applied = curseOutcome.applied === true
+          ? { status: 'applied', ...curseOutcome } : curseOutcome;
       } else if (proc.effect === 'varkhoryn_crit_curse') {
         applied = { status: 'varkhoryn_outcome_required', effect: proc.effect };
       } else applied = { status: 'unsupported_proc_effect', effect: proc.effect || null };
