@@ -7877,6 +7877,18 @@ async function main() {
     assert.ok(statusEvent,
       'the R246 Judgment Seal status event must survive the R245 sanitized projection');
     assert.equal(statusEvent.effect, 'Judgment Seal');
+    assert.equal(statusEvent.source, 'pvp_battle_state.php');
+    assert.equal(statusEvent.kind, 'status');
+    assert.equal(statusEvent.matchId, 7001);
+    assert.equal(statusEvent.logId, 13);
+    assert.deepEqual(statusEvent.actor, { key: 'ally:1', side: 'ally' });
+    assert.deepEqual(statusEvent.target, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(statusEvent.effectSource, {
+      status: 'single_field',
+      field: 'effect',
+      fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    });
     assert.equal(statusEvent.durationFullTurns, 1,
       'positive event duration is preserved as an observation, not a remaining-turn clock');
     assert.deepEqual(statusEvent.durationFullTurnsSource, {
