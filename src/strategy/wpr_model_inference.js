@@ -253,6 +253,10 @@ function validateWprModel(model) {
     policyIdentity: Object.freeze(policyIdentity),
     simulatorVersion,
     featureNames: Object.freeze(model.featureNames.slice()),
+    trainingInitialStateClusters: Object.freeze(clusters.slice().sort()),
+    trainingInitialStateHashes: Object.freeze(hashes.map(value => value.toLowerCase()).sort()),
+    trainingRootIdentities: rootIdentities ? Object.freeze(rootIdentities.map(row => Object.freeze({ ...row }))) : null,
+    trainerOptions: trainerOptions ? Object.freeze({ ...trainerOptions }) : null,
     featureProviderIdentity: provider.identity,
     featureProviderIdentitySha256: provider.identitySha256
   });
@@ -405,6 +409,13 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
         calibration.trainingInitialStateHashes.map(value => value.toLowerCase()).sort())) {
     fail('WPR calibration training roots do not reconcile to clusters/hashes', 'WPR_RUNTIME_CALIBRATION_PROVENANCE_INVALID');
   }
+  if (!same(calibration.trainingClusters.slice().sort(), modelIdentity.trainingInitialStateClusters)
+      || !same(calibration.trainingInitialStateHashes.map(value => value.toLowerCase()).sort(),
+        modelIdentity.trainingInitialStateHashes)
+      || !same(trainingRoots, modelIdentity.trainingRootIdentities)) {
+    fail('WPR calibration training roots differ from the model training population',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_MISMATCH');
+  }
   const provider = validateFeatureProviderIdentity(
     calibration.rolloutFeatureProviderIdentity, calibration.rolloutFeatureProviderIdentitySha256,
     'calibration.rolloutFeatureProviderIdentity'
@@ -457,12 +468,47 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
     'calibration.modelBinding.rolloutFeatureProviderIdentity'
   );
   if (bindingProvider.identitySha256 !== modelIdentity.featureProviderIdentitySha256
-      || !same(bindingProvider.identity, modelIdentity.featureProviderIdentity)) {
+      || !same(bindingProvider.identity, modelIdentity.featureProviderIdentity)
+      || sha(binding.rolloutFeatureProviderIdentitySha256, 'calibration.modelBinding.rolloutFeatureProviderIdentitySha256')
+        !== modelIdentity.featureProviderIdentitySha256) {
     fail('WPR calibration model binding feature provider differs from the model', 'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
   }
-  if (sha(binding.trainerOptionsSha256, 'calibration.modelBinding.trainerOptionsSha256')
-      !== sha256Hex(binding.trainerOptions)) {
-    fail('WPR calibration model binding trainer options digest mismatch', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  if (sha(binding.trainingRootIdentitiesSha256, 'calibration.modelBinding.trainingRootIdentitiesSha256')
+        !== sha256Hex(binding.trainingRootIdentities)
+      || sha(binding.featureNamesSha256, 'calibration.modelBinding.featureNamesSha256')
+        !== sha256Hex(binding.featureNames)
+      || sha(binding.trainerOptionsSha256, 'calibration.modelBinding.trainerOptionsSha256')
+        !== sha256Hex(binding.trainerOptions)
+      || sha(binding.foldAssignmentsSha256, 'calibration.modelBinding.foldAssignmentsSha256')
+        !== sha256Hex(binding.foldAssignments)) {
+    fail('WPR calibration model-binding component digest mismatch', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  if (!same(binding.trainingInitialStateClusters.slice().sort(), modelIdentity.trainingInitialStateClusters)
+      || !same(binding.trainingInitialStateHashes.map(value => value.toLowerCase()).sort(),
+        modelIdentity.trainingInitialStateHashes)
+      || !same(binding.trainingRootIdentities, modelIdentity.trainingRootIdentities)
+      || (modelIdentity.trainerOptions && !same(binding.trainerOptions, modelIdentity.trainerOptions))) {
+    fail('WPR calibration model-binding training provenance differs from the model',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_MISMATCH');
+  }
+  const evaluatorIdentity = binding.evaluatorIdentity;
+  if (!isRecord(evaluatorIdentity)
+      || evaluatorIdentity.schema !== 'veyra.r369.wpr_calibration_evaluator_identity.v2'
+      || evaluatorIdentity.id !== 'engine_learning_pipeline.r369.cross_fitted_wpr_calibration'
+      || evaluatorIdentity.version !== 2
+      || !/^[a-f0-9]{64}$/i.test(evaluatorIdentity.implementationSha256 || '')
+      || !/^[a-f0-9]{64}$/i.test(evaluatorIdentity.identitySha256 || '')) {
+    fail('WPR calibration evaluator implementation identity is invalid',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  if (!Array.isArray(binding.foldAssignments)
+      || binding.foldAssignments.some(row => !isRecord(row)
+        || !modelIdentity.trainingInitialStateClusters.includes(row.cluster)
+        || !Number.isSafeInteger(row.foldIndex) || row.foldIndex < 0 || row.foldIndex >= binding.foldCount)
+      || new Set(binding.foldAssignments.map(row => row.cluster)).size !== modelIdentity.trainingInitialStateClusters.length
+      || binding.foldAssignments.length !== modelIdentity.trainingInitialStateClusters.length) {
+    fail('WPR calibration fold assignments do not cover the exact training clusters',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
   }
   const modelBindingCore = { ...binding };
   delete modelBindingCore.bindingSha256;
