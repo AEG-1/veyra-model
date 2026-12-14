@@ -5,8 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
-const runtime = require('../dist/veyra-headless-runtime-r508.cjs');
-const inference = runtime.wprModelInference;
+const inference = global.__require('src/strategy/wpr_model_inference.js');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
 assert.equal(typeof inference.evaluateWprConditionalWorldMatrix, 'function');
