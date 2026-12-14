@@ -1,6 +1,7 @@
 name: VEYRA active issue comment retention
 
 on:
+  workflow_dispatch:
   schedule:
     - cron: '17 * * * *'
 
@@ -14,7 +15,7 @@ concurrency:
 
 jobs:
   retain-active-work-context:
-    if: ${{ github.repository == 'AEG-1/veyra-model' }}
+    if: ${{ github.repository == 'AEG-1/veyra-model' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
