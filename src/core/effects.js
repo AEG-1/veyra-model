@@ -515,10 +515,6 @@ function prepareAegisProtectionStateWrite(recipient, links) {
   return () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
 }
 
-function writeAegisProtectionState(recipient, links) {
-  prepareAegisProtectionStateWrite(recipient, links)();
-}
-
 /** Apply or refresh exactly one protector→recipient relation. */
 function readOwnAegisProtectionOption(options) {
   if (options === null || typeof options !== 'object' || Array.isArray(options)) {
@@ -4585,7 +4581,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState,

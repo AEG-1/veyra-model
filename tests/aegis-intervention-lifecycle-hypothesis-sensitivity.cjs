@@ -263,14 +263,6 @@ function resolveAegisCast(world) {
   });
 }
 
-function resolveAegisCast(world) {
-  return resolveEngineAction(world, world.protector, world.enemyOne, AEGIS, {
-    turnBonus: aegisAction.turnBonus,
-    resourceTransition: structuredClone(aegisAction.resourceTransition),
-    riderOutcomes: structuredClone(aegisAction.riderOutcomes)
-  });
-}
-
 {
   // structuredClone normalizes property descriptors. The old Engine preview
   // therefore accepted this later read-only destination, wrote the first
