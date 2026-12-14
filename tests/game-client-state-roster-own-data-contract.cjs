@@ -8,6 +8,8 @@ const path = require('node:path');
 global.__require = id => require(path.resolve(__dirname, '..', id));
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const currentViewerSkillDescriptorMetadata = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
+const currentViewerTargetProvider = require('../src/actions/current_viewer_target_provider.js');
 
 function battlePayload() {
   return {
@@ -1103,6 +1105,310 @@ for (const [field, inheritedValue] of [
       && error.valueType === 'reflection_error'
   );
   assert.equal(thrownCodeReads, 0);
+}
+
+// Optional prior-Revive shield state is captured from the exact response
+// through own data descriptors. It is not synthesized when absent, inherited
+// or accessor-backed, and malformed values retain their source classification.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.reviveShieldAmount = 0;
+  enemyRow.reviveShieldTurns = 2;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'number_zero');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_positive');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.reviveShieldAmount, 0);
+  assert.equal(nativeEnemy.reviveShieldTurns, 2);
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
+}
+
+// Omission and inherited properties remain distinguishable. The native bridge
+// never copies inherited values or turns an absent shield clock into zero.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(enemyRow));
+  Object.defineProperties(inheritedPrototype, {
+    reviveShieldAmount: { configurable: true, enumerable: true, value: 0 },
+    reviveShieldTurns: { configurable: true, enumerable: true, value: 2 }
+  });
+  Object.setPrototypeOf(enemyRow, inheritedPrototype);
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'inherited');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'inherited');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'inherited');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'inherited');
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldAmount'), false);
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldTurns'), false);
+}
+
+// Own accessors are classified without invoking either getter. A valid sibling
+// field is retained, but the accessor-backed value remains absent on Engine input.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const calls = { amount: 0, turns: 0 };
+  Object.defineProperty(enemyRow, 'reviveShieldAmount', {
+    configurable: true, enumerable: true,
+    get() { calls.amount += 1; return 0; }
+  });
+  enemyRow.reviveShieldTurns = 0;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'accessor');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_zero');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'accessor');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_zero');
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldAmount'), false);
+  assert.equal(nativeEnemy.reviveShieldTurns, 0);
+  assert.deepEqual(calls, { amount: 0, turns: 0 });
+}
+
+// A changing Proxy descriptor must not split R244's source-type proof from
+// the value copied into the Native Engine roster. The native bridge consumes
+// the exact first-read sidecar snapshot and never reflects these fields again.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const descriptorReads = { amount: 0, turns: 0 };
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'reviveShieldAmount') {
+        descriptorReads.amount += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads.amount === 1 ? 0 : 50
+        };
+      }
+      if (key === 'reviveShieldTurns') {
+        descriptorReads.turns += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads.turns === 1 ? 0 : 3
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual(descriptorReads, { amount: 1, turns: 1 },
+    'R244 captures each optional Revive descriptor exactly once');
+  assert.equal(nativeEnemy.reviveShieldAmount, 0,
+    'Native uses the first observed amount, not a later descriptor value');
+  assert.equal(nativeEnemy.reviveShieldTurns, 0,
+    'Native uses the first observed clock, not a later descriptor value');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_zero');
+}
+
+// Malformed own-data values are preserved without coercion so R423 and the
+// native Revive preflight can distinguish them from explicit numeric zero.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.reviveShieldAmount = '0';
+  enemyRow.reviveShieldTurns = 1.5;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'nonempty_string');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_positive');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.reviveShieldAmount, '0');
+  assert.equal(nativeEnemy.reviveShieldTurns, 1.5);
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'nonempty_string');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
+}
+
+// An exhaustive empty same-side defeated-target partition is complete even
+// when no prior Revive shield amount/clock values exist: there is no candidate
+// whose regrant state must be resolved. Living recipients remain excluded.
+{
+  const payload = battlePayload();
+  payload.me.skills = [{
+    id: 'live-revive-empty',
+    name: 'Revive',
+    type: 'revive',
+    target: 'ally_dead',
+    cost: 10,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const rootConstruction = {
+    matchId: state.match.matchId,
+    lastLogId: state.stream.lastLogId,
+    turnNo: state.match.turnNo,
+    actorBattleKey: state.turn.key,
+    viewerUserId: state.me.userId,
+    viewerSide: state.turn.side
+  };
+  const descriptorBinding = currentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    ...rootConstruction,
+    pageUserId: 'u-1',
+    pageUserIdType: typeof 'u-1',
+    skills: state.me.skills
+  });
+  const providerContext = {
+    ...bridge.context,
+    gameClientState: payload,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: bridge.actorBattleKey,
+    gameClientActorId: bridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1',
+    gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+    gameClientIsSoloBattle: true,
+    rootConstruction,
+    currentViewerSkillDescriptorBinding: descriptorBinding
+  };
+  const targetProvider = currentViewerTargetProvider.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding:
+      currentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetSet = targetProvider({
+    roster: bridge.roster,
+    actor: bridge.roster.find(unit => unit.id === bridge.actorId),
+    skill: { name: 'Revive', kind: 'revive' },
+    context: {
+      ...providerContext,
+      runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+    }
+  });
+
+  assert.equal(targetSet.complete, true,
+    'the complete same-response roster proves that no defeated same-side recipient exists');
+  assert.deepEqual(targetSet.targets, [],
+    'an empty ally_dead partition must not manufacture a Revive candidate');
+  assert.deepEqual(targetSet.coverage.eligibleUnitIds, [],
+    'no defeated recipient is classified as eligible');
+  assert.deepEqual(targetSet.coverage.evaluatedUnitIds.slice().sort(),
+    bridge.roster.map(unit => unit.id).sort(),
+    'the empty partition still evaluates the full Engine roster');
+  assert.equal(targetSet.coverage.excludedUnits.length, bridge.roster.length,
+    'every roster member remains explicitly excluded from the empty Revive set');
+  assert.equal(targetSet.coverage.excludedUnits.find(row =>
+    row.unitId === bridge.actorId)?.reason, 'not_defeated');
+  assert.equal(targetSet.coverage.excludedUnits.some(row => row.reason === 'wrong_side'), true);
+  assert.equal(Object.hasOwn(targetSet, 'status'), false,
+    'missing prior shield values are not reported when no defeated recipient exists');
+  assert.equal(targetSet.reviveRecipientStateProjection.completeness, 'incomplete',
+    'the separate diagnostic projection remains incomplete for any absent shield fields and does not become an R489 receipt');
+}
+
+// Once a defeated same-side recipient exists, both prior Revive shield values
+// are required. Missing amount and owner-turn clock remain distinct blockers.
+{
+  const payload = battlePayload();
+  payload.teams.ally.players_by_num['2'] = {
+    key: 'ally:2', alive: false, hp: 0, hp_max: 100, shield: 0
+  };
+  payload.teams.enemy.players_by_num['1'].hp_max = 100;
+  payload.me.skills = [{
+    id: 'live-revive-dead',
+    name: 'Revive',
+    type: 'revive',
+    target: 'ally_dead',
+    cost: 10,
+    resource_cost: 0,
+    requires_full_resource: 0
+  }];
+  const state = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  const rootConstruction = {
+    matchId: state.match.matchId,
+    lastLogId: state.stream.lastLogId,
+    turnNo: state.match.turnNo,
+    actorBattleKey: state.turn.key,
+    viewerUserId: state.me.userId,
+    viewerSide: state.turn.side
+  };
+  const descriptorBinding = currentViewerSkillDescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    ...rootConstruction,
+    pageUserId: 'u-1',
+    pageUserIdType: typeof 'u-1',
+    skills: state.me.skills
+  });
+  const targetProvider = currentViewerTargetProvider.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding:
+      currentViewerSkillDescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetSet = targetProvider({
+    roster: bridge.roster,
+    actor: bridge.roster.find(unit => unit.id === bridge.actorId),
+    skill: { name: 'Revive', kind: 'revive' },
+    context: {
+      ...bridge.context,
+      gameClientState: payload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridge.actorBattleKey,
+      gameClientActorId: bridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: false,
+      rootConstruction,
+      currentViewerSkillDescriptorBinding: descriptorBinding,
+      runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
+    }
+  });
+  assert.equal(targetSet.status, 'unresolved');
+  assert.deepEqual(targetSet.unresolvedInputs, [
+    'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
+  ], 'a defeated target preserves both missing prior-state blockers');
 }
 
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');

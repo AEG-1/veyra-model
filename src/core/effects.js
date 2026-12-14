@@ -1967,46 +1967,225 @@ function chaosRecoveryTick(owner, rate = null, options = {}) {
   return events.length <= 1 ? (events[0] || null) : events;
 }
 
+function witchHuntFieldError(field, reason) {
+  const error = new TypeError('Witch Hunt requires an own, valid data field before owner-turn mutation');
+  error.code = field === 'witchMarks'
+    ? 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+    : 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function readWitchHuntOwnData(target, field, { writable = false } = {}) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(target, field);
+  } catch (_reflectionError) {
+    witchHuntFieldError(field, 'reflection_failure');
+  }
+  if (!descriptor) witchHuntFieldError(field, 'missing_own_data');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    witchHuntFieldError(field, 'accessor');
+  }
+  if (writable && descriptor.writable !== true) {
+    witchHuntFieldError(field, 'not_writable');
+  }
+  return { value: descriptor.value, descriptor };
+}
+
+function readWitchHuntOptionalOwnData(target, field) {
+  let descriptor;
+  try { descriptor = Object.getOwnPropertyDescriptor(target, field); }
+  catch (_reflectionError) { witchHuntFieldError(field, 'reflection_failure'); }
+  if (!descriptor) {
+    let inherited;
+    try { inherited = field in target; }
+    catch (_reflectionError) { witchHuntFieldError(field, 'reflection_failure'); }
+    if (inherited) witchHuntFieldError(field, 'inherited_value');
+    return undefined;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    witchHuntFieldError(field, 'accessor');
+  }
+  return descriptor.value;
+}
+
+function inspectWitchHuntCombatClass(unit) {
+  for (const field of ['advanced_class_name', 'advancedClassName', 'class', 'role']) {
+    const value = readWitchHuntOptionalOwnData(unit, field);
+    if (value) return value;
+  }
+  return null;
+}
+
+function inspectWitchHuntSlotVacant(unit) {
+  return readWitchHuntOptionalOwnData(unit, 'slotVacant') === true;
+}
+
+function inspectWitchHuntParticipantState(unit) {
+  const state = {
+    id: readWitchHuntOwnData(unit, 'id').value,
+    side: readWitchHuntOwnData(unit, 'side').value,
+    alive: readWitchHuntOwnData(unit, 'alive').value,
+    hp: readWitchHuntOwnData(unit, 'hp').value,
+    maxHP: readWitchHuntOwnData(unit, 'maxHP').value,
+    shield: readWitchHuntOwnData(unit, 'shield').value,
+    combatClass: inspectWitchHuntCombatClass(unit),
+    slotVacant: inspectWitchHuntSlotVacant(unit),
+    miracleThreadUsed: readWitchHuntOwnData(unit, 'miracleThreadUsed').value,
+    reviveShieldAmount: readWitchHuntOwnData(unit, 'reviveShieldAmount').value,
+    reviveShieldTurns: readWitchHuntOwnData(unit, 'reviveShieldTurns').value,
+    manaShieldTurns: readWitchHuntOwnData(unit, 'manaShieldTurns').value,
+    oathShieldLayer: readWitchHuntOwnData(unit, 'oathShieldLayer').value,
+    manaShieldLayer: readWitchHuntOwnData(unit, 'manaShieldLayer').value,
+    divineBarrierLayer: readWitchHuntOwnData(unit, 'divineBarrierLayer').value,
+    runicMomentumLayer: readWitchHuntOwnData(unit, 'runicMomentumLayer').value,
+    runeboundSlashLayer: readWitchHuntOwnData(unit, 'runeboundSlashLayer').value,
+    coGrantShieldBundle: readWitchHuntOwnData(unit, 'coGrantShieldBundle').value,
+    radiantGuardShieldLayer: readWitchHuntOwnData(unit, 'radiantGuardShieldLayer').value,
+    sacredOathShieldLayer: readWitchHuntOwnData(unit, 'sacredOathShieldLayer').value,
+    radiantGuardSacredOathBundle: readWitchHuntOwnData(unit, 'radiantGuardSacredOathBundle').value
+  };
+  return state;
+}
+
+function validateWitchHuntMarkState(target) {
+  const counter = readWitchHuntOwnData(target, 'witchMarks', { writable: true });
+  if (!Number.isSafeInteger(counter.value) || counter.value < 0 || counter.value > 9) {
+    witchHuntFieldError('witchMarks', 'invalid_value');
+  }
+  return { marks: counter.value, descriptor: counter.descriptor };
+}
+
+function preflightWitchHuntDamage(target, damage, targetId) {
+  const alive = readWitchHuntOwnData(target, 'alive', { writable: true }).value;
+  const hp = readWitchHuntOwnData(target, 'hp', { writable: true }).value;
+  const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
+  readWitchHuntOwnData(target, 'shield');
+  if (alive !== true || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
+      || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0 || hp > maxHP) {
+    witchHuntFieldError('hp/alive/maxHP', 'invalid_value');
+  }
+
+  // Witch Hunt's current native path admits only an unshielded recipient.
+  // Check every existing shield ledger as own data before the threshold hit;
+  // a different shield interaction remains unsupported, not guessed.
+  const shield = readWitchHuntOwnData(target, 'shield').value;
+  const shieldLayers = [
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+    'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+    'radiantGuardSacredOathBundle'
+  ];
+  if (typeof shield !== 'number' || !Number.isFinite(shield) || shield !== 0) {
+    witchHuntFieldError('shield', 'unsupported_overlap');
+  }
+  for (const field of shieldLayers) {
+    const value = readWitchHuntOwnData(target, field).value;
+    if (value != null) witchHuntFieldError(field, 'unsupported_overlap');
+  }
+  if (readWitchHuntOwnData(target, 'manaShieldTurns').value !== 0) {
+    witchHuntFieldError('manaShieldTurns', 'unsupported_overlap');
+  }
+
+  // These are the exact aliases read by resolveCombatClass(). A missing
+  // own field must not fall through to an inherited value/getter at damage time.
+  const classFields = ['advanced_class_name', 'advancedClassName', 'class', 'role'];
+  let targetClass = null;
+  for (const field of classFields) {
+    const value = readWitchHuntOptionalOwnData(target, field);
+    if (value && targetClass == null) targetClass = value;
+  }
+  // applyDamage's combatant guard reads slotVacant before any damage write.
+  if (readWitchHuntOptionalOwnData(target, 'slotVacant') === true) {
+    witchHuntFieldError('slotVacant', 'unsupported_target');
+  }
+  const miracleThreadUsed = readWitchHuntOwnData(target, 'miracleThreadUsed').value;
+  const reviveShieldAmount = readWitchHuntOwnData(target, 'reviveShieldAmount').value;
+  const reviveShieldTurns = readWitchHuntOwnData(target, 'reviveShieldTurns').value;
+  if (!Number.isSafeInteger(reviveShieldTurns) || reviveShieldTurns < 0
+      || !Number.isFinite(reviveShieldAmount) || reviveShieldAmount < 0) {
+    witchHuntFieldError('reviveShieldAmount/reviveShieldTurns', 'invalid_value');
+  }
+  if (reviveShieldTurns > 0 || reviveShieldAmount > 0) {
+    witchHuntFieldError('reviveShieldAmount/reviveShieldTurns', 'unsupported_overlap');
+  }
+  if (targetClass === 'Saint' && damage >= hp && miracleThreadUsed !== true) {
+    witchHuntFieldError('miracleThreadUsed', 'lethal_saint_interaction_unresolved');
+  }
+  // applyDamage writes HP and alive even when the hit is fully absorbed.
+  // Their destinations were checked above before any counter is advanced.
+  return { damage, targetId };
+}
+
 // Each enemy receives its own ten-turn mark counter; the wielder's turn start
 // advances those counters. This is not a stack counter on the wielder.
 function witchHuntOwnerTurn(owner, enemies) {
-  if (!owner || owner.witchHuntEnabled !== true) return { events: [], marks: [] };
-  if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
-  const eligible = enemies.filter(target => target && target.alive === true && target.side !== owner.side);
-  // Do a complete preflight before incrementing any target so one malformed
-  // counter cannot leave a partially advanced multi-target call.
-  for (const target of eligible) {
-    if (!target.id || !Number.isInteger(target.witchMarks) || target.witchMarks < 0 || target.witchMarks > 9) {
-      const error = new Error(`Witch Hunt requires an explicit target witchMarks counter in [0, 9] for ${target.id || 'unknown target'}`);
-      error.code = 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED';
-      error.targetId = target.id == null ? null : String(target.id);
-      error.witchMarks = target.witchMarks;
-      throw error;
-    }
-    if (typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP) || target.maxHP <= 0) {
-      const error = new Error(`Witch Hunt requires a positive finite maxHP for ${target.id}`);
-      error.code = 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID';
-      error.targetId = String(target.id);
-      throw error;
-    }
+  if (!owner || typeof owner !== 'object') return { events: [], marks: [] };
+  let enabledDescriptor;
+  try { enabledDescriptor = Object.getOwnPropertyDescriptor(owner, 'witchHuntEnabled'); }
+  catch (_reflectionError) { witchHuntFieldError('witchHuntEnabled', 'reflection_failure'); }
+  if (!enabledDescriptor) return { events: [], marks: [] };
+  if (!Object.prototype.hasOwnProperty.call(enabledDescriptor, 'value')) {
+    witchHuntFieldError('witchHuntEnabled', 'accessor');
   }
-  const events = [], marks = [];
-  for (const target of eligible) {
-    const marksBefore = target.witchMarks;
-    target.witchMarks = marksBefore + 1;
-    const triggered = target.witchMarks === 10;
-    if (triggered) {
-      target.witchMarks = 0;
-      // Captures reconcile Witch Hunt to an integer-rounded 30% max-HP hit.
-      events.push({ ...applyDamage(target, jsRound(target.maxHP * 0.30), {
-        source: 'Witch Hunt', tag: 'execution'
-      }), actorId: String(owner.id), targetId: String(target.id) });
+  if (enabledDescriptor.value !== true) return { events: [], marks: [] };
+  if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
+  const ownerSide = readWitchHuntOwnData(owner, 'side').value;
+  const ownerId = readWitchHuntOwnData(owner, 'id').value;
+
+  const eligible = [];
+  for (const target of enemies) {
+    if (target == null) continue;
+    const alive = readWitchHuntOwnData(target, 'alive').value;
+    const side = readWitchHuntOwnData(target, 'side').value;
+    if (alive === true && side !== ownerSide) eligible.push(target);
+  }
+
+  // Stage every counter and every threshold-hit precondition before the first
+  // write. A malformed/read-only later target cannot leave earlier marks
+  // advanced, and damage is applied before its counter is reset.
+  const plans = eligible.map(target => {
+    const counter = validateWitchHuntMarkState(target);
+    const id = readWitchHuntOwnData(target, 'id').value;
+    const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
+    if (id == null || id === '' || (typeof id !== 'string' && typeof id !== 'number')
+        || (typeof id === 'number' && !Number.isFinite(id))) {
+      witchHuntFieldError('id', 'invalid_value');
     }
-    marks.push({ targetId: target.id, marksBefore, marks: target.witchMarks, triggered });
+    if (typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0) {
+      witchHuntFieldError('maxHP', 'invalid_value');
+    }
+    const marksBefore = counter.marks;
+    const triggered = marksBefore === 9;
+    const damage = triggered ? jsRound(maxHP * 0.30) : 0;
+    if (triggered) preflightWitchHuntDamage(target, damage, String(id));
+    return { target, id, marksBefore, triggered, damage, markDescriptor: counter.descriptor };
+  });
+
+  const events = [], marks = [];
+  for (const plan of plans) {
+    let damageEvent = null;
+    if (plan.triggered) {
+      // Do not reset the mark until the damage transaction succeeds.
+      damageEvent = applyDamage(plan.target, plan.damage, {
+        source: 'Witch Hunt', tag: 'execution'
+      });
+      Object.defineProperty(plan.target, 'witchMarks', {
+        ...plan.markDescriptor, value: 0
+      });
+      events.push({ ...damageEvent, actorId: String(ownerId), targetId: String(plan.id) });
+    } else {
+      Object.defineProperty(plan.target, 'witchMarks', {
+        ...plan.markDescriptor, value: plan.marksBefore + 1
+      });
+    }
+    marks.push({ targetId: plan.id, marksBefore: plan.marksBefore,
+      marks: plan.triggered ? 0 : plan.marksBefore + 1, triggered: plan.triggered });
   }
   return { events, marks };
 }
-
 function clericPassive(defender, attacker, options) {
   const failContext = (code, message, field = null) => {
     const error = new TypeError(message);
@@ -3483,43 +3662,357 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     requestedRate: rate, effectiveRate, balanceProfile, duration: profile.durationOwnerTurns,
     cooldown: cooldownOwnerTurns, recipientId: recipient.id };
 }
+function partyArmorPenStateError(unitId, field, reason) {
+  const error = new TypeError(`Party armor penetration recipient ${unitId} has an unsafe ${field} destination: ${reason}`);
+  error.code = 'STRATEGY_PARTY_AP_STATE_INVALID';
+  error.unitId = String(unitId);
+  error.field = field;
+  error.reason = reason;
+  return error;
+}
+
+/**
+ * Snapshot one party-AP destination without invoking getters or inherited
+ * setters. Configurable fields can be normalized to writable own data fields;
+ * non-configurable fields must already be writable.
+ */
+function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+  }
+
+  if (!descriptor) {
+    let inherited;
+    let extensible;
+    try {
+      inherited = field in unit;
+      extensible = Object.isExtensible(unit);
+    } catch (_reflectionError) {
+      throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+    }
+    if (inherited || !extensible) {
+      throw partyArmorPenStateError(unitId, field, inherited ? 'inherited_property' : 'not_extensible');
+    }
+    return {
+      value: defaultValue,
+      validate() {
+        let current;
+        let inheritedNow;
+        let extensibleNow;
+        try {
+          current = Object.getOwnPropertyDescriptor(unit, field);
+          inheritedNow = field in unit;
+          extensibleNow = Object.isExtensible(unit);
+        } catch (_reflectionError) {
+          throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+        }
+        if (current || inheritedNow || !extensibleNow) {
+          throw partyArmorPenStateError(unitId, field, 'destination_changed_after_preflight');
+        }
+      },
+      write(value) {
+        Object.defineProperty(unit, field, {
+          value, enumerable: true, configurable: true, writable: true
+        });
+      }
+    };
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw partyArmorPenStateError(unitId, field, 'accessor');
+  }
+  if (descriptor.writable !== true && descriptor.configurable !== true) {
+    throw partyArmorPenStateError(unitId, field, 'not_replaceable');
+  }
+
+  return {
+    value: descriptor.value,
+    validate() {
+      let current;
+      try {
+        current = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+      }
+      if (!current || !Object.prototype.hasOwnProperty.call(current, 'value')
+          || current.value !== descriptor.value
+          || current.enumerable !== descriptor.enumerable
+          || current.configurable !== descriptor.configurable
+          || current.writable !== descriptor.writable) {
+        throw partyArmorPenStateError(unitId, field, 'destination_changed_after_preflight');
+      }
+    },
+    write(value) {
+      if (descriptor.configurable) {
+        Object.defineProperty(unit, field, {
+          value, enumerable: descriptor.enumerable, configurable: true, writable: true
+        });
+      } else {
+        Object.defineProperty(unit, field, { value });
+      }
+    }
+  };
+}
+
 function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
   if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
+
+  const fields = {
+    armorPenBuff: 0,
+    partyArmorPenBuff: 0,
+    partyArmorPenTurns: 0,
+    partyArmorPenApplierId: null,
+    partyArmorPenSkipNextOwnerEnd: false
+  };
   const ids = new Set();
-  for (const unit of units) {
-    if (!unit || typeof unit !== 'object' || unit.id == null) throw new TypeError('Every party armor penetration recipient requires an id');
-    const id = String(unit.id);
+  const staged = [];
+  for (let index = 0; index < units.length; index += 1) {
+    const slot = Object.getOwnPropertyDescriptor(units, String(index));
+    if (!slot || !Object.prototype.hasOwnProperty.call(slot, 'value')) {
+      throw new TypeError('Party armor penetration recipients must be a dense array of own data slots');
+    }
+    const unit = slot.value;
+    if (!unit || typeof unit !== 'object') {
+      throw new TypeError('Every party armor penetration recipient requires an id');
+    }
+    let idDescriptor;
+    try {
+      idDescriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    } catch (_reflectionError) {
+      throw partyArmorPenStateError('unknown', 'id', 'reflection_failure');
+    }
+    if (!idDescriptor) throw partyArmorPenStateError('unknown', 'id', 'missing_own_data');
+    if (!Object.prototype.hasOwnProperty.call(idDescriptor, 'value')) {
+      throw partyArmorPenStateError('unknown', 'id', 'accessor');
+    }
+    const rawId = idDescriptor.value;
+    if (!((typeof rawId === 'string' && rawId.trim() !== '')
+        || (typeof rawId === 'number' && Number.isFinite(rawId))
+        || typeof rawId === 'bigint')) {
+      throw partyArmorPenStateError('unknown', 'id', 'invalid_value');
+    }
+    const id = String(rawId);
     if (ids.has(id)) throw new TypeError(`Duplicate party armor penetration recipient ${id}`);
     ids.add(id);
-    // Stacking/refresh semantics are not established. Refuse to combine a new
-    // party contribution with an active one rather than silently extending it.
-    if ((Number(unit.partyArmorPenTurns) || 0) > 0 || (Number(unit.partyArmorPenBuff) || 0) > 0
-        || unit.partyArmorPenSkipNextOwnerEnd === true) {
+
+    const prepared = {};
+    for (const [field, fallback] of Object.entries(fields)) {
+      prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
+    }
+    // Preserve the existing fail-closed stacking decision, but read only the
+    // descriptor-snapshotted values so an accessor cannot execute mid-batch.
+    if ((Number(prepared.partyArmorPenTurns.value) || 0) > 0
+        || (Number(prepared.partyArmorPenBuff.value) || 0) > 0
+        || prepared.partyArmorPenSkipNextOwnerEnd.value === true) {
       const error = new Error(`Party armor penetration is already active on recipient ${id}; stacking/refresh is unresolved`);
       error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
       error.recipientId = id;
       throw error;
     }
+    const nextArmorPenBuff = (Number(prepared.armorPenBuff.value) || 0) + buffRate;
+    if (!Number.isFinite(nextArmorPenBuff)) {
+      throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
+    }
+    staged.push({
+      unit,
+      id,
+      prepared,
+      next: {
+        armorPenBuff: nextArmorPenBuff,
+        partyArmorPenBuff: buffRate,
+        partyArmorPenTurns: duration,
+        partyArmorPenApplierId: appliedById == null ? null : String(appliedById),
+        partyArmorPenSkipNextOwnerEnd: appliedById != null && id === String(appliedById)
+      }
+    });
   }
+
   if (appliedById != null && !ids.has(String(appliedById))) {
     const error = new Error(`Party armor penetration applier ${appliedById} must be one of the recipients`);
     error.code = 'STRATEGY_PARTY_AP_APPLIER_NOT_RECIPIENT';
     throw error;
   }
-  for (const unit of units) {
-    unit.armorPenBuff = (Number(unit.armorPenBuff) || 0) + buffRate;
-    unit.partyArmorPenBuff = buffRate;
-    unit.partyArmorPenTurns = duration;
-    unit.partyArmorPenApplierId = appliedById == null ? null : String(appliedById);
-    // A full owner-turn duration applied by the actor must survive the
-    // end-of-action decrement for the casting action itself.
-    unit.partyArmorPenSkipNextOwnerEnd = appliedById != null && String(unit.id) === String(appliedById);
+
+  for (const row of staged) {
+    for (const field of Object.keys(fields)) row.prepared[field].validate();
   }
-  return { targets: units.map(unit => unit.id), buffRate, duration, appliedById,
+  for (const row of staged) {
+    for (const field of Object.keys(fields)) row.prepared[field].write(row.next[field]);
+  }
+
+  return { targets: staged.map(row => row.id), buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
+function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+  }
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = field in unit;
+    } catch (_reflectionError) {
+      throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+    }
+    if (inherited) throw partyArmorPenStateError(unitId, field, 'inherited_property');
+    return { value: fallback, descriptor: null };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw partyArmorPenStateError(unitId, field, 'accessor');
+  }
+  return { value: descriptor.value, descriptor };
+}
+
+/**
+ * Stage the recipient-owned Party AP expiry before any owner-turn state moves.
+ * The captured one-turn grant keeps its existing clock and skip-latch rules;
+ * this plan only makes its coupled writes atomic with respect to the rest of
+ * advanceOwnerTurn().
+ */
+function preparePartyArmorPenOwnerTurnPlan(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    throw partyArmorPenStateError('unknown', 'partyArmorPenTurns', 'invalid_recipient');
+  }
+  const idSnapshot = readPartyArmorPenOwnerTurnField(unit, 'unknown', 'id', null);
+  const idValue = idSnapshot.value;
+  if (idValue !== null
+      && !((typeof idValue === 'string' && idValue.trim() !== '')
+        || (typeof idValue === 'number' && Number.isFinite(idValue))
+        || typeof idValue === 'bigint')) {
+    throw partyArmorPenStateError('unknown', 'id', 'invalid_identity');
+  }
+  const unitId = idValue == null ? 'unknown' : String(idValue);
+  const turns = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenTurns', 0);
+  const partyBuff = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenBuff', 0);
+  const applierId = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenApplierId', null);
+  const skipNextOwnerEnd = readPartyArmorPenOwnerTurnField(
+    unit, unitId, 'partyArmorPenSkipNextOwnerEnd', false
+  );
+  const armorPenBuff = readPartyArmorPenOwnerTurnField(unit, unitId, 'armorPenBuff', 0);
+  const sourceSnapshots = [
+    ['id', idSnapshot, null],
+    ['partyArmorPenTurns', turns, 0],
+    ['partyArmorPenBuff', partyBuff, 0],
+    ['partyArmorPenApplierId', applierId, null],
+    ['partyArmorPenSkipNextOwnerEnd', skipNextOwnerEnd, false],
+    ['armorPenBuff', armorPenBuff, 0]
+  ];
+  const validateSourceSnapshots = () => {
+    for (const [field, snapshot, fallback] of sourceSnapshots) {
+      const current = readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback);
+      const expected = snapshot.descriptor;
+      const actual = current.descriptor;
+      const unchanged = expected === null || actual === null
+        ? expected === actual
+        : Object.prototype.hasOwnProperty.call(expected, 'value')
+          && Object.prototype.hasOwnProperty.call(actual, 'value')
+          && Object.is(expected.value, actual.value)
+          && expected.enumerable === actual.enumerable
+          && expected.configurable === actual.configurable
+          && expected.writable === actual.writable;
+      if (!unchanged) {
+        throw partyArmorPenStateError(unitId, field, 'destination_changed_after_preflight');
+      }
+    }
+  };
+
+  if (typeof turns.value !== 'number' || !Number.isSafeInteger(turns.value) || turns.value < 0) {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenTurns', 'invalid_value');
+  }
+  if (typeof partyBuff.value !== 'number' || !Number.isFinite(partyBuff.value) || partyBuff.value < 0) {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenBuff', 'invalid_value');
+  }
+  if (applierId.value !== null
+      && !((typeof applierId.value === 'string' && applierId.value.trim() !== '')
+        || (typeof applierId.value === 'number' && Number.isFinite(applierId.value))
+        || typeof applierId.value === 'bigint')) {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenApplierId', 'invalid_value');
+  }
+  if (typeof skipNextOwnerEnd.value !== 'boolean') {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
+  }
+  if (typeof armorPenBuff.value !== 'number' || !Number.isFinite(armorPenBuff.value)) {
+    throw partyArmorPenStateError(unitId, 'armorPenBuff', 'invalid_value');
+  }
+
+  let nextTurns = turns.value;
+  let nextPartyBuff = partyBuff.value;
+  let nextApplierId = applierId.value;
+  let nextSkip = skipNextOwnerEnd.value;
+  let nextArmorPenBuff = armorPenBuff.value;
+  const writes = [];
+  const stage = (field, fallback, nextValue, force = false) => {
+    const current = field === 'partyArmorPenTurns' ? turns
+      : field === 'partyArmorPenBuff' ? partyBuff
+        : field === 'partyArmorPenApplierId' ? applierId
+          : field === 'partyArmorPenSkipNextOwnerEnd' ? skipNextOwnerEnd
+            : armorPenBuff;
+    if (force || !Object.is(current.value, nextValue)) {
+      writes.push({
+        destination: preparePartyArmorPenField(unit, unitId, field, fallback),
+        value: nextValue
+      });
+    }
+  };
+
+  if (turns.value > 0) {
+    if (skipNextOwnerEnd.value === true) {
+      // The casting action owns this first owner-end; consume only its skip latch.
+      nextSkip = false;
+      stage('partyArmorPenSkipNextOwnerEnd', false, nextSkip);
+    } else {
+      nextTurns = turns.value - 1;
+      stage('partyArmorPenTurns', 0, nextTurns);
+      if (nextTurns === 0) {
+        nextArmorPenBuff = Math.max(0, armorPenBuff.value - partyBuff.value);
+        nextPartyBuff = 0;
+        nextApplierId = null;
+        stage('armorPenBuff', 0, nextArmorPenBuff);
+        stage('partyArmorPenBuff', 0, nextPartyBuff);
+        stage('partyArmorPenApplierId', null, nextApplierId);
+      }
+    }
+  } else {
+    // Preserve the existing owner-end normalization of the skip latch.
+    nextSkip = false;
+    stage('partyArmorPenSkipNextOwnerEnd', false, nextSkip, true);
+  }
+
+  // Staging the destinations uses another set of reflection calls. Recheck
+  // the original source snapshot after those calls so a later Proxy trap
+  // cannot silently change an earlier Party AP value between read and stage.
+  validateSourceSnapshots();
+
+  return {
+    commit() {
+      // Other owner-turn preflights run before this transition point. Preserve
+      // the original read snapshot across that interval as well.
+      validateSourceSnapshots();
+      for (const write of writes) write.destination.validate();
+      // Destination reflection can re-enter the unit through a Proxy trap.
+      // Revalidate the original source snapshot after the complete destination
+      // pass, immediately before the separate write pass.
+      validateSourceSnapshots();
+      for (const write of writes) write.destination.write(write.value);
+      return {
+        partyArmorPenTurns: nextTurns,
+        partyArmorPenBuff: nextPartyBuff,
+        partyArmorPenApplierId: nextApplierId,
+        partyArmorPenSkipNextOwnerEnd: nextSkip,
+        armorPenBuff: nextArmorPenBuff
+      };
+    }
+  };
+}
+
 function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true } = {}) {
   const field = 'stunTurns';
   const fail = reason => {
@@ -3648,6 +4141,7 @@ function inspectMiracleThreadHealCut(unit, {
 }
 
 function advanceOwnerTurn(unit) {
+  const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
   // expiry must not clamp away another source or hide a malformed aggregate.
@@ -3713,6 +4207,10 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
+  // Complete the Party AP destination reflection pass and final source
+  // recheck before any unrelated owner-turn field is mutated. Proxy descriptor
+  // traps must not turn a rejected AP expiry into a partially advanced turn.
+  partyArmorPenOwnerTurnPlan.commit();
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
   }
@@ -3772,22 +4270,6 @@ function advanceOwnerTurn(unit) {
       }
       unit.reviveShieldAmount = 0;
     }
-  }
-  if (unit.partyArmorPenTurns > 0) {
-    if (unit.partyArmorPenSkipNextOwnerEnd === true) {
-      // The first owner-end after application belongs to the casting action;
-      // do not consume the newly granted full turn on the application action.
-      unit.partyArmorPenSkipNextOwnerEnd = false;
-    } else {
-      unit.partyArmorPenTurns--;
-      if (unit.partyArmorPenTurns === 0) {
-        unit.armorPenBuff = Math.max(0, (unit.armorPenBuff || 0) - (unit.partyArmorPenBuff || 0));
-        unit.partyArmorPenBuff = 0;
-        unit.partyArmorPenApplierId = null;
-      }
-    }
-  } else {
-    unit.partyArmorPenSkipNextOwnerEnd = false;
   }
   if (recipientTimedEffectPlan) {
     // Commit recipient-owned clocks at the previous phase point. Applier-owned
@@ -4334,6 +4816,8 @@ function stochasticProc(stream, procChance, effectName) { return trigger(stream,
 
 module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
+  validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
+  inspectWitchHuntParticipantState,
   finalWishBurst, meteorCast, resolveMeteorAtTurnStart, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,

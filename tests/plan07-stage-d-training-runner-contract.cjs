@@ -305,6 +305,8 @@ function makeCandidate(domain, cellKey, targetKey) {
     candidate.targetSide = target.targetSide;
     candidate.targetSideSourcePath = target.targetSideSourcePath;
     candidate.sameSideAsActor = target.sameSideAsActor;
+    candidate.reviveShieldAmountSourceState = target.reviveShieldAmountSourceState;
+    candidate.reviveShieldTurnsSourceState = target.reviveShieldTurnsSourceState;
     candidate.recipientSetSha256 = recipientCoverage.recipientSetSha256;
   }
   return candidate;
@@ -322,6 +324,10 @@ function makeReviveRecipientStateCoverage(domain, targetKey) {
     aliveSourceState,
     maxHpSourceState: 'number_positive',
     shieldSourceState: 'number_zero',
+    reviveShieldAmountSourceState: hpSourceState === 'number_zero' && aliveSourceState === 'boolean_false'
+      ? 'number_zero' : 'absent',
+    reviveShieldTurnsSourceState: hpSourceState === 'number_zero' && aliveSourceState === 'boolean_false'
+      ? 'number_zero' : 'absent',
     descriptorBindingSha256: domain.skillDescriptorSha256,
     responseIdentitySha256,
     turnIdentitySha256,
@@ -339,7 +345,7 @@ function makeReviveRecipientStateCoverage(domain, targetKey) {
   ];
   const recipientSetSha256 = Runner.digest(targetRows);
   return {
-    schema: 'veyra.r489.revive_recipient_state_coverage.v2',
+    schema: 'veyra.r489.revive_recipient_state_coverage.v3',
     completeness: 'complete',
     descriptorBindingSha256: domain.skillDescriptorSha256,
     responseIdentitySha256,
