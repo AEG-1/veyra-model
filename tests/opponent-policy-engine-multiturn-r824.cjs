@@ -232,7 +232,9 @@ const observedTimeoutTargetTrace = Array.from({ length: 4 }, (_unused, index) =>
     timestamp: 5000 + index,
     actorClass: 'Paladin',
     mode: 'team',
-    skillName: 'Slash',
+    // Keep the original sustained Judgment Bash cadence from the 5v5
+    // continuation fixture; only the observed target-rule dimension changes.
+    skillName: 'Judgment Bash',
     tokensBefore: 100,
     resourceBefore: 100,
     resourceMax: 100,
@@ -259,7 +261,7 @@ const makeObservedTargetPolicySet = (idPrefix, defaultTargetType) =>
     // The inferred self:1 profile is actor-scoped. This fixture deliberately
     // supplies the same explicit target-rule baseline for the remaining
     // simulated teammates, so the world difference is controlled.
-    defaultProfile: { rotationSlots: ['Slash'], targetType: defaultTargetType }
+    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: defaultTargetType }
   });
 const lowestTargetPolicySet = makeObservedTargetPolicySet(
   'r824-engine-multiturn-r378-target-low',
@@ -276,11 +278,11 @@ for (const policySet of [lowestTargetPolicySet, highestTargetPolicySet]) {
 }
 const lowestTargetHypothesis = lowestTargetPolicySet.hypotheses.find(hypothesis =>
   hypothesis.targetType === 'st_low'
-    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Slash'])
+    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Judgment Bash'])
 );
 const highestTargetHypothesis = highestTargetPolicySet.hypotheses.find(hypothesis =>
   hypothesis.targetType === 'st_high'
-    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Slash'])
+    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Judgment Bash'])
 );
 assert.ok(lowestTargetHypothesis && highestTargetHypothesis,
   'R378 must expose both legacy target-rule alternatives for the inferred rotation');
