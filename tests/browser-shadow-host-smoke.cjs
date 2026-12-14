@@ -325,6 +325,178 @@ async function main() {
   let timers=0;
   const timerFn=()=>++timers;
   const clearTimer=()=>{};
+
+  // Start context is an authorization/identity boundary. Every consumed field
+  // must be captured from an own data descriptor before any network request.
+  const startContextBase = () => ({
+    matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12
+  });
+  const rejectedStartContexts = [];
+  function accessorStartContext(field, code) {
+    const context = startContextBase();
+    let getterCalls = 0;
+    Object.defineProperty(context, field, {
+      enumerable:true,
+      get() {
+        getterCalls += 1;
+        return field === 'engineInputProvider' ? () => {} : field === 'isSoloBattle' ? false : 12;
+      }
+    });
+    return { label:field + ' accessor', context, code, getterCalls:() => getterCalls };
+  }
+  rejectedStartContexts.push(
+    accessorStartContext('matchId','VEYRA_BROWSER_MATCH_ID_INVALID'),
+    accessorStartContext('pageUserId','VEYRA_BROWSER_PAGE_USER_REQUIRED'),
+    accessorStartContext('myBattleSide','VEYRA_BROWSER_SIDE_INVALID'),
+    accessorStartContext('initialSinceLogId','VEYRA_BROWSER_CURSOR_INVALID'),
+    accessorStartContext('engineInputProvider','VEYRA_BROWSER_ENGINE_INPUT_PROVIDER_INVALID'),
+    accessorStartContext('isSoloBattle','VEYRA_BROWSER_START_CONTEXT_INVALID')
+  );
+
+  const inheritedPageUser = Object.assign(
+    Object.create({ pageUserId:'u-1' }),
+    { matchId:7001, myBattleSide:'ally', initialSinceLogId:12 }
+  );
+  rejectedStartContexts.push({
+    label:'inherited pageUserId',
+    context:inheritedPageUser,
+    code:'VEYRA_BROWSER_PAGE_USER_REQUIRED',
+    getterCalls:() => 0
+  });
+
+  const inheritedTransportOverride = Object.assign(
+    Object.create({ submit() { throw new Error('inherited submit must never run'); } }),
+    startContextBase()
+  );
+  rejectedStartContexts.push({
+    label:'inherited forbidden submit override',
+    context:inheritedTransportOverride,
+    code:'VEYRA_BROWSER_CONTEXT_OVERRIDE_BLOCKED',
+    getterCalls:() => 0
+  });
+
+  let layoutGetterCalls = 0;
+  const layoutWithAccessor = {};
+  Object.defineProperty(layoutWithAccessor,'ally',{
+    enumerable:true,
+    get() { layoutGetterCalls += 1; return [1,2,3,4,5]; }
+  });
+  rejectedStartContexts.push({
+    label:'pageLayout ally accessor',
+    context:{...startContextBase(),pageLayout:layoutWithAccessor},
+    code:'VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
+    getterCalls:() => layoutGetterCalls
+  });
+
+  let layoutSlotGetterCalls = 0;
+  const layoutSlots = [1,2,3,4,5];
+  Object.defineProperty(layoutSlots,'2',{
+    configurable:true,
+    enumerable:true,
+    get() { layoutSlotGetterCalls += 1; return 3; }
+  });
+  rejectedStartContexts.push({
+    label:'pageLayout slot accessor',
+    context:{...startContextBase(),pageLayout:{ally:layoutSlots,enemy:[1,2,3,4,5]}},
+    code:'VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
+    getterCalls:() => layoutSlotGetterCalls
+  });
+
+  let resolverGetterCalls = 0;
+  const actionResolversWithAccessor = {};
+  Object.defineProperty(actionResolversWithAccessor,'slash',{
+    enumerable:true,
+    get() { resolverGetterCalls += 1; return () => {}; }
+  });
+  rejectedStartContexts.push({
+    label:'actionResolvers accessor',
+    context:{...startContextBase(),actionResolvers:actionResolversWithAccessor},
+    code:'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
+    getterCalls:() => resolverGetterCalls
+  });
+
+  let strategyGetterCalls = 0;
+  const strategyNestedWithAccessor = {};
+  Object.defineProperty(strategyNestedWithAccessor,'mode',{
+    enumerable:true,
+    get() { strategyGetterCalls += 1; return 'aggressive'; }
+  });
+  const strategyOptionsWithAccessor = { policy:strategyNestedWithAccessor };
+  rejectedStartContexts.push({
+    label:'nested strategyOptions accessor',
+    context:{...startContextBase(),strategyOptions:strategyOptionsWithAccessor},
+    code:'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID',
+    getterCalls:() => strategyGetterCalls
+  });
+
+  let contextProxyGetCalls = 0;
+  let contextProxyDescriptorCalls = 0;
+  const contextWithReflectionFailure = new Proxy(startContextBase(),{
+    get() {
+      contextProxyGetCalls += 1;
+      throw new Error('start context property access is forbidden');
+    },
+    getOwnPropertyDescriptor(target,key) {
+      if (key === 'pageUserId') {
+        contextProxyDescriptorCalls += 1;
+        throw new Error('synthetic descriptor failure');
+      }
+      return Reflect.getOwnPropertyDescriptor(target,key);
+    }
+  });
+  rejectedStartContexts.push({
+    label:'startContext descriptor reflection failure',
+    context:contextWithReflectionFailure,
+    code:'VEYRA_BROWSER_PAGE_USER_REQUIRED',
+    getterCalls:() => contextProxyGetCalls
+  });
+
+  for (const testCase of rejectedStartContexts) {
+    const diagnostics = [];
+    let stateFetchCalls = 0;
+    const invalidContextHost = createVeyraBrowserShadowHost({
+      engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+      fetchImpl:async()=>{ stateFetchCalls += 1; throw new Error('invalid Start context must not fetch'); },
+      getStartContext:()=>testCase.context,
+      setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+      onError:error=>diagnostics.push(error)
+    });
+    assert.equal(invalidContextHost.startShadow(),false,
+      testCase.label + ' must fail before starting a session');
+    assert.equal(stateFetchCalls,0,testCase.label + ' must fail before a state GET');
+    assert.equal(testCase.getterCalls(),0,testCase.label + ' must not invoke any accessor/property getter');
+    assert.equal(invalidContextHost.getStatus().lastError?.code,testCase.code,
+      testCase.label + ' must expose only its fixed symbolic diagnostic');
+    assert.deepEqual(diagnostics,[{code:testCase.code}],
+      testCase.label + ' must not expose raw context or reflection details');
+    invalidContextHost.stop();
+  }
+  assert.equal(contextProxyDescriptorCalls,1,
+    'a failing own-descriptor trap is inspected once and normalized');
+
+  let contextOptionProxyGets = 0;
+  const optionProxy = new Proxy({ priority:'safe' },{
+    get() { contextOptionProxyGets += 1; throw new Error('option get trap must not execute'); },
+    getOwnPropertyDescriptor(target,key) {
+      if (key === 'priority') throw new Error('option descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target,key);
+    }
+  });
+  const optionProxyErrors = [];
+  const optionProxyHost = createVeyraBrowserShadowHost({
+    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    fetchImpl:async()=>{ throw new Error('invalid options must fail before state fetch'); },
+    getStartContext:()=>({...startContextBase(),strategyOptions:optionProxy}),
+    setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onError:error=>optionProxyErrors.push(error)
+  });
+  assert.equal(optionProxyHost.startShadow(),false,
+    'strategy option descriptor failures reject Start synchronously');
+  assert.equal(contextOptionProxyGets,0,
+    'strategy option snapshots do not invoke Proxy property accessors');
+  assert.equal(optionProxyErrors[0]?.code,'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID');
+  optionProxyHost.stop();
+
   let receivedStartOptions = null;
   const host = createVeyraBrowserShadowHost({
     engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
