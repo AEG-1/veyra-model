@@ -113,7 +113,7 @@ function makePayload(formula, kind = 'attack') {
   tokenPayload.teams.enemy.players_by_num['1'].tokens_max = '40';
 
   const tokenBatch = extractLiveCombatStatObservationsResearch246(tokenPayload);
-  assert.equal(tokenBatch.schemaVersion, '1.2.0');
+  assert.equal(tokenBatch.schemaVersion, '1.3.0');
   const byKey = new Map(tokenBatch.rosterState.map(unit => [unit.unitKey, unit]));
   const positive = byKey.get('synthetic-actor');
   assert.deepEqual({
