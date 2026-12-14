@@ -976,9 +976,9 @@ function advanceAegisProtectionAction(units, protectorId) {
   // decremented by a partially completed protector action.
   for (const recipient of unitList) {
     if (!recipient || typeof recipient !== 'object') continue;
-    // Preserve the pre-existing destination error contract before checking
-    // ledger ownership. This also rejects an unreplaceable Proxy-backed
-    // destination without reflecting over its nested array.
+    // Preflight destination writability before ledger ownership: this preserves
+    // the stable state-invalid contract for read-only slots, while a writable
+    // but untrusted nested Proxy is rejected before its array traps can run.
     const descriptor = inspectAegisProtectionWriteDestination(recipient);
     assertEngineOwnedAegisLedger(recipient, descriptor);
     if (!descriptor) {
