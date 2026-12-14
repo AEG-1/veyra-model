@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 243442,
-      "sha256": "f03b3abfd10b2c04e149ec4404dd63895261c412b30ac092109572a1debc0490"
+      "bytes": 262081,
+      "sha256": "b5d20bdb5ffd1063c2777fff9c9f52cb5f8f05fd93d674c6830dc543707963ea"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 136236,
-      "sha256": "2a4317214054289e5ff6ecdd405a5f3927ac06394c64f45ff21c720e79cd96a0"
+      "bytes": 136808,
+      "sha256": "715c488b18ec0468e1cc64d101ec3b29ef0c3a17042de3d72f310a018dd98f63"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -299,15 +299,15 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 48769,
-      "sha256": "80fcc1af4a646411658052e638d4e91cc81003ee8379daf58921afccd78511bc"
+      "bytes": 52383,
+      "sha256": "177d9230d453ac1af7b18b9d8a1cfb5715aa538fd48ef7d0585acdffc4f0f150"
     },
     {
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 91662,
-      "sha256": "fc95be11d6996a60d3db47fb9f068120946a8bcb34f28a2fe170e7ee1d3eadd2"
+      "bytes": 85691,
+      "sha256": "23cd6186cff6ec9dd108e1783d23b0e3670a0746f09296ca1103e1d97bbb82cb"
     },
     {
       "id": "src/core/random_triggers.js",
@@ -400,8 +400,8 @@
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 34927,
-      "sha256": "12d90c309322f6254b05e8df2c55e81e2e41fe9e5072fa0733cf2f95962c7724",
+      "bytes": 40389,
+      "sha256": "a0fc0b449122cecf2feef38976d18fe27ca0938bf3b3d935095909a7e1959307",
       "added": true
     },
     {

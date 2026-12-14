@@ -1244,7 +1244,7 @@ function createNativeTurnLifecycle({
   }
 }
 
-function prepareActorTurn(roster, actorId, context = {}) {
+  function prepareActorTurn(roster, actorId, context = {}) {
     if (!Array.isArray(roster)) throw new TypeError('native turn preparation requires a roster array');
     const ids = roster.map(unit => String(unit?.id));
     if (ids.some(id => id === 'undefined') || new Set(ids).size !== roster.length) {
