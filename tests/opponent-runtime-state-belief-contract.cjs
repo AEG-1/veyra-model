@@ -33,6 +33,13 @@ function log(id, actor, target, formula, skillName = 'Synthetic Strike') {
     skill: { name: skillName }, formula
   }};
 }
+function resourceLog(id, actor, formula) {
+  return { id, datetime: 'synthetic-resource-clock-not-used', content: 'resource transition', details: {
+    kind: 'advanced_resource',
+    actor: { key: actor.key, side: actor.side, name: 'private-actor-name' },
+    formula
+  }};
+}
 
 function payload({ changed = false } = {}) {
   const ally = { key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
@@ -193,7 +200,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.13.0');
+  assert.equal(belief.provider.version, '1.14.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1562,5 +1569,111 @@ function makeBeliefWithoutR244SkillInventory(source) {
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
 assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOpponentRuntimeStateFeatures);
+
+
+// R246 already observes advanced-resource event transitions. R558 retains
+// them per actor and in each cloned world, but never promotes formula `after`
+// into the current roster resource or into decision-time profile/features
+// while the source-authenticated exclusive action/event cursor is absent.
+{
+  const source = payload();
+  source.last_log_id = 8;
+  source.new_logs.push(
+    resourceLog(6, { key: 'enemy-key-1', side: 'enemy' }, {
+      resource: 'Mana', before: 12, after: 0, max: 100, consumed_before_gain: false
+    }),
+    resourceLog(7, { key: 'ally-key-1', side: 'ally' }, {
+      resource: 'Rage', before: 20, after: 30, max: 100, consumed_before_gain: true
+    }),
+    resourceLog(8, { key: 'not-in-roster', side: 'enemy' }, {
+      resource: 'Ghost Energy', before: 1, after: 2, max: 10, consumed_before_gain: false
+    })
+  );
+  const belief = makeBelief(source);
+  const enemy = belief.opponents.find(row => row.ref === 'enemy:1');
+  const transitions = enemy.resourceTransitionObservations;
+  assert.equal(transitions.length, 1,
+    'resource transitions are retained only for an actor identity bound to the same R246 roster');
+  assert.deepEqual(transitions[0], {
+    matchId: '7001',
+    logId: 6,
+    actorRef: 'enemy:1',
+    actorSide: 'enemy',
+    actorKey: 'enemy-key-1',
+    source: 'pvp_battle_state.php',
+    sourcePath: 'new_logs[id=6].details.formula',
+    evidenceRef: 'live-response:7001:log:6',
+    temporalScope: 'event_transition_not_inferred_current_resource',
+    ordering: 'response_log_id_order_not_authenticated_action_order',
+    decisionEligible: false,
+    decisionEligibilityReason: 'source_authenticated_per_event_cursor_producer_unavailable',
+    fields: {
+      resource: { value: 'Mana', knownness: 'nonempty_string' },
+      before: { value: 12, knownness: 'observed_numeric_positive' },
+      after: { value: 0, knownness: 'observed_numeric_zero' },
+      max: { value: 100, knownness: 'observed_numeric_positive' },
+      consumedBeforeGain: { value: false, knownness: 'observed_boolean_false' }
+    }
+  });
+  const controlledTransitions = belief.controlledActor.resourceTransitionObservations;
+  assert.equal(controlledTransitions.length, 1);
+  assert.equal(controlledTransitions[0].logId, 7);
+  assert.equal(controlledTransitions[0].fields.resource.value, 'Rage');
+  assert.equal(controlledTransitions[0].fields.after.value, 30);
+  assert.equal(controlledTransitions[0].fields.consumedBeforeGain.value, true);
+  assert.equal(controlledTransitions[0].decisionEligible, false);
+
+  assert.equal(enemy.publicState.resource.value, 12,
+    'event formula after=0 must not overwrite the same-response current roster resource');
+  assert.equal(belief.controlledActor.publicState.resource.value, 20,
+    'actor event formula after=30 must not overwrite the current roster resource');
+  assert.equal(enemy.decisionTimeExchangeObservations.length, 0);
+  assert.equal(enemy.latentAlternatives.length, 2,
+    'resource transition rows must not silently create profile or decision worlds');
+  assert.equal(enemy.currentPrivateProfile.profileValues.resource, undefined);
+
+  const world = belief.worlds[0];
+  const enemyWorld = world.worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.deepEqual(enemyWorld.resourceTransitionObservations, transitions);
+  assert.deepEqual(world.worldState.controlledActorObservation.resourceTransitionObservations,
+    controlledTransitions);
+  const enemyKnownness = world.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(enemyKnownness.resourceTransitions[0].fields.after, 'observed_numeric');
+  assert.equal(world.knownnessMap.controlledActorResourceTransitions[0].fields.after, 'observed_numeric');
+  assert.ok(world.evidenceRefs.includes('live-response:7001:log:6'),
+    'the world evidence receipt must bind the resource transition log');
+  assert.ok(world.evidenceRefs.includes('live-response:7001:log:7'));
+
+  const changedSource = structuredClone(source);
+  changedSource.new_logs.find(row => row.id === 6).details.formula.after = 5;
+  const changedBelief = makeBelief(changedSource);
+  assert.notEqual(belief.worlds[0].worldStateSha256, changedBelief.worlds[0].worldStateSha256,
+    'changing an event resource value must change the exact actor-world digest');
+  assert.equal(belief.worlds[0].knownnessSha256, changedBelief.worlds[0].knownnessSha256,
+    'changing a valid resource number must not change value-independent knownness');
+  assert.equal(changedBelief.opponents.find(row => row.ref === 'enemy:1')
+    .publicState.resource.value, 12, 'the altered event value remains separate from current resource');
+
+  const malformedSource = structuredClone(source);
+  malformedSource.new_logs.find(row => row.id === 6).details.formula.after = '0';
+  const malformedBelief = makeBelief(malformedSource);
+  const malformedTransition = malformedBelief.opponents.find(row => row.ref === 'enemy:1')
+    .resourceTransitionObservations[0];
+  assert.deepEqual(malformedTransition.fields.after, {
+    value: null, knownness: 'malformed_numeric_type'
+  }, 'malformed numeric resource operands are not coerced to zero');
+  assert.equal(malformedBelief.opponents.find(row => row.ref === 'enemy:1')
+    .publicState.resource.value, 12);
+
+  const absentSource = structuredClone(source);
+  delete absentSource.new_logs.find(row => row.id === 6).details.formula.after;
+  const absentBelief = makeBelief(absentSource);
+  assert.deepEqual(absentBelief.opponents.find(row => row.ref === 'enemy:1')
+    .resourceTransitionObservations[0].fields.after, {
+      value: null, knownness: 'source_field_absent'
+    }, 'absent resource transition values remain distinct from zero and null');
+  assert.equal(absentBelief.opponents.find(row => row.ref === 'enemy:1')
+    .publicState.resource.value, 12);
+}
 
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
