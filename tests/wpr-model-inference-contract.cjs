@@ -1068,7 +1068,7 @@ assert.equal(projectedMatrix.probabilityRange.max, matrix.probabilityRange.max);
 assert.equal(projectedMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
 assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 assert.equal(projectedMatrix.qualification,
-  'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
+  'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
 
 // Full-grid R419 v2 inference is separately trained and calibrated under the
 // exact R173 semantic simulator identity. Every opponent-policy model must use
