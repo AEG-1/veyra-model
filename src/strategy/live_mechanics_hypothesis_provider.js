@@ -11,6 +11,17 @@ function liveRosterRef(matchId, turnNo) {
   return `live-response:${String(matchId)}:turn:${String(turnNo)}:roster`;
 }
 
+const PARTY_AP_BASELINE_SOURCE_PATHS = Object.freeze([
+  'currentRoster.sameSideLivingRecipients[*].id',
+  'currentRoster.sameSideLivingRecipients[*].side',
+  'currentRoster.sameSideLivingRecipients[*].alive',
+  'currentRoster.sameSideLivingRecipients[*].hp',
+  'currentRoster.sameSideLivingRecipients[*].armorPenBuff',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenBuff',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenTurns',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId',
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenSkipNextOwnerEnd'
+]);
 
 const PROJECTED_SOURCE_FIELD_STATES = new Set([
   'absent', 'undefined', 'null', 'empty_string', 'nonempty_string',
@@ -558,17 +569,7 @@ function buildLiveMechanicsHypothesisSet({
         disposition: 'current_roster_baseline_unresolved',
         rationale: 'The current same-response roster does not expose a complete, descriptor-safe five-recipient Party AP ledger. This is unknown state, not an explicitly inactive ledger; no Party AP worlds are generated.',
         eventLogIds: [],
-        baselineSourcePaths: [
-          'currentRoster.sameSideLivingRecipients[*].id',
-          'currentRoster.sameSideLivingRecipients[*].side',
-          'currentRoster.sameSideLivingRecipients[*].alive',
-          'currentRoster.sameSideLivingRecipients[*].hp',
-          'currentRoster.sameSideLivingRecipients[*].armorPenBuff',
-          'currentRoster.sameSideLivingRecipients[*].partyArmorPenBuff',
-          'currentRoster.sameSideLivingRecipients[*].partyArmorPenTurns',
-          'currentRoster.sameSideLivingRecipients[*].partyArmorPenApplierId',
-          'currentRoster.sameSideLivingRecipients[*].partyArmorPenSkipNextOwnerEnd'
-        ],
+        baselineSourcePaths: PARTY_AP_BASELINE_SOURCE_PATHS,
         evidenceRefs: [liveRosterRef(matchId, turnNo)]
       });
     }
@@ -579,6 +580,19 @@ function buildLiveMechanicsHypothesisSet({
     );
     if (existingWorldCount * partyApReapplicationGroup.options.length <= 64) {
       hypothesisGroups.push(partyApReapplicationGroup);
+    } else {
+      // Preserve the global 64-world bound; an omitted valid mechanic must
+      // remain an explicit coverage gap rather than an invisible no-group case.
+      unmodeledMechanics.push({
+        mechanic: 'Party AP reapplication',
+        recipientId: actorId,
+        sourceActorId: actorId,
+        disposition: 'scenario_product_limit_exceeded',
+        rationale: 'The Party AP baseline is valid and active, but its four unweighted alternatives would expand the existing world product beyond the 64-world limit. No alternatives are truncated or weighted; Party AP remains explicitly unmodeled for this set.',
+        eventLogIds: [],
+        baselineSourcePaths: PARTY_AP_BASELINE_SOURCE_PATHS,
+        evidenceRefs: [...partyApReapplicationGroup.evidenceRefs, liveRosterRef(matchId, turnNo)]
+      });
     }
   }
 
