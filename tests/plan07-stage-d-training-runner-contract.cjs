@@ -136,6 +136,8 @@ assert.equal(proposedLock.sourceSha256['src/strategy/engine_simulator_identity.j
 assert.equal(proposedLock.sourceSha256['data/r173_simulator_identity.json']?.length, 64);
 assert.equal(proposedLock.sourceSha256['tests/candidate-continuation-model-selection-r419.cjs']?.length, 64,
   'the registered continuation-WPR model-selection regression must be part of the Gate 0 source identity');
+assert.equal(proposedLock.sourceSha256['tests/strategic-multiworld-r824-consumer-r558.cjs']?.length, 64,
+  'the registered R558/R419 receipt-to-training-row integration regression must be part of the Gate 0 source identity');
 const r173SimulatorIdentityManifest = require('../data/r173_simulator_identity.json');
 assert.equal(
   proposedLock.sourceSha256['src/strategy/strategic_counterfactual_runner.js'],
