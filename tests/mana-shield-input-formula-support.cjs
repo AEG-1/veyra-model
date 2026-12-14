@@ -4,6 +4,8 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const { createNativeActionTransition } = global.__require('src/core/native_transition.js');
+const { RandomStream: NativeRandomStream } = global.__require('src/core/random_triggers.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation.js');
 
 const FIELDS = ['attack_core_used', 'rate', 'flat_bonus'];
@@ -336,6 +338,142 @@ for (const [coreAttackUsed, rate, flatBonus] of [
     'overflowed Mana Shield grant must fail before aggregate/layer mutation');
 }
 
+
+// The Native transition must retain each unresolved Mana Shield disposition
+// as decision uncertainty. These are not harmless "no shield applied" outcomes:
+// an unknown trigger amount, source overlap or lower refresh can change rankings.
+function nativeManaShieldFighter(id, side, shield = 0) {
+  const unit = api.effects.makeCombatant({
+    id, side, class: 'Warrior', maxHP: 100000, hp: 100000, shield,
+    resource: 0, resourceMax: 100,
+    attackCore: 100, attackEquipment: 20, petAttackContribution: 0,
+    defenseCore: 50, defenseEquipment: 10, petDefenseContribution: 0, petDefenseRaw: 0,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0, tokens: 10, tokensMax: 10
+  });
+  Object.assign(unit, {
+    reviveShieldAmount: 0, reviveShieldTurns: 0,
+    oathShieldLayer: null, manaShieldLayer: null, manaShieldTurns: 0,
+    divineBarrierLayer: null, runicMomentumLayer: null, runeboundSlashLayer: null,
+    coGrantShieldBundle: null, radiantGuardShieldLayer: null,
+    sacredOathShieldLayer: null, radiantGuardSacredOathBundle: null
+  });
+  return unit;
+}
+
+function runNativeManaShieldDisposition({
+  name, shield = 0, existingManaShield = null, procFields = {}
+}) {
+  const actor = nativeManaShieldFighter('mana-native-' + name + '-actor', 'ally', shield);
+  const target = nativeManaShieldFighter('mana-native-' + name + '-target', 'enemy');
+  if (existingManaShield) {
+    const initial = api.effects.activateManaShield(
+      actor, existingManaShield.coreAttackUsed, existingManaShield.rate, existingManaShield.flatBonus
+    );
+    assert.equal(initial.status, 'activated');
+  }
+  const action = {
+    actionId: 'mana-native-' + name,
+    actorId: actor.id,
+    targetId: target.id,
+    targetIds: [],
+    skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+    tokenTransition: {
+      cost: 0, gain: 0, max: 10,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: false
+    },
+    resourceTransition: null,
+    resourceTransitionDeclared: true,
+    turnBonus: 1,
+    turnBonusDeclared: true,
+    procCatalogComplete: true,
+    procConfig: [{
+      name: 'Mana Shield ' + name,
+      effect: 'mana_shield',
+      chance: 1,
+      recipient: 'attacker',
+      ...procFields
+    }],
+    riderOutcomes: {}
+  };
+  const transition = createNativeActionTransition({
+    publicEventProjector: ({ result }) => [{ procResults: structuredClone(result.procs) }]
+  });
+  const result = transition([actor, target], action, {
+    rng: new NativeRandomStream(81101),
+    eventKey: action.actionId
+  });
+  const procResult = result.events[0].procResults[0];
+  return { actor, target, action, result, procResult };
+}
+
+const nativeManaShieldCases = [
+  {
+    name: 'missing-rate',
+    procFields: { coreAttackUsed: 120 },
+    expected: 'unknown_shield_rate'
+  },
+  {
+    name: 'missing-core-attack-used',
+    procFields: { rate: 0.25 },
+    expected: 'unknown_shield_core_attack_used'
+  },
+  {
+    name: 'missing-flat-bonus',
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: null },
+    expected: 'unknown_shield_flat_bonus'
+  },
+  {
+    name: 'generic-overlap',
+    shield: 25,
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 },
+    expected: 'mana_shield_generic_overlap_unresolved'
+  },
+  {
+    name: 'lower-refresh',
+    existingManaShield: { coreAttackUsed: 400, rate: 0.25, flatBonus: 1 },
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 },
+    expected: 'mana_shield_refresh_lower_grant_unresolved'
+  }
+];
+
+const nativeManaShieldRuns = [];
+for (const row of nativeManaShieldCases) {
+  const actual = runNativeManaShieldDisposition(row);
+  assert.equal(actual.procResult.applied.status, row.expected,
+    row.name + ' must retain its precise Engine disposition in Native public events');
+  assert.ok(actual.result.uncertainty.some(item => item.includes(row.expected)),
+    row.name + ' must remain in Native decision uncertainty rather than being priced as no shield');
+  nativeManaShieldRuns.push(actual);
+}
+
+// The real Strategic Move consumer must abstain before ranking a legal action
+// whose otherwise-resolved proc carries missing Mana Shield amount inputs.
+(async () => {
+  const missingCore = nativeManaShieldRuns.find(row => row.action.actionId === 'mana-native-missing-core-attack-used');
+  const policy = global.__require('src/strategy/strategic_policy.js');
+  await assert.rejects(policy.chooseStrategicMoveStochastic({
+    state: { combatants: [missingCore.actor, missingCore.target] },
+    actorId: missingCore.actor.id,
+    legalActions: [missingCore.action],
+    transitionAction: createNativeActionTransition(),
+    maxPlies: 1,
+    maxScenarios: 2,
+    minimumInfoSetScenarios: 2,
+    informationMode: 'full_information',
+    nodeBudget: 4,
+    randomSeed: 81102
+  }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
+    && error.uncertainty.some(item => item.includes('unknown_shield_core_attack_used')),
+  'Strategic Move must not rank a Mana Shield proc with missing event-time amount inputs');
+
+  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, Native unresolved-status projection and Strategic Move abstention');
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
 
 // Each historical leaf remains in the complete raw formula and presence list;
 // matching marginals do not make them typed inputs or prove same-row linkage.
