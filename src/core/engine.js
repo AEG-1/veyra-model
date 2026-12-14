@@ -117,6 +117,10 @@ const PROC_RESOLUTION_UNRESOLVED_STATUSES = Object.freeze([
 const PROC_RESOLUTION_SUCCESS_STATUSES = Object.freeze([
   'resolved', 'applied', 'activated', 'refreshed', 'no_frostfire_damage'
 ]);
+const PROC_RESOLUTION_KNOWN_NO_APPLICATION_STATUSES = Object.freeze([
+  'not_applied_evaded',
+  'not_applied_recipient_unavailable'
+]);
 
 function collectProcResolutionUncertainty(procResults) {
   if (!Array.isArray(procResults)) return [];
@@ -165,7 +169,8 @@ function collectProcResolutionUncertainty(procResults) {
       uncertainty.push(`proc resolution status invalid:${label}:status`);
       continue;
     }
-    if (PROC_RESOLUTION_SUCCESS_STATUSES.includes(status.value)) continue;
+    if (PROC_RESOLUTION_SUCCESS_STATUSES.includes(status.value)
+        || PROC_RESOLUTION_KNOWN_NO_APPLICATION_STATUSES.includes(status.value)) continue;
     const disposition = PROC_RESOLUTION_UNRESOLVED_STATUSES.includes(status.value)
       ? 'unresolved' : 'status unrecognized';
     uncertainty.push(`proc resolution ${disposition}:${label}:${status.value}`);
@@ -2183,7 +2188,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     let applied = null;
     if (nonSampledReason != null) {
       applied = { status: 'trigger_eligibility_unknown_no_sample', reason: nonSampledReason, sampled: false };
-    } else if (out.triggered === true && !evaded && procTarget.alive) {
+    } else if (out.triggered === true && evaded) {
+      applied = { status: 'not_applied_evaded' };
+    } else if (out.triggered === true && procTarget.alive !== true) {
+      applied = { status: 'not_applied_recipient_unavailable' };
+    } else if (out.triggered === true) {
       if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { status: 'applied', turns: procTarget.poisonTurns }; }
       else if (proc.effect === 'frostfire') {
         let rate = proc.rate;
