@@ -1611,19 +1611,15 @@ function makeBeliefWithoutR244SkillInventory(source) {
   malformedSource.teams.enemy.players_by_num['1'].effects = [
     { key: 'poison', turns: 2 }, malformedAccessorEffect
   ];
-  const malformedBelief = makeBeliefWithR244PublicEffects(malformedSource);
+  const malformedBelief = makeBeliefWithoutR244SkillInventory(malformedSource);
   const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
-  assert.equal(malformedMemberGetterCalls, 0, 'R244/R246 projections must not execute effect member accessors');
-  assert.equal(malformedEffects.knownness, 'nonempty_array_with_malformed_members');
-  assert.equal(malformedEffects.memberCount, 2);
-  assert.equal(malformedEffects.malformedMemberCount, 1);
-  assert.deepEqual(malformedEffects.value, [
-    { key: 'poison', turns: 2 },
-    { key: 'poison', kind: 'debuff', label: 'Poison' }
-  ]);
+  assert.equal(malformedMemberGetterCalls, 0, 'R246 must not inspect or invoke raw effect member accessors');
+  assert.equal(malformedEffects.knownness, 'effect_member_observation_unavailable');
+  assert.equal(malformedEffects.value, null,
+    'raw malformed effects are withheld until the exact-response R244 sanitizer supplies a sidecar');
   assert.equal(malformedBelief.worlds[0].knownnessMap.opponents
     .find(row => row.unitRef === 'enemy:1').public.effects,
-  'nonempty_array_with_malformed_members');
+  'effect_member_observation_unavailable');
 
   // Response-owned iterator and member accessors must remain inert during
   // public effect projection. Only own data descriptors are copied.
@@ -1645,15 +1641,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
     }
   });
   accessorSource.teams.enemy.players_by_num['1'].effects = accessorEffects;
-  const accessorBelief = makeBeliefWithR244PublicEffects(accessorSource);
+  const accessorBelief = makeBeliefWithoutR244SkillInventory(accessorSource);
   const accessorProjection = accessorBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
   assert.equal(effectGetterCalls, 0,
-    'effect iterator and member accessors must not execute during model projection');
-  assert.equal(accessorProjection.knownness, 'nonempty_array_with_malformed_members');
-  assert.deepEqual(accessorProjection.value, [{
-    key: 'poison', kind: 'debuff', label: 'Poison', value: 'active'
-  }]);
-  assert.equal(accessorProjection.malformedMemberCount, 1);
+    'R246 must not inspect raw response effect iterators or member accessors');
+  assert.equal(accessorProjection.knownness, 'effect_member_observation_unavailable');
+  assert.equal(accessorProjection.value, null);
 
   const absentSource = payload();
   delete absentSource.teams.enemy.players_by_num['1'].effects;
