@@ -116,6 +116,12 @@ const rootActions = [{
     providerId: 'r824-test-own-candidates',
     sourceRef: 'candidate-0'
   },
+  tokenTransitionEvidence: {
+    schema: 'veyra.r824.test_token_transition_evidence.v1',
+    evidenceClass: 'synthetic_test_only',
+    before: { tokens: 3 },
+    after: { tokens: 2 }
+  },
 },
 {
   actionId: 'controlled:slash-secondary',
@@ -129,7 +135,18 @@ const rootActions = [{
     providerId: 'r824-test-own-candidates',
     sourceRef: 'candidate-1'
   },
+  tokenTransitionEvidence: {
+    schema: 'veyra.r824.test_token_transition_evidence.v1',
+    evidenceClass: 'synthetic_test_only',
+    before: { tokens: 3 },
+    after: { tokens: 2 }
+  },
 }];
+const continuationActions = rootActions.map(action => {
+  const projected = structuredClone(action);
+  delete projected.tokenTransitionEvidence;
+  return projected;
+});
 function testLegalActionsProvider(roster, actorId) {
   const actor = roster.find(unit => String(unit.id) === String(actorId));
   if (!actor) throw new Error('unit test continuation provider received an unknown actor');
@@ -175,7 +192,7 @@ function testLegalActionsProvider(roster, actorId) {
       winProbabilityEligible: false,
       fixtureQualification: 'synthetic_test_only'
     },
-    actions: rootActions
+    actions: continuationActions
   };
 }
 
@@ -535,6 +552,10 @@ try {
   substitutedCandidate.legalityEvidence = {
     ...substitutedCandidate.legalityEvidence,
     sourceRef: 'substituted-legality-source'
+  };
+  substitutedCandidate.tokenTransitionEvidence = {
+    ...substitutedCandidate.tokenTransitionEvidence,
+    after: { tokens: 99 }
   };
   assert.equal(runner.counterfactualActionExecutionKey(substitutedCandidate),
     authenticReceipt.rootCandidate.executionKey,
