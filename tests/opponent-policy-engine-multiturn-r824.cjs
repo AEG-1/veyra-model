@@ -447,7 +447,7 @@ assert.ok(hybridReceipts.length > 0);
 assert.ok(hybridReceipts.every(receipt =>
   Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
     && receipt.opponentPolicyIdentity.id.startsWith('r824-r377-')
-    && receipt.schema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
+    && receipt.schema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
     && receipt.terminalOutcome.terminalStateSha256 === receipt.terminalStateSha256
 ));
 
