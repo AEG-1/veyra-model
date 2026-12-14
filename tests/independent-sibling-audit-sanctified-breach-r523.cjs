@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const SourceEffects = api.effects;
 const R187 = require('../data/nonultimate_advanced_resource_readiness_rules_research187.json');
 const skillBook = require('../data/skill_book.json');
 
@@ -390,5 +391,274 @@ assert.throws(
 );
 assert.deepEqual(directAtomicBreachRoster, directAtomicBreachSnapshot,
   'partyArmorPenetration completes its validation pass before its mutation pass');
+
+
+const readOnlyBreachRoster = structuredClone(breachClockRoster);
+const readOnlyFirst = readOnlyBreachRoster[0];
+const readOnlyLater = readOnlyBreachRoster[1];
+Object.defineProperty(readOnlyLater, 'partyArmorPenTurns', {
+  value: 0, enumerable: true, configurable: false, writable: false
+});
+const readOnlyBreachSnapshot = structuredClone(readOnlyBreachRoster);
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    readOnlyBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-ally-2' && error.field === 'partyArmorPenTurns'
+);
+assert.deepEqual(readOnlyBreachRoster, readOnlyBreachSnapshot);
+assert.equal(readOnlyFirst.partyArmorPenBuff, 0);
+assert.equal(readOnlyFirst.partyArmorPenTurns, 0);
+assert.equal(readOnlyLater.partyArmorPenTurns, 0);
+assert.equal(Object.getOwnPropertyDescriptor(readOnlyLater, 'partyArmorPenTurns').writable, false);
+
+const getterBreachRoster = structuredClone(breachClockRoster);
+let partyApGetterCalls = 0;
+Object.defineProperty(getterBreachRoster[1], 'partyArmorPenBuff', {
+  get() { partyApGetterCalls += 1; return 0; },
+  configurable: true,
+  enumerable: true
+});
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    getterBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-ally-2' && error.field === 'partyArmorPenBuff'
+);
+assert.equal(partyApGetterCalls, 0);
+assert.equal(getterBreachRoster[0].partyArmorPenBuff, 0);
+assert.equal(getterBreachRoster[0].partyArmorPenTurns, 0);
+assert.equal(getterBreachRoster[1].partyArmorPenTurns, 0);
+
+const idAccessorBreachRoster = structuredClone(breachClockRoster);
+const partyApState = unit => ({
+  armorPenBuff: unit.armorPenBuff,
+  partyArmorPenBuff: unit.partyArmorPenBuff,
+  partyArmorPenTurns: unit.partyArmorPenTurns,
+  partyArmorPenApplierId: unit.partyArmorPenApplierId,
+  partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd
+});
+const idAccessorFirstBefore = partyApState(idAccessorBreachRoster[0]);
+const idAccessorLaterBefore = partyApState(idAccessorBreachRoster[1]);
+let recipientIdGetterCalls = 0;
+Object.defineProperty(idAccessorBreachRoster[1], 'id', {
+  get() { recipientIdGetterCalls += 1; throw new Error('recipient id getter must not execute'); },
+  configurable: true,
+  enumerable: true
+});
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    idAccessorBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'unknown' && error.field === 'id' && error.reason === 'accessor'
+);
+assert.equal(recipientIdGetterCalls, 0,
+  'party armor penetration inspects recipient identity descriptors without invoking accessors');
+assert.deepEqual(partyApState(idAccessorBreachRoster[0]), idAccessorFirstBefore,
+  'an accessor-backed later recipient ID rejects the complete batch before the first write');
+assert.deepEqual(partyApState(idAccessorBreachRoster[1]), idAccessorLaterBefore);
+
+const proxyIdTarget = structuredClone(breachClockRoster[0]);
+let proxyIdGetCalls = 0;
+const proxyIdRecipient = new Proxy(proxyIdTarget, {
+  get(target, property, receiver) {
+    if (property === 'id') proxyIdGetCalls += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const proxyIdResult = api.effects.partyArmorPenetration(
+  [proxyIdRecipient],
+  0.10,
+  1,
+  { appliedById: 'breach-ally-1' }
+);
+assert.deepEqual(proxyIdResult.targets, ['breach-ally-1'],
+  'the committed result uses the normalized preflight identity snapshot');
+assert.equal(proxyIdGetCalls, 0,
+  'the write and result projection never re-read recipient IDs through Proxy get traps');
+assert.equal(proxyIdTarget.partyArmorPenBuff, 0.10);
+assert.equal(proxyIdTarget.partyArmorPenTurns, 1);
+
+// Reflection of a later Party AP field can re-enter and change a field
+// that was already read. The expiry plan must reject the stale source snapshot
+// rather than capture the changed value as a new write baseline.
+const reentrantApExpiry = api.effects.makeCombatant({
+  id: 'breach-expiry-reentrant',
+  side: 'ally',
+  maxHP: 100,
+  hp: 100,
+  poisonTurns: 2,
+  burnTurns: 2
+});
+reentrantApExpiry.dotOwnerStartTicksApplied = true;
+reentrantApExpiry.burnDamagePenaltyActive = true;
+reentrantApExpiry.burnActionPending = true;
+reentrantApExpiry.oathShieldCooldown = 2;
+reentrantApExpiry.armorPenBuff = 0.13;
+reentrantApExpiry.partyArmorPenBuff = 0.10;
+reentrantApExpiry.partyArmorPenTurns = 1;
+reentrantApExpiry.partyArmorPenApplierId = 'breach-expiry-applier';
+const reentrantApExpiryBefore = structuredClone(reentrantApExpiry);
+let reentrantApExpiryMutation = false;
+const reentrantApExpiryProxy = new Proxy(reentrantApExpiry, {
+  getOwnPropertyDescriptor(target, property) {
+    if (property === 'armorPenBuff' && !reentrantApExpiryMutation) {
+      reentrantApExpiryMutation = true;
+      target.partyArmorPenTurns = 2;
+    }
+    return Reflect.getOwnPropertyDescriptor(target, property);
+  }
+});
+assert.throws(
+  () => SourceEffects.advanceOwnerTurn(reentrantApExpiryProxy),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-expiry-reentrant'
+    && error.field === 'partyArmorPenTurns'
+    && error.reason === 'destination_changed_after_preflight',
+  'a later field reflection trap must not replace an earlier Party AP source snapshot'
+);
+assert.equal(reentrantApExpiryMutation, true);
+const reentrantApExpiryExpected = structuredClone(reentrantApExpiryBefore);
+reentrantApExpiryExpected.partyArmorPenTurns = 2;
+assert.deepEqual(reentrantApExpiry, reentrantApExpiryExpected,
+  'a changed Party AP clock is preserved and no other owner-turn state is partially advanced');
+
+// A destination-validation reflection trap can run after the complete
+// source snapshot has already passed validation. The second staged destination
+// is armorPenBuff: mutate the earlier Party AP clock from its descriptor trap.
+// The final source recheck must reject before any staged write or owner-turn
+// mutation overwrites that changed value.
+const destinationReentrantApExpiry = api.effects.makeCombatant({
+  id: 'breach-expiry-destination-reentrant',
+  side: 'ally',
+  maxHP: 100,
+  hp: 100,
+  poisonTurns: 2,
+  burnTurns: 2
+});
+destinationReentrantApExpiry.dotOwnerStartTicksApplied = true;
+destinationReentrantApExpiry.burnDamagePenaltyActive = true;
+destinationReentrantApExpiry.burnActionPending = true;
+destinationReentrantApExpiry.oathShieldCooldown = 2;
+destinationReentrantApExpiry.armorPenBuff = 0.13;
+destinationReentrantApExpiry.partyArmorPenBuff = 0.10;
+destinationReentrantApExpiry.partyArmorPenTurns = 1;
+destinationReentrantApExpiry.partyArmorPenApplierId = 'breach-expiry-applier';
+const destinationReentrantApExpiryBefore = structuredClone(destinationReentrantApExpiry);
+let armorPenBuffDescriptorReads = 0;
+let destinationValidationMutation = false;
+const destinationReentrantApExpiryProxy = new Proxy(destinationReentrantApExpiry, {
+  getOwnPropertyDescriptor(target, property) {
+    if (property === 'armorPenBuff') {
+      armorPenBuffDescriptorReads += 1;
+      if (armorPenBuffDescriptorReads === 5 && !destinationValidationMutation) {
+        destinationValidationMutation = true;
+        target.partyArmorPenTurns = 2;
+      }
+    }
+    return Reflect.getOwnPropertyDescriptor(target, property);
+  }
+});
+assert.throws(
+  () => SourceEffects.advanceOwnerTurn(destinationReentrantApExpiryProxy),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-expiry-destination-reentrant'
+    && error.field === 'partyArmorPenTurns'
+    && error.reason === 'destination_changed_after_preflight',
+  'a later destination-validation trap must not let a stale earlier Party AP write commit'
+);
+assert.equal(armorPenBuffDescriptorReads, 5,
+  'the mutation must occur during the second staged destination validation');
+assert.equal(destinationValidationMutation, true);
+const destinationReentrantExpected = structuredClone(destinationReentrantApExpiryBefore);
+destinationReentrantExpected.partyArmorPenTurns = 2;
+assert.deepEqual(destinationReentrantApExpiry, destinationReentrantExpected,
+  'the newer Party AP clock is preserved and no other owner-turn state is partially advanced');
+
+// Party AP expiry also owns a coupled set of recipient fields. Reject a
+// read-only later write before Poison, cooldown, DoT or any other owner-turn
+// state has advanced.
+const readOnlyApExpiry = api.effects.makeCombatant({
+  id: 'breach-expiry-read-only',
+  side: 'ally',
+  maxHP: 100,
+  hp: 100,
+  poisonTurns: 2,
+  burnTurns: 2
+});
+readOnlyApExpiry.dotOwnerStartTicksApplied = true;
+readOnlyApExpiry.burnDamagePenaltyActive = true;
+readOnlyApExpiry.burnActionPending = true;
+readOnlyApExpiry.oathShieldCooldown = 2;
+readOnlyApExpiry.armorPenBuff = 0.13;
+readOnlyApExpiry.partyArmorPenBuff = 0.10;
+readOnlyApExpiry.partyArmorPenTurns = 1;
+readOnlyApExpiry.partyArmorPenApplierId = 'breach-expiry-applier';
+Object.defineProperty(readOnlyApExpiry, 'partyArmorPenBuff', {
+  value: 0.10, enumerable: true, configurable: false, writable: false
+});
+const readOnlyApExpiryBefore = structuredClone(readOnlyApExpiry);
+assert.throws(
+  () => api.effects.advanceOwnerTurn(readOnlyApExpiry),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-expiry-read-only'
+    && error.field === 'partyArmorPenBuff',
+  'owner-turn expiry must preflight all AP destinations before any owner-turn mutation'
+);
+assert.deepEqual(readOnlyApExpiry, readOnlyApExpiryBefore,
+  'rejected AP expiry must leave DoT, cooldown and AP state unchanged');
+assert.equal(Object.getOwnPropertyDescriptor(readOnlyApExpiry, 'partyArmorPenBuff').writable, false);
+
+const accessorApExpiry = api.effects.makeCombatant({
+  id: 'breach-expiry-accessor',
+  side: 'ally',
+  maxHP: 100,
+  hp: 100,
+  burnTurns: 2
+});
+accessorApExpiry.dotOwnerStartTicksApplied = true;
+accessorApExpiry.burnDamagePenaltyActive = true;
+accessorApExpiry.partyArmorPenBuff = 0.10;
+accessorApExpiry.partyArmorPenTurns = 1;
+accessorApExpiry.partyArmorPenApplierId = 'breach-expiry-applier';
+const accessorApExpiryBefore = structuredClone(accessorApExpiry);
+let expiryClockGetterCalls = 0;
+const expiryClockGetter = () => { expiryClockGetterCalls += 1; return 1; };
+Object.defineProperty(accessorApExpiry, 'partyArmorPenTurns', {
+  enumerable: true,
+  configurable: true,
+  get: expiryClockGetter
+});
+assert.throws(
+  () => api.effects.advanceOwnerTurn(accessorApExpiry),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-expiry-accessor'
+    && error.field === 'partyArmorPenTurns',
+  'an accessor-backed expiry clock must reject before any owner-turn mutation'
+);
+assert.equal(expiryClockGetterCalls, 0);
+const accessorApExpiryAfter = Object.fromEntries(Object.keys(accessorApExpiry)
+  .filter(key => key !== 'partyArmorPenTurns')
+  .map(key => [key, accessorApExpiry[key]]));
+const accessorApExpiryBeforeComparable = Object.fromEntries(Object.entries(accessorApExpiryBefore)
+  .filter(([key]) => key !== 'partyArmorPenTurns'));
+assert.deepEqual(accessorApExpiryAfter, accessorApExpiryBeforeComparable,
+  'an accessor-backed expiry clock must leave DoT and AP state unchanged');
+assert.equal(Object.getOwnPropertyDescriptor(accessorApExpiry, 'partyArmorPenTurns').get,
+  expiryClockGetter, 'the getter descriptor remains intact');
+assert.equal(expiryClockGetterCalls, 0,
+  'the zero-getter assertion must remain true after the state comparison');
 
 console.log('R523 Sanctified Breach R187 audit and R443 recipient-owner-turn transition contract passed: two exact 5v5 Grace/Zeal roots reproduce one count-only support action each with five living same-side recipients; wrong resource, active party-AP stacking and partial party cases remain quarantined; Tier 1 only');

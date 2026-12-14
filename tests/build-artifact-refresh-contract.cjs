@@ -21,10 +21,17 @@ try {
     fs.writeFileSync(path.join(root, target.output), `generated ${target.name} output\n`, 'utf8');
   }
 
+  fs.writeFileSync(path.join(root, 'build/module-registry.json'), JSON.stringify({
+    schema: 'veyra.module_registry.test.v1',
+    modules: [{ id: 'src/first.js' }, { id: 'src/second.js' }]
+  }, null, 2) + '\n', 'utf8');
+
   const originalManifest = {
     schema: 'veyra.current_engine_manifest.v1',
     product: { releaseActivationAuthorized: false },
     engine: {
+      moduleRegistry: 'build/module-registry.json',
+      registeredModules: 1,
       outputs: {
         mechanicsKernel: {
           path: targets[0].output, bytes: 1, sha256: '0'.repeat(64),
@@ -52,6 +59,8 @@ try {
   const checksumRows = fs.readFileSync(checksumPath, 'utf8').trim().split(/\r?\n/);
 
   assert.equal(identities.length, targets.length);
+  assert.equal(refreshedManifest.engine.registeredModules, 2,
+    'CURRENT_ENGINE registeredModules must follow the maintained module registry after additions/removals');
   for (const identity of identities) {
     const entry = Object.values(refreshedManifest.engine.outputs)
       .find(output => output.path === identity.path);

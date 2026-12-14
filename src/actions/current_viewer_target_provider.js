@@ -6,7 +6,7 @@ const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 const { sha256Hex } = __require('src/core/sha256.js');
 const { skillBook } = __require('src/core/skill_rules.js');
 
-const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1';
+const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2';
 
 // Read provenance only through the R244 normalizer's private WeakMap
 // sidecar. Descriptors on an adapter-provided object cannot authenticate a
@@ -86,6 +86,10 @@ function createReviveRecipientStateProjection({
       aliveSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive'),
       maxHpSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp_max'),
       shieldSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'shield'),
+      reviveShieldAmountSourceState: responseSourceFieldStateOf(
+        readNormalizedSourceFieldState, unit, 'reviveShieldAmount'),
+      reviveShieldTurnsSourceState: responseSourceFieldStateOf(
+        readNormalizedSourceFieldState, unit, 'reviveShieldTurns'),
       targetSide,
       targetSideSourcePath,
       sameSideAsActor: true
@@ -94,7 +98,7 @@ function createReviveRecipientStateProjection({
 
   const allowedStates = {
     hpSourceState: new Set(['number_zero', 'number_positive']),
-    aliveSourceState: new Set(['boolean_true', 'boolean_false']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
     maxHpSourceState: new Set(['number_positive']),
     shieldSourceState: new Set(['number_zero', 'number_positive'])
   };
@@ -103,6 +107,19 @@ function createReviveRecipientStateProjection({
     for (const [field, allowed] of Object.entries(allowedStates)) {
       if (!allowed.has(recipient[field])) {
         unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
+      }
+    }
+    // Prior Revive protection is relevant only for a currently defeated
+    // same-side candidate. Living allies are not Revive recipients and do not
+    // block an otherwise complete target set when their optional prior fields
+    // are absent.
+    const defeated = ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
+      && recipient.hpSourceState === 'number_zero';
+    if (defeated) {
+      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
+        if (!['number_zero', 'number_positive'].includes(recipient[field])) {
+          unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
+        }
       }
     }
   }
@@ -123,7 +140,7 @@ function createReviveRecipientStateProjection({
     targetCount: recipients.length,
     unresolvedFields,
     recipients,
-    evidence: 'same-response R244 source member types for the complete non-vacant actor-side roster; identity and recipient keys are context-bound digests; no raw IDs or combat values; not server action permission'
+    evidence: 'same-response R244 source member types for the complete actor-side roster, including explicit Revive shield amount and recipient-owner-turn clock on every defeated candidate; identity and recipient keys are context-bound digests; no raw IDs or combat values; not server action permission'
   };
 }
 
@@ -271,8 +288,9 @@ function createCurrentViewerR244TargetProviderR423({
       status: 'unresolved',
       reasonCode: 'target_set_input_unknown',
       unresolvedInputs: [...new Set(inputs)].sort(),
-      evidence: inputs.includes('sameSideRoster.reviveShieldTurns')
-        ? `${evidence}; R244 does not project the prior Revive recipient-owner-turn clock; absence is unobserved, not zero; regrant candidate enumeration remains unresolved`
+      evidence: inputs.some(input => input === 'sameSideRoster.reviveShieldAmount'
+          || input === 'sameSideRoster.reviveShieldTurns')
+        ? `${evidence}; prior Revive shield amount and recipient-owner-turn clock must be explicit, correctly typed same-response own-data observations on every defeated candidate; missing values remain unobserved, not zero`
         : evidence,
       // A projection that proves only HP/life/shield source types is not a
       // complete Revive candidate-coverage receipt while its separate prior
@@ -285,9 +303,11 @@ function createCurrentViewerR244TargetProviderR423({
     // The current actor's me.skills inventory is server-returned. Canonical
     // skill rules define target semantics; the complete live roster—not
     // rendered browser cards—defines the candidate target IDs.
+    const isSanctifiedBreach = skill.name === 'Sanctified Breach' && skill.kind === 'support';
     let expectedTargetType = null;
     if (skill.name === 'Aegis Intervention') return unresolved('aegisRecipientSet', 'targetTransport');
-    if (skill.kind === 'atk') expectedTargetType = 'enemy';
+    if (isSanctifiedBreach) expectedTargetType = 'party';
+    else if (skill.kind === 'atk') expectedTargetType = 'enemy';
     else if (skill.kind === 'heal') expectedTargetType = 'ally_alive';
     else if (skill.kind === 'revive') expectedTargetType = 'ally_dead';
     else return unresolved('nativeSkillTargetSemantics');
@@ -295,11 +315,27 @@ function createCurrentViewerR244TargetProviderR423({
     const actualTargetType = liveSkills[0].targetType;
     const selfHeal = skill.kind === 'heal' && actualTargetType === 'self';
     if (actualTargetType !== expectedTargetType && !selfHeal) {
-      return unresolved('nativeSkillKindToRuntimeTargetMapping', `me.skills.target=${String(actualTargetType)}`);
+      return unresolved('nativeSkillKindToRuntimeTargetMapping', 'me.skills.target=' + String(actualTargetType));
     }
 
     const targetSide = skill.kind === 'atk'
       ? (String(side) === 'ally' ? 'enemy' : 'ally') : String(side);
+    if (isSanctifiedBreach) {
+      const sideCounts = { ally: 0, enemy: 0 };
+      for (const unit of responseRoster) {
+        if (!Object.prototype.hasOwnProperty.call(sideCounts, String(unit.side))) {
+          return unresolved('R443ExactFiveVFiveRosterSide');
+        }
+        sideCounts[String(unit.side)] += 1;
+      }
+      // R443 binds the party target set to the exact native 5v5 roster shape.
+      // The server-returned party target descriptor is necessary but not
+      // sufficient: candidate coverage also requires all five same-side rows.
+      if (context.mode !== 'team' || responseRoster.length !== 10
+          || sideCounts.ally !== 5 || sideCounts.enemy !== 5) {
+        return unresolved('R443ExactFiveVFiveScope');
+      }
+    }
     // Candidate completeness requires source-typed JSON-number life state for
     // every combatant in the actual target partition. A normalized number from
     // a string/boolean wire value is display evidence, not target eligibility.
@@ -322,19 +358,48 @@ function createCurrentViewerR244TargetProviderR423({
     });
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
 
-    // Revive regrant safety also depends on the prior recipient-owner-turn
-    // shield clock. The accepted R244 response projection does not expose it;
-    // aggregate shield === 0 cannot establish that the clock is zero.
+    // Candidate eligibility depends on prior amount/clock only for a
+    // currently defeated recipient. The separate recipient-state diagnostic
+    // retains unknown optional fields on living allies too, which withholds an
+    // R489 state-coverage receipt without blocking an exhaustive empty set.
+    // Aggregate shield === 0 cannot stand in for either prior Revive value.
     if (skill.kind === 'revive') {
-      return unresolved('sameSideRoster.reviveShieldTurns');
+      const unresolvedReviveState = targetDomain
+        .filter(unit => unit.alive === false && unit.hp === 0)
+        .flatMap(unit => {
+          const amountState = responseSourceFieldStateOf(
+            readNormalizedSourceFieldState, unit, 'reviveShieldAmount');
+          const turnsState = responseSourceFieldStateOf(
+            readNormalizedSourceFieldState, unit, 'reviveShieldTurns');
+          return [
+            ...(['number_zero', 'number_positive'].includes(amountState)
+              ? [] : ['sameSideRoster.reviveShieldAmount']),
+            ...(['number_zero', 'number_positive'].includes(turnsState)
+              ? [] : ['sameSideRoster.reviveShieldTurns'])
+          ];
+        });
+      if (unresolvedReviveState.length) {
+        return unresolved(...unresolvedReviveState);
+      }
     }
 
     const targetIds = targetDomain
-      .filter(target => skill.kind === 'atk' || skill.kind === 'heal'
+      .filter(target => skill.kind === 'atk' || skill.kind === 'heal' || isSanctifiedBreach
         ? target.alive === true && Number(target.hp) > 0
         : skill.kind === 'revive' && target.alive === false && Number(target.hp) === 0)
       .map(target => nativeIdByBattleKey.get(String(target.key)));
     if (targetIds.some(id => !id)) return unresolved('responseTargetMissingNativeIdentity');
+
+    if (isSanctifiedBreach) {
+      // The maintained R443 envelope requires the complete five-recipient
+      // same-side living party set, including the current caster. A partial
+      // living set is not a legal support target partition.
+      if (targetIds.length !== 5) return unresolved('completeLivingPartyRecipientSet');
+      const actorNativeId = nativeIdByBattleKey.get(String(normalized.turn.key));
+      if (!actorNativeId || !targetIds.includes(actorNativeId)) {
+        return unresolved('livingPartyCasterMembership');
+      }
+    }
 
     for (const id of targetIds) {
       const target = liveByNativeId.get(id);
@@ -344,8 +409,11 @@ function createCurrentViewerR244TargetProviderR423({
       if (skill.kind === 'atk' && !(target.alive === true && Number(target.hp) > 0)) {
         return unresolved('ruleDerivedEnemyTargetLifeStateMismatch');
       }
-      if (skill.kind === 'heal' && !(target.alive === true && Number(target.hp) > 0)) {
-        return unresolved('ruleDerivedLivingAllyTargetLifeStateMismatch');
+      if ((skill.kind === 'heal' || isSanctifiedBreach)
+          && !(target.alive === true && Number(target.hp) > 0)) {
+        return unresolved(isSanctifiedBreach
+          ? 'ruleDerivedLivingPartyRecipientLifeStateMismatch'
+          : 'ruleDerivedLivingAllyTargetLifeStateMismatch');
       }
       if (skill.kind === 'revive' && !(target.alive === false && Number(target.hp) === 0)) {
         return unresolved('ruleDerivedDefeatedAllyTargetLifeStateMismatch');
@@ -354,21 +422,26 @@ function createCurrentViewerR244TargetProviderR423({
     if (new Set(targetIds).size !== targetIds.length) return unresolved('duplicateRuntimeRosterTargetIds');
 
     const eligible = new Set(targetIds);
+    const targetEvidence = isSanctifiedBreach
+      ? evidence + '; R443/R187: same-response me.skills target=party plus the exact 5v5 roster binds the complete five living same-side recipients including the caster; Party AP refresh/stacking remains a separate action-envelope precondition'
+      : evidence;
     const exclusions = responseRoster.map(unit => {
       const id = nativeIdByBattleKey.get(String(unit.key));
-      if (!id) return { unitId: 'unmapped_response_unit', reason: 'native_identity_missing', evidence };
+      if (!id) return { unitId: 'unmapped_response_unit', reason: 'native_identity_missing', evidence: targetEvidence };
       if (eligible.has(id)) return null;
       const reason = String(unit.side) !== targetSide ? 'wrong_side'
         : selfHeal ? 'not_self_target'
-          : skill.kind === 'atk' || skill.kind === 'heal' ? 'not_living'
+          : skill.kind === 'atk' || skill.kind === 'heal' || isSanctifiedBreach ? 'not_living'
             : skill.kind === 'revive' ? 'not_defeated' : 'not_eligible_under_native_target_rule';
-      return { unitId: id, reason, evidence };
+      return { unitId: id, reason, evidence: targetEvidence };
     }).filter(Boolean);
     return {
       complete: true,
-      evidence,
+      evidence: targetEvidence,
       decisionBinding: structuredClone(callbackBinding),
-      targets: targetIds.map(targetId => ({ targetId })),
+      targets: isSanctifiedBreach
+        ? [{ targetCount: targetIds.length }]
+        : targetIds.map(targetId => ({ targetId })),
       coverage: {
         evaluatedUnitIds: responseRoster.map(unit => nativeIdByBattleKey.get(String(unit.key))),
         eligibleUnitIds: targetIds.slice(),
