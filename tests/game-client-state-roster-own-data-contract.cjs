@@ -920,6 +920,57 @@ for (const [label, configure, path] of [
   assert.equal(hasCalls, 0, 'descriptor reflection failure must not invoke Proxy has traps');
 }
 
+// Own-descriptor Proxy failures must map to the skill-target diagnostic
+// instead of escaping as native reflection exceptions.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target') throw new Error('own target descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'own target descriptor failure must not invoke Proxy has traps');
+}
+
+// Skill metadata descriptor failures use their established field diagnostic.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'cost') throw new Error('own cost descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID'
+      && error.path === 'me.skills[0].cost'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'own skill descriptor failure must not invoke Proxy has traps');
+}
+
 // Cost/readiness metadata share the same own-data reader. A false-negative
 // Proxy has trap cannot turn an inherited cost into an absent-field zero default.
 for (const [field, inheritedValue] of [
