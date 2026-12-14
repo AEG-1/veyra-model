@@ -11,6 +11,7 @@ const SourceEffects = require('../src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
 const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 
 const AEGIS = 'Aegis Intervention';
 const PROTECTOR = 'ally-1';
@@ -379,17 +380,52 @@ function resolveSlash(world, attacker) {
   assert.throws(() => PolicyRuntime.chooseMechanicsMove(policyInput),
     error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
     'normal mechanics scoring does not silently select an overkill policy');
-  const policyScenario = {
-    hypothesisOnly: true,
-    hypothesisTrace: [{
-      groupId: 'aegis-redirect-overkill-allocation',
-      optionId: 'cap_each_participant_at_available_hp',
-      assumption: 'Synthetic only: cap excess damage at each participant HP.',
-      evidenceClass: 'simulator_assumption',
+  const policyHypothesisSet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 63901,
+    turnNo: 1,
+    actorId: policyWorld.attacker.id,
+    baselineState: policyWorld.units,
+    sourceCursor: {
+      sinceLogId: 40,
+      lastLogId: 41,
+      status: 'contiguous_response_batch_only'
+    },
+    hypothesisGroups: [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'Synthetic-only comparison of two possible overkill allocations.',
       evidenceRefs: ['live-response:7001:log:41'],
-      engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+      options: [
+        {
+          id: 'cap_each_participant_at_available_hp',
+          assumption: 'Synthetic only: cap excess damage at each participant HP.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+        },
+        {
+          id: 'redistribute_overflow_to_other_participant',
+          assumption: 'Synthetic only: transfer excess share to the other participant.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+        }
+      ]
     }]
-  };
+  });
+  let policyScenario = null;
+  LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: policyHypothesisSet,
+    actorId: policyWorld.attacker.id,
+    legalActions: [policyAction],
+    scoreScenario({ scenario, legalActions: candidates }) {
+      if (scenario.hypothesisTrace[0].optionId === 'cap_each_participant_at_available_hp') {
+        policyScenario = scenario;
+      }
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.ok(policyScenario,
+    'the maintained live scorer issues the exact scenario object used by the Engine policy consumer');
   const policyScored = PolicyRuntime.chooseMechanicsMove({
     ...policyInput, hypothesisScenario: policyScenario
   });
@@ -403,7 +439,7 @@ function resolveSlash(world, attacker) {
       ...policyScenario,
       hypothesisOnly: false
     }
-  }), /hypothesis-only scenario trace/);
+  }), /exact scenario issued by the maintained live hypothesis scorer/);
 }
 
 // Blood Frenzy consumes only the event-time active/inactive Poison status
