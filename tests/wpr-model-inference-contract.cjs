@@ -312,13 +312,19 @@ assert.throws(() => Learning.trainWpr({
 }), error => error.code === 'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH',
 'training rows with an incorrect full simulator identity digest are rejected');
 
+const versionOnlyDomain = makeDomain(opponentA.id, '6', false);
+const versionOnlyDomainIdentity = R419.validatePopulationDomain(versionOnlyDomain);
+const fullIdentityRowsUnderVersionOnlyDomain = boundV7A.trainingRollouts.map(row => ({
+  ...row,
+  populationContractSha256: versionOnlyDomainIdentity.sha256
+}));
 assert.throws(() => R419.bindWprModelToPopulation({
   model: boundV7A.model,
-  trainingRollouts: boundV7A.trainingRollouts,
-  domainContract: makeDomain(opponentA.id, '6', false),
+  trainingRollouts: fullIdentityRowsUnderVersionOnlyDomain,
+  domainContract: versionOnlyDomain,
   calibration: null
 }), error => error.code === 'WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH',
-'a version-only R419 v1 population cannot bind a full-identity WPR v7 model');
+'a version-only R419 v1 population rejects full-identity WPR v7 rollout rows');
 
 assert.throws(() => R419.validatePopulationDomain({
   ...boundV7A.domain,
