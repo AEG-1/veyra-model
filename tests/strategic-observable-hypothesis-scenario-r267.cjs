@@ -14,6 +14,7 @@ const {
 const effects = require('../src/core/effects.js');
 const policyRuntime = require('../src/strategy/policy_runtime.js');
 const LiveHypothesisDecision = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 
 const baseline = {
   scenarioId: 'observed-aegis-decision',
@@ -1471,3 +1472,250 @@ assert.equal(baseline.initialState[0].side, 'ally',
 }
 
 console.log('Live hypothesis scorer integration passed: same legal actions, Poison-sensitive maintained Engine ranks, R455 baseline remains separate and deterministic heuristic remains unqualified.');
+
+// R558: consume a complete candidate set across state-world × opponent-policy
+// cells. These are synthetic contract fixtures, not observed opponent worlds,
+// training examples, calibrated probabilities, or accepted performance evidence.
+{
+  const makeR558Combatant = ({ id, side, className }) => effects.makeCombatant({
+    id, side, maxHP: 1000, hp: 1000, shield: 0, resource: 50, resourceMax: 100,
+    class: className, advancedResourceName: className === 'Assassin' ? 'Focus' : 'Oath',
+    attackCore: 50, attackEquipment: 0, petAttackContribution: 0,
+    defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
+    tokens: 100, tokensMax: 100, chaosMarks: 0, critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1, evadeChance: 0,
+    backStabPenetration: 0, poisonTurns: 0
+  });
+  const rootState = {
+    combatants: [
+      makeR558Combatant({ id: 'r558-actor', side: 'ally', className: 'Assassin' }),
+      makeR558Combatant({ id: 'r558-opponent', side: 'enemy', className: 'Paladin' })
+    ]
+  };
+  const legalActions = [
+    { actionId: 'r558-candidate-a', actorId: 'r558-actor', targetId: 'r558-opponent',
+      skill: { name: 'Venom Rend' } },
+    { actionId: 'r558-candidate-b', actorId: 'r558-actor', targetId: 'r558-opponent',
+      skill: { name: 'Slash' } }
+  ];
+  const decisionCursor = { turnNo: 4, actionIndex: 0, eventOrder: 12 };
+  const decisionPoint = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+    state: rootState, actorId: 'r558-actor', legalActions, decisionCursor
+  });
+  const identity = (id, version, configSha256, sourceSha256) => ({
+    id, version, configSha256, sourceSha256
+  });
+  const policyIdentity = (id, configSha256) => ({ id, version: '1.0.0', configSha256 });
+  const evidenceSha = '2'.repeat(64);
+  const beliefIdentity = identity('r558-actor-belief-fixture', '1.0.0', '3'.repeat(64), '4'.repeat(64));
+  const simulatorIdentity = identity('r558-simulator-fixture', 'r558.1', '6'.repeat(64), '7'.repeat(64));
+  const evaluatorIdentity = policyIdentity('r558-terminal-utility-fixture', '8'.repeat(64));
+  const knownnessByWorld = {
+    'r558-world-a': 'd'.repeat(64),
+    'r558-world-b': 'e'.repeat(64)
+  };
+  const cell = (worldId, worldStateSha, evidenceRef, policy, utilities, reverse = false) => {
+    const candidateOutcomes = utilities.map((utility, index) => ({
+      candidateHandle: 'candidate:' + index,
+      utility,
+      complete: true,
+      completedPlies: 2,
+      terminal: false,
+      finalStateSha256: (index === 0 ? 'a' : 'b').repeat(64),
+      trajectorySha256: (index === 0 ? 'c' : 'd').repeat(64)
+    }));
+    if (reverse) candidateOutcomes.reverse();
+    return {
+      worldId,
+      worldStateSha256: worldStateSha,
+      evidenceClass: 'cross_source_inference',
+      evidenceRef,
+      evidenceSha256: evidenceSha,
+      knownnessSha256: knownnessByWorld[worldId],
+      beliefProviderIdentity: beliefIdentity,
+      decisionCursor,
+      opponentPolicyIdentity: policy,
+      simulatorIdentity,
+      utilityEvaluatorIdentity: evaluatorIdentity,
+      horizonPlies: 2,
+      candidateOutcomes
+    };
+  };
+  const aggressive = policyIdentity('r558-aggressive-policy', '5'.repeat(64));
+  const defensive = policyIdentity('r558-defensive-policy', '9'.repeat(64));
+  const worldCells = [
+    cell('r558-world-a', '1'.repeat(64), 'fixture://r558/world-a', aggressive, [0.9, 0.2]),
+    cell('r558-world-a', '1'.repeat(64), 'fixture://r558/world-a', defensive, [0.8, 0.3], true),
+    cell('r558-world-b', 'f'.repeat(64), 'fixture://r558/world-b', aggressive, [0.7, 0.4]),
+    cell('r558-world-b', 'f'.repeat(64), 'fixture://r558/world-b', defensive, [0.6, 0.5])
+  ];
+  const makeEvaluation = (cells = worldCells, overrides = {}) => ({
+    schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+    decisionPoint: {
+      schema: decisionPoint.schema,
+      actorId: decisionPoint.actorId,
+      side: decisionPoint.side,
+      decisionCursor: decisionPoint.decisionCursor,
+      rootStateSha256: decisionPoint.rootStateSha256,
+      candidateSetSha256: decisionPoint.candidateSetSha256,
+      candidateCount: decisionPoint.candidateCount
+    },
+    worldInventory: { complete: false },
+    coverage: {
+      expectedCellCount: 4,
+      completedCellCount: cells.length,
+      missingCellKeys: [],
+      gridComplete: true
+    },
+    worldCells: cells,
+    ...overrides
+  });
+  const evaluated = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(), decisionPointIdentity: decisionPoint
+  });
+  assert.equal(evaluated.summary.stateWorldCount, 2);
+  assert.deepEqual(evaluated.summary.worldKnownness, [
+    { worldId: 'r558-world-a', knownnessSha256: 'd'.repeat(64) },
+    { worldId: 'r558-world-b', knownnessSha256: 'e'.repeat(64) }
+  ]);
+  assert.equal(evaluated.summary.opponentPolicyCount, 2);
+  assert.equal(evaluated.summary.gridComplete, true);
+  assert.equal(evaluated.summary.worldInventoryComplete, false);
+  assert.equal(evaluated.summary.probabilitiesAssigned, false);
+  assert.equal(evaluated.summary.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(evaluated.chosenCandidateHandle, 'candidate:0');
+  assert.equal(evaluated.rankedCandidates[0].worstCaseUtility, 0.6);
+  assert.equal(evaluated.rankedCandidates[0].bestCaseUtility, 0.9);
+  assert.equal(evaluated.rankedCandidates[0].worstCaseRegret, 0);
+  assert.deepEqual(evaluated.rankedCandidates[0].rankRange, { best: 1, worst: 1 });
+  assert.equal(evaluated.rankedCandidates[1].worstCaseRegret, 0.7);
+  assert.equal(evaluated.summary.candidateOutcomeCount, 8);
+  assert.deepEqual(evaluated.summary.workBudget,
+    { maxCells: 256, maxCandidateOutcomes: 131072, maxRootCandidates: 512 });
+
+  // The real strategic planner consumes the same exact root state, actor and
+  // ordered legal candidate list and returns its actual candidate only when
+  // the cross-world ranking has a unique robust leader.
+  let rootStateWprCalls = 0;
+  const rootStateWpr = {
+    type: 'observable_win_probability',
+    id: 'r558-root-state-wpr-fixture',
+    version: '1.0.0',
+    calibrationStatus: 'uncalibrated',
+    evaluate(observation, context) {
+      rootStateWprCalls += 1;
+      assert.equal(context.target, 'probability_of_eventual_match_win');
+      assert.equal(context.perspectiveSide, 'self');
+      assert.ok(observation && typeof observation.schema === 'string');
+      return 0.61;
+    }
+  };
+  const planned = StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    outcomeEvaluator: rootStateWpr,
+    luckSamples: 0,
+    multiWorldEvaluation: makeEvaluation()
+  });
+  assert.equal(planned.scope, 'multi_world_minimax_over_actor_state_and_opponent_policy_cells');
+  assert.equal(planned.chosenAction.actionId, 'r558-candidate-a');
+  assert.equal(planned.chosenDecisionBasis, 'robust_maximin_across_state_policy_worlds');
+  assert.equal(planned.multiWorldPlanner.completedCellCount, 4);
+  assert.equal(planned.rankedActions.every(row => row.multiWorld), true);
+  assert.equal(planned.rankedActions[0].localDecisionScoreBeforeMultiWorld, null);
+  assert.equal(planned.rankedActions[0].search.status, 'consumed_precomputed_multi_world_rollout_cells');
+  assert.equal(rootStateWprCalls, 1);
+  assert.equal(planned.stateWpr.status, 'decision_point_state_probability_candidate');
+  assert.equal(planned.stateWpr.probability, 0.61);
+  assert.equal(planned.stateWpr.calibrationStatus, 'uncalibrated');
+  assert.equal(planned.stateWpr.scope, 'root_decision_point_before_candidate_action');
+
+  const tieCells = worldCells.map(item => ({
+    ...item,
+    candidateOutcomes: item.candidateOutcomes.map(row => ({ ...row, utility: 0.5 }))
+  }));
+  const tied = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(tieCells), decisionPointIdentity: decisionPoint
+  });
+  assert.equal(tied.chosenCandidateHandle, null,
+    'equivalent worst-case utility, regret and rank must withhold a Strategic Move');
+
+  const wrongDecision = { ...decisionPoint, candidateSetSha256: 'e'.repeat(64) };
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(), decisionPointIdentity: wrongDecision
+  }), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH');
+
+  const cursorMismatch = worldCells.map((item, index) => index === 1
+    ? { ...item, decisionCursor: { ...item.decisionCursor, actionIndex: 1 } }
+    : item);
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(cursorMismatch), decisionPointIdentity: decisionPoint
+  }), /different decision-time cutoff/);
+
+  const worldKnownnessMismatch = worldCells.map((item, index) => index === 1
+    ? { ...item, knownnessSha256: 'f'.repeat(64) }
+    : item);
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(worldKnownnessMismatch), decisionPointIdentity: decisionPoint
+  }), /changes state\/evidence identity across opponent policies/,
+  'the same state world must carry one unchanged #823 knownness digest across every opponent policy');
+
+  const missingKnownness = worldCells.map((item, index) => {
+    if (index !== 0) return item;
+    const { knownnessSha256, ...withoutKnownness } = item;
+    return withoutKnownness;
+  });
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(missingKnownness), decisionPointIdentity: decisionPoint
+  }), /must contain exactly/);
+
+  const malformedKnownness = worldCells.map((item, index) => index === 0
+    ? { ...item, knownnessSha256: 'not-a-digest' }
+    : item);
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(malformedKnownness), decisionPointIdentity: decisionPoint
+  }), /must be a SHA-256 digest/);
+
+  const uncalibratedWeights = worldCells.map((item, index) => index === 0
+    ? { ...item, worldProbability: 0.75 }
+    : item);
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(uncalibratedWeights), decisionPointIdentity: decisionPoint
+  }), /must contain exactly/);
+
+  const incompleteOutcomes = worldCells.map((item, index) => index === 0
+    ? { ...item, candidateOutcomes: item.candidateOutcomes.slice(1) }
+    : item);
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: makeEvaluation(incompleteOutcomes), decisionPointIdentity: decisionPoint
+  }), /does not cover every root candidate/);
+
+  const partialCells = worldCells.slice(0, 3);
+  const missingKey = JSON.stringify([
+    'r558-world-b', 'r558-defensive-policy', '1.0.0', '9'.repeat(64)
+  ]);
+  const partial = makeEvaluation(partialCells, {
+    coverage: {
+      expectedCellCount: 4,
+      completedCellCount: 3,
+      missingCellKeys: [missingKey],
+      gridComplete: false
+    }
+  });
+  const partialResult = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: partial, decisionPointIdentity: decisionPoint
+  });
+  assert.equal(partialResult.summary.gridComplete, false);
+  assert.equal(partialResult.summary.missingCellKeys.length, 1);
+  assert.equal(partialResult.summary.worldInventoryComplete, false,
+    'a populated but incomplete grid must not be relabeled as a complete world inventory');
+
+  const overBudget = makeEvaluation(Array.from({ length: 257 }, (_, i) =>
+    ({ ...worldCells[i % worldCells.length], worldId: 'over-budget-' + i })));
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: overBudget, decisionPointIdentity: decisionPoint
+  }), error => error.code === 'STRATEGIC_MULTI_WORLD_WORK_BUDGET_EXCEEDED');
+}
+
+console.log('R558 multi-world Strategic Move consumer contract passed (synthetic fixtures only; no source qualification or live submission).');
