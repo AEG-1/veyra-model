@@ -55,10 +55,10 @@ function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
     const enemyId = 'enemy-paladin-' + position;
     // Keep the designated controlled actor alive through the opening
     // enemy cycle so a later same-actor decision can be receipted. The
-    // remaining team and enemy HP stay near the original fixture scale, so
-    // surviving attacks can still reach a real terminal outcome in 32 plies.
+    // remaining team and enemy HP stay near the original low-HP fixture scale,
+    // so surviving attacks reach a real terminal outcome within 32 plies.
     const allyHp = position === 1 ? 75000 : position === 2 ? 100 : 0;
-    const enemyHp = position <= 3 ? (100 + position * 10 + enemyHpOffset) * 150 : 0;
+    const enemyHp = position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
 
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
     initialState.push(fighter(enemyId, 'enemy', position, enemyAttackEquipment, enemyHp));
