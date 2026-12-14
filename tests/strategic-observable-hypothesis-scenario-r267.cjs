@@ -1640,7 +1640,6 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       evidenceSha256: cell.evidenceSha256,
       beliefProviderIdentity: cell.beliefProviderIdentity,
       decisionPointIdentity: decisionPoint,
-      decisionCursor: decisionPoint.decisionCursor,
       scenarioMaterializationIdentity: null,
       scenarioSha256: R173ForR558Test.hashJson({ fixture: cell.worldId }),
       status: 'synthetic_test_only'
