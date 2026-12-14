@@ -1392,6 +1392,36 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     rows, populationContract: contract, splitManifest: omittedClusterSplit, allowSyntheticFixtures: true
   }), error => error.code === 'WPR_CONTINUATION_SPLIT_COVERAGE_MISMATCH');
 
+  const tamperedDigestSplit = { ...splitManifest, sha256: '8'.repeat(64) };
+  assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
+    rows, populationContract: contract, splitManifest: tamperedDigestSplit, allowSyntheticFixtures: true
+  }), error => error.code === 'WPR_CONTINUATION_SPLIT_MANIFEST_DIGEST_MISMATCH');
+
+  const wrongPopulationCore = {
+    ...splitManifestCore,
+    populationContractSha256: '7'.repeat(64)
+  };
+  const wrongPopulationSplit = {
+    ...wrongPopulationCore,
+    sha256: R419.candidateContinuationSplitManifestSha256(wrongPopulationCore)
+  };
+  assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
+    rows, populationContract: contract, splitManifest: wrongPopulationSplit, allowSyntheticFixtures: true
+  }), error => error.code === 'WPR_CONTINUATION_SPLIT_MANIFEST_BINDING_MISMATCH');
+
+  const unsortedSplitCore = {
+    ...splitManifestCore,
+    trainingClusters: splitManifestCore.trainingClusters.slice().reverse()
+  };
+  const unsortedSplit = {
+    ...unsortedSplitCore,
+    sha256: R419.candidateContinuationSplitManifestSha256(unsortedSplitCore)
+  };
+  assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
+    rows, populationContract: contract, splitManifest: unsortedSplit, allowSyntheticFixtures: true
+  }), error => error.code === 'WPR_CONTINUATION_SPLIT_MANIFEST_INVALID');
+
+
 });
 
 process.stdout.write('R419 cross-population root-cluster matrix and population metric checks complete\n');
