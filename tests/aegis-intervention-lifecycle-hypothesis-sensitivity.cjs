@@ -263,6 +263,87 @@ function resolveAegisCast(world) {
   });
 }
 
+{
+  // structuredClone normalizes property descriptors. The old Engine preview
+  // therefore accepted this later read-only destination, wrote the first
+  // recipient, then failed while writing the second after the exchange.
+  const world = cloneWorld('aegis-readonly-later-recipient-preflight');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  Object.defineProperty(laterRecipient, 'aegisProtections', {
+    value: [], enumerable: true, configurable: false, writable: false
+  });
+  const before = structuredClone(world.units);
+  assert.throws(
+    () => resolveEngineAction(world, world.protector, world.enemyOne, AEGIS, {
+      turnBonus: aegisAction.turnBonus,
+      resourceTransition: structuredClone(aegisAction.resourceTransition),
+      riderOutcomes: { aegisProtection: { recipientIds: [firstRecipient.id, laterRecipient.id] } }
+    }),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.recipientId === String(laterRecipient.id),
+    'the original later recipient write destination must be preflighted before the exchange'
+  );
+  assert.deepEqual(world.units, before,
+    'a rejected later recipient must leave the first recipient, protector and target unchanged');
+  assert.deepEqual(firstRecipient.aegisProtections, [],
+    'the first recipient must not retain a partial protection grant');
+  assert.deepEqual(laterRecipient.aegisProtections, []);
+  assert.equal(Object.getOwnPropertyDescriptor(laterRecipient, 'aegisProtections').writable, false);
+}
+
+{
+  // A prepared batch may be held while other event work runs. If a later
+  // recipient's destination changes before commit, revalidate every member
+  // before writing the first recipient.
+  const world = cloneWorld('aegis-stale-later-recipient-destination');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  const before = structuredClone(world.units);
+  const batch = SourceEffects.prepareAegisProtectionBatch(
+    [firstRecipient, laterRecipient],
+    world.protector,
+    { sacredOathExtended: false }
+  );
+  Object.defineProperty(laterRecipient, 'aegisProtections', {
+    value: [], enumerable: true, configurable: false, writable: false
+  });
+  assert.throws(() => batch.commit(),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.recipientId === String(laterRecipient.id),
+    'the whole recipient batch must revalidate a later write destination before commit');
+  assert.deepEqual(world.units, before,
+    'a stale later destination must not permit the first recipient to receive a partial grant');
+  assert.deepEqual(firstRecipient.aegisProtections, []);
+  assert.deepEqual(laterRecipient.aegisProtections, []);
+}
+
+{
+  // Aegis activation preflights before the exchange, but the protector's own
+  // action clock advances its previous link before the new grant is committed.
+  // Reprepare from this expected post-clock state rather than treating it as an
+  // unrelated stale write or restoring an expired/inactive ledger entry.
+  const world = cloneWorld('aegis-preflight-reprepare-after-protector-clock');
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  const initialBatch = SourceEffects.prepareAegisProtectionBatch(
+    [world.recipient], world.protector, { sacredOathExtended: false }
+  );
+  assert.equal(world.recipient.aegisProtections[0].actionsRemaining, 1);
+  SourceEffects.advanceAegisProtectionAction(world.units, world.protector.id);
+  assert.deepEqual(world.recipient.aegisProtections, [],
+    'the protector-owned prior link is consumed before the replacement cast grants its new duration');
+  const rebased = initialBatch.reprepare();
+  assert.deepEqual(rebased.commit().map(row => row.actionsRemaining), [1]);
+  assert.deepEqual(world.recipient.aegisProtections, [{
+    protectorId: String(world.protector.id),
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: AEGIS
+  }], 'the source action clock must not be bypassed or reset from a stale preflight snapshot');
+}
+
 function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
 }
@@ -1283,6 +1364,58 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
   }), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
   assert.equal(sourceGetterCalls, 0,
     'optional source metadata is also read only from own data descriptors');
+}
+
+{
+  // A later recipient's Proxy reflection can run caller code while the full
+  // expiry batch is being staged. Validation must cover every original
+  // ledger after all staging but before the first expiry write, or an earlier
+  // staged write can erase a concurrent change.
+  const first = {
+    id: 'aegis-batch-proxy-first',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }]
+  };
+  const laterTarget = {
+    id: 'aegis-batch-proxy-later',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }]
+  };
+  const concurrentLedger = [{
+    protectorId: 'concurrent-owner',
+    actionsRemaining: 2,
+    sacredOathExtended: false,
+    source: AEGIS
+  }];
+  let laterReflectionMutatedEarlier = false;
+  const later = new Proxy(laterTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'aegisProtections' && !laterReflectionMutatedEarlier) {
+        laterReflectionMutatedEarlier = true;
+        first.aegisProtections = structuredClone(concurrentLedger);
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => SourceEffects.advanceAegisProtectionAction([first, later], 'aegis-batch-protector'),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'the expiry batch rejects a ledger changed by a later recipient reflection trap'
+  );
+  assert.equal(laterReflectionMutatedEarlier, true,
+    'the later recipient Proxy trap runs during preflight');
+  assert.deepEqual(first.aegisProtections, concurrentLedger,
+    'the first staged expiry write must not overwrite the changed earlier ledger');
+  assert.equal(laterTarget.aegisProtections[0].actionsRemaining, 1,
+    'the later recipient expiry also remains uncommitted after batch validation fails');
 }
 
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');
