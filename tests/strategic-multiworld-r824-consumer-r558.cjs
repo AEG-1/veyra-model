@@ -702,6 +702,7 @@ for (const received of receiptVerifiedCandidateDigests) {
   assert.ok(Number.isSafeInteger(candidateIndex)
     && candidateIndex >= 0 && candidateIndex < rootCandidates.length);
   assert.equal(received.digest, runner.hashJson(rootCandidates[candidateIndex]),
+    'the producer validator receives the independently computed caller-candidate digest');
 }
 
 const alteredAssemblyActions = rootCandidates.map(action => ({ ...action }));
