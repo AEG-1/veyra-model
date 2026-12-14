@@ -205,6 +205,185 @@ function recordAt(value, path) {
   return value;
 }
 
+const LOG_GRAPH_PROTOCOL_FIELDS = Object.freeze([
+  'id', 'datetime', 'details', 'content', 'kind', 'formula',
+  'actor', 'target', 'skill', 'auto', 'side', 'key', 'name',
+  'hp_before', 'hp_after', 'shield_before', 'shield_after',
+  'source_name', 'cost', 'is_support_followup', 'attack_notes', 'defense_notes',
+  'effect', 'curse', 'status', 'duration_full_turns', 'duration_turns',
+  'resource', 'before', 'after', 'max', 'consumed_before_gain'
+]);
+
+// Capture every value in new_logs through one own-data descriptor snapshot per
+// object before interpreting any event. Accessors, inherited protocol fields,
+// custom prototypes, sparse arrays and unsupported source values fail closed.
+function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, active, depth = 0) {
+  if (value === null || typeof value !== 'object') {
+    if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
+      fail('R246_LOG_GRAPH_SOURCE_DATA_INVALID',
+        path + ' is not JSON-compatible source data', { path });
+    }
+    return;
+  }
+  if (active.has(value)) {
+    fail('R246_LOG_GRAPH_CYCLE_INVALID',
+      path + ' contains a cyclic source reference', { path });
+  }
+  if (seen.has(value)) return;
+  if (depth >= 128) {
+    fail('R246_LOG_GRAPH_DEPTH_LIMIT',
+      path + ' exceeds the bounded JSON data depth', { path });
+  }
+  seen.add(value);
+  active.add(value);
+
+  let isArray;
+  let prototype;
+  let descriptors;
+  try {
+    isArray = Array.isArray(value);
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail('R246_LOG_GRAPH_REFLECTION_INVALID',
+      path + ' could not be captured through own data descriptors', { path });
+  }
+
+  if (isArray ? prototype !== Array.prototype
+      : prototype !== Object.prototype && prototype !== null) {
+    fail('R246_LOG_GRAPH_PROTOTYPE_INVALID',
+      path + ' must use an ordinary JSON object/array prototype; inherited source values are not accepted',
+      { path });
+  }
+  descriptorGraph.set(value, descriptors);
+
+  if (!isArray && prototype === Object.prototype) {
+    let prototypeDescriptors;
+    try {
+      prototypeDescriptors = Object.getOwnPropertyDescriptors(Object.prototype);
+    } catch (_) {
+      fail('R246_LOG_GRAPH_REFLECTION_INVALID',
+        path + ' could not inspect the ordinary object prototype', { path });
+    }
+    const inherited = LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
+      !Object.prototype.hasOwnProperty.call(descriptors, field)
+      && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field));
+    if (inherited.length) {
+      fail('R246_LOG_GRAPH_INHERITED_FIELD',
+        path + ' relies on inherited protocol field(s): ' + inherited.join(', '),
+        { path, fields: inherited });
+    }
+  }
+
+  if (isArray) {
+    const lengthDescriptor = descriptors.length;
+    if (!lengthDescriptor
+        || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value)
+        || lengthDescriptor.value < 0) {
+      fail('R246_LOG_GRAPH_ARRAY_INVALID',
+        path + ' must have an own safe-integer array length', { path });
+    }
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      if (!Object.prototype.hasOwnProperty.call(descriptors, String(index))) {
+        fail('R246_LOG_GRAPH_ARRAY_SLOT_INVALID',
+          path + '[' + index + '] is a missing array slot', { path, index });
+      }
+    }
+  }
+
+  for (const key of Reflect.ownKeys(descriptors)) {
+    if (typeof key === 'symbol') {
+      fail('R246_LOG_GRAPH_SYMBOL_KEY_INVALID',
+        path + ' contains a symbol-keyed source property', { path });
+    }
+    const descriptor = descriptors[key];
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('R246_LOG_GRAPH_ACCESSOR_INVALID',
+        path + '.' + key + ' must be an own data property; source accessors are never invoked',
+        { path: path + '.' + key, valueType: 'accessor' });
+    }
+    captureLogGraphDescriptorTree(
+      descriptor.value, path + '.' + key, descriptorGraph, seen, active, depth + 1);
+  }
+  active.delete(value);
+}
+
+// Build new data only from the captured descriptor records, never from a source
+// [[Get]]. Null-prototype records also prevent inherited getters or a literal
+// "__proto__" field from changing the meaning of later projection operations.
+function materializeCapturedLogGraph(value, descriptorGraph, materialized = new WeakMap()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (materialized.has(value)) return materialized.get(value);
+  const descriptors = descriptorGraph.get(value);
+  if (!descriptors) {
+    fail('R246_LOG_GRAPH_SNAPSHOT_INVALID',
+      'a source graph object was not present in the captured descriptor snapshot');
+  }
+  const isArray = Array.isArray(value);
+  const output = isArray ? [] : Object.create(null);
+  materialized.set(value, output);
+  for (const key of Reflect.ownKeys(descriptors)) {
+    if (isArray && key === 'length') continue;
+    const descriptor = descriptors[key];
+    Object.defineProperty(output, key, {
+      value: materializeCapturedLogGraph(descriptor.value, descriptorGraph, materialized),
+      enumerable: descriptor.enumerable,
+      writable: true,
+      configurable: true
+    });
+  }
+  return output;
+}
+
+function snapshotOwnLogSource(payload) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(payload, 'new_logs');
+  } catch (_) {
+    fail('R246_LOG_GRAPH_REFLECTION_INVALID',
+      'new_logs could not be inspected through its own property descriptor', { path: 'new_logs' });
+  }
+  if (!descriptor) {
+    fail('R246_NEW_LOGS_REQUIRED',
+      'new_logs must be an own data property containing the response log array');
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('R246_LOG_GRAPH_ACCESSOR_INVALID',
+      'new_logs must be an own data property; its accessor is never invoked',
+      { path: 'new_logs', valueType: 'accessor' });
+  }
+  const rawLogs = descriptor.value;
+  let isArray;
+  try {
+    isArray = Array.isArray(rawLogs);
+  } catch (_) {
+    fail('R246_LOG_GRAPH_REFLECTION_INVALID',
+      'new_logs array identity could not be inspected', { path: 'new_logs' });
+  }
+  if (!isArray) fail('R246_NEW_LOGS_REQUIRED', 'new_logs must be an array');
+
+  const descriptorGraph = new WeakMap();
+  captureLogGraphDescriptorTree(
+    rawLogs, 'new_logs', descriptorGraph, new WeakSet(), new WeakSet());
+
+  // As on the already-established roster boundary, structuredClone is used
+  // only after descriptor capture as a native Proxy detector. The resulting
+  // issued content is materialized exclusively from descriptorGraph above.
+  if (typeof structuredClone !== 'function') {
+    fail('R246_LOG_GRAPH_SNAPSHOT_UNSUPPORTED',
+      'this runtime cannot verify the new_logs graph as ordinary JSON data');
+  }
+  try {
+    structuredClone(rawLogs);
+  } catch (_) {
+    fail('R246_LOG_GRAPH_PROXY_UNSUPPORTED',
+      'new_logs contains a Proxy-backed or uncloneable source object; no observations were emitted',
+      { path: 'new_logs' });
+  }
+  return materializeCapturedLogGraph(rawLogs, descriptorGraph);
+}
+
 function integerAt(value, path, min = 0) {
   const number = Number(value);
   if (!Number.isSafeInteger(number) || number < min) {
@@ -790,10 +969,9 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const matchId = matchIdValue == null ? null : integerAt(matchIdValue, 'season_match.id', 1);
   const lastLogId = integerAt(payload.last_log_id, 'last_log_id', 0);
   const turnNo = exactTurnNumberAt(match.turn_no, 'match.turn_no', 0);
-  if (!Array.isArray(payload.new_logs)) fail('R246_NEW_LOGS_REQUIRED', 'new_logs must be an array');
-
   const normalizedSinceLogId = sinceLogId == null ? null : integerAt(sinceLogId, 'sinceLogId', 0);
-  const logs = payload.new_logs.map((raw, index) => {
+  const logSourceSnapshot = snapshotOwnLogSource(payload);
+  const logs = logSourceSnapshot.map((raw, index) => {
     recordAt(raw, `new_logs[${index}]`);
     return { raw, id: integerAt(raw.id, `new_logs[${index}].id`, 1) };
   });

@@ -100,6 +100,96 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
+ // The complete new_logs graph is validated before event/attack projection.
+{
+  const source = makePayload({});
+  const logs = source.new_logs;
+  let getterCalls = 0;
+  Object.defineProperty(source, 'new_logs', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return logs; }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_LOG_GRAPH_ACCESSOR_INVALID');
+  assert.equal(getterCalls, 0, 'top-level new_logs accessor remains inert');
+}
+
+{
+  const cases = [
+    ['log.details', source => [source.new_logs[0], 'details']],
+    ['details.kind', source => [source.new_logs[0].details, 'kind']],
+    ['formula leaf', source => [source.new_logs[0].details.formula, 'attack_core_effective']],
+    ['actor identity', source => [source.new_logs[0].details.actor, 'key']],
+    ['target identity', source => [source.new_logs[0].details.target, 'side']],
+    ['skill identity', source => [source.new_logs[0].details.skill, 'name']]
+  ];
+  for (const [label, locate] of cases) {
+    const source = makePayload({});
+    const [holder, field] = locate(source);
+    let getterCalls = 0;
+    Object.defineProperty(holder, field, {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 'must-not-be-read'; }
+    });
+    assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+      error => error && error.code === 'R246_LOG_GRAPH_ACCESSOR_INVALID',
+      label + ' accessor is rejected at the log-graph boundary');
+    assert.equal(getterCalls, 0, label + ' getter must never execute');
+  }
+}
+
+// Protocol identity cannot be taken from a custom/inherited log prototype.
+{
+  const source = makePayload({});
+  const rawLog = source.new_logs[0];
+  const inherited = Object.create(Object.getPrototypeOf(rawLog));
+  Object.defineProperty(inherited, 'id', {
+    configurable: true, enumerable: true, value: 1
+  });
+  Object.setPrototypeOf(rawLog, inherited);
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_LOG_GRAPH_PROTOTYPE_INVALID');
+}
+
+// Proxy-backed arrays, logs, details and formulas are detected after descriptor
+// capture and before any attack/effect/resource/support projection can execute.
+{
+  const cases = [
+    ['new_logs array', source => {
+      const raw = source.new_logs;
+      source.new_logs = new Proxy(raw, {
+        get() { throw new Error('new_logs get trap must not execute'); }
+      });
+    }],
+    ['log', source => {
+      const raw = source.new_logs[0];
+      source.new_logs[0] = new Proxy(raw, {
+        get() { throw new Error('log get trap must not execute'); }
+      });
+    }],
+    ['details', source => {
+      const raw = source.new_logs[0].details;
+      source.new_logs[0].details = new Proxy(raw, {
+        get() { throw new Error('details get trap must not execute'); }
+      });
+    }],
+    ['formula', source => {
+      const raw = source.new_logs[0].details.formula;
+      source.new_logs[0].details.formula = new Proxy(raw, {
+        get() { throw new Error('formula get trap must not execute'); }
+      });
+    }]
+  ];
+  for (const [label, corrupt] of cases) {
+    const source = makePayload({});
+    corrupt(source);
+    assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+      error => error && error.code === 'R246_LOG_GRAPH_PROXY_UNSUPPORTED',
+      label + ' Proxy graph must be rejected before projection');
+  }
+}
+
+
 // Structural unit identity is also a descriptor-atomic source read. An own
 // getter is rejected without execution, so no untrusted value becomes an actor key.
 {
