@@ -129,7 +129,13 @@ assert.equal(features.recent_outgoing_damage_known_fraction, 1);
 assert.equal(features.recent_incoming_damage_momentum_norm, 9 / 100);
 assert.equal(features.recent_outgoing_damage_momentum_norm, -18 / 90);
 assert.equal(features.recent_opponent_focus_actor_fraction, 1);
+assert.equal(features.recent_opponent_focus_teammate_fraction, 0);
 assert.equal(features.recent_opponent_focus_known_fraction, 1);
+assert.equal(features.recent_opponent_target_switch_fraction, 0);
+assert.equal(features.self_hp_x_incoming_damage_pressure, 0.7 * 0.09);
+assert.equal(features.opponent_hp_x_outgoing_damage_pressure, 0.5 * 0.2);
+assert.equal(features.self_stun_x_incoming_damage_pressure, 0);
+assert.equal(features.self_resource_x_incoming_damage_pressure, 0.5 * 0.09);
 assert.equal(features.recent_action_side_switch_fraction, 1);
 assert.equal(features.last_action_actor_is_self, 1);
 assert.equal(features.last_action_target_is_actor, 1);
@@ -181,6 +187,33 @@ assert.notEqual(reorderedFeatures.recent_incoming_damage_momentum_norm,
   features.recent_incoming_damage_momentum_norm);
 assert.notEqual(reorderedFeatures.recent_action_side_switch_fraction,
   features.recent_action_side_switch_fraction);
+
+// In 5v5, actor and teammate focus remain distinct and target switching is
+// reduced to a bounded rate, never a serialized participant identifier.
+const multiTargetObservation = structuredClone(observation);
+for (let index = 2; index <= 5; index += 1) {
+  multiTargetObservation.units.push({
+    ...structuredClone(observation.units[0]),
+    ref: 'ally:' + index,
+    side: 'ally'
+  });
+  multiTargetObservation.units.push({
+    ...structuredClone(observation.units[1]),
+    ref: 'enemy:' + index,
+    side: 'enemy'
+  });
+}
+multiTargetObservation.publicHistory = [
+  { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', damage: 8, turnNo: 5 },
+  { type: 'attack_action', actorRef: 'enemy:2', targetRef: 'ally:2', damage: 4, turnNo: 6 },
+  { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', damage: 2, turnNo: 7 }
+];
+const multiTargetFeatures = bundle.featureProvider(
+  multiTargetObservation, contextFor(multiTargetObservation)
+);
+assert.equal(multiTargetFeatures.recent_opponent_focus_actor_fraction, 2 / 3);
+assert.equal(multiTargetFeatures.recent_opponent_focus_teammate_fraction, 1 / 3);
+assert.equal(multiTargetFeatures.recent_opponent_target_switch_fraction, 1);
 
 // A missing public damage operand stays explicitly unknown, not a zero label.
 const incomingDamageMissing = structuredClone(observation);
