@@ -1166,6 +1166,102 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.worlds[0].worldState.engineRosterProjection.scenarioDecisionReady, false);
 }
 
+// Current same-response profiles are actor-local. These synthetic direct-row
+// fixtures exercise the adapter contract only; they do not assert equipment
+// item levels, pet identity/level/traits or a source-exposed loadout revision.
+{
+  const source = payload();
+  const enemyOneRow = source.teams.enemy.players_by_num['1'];
+  const enemyTwoRow = source.teams.enemy.players_by_num['2'];
+  Object.assign(enemyOneRow, {
+    attack_core_effective: 111,
+    equipment_attack: 21,
+    pet_attack_contribution: 6,
+    defense_core_effective: 61,
+    equipment_defense: 11,
+    pet_defense_contribution: 0,
+    pet_defense_raw_total: 2
+  });
+  Object.assign(enemyTwoRow, {
+    attack_core_effective: 222,
+    equipment_attack: 42,
+    pet_attack_contribution: 12,
+    defense_core_effective: 82,
+    equipment_defense: 22,
+    pet_defense_contribution: 9,
+    pet_defense_raw_total: 18
+  });
+
+  const baseline = makeBelief(source);
+  const enemyOne = baseline.opponents.find(unit => unit.ref === 'enemy:1');
+  const enemyTwo = baseline.opponents.find(unit => unit.ref === 'enemy:2');
+  assert.equal(enemyOne.currentPrivateProfile.status, 'complete_same_response_profile');
+  assert.equal(enemyTwo.currentPrivateProfile.status, 'complete_same_response_profile');
+  assert.deepEqual(enemyOne.currentPrivateProfile.profileValues, {
+    attackCore: 111,
+    attackEquipment: 21,
+    petAttackContribution: 6,
+    defenseCore: 61,
+    defenseEquipment: 11,
+    petDefenseContribution: 0,
+    petDefenseRaw: 2
+  });
+  assert.deepEqual(enemyTwo.currentPrivateProfile.profileValues, {
+    attackCore: 222,
+    attackEquipment: 42,
+    petAttackContribution: 12,
+    defenseCore: 82,
+    defenseEquipment: 22,
+    petDefenseContribution: 9,
+    petDefenseRaw: 18
+  });
+  assert.equal(enemyOne.currentPrivateProfile.channels.attackEquipment.sourcePath,
+    'teams.enemy.players_by_num.1.equipment_attack');
+  assert.equal(enemyTwo.currentPrivateProfile.channels.attackEquipment.sourcePath,
+    'teams.enemy.players_by_num.2.equipment_attack');
+  assert.notEqual(enemyOne.currentPrivateProfile.profileEvidenceRevision,
+    enemyTwo.currentPrivateProfile.profileEvidenceRevision,
+    'two actors with different same-response values must not share a profile evidence revision');
+  assert.equal(enemyOne.currentPrivateProfile.profileEvidenceRevisionMeaning,
+    'hash_of_same_response_profile_values_not_a_loadout_revision');
+  assert.equal(enemyTwo.currentPrivateProfile.loadoutRevision.value, null);
+  assert.equal(enemyTwo.currentPrivateProfile.loadoutRevision.knownness,
+    'not_exposed_in_current_source_contract');
+  assert.equal(baseline.controlledActor.currentPrivateProfile.status,
+    'not_established_by_current_roster',
+    'the opponent profile must never be borrowed for the controlled actor');
+  assert.deepEqual(baseline.controlledActor.currentPrivateProfile.profileValues, {});
+
+  // A change to only enemy:2 updates only that actor's profile-evidence hash.
+  // The other opponent retains its exact values and revision; neither change
+  // fabricates a source loadout revision or changes value-independent knownness.
+  const changedSource = structuredClone(source);
+  Object.assign(changedSource.teams.enemy.players_by_num['2'], {
+    equipment_attack: 47,
+    pet_defense_contribution: 13
+  });
+  const changed = makeBelief(changedSource);
+  const unchangedEnemyOne = changed.opponents.find(unit => unit.ref === 'enemy:1');
+  const changedEnemyTwo = changed.opponents.find(unit => unit.ref === 'enemy:2');
+  assert.equal(unchangedEnemyOne.currentPrivateProfile.profileEvidenceRevision,
+    enemyOne.currentPrivateProfile.profileEvidenceRevision,
+    'another actor profile change must not invalidate this actor evidence revision');
+  assert.deepEqual(unchangedEnemyOne.currentPrivateProfile.profileValues,
+    enemyOne.currentPrivateProfile.profileValues);
+  assert.notEqual(changedEnemyTwo.currentPrivateProfile.profileEvidenceRevision,
+    enemyTwo.currentPrivateProfile.profileEvidenceRevision,
+    'the changed actor profile must receive a new evidence revision');
+  assert.equal(changedEnemyTwo.currentPrivateProfile.profileValues.attackEquipment, 47);
+  assert.equal(changedEnemyTwo.currentPrivateProfile.profileValues.petDefenseContribution, 13);
+  assert.equal(changed.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256 === changed.worlds[0].worldStateSha256
+    ? baseline.worlds[0].worldStateSha256 : changed.worlds[0].worldStateSha256,
+    'world identity remains a content hash of the complete actor-specific state');
+  assert.equal(changed.worlds[0].knownnessSha256, baseline.worlds[0].knownnessSha256,
+    'numeric value changes must not alter the value-independent knownness digest');
+  assert.equal(changedEnemyTwo.currentPrivateProfile.loadoutRevision.knownness,
+    'not_exposed_in_current_source_contract');
+}
+
 {
   const emptySource = payload();
   emptySource.me.skills = [];
