@@ -277,7 +277,7 @@ function resolveSlash(world, attacker) {
     recipientPoisoned = false, attackerClass = 'Paladin' } = {}) {
     const attacker = SourceEffects.makeCombatant({
       id: 'overkill-engine-attacker', side: 'enemy', class: attackerClass,
-      hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, attackCore: 10,
+      hp: 100, maxHP: 100, shield: 0, tokens: 100, tokensMax: 100, chaosMarks: 0, petDefenseRaw: 0, attackCore: 10,
       attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
       petAttackContribution: 0, petDefenseContribution: 0,
       critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
@@ -285,7 +285,7 @@ function resolveSlash(world, attacker) {
     });
     const recipient = SourceEffects.makeCombatant({
       id: 'overkill-engine-recipient', side: 'ally', class: 'Paladin',
-      hp: recipientHp, maxHP: recipientMaxHP, shield: 0,
+      hp: recipientHp, maxHP: recipientMaxHP, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
       attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
       petAttackContribution: 0, petDefenseContribution: 0,
       critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
@@ -294,7 +294,7 @@ function resolveSlash(world, attacker) {
     });
     const protector = SourceEffects.makeCombatant({
       id: 'overkill-engine-protector', side: 'ally', class: 'Paladin',
-      hp: protectorHp, maxHP: protectorHp, shield: 0,
+      hp: protectorHp, maxHP: protectorHp, shield: 0, chaosMarks: 0, petDefenseRaw: 0,
       attackCore: 0, attackEquipment: 0, defenseCore: 0, defenseEquipment: 0,
       petAttackContribution: 0, petDefenseContribution: 0,
       critChance: 0, critMultiplier: 2, retaliationCritChance: 0,
