@@ -23,6 +23,7 @@ on:
       - tests/plan07-candidate-coverage-draft-r489.cjs
       - tests/test-group-runner-contract.cjs
       - scripts/test-groups.js
+      - tests/opponent-runtime-state-belief-contract.cjs
       - PLAN.md
       - package.json
       - package-lock.json
@@ -49,6 +50,7 @@ on:
       - tests/plan07-candidate-coverage-draft-r489.cjs
       - tests/test-group-runner-contract.cjs
       - scripts/test-groups.js
+      - tests/opponent-runtime-state-belief-contract.cjs
       - PLAN.md
       - package.json
       - package-lock.json

@@ -49,7 +49,7 @@ function payload({ changed = false } = {}) {
         attacker_defense_core_effective: 50, attacker_equipment_defense: 10, attacker_pet_defense_raw_total: 5,
         defender_attack_core_effective: 80, defender_equipment_attack: changed ? 61 : 22,
         defender_pet_attack_raw_total: changed ? 27 : 9,
-        defense_core_effective: 70, equipment_defense: 25, pet_defense_contribution: 0, pet_defense_raw_total: 0
+        defense_core_effective: 70, equipment_defense: 25, pet_defense_contribution: 0, pet_defense_raw_total: 0, skill_exchange_multiplier: 1.25, critical_triggered: false, critical_chance: 0.2, exchange_attacker_score: 150
       }),
       log(5, { ...enemy2, side: 'enemy' }, { ...ally, side: 'ally' }, {
         attack_core_effective: 170, equipment_attack: 55, pet_attack_contribution: 25, pet_attack_raw_total: 29,
@@ -142,6 +142,12 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.controlledActor.decisionTimeExchangeObservations.length, 2);
   assert.equal(belief.worldCoverage.theoreticalCount, 4);
   assert.equal(belief.worldCoverage.generatedCount, 4);
+  assert.ok(belief.worlds.every(world => world.matchId === belief.matchId
+    && world.decisionCursorSha256 === belief.decisionCursorSha256
+    && world.controlledActorRef === belief.controlledActor.ref
+    && world.provider.sourceSha256 === providerRow.sha256
+    && world.sourceEvidenceSha256 === belief.sourceEvidence.sha256),
+  'each world must bind provider, current actor, source evidence and exclusive decision cursor');
   assert.equal(belief.authority.opponentPrivateInventoryFetched, false);
   assert.equal(belief.authority.publicWprSchemaModified, false);
 
@@ -173,6 +179,8 @@ function makeBelief(source, options = {}) {
   assert.equal(e1Exchange.channels.petAttackContribution.knownness, 'not_projected_for_exchange_role');
   assert.equal(e1Exchange.channels.petDefenseContribution.value, 0);
   assert.equal(e1Exchange.channels.petDefenseContribution.knownness, 'observed_numeric_zero');
+  assert.equal(e1Exchange.exchangeResolution.skillMultiplier.value, 1.25);
+  assert.equal(e1Exchange.exchangeResolution.criticalTriggered.knownness, 'observed_boolean_false');
   assert.equal(e2Exchange.channels.attackCore.value, 170);
   assert.equal(e2Exchange.channels.attackEquipment.value, 55);
   assert.equal(e2Exchange.channels.petAttackContribution.value, 25);
@@ -199,6 +207,8 @@ function makeBelief(source, options = {}) {
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
     && row.actorRole === 'controlled_actor' && row.field === 'exchange.attackEquipment'
     && row.value === 30 && row.eventCursor.actionIndex === 1));
+  assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
+    && row.field === 'exchange_resolution.skillMultiplier' && row.value === 1.25));
   assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
     && row.field === 'private.attackCore' && row.value === null
     && row.knownness === 'not_observed_as_current_profile'));

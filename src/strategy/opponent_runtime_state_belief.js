@@ -296,6 +296,27 @@ function profileChannelsForObservation(observation, role) {
   return { channels, profileValues };
 }
 
+function projectTypedExchangeFields(source) {
+  const projected = {};
+  if (!isRecord(source)) return projected;
+  for (const [field, value] of Object.entries(source)) {
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      projected[field] = {
+        value,
+        knownness: value === 0 ? 'observed_numeric_zero' : 'observed_numeric',
+        temporalScope: 'this_exchange_only'
+      };
+    } else if (typeof value === 'boolean') {
+      projected[field] = {
+        value,
+        knownness: value ? 'observed_boolean_true' : 'observed_boolean_false',
+        temporalScope: 'this_exchange_only'
+      };
+    }
+  }
+  return projected;
+}
+
 function makeExchangeObservation(observation, role, unitRef, decisionBinding = null) {
   const profile = profileChannelsForObservation(observation, role);
   const skill = ownField(observation, 'skill');
@@ -312,6 +333,8 @@ function makeExchangeObservation(observation, role, unitRef, decisionBinding = n
     source: SOURCE,
     sourcePath: 'new_logs[id=' + logId + '].details.formula',
     channels: profile.channels,
+    resolution: projectTypedExchangeFields(observation.resolution),
+    exchange: projectTypedExchangeFields(observation.exchange),
     skillName: skillName.present && skillName.status === 'present'
       && typeof skillName.value === 'string' ? skillName.value : null
   };
@@ -329,6 +352,8 @@ function makeExchangeObservation(observation, role, unitRef, decisionBinding = n
     skillName: safeEvidence.skillName,
     channels: profile.channels,
     profileValues: profile.profileValues,
+    exchangeResolution: safeEvidence.resolution,
+    exchangeContext: safeEvidence.exchange,
     decisionEligibility: {
       eligibleAtDecision: Boolean(decisionBinding && decisionBinding.strictlyBeforeDecision),
       reason: decisionBinding ? decisionBinding.eligibilityReason : 'no_validated_event_cursor_binding',
@@ -679,7 +704,7 @@ function buildActorRuntimeState({
   };
 }
 
-function productAlternatives(opponents, maxWorlds) {
+function productAlternatives(opponents, maxWorlds, worldContext) {
   let theoreticalCount = 1;
   for (const opponent of opponents) {
     theoreticalCount *= opponent.latentAlternatives.length;
@@ -722,9 +747,26 @@ function productAlternatives(opponents, maxWorlds) {
         evidenceRefs.push(...alternative.evidenceRefs);
         if (!alternative.simulatable) simulatable = false;
       }
-      const identity = { alternatives, actorProfiles };
+      const identity = {
+        provider: worldContext.provider,
+        matchId: worldContext.matchId,
+        decisionCursor: worldContext.decisionCursor,
+        decisionCursorSha256: worldContext.decisionCursorSha256,
+        controlledActorRef: worldContext.controlledActorRef,
+        controlledActorProfileEvidenceRevision: worldContext.controlledActorProfileEvidenceRevision,
+        sourceEvidenceSha256: worldContext.sourceEvidenceSha256,
+        alternatives,
+        actorProfiles
+      };
       worlds.push({
         id: 'opponent-world:' + sha256(identity).slice(0, 20),
+        provider: { ...worldContext.provider },
+        matchId: worldContext.matchId,
+        decisionCursor: { ...worldContext.decisionCursor },
+        decisionCursorSha256: worldContext.decisionCursorSha256,
+        controlledActorRef: worldContext.controlledActorRef,
+        controlledActorProfileEvidenceRevision: worldContext.controlledActorProfileEvidenceRevision,
+        sourceEvidenceSha256: worldContext.sourceEvidenceSha256,
         alternatives,
         actorProfiles,
         assumptions,
@@ -825,7 +867,12 @@ function buildOpponentRuntimeStateBelief({
       decisionBindings
     }));
 
-  const worldCoverage = productAlternatives(opponents, maxWorlds);
+  const providerIdentity = {
+    id: PROVIDER_ID,
+    version: PROVIDER_VERSION,
+    configSha256: sha256(CONFIG_DESCRIPTOR),
+    sourceSha256: requireDigest(providerSourceSha256, 'providerSourceSha256')
+  };
   const evidenceProjection = {
     source: SOURCE,
     matchId: String(matchId),
@@ -874,17 +921,21 @@ function buildOpponentRuntimeStateBelief({
   };
   const evidenceSha256 = sha256(evidenceProjection);
   const decisionCursorSha256 = sha256(cursor);
+  const worldCoverage = productAlternatives(opponents, maxWorlds, {
+    provider: providerIdentity,
+    matchId: String(matchId),
+    decisionCursor: cursor,
+    decisionCursorSha256,
+    controlledActorRef: controlledActor.ref,
+    controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
+    sourceEvidenceSha256: evidenceSha256
+  });
   const evidenceRefs = [...new Set([controlledActor, ...opponents]
     .flatMap(unit => unit.evidenceRefs))].sort();
 
   return {
     schema: BELIEF_SCHEMA,
-    provider: {
-      id: PROVIDER_ID,
-      version: PROVIDER_VERSION,
-      configSha256: sha256(CONFIG_DESCRIPTOR),
-      sourceSha256: requireDigest(providerSourceSha256, 'providerSourceSha256')
-    },
+    provider: { ...providerIdentity },
     matchId: String(matchId),
     perspective: {
       actorRef: perspectiveRef,
