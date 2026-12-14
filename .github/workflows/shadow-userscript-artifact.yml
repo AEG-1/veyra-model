@@ -2,7 +2,7 @@ name: VEYRA shadow userscript artifact
 
 on:
   pull_request:
-    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
+    branches: [main]
     paths:
       - '.github/workflows/shadow-userscript-artifact.yml'
       - 'build/**'
