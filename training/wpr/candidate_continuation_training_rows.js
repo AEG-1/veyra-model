@@ -1,6 +1,7 @@
 'use strict';
 
 const WprInference = __require('src/strategy/wpr_model_inference.js');
+const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
 const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 
@@ -9,6 +10,65 @@ const VALIDATED_CANDIDATE_CONTINUATION_TRAINING_ROWS = new WeakSet();
 function fail(message, code) { const error = new Error(message); error.code = code; throw error; }
 function isRecord(value) { return value !== null && typeof value === 'object' && !Array.isArray(value); }
 function same(left, right) { return sha256Hex(stable(left)) === sha256Hex(stable(right)); }
+
+function validateCandidateContinuationTrainingContract({
+  populationContract,
+  featureProvider,
+  featureProviderIdentity,
+  featureProviderIdentitySha256,
+  featureNames
+} = {}) {
+  const failBinding = () => fail(
+    'candidate-continuation rows must use the exact registered v5 provider, identity and feature order',
+    'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH'
+  );
+  if (!isRecord(populationContract)
+      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v1'
+      || featureProvider !== CandidateContinuationFeatures.buildCandidateContinuationFeatures) {
+    failBinding();
+  }
+
+  const basePopulationContract = populationContract.basePopulationContract;
+  let baseDomain;
+  try {
+    baseDomain = WprInference.validatePopulationContract(basePopulationContract);
+  } catch (_) {
+    fail('candidate-continuation population must contain a valid full-identity R419 v2 base contract',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
+  }
+  if (!baseDomain.identityBound
+      || baseDomain.contract.schema !== 'veyra.wpr.population_domain.r419.v2'
+      || populationContract.basePopulationContractSha256 !== baseDomain.sha256
+      || !same(basePopulationContract, baseDomain.contract)) {
+    fail('candidate-continuation base population digest/schema is not the normalized R419 v2 contract',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
+  }
+
+  let expectedProviderIdentity;
+  try {
+    expectedProviderIdentity = CandidateContinuationFeatures.createCandidateContinuationFeatureProviderIdentity({
+      sourceSha256: populationContract.featureProviderIdentity?.sourceSha256
+    });
+  } catch (_) {
+    failBinding();
+  }
+  const expectedProviderIdentitySha256 = sha256Hex(stable(expectedProviderIdentity));
+  if (!same(populationContract.featureProviderIdentity, expectedProviderIdentity)
+      || populationContract.featureProviderIdentitySha256 !== expectedProviderIdentitySha256
+      || !same(featureProviderIdentity, expectedProviderIdentity)
+      || featureProviderIdentitySha256 !== expectedProviderIdentitySha256
+      || !same(featureNames, CandidateContinuationFeatures.FEATURE_NAMES)
+      || !same(populationContract.featureNames, CandidateContinuationFeatures.FEATURE_NAMES)) {
+    failBinding();
+  }
+
+  return Object.freeze({
+    basePopulation: baseDomain,
+    featureProviderIdentity: expectedProviderIdentity,
+    featureProviderIdentitySha256: expectedProviderIdentitySha256,
+    featureNames: CandidateContinuationFeatures.FEATURE_NAMES
+  });
+}
 
 function createCandidateContinuationTrainingRow({
   receipt,
@@ -33,13 +93,19 @@ function createCandidateContinuationTrainingRow({
     fail('R824 receipt does not yet carry an authenticated terminal outcome label for continuation-WPR training',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_LABEL_UNAVAILABLE');
   }
+  const trainingContract = validateCandidateContinuationTrainingContract({
+    populationContract,
+    featureProvider,
+    featureProviderIdentity,
+    featureProviderIdentitySha256,
+    featureNames
+  });
   if (validated.syntheticOnly) {
     fail('synthetic R824 continuation receipts are fixtures and cannot create training rows',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
   }
-  const domain = WprInference.validatePopulationContract(populationContract);
-  if (!domain.identityBound || domain.contract.schema !== 'veyra.wpr.population_domain.r419.v2'
-      || !same(domain.simulatorIdentity, validated.simulatorIdentity)
+  const domain = trainingContract.basePopulation;
+  if (!same(domain.simulatorIdentity, validated.simulatorIdentity)
       || domain.opponentPolicyIdentity.id !== validated.opponentPolicyIdentity.id
       || domain.opponentPolicyIdentity.version !== validated.opponentPolicyIdentity.version
       || domain.opponentPolicyIdentity.configSha256 !== validated.opponentPolicyIdentity.configSha256) {
@@ -152,6 +218,7 @@ function validateCandidateContinuationTrainingRowIdentity(row) {
   return row;
 }
 module.exports = Object.freeze({
+  validateCandidateContinuationTrainingContract,
   createCandidateContinuationTrainingRow,
   validateCandidateContinuationTrainingRowIdentity
 });
