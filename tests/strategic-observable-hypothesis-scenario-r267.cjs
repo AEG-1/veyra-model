@@ -1644,6 +1644,17 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(v3Evaluated.summary.probabilitiesAssigned, false);
   assert.equal(v3Evaluated.chosenCandidateHandle, 'candidate:0',
     'v3 may rank completed terminal rollouts without pretending an unavailable continuation receipt exists');
+  const plannedV3 = StrategicPolicy.chooseStrategicMove({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: v3Evaluation
+  });
+  assert.equal(plannedV3.multiWorldPlanner.inputEvaluationSchema,
+    'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+  assert.equal(plannedV3.chosenAction.actionId, 'r558-candidate-a',
+    'the v3 consumer returns the same verified caller candidate selected by the robust grid');
 
   const fakeIssuedCells = v3UnavailableCells.map((item, cellIndex) => ({
     ...item,
