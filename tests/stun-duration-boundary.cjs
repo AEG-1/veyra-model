@@ -524,6 +524,30 @@ for (const [name, overrides, expectedCode] of [
     'generic overlap rejection must not mutate the owner cooldown or recipient shield ledger');
 }
 
+// A generic remainder must also be rejected when a previously tracked
+// Oathshield layer already exists. A fresh applier owner proves that the
+// decision is based on recipient layer attribution, not the first owner's
+// cooldown. The failed top-up must preserve both the old layer and all clocks.
+{
+  const priorOwner = fighter('oathshield-prior-layer-owner', 'ally');
+  const owner = fighter('oathshield-prior-layer-second-owner', 'ally');
+  const recipient = fighter('oathshield-prior-layer-generic-recipient', 'ally');
+  const firstGrant = effects.oathshieldOnStun(priorOwner, recipient, 0.12);
+  assert.equal(firstGrant.activated, true);
+  assert.equal(recipient.oathShieldLayer.remaining, 12000);
+  recipient.shield += 25;
+  const before = structuredClone([priorOwner, owner, recipient]);
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+      && error.unitId === recipient.id
+      && error.layers.includes('oathshield')
+      && error.layers.includes('other')
+      && error.oathShieldRemaining === 12000
+      && error.otherShieldRemaining === 25);
+  assert.deepEqual([priorOwner, owner, recipient], before,
+    'generic overlap must not refresh the tracked layer or mutate either owner cooldown');
+}
+
 // Exercise the real resolveAttack -> Oathshield preflight path. A named ally
 // recipient with generic shield must not receive a new source-owned layer and
 // must not leave the target Stunned when the shield priority is unresolved.
