@@ -838,6 +838,79 @@ function createPopulationBoundWprEvaluator({
   }
   const evaluatorId = text(id || ('r419-' + verified.domain.contract.populationId + '-' + verified.modelIdentity.policyIdentity.version),
     'evaluatorId');
+
+  function validateObservationContext(observation, context) {
+    const safeObservation = immutableSnapshot(observation);
+    const safeContext = immutableSnapshot(context);
+    const normalizedContext = validateRuntimeContext(safeContext, verified);
+    if (!isRecord(safeObservation)
+        || !same(safeObservation.worldIdentity, normalizedContext.worldIdentity)
+        || !same(safeObservation.decisionPointIdentity, normalizedContext.decisionPoint)) {
+      fail('WPR feature observation must carry the exact declared world and exclusive decision-point identity',
+        'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
+    }
+    return { safeObservation, safeContext, normalizedContext };
+  }
+
+  function prepareFeatureVector(observation, featureContext) {
+    const safeObservation = immutableSnapshot(observation);
+    const safeFeatureContext = immutableSnapshot(featureContext);
+    if (!isRecord(safeObservation) || !isRecord(safeFeatureContext)) {
+      fail('WPR feature observation/context must be plain objects',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    const providerOutput = featureProvider(safeObservation, safeFeatureContext);
+    const features = immutableSnapshot(providerOutput);
+    if (!isRecord(features)) {
+      fail('WPR feature provider must return a plain numeric feature object',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    const prepared = Object.freeze({ observation: safeObservation, features });
+    PREPARED_WPR_FEATURE_VECTORS.add(prepared);
+    return prepared;
+  }
+
+  function predictionFromPrepared(prepared, observation, context) {
+    if (!PREPARED_WPR_FEATURE_VECTORS.has(prepared)) {
+      fail('WPR inference requires a feature vector prepared by the bound provider',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    const input = validateObservationContext(observation, context);
+    if (!same(prepared.observation.worldIdentity, input.normalizedContext.worldIdentity)
+        || !same(prepared.observation.decisionPointIdentity, input.normalizedContext.decisionPoint)) {
+      fail('prepared WPR features are bound to a different world or decision point',
+        'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
+    }
+    const raw = predictWprRaw(immutableBoundModel.model, prepared.features, verified.modelIdentity);
+    const probability = applyWprCalibration(raw.rawProbability, verified.calibration);
+    if (!(probability >= 0 && probability <= 1) || !Number.isFinite(probability)) {
+      fail('calibrated WPR probability is outside [0,1]', 'WPR_RUNTIME_CALIBRATION_OUTPUT_INVALID');
+    }
+    return Object.freeze({
+      schema: 'veyra.wpr.conditional_prediction.r558.v1',
+      probability,
+      rawProbability: raw.rawProbability,
+      calibrationKind: verified.calibration.kind,
+      calibrationSha256: verified.calibration.calibrationSha256,
+      modelSha256: verified.modelIdentity.modelSha256,
+      policyIdentity: verified.modelIdentity.policyIdentity,
+      opponentPolicyIdentity: input.normalizedContext.opponentPolicyIdentity,
+      populationContractSha256: verified.domain.sha256,
+      populationId: verified.domain.contract.populationId,
+      matchMode: verified.domain.contract.matchMode,
+      simulatorIdentity: input.normalizedContext.simulatorIdentity,
+      simulatorVersion: verified.modelIdentity.simulatorVersion,
+      featureProviderIdentity: runtimeProvider.identity,
+      featureProviderIdentitySha256: runtimeProvider.identitySha256,
+      decisionPointIdentity: input.normalizedContext.decisionPoint,
+      worldIdentity: input.normalizedContext.worldIdentity,
+      outcomeTarget: WPR_MODEL_OUTCOME_TARGET,
+      drawTreatment: WPR_MODEL_DRAW_TREATMENT,
+      forecast: 'terminal_match_outcome_from_exclusive_pre_action_state',
+      qualification: 'conditional_population_bound_prediction_not_a_model_qualification_or_live_winrate'
+    });
+  }
+
   return Object.freeze({
     schema: 'veyra.wpr.population_bound_runtime_evaluator.r558.v1',
     id: evaluatorId,
@@ -850,47 +923,21 @@ function createPopulationBoundWprEvaluator({
     opponentPolicyIdentity: verified.domain.opponentPolicyIdentity,
     simulatorVersion: verified.modelIdentity.simulatorVersion,
     featureProviderIdentity: runtimeProvider.identity,
+    // Used by the projection consumer to extract one immutable feature vector
+    // per world observation, then reuse it across all opponent-policy models.
+    extractFeatures(observation, featureContext) {
+      return prepareFeatureVector(observation, featureContext);
+    },
+    evaluateWithPreparedFeatures(prepared, observation, context) {
+      return predictionFromPrepared(prepared, observation, context);
+    },
     evaluate(observation, context) {
-      const normalizedContext = validateRuntimeContext(context, verified);
-      if (!isRecord(observation)
-          || !same(observation.worldIdentity, normalizedContext.worldIdentity)
-          || !same(observation.decisionPointIdentity, normalizedContext.decisionPoint)) {
-        fail('WPR feature observation must carry the exact declared world and exclusive decision-point identity',
-          'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
-      }
-      const features = featureProvider(observation, context);
-      const raw = predictWprRaw(immutableBoundModel.model, features, verified.modelIdentity);
-      const probability = applyWprCalibration(raw.rawProbability, verified.calibration);
-      if (!(probability >= 0 && probability <= 1) || !Number.isFinite(probability)) {
-        fail('calibrated WPR probability is outside [0,1]', 'WPR_RUNTIME_CALIBRATION_OUTPUT_INVALID');
-      }
-      return Object.freeze({
-        schema: 'veyra.wpr.conditional_prediction.r558.v1',
-        probability,
-        rawProbability: raw.rawProbability,
-        calibrationKind: verified.calibration.kind,
-        calibrationSha256: verified.calibration.calibrationSha256,
-        modelSha256: verified.modelIdentity.modelSha256,
-        policyIdentity: verified.modelIdentity.policyIdentity,
-        opponentPolicyIdentity: normalizedContext.opponentPolicyIdentity,
-        populationContractSha256: verified.domain.sha256,
-        populationId: verified.domain.contract.populationId,
-        matchMode: verified.domain.contract.matchMode,
-        simulatorIdentity: normalizedContext.simulatorIdentity,
-        simulatorVersion: verified.modelIdentity.simulatorVersion,
-        featureProviderIdentity: runtimeProvider.identity,
-        featureProviderIdentitySha256: runtimeProvider.identitySha256,
-        decisionPointIdentity: normalizedContext.decisionPoint,
-        worldIdentity: normalizedContext.worldIdentity,
-        outcomeTarget: WPR_MODEL_OUTCOME_TARGET,
-        drawTreatment: WPR_MODEL_DRAW_TREATMENT,
-        forecast: 'terminal_match_outcome_from_exclusive_pre_action_state',
-        qualification: 'conditional_population_bound_prediction_not_a_model_qualification_or_live_winrate'
-      });
+      const input = validateObservationContext(observation, context);
+      const prepared = prepareFeatureVector(input.safeObservation, input.safeContext);
+      return predictionFromPrepared(prepared, input.safeObservation, input.safeContext);
     }
   });
 }
-
 function validateBeliefProviderIdentity(identity, label = 'beliefProviderIdentity') {
   exactKeys(identity, ['id', 'version', 'configSha256', 'sourceSha256'], label);
   return Object.freeze({
