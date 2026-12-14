@@ -299,13 +299,15 @@ runner.runCounterfactualActionComparison = args => {
       ? { ...unit, alive: true, hp: Math.max(1, unit.hp - 1) }
       : structuredClone(unit));
     const selectedOpponentAction = selectedOpponentActions[index];
-    return {
+    const winnerSide = index === 0 ? 'ally' : 'enemy';
+    const finalState = scenario.initialState.map(unit => {
+      const winnerAlive = unit.side === winnerSide && unit.hp > 0;
+      return { ...unit, alive: winnerAlive, hp: winnerAlive ? Math.max(1, unit.hp - index) : 0 };
+    });
+    const trace = {
       branchId: scenario.scenarioId + ':forced-root:' + action.actionId,
       scenarioId: scenario.scenarioId,
-      finalState: scenario.initialState.map(unit => ({
-        ...unit,
-        hp: Math.max(0, unit.hp - index)
-      })),
+      finalState,
       events: [
         {
           eventId: 'root:' + action.actionId,
@@ -336,9 +338,20 @@ runner.runCounterfactualActionComparison = args => {
           targetId: action.targetId,
           beforeStateHash: runner.hashJson(afterResponse),
           stateBeforeSnapshot: afterResponse
+        },
+        {
+          eventId: 'terminal:' + action.actionId,
+          type: 'terminal',
+          reason: 'elimination',
+          winnerSide,
+          draw: false,
+          outcomeKnown: true,
+          actionCount: 4 + index,
+          finalStateHash: runner.hashJson(finalState)
         }
       ]
     };
+    return trace;
   });
   for (const trace of traces) {
     for (const digestInput of [trace.events, trace.finalState]) {
@@ -358,7 +371,8 @@ runner.runCounterfactualActionComparison = args => {
         actionCount: 4 + index,
         terminalUtility: index === 0 ? 0.75: 0.25,
         outcomeKnown: true,
-        winnerSide: index === 0 ? 'ally': 'enemy'
+        winnerSide,
+        draw: false
       }))
     }],
     traces
@@ -404,6 +418,11 @@ try {
     gridComplete: false
   });
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === 2));
+  assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row =>
+    row.terminalOutcome
+      && row.terminalOutcome.terminalStateSha256 === row.finalStateSha256
+      && Object.isFrozen(row.terminalOutcome)
+  )), 'candidate outcome diagnostics must carry the same immutable terminal label as the issued receipt');
   assert.ok(result.evaluation.worldCells.every(cell => cell.knownnessSha256 === null),
     'synthetic scenarios must not claim the upstream #823 knownness identity');
   assert.ok(result.diagnostics.worldProvenance.every(world => world.knownnessSha256 === null),
@@ -424,6 +443,14 @@ try {
   }))));
   for (const receipt of issuedReceipts) {
     assert.equal(receipt.schema, Ensemble.CONTINUATION_RECEIPT_SCHEMA);
+    assert.equal(receipt.terminalOutcome.schema, Ensemble.CONTINUATION_TERMINAL_OUTCOME_SCHEMA);
+    assert.equal(receipt.terminalOutcome.rootActorSide, decisionPointIdentity.side);
+    assert.equal(receipt.terminalOutcome.terminalStateSha256, receipt.terminalStateSha256);
+    assert.equal(receipt.terminalOutcome.outcome,
+      receipt.terminalOutcome.winnerSide === 'draw' ? 'draw'
+        : receipt.terminalOutcome.winnerSide === decisionPointIdentity.side
+          ? 'policy_side_win' : 'opponent_side_win');
+    assert.ok(Object.isFrozen(receipt.terminalOutcome));
     assert.equal(receipt.syntheticOnly, true);
     assert.equal(receipt.sourceWorldIdentity.knownnessSha256, null);
     assert.equal(receipt.continuation.featureCutoff, 'pre_action_exclusive');
@@ -457,6 +484,7 @@ try {
       trajectorySha256: receipt.trajectorySha256,
       trajectoryEventCount: receipt.trajectoryEventCount,
       terminalStateSha256: receipt.terminalStateSha256,
+      terminalOutcome: receipt.terminalOutcome,
       continuationDecisionPointIdentity: receipt.continuation.decisionPointIdentity,
       continuationCursor: receipt.continuation.cursor,
       continuationStateSha256: receipt.continuation.stateSha256,
@@ -477,6 +505,13 @@ try {
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
     candidateHandle: 'candidate:forged'
   }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH');
+  assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
+    terminalOutcome: {
+      ...authenticReceipt.terminalOutcome,
+      outcome: authenticReceipt.terminalOutcome.outcome === 'draw' ? 'policy_side_win' : 'draw'
+    }
+  }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+  'authentic receipt validation must bind the supervised terminal class, not only its adjacent outcome row');
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
     continuationStateSha256: DIGEST('9')
   }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',

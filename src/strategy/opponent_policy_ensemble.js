@@ -1,5 +1,6 @@
 'use strict';
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
+const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
@@ -610,7 +611,8 @@ function runtimeDelta(before, after) {
     cpuSystemMs: (after.cpu.system - before.cpu.system) / 1000
   };
 }
-const CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v1';
+const CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v2';
+const CONTINUATION_TERMINAL_OUTCOME_SCHEMA = 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
 const ACTION_EVENT_TYPES = new Set(['attack_action', 'native_action']);
 const ISSUED_CONTINUATION_RECEIPTS = new WeakMap();
@@ -625,6 +627,101 @@ function continuationReceiptError(code, message) {
   const error = new Error(message);
   error.code = code;
   return error;
+}
+
+function deriveCandidateTerminalOutcome({ decisionPoint, rankedRow, trace, terminalStateSha256 }) {
+  if (!isRecord(decisionPoint) || !['ally', 'enemy'].includes(decisionPoint.side)
+      || !isRecord(rankedRow) || rankedRow.outcomeKnown !== true
+      || !Array.isArray(trace?.events) || !Array.isArray(trace?.finalState)) {
+    throw continuationReceiptError('R824_TERMINAL_OUTCOME_INVALID',
+      'candidate terminal outcome requires the exact decision point, known R173 row and final trace');
+  }
+  const terminalEvents = trace.events.filter(event => event?.type === 'terminal');
+  if (terminalEvents.length !== 1 || trace.events[trace.events.length - 1] !== terminalEvents[0]) {
+    throw continuationReceiptError('R824_TERMINAL_EVENT_INVALID',
+      'candidate trajectory must end with exactly one canonical terminal event');
+  }
+  const terminalEvent = terminalEvents[0];
+  if (terminalEvent.outcomeKnown !== true
+      || terminalEvent.actionCount !== rankedRow.actionCount
+      || terminalEvent.finalStateHash !== terminalStateSha256) {
+    throw continuationReceiptError('R824_TERMINAL_EVENT_BINDING_MISMATCH',
+      'terminal event must bind the exact terminal roster digest and completed action count');
+  }
+
+  let terminalPredicate;
+  if (terminalEvent.draw === true) {
+    if (terminalEvent.winnerSide !== 'draw' || terminalEvent.reason !== 'captured_match_draw') {
+      throw continuationReceiptError('R824_TERMINAL_OUTCOME_INVALID',
+        'a draw label requires the explicit captured-match draw terminal event');
+    }
+    terminalPredicate = TerminalState.evaluateTerminalState({
+      matchEnded: true,
+      winnerSide: null,
+      explicitDraw: true
+    });
+  } else if (terminalEvent.draw === false
+      && ['ally', 'enemy'].includes(terminalEvent.winnerSide)) {
+    terminalPredicate = TerminalState.evaluateTerminalState({
+      combatants: trace.finalState
+    });
+  } else {
+    throw continuationReceiptError('R824_TERMINAL_OUTCOME_INVALID',
+      'unknown, simultaneous-elimination or contradictory terminal tuples cannot be supervised labels');
+  }
+
+  let normalized;
+  try {
+    normalized = R173.resolveKnownTerminalOutcome(terminalPredicate, {
+      branchId: trace.branchId,
+      actionCount: rankedRow.actionCount
+    });
+  } catch (_error) {
+    throw continuationReceiptError('R824_TERMINAL_OUTCOME_INVALID',
+      'maintained terminal evaluator did not resolve a known winner or confirmed draw');
+  }
+  if (normalized.winnerSide !== terminalEvent.winnerSide
+      || normalized.draw !== terminalEvent.draw
+      || normalized.outcomeKnown !== terminalEvent.outcomeKnown
+      || (normalized.reason || null) !== (terminalEvent.reason || null)
+      || rankedRow.winnerSide !== normalized.winnerSide
+      || rankedRow.draw !== normalized.draw) {
+    throw continuationReceiptError('R824_TERMINAL_OUTCOME_MISMATCH',
+      'R173 terminal event, final roster and ranked outcome row do not reconcile');
+  }
+
+  const outcome = normalized.draw === true ? 'draw'
+    : normalized.winnerSide === decisionPoint.side ? 'policy_side_win' : 'opponent_side_win';
+  return deepFreeze({
+    schema: CONTINUATION_TERMINAL_OUTCOME_SCHEMA,
+    rootActorSide: decisionPoint.side,
+    winnerSide: normalized.winnerSide,
+    outcome,
+    terminalStateSha256: requiredDigest(terminalStateSha256, 'terminalStateSha256')
+  });
+}
+
+function validateCandidateTerminalOutcome(terminalOutcome, rootDecisionPointIdentity, terminalStateSha256) {
+  const keys = ['outcome', 'rootActorSide', 'schema', 'terminalStateSha256', 'winnerSide'];
+  if (!isRecord(terminalOutcome)
+      || Object.keys(terminalOutcome).sort().join('|') !== keys.join('|')
+      || terminalOutcome.schema !== CONTINUATION_TERMINAL_OUTCOME_SCHEMA
+      || !['ally', 'enemy'].includes(terminalOutcome.rootActorSide)
+      || !['ally', 'enemy', 'draw'].includes(terminalOutcome.winnerSide)
+      || !['policy_side_win', 'opponent_side_win', 'draw'].includes(terminalOutcome.outcome)
+      || terminalOutcome.terminalStateSha256 !== terminalStateSha256
+      || terminalOutcome.rootActorSide !== rootDecisionPointIdentity?.side) {
+    throw continuationReceiptError('R824_TERMINAL_OUTCOME_INVALID',
+      'candidate continuation terminal outcome is malformed or detached from its root actor/final state');
+  }
+  const expectedOutcome = terminalOutcome.winnerSide === 'draw' ? 'draw'
+    : terminalOutcome.winnerSide === terminalOutcome.rootActorSide
+      ? 'policy_side_win' : 'opponent_side_win';
+  if (terminalOutcome.outcome !== expectedOutcome) {
+    throw continuationReceiptError('R824_TERMINAL_OUTCOME_MISMATCH',
+      'candidate continuation outcome class does not match the root-side winner');
+  }
+  return terminalOutcome;
 }
 
 function continuationReceiptUnavailableReasonCode(reason) {
@@ -665,6 +762,7 @@ function createCandidateContinuationReceipt({
   rankedRow,
   trace,
   traceDigests,
+  terminalOutcome,
   legalActionsProvider,
   simulatorIdentity,
   rolloutConfiguration,
@@ -822,6 +920,9 @@ function createCandidateContinuationReceipt({
   const terminalStateSha256 = requiredDigest(
     traceDigests.terminalStateSha256, 'traceDigests.terminalStateSha256'
   );
+  const verifiedTerminalOutcome = validateCandidateTerminalOutcome(
+    terminalOutcome, decisionPoint, terminalStateSha256
+  );
   const payload = {
     schema: CONTINUATION_RECEIPT_SCHEMA,
     transferability: 'same_process_capability_only',
@@ -868,6 +969,7 @@ function createCandidateContinuationReceipt({
     trajectorySha256,
     trajectoryEventCount: events.length,
     terminalStateSha256,
+    terminalOutcome: clone(verifiedTerminalOutcome),
     continuation: {
       decisionPointIdentity: continuationDecisionPointIdentity,
       cursor: continuationCursor,
@@ -923,6 +1025,7 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
     'trajectorySha256',
     'trajectoryEventCount',
     'terminalStateSha256',
+    'terminalOutcome',
     'continuationDecisionPointIdentity',
     'continuationCursor',
     'continuationStateSha256',
@@ -944,6 +1047,13 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
     throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
       'simulator-created continuation receipt failed its immutable content digest');
   }
+  if (receipt.schema !== CONTINUATION_RECEIPT_SCHEMA) {
+    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_SCHEMA_UNSUPPORTED',
+      'simulator-created continuation receipt must use the terminal-outcome-bound v2 schema');
+  }
+  validateCandidateTerminalOutcome(
+    receipt.terminalOutcome, receipt.rootDecisionPointIdentity, receipt.terminalStateSha256
+  );
   const receiptRootActionSha256 = receipt.rootCandidate?.action
     ? R173.hashJson(receipt.rootCandidate.action) : null;
   if (receipt.rootCandidate?.actionSha256 !== receiptRootActionSha256) {
@@ -972,6 +1082,7 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
     trajectorySha256: receipt.trajectorySha256,
     trajectoryEventCount: receipt.trajectoryEventCount,
     terminalStateSha256: receipt.terminalStateSha256,
+    terminalOutcome: receipt.terminalOutcome,
     continuationDecisionPointIdentity: receipt.continuation?.decisionPointIdentity,
     continuationCursor: receipt.continuation?.cursor,
     continuationStateSha256: receipt.continuation?.stateSha256,
@@ -1342,6 +1453,12 @@ function runOpponentPolicyEnsemble({
           trajectorySha256: R173.hashJson(trace.events),
           terminalStateSha256: R173.hashJson(trace.finalState)
         };
+        const terminalOutcome = deriveCandidateTerminalOutcome({
+          decisionPoint: point,
+          rankedRow: row,
+          trace,
+          terminalStateSha256: traceDigests.terminalStateSha256
+        });
         const continuationResult = createCandidateContinuationReceipt({
           world,
           policy: descriptor,
@@ -1351,6 +1468,7 @@ function runOpponentPolicyEnsemble({
           rankedRow: row,
           trace,
           traceDigests,
+          terminalOutcome,
           legalActionsProvider,
           simulatorIdentity,
           rolloutConfiguration,
@@ -1374,6 +1492,7 @@ function runOpponentPolicyEnsemble({
           terminal: true,
           finalStateSha256: traceDigests.terminalStateSha256,
           trajectorySha256: traceDigests.trajectorySha256,
+          terminalOutcome,
           continuationReceipt: continuationResult.receipt,
           continuationReceiptStatus: continuationResult.receipt ? 'issued' : 'unavailable',
           continuationReceiptUnavailableReason: continuationResult.unavailableReason
@@ -1551,6 +1670,7 @@ module.exports = Object.freeze({
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,
   CONTINUATION_RECEIPT_SCHEMA,
+  CONTINUATION_TERMINAL_OUTCOME_SCHEMA,
   isSimulatorCreatedContinuationReceipt,
   validateSimulatorCreatedContinuationReceipt
 });

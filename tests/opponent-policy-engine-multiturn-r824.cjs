@@ -436,12 +436,19 @@ assert.notEqual(
   highHybridCell.candidateOutcomes[0].trajectorySha256,
   'R377 teammate policy profiles must produce different multi-turn Engine trajectories for the same forced root action'
 );
+assert.ok(hybridResult.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row =>
+  row.terminalOutcome
+    && row.terminalOutcome.terminalStateSha256 === row.finalStateSha256
+    && Object.isFrozen(row.terminalOutcome)
+)), 'real R173 Engine candidate outcomes carry digest-bound immutable terminal classifications');
 const hybridReceipts = hybridResult.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
 assert.ok(hybridReceipts.length > 0);
 assert.ok(hybridReceipts.every(receipt =>
   Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
     && receipt.opponentPolicyIdentity.id.startsWith('r824-r377-')
+    && receipt.schema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
+    && receipt.terminalOutcome.terminalStateSha256 === receipt.terminalStateSha256
 ));
 
 const stressScenarios = Array.from({ length: 32 }, (_unused, index) =>
