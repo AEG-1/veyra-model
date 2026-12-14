@@ -14,6 +14,22 @@ assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
 assert.equal(typeof inference.evaluateWprConditionalWorldMatrix, 'function');
 
 const digest = Learning.digest;
+function rehashBoundCalibration(boundModel) {
+  const calibrationBinding = boundModel.calibrationBinding;
+  const calibration = calibrationBinding.calibration;
+  const modelBinding = calibration.modelBinding;
+  const { bindingSha256: ignoredModelBindingSha256, ...modelBindingCore } = modelBinding;
+  modelBinding.bindingSha256 = digest(modelBindingCore);
+  const { calibrationSha256: ignoredCalibrationSha256, ...calibrationCore } = calibration;
+  calibration.calibrationSha256 = digest(calibrationCore);
+  calibrationBinding.calibrationSha256 = calibration.calibrationSha256;
+  const { bindingSha256: ignoredCalibrationBindingSha256, ...calibrationBindingCore } = calibrationBinding;
+  calibrationBinding.bindingSha256 = digest(calibrationBindingCore);
+  boundModel.calibrationBindingSha256 = calibrationBinding.bindingSha256;
+  const { bindingSha256: ignoredBoundModelSha256, ...boundModelCore } = boundModel;
+  boundModel.bindingSha256 = digest(boundModelCore);
+  return boundModel;
+}
 const providerIdentity = Object.freeze({
   schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
   id: 'r558-synthetic-belief-sequence-features',
@@ -185,19 +201,56 @@ assert.deepEqual(boundV7A.boundModel.calibrationBinding.simulatorIdentity, simul
 assert.equal(boundV7A.boundModel.calibrationBinding.simulatorIdentitySha256, digest(simulatorIdentity));
 assert.equal(inference.validateWprModel(boundV7A.model).modelVersion, 7);
 assert.equal(inference.verifyBoundWprModel(boundV7A.boundModel).domain.identityBound, true);
-const wrongV7CalibrationIdentity = structuredClone(boundV7A.boundModel);
-const wrongV7Calibration = wrongV7CalibrationIdentity.calibrationBinding.calibration;
-wrongV7Calibration.modelBinding.simulatorIdentity.sourceSha256 = 'f'.repeat(64);
-const { bindingSha256: ignoredCalibrationModelBindingSha256, ...wrongCalibrationModelBindingCore } =
-  wrongV7Calibration.modelBinding;
-wrongV7Calibration.modelBinding.bindingSha256 = digest(wrongCalibrationModelBindingCore);
-const { calibrationSha256: ignoredWrongCalibrationSha256, ...wrongCalibrationCore } =
-  wrongV7Calibration;
-wrongV7Calibration.calibrationSha256 = digest(wrongCalibrationCore);
+const wrongV7CalibrationSchema = structuredClone(boundV7A.boundModel);
+wrongV7CalibrationSchema.calibrationBinding.calibration.modelBinding.schema =
+  'veyra.r369.wpr_calibration_model_binding.v1';
+rehashBoundCalibration(wrongV7CalibrationSchema);
 assert.throws(
-  () => inference.verifyBoundWprModel(wrongV7CalibrationIdentity),
+  () => inference.verifyBoundWprModel(wrongV7CalibrationSchema),
+  error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
+  'WPR v7 rejects a downgraded R369 v1 calibration binding'
+);
+
+const missingV7CalibrationIdentity = structuredClone(boundV7A.boundModel);
+delete missingV7CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentity;
+delete missingV7CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentitySha256;
+rehashBoundCalibration(missingV7CalibrationIdentity);
+assert.throws(
+  () => inference.verifyBoundWprModel(missingV7CalibrationIdentity),
+  error => /simulatorIdentity/.test(error.message),
+  'WPR v7 rejects a missing full simulator identity in the R369 binding'
+);
+
+const wrongV7CalibrationSource = structuredClone(boundV7A.boundModel);
+wrongV7CalibrationSource.calibrationBinding.calibration.modelBinding.simulatorIdentity.sourceSha256 =
+  'f'.repeat(64);
+rehashBoundCalibration(wrongV7CalibrationSource);
+assert.throws(
+  () => inference.verifyBoundWprModel(wrongV7CalibrationSource),
   error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
   'WPR v7 rejects a calibration model-binding receipt for another R173 source identity'
+);
+
+const wrongV7CalibrationConfig = structuredClone(boundV7A.boundModel);
+wrongV7CalibrationConfig.calibrationBinding.calibration.modelBinding.simulatorIdentity.configSha256 =
+  'f'.repeat(64);
+rehashBoundCalibration(wrongV7CalibrationConfig);
+assert.throws(
+  () => inference.verifyBoundWprModel(wrongV7CalibrationConfig),
+  error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+  'WPR v7 rejects a calibration model-binding receipt for another R173 semantic configuration'
+);
+
+const unexpectedV6CalibrationIdentity = structuredClone(boundA.boundModel);
+unexpectedV6CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentity =
+  simulatorIdentity;
+unexpectedV6CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentitySha256 =
+  digest(simulatorIdentity);
+rehashBoundCalibration(unexpectedV6CalibrationIdentity);
+assert.throws(
+  () => inference.verifyBoundWprModel(unexpectedV6CalibrationIdentity),
+  error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
+  'WPR v6 rejects unexpected full simulator identity fields in the R369 v1 binding'
 );
 assert.deepEqual(boundV7A.boundModel.simulatorIdentity, simulatorIdentity);
 assert.equal(boundV7A.boundModel.simulatorIdentitySha256, digest(simulatorIdentity));
