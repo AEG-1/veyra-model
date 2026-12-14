@@ -816,7 +816,7 @@ function normalizeClientUnitMap(rawMap, side) {
     const raw = objectAt(rowField.value, rowPath);
     const snapshot = snapshotOwnClientStateFields(raw, [
       'key', 'alive', 'effects', 'username', 'hp', 'hp_max',
-      'shield', 'tokens', 'tokens_max', 'advanced_class_name',
+      'shield', 'tokens', 'tokens_max', 'advanced_class_name', 'advanced_class_slug',
       'advanced_resource_name', 'advanced_resource', 'advanced_resource_max'
     ], rowPath);
     const source = snapshot.values;
@@ -830,6 +830,10 @@ function normalizeClientUnitMap(rawMap, side) {
     const advancedClassName = clientStateText(
       source.advanced_class_name, rowPath + '.advanced_class_name'
     );
+    // The slug is public display metadata, not class or skill authorization.
+    // Preserve only exact source strings; the sidecar retains source knownness.
+    const advancedClassSlug = typeof source.advanced_class_slug === 'string'
+      ? source.advanced_class_slug : null;
     // role is only the fallback class label. Do not inspect its descriptor
     // when a nonblank advanced_class_name already supplies the consumed class.
     let role = null;
@@ -886,6 +890,7 @@ function normalizeClientUnitMap(rawMap, side) {
     sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
     sourceFieldStates.hp_max = classifySourceFieldState(source, 'hp_max');
     sourceFieldStates.shield = classifySourceFieldState(source, 'shield');
+    sourceFieldStates.advanced_class_slug = classifySourceFieldState(source, 'advanced_class_slug');
     sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
     sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
     Object.freeze(sourceFieldStates);
@@ -915,6 +920,7 @@ function normalizeClientUnitMap(rawMap, side) {
       tokensMaxFieldPresent: reads.tokens_max.present,
       tokensMaxFieldState: classifySourceFieldState(source, 'tokens_max'),
       advancedClassName,
+      advancedClassSlug,
       advancedResourceName: clientStateText(source.advanced_resource_name, rowPath + '.advanced_resource_name'),
       advancedResource,
       advancedResourceMax,
@@ -1514,6 +1520,9 @@ function buildGameClientNativeEngineInput({
             : rawRow[rawField] === undefined ? 'undefined'
               : rawRow[rawField] === null ? 'null' : 'present'
       ]));
+      const advancedClassSlugSourceState = readNormalizedR244SourceFieldState(
+        unit, 'advanced_class_slug');
+      sourceFieldStates.advanced_class_slug = advancedClassSlugSourceState;
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.bleedStacks = bleedStacksSource.state;
@@ -1533,6 +1542,10 @@ function buildGameClientNativeEngineInput({
         effectsFieldPresent: unit.effectsFieldPresent === true,
         effectsFieldState: unit.effectsFieldState || 'unknown'
       };
+      if (advancedClassSlugSourceState === 'nonempty_string'
+          || advancedClassSlugSourceState === 'empty_string') {
+        nativeUnit.advancedClassSlug = unit.advancedClassSlug;
+      }
       const numericSlot = /^[1-9]\d*$/.test(slot) ? Number(slot) : NaN;
       if (!Number.isSafeInteger(numericSlot) || numericSlot < 1 || numericSlot > 5) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SLOT_INVALID',

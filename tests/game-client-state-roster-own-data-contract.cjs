@@ -44,6 +44,7 @@ function battlePayload() {
             advanced_resource: 0,
             advanced_resource_max: 100,
             advanced_class_name: 'Warrior',
+            advanced_class_slug: 'warrior',
             advanced_resource_name: 'Rage',
             effects: []
           }
@@ -51,7 +52,7 @@ function battlePayload() {
       },
       enemy: {
         players_by_num: {
-          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, role: 'Mage' }
+          '1': { key: 'enemy:1', user_id: 'enemy-1', alive: true, hp: 90, role: 'Mage', advanced_class_slug: 'mage' }
         }
       }
     },
@@ -133,6 +134,10 @@ function coercionSentinel(counter, label) {
   assert.equal(actor.tokensMaxFieldState, 'number_positive');
   assert.equal(actor.advancedResource, 0);
   assert.equal(actor.advancedResourceMax, 100);
+  assert.equal(actor.advancedClassSlug, 'warrior');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    actor, 'advanced_class_slug'), 'nonempty_string');
+  assert.equal(state.teams.enemy[0].advancedClassSlug, 'mage');
   assert.deepEqual(actor.effects, [{
     key: 'poison', kind: 'status', label: 'Poison', turns: 0, value: '0'
   }]);
@@ -263,6 +268,8 @@ function coercionSentinel(counter, label) {
   });
   const actor = engineInput.roster.find(unit => unit.id === engineInput.actorId);
   assert.equal(actor.class, 'Warrior');
+  assert.equal(actor.advancedClassSlug, 'warrior');
+  assert.equal(actor.sourceFieldStates.advanced_class_slug, 'nonempty_string');
   assert.equal(Object.prototype.hasOwnProperty.call(actor, 'role'), false);
   assert.equal(counter.count, 0, 'unused role accessor must remain unobserved by the native bridge');
 }
@@ -291,7 +298,7 @@ for (const field of ['key', 'alive']) {
 
 // An inherited optional field is not treated as an observed value or as a
 // trustworthy absence; prototype inspection must not evaluate the getter.
-for (const field of ['hp', 'role', 'effects']) {
+for (const field of ['hp', 'role', 'effects', 'advanced_class_slug']) {
   const payload = battlePayload();
   const row = payload.teams.ally.players_by_num['1'];
   // role is a consumed fallback only when advanced_class_name is absent or
@@ -320,9 +327,51 @@ for (const field of ['hp', 'role', 'effects']) {
   assert.equal(counter.count, 0, 'unused role accessor must remain unobserved');
 }
 
+// The public advanced-class slug is carried as exact string metadata on
+// the R244 row and Native roster. It never replaces the existing display-class
+// precedence or grants class-kit/action authority.
+{
+  const payload = battlePayload();
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const ally = engineInput.roster.find(unit => unit.side === 'ally');
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(ally.class, 'Warrior');
+  assert.equal(ally.advancedClassSlug, 'warrior');
+  assert.equal(ally.sourceFieldStates.advanced_class_slug, 'nonempty_string');
+  assert.equal(enemy.class, 'Mage');
+  assert.equal(enemy.advancedClassSlug, 'mage');
+  assert.equal(enemy.sourceFieldStates.advanced_class_slug, 'nonempty_string');
+}
+
+// Missing, explicit-null and malformed slug values stay distinct. They never
+// fabricate an Engine classSlug or fall back to a different actor's value.
+for (const scenario of [
+  { name: 'absent', expected: 'absent', remove: true },
+  { name: 'null', expected: 'null', value: null },
+  { name: 'number', expected: 'number_positive', value: 7 }
+]) {
+  const payload = battlePayload();
+  const row = payload.teams.enemy.players_by_num['1'];
+  if (scenario.remove) delete row.advanced_class_slug;
+  else row.advanced_class_slug = scenario.value;
+  const normalized = normalize(payload).teams.enemy[0];
+  assert.equal(normalized.advancedClassSlug, null, scenario.name + ' slug is not accepted as text');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalized, 'advanced_class_slug'), scenario.expected);
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(nativeEnemy.sourceFieldStates.advanced_class_slug, scenario.expected);
+  assert.equal(Object.hasOwn(nativeEnemy, 'advancedClassSlug'), false,
+    scenario.name + ' slug must not be projected as a string');
+}
+
 // Own optional accessors and effect-member accessors are refused before the
 // normalized value can be consumed.
-for (const field of ['hp', 'username', 'advanced_resource', 'effects']) {
+for (const field of ['hp', 'username', 'advanced_resource', 'effects', 'advanced_class_slug']) {
   const payload = battlePayload();
   const counter = { count: 0 };
   attachGetter(payload.teams.enemy.players_by_num['1'], field, counter,
