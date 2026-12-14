@@ -891,6 +891,20 @@ export function createVeyraBrowserShadowHost({
         rankedCandidates: Object.freeze([]),
         assumptions: Object.freeze([])
       });
+    const chosenDecisionBasis = result?.decision?.chosenDecisionBasis;
+    const isRecognizedHypothesisSelection = chosenDecisionBasis === 'live_hypothesis_robust_min_score'
+      || chosenDecisionBasis === 'live_hypothesis_conditional_modeled_world_min_score';
+    const recommendedCandidateHandle = rawHypothesis?.recommendation?.candidateHandle;
+    const selectedCandidateHandle = chosenAction && isRecognizedHypothesisSelection
+      && typeof recommendedCandidateHandle === 'string'
+      && /^candidate:(0|[1-9][0-9]*)$/.test(recommendedCandidateHandle)
+      ? recommendedCandidateHandle : null;
+    // The maintained transport sets chosenDecisionBasis only after mapping
+    // that exact candidate handle back into the verified legal-action array.
+    // Unknown basis strings never reach the browser diagnostic surface.
+    const selectionBasis = !chosenAction ? 'not_observed'
+      : selectedCandidateHandle !== null ? chosenDecisionBasis
+        : chosenDecisionBasis == null ? 'configured_policy' : 'not_observed';
     const reasons = Array.isArray(result?.reasons)
       ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
     const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
@@ -914,6 +928,8 @@ export function createVeyraBrowserShadowHost({
         status: chosenAction ? 'selected' : 'not_selected',
         actionType: chosenAction
           ? selectedSkill ? 'skill' : 'other' : 'not_observed',
+        candidateHandle: selectedCandidateHandle,
+        selectionBasis,
         targetCount
       }),
       requestOutcome: Object.freeze({
