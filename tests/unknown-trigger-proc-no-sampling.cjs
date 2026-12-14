@@ -168,4 +168,49 @@ for (const row of unknownTriggerCases) {
   assert.equal(result.events[0].procResults[0].recipientId, null);
 }
 
-console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis and Varkhoryn never sample caller chances, mutate combatants or invent recipients; native transition retains abstention uncertainty and explicit configured Poison remains operational.');
+(async () => {
+  // The exported strategy consumer rejects native unresolved mechanics before
+  // it scores or ranks even a single candidate.
+  const policy = global.__require('src/strategy/strategic_policy.js');
+  const actor = fighter('policy-no-sample-actor', 'ally');
+  const target = fighter('policy-no-sample-target', 'enemy');
+  const action = {
+    actionId: 'policy-no-sample-keraunion',
+    actorId: actor.id,
+    targetId: target.id,
+    targetIds: [],
+    skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+    tokenTransition: {
+      cost: 0, gain: 0, max: 10,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: false
+    },
+    resourceTransition: null,
+    procCatalogComplete: true,
+    procConfig: [{
+      name: 'Keraunion estimate-only',
+      effect: 'keraunion_thunder_chain',
+      chance: 0.3
+    }],
+    riderOutcomes: {}
+  };
+  await assert.rejects(policy.chooseStrategicMoveStochastic({
+    state: { combatants: [actor, target] },
+    actorId: actor.id,
+    legalActions: [action],
+    transitionAction: createNativeActionTransition(),
+    maxPlies: 1,
+    maxScenarios: 2,
+    minimumInfoSetScenarios: 2,
+    informationMode: 'full_information',
+    nodeBudget: 4,
+    randomSeed: 81016
+  }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
+    && error.uncertainty.some(item => item === 'Keraunion estimate-only')
+    && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample')),
+  'strategic move policy must abstain rather than rank an action with an unknown trigger');
+  console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis and Varkhoryn never sample caller chances, mutate combatants or invent recipients; native transition carries unresolved state and strategic move policy refuses to rank it.');
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
