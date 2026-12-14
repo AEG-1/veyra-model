@@ -188,7 +188,7 @@ function buildLiveMechanicsHypothesisSet({
   // visible as unmodeled mechanics instead of inventing a finite clock range.
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
-  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale, sourceActorId = null) {
+  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale, sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock') {
     // Include the observed source actor in the grouping key when the event
     // family identifies one. Two casters targeting the same recipient must
     // not be collapsed into a single untraceable source relation.
@@ -198,7 +198,7 @@ function buildLiveMechanicsHypothesisSet({
       unmodeled = {
         mechanic,
         recipientId,
-        disposition: 'unbounded_application_or_refresh_clock',
+        disposition,
         rationale,
         eventLogIds: [],
         evidenceRefs: []
@@ -239,7 +239,7 @@ function buildLiveMechanicsHypothesisSet({
         || row.target.side !== recipient.side) return null;
     recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
       'A same-response attack observation identifies a Judgment Seal skill event and binds its source actor and target, but the exchange-only record does not prove the damage_taken modifier applied or expose the recipient modifier state. The Engine models a source-owned action clock; live expiry and applier-death cleanup remain unresolved. No finite clock, effect patch or candidate is emitted.',
-      sourceActorId);
+      sourceActorId, 'application_and_source_owned_clock_unresolved');
   }
 
   for (const row of eventEvidence.effectObservations || []) {
