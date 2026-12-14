@@ -322,7 +322,7 @@ function buildLiveHypothesisSet({
         if ((assumptionKey === 'aegisOverkillPolicy'
              && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(assumptionValue))
             || (assumptionKey === 'partyApReapplicationPolicy'
-             && !['refresh_preserve_source', 'replace_latest', 'additive_refresh_latest'].includes(assumptionValue))
+             && !['reject_reapplication', 'refresh_preserve_source', 'replace_latest', 'additive_refresh_latest'].includes(assumptionValue))
             || !['aegisOverkillPolicy', 'partyApReapplicationPolicy'].includes(assumptionKey)) {
           throw new TypeError('hypothesis Engine assumption key or policy is unsupported');
         }
