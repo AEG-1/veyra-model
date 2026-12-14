@@ -85,7 +85,7 @@ function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverk
   }
   return {
     triggered: true, source: 'Final Wish', tag: 'poison_burst',
-    input: incomingDamage, blocked: 0, postShieldDamage: recipientShare,
+    input: incomingDamage, blocked: 0, postShieldDamage: recipientAppliedShare,
     dealt: recipientResult.dealt, hpBefore: recipientResult.hpBefore,
     hpAfter: recipientResult.hpAfter, hpDelta: recipientResult.hpDelta,
     killed: recipientResult.killed, revived: recipientResult.revived,
