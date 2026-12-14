@@ -20,10 +20,12 @@ except ImportError:
     from audit_raw_privacy import PINNED_ARCHIVE_SHA256, PINNED_SOURCE_HEAD_SHA, PINNED_SOURCE_RUN_ID, sha256_file
     from summarize_raw_misc_schema import EXPECTED_FAMILY_ROWS, RawMiscSchemaError, _iter_family_records, _read_pinned_manifest
 
-SCHEMA = "veyra.historical_pvp_raw_effect_object_signatures.v1"
+SCHEMA = "veyra.historical_pvp_raw_effect_object_signatures.v2"
 EFFECT_SOURCE_FIELDS = ("key", "kind", "label", "turns", "value")
 SIDES = ("ally", "enemy")
 MAX_SIGNATURES = 2048
+FOCUSED_EFFECT_LABEL_TOKENS = {"aegis_intervention": "Aegis Intervention"}
+MATCH_MULTIPLICITY_BUCKETS = ("one", "two", "three_or_more")
 PARENT_STATES = ("parent_not_object", "parent_missing", "parent_null", "parent_malformed_type", "missing", "null", "empty_object", "nonempty_object", "malformed_type")
 ARRAY_STATES = ("missing", "null", "empty_array", "nonempty_array", "malformed_type")
 
@@ -113,6 +115,20 @@ def summarize_effect_member_signatures(
     snapshots_with_effect_objects = Counter()
     signature_occurrences: Counter[tuple[str, ...]] = Counter()
     signature_snapshot_rows: Counter[tuple[str, ...]] = Counter()
+    focused_label_evidence = {
+        alias: {
+            "effect_object_occurrences_by_side": Counter(),
+            "roster_unit_objects_with_match_by_side": Counter(),
+            "snapshot_rows_with_match_by_side": Counter(),
+            "roster_unit_match_multiplicity_by_side": {
+                side: Counter() for side in SIDES
+            },
+            "matched_object_turns_source_state_counts_by_side": {
+                side: Counter() for side in SIDES
+            },
+        }
+        for alias in FOCUSED_EFFECT_LABEL_TOKENS
+    }
 
     for record in records:
         if not isinstance(record, dict):
@@ -136,6 +152,7 @@ def summarize_effect_member_signatures(
                 continue
 
             row_signatures: set[tuple[str, ...]] = set()
+            row_focused_label_matches: set[str] = set()
             for unit in players.values():
                 if not isinstance(unit, dict):
                     non_object_roster_values[side] += 1
@@ -146,6 +163,7 @@ def summarize_effect_member_signatures(
                 if not isinstance(effects, list) or not effects:
                     continue
 
+                unit_focused_label_matches: Counter[str] = Counter()
                 for effect in effects:
                     if not isinstance(effect, dict):
                         non_object_effect_items[side] += 1
@@ -155,8 +173,33 @@ def summarize_effect_member_signatures(
                     signature_occurrences[signature] += 1
                     effect_object_occurrences[side] += 1
                     row_signatures.add(signature)
+                    label = effect.get("label")
+                    if isinstance(label, str):
+                        for alias, exact_label in FOCUSED_EFFECT_LABEL_TOKENS.items():
+                            if label == exact_label:
+                                evidence = focused_label_evidence[alias]
+                                evidence["effect_object_occurrences_by_side"][side] += 1
+                                evidence["matched_object_turns_source_state_counts_by_side"][side][
+                                    _source_field_state(effect, "turns")
+                                ] += 1
+                                unit_focused_label_matches[alias] += 1
                     if len(signature_occurrences) > max_signatures:
                         raise RawEffectObjectSignatureError("Distinct effect-object signature count exceeds the pinned safety limit")
+
+                for alias, match_count in unit_focused_label_matches.items():
+                    evidence = focused_label_evidence[alias]
+                    evidence["roster_unit_objects_with_match_by_side"][side] += 1
+                    row_focused_label_matches.add(alias)
+                    multiplicity = (
+                        "one" if match_count == 1
+                        else "two" if match_count == 2
+                        else "three_or_more"
+                    )
+                    evidence["roster_unit_match_multiplicity_by_side"][side][multiplicity] += 1
+
+            for alias in row_focused_label_matches:
+                focused_label_evidence[alias]["snapshot_rows_with_match_by_side"][side] += 1
+
             if row_signatures:
                 snapshots_with_effect_objects[side] += 1
                 for signature in row_signatures:
@@ -175,6 +218,41 @@ def summarize_effect_member_signatures(
             raise RawEffectObjectSignatureError("Effect-object signature counts do not reconcile by side")
     if any(value > expected_rows for value in signature_snapshot_rows.values()):
         raise RawEffectObjectSignatureError("A signature occurs in more snapshot rows than the raw denominator")
+
+    focused_label_report = {}
+    for alias, evidence in focused_label_evidence.items():
+        by_side = {}
+        for side in SIDES:
+            object_count = int(evidence["effect_object_occurrences_by_side"][side])
+            unit_count = int(evidence["roster_unit_objects_with_match_by_side"][side])
+            snapshot_count = int(evidence["snapshot_rows_with_match_by_side"][side])
+            turns_counts = evidence["matched_object_turns_source_state_counts_by_side"][side]
+            multiplicity_counts = evidence["roster_unit_match_multiplicity_by_side"][side]
+            if sum(turns_counts.values()) != object_count:
+                raise RawEffectObjectSignatureError(
+                    "Focused exact-label turn states do not reconcile for " + alias
+                )
+            if sum(multiplicity_counts.values()) != unit_count:
+                raise RawEffectObjectSignatureError(
+                    "Focused exact-label roster-unit multiplicity does not reconcile for " + alias
+                )
+            if unit_count > roster_unit_objects[side] or snapshot_count > expected_rows:
+                raise RawEffectObjectSignatureError(
+                    "Focused exact-label denominator exceeds its source population for " + alias
+                )
+            by_side[side] = {
+                "effect_object_occurrences": object_count,
+                "roster_unit_objects_with_match": unit_count,
+                "snapshot_rows_with_match": snapshot_count,
+                "roster_unit_match_multiplicity": {
+                    bucket: int(multiplicity_counts[bucket])
+                    for bucket in MATCH_MULTIPLICITY_BUCKETS
+                },
+                "matched_object_turns_source_state_counts": {
+                    state: int(count) for state, count in sorted(turns_counts.items())
+                },
+            }
+        focused_label_report[alias] = by_side
 
     signatures = []
     for key in sorted(signature_occurrences):
@@ -200,6 +278,11 @@ def summarize_effect_member_signatures(
         },
         "distinct_same_object_signatures": len(signatures),
         "signatures": signatures,
+        "focused_exact_label_evidence": {
+            "filter_field": "effect.label",
+            "match_mode": "exact_string_equality",
+            "by_skill_alias": focused_label_report,
+        },
         "scope": {
             "side_allowlist": list(SIDES),
             "member_fields": list(EFFECT_SOURCE_FIELDS),
@@ -208,11 +291,17 @@ def summarize_effect_member_signatures(
             "roster_slot_keys_or_unit_identifiers_emitted": False,
             "same_effect_object_cooccurrence_only": True,
             "snapshot_and_effect_object_denominators_separate": True,
+            "focused_effect_label_filter_uses_canonical_skill_book_names": True,
+            "focused_effect_label_matches_are_exact_string_only": True,
+            "focused_effect_label_values_emitted": False,
+            "focused_effect_label_match_establishes_effect_identity": False,
         },
         "limitations": [
             "Signatures describe fixed member-state co-occurrence within one raw effect object only; they do not identify an effect or a unit.",
             "Ally/enemy are roster-side containers, not applier/recipient, viewer-relative, or turn-owner identities.",
             "No effect key, kind, label, value, duration, application, expiry, stacking, lifecycle, or clock semantics are inferred.",
+            "An exact canonical skill-name match in effect.label is text co-occurrence only; it does not establish that the roster effect is that skill mechanic.",
+            "Multiple exact-label objects under one roster unit in one snapshot do not establish stacking, multiple appliers, recipient identity, or protection-link multiplicity.",
             "The redacted extra-member count is not evidence that an unmodeled member is named value or any other field.",
             "Historical raw observations are not a current-client contract, native Engine status layer, action legality result, or mechanics qualification.",
         ],
@@ -240,6 +329,21 @@ def build_report(artifact_dir: Path) -> dict[str, Any]:
     actual_sha256 = sha256_file(parquet_path)
     if actual_bytes != info.get("bytes") or actual_sha256 != info.get("sha256"):
         raise RawEffectObjectSignatureError("Raw Parquet size/SHA-256 differs from pinned manifest")
+    skill_book_path = Path(__file__).resolve().parents[2] / "data" / "skill_book.json"
+    try:
+        skill_book = json.loads(skill_book_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RawEffectObjectSignatureError("Canonical skill book is unavailable or invalid") from error
+    skills = skill_book.get("skills") if isinstance(skill_book, dict) else None
+    if not isinstance(skills, dict) or any(
+        label not in skills or not isinstance(skills[label], dict)
+        for label in FOCUSED_EFFECT_LABEL_TOKENS.values()
+    ):
+        raise RawEffectObjectSignatureError(
+            "Focused effect-label names do not resolve in the canonical skill book"
+        )
+    skill_book_sha256 = sha256_file(skill_book_path)
+
     result = summarize_effect_member_signatures(
         _iter_family_records(parquet_path, family="raw", expected_rows=expected_rows),
         expected_rows=expected_rows,
@@ -251,6 +355,7 @@ def build_report(artifact_dir: Path) -> dict[str, Any]:
         "parser_manifest_sha256": manifest_sha256,
         "raw_file_bytes": actual_bytes,
         "raw_file_sha256": actual_sha256,
+        "skill_book_sha256": skill_book_sha256,
         "analysis_code_sha256": sha256_file(Path(__file__)),
     }
     return result
@@ -264,7 +369,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Source run: {source['workflow_run_id']}",
         f"- Source archive SHA-256: {source['source_archive_sha256']}",
         f"- Parser manifest SHA-256: {source['parser_manifest_sha256']}",
-        f"- Raw Parquet SHA-256: {source['raw_file_sha256']}", "",
+        f"- Raw Parquet SHA-256: {source['raw_file_sha256']}",
+        f"- Skill book SHA-256: {source['skill_book_sha256']}", "",
         "## Denominators by roster side", "",
         "| Side | Raw snapshots | Roster unit objects | Effect objects | Snapshots with effect objects | Non-object effect items |",
         "|---|---:|---:|---:|---:|---:|",
@@ -279,6 +385,26 @@ def render_markdown(report: dict[str, Any]) -> str:
     ]
     for item in report["signatures"]:
         lines.append(f"| {item['side']} | {item['key']} | {item['kind']} | {item['label']} | {item['turns']} | {item['value']} | {item['unmodeled_member_count_bucket']} | {item['effect_object_occurrences']:,} | {item['snapshot_rows']:,} |")
+    lines += [
+        "",
+        "## Exact canonical skill-label matches",
+        "",
+        "A fixed skill alias is counted only when an effect object's label is an exact string match to a name present in the pinned canonical skill book. The report never emits the matching label, key, kind, value or roster identifier; counts are co-occurrence only.",
+        "",
+        "| Skill alias | Side | Matching effect objects | Roster unit objects with match | Snapshot rows with match | Units with 1 match | Units with 2 matches | Units with 3+ matches |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
+    ]
+    for alias, sides in report["focused_exact_label_evidence"]["by_skill_alias"].items():
+        for side in SIDES:
+            item = sides[side]
+            multiplicity = item["roster_unit_match_multiplicity"]
+            lines.append(
+                f"| {alias} | {side} | {item['effect_object_occurrences']:,} | "
+                f"{item['roster_unit_objects_with_match']:,} | "
+                f"{item['snapshot_rows_with_match']:,} | "
+                f"{multiplicity['one']:,} | {multiplicity['two']:,} | "
+                f"{multiplicity['three_or_more']:,} |"
+            )
     lines += ["", "## Shape denominators", ""]
     for side in SIDES:
         item = report["sides"][side]
