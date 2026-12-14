@@ -1434,7 +1434,8 @@ async function main() {
                     scoreRange:{min:-0.5,max:0.1},
                     rankRange:{best:2,worst:3}
                   }
-                ],
+                ]
+              },
                 multiWorldPlanner:{
                   schema:'veyra.strategic_move.multi_world_policy_evaluation.r558.v2',
                   aggregation:'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
@@ -1457,7 +1458,6 @@ async function main() {
                     liveSubmissionAuthorized:false,
                     qualification:'private-tie-detail'
                   }
-                }
               }
             }
           });
