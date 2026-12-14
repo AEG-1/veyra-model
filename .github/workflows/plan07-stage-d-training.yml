@@ -51,6 +51,7 @@ on:
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
+      - tests/candidate-continuation-feature-provider-r419.cjs
       - tests/candidate-continuation-model-selection-r419.cjs
       - tests/opponent-policy-ensemble-r824.cjs
       - tests/opponent-policy-engine-multiturn-r824.cjs
