@@ -303,6 +303,49 @@ assert.equal(renderedStatus.lastResult.hypothesisAnalysis.rankedCandidates[4].ca
 assert.equal(renderedStatus.lastError,'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET',
   'the rendered panel exposes the fixed diagnostic code, not the underlying exception');
 assert.equal(renderedStatus.policy,'R455');
+status={...status,lastResult:{
+  ...status.lastResult,
+  selectedAction:{
+    status:'withheld_unresolved_outcome',
+    actionType:'not_observed',
+    candidateHandle:null,
+    selectionBasis:'not_observed',
+    targetCount:0
+  },
+  hypothesisAnalysis:{
+    ...status.lastResult.hypothesisAnalysis,
+    recommendation:{
+      status:'withheld_unresolved_action_outcomes',
+      candidateHandle:null,
+      liveSubmissionAuthorized:false
+    },
+    rankedCandidates:[{
+      candidateHandle:'candidate:0',
+      status:'outcome_unresolved',
+      scoreRange:null,
+      rankRange:null
+    }]
+  }
+}};
+panel.refresh();
+const renderedUnresolvedOutcome=JSON.parse(host.children[3].textContent);
+assert.deepEqual(renderedUnresolvedOutcome.lastResult.selectedAction,{
+  status:'withheld_unresolved_outcome',
+  actionType:'not_observed',
+  candidateHandle:null,
+  selectionBasis:'not_observed',
+  targetCount:0
+});
+assert.deepEqual(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.rankedCandidates,[{
+  candidateHandle:'candidate:0',
+  status:'outcome_unresolved',
+  scoreRange:null,
+  rankRange:null
+}]);
+assert.equal(renderedUnresolvedOutcome.lastResult.hypothesisAnalysis.recommendation.status,
+  'withheld_unresolved_action_outcomes');
+assert.equal(renderedUnresolvedOutcome.lastResult.requestOutcome.requestSent,false);
+
 assert.deepEqual(renderedStatus.turnCycleObservation,turnCycleSummary,
   'the mounted panel renders only the bounded, pre-sanitized R439 turn-cycle summary');
 assert.equal(renderedStatus.turnCycleObservation.classificationCounts.timeout_ai_action_observed,1);
