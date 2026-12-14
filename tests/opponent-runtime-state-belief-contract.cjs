@@ -1254,6 +1254,9 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.coverage.teammateCount, 4);
   const world = belief.worlds[0];
   assert.equal(world.worldState.teammates.length, 4);
+  assert.equal(belief.teammates[0].effectMemberObservations.knownness, 'empty_array');
+  assert.equal(world.worldState.teammates[0].effectMemberObservations.effectCount, 0,
+    'same-response teammate effect observations must survive into each materialized world');
   assert.equal(world.worldState.engineRosterProjection.actors.length, 10);
   assert.equal(world.worldState.engineRosterProjection.rosterShape.actorCount, 10);
   assert.equal(world.worldState.engineRosterProjection.rosterShape.actorCount, 10);
@@ -1277,8 +1280,10 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const source = payload();
   source.teams.enemy.players_by_num['1'].effects = [
     { key: 'poison', kind: 'debuff', label: 'Poison', turns: 0, value: 0, extra: true },
-    { key: 'bind', kind: null, label: '', turns: 2, value: false }
+    { key: 'bind', kind: null, label: '', turns: 2, value: false },
+    { kind: 'status', turns: 2 }
   ];
+  const sourceBefore = structuredClone(source);
   const normalized = normalizeCurrentViewerState(source);
   const snapshot = gameClientState.readNormalizedR244EffectMemberObservations(normalized);
   assert.ok(snapshot, 'eligible same-response R244 normalization exposes roster effect provenance');
@@ -1324,6 +1329,14 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(effects.effects[1].fields.label.knownness, 'empty_string');
   assert.equal(effects.effects[1].fields.value.value, 'false');
   assert.equal(effects.effects[1].fields.value.knownness, 'observed_boolean_false');
+  assert.equal(effects.effects[2].fields.key.knownness, 'source_field_absent');
+  assert.equal(effects.effects[2].fields.key.sourceFieldState, 'absent');
+  assert.equal(effects.effects[2].fields.label.knownness, 'source_field_absent');
+  assert.deepEqual(source, sourceBefore, 'normalization and belief projection leave the response payload untouched');
+  assert.equal(belief.controlledActor.effectMemberObservations.knownness, 'empty_array');
+  assert.equal(belief.controlledActor.effectMemberObservations.effectCount, 0);
+  assert.equal(belief.worlds[0].worldState.controlledActorObservation
+    .effectMemberObservations.effectCount, 0);
 
   const worldOpponent = belief.worlds[0].worldState.opponents.find(row => row.unitRef === 'enemy:1');
   assert.deepEqual(worldOpponent.effectMemberObservations, effects,
@@ -1334,6 +1347,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(knownness.effects[0].fields.turns, 'observed_numeric');
   assert.equal(knownness.effects[1].fields.kind, 'explicit_null');
   assert.equal(knownness.effects[1].fields.value, 'observed_boolean');
+  assert.equal(knownness.effects[2].fields.key, 'source_field_absent');
+  assert.equal(knownness.effects[2].fields.label, 'source_field_absent');
   assert.equal(belief.worlds[0].worldStateSha256, belief.worlds[0].worldIdentity.worldStateSha256);
   assert.equal(belief.worlds[0].knownnessSha256, belief.worlds[0].worldIdentity.knownnessSha256);
   assert.equal(belief.worlds[0].engineRosterReady, false,
@@ -1494,6 +1509,9 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const featureProjection = projectOpponentRuntimeStateFeatures(makeBelief(payload()));
   assert.equal(featureProjection.schema, FEATURE_SCHEMA);
   assert.equal(featureProjection.schema, 'veyra.opponent_runtime_state_features.v1.6.0');
+  assert.equal(featureProjection.features.some(row =>
+    String(row.field || '').includes('effectMemberObservations')), false,
+  'new display provenance remains out of the frozen R558 feature projection');
 }
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
