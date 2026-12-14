@@ -265,7 +265,20 @@ function projectPublicEffects(read) {
 
   // Do not use for..of, Array#map or direct index reads here: a response-owned
   // iterator/index accessor could execute code during feature projection.
-  const lengthRead = ownField(read.value, 'length');
+  const ownArrayField = key => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(read.value, key);
+    } catch (_error) {
+      return { present: true, status: 'reflection_error' };
+    }
+    if (!descriptor) return { present: false, status: 'absent' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { present: true, status: 'accessor' };
+    }
+    return { present: true, value: descriptor.value, status: 'present' };
+  };
+  const lengthRead = ownArrayField('length');
   if (!lengthRead.present || lengthRead.status !== 'present'
       || !Number.isSafeInteger(lengthRead.value) || lengthRead.value < 0) {
     return {
@@ -277,7 +290,7 @@ function projectPublicEffects(read) {
   const rows = [];
   let malformedMemberCount = 0;
   for (let index = 0; index < lengthRead.value; index += 1) {
-    const rowRead = ownField(read.value, String(index));
+    const rowRead = ownArrayField(String(index));
     if (!rowRead.present || rowRead.status !== 'present') {
       rows.push({});
       malformedMemberCount += 1;
