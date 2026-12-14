@@ -3215,6 +3215,21 @@ function runicMomentumShieldAmount(targetDamageDealt) {
   return Math.max(1, jsRound(targetDamageDealt * 0.30));
 }
 
+// Grant paths require an explicit, internally consistent empty shield ledger.
+// A missing source ledger is unknown state, not evidence that the source is absent.
+function validateCompleteShieldLedgerState(unit) {
+  validateOathShieldLayerState(unit, { allowAbsent: false });
+  validateManaShieldLayerState(unit, { allowAbsent: false });
+  validateDivineBarrierLayerState(unit, { allowAbsent: false });
+  validateRunicMomentumLayerState(unit, { allowAbsent: false });
+  validateRuneboundSlashLayerState(unit, { allowAbsent: false });
+  validateRadiantGuardShieldLayerState(unit, { allowAbsent: false });
+  validateSacredOathShieldLayerState(unit, { allowAbsent: false });
+  validateRadiantGuardSacredOathBundleState(unit, { allowAbsent: false });
+  validateRunicSkillCoGrantBundleState(unit, { allowAbsent: false });
+  return inspectShieldLedger(unit);
+}
+
 function applyRunicMomentumShield(owner, targetDamageDealt, {
   applierId = owner?.id, fullRunicEnergyConsumed = false, connectedHit = false
 } = {}) {
@@ -3225,15 +3240,17 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
     const error = new Error('Runic Momentum requires a living Magic Knight, explicit full Runic Energy consumption, a connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
   }
-  validateRunicMomentumLayerState(owner, { allowAbsent: false });
-  validateRuneboundSlashLayerState(owner, { allowAbsent: false });
+  const shieldLedger = validateCompleteShieldLedgerState(owner);
   if (owner.runeboundSlashLayer !== null) {
     const error = new Error('Runic Momentum cannot overlap an active Runebound Slash layer');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id; throw error;
   }
-  if (owner.runicMomentumLayer !== null || owner.shield !== 0
+  if (owner.runicMomentumLayer !== null || shieldLedger.aggregate !== 0
+      || shieldLedger.trackedTotal > SHIELD_EPSILON || shieldLedger.genericRemaining > SHIELD_EPSILON
       || owner.oathShieldLayer !== null || owner.manaShieldLayer !== null
-      || owner.divineBarrierLayer !== null
+      || owner.divineBarrierLayer !== null || owner.runeboundSlashLayer !== null
+      || owner.coGrantShieldBundle !== null || owner.radiantGuardShieldLayer !== null
+      || owner.sacredOathShieldLayer !== null || owner.radiantGuardSacredOathBundle !== null
       || Number(owner.reviveShieldAmount || 0) !== 0 || Number(owner.reviveShieldTurns || 0) !== 0) {
     const error = new Error('Runic Momentum shield grant requires zero pre-existing aggregate shield and no other active shield source');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id;
@@ -3301,11 +3318,7 @@ function assertRuneboundSlashGrantReady(owner) {
     const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = owner?.id; throw error;
   }
-  validateOathShieldLayerState(owner);
-  validateManaShieldLayerState(owner);
-  validateDivineBarrierLayerState(owner);
-  validateRunicMomentumLayerState(owner);
-  validateRuneboundSlashLayerState(owner, { allowAbsent: false });
+  validateCompleteShieldLedgerState(owner);
   const occupied = [
     owner.oathShieldLayer?.remaining > SHIELD_EPSILON ? 'oathshield' : null,
     owner.manaShieldLayer?.remaining > SHIELD_EPSILON ? 'mana_shield' : null,
