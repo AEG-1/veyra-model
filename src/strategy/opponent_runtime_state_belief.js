@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.6.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.6.0';
+const PROVIDER_VERSION = '1.7.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.7.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -24,6 +24,30 @@ const DIRECT_COMBAT_STAT_FIELDS = Object.freeze([
   'equipment_defense', 'equipment_defense_base',
   'pet_attack', 'pet_attack_raw_total', 'pet_attack_contribution',
   'pet_defense', 'pet_defense_raw_total', 'pet_defense_contribution'
+]);
+const CURRENT_STATUS_FIELDS = Object.freeze(['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
+const R173_ENGINE_STATE_SCHEMA = 'veyra.opponent_runtime_state.r173_engine_roster_projection.v1';
+const R173_SIMULATION_VERSION = 'r421_rampage_howl_captured_modifier_variants_v1';
+const R173_REQUIRED_ENGINE_STATE_FIELDS = Object.freeze([
+  'id', 'side', 'class', 'maxHP', 'hp', 'alive', 'shield', 'resource', 'resourceMax',
+  'chaosMarks', 'attackCore', 'attackEquipment', 'petAttackContribution',
+  'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
+  'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
+  'burnDamagePenaltyActive', 'burnActionPending', 'witchHuntEnabled', 'partyArmorPenSkipNextOwnerEnd',
+  'chaosRecoveryTurns', 'witchMarks', 'miracleThreadHealCut', 'oathShieldCooldown',
+  'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns',
+  'partyArmorPenTurns', 'partyArmorPenBuff', 'armorPenBuff',
+  'critChance', 'critMultiplier', 'retaliationCritChance', 'retaliationCritMultiplier', 'evadeChance',
+  'tauntTurnsRemaining', 'tauntSkipNextOwnerEnd', 'tauntSource',
+  'meteorQueue', 'blackSkyRainQueue', 'chaosRecoveryChains', 'frostfireEffects',
+  'targetMarks', 'aegisProtections',
+  'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer', 'runicMomentumLayer',
+  'runeboundSlashLayer', 'coGrantShieldBundle', 'radiantGuardShieldLayer',
+  'sacredOathShieldLayer', 'radiantGuardSacredOathBundle',
+  'tokens', 'tokensMax'
+]);
+const R173_CONDITIONAL_ENGINE_STATE_FIELDS = Object.freeze([
+  'chaosRecoveryRate', 'miracleThreadUsed', 'partyArmorPenApplierId'
 ]);
 
 const CURRENT_PROFILE_SOURCE_FIELDS = Object.freeze({
@@ -102,6 +126,12 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   engineProfileFields: ENGINE_PROFILE_FIELDS,
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
   directCombatStatFields: DIRECT_COMBAT_STAT_FIELDS,
+  currentStatusFields: CURRENT_STATUS_FIELDS,
+  statusObservationScope: 'own_data_same_response_roster_only_no_getters',
+  engineStateProjectionSchema: R173_ENGINE_STATE_SCHEMA,
+  engineSimulationVersion: R173_SIMULATION_VERSION,
+  r173RequiredEngineStateFields: R173_REQUIRED_ENGINE_STATE_FIELDS,
+  r173ConditionalEngineStateFields: R173_CONDITIONAL_ENGINE_STATE_FIELDS,
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
@@ -300,7 +330,7 @@ function validateDecisionPointIdentity(identity, currentViewerBinding, decisionC
 }
 
 function validateObservationBatch(batch, matchId) {
-  if (!isRecord(batch) || batch.schemaVersion !== '1.2.0'
+  if (!isRecord(batch) || batch.schemaVersion !== '1.3.0'
       || batch.source !== SOURCE
       || String(batch.matchId) !== String(matchId)
       || !Number.isSafeInteger(batch.turnNo) || batch.turnNo < 0
@@ -498,6 +528,65 @@ function makeDirectCombatStatObservations(unit, identity, matchId, observationBa
   });
 }
 
+function makeCurrentStatusObservations(unit, identity, matchId, observationBatch) {
+  const valuesRead = ownField(unit, 'statusFieldValues');
+  const statesRead = ownField(unit, 'statusFieldStates');
+  const presentRead = ownField(unit, 'statusFieldsPresent');
+  const values = valuesRead.present && valuesRead.status === 'present' && isRecord(valuesRead.value)
+    ? valuesRead.value : {};
+  const states = statesRead.present && statesRead.status === 'present' && isRecord(statesRead.value)
+    ? statesRead.value : {};
+  const present = presentRead.present && presentRead.status === 'present' && Array.isArray(presentRead.value)
+    ? new Set(presentRead.value.filter(field => typeof field === 'string')) : new Set();
+
+  return CURRENT_STATUS_FIELDS.map(field => {
+    const stateRead = ownField(states, field);
+    const valueRead = ownField(values, field);
+    const adapterState = stateRead.present && stateRead.status === 'present'
+      && typeof stateRead.value === 'string' ? stateRead.value : 'adapter_status_state_missing';
+    let value = null;
+    let knownness = adapterState;
+    if (adapterState === 'absent' || adapterState === 'inherited'
+        || adapterState === 'accessor' || adapterState === 'reflection_error') {
+      knownness = adapterState === 'absent' ? 'source_field_absent'
+        : adapterState === 'inherited' ? 'inherited_source_field'
+          : adapterState === 'accessor' ? 'accessor_source_field' : 'source_field_reflection_error';
+    } else if (!valueRead.present) {
+      knownness = present.has(field) ? 'adapter_presence_without_own_value' : 'adapter_status_value_missing';
+    } else if (valueRead.status !== 'present') {
+      knownness = 'malformed_' + valueRead.status;
+    } else {
+      value = valueRead.value;
+      if (field === 'poisoned') {
+        knownness = typeof value === 'boolean'
+          ? (value ? 'observed_boolean_true' : 'observed_boolean_false')
+          : classifyValue(value);
+      } else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+        knownness = value === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+      } else {
+        knownness = typeof value === 'number' && Number.isFinite(value)
+          ? 'malformed_numeric_not_nonnegative_safe_integer'
+          : classifyValue(value);
+      }
+    }
+    const valid = field === 'poisoned'
+      ? knownness === 'observed_boolean_true' || knownness === 'observed_boolean_false'
+      : knownness === 'observed_numeric_zero' || knownness === 'observed_numeric_positive';
+    return {
+      field,
+      value: valid ? value : null,
+      knownness,
+      adapterState,
+      evidenceClass: valid ? 'observed_context' : 'unknown',
+      temporalScope: 'current_same_response_roster',
+      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
+      matchId: String(matchId),
+      turnNo: observationBatch.turnNo,
+      observedAtLogId: observationBatch.lastLogId
+    };
+  });
+}
+
 function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
   const sourceValues = ownField(unit, 'combatStatValues');
   const sourceStates = ownField(unit, 'combatStatFieldStates');
@@ -574,11 +663,12 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
 }
 
 function makeUnknownAlternative(unitRef, currentProfile) {
+  const profileComplete = Boolean(currentProfile.missingEngineFields
+    && currentProfile.missingEngineFields.length === 0);
   return {
     id: 'current-source-profile',
     unitRef,
-    kind: currentProfile.missingEngineFields && currentProfile.missingEngineFields.length === 0
-      ? 'observed_current_profile'
+    kind: profileComplete ? 'observed_current_profile'
       : currentProfile.profileValues && Object.keys(currentProfile.profileValues).length
         ? 'current_profile_with_unknown_channels' : 'unknown_current_profile',
     evidenceClass: currentProfile.profileValues && Object.keys(currentProfile.profileValues).length
@@ -587,7 +677,10 @@ function makeUnknownAlternative(unitRef, currentProfile) {
     profileValues: { ...(currentProfile.profileValues || {}) },
     missingEngineFields: currentProfile.missingEngineFields
       ? currentProfile.missingEngineFields.slice() : ENGINE_PROFILE_FIELDS.slice(),
-    simulatable: Boolean(currentProfile.missingEngineFields && currentProfile.missingEngineFields.length === 0),
+    profileComplete,
+    // Profile operands alone are not a complete R173 combatant, roster or decision root.
+    simulatable: false,
+    simulatableReason: 'complete_r173_engine_roster_and_source_authenticated_decision_point_required',
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned',
     evidenceRefs: currentProfile.profileEvidenceRevision ? ['current-roster:' + unitRef] : []
@@ -756,6 +849,8 @@ function buildActorRuntimeState({
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
+  const currentStatusObservations = makeCurrentStatusObservations(
+    unit, identity, matchId, observationBatch);
   const observations = [];
   const unmatchedObservationRefs = [];
   for (const observation of observationBatch.attackObservations) {
@@ -839,6 +934,7 @@ function buildActorRuntimeState({
     },
     directCombatStatFieldsPresent,
     directCombatStatObservations,
+    currentStatusObservations,
     unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS.map(path => ({
       path,
       value: null,
