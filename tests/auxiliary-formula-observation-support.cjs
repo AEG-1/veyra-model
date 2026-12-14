@@ -91,7 +91,10 @@ assert.deepEqual(observation.sourceNotes, {
 });
 assert.notEqual(observation.sourceNotes.attack, formula.attack_notes);
 assert.notEqual(observation.sourceNotes.defense, formula.defense_notes);
-observation.sourceNotes.attack.push('synthetic-local-only-note');
+assert.equal(Object.isFrozen(observation.sourceNotes), true);
+assert.equal(Object.isFrozen(observation.sourceNotes.attack), true);
+assert.throws(() => observation.sourceNotes.attack.push('synthetic-local-only-note'), TypeError,
+  'detached observation note arrays are immutable after issuance');
 assert.deepEqual(payload, payloadBefore, 'source note projection must not mutate the payload');
 assert.deepEqual(observation.rawFormula, formula);
 
