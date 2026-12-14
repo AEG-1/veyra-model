@@ -648,10 +648,18 @@ const burnObservation = {
   effect: 'Burn'
 };
 const judgmentSealObservation = {
-  ...poisonObservation,
+  matchId: 7001,
   logId: 44,
+  kind: 'status',
+  source: 'pvp_battle_state.php',
+  actor: { key: 'enemy:1', side: 'enemy' },
+  target: { key: 'ally:2', side: 'ally' },
   effect: 'Judgment Seal',
-  durationFullTurns: 1
+  effectSource: {
+    status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
+    fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+  },
+  temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
 };
 const poisonEvidence = {
   ...eventEvidence,
