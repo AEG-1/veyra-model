@@ -491,7 +491,7 @@
       "oldId": null,
       "type": "js",
       "bytes": 88115,
-      "sha256": "96498939f7aaeb171f4b535b8bcaa30dfa5e75497d5e5c1dae2f5c3630c1919c",
+      "sha256": "1f65a3002f8cff65b563d193688e183cbb84c56b9cb15a61b5d840e8c1ccee09",
       "added": true
     },
     {
@@ -588,8 +588,8 @@
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 132030,
-      "sha256": "4bf27cc87d1e41d2de85d98f4872a01c738c5d953d55f9dafbd4a58b1256c5ee",
+      "bytes": 132695,
+      "sha256": "a58b6da5f3e19fc20e250b8f167ee61b5881e56e480490d52c57ef89371ca95b",
       "added": true
     },
     {
