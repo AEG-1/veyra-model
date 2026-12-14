@@ -1076,8 +1076,14 @@ for (const invalid of [
       effectObservations: [invalid]
     }
   });
-  assert.equal(result, null,
-    'malformed or unbound event status evidence remains a hard-fail rather than a baseline diagnostic');
+  assert.ok(result,
+    'malformed or unbound status observations are quarantined without erasing independent Party AP roster coverage');
+  assert.equal(result.coverage.hypothesisGroupCount, 0);
+  assert.equal(result.coverage.generatedScenarioCount, 1);
+  assert.deepEqual(withoutPartyApCoverage(result), [],
+    'malformed or unbound status evidence creates no Poison/Bleed mechanic candidate');
+  assert.equal(result.coverage.mechanicCoverageComplete, false);
+  assert.equal(result.coverage.probabilitiesAssigned, false);
 }
 
 
