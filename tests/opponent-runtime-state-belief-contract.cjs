@@ -288,10 +288,16 @@ function makeBelief(source, options = {}) {
   assert.notEqual(before.currentPrivateProfile.profileEvidenceRevision,
     after.currentPrivateProfile.profileEvidenceRevision,
     'changed same-actor event values invalidate the previous evidence revision');
-  assert.notEqual(before.latentAlternatives[1].profileValues.attackEquipment,
-    after.latentAlternatives[1].profileValues.attackEquipment);
-  assert.notEqual(before.latentAlternatives[1].profileValues.petAttackRaw,
-    after.latentAlternatives[1].profileValues.petAttackRaw);
+  assert.notEqual(before.exchangeObservations[0].channels.attackEquipment.value,
+    after.exchangeObservations[0].channels.attackEquipment.value);
+  assert.notEqual(before.exchangeObservations[0].channels.petAttackRaw.value,
+    after.exchangeObservations[0].channels.petAttackRaw.value);
+  assert.equal(before.currentPrivateProfile.channels.attackEquipment.value, null);
+  assert.equal(after.currentPrivateProfile.channels.attackEquipment.value, null,
+    'new exchange evidence must not become a persistent current profile');
+  assert.ok(original.sourceEvidence.evidenceRefs.includes(
+    'live-response:7001:me.skills@last_log_id:5'),
+  'same-response authorized actor skill inventory must have its own provenance reference');
   assert.equal(after.currentPrivateProfile.loadoutRevision.knownness,
     'not_exposed_in_current_source_contract',
     'an exchange-evidence revision must not be renamed into a verified loadout revision');

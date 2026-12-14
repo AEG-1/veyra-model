@@ -1108,6 +1108,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
+      actorSkillInventoryEvidenceRef: actorSkillInventory.evidenceRef || null,
       exchangeObservations: controlledActor.exchangeObservations.map(row => ({
         logId: row.logId,
         role: row.role,
@@ -1167,8 +1168,10 @@ function buildOpponentRuntimeStateBelief({
     controlledActorSkillInventory: actorSkillInventory,
     sourceEvidenceSha256: evidenceSha256
   });
-  const evidenceRefs = [...new Set([controlledActor, ...opponents]
-    .flatMap(unit => unit.evidenceRefs))].sort();
+  const evidenceRefs = [...new Set([
+    ...[controlledActor, ...opponents].flatMap(unit => unit.evidenceRefs),
+    ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
+  ])].sort();
 
   return {
     schema: BELIEF_SCHEMA,
