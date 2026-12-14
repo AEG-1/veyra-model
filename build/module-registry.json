@@ -400,16 +400,16 @@
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 33305,
-      "sha256": "34ea8dbc7f2bb8af4eded53442cd10ce10f43687f952773491ce87a020f4757a",
+      "bytes": 33851,
+      "sha256": "6acf4b37a3058bd195ea890c93b6d49cf76f6d7c76eadaa9ae2761a619065010",
       "added": true
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 43983,
-      "sha256": "ed609e49d7ba4238b36bfd2edd91a5436f34423e234dafddfc8a7470c61e23a3",
+      "bytes": 46389,
+      "sha256": "c436e2d23c2b7df443f57bc22522e2e826b962f26aa6bf289d2000dc40afbec8",
       "added": true
     },
     {
