@@ -359,6 +359,44 @@ const reflectionTrappingProxy = new Proxy(structuredClone(boundA.boundModel), {
     throw new Error('proxy ownKeys trap rejected');
   }
 });
+
+const hostileReflectionError = {};
+let hostileErrorGetterCalls = 0;
+Object.defineProperty(hostileReflectionError, 'code', {
+  get() {
+    hostileErrorGetterCalls += 1;
+    throw new Error('snapshotter must not inspect a caller-thrown error');
+  }
+});
+const hostileReflectionProxy = new Proxy(structuredClone(boundA.boundModel), {
+  ownKeys() {
+    throw hostileReflectionError;
+  }
+});
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: hostileReflectionProxy,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'hostile proxy reflection errors must be normalized without inspecting the thrown object');
+assert.equal(hostileErrorGetterCalls, 0,
+  'snapshot error normalization must not execute properties on a caller-thrown object');
+
+const customIteratorArray = structuredClone(boundA.boundModel);
+Object.defineProperty(customIteratorArray.model.coefficients, Symbol.iterator, {
+  configurable: true,
+  value() {
+    throw new Error('custom iterator must never execute');
+  }
+});
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: customIteratorArray,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'array symbol/custom-iterator properties must be rejected from own-key inspection');
 assert.throws(() => inference.createPopulationBoundWprEvaluator({
   boundModel: reflectionTrappingProxy,
   featureProvider,
