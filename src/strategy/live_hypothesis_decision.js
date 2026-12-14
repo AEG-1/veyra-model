@@ -1,5 +1,7 @@
 'use strict';
 
+const HypothesisEngineAssumptions = __require("src/core/hypothesis_engine_assumptions.js");
+
 const HYPOTHESIS_SET_SCHEMA = 'veyra.live_mechanics_hypothesis_set.v1';
 const LIVE_RANKING_SCHEMA = 'veyra.live_hypothesis_candidate_ranking.v1';
 const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 'simulator_assumption']);
@@ -7,7 +9,6 @@ const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 
  // Exact callback-issued scenario objects carry their Engine assumptions in a
  // private capability map. Arbitrary caller objects are rejected by identity
  // without reflecting over them, so getters and Proxy traps cannot execute.
- const trustedScenarioAegisOverkillPolicy = new WeakMap();
 const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
 const trustedHypothesisSets = new WeakSet();
 
@@ -57,11 +58,12 @@ function engineAssumptionsFromTrustedTrace(trace) {
 
 function resolveTrustedHypothesisScenarioEngineAssumptions(scenario, label) {
   if (scenario == null) return Object.freeze(Object.create(null));
-  if ((typeof scenario !== 'object' && typeof scenario !== 'function')
-      || !trustedScenarioAegisOverkillPolicy.has(scenario)) {
+  const assumptions = HypothesisEngineAssumptions
+    .readTrustedHypothesisScenarioEngineAssumptions(scenario);
+  if (!assumptions) {
     throw new TypeError(label + ' requires an exact scenario issued by the maintained live hypothesis scorer');
   }
-  return trustedScenarioAegisOverkillPolicy.get(scenario);
+  return assumptions;
 }
 
 function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
@@ -324,7 +326,7 @@ function buildLiveHypothesisSet({
             || (assumptionKey === 'partyApReapplicationPolicy'
              && !['reject_reapplication', 'refresh_preserve_source', 'replace_latest', 'additive_refresh_latest'].includes(assumptionValue))
             || !['aegisOverkillPolicy', 'partyApReapplicationPolicy'].includes(assumptionKey)) {
-          throw new TypeError('hypothesis Engine assumption key or policy is unsupported');
+          throw new TypeError('hypothesis Engine assumptions key or policy is unsupported');
         }
         engineAssumptions = { [assumptionKey]: assumptionValue };
       }
@@ -532,7 +534,7 @@ function scoreLiveCandidatesAcrossHypotheses({
       hypothesisTrace: clone(scenario.hypothesisTrace || []),
       hypothesisOnly: true
     });
-    trustedScenarioAegisOverkillPolicy.set(
+    HypothesisEngineAssumptions.issueTrustedHypothesisScenarioEngineAssumptions(
       scenarioForScoring,
       trustedBuiltScenarioAegisOverkillPolicy.get(scenario)
     );
