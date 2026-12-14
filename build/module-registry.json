@@ -43,6 +43,14 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
+      "added": true
+    },
+    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json",
@@ -56,14 +64,6 @@
       "type": "json",
       "bytes": 5981,
       "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196",
-      "added": true
-    },
-    {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
       "added": true
     },
     {
@@ -415,8 +415,8 @@
       "id": "src/strategy/policy_runtime.js",
       "oldId": "src/strategy/r455_policy_runtime.js",
       "type": "js",
-      "bytes": 11764,
-      "sha256": "15f81738df9cd7e4123dd158e7dc82be8bf3f20c8aaa6ccb85508aaef9a1c461",
+      "bytes": 11518,
+      "sha256": "ef15a91494c63ea9ef82929feda64949b20891a76d6f4406cc6733d08c9201b7",
       "added": true
     },
     {
@@ -446,8 +446,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 128495,
-      "sha256": "fb533ec90048d8985cec2b52b504179966c1a0913eadf838dedcacd6d56ba532"
+      "bytes": 105414,
+      "sha256": "76b2e9e91e9eb167e01f05558526bd462b21ed159175a37eb079aa507a79d2ee"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -469,14 +469,6 @@
       "type": "js",
       "bytes": 25068,
       "sha256": "d6a79403d4d17dc9ef10a1ab692f71eee1eec30ea9e67d623331858dc12d713d"
-    },
-    {
-      "id": "src/strategy/wpr_multi_world_inference.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 46140,
-      "sha256": "558be1c8c559851a1d001672c9bbf7ae6f246b0247cfc3aa3abbab2e06770fee",
-      "added": true
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",

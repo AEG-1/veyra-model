@@ -1,6 +1,5 @@
 'use strict';
 const strategicPolicy = __require("src/strategy/strategic_policy.js");
-const WprMultiWorldInference = __require("src/strategy/wpr_multi_world_inference.js");
 const model = __require("training/models/r455/model.json");
 const MODEL_ID = 'R455';
 const MODEL_SHA256 = 'ea79917ba91fd1bbecfb6921f70308d716b4b776c29d1bec251cace00a8790e9';
@@ -215,9 +214,6 @@ function withPolicySelector(options = {}) {
   }
   return configured;
 }
-function createWprMultiWorldEvaluator(options = {}) {
-  return WprMultiWorldInference.createWprMultiWorldEvaluator(options);
-}
 function getCompactPolicyInfo() {
   return Object.freeze({ id: model.policyVersion, version: MODEL_ID, modelSha256: MODEL_SHA256,
     featureCount: model.featureNames.length, featureNames: [...model.featureNames], status: 'frozen_synthetic_research_policy',
@@ -232,6 +228,5 @@ module.exports = Object.freeze({
   chooseStrategicMove,
   chooseMechanicsMove,
   withPolicySelector,
-  createWprMultiWorldEvaluator,
   getCompactPolicyInfo
 });
