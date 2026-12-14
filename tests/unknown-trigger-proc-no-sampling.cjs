@@ -4,6 +4,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Engine = global.__require('src/core/engine.js');
 const { createNativeActionTransition } = global.__require('src/core/native_transition.js');
 const { RandomStream: NativeRandomStream } = global.__require('src/core/random_triggers.js');
 const RuntimeRandomStream = api.triggers.RandomStream;
@@ -119,7 +120,11 @@ for (const row of unknownTriggerCases) {
     duration: 2
   }], 'no-sample:ordinary-poison');
   assert.equal(result.procs[0].triggered, true);
+  assert.equal(result.procs[0].applied.status, 'applied',
+    'the maintained Engine marks a successful Poison application with an explicit resolved status');
   assert.equal(result.procs[0].applied.turns, 2);
+  assert.deepEqual(Engine.collectProcResolutionUncertainty(result.procs), [],
+    'an explicitly applied Poison proc remains scoreable under the fail-closed shared status contract');
   assert.equal(defender.poisonTurns, 2);
 }
 
