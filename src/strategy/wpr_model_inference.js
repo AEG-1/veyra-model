@@ -1118,17 +1118,32 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     fail('R824 receipt does not contain a later same-actor exclusive pre-action continuation observation',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_CUTOFF_INVALID');
   }
-  const terminalOutcome = receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
-    ? receipt.terminalOutcome : null;
-  const terminalOutcomeSide = receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
-    ? receipt.terminalOutcomeSide : null;
   const terminalStateSha256 = sha(receipt.terminalStateSha256,
     'candidateContinuation.receipt.terminalStateSha256');
-  if (receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
-      && (!['policy_side_win', 'opponent_side_win', 'draw'].includes(terminalOutcome)
-        || terminalOutcomeSide !== point.side)) {
-    fail('R824 v2 receipt terminal outcome must be bound to the original root actor side',
-      'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+  let terminalOutcome = null;
+  let terminalOutcomeSide = null;
+  if (receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2') {
+    const outcome = receipt.terminalOutcome;
+    exactKeys(outcome, ['outcome', 'rootActorSide', 'schema', 'terminalStateSha256', 'winnerSide'],
+      'candidateContinuation.receipt.terminalOutcome');
+    if (outcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
+        || !['ally', 'enemy'].includes(outcome.rootActorSide)
+        || !['ally', 'enemy', 'draw'].includes(outcome.winnerSide)
+        || !['policy_side_win', 'opponent_side_win', 'draw'].includes(outcome.outcome)
+        || outcome.rootActorSide !== point.side
+        || sha(outcome.terminalStateSha256, 'candidateContinuation.receipt.terminalOutcome.terminalStateSha256')
+          !== terminalStateSha256) {
+      fail('R824 v2 terminal outcome is malformed or detached from its root actor/final state',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+    }
+    const expectedOutcome = outcome.winnerSide === 'draw' ? 'draw'
+      : outcome.winnerSide === outcome.rootActorSide ? 'policy_side_win' : 'opponent_side_win';
+    if (outcome.outcome !== expectedOutcome) {
+      fail('R824 v2 terminal class does not match the authenticated root-side winner',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+    }
+    terminalOutcome = outcome.outcome;
+    terminalOutcomeSide = outcome.rootActorSide;
   }
   return Object.freeze({
     schema: 'veyra.wpr.candidate_continuation_receipt_validation.r558.v1',
