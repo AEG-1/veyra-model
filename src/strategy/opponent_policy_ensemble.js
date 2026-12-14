@@ -208,8 +208,8 @@ function createR376OpponentPolicyDescriptor(options = {
   });
 }
 
-const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_rotation_policy_set.v2';
-const R378_POLICY_VERSION = 'r378-observed-timeout-rotation-hypotheses-v2';
+const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
+const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v3';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
 const R378_ALLOWED_EVIDENCE_CLASSES = new Set(['historical_inference', 'simulator_assumption']);
 const R378_MAX_OBSERVED_SKILLS = 6;
@@ -699,7 +699,7 @@ function createR378ObservedGameAiPolicyDescriptors({
       };
       const hypothesisSha256 = R173.hashJson(hypothesis);
       const rotationInference = {
-        schema: 'veyra.r378.observed_timeout_ai_behavior_hypothesis.v2',
+        schema: 'veyra.r378.observed_timeout_ai_behavior_hypothesis.v3',
         sourceEvidenceClass,
         sourceEvidenceRef: evidenceRef,
         sourceEvidenceSha256: evidenceSha256,
