@@ -787,6 +787,7 @@ function advanceAegisProtectionAction(units, protectorId) {
     const retained = links.filter(link => link.actionsRemaining > 0);
     if (changed) pendingWrites.push(prepareAegisProtectionStateWrite(recipient, retained));
   }
+  for (const write of pendingWrites) write.validate();
   for (const write of pendingWrites) write();
   return expired;
 }
