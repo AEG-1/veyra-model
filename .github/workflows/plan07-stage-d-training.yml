@@ -122,7 +122,11 @@ jobs:
               }
             }
           }
-          for (const module of ['src/strategy/live_hypothesis_decision.js', 'src/strategy/live_mechanics_hypothesis_provider.js']) {
+          for (const module of [
+            'src/strategy/live_hypothesis_decision.js',
+            'src/strategy/live_mechanics_hypothesis_provider.js',
+            'src/strategy/opponent_policy_ensemble.js'
+          ]) {
             if (!registered.has(module) && !options.add.includes(module)) options.add.push(module);
           }
           const result = refreshSourceManifests(process.cwd(), options);
