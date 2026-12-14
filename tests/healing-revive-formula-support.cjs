@@ -1554,6 +1554,7 @@ async function main() {
     { id: 'ally-3', side: 'ally', alive: true, hp: 400, maxHP: 1000 },
     { id: 'enemy-1', side: 'enemy', alive: true, hp: 1000, maxHP: 1000 }
   ];
+  const completeCatalogHealer = structuredClone(catalogRoster[0]);
   const gateNames = [
     'cooldown', 'charges', 'ultimateReadiness', 'resourceReadiness',
     'statusRestrictions', 'modeRestrictions', 'skillSpecificRestrictions'
@@ -1587,10 +1588,14 @@ async function main() {
     };
   };
   const observedHealTargets = [];
+  let mixedHealOutcomeForTest = false;
   const actionEnvelopeProvider = args => {
     if (args.skill.name === 'Heal') {
-      observedHealTargets.push(String(args.target?.id));
-      const nativeEnvelope = callHealEnvelope(args.actor);
+      const targetId = String(args.target?.id);
+      observedHealTargets.push(targetId);
+      const envelopeActor = mixedHealOutcomeForTest && targetId === 'ally-2'
+        ? completeCatalogHealer : args.actor;
+      const nativeEnvelope = callHealEnvelope(envelopeActor);
       const { decisionBinding: _binding, ...envelope } = nativeEnvelope;
       return envelope;
     }
@@ -1666,21 +1671,16 @@ async function main() {
     ['enemy-1'],
     'Heal outcome unknownness must preserve independently validated sibling legality'
   );
-  assert.throws(() => {
-    // Mixed completeness cannot be represented as one actor-bound Heal set:
-    // event-time multiplier is shared by all target candidates in the decision.
-    const mixedActor = { ...catalogRoster[0], healMultiplier: 1.25,
-      healMultiplierComplete: true, healMultiplierStage: 'pre_poison',
-      healMultiplierEvidence: 'synthetic complete event-time modifier' };
-    const mixedEnvelopes = [
-      callHealEnvelope(mixedActor),
-      callHealEnvelope(catalogRoster[0])
-    ];
-    assert.notDeepEqual(
-      mixedEnvelopes.map(row => row.outcomeStatus || 'complete'),
-      ['complete', 'complete']
-    );
-  }, /does not match/);
+  // Outcome completeness is decision/actor scoped, not recipient scoped.
+  // A provider that reports a complete multiplier for one target and an
+  // unresolved multiplier for another must fail before exposing a partial or
+  // internally inconsistent Heal action set.
+  mixedHealOutcomeForTest = true;
+  assert.throws(
+    () => legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' }),
+    error => error?.code === 'STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT'
+  );
+  mixedHealOutcomeForTest = false;
 
   // Complete the option matrix for the two fields not covered by the
   // existing own-accessor loop, plus inherited rate/completion/stage/source.
