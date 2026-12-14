@@ -208,11 +208,13 @@ function createR376OpponentPolicyDescriptor(options = {
   });
 }
 
-const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_rotation_policy_set.v1';
-const R378_POLICY_VERSION = 'r378-observed-timeout-rotation-hypotheses-v1';
+const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_rotation_policy_set.v2';
+const R378_POLICY_VERSION = 'r378-observed-timeout-rotation-hypotheses-v2';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
 const R378_ALLOWED_EVIDENCE_CLASSES = new Set(['historical_inference', 'simulator_assumption']);
 const R378_MAX_OBSERVED_SKILLS = 6;
+const R378_MAX_ROTATION_SLOTS = GameAI.MAX_ROTATION_SLOTS;
+const R378_MAX_REPLAY_OBSERVATION_STEPS = 10000000;
 const R378_MAX_POLICY_HYPOTHESES = 256;
 
 function r378Error(code, message) {
@@ -418,13 +420,20 @@ function enumerateR378MinimalRotationHypotheses(observations) {
     throw r378Error('R378_OBSERVED_POLICY_SKILL_SET_TOO_LARGE',
       'observed rotation inference supports at most six distinct skills');
   }
+  if (!Number.isSafeInteger(R378_MAX_ROTATION_SLOTS)
+      || R378_MAX_ROTATION_SLOTS < 1
+      || R378_MAX_ROTATION_SLOTS > R378_MAX_OBSERVED_SKILLS) {
+    throw r378Error('R378_OBSERVED_POLICY_ROTATION_LIMIT_INVALID',
+      'R378 requires a supported R376 rotation-slot limit between one and six');
+  }
   let accepted = [];
   let candidatesTested = 0;
   let skipVariantsTested = 0;
+  let replayObservationSteps = 0;
   let selectedSlotCount = 0;
-  for (let slotCount = 1; slotCount <= names.length; slotCount += 1) {
+  for (let slotCount = 1; slotCount <= R378_MAX_ROTATION_SLOTS; slotCount += 1) {
     const atLength = [];
-    function visit(prefix, remaining) {
+    function visit(prefix) {
       if (prefix.length === slotCount) {
         candidatesTested += 1;
         const eligible = [...new Set(prefix.filter(skillName =>
@@ -432,6 +441,12 @@ function enumerateR378MinimalRotationHypotheses(observations) {
         const variantCount = 1 << eligible.length;
         for (let mask = 0; mask < variantCount; mask += 1) {
           skipVariantsTested += 1;
+          if (replayObservationSteps + observations.length
+              > R378_MAX_REPLAY_OBSERVATION_STEPS) {
+            throw r378Error('R378_OBSERVED_POLICY_SEARCH_BUDGET_EXCEEDED',
+              'repeated-slot rotation inference exceeded its bounded replay-observation work limit');
+          }
+          replayObservationSteps += observations.length;
           const skipIfEffectActive = {};
           for (let bit = 0; bit < eligible.length; bit += 1) {
             if ((mask & (1 << bit)) !== 0) skipIfEffectActive[eligible[bit]] = true;
@@ -449,12 +464,11 @@ function enumerateR378MinimalRotationHypotheses(observations) {
         }
         return;
       }
-      for (let index = 0; index < remaining.length; index += 1) {
-        visit([...prefix, remaining[index]],
-          remaining.filter((_name, remainingIndex) => remainingIndex !== index));
-      }
+      // R376 supports repeated entries in its six saved slots. Enumerate words
+      // with replacement, not permutations, so duplicate skills remain valid.
+      for (const skillName of names) visit(prefix.concat(skillName));
     }
-    visit([], names);
+    visit([]);
     if (atLength.length) {
       accepted = atLength;
       selectedSlotCount = slotCount;
@@ -471,6 +485,9 @@ function enumerateR378MinimalRotationHypotheses(observations) {
       distinctObservedSkillCount: names.length,
       candidatesTested,
       skipVariantsTested,
+      maxRotationSlots: R378_MAX_ROTATION_SLOTS,
+      replayObservationStepLimit: R378_MAX_REPLAY_OBSERVATION_STEPS,
+      replayObservationSteps,
       minimalSlotCount: selectedSlotCount,
       enumerationComplete: true
     }
