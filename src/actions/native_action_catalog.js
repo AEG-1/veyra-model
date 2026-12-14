@@ -1371,7 +1371,6 @@ function validateReviveRecipientStateProjection(projection, skill) {
   ].sort();
   const keys = new Set();
   const unresolved = [];
-  let defeatedRecipientCount = 0;
   const allowedStates = {
     hpSourceState: new Set(['number_zero', 'number_positive']),
     aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
@@ -1396,22 +1395,15 @@ function validateReviveRecipientStateProjection(projection, skill) {
         || !row.reviveShieldAmountSourceState
         || typeof row.reviveShieldTurnsSourceState !== 'string'
         || !row.reviveShieldTurnsSourceState) invalid();
-    // Prior amount and clock must be typed for every actual defeated
-    // recipient, while absent living-unit state remains an explicit diagnostic
-    // value and does not block an otherwise complete candidate partition.
     const defeated = ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
       && row.hpSourceState === 'number_zero';
     if (defeated) {
-      defeatedRecipientCount += 1;
       for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
         if (!['number_zero', 'number_positive'].includes(row[field])) {
           unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
         }
       }
     }
-  }
-  if (defeatedRecipientCount === 0) {
-    unresolved.push('sameSideRoster.noDefeatedReviveRecipients');
   }
   if (projection.unresolvedFields.includes('currentViewerIdentity:unresolved')) {
     unresolved.push('currentViewerIdentity:unresolved');
@@ -1429,7 +1421,10 @@ function validateReviveRecipientStateProjection(projection, skill) {
 function createReviveRecipientStateCoverageR489(projection) {
   if (!projection || projection.completeness !== 'complete'
       || !Array.isArray(projection.unresolvedFields) || projection.unresolvedFields.length !== 0
-      || !Array.isArray(projection.recipients) || projection.recipients.length === 0) return null;
+      || !Array.isArray(projection.recipients) || projection.recipients.length === 0
+      || !projection.recipients.some(row => row && row.sameSideAsActor === true
+        && ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
+        && row.hpSourceState === 'number_zero')) return null;
   const rows = projection.recipients.map(recipient => ({
     targetKey: recipient.targetKey,
     hpSourceState: recipient.hpSourceState,
