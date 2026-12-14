@@ -328,6 +328,12 @@ const pageOne = Ensemble.runOpponentPolicyEnsemble({
 });
 assert.equal(pageOne.evaluation.coverage.gridComplete, false);
 const pageOneSchedule = pageOne.diagnostics.performance.schedule;
+assert.deepEqual(Object.keys(pageOneSchedule).sort(), [
+  'attemptedCellCount', 'branchBudgetDeferredCellCount', 'branchBudgetLimit',
+  'branchBudgetUsed', 'exhausted', 'expectedCellCount', 'newCellCount',
+  'nextCursor', 'nextIndex', 'pendingCellKeys', 'retryCellCount',
+  'scheduleSha256', 'scheduledCellCount', 'schema', 'startIndex'
+].sort(), 'R824 scheduler diagnostics must match the exact v1 producer/consumer wire shape');
 assert.equal(pageOneSchedule.attemptedCellCount + pageOneSchedule.branchBudgetDeferredCellCount,
   pageOneSchedule.scheduledCellCount);
 assert.equal(pageOneSchedule.branchBudgetUsed,
