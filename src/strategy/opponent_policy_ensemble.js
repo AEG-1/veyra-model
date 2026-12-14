@@ -239,99 +239,224 @@ function createR377OpponentPolicyDescriptor({
     createPolicy
   });
 }
-function worldDescriptor(value, index, beliefProvider) {
-  if (!isRecord(value) || !isRecord(value.scenario)) {
-    throw new TypeError(`worlds[${index}] requires a scenario`);
+const R824_SCENARIO_MATERIALIZATION_SCHEMA = 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1';
+
+function worldDescriptor(value, index, beliefProvider, decisionPoint) {
+  if (!isRecord(value)) {
+    throw new TypeError(`worlds[${index}] must be an opponent runtime-state world`);
   }
-  const identity = value.worldIdentity;
-  exactKeys(identity, [
-    'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
-    'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
-  ], `worlds[${index}].worldIdentity`);
-  const worldId = requiredText(identity.worldId, `worlds[${index}].worldIdentity.worldId`);
-  const worldStateSha256 = requiredDigest(
-    identity.worldStateSha256, `worlds[${index}].worldIdentity.worldStateSha256`
-  );
-  const knownnessSha256 = requiredDigest(
-    identity.knownnessSha256, `worlds[${index}].worldIdentity.knownnessSha256`
-  );
-  if (!EVIDENCE_CLASSES.has(identity.evidenceClass)) {
-    throw new TypeError(`worlds[${index}].worldIdentity.evidenceClass is unsupported`);
-  }
-  const evidenceRef = requiredText(identity.evidenceRef, `worlds[${index}].worldIdentity.evidenceRef`);
-  const evidenceSha256 = requiredDigest(
-    identity.evidenceSha256, `worlds[${index}].worldIdentity.evidenceSha256`
-  );
-  const worldBeliefProvider = validateIdentity(
-    identity.beliefProviderIdentity,
-    ['id', 'version', 'configSha256', 'sourceSha256'],
-    `worlds[${index}].worldIdentity.beliefProviderIdentity`
-  );
-  if (JSON.stringify(worldBeliefProvider) !== JSON.stringify(beliefProvider)) {
-    const error = new Error(`worlds[${index}] belief-provider identity does not match the ensemble provider`);
-    error.code = 'R824_WORLD_BELIEF_PROVIDER_MISMATCH';
+
+  // A real #823 world is usable only after its source-authenticated exclusive
+  // decision point and complete controlled-actor Engine profile are available.
+  // Reject the current v1.6 worlds before requiring a materialized scenario:
+  // they intentionally have a null cursor/action index/event order and missing
+  // actor combat operands, so no caller may fill these gaps with assumptions.
+  const syntheticScenario = isRecord(value.scenario)
+    && value.scenario.syntheticOnly === true
+    && !isRecord(value.worldIdentity);
+  const missingEngineFields = Array.isArray(value.controlledActorProfile?.missingEngineFields)
+    ? value.controlledActorProfile.missingEngineFields.slice()
+    : null;
+  if (!syntheticScenario
+      && (value.simulatable !== true || missingEngineFields === null || missingEngineFields.length !== 0)) {
+    const error = new Error(`worlds[${index}] is not simulator-ready; controlled actor Engine inputs remain incomplete`);
+    error.code = 'R824_WORLD_NOT_SIMULATABLE';
+    error.missingEngineFields = missingEngineFields ?? [];
     throw error;
   }
-  const outerFields = [
-    ['worldId', worldId],
-    ['worldStateSha256', worldStateSha256],
-    ['knownnessSha256', knownnessSha256],
-    ['evidenceClass', identity.evidenceClass],
-    ['evidenceRef', evidenceRef],
-    ['evidenceSha256', evidenceSha256]
-  ];
-  for (const [field, expected] of outerFields) {
-    if (Object.prototype.hasOwnProperty.call(value, field) && value[field] !== expected) {
-      const error = new Error(`worlds[${index}].${field} does not match its source worldIdentity`);
-      error.code = 'R824_WORLD_IDENTITY_FIELD_MISMATCH';
-      error.field = field;
-      throw error;
+  if (!syntheticScenario && value.decisionPointIdentity == null) {
+    const error = new Error(`worlds[${index}] has no source-authenticated exclusive decision-point identity`);
+    error.code = 'R824_WORLD_DECISION_POINT_NOT_READY';
+    throw error;
+  }
+  if (!isRecord(value.scenario)) {
+    throw new TypeError(`worlds[${index}] requires an Engine scenario materialized from its exact belief world`);
+  }
+
+  let worldId;
+  let worldStateSha256;
+  let evidenceClass;
+  let evidenceRef;
+  let evidenceSha256;
+  let provenance;
+
+  if (isRecord(value.worldIdentity)) {
+    exactKeys(value.worldIdentity, [
+      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
+      'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
+    ], `worlds[${index}].worldIdentity`);
+    const identity = value.worldIdentity;
+    worldId = requiredText(identity.worldId, `worlds[${index}].worldIdentity.worldId`);
+    worldStateSha256 = requiredDigest(identity.worldStateSha256,
+      `worlds[${index}].worldIdentity.worldStateSha256`);
+    if (!EVIDENCE_CLASSES.has(identity.evidenceClass)) {
+      throw new TypeError(`worlds[${index}].worldIdentity.evidenceClass is unsupported`);
     }
-  }
-  if (Object.prototype.hasOwnProperty.call(value, 'id') && String(value.id) !== worldId) {
-    const error = new Error(`worlds[${index}].id does not match worldIdentity.worldId`);
-    error.code = 'R824_WORLD_IDENTITY_FIELD_MISMATCH';
-    error.field = 'id';
-    throw error;
-  }
-  if (Object.prototype.hasOwnProperty.call(value, 'provider')) {
-    const outerProvider = validateIdentity(
-      value.provider, ['id', 'version', 'configSha256', 'sourceSha256'],
-      `worlds[${index}].provider`
-    );
-    if (JSON.stringify(outerProvider) !== JSON.stringify(worldBeliefProvider)) {
-      const error = new Error(`worlds[${index}].provider does not match worldIdentity.beliefProviderIdentity`);
+    evidenceClass = identity.evidenceClass;
+    evidenceRef = requiredText(identity.evidenceRef, `worlds[${index}].worldIdentity.evidenceRef`);
+    evidenceSha256 = requiredDigest(identity.evidenceSha256,
+      `worlds[${index}].worldIdentity.evidenceSha256`);
+    const worldBeliefProvider = validateIdentity(identity.beliefProviderIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      `worlds[${index}].worldIdentity.beliefProviderIdentity`);
+    const exposedProvider = validateIdentity(value.provider,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      `worlds[${index}].provider`);
+    if (R173.hashJson(exposedProvider) !== R173.hashJson(worldBeliefProvider)) {
+      const error = new Error(`worlds[${index}] provider and worldIdentity provider disagree`);
       error.code = 'R824_WORLD_BELIEF_PROVIDER_MISMATCH';
       throw error;
     }
-  }
-  if (Object.prototype.hasOwnProperty.call(value, 'worldState')) {
-    const actual = R173.hashJson(value.worldState);
-    if (actual !== worldStateSha256) {
-      const error = new Error(`worlds[${index}].worldState does not match worldIdentity.worldStateSha256`);
+    if (R173.hashJson(worldBeliefProvider) !== R173.hashJson(beliefProvider)) {
+      const error = new Error(`worlds[${index}] belief provider identity differs from the ensemble provider identity`);
+      error.code = 'R824_WORLD_BELIEF_PROVIDER_MISMATCH';
+      throw error;
+    }
+    if (!isRecord(value.worldState) || !isRecord(value.knownnessMap)) {
+      throw new TypeError(`worlds[${index}] must supply the exact #823 worldState and knownnessMap`);
+    }
+    if (R173.hashJson(value.worldState) !== worldStateSha256
+        || value.worldStateSha256 !== worldStateSha256) {
+      const error = new Error(`worlds[${index}] worldState does not match its #823 world identity digest`);
       error.code = 'R824_WORLD_STATE_DIGEST_MISMATCH';
       throw error;
     }
-  }
-  if (Object.prototype.hasOwnProperty.call(value, 'knownnessMap')) {
-    const actual = R173.hashJson(value.knownnessMap);
-    if (actual !== knownnessSha256) {
-      const error = new Error(`worlds[${index}].knownnessMap does not match worldIdentity.knownnessSha256`);
-      error.code = 'R824_WORLD_KNOWNNESS_DIGEST_MISMATCH';
+    const knownnessSha256 = requiredDigest(identity.knownnessSha256,
+      `worlds[${index}].worldIdentity.knownnessSha256`);
+    if (value.knownnessSha256 !== knownnessSha256
+        || R173.hashJson(value.knownnessMap) !== knownnessSha256) {
+      const error = new Error(`worlds[${index}] knownnessMap does not match its #823 knownness digest`);
+      error.code = 'R824_KNOWNNESS_DIGEST_MISMATCH';
       throw error;
     }
+    if (value.id != null && String(value.id) !== worldId) {
+      throw new Error(`worlds[${index}] id does not match worldIdentity.worldId`);
+    }
+    if (value.matchId == null || String(value.matchId).trim() === ''
+        || String(value.worldState.matchId) !== String(value.matchId)) {
+      throw new Error(`worlds[${index}] match identity is not consistent with its worldState`);
+    }
+    if (String(value.worldState.controlledActorId) !== decisionPoint.actorId) {
+      const error = new Error(`worlds[${index}] worldState controlled actor does not match the shared decision point`);
+      error.code = 'R824_ROOT_ACTOR_MISMATCH';
+      throw error;
+    }
+    const worldPoint = validateDecisionPoint(value.decisionPointIdentity);
+    if (R173.hashJson(worldPoint) !== R173.hashJson(decisionPoint)) {
+      const error = new Error(`worlds[${index}] decision point does not match the shared source-authenticated decision point`);
+      error.code = 'R824_WORLD_DECISION_POINT_MISMATCH';
+      throw error;
+    }
+    const cursor = value.decisionCursor;
+    const stateCursor = value.worldState.decisionCursor;
+    if (!isRecord(cursor) || !isRecord(stateCursor)
+        || R173.hashJson(cursor) !== R173.hashJson(decisionPoint.decisionCursor)
+        || R173.hashJson(stateCursor) !== R173.hashJson(decisionPoint.decisionCursor)) {
+      const error = new Error(`worlds[${index}] exclusive decision cursor is incomplete or inconsistent`);
+      error.code = 'R824_WORLD_DECISION_CURSOR_MISMATCH';
+      throw error;
+    }
+    exactKeys(value.scenarioMaterializationIdentity, [
+      'schema', 'id', 'version', 'configSha256', 'sourceSha256',
+      'matchId', 'worldId', 'inputWorldStateSha256', 'scenarioSha256'
+    ], `worlds[${index}].scenarioMaterializationIdentity`);
+    const materialization = value.scenarioMaterializationIdentity;
+    if (materialization.schema !== R824_SCENARIO_MATERIALIZATION_SCHEMA
+        || String(materialization.matchId) !== String(value.matchId)
+        || materialization.worldId !== worldId) {
+      const error = new Error(`worlds[${index}] scenario materialization identity does not bind its match/world`);
+      error.code = 'R824_SCENARIO_MATERIALIZATION_IDENTITY_MISMATCH';
+      throw error;
+    }
+    const scenarioMaterializationIdentity = {
+      schema: R824_SCENARIO_MATERIALIZATION_SCHEMA,
+      id: requiredText(materialization.id, `worlds[${index}].scenarioMaterializationIdentity.id`),
+      version: requiredText(materialization.version, `worlds[${index}].scenarioMaterializationIdentity.version`),
+      configSha256: requiredDigest(materialization.configSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.configSha256`),
+      sourceSha256: requiredDigest(materialization.sourceSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.sourceSha256`),
+      matchId: String(materialization.matchId),
+      worldId,
+      inputWorldStateSha256: requiredDigest(materialization.inputWorldStateSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.inputWorldStateSha256`),
+      scenarioSha256: requiredDigest(materialization.scenarioSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.scenarioSha256`)
+    };
+    if (scenarioMaterializationIdentity.inputWorldStateSha256 !== worldStateSha256) {
+      const error = new Error(`worlds[${index}] scenario was not materialized from this exact #823 worldState`);
+      error.code = 'R824_SCENARIO_INPUT_WORLD_MISMATCH';
+      throw error;
+    }
+    if (scenarioMaterializationIdentity.scenarioSha256 !== R173.hashJson(value.scenario)) {
+      const error = new Error(`worlds[${index}] scenario differs from its declared materialization digest`);
+      error.code = 'R824_SCENARIO_MATERIALIZATION_SHA_MISMATCH';
+      throw error;
+    }
+    if (String(value.scenario.sourceMatchId) !== String(value.matchId)
+        || String(value.scenario.initialActorId) !== decisionPoint.actorId) {
+      const error = new Error(`worlds[${index}] materialized scenario does not bind its source match and controlled actor`);
+      error.code = 'R824_SCENARIO_ROOT_BINDING_MISMATCH';
+      throw error;
+    }
+    provenance = {
+      source: 'opponent_runtime_state_belief_r823',
+      worldId,
+      worldStateSha256,
+      knownnessSha256,
+      evidenceClass,
+      evidenceRef,
+      evidenceSha256,
+      beliefProviderIdentity: worldBeliefProvider,
+      decisionPointIdentity: worldPoint,
+      decisionCursor: clone(decisionPoint.decisionCursor),
+      scenarioMaterializationIdentity,
+      scenarioSha256: scenarioMaterializationIdentity.scenarioSha256,
+      status: 'source_world_materialized_for_r173'
+    };
+  } else {
+    // Synthetic R173 fixtures remain available for deterministic simulator
+    // contract tests. A non-synthetic scenario must carry the #823 identity
+    // and explicit materialization receipt above.
+    if (value.scenario.syntheticOnly !== true) {
+      const error = new Error(`worlds[${index}] lacks the required #823 world identity/materialization receipt`);
+      error.code = 'R824_WORLD_IDENTITY_REQUIRED';
+      throw error;
+    }
+    worldId = requiredText(value.worldId, `worlds[${index}].worldId`);
+    if (!EVIDENCE_CLASSES.has(value.evidenceClass)) {
+      throw new TypeError(`worlds[${index}].evidenceClass is unsupported`);
+    }
+    evidenceClass = value.evidenceClass;
+    evidenceRef = requiredText(value.evidenceRef, `worlds[${index}].evidenceRef`);
+    evidenceSha256 = requiredDigest(value.evidenceSha256, `worlds[${index}].evidenceSha256`);
+    worldStateSha256 = R173.hashJson(value.scenario.initialState);
+    provenance = {
+      source: 'synthetic_r173_test_scenario',
+      worldId,
+      worldStateSha256,
+      knownnessSha256: null,
+      evidenceClass,
+      evidenceRef,
+      evidenceSha256,
+      beliefProviderIdentity: clone(beliefProvider),
+      decisionPointIdentity: clone(decisionPoint),
+      scenarioMaterializationIdentity: null,
+      scenarioSha256: R173.hashJson(value.scenario),
+      status: 'synthetic_test_only'
+    };
   }
+
   R173.validateScenario(value.scenario, index);
   return {
     worldId,
     scenario: value.scenario,
     worldStateSha256,
-    knownnessSha256,
-    evidenceClass: identity.evidenceClass,
+    evidenceClass,
     evidenceRef,
     evidenceSha256,
-    beliefProviderIdentity: worldBeliefProvider,
-    worldIdentity: clone(identity)
+    beliefProviderIdentity: beliefProvider,
+    provenance
   };
 }
 function cellKey(worldId, policy) {
@@ -514,7 +639,8 @@ function runOpponentPolicyEnsemble({
   const normalizedWorlds = worlds.map((world,
   index) => worldDescriptor(world,
   index,
-  belief));
+  belief,
+  point));
   const normalizedPolicies = opponentPolicies.map(policyDescriptor);
   const worldIds = normalizedWorlds.map(world => world.worldId);
   if (new Set(worldIds).size !== worldIds.length)throw new TypeError('worldIds must be unique');
@@ -687,7 +813,6 @@ function runOpponentPolicyEnsemble({
       const cell = {
         worldId: world.worldId,
         worldStateSha256: world.worldStateSha256,
-        knownnessSha256: world.knownnessSha256,
         evidenceClass: world.evidenceClass,
         evidenceRef: world.evidenceRef,
         evidenceSha256: world.evidenceSha256,
@@ -800,6 +925,7 @@ function runOpponentPolicyEnsemble({
       utilityEvaluatorIdentity,
       legalActionProviderIdentity: legalProvider,
       beliefProviderIdentity: belief,
+      worldProvenance: normalizedWorlds.map(world => clone(world.provenance)),
       performance,
       cells: diagnostics
     }

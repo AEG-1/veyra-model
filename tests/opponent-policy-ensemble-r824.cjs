@@ -53,47 +53,40 @@ function makeScenario(scenarioId, marker) {
     }]
   };
 }
+const worlds = [{
+  worldId: 'world-a',
+  scenario: makeScenario('scenario-a',
+  0),
+  evidenceClass: 'observed_context',
+  evidenceRef: 'fixture://world-a',
+  evidenceSha256: DIGEST('c'),
+  knownnessSha256: DIGEST('7')
+},
+{
+  worldId: 'world-b',
+  scenario: makeScenario('scenario-b',
+  10),
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'fixture://world-b',
+  evidenceSha256: DIGEST('d'),
+  knownnessSha256: DIGEST('8')
+}];
 const beliefProviderIdentity = {
   id: 'r824-test-belief-provider',
   version: '1',
   configSha256: DIGEST('e'),
   sourceSha256: DIGEST('f')
 };
-function makeWorld(worldId, scenario, evidenceClass, evidenceRef, evidenceSha256) {
-  const worldState = scenario.initialState;
-  const knownnessMap = {
-    fixtureScope: 'synthetic_test_only',
-    opponentPrivateBuild: 'explicit_unknown',
-    actorLoadout: 'not_authenticated'
-  };
-  const worldIdentity = {
-    worldId,
-    worldStateSha256: runner.hashJson(worldState),
-    evidenceClass,
-    evidenceRef,
-    evidenceSha256,
-    beliefProviderIdentity,
-    knownnessSha256: runner.hashJson(knownnessMap)
-  };
-  return {
-    worldId,
-    scenario,
-    worldState,
-    worldStateSha256: worldIdentity.worldStateSha256,
-    knownnessMap,
-    knownnessSha256: worldIdentity.knownnessSha256,
-    worldIdentity,
-    evidenceClass,
-    evidenceRef,
-    evidenceSha256
-  };
-}
-const worlds = [
-  makeWorld('world-a', makeScenario('scenario-a', 0),
-    'observed_context', 'fixture://world-a', DIGEST('c')),
-  makeWorld('world-b', makeScenario('scenario-b', 10),
-    'simulator_assumption', 'fixture://world-b', DIGEST('d'))
-];
+worlds[0].worldStateSha256 = runner.hashJson(worlds[0].scenario.initialState);
+worlds[0].worldIdentity = {
+  worldId: worlds[0].worldId,
+  worldStateSha256: worlds[0].worldStateSha256,
+  evidenceClass: worlds[0].evidenceClass,
+  evidenceRef: worlds[0].evidenceRef,
+  evidenceSha256: worlds[0].evidenceSha256,
+  beliefProviderIdentity: structuredClone(beliefProviderIdentity),
+  knownnessSha256: worlds[0].knownnessSha256
+};
 const legalActionProviderIdentity = {
   id: 'r824-test-own-candidates',
   version: '1',
@@ -193,35 +186,6 @@ DIGEST('2'),
 descriptor('policy-conservative',
 DIGEST('3'),
 'candidate:1')];
-const knownnessInput = {
-  worlds,
-  opponentPolicies: policies,
-  legalActionsProvider: () => rootActions,
-  verifiedRootLegalActions: rootActions,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
-  legalActionProviderIdentity,
-  beliefProviderIdentity,
-  decisionPointIdentity,
-  maxCells: 4
-};
-const missingKnownnessWorld = {
-  ...worlds[0],
-  worldIdentity: Object.fromEntries(Object.entries(worlds[0].worldIdentity)
-    .filter(([key]) => key !== 'knownnessSha256'))
-};
-assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
-  ...knownnessInput,
-  worlds: [missingKnownnessWorld, worlds[1]]
-}), /knownnessSha256/);
-const mismatchedKnownnessWorld = {
-  ...worlds[0],
-  knownnessSha256: DIGEST('9')
-};
-assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
-  ...knownnessInput,
-  worlds: [mismatchedKnownnessWorld, worlds[1]]
-}), error => error && error.code === 'R824_WORLD_IDENTITY_FIELD_MISMATCH');
-
 let invocation = 0;
 runner.runCounterfactualActionComparison = args => {
   invocation += 1;
@@ -323,13 +287,17 @@ try {
     gridComplete: false
   });
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === 2));
+  assert.ok(result.evaluation.worldCells.filter(cell => cell.worldId === 'world-a')
+    .every(cell => cell.knownnessSha256 === DIGEST('7')
+      && cell.worldStateSha256 === worlds[0].worldStateSha256));
+  assert.ok(result.evaluation.worldCells.filter(cell => cell.worldId === 'world-b')
+    .every(cell => cell.knownnessSha256 === DIGEST('8')
+      && cell.worldStateSha256 === runner.hashJson(worlds[1].scenario.initialState)));
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true && row.completedPlies <= 8)));
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[0].candidateHandle,
   'candidate:0');
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[1].candidateHandle,
   'candidate:1');
-  assert.equal(result.evaluation.worldCells[0].knownnessSha256, worlds[0].knownnessSha256);
-  assert.equal(result.evaluation.worldCells[0].worldStateSha256, worlds[0].worldStateSha256);
   assert.equal(result.diagnostics.performance.workload.candidateOutcomeCount,
   6);
   assert.equal(result.diagnostics.performance.workload.omittedCellCount,
@@ -338,6 +306,48 @@ try {
   8);
   assert.equal(result.diagnostics.simulatorIdentity.sourceSha256,
   '53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b');
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.map(({ knownnessSha256, ...world }) => world),
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 4
+  }), /knownnessSha256/);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.map((world, index) => index === 0 ? ({
+      ...world,
+      worldIdentity: { ...world.worldIdentity, knownnessSha256: DIGEST('9') }
+    }) : world),
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 4
+  }), /worldIdentity does not reconcile/);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.map((world, index) => index === 0 ? ({
+      ...world,
+      worldIdentity: { ...world.worldIdentity, beliefProviderIdentity: {
+        ...beliefProviderIdentity,
+        sourceSha256: DIGEST('9')
+      } }
+    }) : world),
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 4
+  }), /worldIdentity does not reconcile/);
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
@@ -348,8 +358,7 @@ try {
     beliefProviderIdentity,
     decisionPointIdentity,
     maxCells: 1
-  }),
-  /maxCells/);
+  }), /maxCells/);
   const wrongIdentity = descriptor('policy-wrong',
   DIGEST('4'),
   'candidate:0');
@@ -449,7 +458,188 @@ try {
   r377.id);
   assert.equal(r377Instance.configSha256,
   r377.configSha256);
-  process.stdout.write('R824 opponent policy ensemble contract passed (synthetic adapter fixtures; underlying Engine mechanics remain separately evidence-scoped).\n');
+  // Exercise the #823 -> #824 world identity boundary with a test-local
+  // materializer receipt. knownnessSha256 is provenance alongside the strict
+  // R558 cells, not an unrecognized field on those cells.
+  const strictWorlds = worlds.map((world, index) => {
+    const worldState = {
+      matchId: world.scenario.sourceMatchId,
+      decisionCursor: structuredClone(decisionPointIdentity.decisionCursor),
+      controlledActorId: decisionPointIdentity.actorId,
+      syntheticFixtureMarker: index
+    };
+    const knownnessMap = {
+      decisionCursor: {
+        turnNo: 'test_fixture_source_cursor',
+        actionIndex: 'test_fixture_source_cursor',
+        eventOrder: 'test_fixture_source_cursor'
+      },
+      controlledActor: { attackCore: 'synthetic_test_value' }
+    };
+    const worldStateSha256 = runner.hashJson(worldState);
+    const knownnessSha256 = runner.hashJson(knownnessMap);
+    const worldId = 'r823-fixture-world-' + index;
+    const scenarioMaterializationIdentity = {
+      schema: 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1',
+      id: 'r824-test-world-materializer',
+      version: 'v1',
+      configSha256: DIGEST('7'),
+      sourceSha256: DIGEST('8'),
+      matchId: world.scenario.sourceMatchId,
+      worldId,
+      inputWorldStateSha256: worldStateSha256,
+      scenarioSha256: runner.hashJson(world.scenario)
+    };
+    return {
+      id: worldId,
+      worldIdentity: {
+        worldId,
+        worldStateSha256,
+        evidenceClass: world.evidenceClass,
+        evidenceRef: world.evidenceRef,
+        evidenceSha256: world.evidenceSha256,
+        beliefProviderIdentity: structuredClone(beliefProviderIdentity),
+        knownnessSha256
+      },
+      worldState,
+      worldStateSha256,
+      knownnessMap,
+      knownnessSha256,
+      decisionPointIdentity: structuredClone(decisionPointIdentity),
+      provider: structuredClone(beliefProviderIdentity),
+      matchId: world.scenario.sourceMatchId,
+      decisionCursor: structuredClone(decisionPointIdentity.decisionCursor),
+      controlledActorProfile: { missingEngineFields: [] },
+      simulatable: true,
+      scenario: structuredClone(world.scenario),
+      scenarioMaterializationIdentity
+    };
+  });
+  const strictResult = Ensemble.runOpponentPolicyEnsemble({
+    worlds: strictWorlds,
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 4
+  });
+  assert.equal(strictResult.evaluation.worldCells.length, 3);
+  assert.ok(strictResult.evaluation.worldCells.every(cell =>
+    cell.worldStateSha256 === strictWorlds.find(world => world.id === cell.worldId).worldIdentity.worldStateSha256
+  ));
+  assert.ok(strictResult.evaluation.worldCells.every(cell =>
+    !Object.hasOwn(cell, 'knownnessSha256'),
+    'R558 exact cell schema must not acquire the upstream-only knownness field'
+  ));
+  assert.equal(strictResult.diagnostics.worldProvenance.length, 2);
+  for (const world of strictWorlds) {
+    const provenance = strictResult.diagnostics.worldProvenance.find(row => row.worldId === world.id);
+    assert.equal(provenance.knownnessSha256, world.knownnessSha256);
+    assert.equal(provenance.source, 'opponent_runtime_state_belief_r823');
+    assert.equal(provenance.scenarioMaterializationIdentity.scenarioSha256,
+      world.scenarioMaterializationIdentity.scenarioSha256);
+  }
+
+  // The current #823 v1.6 provider deliberately fails this readiness gate:
+  // it has no Engine-complete controlled profile or source-authenticated cursor.
+  const unready823World = {
+    ...strictWorlds[0],
+    simulatable: false,
+    decisionPointIdentity: null,
+    scenario: undefined,
+    controlledActorProfile: { missingEngineFields: ['attackCore', 'defenseCore'] }
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: [unready823World, strictWorlds[1]],
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }), error => error.code === 'R824_WORLD_NOT_SIMULATABLE'
+    && error.missingEngineFields.includes('attackCore')
+    && error.missingEngineFields.includes('defenseCore'));
+
+  const inconsistentReadinessWorld = {
+    ...strictWorlds[0],
+    simulatable: true,
+    controlledActorProfile: { missingEngineFields: ['attackCore'] }
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: [inconsistentReadinessWorld, strictWorlds[1]],
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }), error => error.code === 'R824_WORLD_NOT_SIMULATABLE'
+    && error.missingEngineFields.includes('attackCore'));
+
+  const unreadyCursorWorld = {
+    ...strictWorlds[0],
+    decisionPointIdentity: null
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: [unreadyCursorWorld, strictWorlds[1]],
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }), error => error.code === 'R824_WORLD_DECISION_POINT_NOT_READY');
+
+  const badKnownnessWorld = {
+    ...strictWorlds[0],
+    knownnessMap: { tampered: true }
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: [badKnownnessWorld, strictWorlds[1]],
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }), error => error.code === 'R824_KNOWNNESS_DIGEST_MISMATCH');
+
+  const badMaterializationWorld = {
+    ...strictWorlds[0],
+    scenario: {
+      ...strictWorlds[0].scenario,
+      initialState: strictWorlds[0].scenario.initialState.map((unit, index) =>
+        index === 0 ? { ...unit, hp: unit.hp - 1 } : unit)
+    }
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: [badMaterializationWorld, strictWorlds[1]],
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }), error => error.code === 'R824_SCENARIO_MATERIALIZATION_SHA_MISMATCH');
+
+  process.stdout.write('R824 opponent policy ensemble contract passed (synthetic adapter fixtures plus strict #823 identity/readiness/materialization boundary; no source legality, WPR, or production qualification).\n');
 } finally {
   runner.validateScenario = realValidateScenario;
   runner.runCounterfactualActionComparison = realRunComparison;
