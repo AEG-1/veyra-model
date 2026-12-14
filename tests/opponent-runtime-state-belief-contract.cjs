@@ -363,7 +363,7 @@ function makeBelief(source, options = {}) {
     assert.equal(baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
       .tokenCost.knownness, 'observed_numeric_zero');
     assert.equal(changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
-      .tokenCost.knownness, 'observed_numeric_positive');
+      .tokenCost.knownness, 'observed_numeric');
     assert.equal(baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
       .requiresFullResource.knownness, 'observed_boolean_false');
     assert.equal(changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
