@@ -101,8 +101,8 @@ assert.notDeepEqual(alpha.loadout, beta.loadout,
   });
   assert.equal(partial.loadoutCoverage.observedFieldCount, 3);
   assert.equal(partial.loadoutCoverage.validNumericFieldCount, 3);
-  assert.equal(partial.loadoutCoverage.presentFieldCount, 5);
-  assert.equal(partial.loadoutCoverage.invalidFieldCount, 2);
+  assert.equal(partial.loadoutCoverage.presentFieldCount, 6);
+  assert.equal(partial.loadoutCoverage.invalidFieldCount, 3);
   assert.equal(partial.loadoutCoverage.complete, false);
   assert.equal(partial.loadoutFieldStates.attack.equipment.state, 'absent',
     'inherited loadout values are not own manifest observations');
