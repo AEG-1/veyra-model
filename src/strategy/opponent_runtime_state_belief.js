@@ -1257,13 +1257,13 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         teammates: teammateKnownness,
         controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
         controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
-          .map(row => [row.field, statusKnownnessForDigest(row)])),
+          .map(row => [row.field, rowKnownnessForDigest(row)])),
         controlledActorEngineRoster: {
           readiness: worldContext.controlledActorEngineRosterProjection.engineRosterReadiness,
           missingRequiredFields: worldContext.controlledActorEngineRosterProjection.missingRequiredFields
         },
         controlledActorProfile: Object.fromEntries(Object.entries(controlledActorProfile.channels)
-          .map(([field, channel]) => [field, channel.knownness])),
+          .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
         controlledActorLoadoutRevision: controlledActorProfile.loadoutRevision.knownness,
         controlledActorPrivateDimensions: privateDimensionKnownness(
           worldContext.controlledActorUnobservedPrivateDimensions),
@@ -1297,17 +1297,17 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             unitRef: opponent.ref,
             public: knownnessOf(opponent.publicState),
             currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
-              .map(([field, channel]) => [field, channel.knownness])),
+              .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
             directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
             directCombatStats: opponent.directCombatStatObservations.map(item => ({
               field: item.field,
-              knownness: item.knownness,
-              presenceKnownness: item.presenceKnownness,
-              sourceFieldState: item.sourceFieldState
+              knownness: fieldKnownnessForDigest(item.knownness),
+              presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
+              sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
             })),
-            status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, statusKnownnessForDigest(row)])),
+            status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
             engineRoster: {
               readiness: opponent.engineRosterProjection.engineRosterReadiness,
               missingRequiredFields: opponent.engineRosterProjection.missingRequiredFields
