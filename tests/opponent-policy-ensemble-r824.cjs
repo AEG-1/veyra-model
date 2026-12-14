@@ -1017,11 +1017,87 @@ try {
     defaultProfile: { rotationSlots: ['Slash'] }
   });
   assert.equal(observedPolicySet.schema,
-    'veyra.r378.observed_timeout_ai_rotation_policy_set.v1');
+    'veyra.r378.observed_timeout_ai_rotation_policy_set.v2');
   assert.equal(observedPolicySet.admission.status, 'explicit_timeout_ai_action_candidate');
   assert.equal(observedPolicySet.admission.explicitTimeoutRows, observedRows.length);
   assert.equal(observedPolicySet.admission.actionAutoFlagIsNonAuthoritative, true);
   assert.equal(observedPolicySet.inference.enumerationComplete, true);
+  assert.equal(observedPolicySet.inference.candidatesTested, 6);
+  assert.equal(observedPolicySet.inference.skipVariantsTested, 6);
+
+  // R376 supports repeated skills in its saved rotation slots. R378 must
+  // recover a repeated-slot pattern rather than only permutations.
+  const repeatedObservedSkills = [
+    'Judgment Bash', 'Judgment Bash', 'Slash',
+    'Judgment Bash', 'Judgment Bash', 'Slash'
+  ];
+  const repeatedObservedRows = repeatedObservedSkills.map((skillName, index) => {
+    const timeoutLogId = 2000 + index * 2;
+    const turnNo = 30 + index;
+    return {
+      ...observedRows[0],
+      timeoutLogId,
+      logId: timeoutLogId + 1,
+      turnNo,
+      timeoutTurnNo: turnNo,
+      timestamp: 2500 + index,
+      skillName
+    };
+  });
+  const repeatedPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-repeated-slot-fixture',
+    actorRef: 'self:1',
+    traceRows: repeatedObservedRows,
+    sourceEvidenceRef: 'fixture://r378-repeated-slot-rotation',
+    sourceEvidenceSha256: DIGEST('b'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: {
+      exclusiveLogId: 2200,
+      turnNo: 40,
+      timestamp: 3000
+    },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'] }
+  });
+  assert.equal(repeatedPolicySet.schema,
+    'veyra.r378.observed_timeout_ai_rotation_policy_set.v2');
+  assert.equal(repeatedPolicySet.inference.enumerationComplete, true);
+  assert.equal(repeatedPolicySet.inference.minimalSlotCount, 3);
+  const repeatedHypothesis = repeatedPolicySet.hypotheses.find(hypothesis =>
+    JSON.stringify(hypothesis.rotationSlots)
+      === JSON.stringify(['Judgment Bash', 'Judgment Bash', 'Slash'])
+  );
+  assert.ok(repeatedHypothesis,
+    'R378 must infer a valid R376 rotation with duplicate skill slots');
+  assert.equal(repeatedPolicySet.inference.candidatesTested, 14);
+  assert.equal(repeatedPolicySet.inference.skipVariantsTested, 14);
+
+  const repeatedPolicyDescriptor = repeatedPolicySet.policies[
+    repeatedHypothesis.hypothesisIndex
+  ];
+  const repeatedPolicyInstance = repeatedPolicyDescriptor.createPolicy();
+  const repeatedPolicyInput = {
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [{ ref: 'self:1', side: 'self', public: {} }]
+    },
+    candidates: [
+      { handle: 'candidate:slash', skill: 'Slash', kind: 'atk' },
+      { handle: 'candidate:judgment-bash', skill: 'Judgment Bash', kind: 'atk' }
+    ],
+    ply: 0
+  };
+  const repeatedPolicySelections = repeatedObservedSkills.map((_skillName, ply) =>
+    repeatedPolicyInstance.selectAction({ ...repeatedPolicyInput, ply })
+  );
+  assert.deepEqual(repeatedPolicySelections, [
+    'candidate:judgment-bash', 'candidate:judgment-bash', 'candidate:slash',
+    'candidate:judgment-bash', 'candidate:judgment-bash', 'candidate:slash'
+  ], 'a policy built from the inferred duplicate-slot rotation must retain its six-action cycle');
+  assert.ok(repeatedPolicySet.policies.every(policy =>
+    policy.version === 'r378-observed-timeout-rotation-hypotheses-v2'
+  ));
+  assert.equal(repeatedPolicySet.worldProbabilitiesAssigned, false);
   assert.ok(observedPolicySet.inference.hypothesisCount > 0);
   assert.equal(observedPolicySet.policies.length, observedPolicySet.inference.hypothesisCount);
   assert.equal(observedPolicySet.worldProbabilitiesAssigned, false);
