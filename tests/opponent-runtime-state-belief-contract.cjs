@@ -112,6 +112,13 @@ function normalizeCurrentViewerState(source, { includeSkillInventory = true } = 
   });
 }
 
+function makeCurrentViewerBinding(source, { includeSkillInventory = true } = {}) {
+  const r244NormalizedState = normalizeCurrentViewerState(source, { includeSkillInventory });
+  const binding = gameClientState.readNormalizedR244CurrentViewerBinding(r244NormalizedState);
+  assert.ok(binding, 'the R244 fixture must normalize as the same-response current viewer turn');
+  return { ...binding, r244NormalizedState };
+}
+
 function makeDecisionPointIdentity() {
   return {
     schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
@@ -172,19 +179,12 @@ function makeActorSkillInventory() {
 
 function makeBelief(source, options = {}) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
-  const r244NormalizedState = normalizeCurrentViewerState(source);
+  const currentViewerBinding = makeCurrentViewerBinding(source);
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     decisionPointIdentity: makeDecisionPointIdentity(),
-    currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding',
-      r244NormalizedState
-    },
+    currentViewerBinding,
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256,
     ...options
@@ -193,20 +193,11 @@ function makeBelief(source, options = {}) {
 
 function makeBeliefWithR244PublicEffects(source) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
-  const r244NormalizedState = normalizeCurrentViewerState(source, {
-    includeSkillInventory: false
-  });
+  const currentViewerBinding = makeCurrentViewerBinding(source, { includeSkillInventory: false });
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding',
-      r244NormalizedState
-    },
+    currentViewerBinding,
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   });
@@ -214,16 +205,11 @@ function makeBeliefWithR244PublicEffects(source) {
 
 function makeBeliefWithoutR244SkillInventory(source) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const currentViewerBinding = makeCurrentViewerBinding(source, { includeSkillInventory: false });
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding,
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   });
@@ -236,7 +222,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.16.0');
+  assert.equal(belief.provider.version, '1.17.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
