@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 74878,
-      "sha256": "46c03a0aff0c0ec788b5f90728a5d1f4697eb9a631f4b6a4d929411f964df2d4",
+      "bytes": 75098,
+      "sha256": "256f8f242c8b00aae94337d13f3f63301d6a1ea0bb9c9684f8cdee9ad9f83088",
       "added": true
     },
     {
@@ -423,8 +423,8 @@
       "id": "src/strategy/opponent_runtime_state_belief.js",
       "oldId": null,
       "type": "js",
-      "bytes": 116752,
-      "sha256": "c274b6d950d39e5f1c842655455377bc53ce3bec87d9d41caedd4fa60fd50650",
+      "bytes": 117004,
+      "sha256": "77ed50a2c9cc82721d227c2b8155690cf0db7073e58233bc0cbaa8914a2709e3",
       "added": true
     },
     {
