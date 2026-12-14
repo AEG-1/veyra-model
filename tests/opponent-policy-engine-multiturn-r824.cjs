@@ -884,3 +884,246 @@ process.stdout.write(
   + 'three provider-emitted synthetic root target candidates retained, and multi-turn terminal continuations recorded. '
   + 'Synthetic mechanics/inventory only; no WPR qualification or live action authority.\n'
 );
+
+
+// The maintained Engine's caster-owned Taunt clock must be visible to the
+// opposing R376 policy at its first response decision. The policy preference
+// narrows only the already-supplied legal targets; disabling that preference
+// leaves the same two legal targets and lets st_low pick the lower-HP ally.
+const tauntScenarios = scenarios.map((sourceScenario, index) => {
+  const scenario = structuredClone(sourceScenario);
+  scenario.scenarioId = 'r824-taunt-target-world-' + String(index + 1);
+  scenario.sourceMatchId = 'r824-taunt-target-match-' + String(index + 1);
+  const taunter = scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-1');
+  assert.ok(taunter);
+  const designatedResponder = scenario.initialState.find(unit => String(unit.id) === 'enemy-paladin-1');
+  assert.ok(designatedResponder);
+  designatedResponder.hp = 1000000000;
+  designatedResponder.maxHP = 1000000000;
+  designatedResponder.alive = true;
+  for (const unit of scenario.initialState) {
+    if (String(unit.side) === 'enemy' && String(unit.id) !== 'enemy-paladin-1') {
+      unit.hp = 0;
+      unit.alive = false;
+    }
+  }
+  return scenario;
+});
+const tauntWorlds = tauntScenarios.map((scenario, index) => ({
+  worldId: 'r824-taunt-target-opponent-world-' + String(index + 1),
+  scenario,
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'fixture://r824-taunt-target-world-' + String(index + 1),
+  evidenceSha256: DIGEST(index === 0 ? 'e' : 'f')
+}));
+function tauntTargetLegalActionsProvider(roster, currentActorId, context = {}) {
+  const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+  if (!actor) throw new Error('Taunt fixture received an unknown actor');
+  const eligibleTargetIds = roster.filter(unit => unit.slotVacant !== true
+    && unit.side !== actor.side && unit.alive === true && unit.hp > 0)
+    .map(unit => String(unit.id)).sort();
+  const actionSkill = String(currentActorId) === actorId ? 'Taunt' : 'Judgment Bash';
+  const actions = eligibleTargetIds.map(targetId => ({
+    actionId: 'r824-taunt-fixture:' + context.scenarioId + ':' + currentActorId + ':' + targetId,
+    actorId: String(currentActorId),
+    skill: actionSkill,
+    kind: 'atk',
+    targetId,
+    turnBonus: 1,
+    tokenTransition: {
+      cost: actionSkill === 'Taunt' ? 10 : 5,
+      gain: 0,
+      max: actor.tokensMax,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    tokenTransitionEvidence: FIXTURE_EVIDENCE
+  }));
+  const eligibleSet = new Set(eligibleTargetIds);
+  const excludedUnits = roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
+    unitId: String(unit.id),
+    reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+    evidence: FIXTURE_EVIDENCE
+  }));
+  const declaredSkillNames = runner.listCatalogAttackSkills('Paladin');
+  const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Paladin');
+  const excludedSkills = declaredSkillNames.filter(name => name !== actionSkill).map(skillName => ({
+    skillName,
+    status: 'excluded',
+    reasonCode: 'taunt_fixture_inventory_exclusion',
+    reason: 'This focused fixture supplies only the named synthetic attack skill.',
+    evidence: FIXTURE_EVIDENCE
+  }));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName,
+    status: 'excluded',
+    reasonCode: 'taunt_fixture_native_action_exclusion',
+    reason: 'This focused fixture does not declare native support actions.',
+    evidence: FIXTURE_EVIDENCE
+  }));
+  return {
+    complete: true,
+    evidence: FIXTURE_EVIDENCE,
+    coverage: {
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleTargetIds,
+      excludedUnits,
+      declaredSkillNames,
+      skillNames: [actionSkill],
+      excludedSkills,
+      unresolvedSkills: [],
+      declaredNativeActionNames,
+      nativeActionNames: [],
+      excludedNativeActions,
+      unresolvedNativeActions: [],
+      nativeActionTargetCoverage: [],
+      actionSetCompleteness: 'complete',
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      fixtureQualification: 'synthetic_test_only'
+    },
+    actions
+  };
+}
+const tauntRootProvided = tauntTargetLegalActionsProvider(
+  structuredClone(tauntScenarios[0].initialState),
+  actorId,
+  { scenarioId: tauntScenarios[0].scenarioId, phase: 'taunt_fixture_root_preflight' }
+);
+assert.equal(tauntRootProvided.complete, true);
+assert.equal(tauntRootProvided.actions.length, 1);
+const tauntRootCandidates = runner.validateActionSet(
+  tauntScenarios[0].initialState,
+  actorId,
+  tauntRootProvided
+);
+assert.equal(tauntRootCandidates.length, 1);
+assert.equal(tauntRootCandidates[0].skill, 'Taunt');
+assert.equal(tauntRootCandidates[0].targetId, 'enemy-paladin-1');
+const tauntDecisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId,
+  side: 'ally',
+  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+  rootStateSha256: runner.hashJson(tauntScenarios[0].initialState),
+  candidateSetSha256: runner.hashJson(tauntRootCandidates),
+  candidateCount: tauntRootCandidates.length
+};
+const tauntLegalActionProviderIdentity = {
+  id: 'r824-taunt-target-synthetic-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-taunt-target-synthetic-legal-actions',
+    fixtureEvidence: FIXTURE_EVIDENCE
+  })
+};
+const tauntAwareSelections = [];
+const tauntUnawareSelections = [];
+function makeTrackedTauntPolicyDescriptor(id, tauntAware, selections) {
+  const base = Ensemble.createR376OpponentPolicyDescriptor({
+    id,
+    version: 'r376-taunt-target-preference-regression-v1',
+    seed: 82477,
+    defaultProfile: {
+      rotationSlots: ['Judgment Bash'],
+      targetType: 'st_low'
+    },
+    configuration: { tauntAwareTargetPreference: tauntAware }
+  });
+  return {
+    id: base.id,
+    version: base.version,
+    configSha256: base.configSha256,
+    createPolicy() {
+      const delegate = base.createPolicy();
+      return {
+        id: base.id,
+        version: base.version,
+        configSha256: base.configSha256,
+        selectAction(input) {
+          const selectedHandle = delegate.selectAction(input);
+          const selected = input.candidates.find(candidate => candidate.handle === selectedHandle);
+          if (input.observation.perspective.actorRef === 'self:1' && input.ply === 1) {
+            const target = input.observation.units.find(unit => unit.ref === selected?.target);
+            selections.push({
+              actorRef: input.observation.perspective.actorRef,
+              ply: input.ply,
+              observationSha256: runner.hashJson(input.observation),
+              candidateSetSha256: runner.hashJson(input.candidates),
+              candidateTargetRefs: input.candidates.map(candidate => candidate.target),
+              selectedTargetRef: selected?.target ?? null,
+              selectedTargetHp: target?.public?.hp ?? null,
+              selectedTargetTauntTurns: target?.public?.tauntTurnsRemaining ?? null
+            });
+          }
+          return selectedHandle;
+        },
+        snapshotState() {
+          return delegate.snapshotState();
+        },
+        restoreState(snapshot) {
+          return delegate.restoreState(snapshot);
+        }
+      };
+    }
+  };
+}
+const tauntAwarePolicy = makeTrackedTauntPolicyDescriptor(
+  'r824-taunt-aware-st-low-policy',
+  true,
+  tauntAwareSelections
+);
+const tauntUnawarePolicy = makeTrackedTauntPolicyDescriptor(
+  'r824-taunt-unaware-st-low-policy',
+  false,
+  tauntUnawareSelections
+);
+const tauntResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: tauntWorlds,
+  opponentPolicies: [tauntAwarePolicy, tauntUnawarePolicy],
+  legalActionsProvider: tauntTargetLegalActionsProvider,
+  verifiedRootLegalActions: tauntRootCandidates,
+  verifiedRootCandidateSetSha256: tauntDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: tauntLegalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: tauntDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 1,
+  maxCells: 4,
+  maxTotalBranches: 4
+});
+assert.equal(tauntResult.evaluation.coverage.gridComplete, true);
+assert.equal(tauntResult.evaluation.worldCells.length, 4);
+assert.ok(tauntResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === 1
+    && cell.candidateOutcomes[0].complete === true
+    && cell.candidateOutcomes[0].terminal === true
+));
+assert.equal(tauntAwareSelections.length, tauntWorlds.length);
+assert.equal(tauntUnawareSelections.length, tauntWorlds.length);
+for (const aware of tauntAwareSelections) {
+  assert.equal(aware.actorRef, 'self:1');
+  assert.equal(aware.ply, 1);
+  assert.equal(aware.selectedTargetRef, 'opponent:1',
+    'the R376 taunt-aware policy must prioritize the live taunter in the same supplied legal target set');
+  assert.equal(aware.selectedTargetHp, 75000);
+  assert.equal(aware.selectedTargetTauntTurns, 1,
+    'the real Engine Taunt aura must survive the caster action and be visible at the opposing response');
+  const paired = tauntUnawareSelections.find(row =>
+    row.observationSha256 === aware.observationSha256);
+  assert.ok(paired, 'the taunt-aware and taunt-unaware policies must receive the identical decision-time observation');
+  assert.equal(paired.candidateSetSha256, aware.candidateSetSha256);
+  assert.deepEqual(paired.candidateTargetRefs, aware.candidateTargetRefs);
+  assert.deepEqual(paired.candidateTargetRefs.sort(), ['opponent:1', 'opponent:2']);
+}
+for (const unaware of tauntUnawareSelections) {
+  assert.equal(unaware.actorRef, 'self:1');
+  assert.equal(unaware.ply, 1);
+  assert.equal(unaware.selectedTargetRef, 'opponent:2',
+    'the same st_low policy without the Taunt preference must select the lower-HP legal target');
+  assert.equal(unaware.selectedTargetHp, 100);
+  assert.equal(unaware.selectedTargetTauntTurns, 0);
+}
