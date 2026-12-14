@@ -376,6 +376,7 @@ function trackTargetPolicy(descriptor, observations) {
           observations.push({
             ply: input.ply,
             actorRef,
+            observationSha256: runner.hashJson(input.observation),
             actorHp: actor?.public?.hp,
             actorAlive: actor?.public?.alive,
             targetType: state.actors?.[actorRef]?.targetType,
@@ -504,6 +505,7 @@ function findSameStateTargetSelectionDifference(lowRows, highRows) {
         && row.actorAlive === true
         && row.actorHp === low.actorHp
         && row.ply === low.ply
+        && row.observationSha256 === low.observationSha256
         && row.targetType === 'st_high'
         && JSON.stringify(row.candidateTargets) === JSON.stringify(low.candidateTargets)
         && row.selectedTarget
