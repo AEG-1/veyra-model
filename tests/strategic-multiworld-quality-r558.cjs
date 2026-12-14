@@ -360,6 +360,22 @@ badRisk.referenceEvaluation.worldCells[0].candidateReferences[0].tacticalRiskSco
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(badRisk),
   /tacticalRiskScore must be in \[0,1\]/);
 
+const wrongChosenAction = makeFixtures();
+wrongChosenAction.plannerResult.chosenAction = structuredClone(
+  wrongChosenAction.plannerResult.reports.find(report => report.multiWorld.candidateIndex === 1).action
+);
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(wrongChosenAction),
+  error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
+  'the returned chosen action must be the action associated with the recomputed robust winner');
+
+const mismatchedReportAction = makeFixtures();
+mismatchedReportAction.plannerResult.reports.find(
+  report => report.multiWorld.candidateIndex === 0
+).action.candidateHandle = 'candidate:1';
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(mismatchedReportAction),
+  error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
+  'the selected candidate report action cannot be relabelled as a different candidate');
+
 const badPlannerReport = makeFixtures();
 badPlannerReport.plannerResult.reports[0].multiWorld.worstCaseRegret += 1;
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(badPlannerReport),
