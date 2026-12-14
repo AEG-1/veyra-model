@@ -2343,10 +2343,10 @@ function createNativeLegalActionProvider({
         legal.push(action);
       }
       if (unresolvedActionEnvelope) {
-        // A previously emitted Heal candidate may have had a complete envelope,
-        // but the skill's exhaustive target set is not fully usable until every
-        // eligible recipient has a complete multiplier. Remove only this skill's
-        // candidates; all other independently validated actions remain intact.
+        // A previously emitted candidate may have had a complete envelope, but an
+        // explicit unresolved legality envelope invalidates that skill's complete
+        // candidate set. Remove only this skill's candidates; independently
+        // validated sibling actions remain intact.
         legal.splice(actionStartIndex);
         const unresolvedInputs = [...new Set(envelopeRejections
           .filter(row => ['heal_multiplier_incomplete', 'action_envelope_input_unknown'].includes(row.reasonCode))
@@ -2408,7 +2408,7 @@ function createNativeLegalActionProvider({
           outcomeEvidence: unresolvedOutcome.evidence,
           evidence: {
             targetSetEvidence: targetSet.evidence,
-            policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_multiplier_is_source_backed'
+            policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_conditional_rider_evidence_is_source_backed'
           }
         } : {}),
         targetSetEvidence: targetSet.evidence,
