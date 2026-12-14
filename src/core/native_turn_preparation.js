@@ -840,77 +840,131 @@ function validateMeteorResolutionInput(actor, roster) {
 }
 
 function validateWitchHuntResolutionInput(actor, roster) {
-  const actorClass = effects.resolveCombatClass(actor);
-  if (actorClass !== 'Inquisitor') {
+  let actorState;
+  try {
+    // Snapshot the owner through own data descriptors before class/resource
+    // resolution. This keeps an accessor/inherited class or slot flag from
+    // running ahead of the owner-start preflight.
+    actorState = effects.inspectWitchHuntParticipantState(actor);
+  } catch (error) {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
-      `Witch Hunt is only integrated for an explicitly identified Inquisitor owner; received ${actorClass || 'unknown class'}`,
-      { actorId: String(actor.id), field: 'class', value: actorClass });
+      'Witch Hunt owner fields must be own data values before owner-start work', {
+        field: error.field || null, reason: error.reason || 'invalid_value'
+      });
+  }
+  if (actorState.combatClass !== 'Inquisitor') {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      `Witch Hunt is only integrated for an explicitly identified Inquisitor owner; received ${actorState.combatClass || 'unknown class'}`,
+      { actorId: String(actorState.id), field: 'class', value: actorState.combatClass });
   }
   try {
     advancedResource.previewInquisitorZealOwnerTurnGain(actor);
   } catch (error) {
     fail('NATIVE_TURN_WITCH_HUNT_RESOURCE_INPUT_INVALID',
-      `${actor.id} requires a valid explicit Zeal ledger for the captured Inquisitor owner-turn gain`, {
-        actorId: String(actor.id), causeCode: error.code || null, cause: error.message,
+      `${actorState.id} requires a valid explicit Zeal ledger for the captured Inquisitor owner-turn gain`, {
+        actorId: String(actorState.id), causeCode: error.code || null, cause: error.message,
         resourceNames: error.resourceNames || null, resource: error.resource, max: error.max
       });
   }
-  const realRoster = roster.filter(unit => unit.slotVacant !== true);
-  if (actor.slotVacant === true || typeof actor.side !== 'string' || !actor.side.trim() || realRoster.length !== 2) {
+
+  // Read only the exact two real participants. Vacant padded initiative slots
+  // are inspected through their optional own-data flag, never ordinary [[Get]].
+  let realRoster;
+  try {
+    realRoster = roster.filter(unit => !effects.inspectWitchHuntSlotVacant(unit));
+  } catch (error) {
+    fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
+      'Witch Hunt roster slot flags must be own data values before participant resolution', {
+        field: error.field || 'slotVacant', reason: error.reason || 'invalid_value'
+      });
+  }
+  if (actorState.slotVacant || typeof actorState.side !== 'string'
+      || !actorState.side.trim() || realRoster.length !== 2) {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
       'Witch Hunt is capture-backed only for exactly one real combatant per side; vacant initiative positions do not count as participants', {
-        actorId: String(actor.id), field: 'roster/side', rosterSize: realRoster.length, paddedRosterSize: roster.length, side: actor.side
+        actorId: String(actorState.id), field: 'roster/side',
+        rosterSize: realRoster.length, paddedRosterSize: roster.length, side: actorState.side
       });
   }
-  const allies = realRoster.filter(unit => unit.side === actor.side);
-  const enemies = realRoster.filter(unit => typeof unit.side === 'string' && unit.side !== actor.side);
-  if (allies.length !== 1 || allies[0] !== actor || enemies.length !== 1) {
+  let participantStates;
+  try {
+    participantStates = realRoster.map(unit => ({
+      unit,
+      state: unit === actor ? actorState : effects.inspectWitchHuntParticipantState(unit)
+    }));
+  } catch (error) {
+    fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
+      'Witch Hunt participant state must be captured through own data descriptors before owner-start work', {
+        field: error.field || null, reason: error.reason || 'invalid_value'
+      });
+  }
+  const allies = participantStates.filter(row => row.state.side === actorState.side);
+  const enemies = participantStates.filter(row =>
+    typeof row.state.side === 'string' && row.state.side !== actorState.side);
+  if (allies.length !== 1 || allies[0].unit !== actor || enemies.length !== 1) {
     fail('NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED',
       'Witch Hunt target eligibility is only established for one owner versus one opposing combatant', {
-        actorId: String(actor.id), field: 'roster', allyCount: allies.length, enemyCount: enemies.length
+        actorId: String(actorState.id), field: 'roster',
+        allyCount: allies.length, enemyCount: enemies.length
       });
   }
-  const target = enemies[0];
-  if (target.alive !== true || typeof target.hp !== 'number' || !Number.isFinite(target.hp)
-      || target.hp <= 0 || typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP)
-      || target.maxHP <= 0 || target.hp > target.maxHP) {
+
+  const { unit: target, state: targetState } = enemies[0];
+  if (targetState.alive !== true || typeof targetState.hp !== 'number'
+      || !Number.isFinite(targetState.hp) || targetState.hp <= 0
+      || typeof targetState.maxHP !== 'number' || !Number.isFinite(targetState.maxHP)
+      || targetState.maxHP <= 0 || targetState.hp > targetState.maxHP) {
     fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
-      `${target.id} requires a live, internally consistent target HP state`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'hp/maxHP/alive'
+      `${targetState.id} requires a live, internally consistent target HP state`, {
+        actorId: String(actorState.id), targetId: String(targetState.id), field: 'hp/maxHP/alive'
       });
   }
-  if (!Object.prototype.hasOwnProperty.call(target, 'witchMarks')
-      || !Number.isInteger(target.witchMarks) || target.witchMarks < 0 || target.witchMarks > 9) {
+  try {
+    // The counter must be an own writable data property before Zeal gain,
+    // target DOTs or any other owner-start state can be mutated.
+    effects.validateWitchHuntMarkState(target);
+  } catch (error) {
     fail('NATIVE_TURN_WITCH_HUNT_MARK_STATE_UNRESOLVED',
-      `${target.id}.witchMarks must be an explicit integer from 0 through 9 before the owner-start mark tick`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'witchMarks', value: target.witchMarks
+      `${targetState.id}.witchMarks must be an own writable integer from 0 through 9 before the owner-start mark tick`, {
+        actorId: String(actorState.id), targetId: String(targetState.id), field: 'witchMarks',
+        reason: error.reason || 'invalid_value'
       });
   }
-  if (typeof target.shield !== 'number' || !Number.isFinite(target.shield) || target.shield !== 0
-      || target.oathShieldLayer !== null || target.manaShieldLayer !== null || target.divineBarrierLayer !== null
-      || target.reviveShieldAmount !== 0 || target.reviveShieldTurns !== 0) {
+
+  const layerFields = [
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+    'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+    'radiantGuardSacredOathBundle'
+  ];
+  const activeLayerFields = layerFields.filter(field => targetState[field] != null);
+  if (typeof targetState.shield !== 'number' || !Number.isFinite(targetState.shield)
+      || targetState.shield !== 0 || activeLayerFields.length
+      || targetState.manaShieldTurns !== 0
+      || targetState.reviveShieldAmount !== 0 || targetState.reviveShieldTurns !== 0) {
     fail('NATIVE_TURN_WITCH_HUNT_SHIELD_UNRESOLVED',
-      `${target.id} has a shield layer or nonzero shield state; Witch Hunt shield interaction is not capture-validated`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'shield/layers',
-        shield: target.shield, oathShieldLayer: target.oathShieldLayer,
-        manaShieldLayer: target.manaShieldLayer, divineBarrierLayer: target.divineBarrierLayer,
-        reviveShieldAmount: target.reviveShieldAmount,
-        reviveShieldTurns: target.reviveShieldTurns
+      `${targetState.id} has a shield layer or nonzero shield state; Witch Hunt shield interaction is not capture-validated`, {
+        actorId: String(actorState.id), targetId: String(targetState.id), field: 'shield/layers',
+        activeLayerFields, shield: targetState.shield,
+        manaShieldTurns: targetState.manaShieldTurns,
+        reviveShieldAmount: targetState.reviveShieldAmount,
+        reviveShieldTurns: targetState.reviveShieldTurns
       });
   }
-  const targetClass = effects.resolveCombatClass(target);
-  if (typeof targetClass !== 'string' || !targetClass.trim()) {
+
+  if (typeof targetState.combatClass !== 'string' || !targetState.combatClass.trim()) {
     fail('NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED',
-      `${target.id} requires an explicit class for lethal-hit handling`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'class'
+      `${targetState.id} requires an explicit class for lethal-hit handling`, {
+        actorId: String(actorState.id), targetId: String(targetState.id), field: 'class'
       });
   }
-  const expectedDamage = jsRound(target.maxHP * 0.30);
-  if (targetClass === 'Saint' && expectedDamage >= target.hp && target.miracleThreadUsed !== true) {
+  const expectedDamage = jsRound(targetState.maxHP * 0.30);
+  if (targetState.combatClass === 'Saint' && expectedDamage >= targetState.hp
+      && targetState.miracleThreadUsed !== true) {
     fail('NATIVE_TURN_WITCH_HUNT_LETHAL_SAINT_UNRESOLVED',
-      `${target.id} could trigger Miracle Thread from a lethal Witch Hunt; this interaction is not capture-validated`, {
-        actorId: String(actor.id), targetId: String(target.id), field: 'miracleThreadUsed',
-        expectedDamage, targetHP: target.hp, miracleThreadUsed: target.miracleThreadUsed
+      `${targetState.id} could trigger Miracle Thread from a lethal Witch Hunt; this interaction is not capture-validated`, {
+        actorId: String(actorState.id), targetId: String(targetState.id), field: 'miracleThreadUsed',
+        expectedDamage, targetHP: targetState.hp, miracleThreadUsed: targetState.miracleThreadUsed
       });
   }
   return target;

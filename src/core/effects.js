@@ -1967,46 +1967,225 @@ function chaosRecoveryTick(owner, rate = null, options = {}) {
   return events.length <= 1 ? (events[0] || null) : events;
 }
 
+function witchHuntFieldError(field, reason) {
+  const error = new TypeError('Witch Hunt requires an own, valid data field before owner-turn mutation');
+  error.code = field === 'witchMarks'
+    ? 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+    : 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID';
+  error.field = field;
+  error.reason = reason;
+  throw error;
+}
+
+function readWitchHuntOwnData(target, field, { writable = false } = {}) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(target, field);
+  } catch (_reflectionError) {
+    witchHuntFieldError(field, 'reflection_failure');
+  }
+  if (!descriptor) witchHuntFieldError(field, 'missing_own_data');
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    witchHuntFieldError(field, 'accessor');
+  }
+  if (writable && descriptor.writable !== true) {
+    witchHuntFieldError(field, 'not_writable');
+  }
+  return { value: descriptor.value, descriptor };
+}
+
+function readWitchHuntOptionalOwnData(target, field) {
+  let descriptor;
+  try { descriptor = Object.getOwnPropertyDescriptor(target, field); }
+  catch (_reflectionError) { witchHuntFieldError(field, 'reflection_failure'); }
+  if (!descriptor) {
+    let inherited;
+    try { inherited = field in target; }
+    catch (_reflectionError) { witchHuntFieldError(field, 'reflection_failure'); }
+    if (inherited) witchHuntFieldError(field, 'inherited_value');
+    return undefined;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    witchHuntFieldError(field, 'accessor');
+  }
+  return descriptor.value;
+}
+
+function inspectWitchHuntCombatClass(unit) {
+  for (const field of ['advanced_class_name', 'advancedClassName', 'class', 'role']) {
+    const value = readWitchHuntOptionalOwnData(unit, field);
+    if (value) return value;
+  }
+  return null;
+}
+
+function inspectWitchHuntSlotVacant(unit) {
+  return readWitchHuntOptionalOwnData(unit, 'slotVacant') === true;
+}
+
+function inspectWitchHuntParticipantState(unit) {
+  const state = {
+    id: readWitchHuntOwnData(unit, 'id').value,
+    side: readWitchHuntOwnData(unit, 'side').value,
+    alive: readWitchHuntOwnData(unit, 'alive').value,
+    hp: readWitchHuntOwnData(unit, 'hp').value,
+    maxHP: readWitchHuntOwnData(unit, 'maxHP').value,
+    shield: readWitchHuntOwnData(unit, 'shield').value,
+    combatClass: inspectWitchHuntCombatClass(unit),
+    slotVacant: inspectWitchHuntSlotVacant(unit),
+    miracleThreadUsed: readWitchHuntOwnData(unit, 'miracleThreadUsed').value,
+    reviveShieldAmount: readWitchHuntOwnData(unit, 'reviveShieldAmount').value,
+    reviveShieldTurns: readWitchHuntOwnData(unit, 'reviveShieldTurns').value,
+    manaShieldTurns: readWitchHuntOwnData(unit, 'manaShieldTurns').value,
+    oathShieldLayer: readWitchHuntOwnData(unit, 'oathShieldLayer').value,
+    manaShieldLayer: readWitchHuntOwnData(unit, 'manaShieldLayer').value,
+    divineBarrierLayer: readWitchHuntOwnData(unit, 'divineBarrierLayer').value,
+    runicMomentumLayer: readWitchHuntOwnData(unit, 'runicMomentumLayer').value,
+    runeboundSlashLayer: readWitchHuntOwnData(unit, 'runeboundSlashLayer').value,
+    coGrantShieldBundle: readWitchHuntOwnData(unit, 'coGrantShieldBundle').value,
+    radiantGuardShieldLayer: readWitchHuntOwnData(unit, 'radiantGuardShieldLayer').value,
+    sacredOathShieldLayer: readWitchHuntOwnData(unit, 'sacredOathShieldLayer').value,
+    radiantGuardSacredOathBundle: readWitchHuntOwnData(unit, 'radiantGuardSacredOathBundle').value
+  };
+  return state;
+}
+
+function validateWitchHuntMarkState(target) {
+  const counter = readWitchHuntOwnData(target, 'witchMarks', { writable: true });
+  if (!Number.isSafeInteger(counter.value) || counter.value < 0 || counter.value > 9) {
+    witchHuntFieldError('witchMarks', 'invalid_value');
+  }
+  return { marks: counter.value, descriptor: counter.descriptor };
+}
+
+function preflightWitchHuntDamage(target, damage, targetId) {
+  const alive = readWitchHuntOwnData(target, 'alive', { writable: true }).value;
+  const hp = readWitchHuntOwnData(target, 'hp', { writable: true }).value;
+  const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
+  readWitchHuntOwnData(target, 'shield');
+  if (alive !== true || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
+      || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0 || hp > maxHP) {
+    witchHuntFieldError('hp/alive/maxHP', 'invalid_value');
+  }
+
+  // Witch Hunt's current native path admits only an unshielded recipient.
+  // Check every existing shield ledger as own data before the threshold hit;
+  // a different shield interaction remains unsupported, not guessed.
+  const shield = readWitchHuntOwnData(target, 'shield').value;
+  const shieldLayers = [
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+    'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+    'radiantGuardSacredOathBundle'
+  ];
+  if (typeof shield !== 'number' || !Number.isFinite(shield) || shield !== 0) {
+    witchHuntFieldError('shield', 'unsupported_overlap');
+  }
+  for (const field of shieldLayers) {
+    const value = readWitchHuntOwnData(target, field).value;
+    if (value != null) witchHuntFieldError(field, 'unsupported_overlap');
+  }
+  if (readWitchHuntOwnData(target, 'manaShieldTurns').value !== 0) {
+    witchHuntFieldError('manaShieldTurns', 'unsupported_overlap');
+  }
+
+  // These are the exact aliases read by resolveCombatClass(). A missing
+  // own field must not fall through to an inherited value/getter at damage time.
+  const classFields = ['advanced_class_name', 'advancedClassName', 'class', 'role'];
+  let targetClass = null;
+  for (const field of classFields) {
+    const value = readWitchHuntOptionalOwnData(target, field);
+    if (value && targetClass == null) targetClass = value;
+  }
+  // applyDamage's combatant guard reads slotVacant before any damage write.
+  if (readWitchHuntOptionalOwnData(target, 'slotVacant') === true) {
+    witchHuntFieldError('slotVacant', 'unsupported_target');
+  }
+  const miracleThreadUsed = readWitchHuntOwnData(target, 'miracleThreadUsed').value;
+  const reviveShieldAmount = readWitchHuntOwnData(target, 'reviveShieldAmount').value;
+  const reviveShieldTurns = readWitchHuntOwnData(target, 'reviveShieldTurns').value;
+  if (!Number.isSafeInteger(reviveShieldTurns) || reviveShieldTurns < 0
+      || !Number.isFinite(reviveShieldAmount) || reviveShieldAmount < 0) {
+    witchHuntFieldError('reviveShieldAmount/reviveShieldTurns', 'invalid_value');
+  }
+  if (reviveShieldTurns > 0 || reviveShieldAmount > 0) {
+    witchHuntFieldError('reviveShieldAmount/reviveShieldTurns', 'unsupported_overlap');
+  }
+  if (targetClass === 'Saint' && damage >= hp && miracleThreadUsed !== true) {
+    witchHuntFieldError('miracleThreadUsed', 'lethal_saint_interaction_unresolved');
+  }
+  // applyDamage writes HP and alive even when the hit is fully absorbed.
+  // Their destinations were checked above before any counter is advanced.
+  return { damage, targetId };
+}
+
 // Each enemy receives its own ten-turn mark counter; the wielder's turn start
 // advances those counters. This is not a stack counter on the wielder.
 function witchHuntOwnerTurn(owner, enemies) {
-  if (!owner || owner.witchHuntEnabled !== true) return { events: [], marks: [] };
-  if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
-  const eligible = enemies.filter(target => target && target.alive === true && target.side !== owner.side);
-  // Do a complete preflight before incrementing any target so one malformed
-  // counter cannot leave a partially advanced multi-target call.
-  for (const target of eligible) {
-    if (!target.id || !Number.isInteger(target.witchMarks) || target.witchMarks < 0 || target.witchMarks > 9) {
-      const error = new Error(`Witch Hunt requires an explicit target witchMarks counter in [0, 9] for ${target.id || 'unknown target'}`);
-      error.code = 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED';
-      error.targetId = target.id == null ? null : String(target.id);
-      error.witchMarks = target.witchMarks;
-      throw error;
-    }
-    if (typeof target.maxHP !== 'number' || !Number.isFinite(target.maxHP) || target.maxHP <= 0) {
-      const error = new Error(`Witch Hunt requires a positive finite maxHP for ${target.id}`);
-      error.code = 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID';
-      error.targetId = String(target.id);
-      throw error;
-    }
+  if (!owner || typeof owner !== 'object') return { events: [], marks: [] };
+  let enabledDescriptor;
+  try { enabledDescriptor = Object.getOwnPropertyDescriptor(owner, 'witchHuntEnabled'); }
+  catch (_reflectionError) { witchHuntFieldError('witchHuntEnabled', 'reflection_failure'); }
+  if (!enabledDescriptor) return { events: [], marks: [] };
+  if (!Object.prototype.hasOwnProperty.call(enabledDescriptor, 'value')) {
+    witchHuntFieldError('witchHuntEnabled', 'accessor');
   }
-  const events = [], marks = [];
-  for (const target of eligible) {
-    const marksBefore = target.witchMarks;
-    target.witchMarks = marksBefore + 1;
-    const triggered = target.witchMarks === 10;
-    if (triggered) {
-      target.witchMarks = 0;
-      // Captures reconcile Witch Hunt to an integer-rounded 30% max-HP hit.
-      events.push({ ...applyDamage(target, jsRound(target.maxHP * 0.30), {
-        source: 'Witch Hunt', tag: 'execution'
-      }), actorId: String(owner.id), targetId: String(target.id) });
+  if (enabledDescriptor.value !== true) return { events: [], marks: [] };
+  if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
+  const ownerSide = readWitchHuntOwnData(owner, 'side').value;
+  const ownerId = readWitchHuntOwnData(owner, 'id').value;
+
+  const eligible = [];
+  for (const target of enemies) {
+    if (target == null) continue;
+    const alive = readWitchHuntOwnData(target, 'alive').value;
+    const side = readWitchHuntOwnData(target, 'side').value;
+    if (alive === true && side !== ownerSide) eligible.push(target);
+  }
+
+  // Stage every counter and every threshold-hit precondition before the first
+  // write. A malformed/read-only later target cannot leave earlier marks
+  // advanced, and damage is applied before its counter is reset.
+  const plans = eligible.map(target => {
+    const counter = validateWitchHuntMarkState(target);
+    const id = readWitchHuntOwnData(target, 'id').value;
+    const maxHP = readWitchHuntOwnData(target, 'maxHP').value;
+    if (id == null || id === '' || (typeof id !== 'string' && typeof id !== 'number')
+        || (typeof id === 'number' && !Number.isFinite(id))) {
+      witchHuntFieldError('id', 'invalid_value');
     }
-    marks.push({ targetId: target.id, marksBefore, marks: target.witchMarks, triggered });
+    if (typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0) {
+      witchHuntFieldError('maxHP', 'invalid_value');
+    }
+    const marksBefore = counter.marks;
+    const triggered = marksBefore === 9;
+    const damage = triggered ? jsRound(maxHP * 0.30) : 0;
+    if (triggered) preflightWitchHuntDamage(target, damage, String(id));
+    return { target, id, marksBefore, triggered, damage, markDescriptor: counter.descriptor };
+  });
+
+  const events = [], marks = [];
+  for (const plan of plans) {
+    let damageEvent = null;
+    if (plan.triggered) {
+      // Do not reset the mark until the damage transaction succeeds.
+      damageEvent = applyDamage(plan.target, plan.damage, {
+        source: 'Witch Hunt', tag: 'execution'
+      });
+      Object.defineProperty(plan.target, 'witchMarks', {
+        ...plan.markDescriptor, value: 0
+      });
+      events.push({ ...damageEvent, actorId: String(ownerId), targetId: String(plan.id) });
+    } else {
+      Object.defineProperty(plan.target, 'witchMarks', {
+        ...plan.markDescriptor, value: plan.marksBefore + 1
+      });
+    }
+    marks.push({ targetId: plan.id, marksBefore: plan.marksBefore,
+      marks: plan.triggered ? 0 : plan.marksBefore + 1, triggered: plan.triggered });
   }
   return { events, marks };
 }
-
 function clericPassive(defender, attacker, options) {
   const failContext = (code, message, field = null) => {
     const error = new TypeError(message);
@@ -4334,6 +4513,8 @@ function stochasticProc(stream, procChance, effectName) { return trigger(stream,
 
 module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
+  validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
+  inspectWitchHuntParticipantState,
   finalWishBurst, meteorCast, resolveMeteorAtTurnStart, fireballSplash,
   markChaos, resolveChaosEruption, chaosRecoveryTick, chaosRecoveryTicks, witchHuntOwnerTurn,
   clericPassive, kaelanHealRetaliation, palladionReflect, mirrorAegisCounter,
