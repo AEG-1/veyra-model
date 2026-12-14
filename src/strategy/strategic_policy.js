@@ -2048,6 +2048,364 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
   });
 }
 
+function failStrategicR824Schedule(message) {
+  const error = new Error(message);
+  error.code = 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID';
+  throw error;
+}
+
+/**
+ * Assemble the original in-process R824 page results into one complete
+ * world × policy evaluation. Receipt objects are never cloned or serialized:
+ * their WeakMap issuance capability must survive from the producer module to
+ * the final Strategic Move planner call.
+ */
+function assembleStrategicMovePolicyWorldEvaluationPages({
+  pages, decisionPointIdentity, verifiedRootActions, receiptIssuer
+} = {}) {
+  if (!Array.isArray(pages) || pages.length < 1 || pages.length > 1024) {
+    throw new TypeError('R824 pages must contain from 1 through 1024 producer results');
+  }
+  if (!receiptIssuer
+      || typeof receiptIssuer.isSimulatorCreatedContinuationReceipt !== 'function'
+      || typeof receiptIssuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
+    const error = new Error('the exact loaded R824 producer module is required to assemble same-process continuation receipts');
+    error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
+    throw error;
+  }
+  const point = decisionPointIdentity;
+  strategicExactKeys(point, [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ], 'decisionPointIdentity');
+  if (!Array.isArray(verifiedRootActions)
+      || verifiedRootActions.length !== point.candidateCount) {
+    throw new TypeError('verifiedRootActions must be the exact ordered root candidate set');
+  }
+  const pointKey = stableSerialize(point);
+  let expectedCellCount = null;
+  let scheduleSha256 = null;
+  let expectedStartIndex = 0;
+  let previousCursor = null;
+  let previousInventoryKey = null;
+  let producerIdentityKey = null;
+  let baseDiagnostics = null;
+  let baseProducerContext = null;
+  const allCells = [];
+  const allPageDiagnostics = [];
+  const seenCellKeys = new Set();
+  const policyByKey = new Map();
+  let worldInventory = null;
+  let globalWorldProvenance = null;
+
+  const scheduleSchema = 'veyra.r824.opponent_policy_ensemble_schedule_cursor.v1';
+  for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+    const page = pages[pageIndex];
+    strategicExactKeys(page, ['evaluation', 'diagnostics'],
+      'pages[' + pageIndex + ']');
+    const evaluation = page.evaluation;
+    const diagnostics = page.diagnostics;
+    strategicExactKeys(evaluation, [
+      'schema', 'decisionPoint', 'worldInventory', 'coverage',
+      'continuationReceiptCoverage', 'worldCells'
+    ], 'pages[' + pageIndex + '].evaluation');
+    if (evaluation.schema !== STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA
+        || stableSerialize(evaluation.decisionPoint) !== pointKey) {
+      failStrategicR824Schedule('every R824 page must use the exact same R558 v3 root decision point');
+    }
+    if (!Array.isArray(evaluation.worldCells)
+        || !Array.isArray(diagnostics?.performance?.schedule)
+          && (!diagnostics?.performance || typeof diagnostics.performance !== 'object')) {
+      failStrategicR824Schedule('each R824 page must retain its world cells and scheduler diagnostics');
+    }
+    const schedule = diagnostics.performance.schedule;
+    strategicExactKeys(schedule, [
+      'schema', 'scheduleSha256', 'startIndex', 'nextIndex',
+      'expectedCellCount', 'scheduledCellCount', 'retryCellCount',
+      'newCellCount', 'pendingCellKeys', 'nextCursor', 'exhausted'
+    ], 'pages[' + pageIndex + '].diagnostics.performance.schedule');
+    if (schedule.schema !== scheduleSchema
+        || !/^[a-f0-9]{64}$/i.test(schedule.scheduleSha256 || '')
+        || !Number.isSafeInteger(schedule.startIndex) || schedule.startIndex < 0
+        || !Number.isSafeInteger(schedule.nextIndex) || schedule.nextIndex < schedule.startIndex
+        || !Number.isSafeInteger(schedule.expectedCellCount) || schedule.expectedCellCount < 4
+        || !Number.isSafeInteger(schedule.scheduledCellCount) || schedule.scheduledCellCount < 0
+        || !Number.isSafeInteger(schedule.retryCellCount) || schedule.retryCellCount < 0
+        || !Number.isSafeInteger(schedule.newCellCount) || schedule.newCellCount < 0
+        || schedule.scheduledCellCount !== schedule.retryCellCount + schedule.newCellCount
+        || schedule.nextIndex - schedule.startIndex !== schedule.newCellCount
+        || !Array.isArray(schedule.pendingCellKeys)
+        || schedule.pendingCellKeys.some(key => typeof key !== 'string' || !key.trim())
+        || new Set(schedule.pendingCellKeys).size !== schedule.pendingCellKeys.length
+        || typeof schedule.exhausted !== 'boolean') {
+      failStrategicR824Schedule('page ' + pageIndex + ' has invalid R824 scheduler counters or cursor metadata');
+    }
+    if (pageIndex === 0) {
+      if (schedule.startIndex !== 0 || schedule.retryCellCount !== 0) {
+        failStrategicR824Schedule('the first R824 page must start at schedule index zero without retries');
+      }
+      scheduleSha256 = schedule.scheduleSha256;
+      expectedCellCount = schedule.expectedCellCount;
+      worldInventory = evaluation.worldInventory;
+      previousInventoryKey = stableSerialize(worldInventory);
+      baseDiagnostics = diagnostics;
+      const checkedDiagnostics = validateStrategicR824ProducerDiagnostics(
+        diagnostics, point
+      );
+      globalWorldProvenance = checkedDiagnostics.worldProvenance;
+      baseProducerContext = {
+        simulatorIdentity: checkedDiagnostics.simulatorIdentity,
+        utilityEvaluatorIdentity: checkedDiagnostics.utilityEvaluatorIdentity,
+        beliefProviderIdentity: checkedDiagnostics.beliefProviderIdentity,
+        rolloutConfiguration: checkedDiagnostics.rolloutConfiguration,
+        rolloutConfigurationSha256: checkedDiagnostics.rolloutConfigurationSha256,
+        legalActionProviderIdentity: diagnostics.legalActionProviderIdentity,
+        worldProvenance: diagnostics.worldProvenance
+      };
+      producerIdentityKey = stableSerialize(baseProducerContext);
+    } else {
+      if (schedule.scheduleSha256 !== scheduleSha256
+          || schedule.expectedCellCount !== expectedCellCount
+          || schedule.startIndex !== expectedStartIndex
+          || stableSerialize(evaluation.worldInventory) !== previousInventoryKey) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' does not resume the exact preceding schedule/inventory checkpoint');
+      }
+      const checkedDiagnostics = validateStrategicR824ProducerDiagnostics(
+        diagnostics, point
+      );
+      const context = {
+        simulatorIdentity: checkedDiagnostics.simulatorIdentity,
+        utilityEvaluatorIdentity: checkedDiagnostics.utilityEvaluatorIdentity,
+        beliefProviderIdentity: checkedDiagnostics.beliefProviderIdentity,
+        rolloutConfiguration: checkedDiagnostics.rolloutConfiguration,
+        rolloutConfigurationSha256: checkedDiagnostics.rolloutConfigurationSha256,
+        legalActionProviderIdentity: diagnostics.legalActionProviderIdentity,
+        worldProvenance: diagnostics.worldProvenance
+      };
+      if (stableSerialize(context) !== producerIdentityKey) {
+        failStrategicR824Schedule('R824 pages do not share one exact producer, world provenance and rollout configuration');
+      }
+    }
+    if (schedule.startIndex !== expectedStartIndex) {
+      failStrategicR824Schedule('R824 scheduler pages are out of order or skip a checkpoint');
+    }
+    if (previousCursor) {
+      if (previousCursor.schema !== scheduleSchema
+          || previousCursor.scheduleSha256 !== scheduleSha256
+          || previousCursor.nextIndex !== schedule.startIndex
+          || schedule.retryCellCount > previousCursor.pendingCellKeys.length
+          || (previousCursor.pendingCellKeys.length > 0 && schedule.retryCellCount === 0)
+          || (previousCursor.pendingCellKeys.length === 0 && schedule.retryCellCount !== 0)) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' does not consume the exact preceding resume cursor');
+      }
+    }
+    strategicExactKeys(evaluation.coverage, [
+      'expectedCellCount', 'completedCellCount', 'missingCellKeys', 'gridComplete'
+    ], 'pages[' + pageIndex + '].evaluation.coverage');
+    if (evaluation.coverage.expectedCellCount !== expectedCellCount
+        || evaluation.coverage.completedCellCount !== evaluation.worldCells.length
+        || !Array.isArray(evaluation.coverage.missingCellKeys)
+        || evaluation.coverage.missingCellKeys.some(key => typeof key !== 'string')
+        || new Set(evaluation.coverage.missingCellKeys).size !== evaluation.coverage.missingCellKeys.length
+        || stableSerialize(evaluation.coverage.missingCellKeys.slice().sort())
+          !== stableSerialize(evaluation.coverage.missingCellKeys)
+        || evaluation.coverage.gridComplete !== (evaluation.coverage.missingCellKeys.length === 0)) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' has inconsistent grid coverage metadata');
+    }
+    if (evaluation.worldCells.length > schedule.scheduledCellCount) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' completed more cells than it scheduled');
+    }
+    for (const cell of evaluation.worldCells) {
+      const policy = strategicIdentity(cell.opponentPolicyIdentity,
+        ['id', 'version', 'configSha256'], 'pages[' + pageIndex + '].worldCell.opponentPolicyIdentity');
+      const cellKey = strategicWorldCellKey(cell.worldId, policy);
+      if (seenCellKeys.has(cellKey)) {
+        failStrategicR824Schedule('R824 page assembly contains a duplicate completed world-policy cell');
+      }
+      seenCellKeys.add(cellKey);
+      policyByKey.set(strategicIdentityKey(policy), policy);
+      allCells.push(cell);
+    }
+
+    strategicExactKeys(evaluation.continuationReceiptCoverage, [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount', 'missingReceiptKeys', 'complete'
+    ], 'pages[' + pageIndex + '].evaluation.continuationReceiptCoverage');
+    const receiptPage = evaluation.continuationReceiptCoverage;
+    const candidateCount = point.candidateCount;
+    const completedReceipts = evaluation.worldCells.length * candidateCount;
+    const omittedPageCells = diagnostics.cells.filter(row => row.status === 'omitted').length;
+    for (const field of [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount'
+    ]) {
+      if (!Number.isSafeInteger(receiptPage[field]) || receiptPage[field] < 0) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' has invalid continuation receipt counters');
+      }
+    }
+    if (receiptPage.expectedReceiptCount !== expectedCellCount * candidateCount
+        || receiptPage.completedCellReceiptCount !== completedReceipts
+        || receiptPage.scheduledReceiptCount !== schedule.scheduledCellCount * candidateCount
+        || receiptPage.omittedCellReceiptCount !== omittedPageCells * candidateCount
+        || receiptPage.scheduledReceiptCount
+          !== receiptPage.completedCellReceiptCount + receiptPage.omittedCellReceiptCount
+        || receiptPage.notScheduledReceiptCount
+          !== (expectedCellCount - schedule.scheduledCellCount) * candidateCount
+        || receiptPage.issuedReceiptCount + receiptPage.unavailableReceiptCount !== completedReceipts
+        || !Array.isArray(receiptPage.missingReceiptKeys)
+        || receiptPage.missingReceiptKeys.length !== receiptPage.unavailableReceiptCount
+        || new Set(receiptPage.missingReceiptKeys).size !== receiptPage.missingReceiptKeys.length
+        || stableSerialize(receiptPage.missingReceiptKeys.slice().sort())
+          !== stableSerialize(receiptPage.missingReceiptKeys)
+        || receiptPage.complete !== (receiptPage.issuedReceiptCount === receiptPage.expectedReceiptCount)) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' continuation receipt coverage does not reconcile');
+    }
+    if (!Array.isArray(diagnostics.cells)
+        || diagnostics.cells.length !== schedule.scheduledCellCount
+        || diagnostics.cells.filter(row => row.status === 'complete').length
+          !== evaluation.worldCells.length
+        || omittedPageCells !== schedule.scheduledCellCount - evaluation.worldCells.length) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' scheduler diagnostics do not reconcile to completed/omitted cells');
+    }
+    allPageDiagnostics.push({
+      schedule,
+      workload: diagnostics.performance.workload ?? null,
+      latencyMs: diagnostics.performance.latencyMs ?? null,
+      throughput: diagnostics.performance.throughput ?? null,
+      resources: diagnostics.performance.resources ?? null,
+      cells: diagnostics.cells
+    });
+    expectedStartIndex = schedule.nextIndex;
+    previousCursor = schedule.nextCursor;
+    if (schedule.nextCursor == null) {
+      if (schedule.exhausted !== true
+          || schedule.pendingCellKeys.length !== 0
+          || schedule.nextIndex !== expectedCellCount
+          || pageIndex !== pages.length - 1) {
+        failStrategicR824Schedule('R824 schedule ended early or contains pages after exhaustion');
+      }
+    } else {
+      strategicExactKeys(schedule.nextCursor, [
+        'schema', 'scheduleSha256', 'nextIndex', 'pendingCellKeys', 'checkpointSha256'
+      ], 'pages[' + pageIndex + '].diagnostics.performance.schedule.nextCursor');
+      const cursorPayload = {
+        schema: scheduleSchema,
+        scheduleSha256: schedule.nextCursor.scheduleSha256,
+        nextIndex: schedule.nextCursor.nextIndex,
+        pendingCellKeys: schedule.nextCursor.pendingCellKeys
+      };
+      if (schedule.nextCursor.schema !== scheduleSchema
+          || schedule.nextCursor.scheduleSha256 !== scheduleSha256
+          || schedule.nextCursor.nextIndex !== schedule.nextIndex
+          || !Array.isArray(schedule.nextCursor.pendingCellKeys)
+          || stableSerialize(schedule.nextCursor.pendingCellKeys) !== stableSerialize(schedule.pendingCellKeys)
+          || schedule.nextCursor.checkpointSha256 !== strategicR173HashJson(cursorPayload)) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' contains an invalid resume checkpoint');
+      }
+    }
+  }
+  if (!previousCursor || expectedStartIndex !== expectedCellCount) {
+    failStrategicR824Schedule('R824 page sequence ended before the scheduler exhausted its complete world-policy inventory');
+  }
+
+  const worlds = [...globalWorldProvenance.values()];
+  const policies = [...policyByKey.values()];
+  const computedCellKeys = new Set();
+  for (const world of worlds) {
+    for (const policy of policies) computedCellKeys.add(strategicWorldCellKey(world.worldId, policy));
+  }
+  if (computedCellKeys.size !== expectedCellCount || allCells.length !== expectedCellCount
+      || [...computedCellKeys].some(key => !seenCellKeys.has(key))) {
+    failStrategicR824Schedule('R824 pages did not assemble a complete, duplicate-free state-world × policy grid');
+  }
+  const candidateCount = point.candidateCount;
+  const missingReceiptKeys = [];
+  let issuedReceiptCount = 0;
+  let unavailableReceiptCount = 0;
+  for (const cell of allCells) {
+    const policy = cell.opponentPolicyIdentity;
+    for (const outcome of cell.candidateOutcomes) {
+      if (outcome.continuationReceiptStatus === 'issued') {
+        if (!receiptIssuer.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt)) {
+          const error = new Error('assembled R824 pages contain a copied or non-issued receipt object');
+          error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
+          throw error;
+        }
+        issuedReceiptCount += 1;
+      } else if (outcome.continuationReceiptStatus === 'unavailable') {
+        if (outcome.continuationReceipt != null
+            || typeof outcome.continuationReceiptUnavailableReason !== 'string'
+            || !outcome.continuationReceiptUnavailableReason.trim()) {
+          failStrategicR824Schedule('assembled R824 page has malformed unavailable receipt disposition');
+        }
+        unavailableReceiptCount += 1;
+        missingReceiptKeys.push(JSON.stringify([
+          cell.worldId, policy.id, policy.version, policy.configSha256,
+          outcome.candidateHandle, outcome.continuationReceiptUnavailableReason
+        ]));
+      } else {
+        failStrategicR824Schedule('assembled R824 candidate outcome has no explicit receipt disposition');
+      }
+    }
+  }
+  missingReceiptKeys.sort();
+  const totalReceiptCount = expectedCellCount * candidateCount;
+  if (issuedReceiptCount + unavailableReceiptCount !== totalReceiptCount) {
+    failStrategicR824Schedule('assembled R824 receipt dispositions do not cover every world-policy candidate');
+  }
+  const evaluation = {
+    schema: STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
+    decisionPoint: pages[0].evaluation.decisionPoint,
+    worldInventory,
+    coverage: {
+      expectedCellCount,
+      completedCellCount: allCells.length,
+      missingCellKeys: [],
+      gridComplete: true
+    },
+    continuationReceiptCoverage: {
+      expectedReceiptCount: totalReceiptCount,
+      scheduledReceiptCount: totalReceiptCount,
+      completedCellReceiptCount: totalReceiptCount,
+      issuedReceiptCount,
+      unavailableReceiptCount,
+      omittedCellReceiptCount: 0,
+      notScheduledReceiptCount: 0,
+      missingReceiptKeys,
+      complete: issuedReceiptCount === totalReceiptCount
+    },
+    worldCells: allCells
+  };
+  const diagnostics = {
+    ...baseDiagnostics,
+    performance: {
+      schedule: allPageDiagnostics[allPageDiagnostics.length - 1].schedule,
+      pageCount: allPageDiagnostics.length,
+      pageWorkloads: allPageDiagnostics.map(page => ({
+        schedule: page.schedule,
+        workload: page.workload,
+        latencyMs: page.latencyMs,
+        throughput: page.throughput,
+        resources: page.resources
+      }))
+    },
+    cells: allPageDiagnostics.flatMap(page => page.cells)
+  };
+  const assembled = { evaluation, diagnostics, receiptIssuer };
+  // Validate the assembled source/evidence/receipt bindings now, before a
+  // caller can pass the aggregate into live candidate selection.
+  evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation,
+    producerDiagnostics: diagnostics,
+    decisionPointIdentity: point,
+    verifiedRootActions,
+    receiptIssuer
+  });
+  return assembled;
+}
+
 function evaluateStrategicMoveAcrossPolicyWorlds({
   evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions,
   receiptIssuer = null
