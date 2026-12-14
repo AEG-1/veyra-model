@@ -3664,6 +3664,7 @@ const chooseStrategicAttack = chooseStrategicMove;
 
 module.exports = { DEFAULT_WEIGHTS, evaluateMaterialState, chooseStrategicMove, chooseStrategicAttack, chooseStrategicMoveStochastic,
   buildStrategicMoveDecisionPointIdentity, evaluateStrategicMoveAcrossPolicyWorlds,
+  assembleStrategicMovePolicyWorldEvaluationPages,
   STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA, STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
   STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA };
 
