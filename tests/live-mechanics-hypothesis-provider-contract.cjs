@@ -1075,12 +1075,7 @@ for (const invalid of [
       effectObservations: [invalid]
     }
   });
-  assert.ok(result,
-    'a malformed status event is quarantined without erasing independent Party AP roster coverage');
-  assert.equal(result.coverage.hypothesisGroupCount, 0);
-  assert.equal(result.coverage.generatedScenarioCount, 1);
-  assert.deepEqual(withoutPartyApCoverage(result), [],
-    'malformed or unbound status evidence creates no Poison/Bleed mechanic candidate');
+  assert.equal(result, null, 'malformed or unbound status evidence must not create a hypothesis');
 }
 
 
@@ -1103,16 +1098,11 @@ for (const invalid of [
       throw new Error('status accessor must never execute');
     }
   });
-  const accessorSet = buildLiveMechanicsHypothesisSet({
+  assert.equal(buildLiveMechanicsHypothesisSet({
     ...input,
     currentRoster: accessorRoster,
     eventEvidence: poisonEvidence
-  });
-  assert.ok(accessorSet,
-    'an accessor-backed Poison field does not erase the independent Party AP roster gap');
-  assert.equal(accessorSet.coverage.hypothesisGroupCount, 0);
-  assert.deepEqual(withoutPartyApCoverage(accessorSet), [],
-    'an accessor-backed Poison operand is not promoted into a mechanic candidate');
+  }), null);
   assert.equal(getterCalls, 0);
 }
 
@@ -1150,16 +1140,11 @@ for (const configure of [
   const malformedRoster = structuredClone(input.currentRoster);
   const recipient = malformedRoster.find(unit => unit.id === 'warrior-2');
   const readCount = configure(recipient);
-  const malformedStatusSet = buildLiveMechanicsHypothesisSet({
+  assert.equal(buildLiveMechanicsHypothesisSet({
     ...input,
     currentRoster: malformedRoster,
     eventEvidence: poisonEvidence
-  });
-  assert.ok(malformedStatusSet,
-    'malformed Poison field-state metadata does not erase the independent Party AP roster gap');
-  assert.equal(malformedStatusSet.coverage.hypothesisGroupCount, 0);
-  assert.deepEqual(withoutPartyApCoverage(malformedStatusSet), [],
-    'malformed Poison field-state metadata is quarantined, not inferred');
+  }), null);
   if (typeof readCount === 'function') assert.equal(readCount(), 0);
 }
 
