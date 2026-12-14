@@ -243,69 +243,95 @@ function worldDescriptor(value, index, beliefProvider) {
   if (!isRecord(value) || !isRecord(value.scenario)) {
     throw new TypeError(`worlds[${index}] requires a scenario`);
   }
-  const worldId = requiredText(value.worldId, `worlds[${index}].worldId`);
-  if (!EVIDENCE_CLASSES.has(value.evidenceClass)) {
-    throw new TypeError(`worlds[${index}].evidenceClass is unsupported`);
+  const identity = value.worldIdentity;
+  exactKeys(identity, [
+    'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
+    'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
+  ], `worlds[${index}].worldIdentity`);
+  const worldId = requiredText(identity.worldId, `worlds[${index}].worldIdentity.worldId`);
+  const worldStateSha256 = requiredDigest(
+    identity.worldStateSha256, `worlds[${index}].worldIdentity.worldStateSha256`
+  );
+  const knownnessSha256 = requiredDigest(
+    identity.knownnessSha256, `worlds[${index}].worldIdentity.knownnessSha256`
+  );
+  if (!EVIDENCE_CLASSES.has(identity.evidenceClass)) {
+    throw new TypeError(`worlds[${index}].worldIdentity.evidenceClass is unsupported`);
   }
-  const evidenceRef = requiredText(value.evidenceRef, `worlds[${index}].evidenceRef`);
-  const evidenceSha256 = requiredDigest(value.evidenceSha256, `worlds[${index}].evidenceSha256`);
-  const knownnessSha256 = requiredDigest(value.knownnessSha256, `worlds[${index}].knownnessSha256`);
+  const evidenceRef = requiredText(identity.evidenceRef, `worlds[${index}].worldIdentity.evidenceRef`);
+  const evidenceSha256 = requiredDigest(
+    identity.evidenceSha256, `worlds[${index}].worldIdentity.evidenceSha256`
+  );
+  const worldBeliefProvider = validateIdentity(
+    identity.beliefProviderIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'],
+    `worlds[${index}].worldIdentity.beliefProviderIdentity`
+  );
+  if (JSON.stringify(worldBeliefProvider) !== JSON.stringify(beliefProvider)) {
+    const error = new Error(`worlds[${index}] belief-provider identity does not match the ensemble provider`);
+    error.code = 'R824_WORLD_BELIEF_PROVIDER_MISMATCH';
+    throw error;
+  }
+  const outerFields = [
+    ['worldId', worldId],
+    ['worldStateSha256', worldStateSha256],
+    ['knownnessSha256', knownnessSha256],
+    ['evidenceClass', identity.evidenceClass],
+    ['evidenceRef', evidenceRef],
+    ['evidenceSha256', evidenceSha256]
+  ];
+  for (const [field, expected] of outerFields) {
+    if (Object.prototype.hasOwnProperty.call(value, field) && value[field] !== expected) {
+      const error = new Error(`worlds[${index}].${field} does not match its source worldIdentity`);
+      error.code = 'R824_WORLD_IDENTITY_FIELD_MISMATCH';
+      error.field = field;
+      throw error;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'id') && String(value.id) !== worldId) {
+    const error = new Error(`worlds[${index}].id does not match worldIdentity.worldId`);
+    error.code = 'R824_WORLD_IDENTITY_FIELD_MISMATCH';
+    error.field = 'id';
+    throw error;
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'provider')) {
+    const outerProvider = validateIdentity(
+      value.provider, ['id', 'version', 'configSha256', 'sourceSha256'],
+      `worlds[${index}].provider`
+    );
+    if (JSON.stringify(outerProvider) !== JSON.stringify(worldBeliefProvider)) {
+      const error = new Error(`worlds[${index}].provider does not match worldIdentity.beliefProviderIdentity`);
+      error.code = 'R824_WORLD_BELIEF_PROVIDER_MISMATCH';
+      throw error;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'worldState')) {
+    const actual = R173.hashJson(value.worldState);
+    if (actual !== worldStateSha256) {
+      const error = new Error(`worlds[${index}].worldState does not match worldIdentity.worldStateSha256`);
+      error.code = 'R824_WORLD_STATE_DIGEST_MISMATCH';
+      throw error;
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(value, 'knownnessMap')) {
+    const actual = R173.hashJson(value.knownnessMap);
+    if (actual !== knownnessSha256) {
+      const error = new Error(`worlds[${index}].knownnessMap does not match worldIdentity.knownnessSha256`);
+      error.code = 'R824_WORLD_KNOWNNESS_DIGEST_MISMATCH';
+      throw error;
+    }
+  }
   R173.validateScenario(value.scenario, index);
-
-  if (value.worldIdentity != null && value.worldStateSha256 == null) {
-    throw new TypeError(`worlds[${index}].worldStateSha256 is required when worldIdentity is supplied`);
-  }
-  const worldStateSha256 = value.worldStateSha256 == null
-    ? R173.hashJson(value.scenario.initialState)
-    : requiredDigest(value.worldStateSha256, `worlds[${index}].worldStateSha256`);
-
-  if (value.beliefProviderIdentity != null) {
-    const suppliedBelief = validateIdentity(value.beliefProviderIdentity,
-      ['id', 'version', 'configSha256', 'sourceSha256'],
-      `worlds[${index}].beliefProviderIdentity`);
-    if (R173.hashJson(suppliedBelief) !== R173.hashJson(beliefProvider)) {
-      throw new TypeError(`worlds[${index}].beliefProviderIdentity differs from the ensemble belief provider`);
-    }
-  }
-
-  if (value.worldIdentity != null) {
-    const identity = value.worldIdentity;
-    exactKeys(identity, [
-      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
-      'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
-    ], `worlds[${index}].worldIdentity`);
-    const identityBelief = validateIdentity(identity.beliefProviderIdentity,
-      ['id', 'version', 'configSha256', 'sourceSha256'],
-      `worlds[${index}].worldIdentity.beliefProviderIdentity`);
-    const identityValues = {
-      worldId: requiredText(identity.worldId, `worlds[${index}].worldIdentity.worldId`),
-      worldStateSha256: requiredDigest(identity.worldStateSha256, `worlds[${index}].worldIdentity.worldStateSha256`),
-      evidenceClass: identity.evidenceClass,
-      evidenceRef: requiredText(identity.evidenceRef, `worlds[${index}].worldIdentity.evidenceRef`),
-      evidenceSha256: requiredDigest(identity.evidenceSha256, `worlds[${index}].worldIdentity.evidenceSha256`),
-      knownnessSha256: requiredDigest(identity.knownnessSha256, `worlds[${index}].worldIdentity.knownnessSha256`)
-    };
-    if (!EVIDENCE_CLASSES.has(identityValues.evidenceClass)
-        || identityValues.worldId !== worldId
-        || identityValues.worldStateSha256 !== worldStateSha256
-        || identityValues.evidenceClass !== value.evidenceClass
-        || identityValues.evidenceRef !== evidenceRef
-        || identityValues.evidenceSha256 !== evidenceSha256
-        || identityValues.knownnessSha256 !== knownnessSha256
-        || R173.hashJson(identityBelief) !== R173.hashJson(beliefProvider)) {
-      throw new TypeError(`worlds[${index}].worldIdentity does not reconcile with its outer world and belief-provider fields`);
-    }
-  }
-
   return {
     worldId,
     scenario: value.scenario,
     worldStateSha256,
     knownnessSha256,
-    evidenceClass: value.evidenceClass,
+    evidenceClass: identity.evidenceClass,
     evidenceRef,
     evidenceSha256,
-    beliefProviderIdentity: beliefProvider
+    beliefProviderIdentity: worldBeliefProvider,
+    worldIdentity: clone(identity)
   };
 }
 function cellKey(worldId, policy) {

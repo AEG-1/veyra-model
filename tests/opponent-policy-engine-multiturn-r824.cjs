@@ -186,22 +186,50 @@ const decisionPointIdentity = {
   candidateSetSha256: runner.hashJson(rootCandidates),
   candidateCount: rootCandidates.length
 };
-const worlds = scenarios.map((scenario, index) => ({
-  worldId: index === 0 ? 'r824-opponent-state-standard' : 'r824-opponent-state-heavy-gear',
-  scenario,
-  evidenceClass: 'simulator_assumption',
-  evidenceRef: 'fixture://r824-opponent-state-world-' + index,
-  evidenceSha256: DIGEST(index === 0 ? 'a' : 'b'),
-  knownnessSha256: DIGEST(index === 0 ? 'e' : 'f')
-}));
 const beliefProviderIdentity = {
   id: 'r824-synthetic-world-belief',
   version: 'v1',
   configSha256: DIGEST('c'),
   sourceSha256: DIGEST('d')
 };
+const worlds = scenarios.map((scenario, index) => {
+  const worldId = index === 0
+    ? 'r824-opponent-state-standard' : 'r824-opponent-state-heavy-gear';
+  const worldState = scenario.initialState;
+  const knownnessMap = {
+    fixtureScope: 'synthetic_test_only',
+    controlledActorProfile: 'synthetic_test_input',
+    opponentEquipment: 'simulator_assumption',
+    opponentPrivateSkillInventory: 'explicit_unknown'
+  };
+  const evidenceClass = 'simulator_assumption';
+  const evidenceRef = 'fixture://r824-opponent-state-world-' + index;
+  const evidenceSha256 = DIGEST(index === 0 ? 'a' : 'b');
+  const worldIdentity = {
+    worldId,
+    worldStateSha256: runner.hashJson(worldState),
+    evidenceClass,
+    evidenceRef,
+    evidenceSha256,
+    beliefProviderIdentity,
+    knownnessSha256: runner.hashJson(knownnessMap)
+  };
+  return {
+    worldId,
+    scenario,
+    worldState,
+    worldStateSha256: worldIdentity.worldStateSha256,
+    knownnessMap,
+    knownnessSha256: worldIdentity.knownnessSha256,
+    worldIdentity,
+    provider: beliefProviderIdentity,
+    evidenceClass,
+    evidenceRef,
+    evidenceSha256
+  };
+});
 const legalActionProviderIdentity = {
-  id: 'r550-r824-synthetic-current-viewer',
+  id: 'r824-test-local-synthetic-legal-actions',
   version: 'v1',
   configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
 };
@@ -259,6 +287,9 @@ assert.equal(result.diagnostics.performance.workload.completedCellCount, 4);
 assert.equal(result.diagnostics.simulatorIdentity.id, 'veyra-strategic-counterfactual-runner');
 assert.equal(result.diagnostics.simulatorIdentity.version, runner.SIMULATION_VERSION);
 assert.equal(result.evaluation.worldCells[0].beliefProviderIdentity.id, beliefProviderIdentity.id);
+assert.equal(result.evaluation.worldCells[0].knownnessSha256, worlds[0].knownnessSha256);
+assert.equal(result.evaluation.worldCells[0].worldStateSha256, worlds[0].worldStateSha256);
+assert.ok(result.evaluation.worldCells.every(cell => typeof cell.knownnessSha256 === 'string'));
 assert.deepEqual(result.evaluation.worldCells[0].decisionCursor, decisionPointIdentity.decisionCursor);
 assert.ok(result.evaluation.worldCells.every(cell => cell.horizonPlies === 32));
 
