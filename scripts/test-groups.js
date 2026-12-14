@@ -116,7 +116,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/plan07-model-selection-readiness-r494.cjs'
   ]),
   'historical-data': Object.freeze([
-    'tests/raw-event-actor-target-skill-crosswalk.cjs'
+    'tests/raw-event-actor-target-skill-crosswalk.cjs',
+    'tests/capture-manifest-loadout-evidence-r247-r439.cjs'
   ]),
   'repository-build-integrity': Object.freeze([
     'tests/repository-structure-audit.cjs',
