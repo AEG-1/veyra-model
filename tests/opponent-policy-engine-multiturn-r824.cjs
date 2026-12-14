@@ -209,18 +209,71 @@ const legalActionProviderIdentity = {
   version: 'v1',
   configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
 };
-const lowestTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
-  id: 'r824-r376-lowest-health-target',
-  version: 'r376-synthetic-fixture',
-  seed: 82410,
-  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+const observedTargetCandidates = [
+  { key: 'source-target-ally-1', hp: 90, slot: 1, role: 'Paladin' },
+  { key: 'source-target-ally-2', hp: 105, slot: 2, role: 'Paladin' },
+  { key: 'source-target-ally-3', hp: 75, slot: 3, role: 'Paladin' }
+];
+const observedTargetCandidateSetSha256 = runner.hashJson(observedTargetCandidates);
+const observedTimeoutTargetTrace = Array.from({ length: 4 }, (_unused, index) => {
+  const turnNo = 12 + index;
+  const targetKey = index % 2 === 0
+    ? 'source-target-ally-1' : 'source-target-ally-2';
+  return {
+    explicitTimeoutMessage: true,
+    controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
+    matchId: 'r824-synthetic-target-policy-match',
+    actorId: 'r824-synthetic-enemy-actor',
+    timeoutActorId: 'r824-synthetic-enemy-actor',
+    turnNo,
+    timeoutTurnNo: turnNo,
+    timeoutLogId: 1800 + index * 2,
+    logId: 1801 + index * 2,
+    timestamp: 5000 + index,
+    actorClass: 'Paladin',
+    mode: 'team',
+    skillName: 'Slash',
+    tokensBefore: 100,
+    resourceBefore: 100,
+    resourceMax: 100,
+    kind: 'atk',
+    targetId: targetKey,
+    targetObservation: {
+      schema: 'veyra.r378.observed_target_decision.v1',
+      candidateSetSha256: observedTargetCandidateSetSha256,
+      candidates: observedTargetCandidates,
+      targetKey
+    }
+  };
 });
-const highestTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
-  id: 'r824-r376-highest-health-target',
-  version: 'r376-synthetic-fixture',
-  seed: 82411,
-  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_high' }
+const observedTargetPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
+  idPrefix: 'r824-engine-multiturn-r378-target-policy',
+  actorRef: 'self:1',
+  traceRows: observedTimeoutTargetTrace,
+  sourceEvidenceRef: 'fixture://r824-engine-multiturn-observed-target-policy',
+  sourceEvidenceSha256: DIGEST('7'),
+  sourceEvidenceClass: 'simulator_assumption',
+  sourceTraceCutoff: { exclusiveLogId: 2000, turnNo: 20, timestamp: 6000 },
+  side: 'foe',
+  defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
 });
+assert.equal(observedTargetPolicySet.targetBehavior.status, 'observed_target_rule_alternatives');
+assert.equal(observedTargetPolicySet.inference.targetPolicyAlternativeCount, 7);
+assert.equal(observedTargetPolicySet.worldProbabilitiesAssigned, false);
+const lowestTargetHypothesis = observedTargetPolicySet.hypotheses.find(hypothesis =>
+  hypothesis.targetType === 'st_low'
+    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Slash'])
+);
+const highestTargetHypothesis = observedTargetPolicySet.hypotheses.find(hypothesis =>
+  hypothesis.targetType === 'st_high'
+    && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Slash'])
+);
+assert.ok(lowestTargetHypothesis && highestTargetHypothesis,
+  'R378 must expose both legacy target-rule alternatives for the inferred rotation');
+const lowestTargetPolicy = observedTargetPolicySet.policies[lowestTargetHypothesis.hypothesisIndex];
+const highestTargetPolicy = observedTargetPolicySet.policies[highestTargetHypothesis.hypothesisIndex];
+assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
+assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
 
 const result = Ensemble.runOpponentPolicyEnsemble({
   worlds,
