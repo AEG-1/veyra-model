@@ -8,6 +8,21 @@ const EVIDENCE_CLASSES = new Set(['observed_context', 'cross_source_inference', 
  // private capability map. Arbitrary caller objects are rejected by identity
  // without reflecting over them, so getters and Proxy traps cannot execute.
  const trustedScenarioAegisOverkillPolicy = new WeakMap();
+const trustedBuiltScenarioAegisOverkillPolicy = new WeakMap();
+const trustedHypothesisSets = new WeakSet();
+
+function freezeHypothesisGraph(value, seen = new WeakSet()) {
+  if (!value || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      throw new TypeError('built hypothesis output must contain only own data properties');
+    }
+    freezeHypothesisGraph(descriptor.value, seen);
+  }
+  return Object.freeze(value);
+}
 
  function aegisOverkillPolicyFromTrustedTrace(trace) {
    if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
@@ -349,7 +364,7 @@ function buildLiveHypothesisSet({
         engineAssumptions: clone(row.option.engineAssumptions)
       } : {})
     }));
-    scenarios.push({
+    const scenario = {
       scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace
         .map(row => row.groupId + '=' + row.optionId).join('+'),
       sourceMatchId: 'live-match:' + String(matchId),
@@ -363,7 +378,14 @@ function buildLiveHypothesisSet({
       syntheticOnly: false,
       hypothesisOnly: true,
       hypothesisTrace: trace
-    });
+    };
+    // Bind the allowed Engine assumption to this exact builder-issued scenario
+    // before exposing it. The callback scorer must never reconstruct it from
+    // caller-editable trace data.
+    trustedBuiltScenarioAegisOverkillPolicy.set(
+      scenario, aegisOverkillPolicyFromTrustedTrace(trace)
+    );
+    scenarios.push(freezeHypothesisGraph(scenario));
   }
   function visit(index) {
     if (index === groups.length) {
@@ -393,7 +415,7 @@ function buildLiveHypothesisSet({
     ...groups.flatMap(group => group.evidenceRefs.concat(...group.options.map(option => option.evidenceRefs || []))),
     ...normalizedUnmodeledMechanics.flatMap(item => item.evidenceRefs)
   ])].sort();
-  return {
+  const hypothesisSet = {
     schema: HYPOTHESIS_SET_SCHEMA,
     hypothesisSetId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + String(sourceCursor.lastLogId),
     hiddenStateSet: {
@@ -418,6 +440,8 @@ function buildLiveHypothesisSet({
     },
     scenarios
   };
+  trustedHypothesisSets.add(hypothesisSet);
+  return freezeHypothesisGraph(hypothesisSet);
 }
 
 function scoreLiveCandidatesAcrossHypotheses({
@@ -426,7 +450,13 @@ function scoreLiveCandidatesAcrossHypotheses({
   legalActions,
   scoreScenario
 } = {}) {
-  if (!hypothesisSet || !Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
+  if ((typeof hypothesisSet !== 'object' && typeof hypothesisSet !== 'function')
+      || hypothesisSet === null || !trustedHypothesisSets.has(hypothesisSet)) {
+    const error = new TypeError('hypothesisSet must be the exact immutable result of buildLiveHypothesisSet');
+    error.code = 'LIVE_HYPOTHESIS_SET_UNTRUSTED';
+    throw error;
+  }
+  if (!Array.isArray(hypothesisSet.scenarios) || hypothesisSet.scenarios.length < 1) {
     throw new TypeError('hypothesisSet must contain at least one live decision world');
   }
   if (!Array.isArray(legalActions) || legalActions.length === 0) {
@@ -463,6 +493,14 @@ function scoreLiveCandidatesAcrossHypotheses({
   const worldBestHandles = [];
 
   for (const [worldIndex, scenario] of hypothesisSet.scenarios.entries()) {
+    // Identity membership is checked before reading any scenario field. A
+    // caller-authored/replaced Proxy or accessor-backed scenario cannot execute
+    // traps/getters or mint a scorer-issued Engine policy.
+    if (!trustedBuiltScenarioAegisOverkillPolicy.has(scenario)) {
+      const error = new TypeError('every hypothesis scenario must be the exact immutable object emitted by buildLiveHypothesisSet');
+      error.code = 'LIVE_HYPOTHESIS_SCENARIO_UNTRUSTED';
+      throw error;
+    }
     const identity = rosterIdentity(scenario.initialState);
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
       fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH', 'live hypothesis worlds cannot change actor identity, side or roster position');
@@ -474,7 +512,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     });
     trustedScenarioAegisOverkillPolicy.set(
       scenarioForScoring,
-      aegisOverkillPolicyFromTrustedTrace(scenarioForScoring.hypothesisTrace)
+      trustedBuiltScenarioAegisOverkillPolicy.get(scenario)
     );
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
