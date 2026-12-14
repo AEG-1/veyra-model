@@ -2,15 +2,28 @@
 
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 
-const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v3';
+const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v4';
 const FEATURE_PROVIDER_IDENTITY_SCHEMA =
   'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
 const FEATURE_PROVIDER_ID = 'veyra-candidate-continuation-public-sequence-features';
-const FEATURE_PROVIDER_VERSION = '3.0.0';
+const FEATURE_PROVIDER_VERSION = '4.0.0';
 const OBSERVATION_SCHEMA = 'veyra_decision_observation_v1';
 const FEATURE_CONTEXT_SCHEMA = 'veyra.wpr.candidate_continuation_feature_context.r419.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
 const HISTORY_WINDOW = 8;
+const SEQUENCE_ACTION_STEPS = 4;
+const SEQUENCE_ACTION_FEATURES = Object.freeze([
+  'present',
+  'actor_is_self', 'actor_is_teammate', 'actor_is_opponent', 'actor_known',
+  'target_is_self', 'target_is_teammate', 'target_is_opponent', 'target_known',
+  'type_attack', 'type_native',
+  'damage_per_self_max_hp', 'damage_known',
+  'heal_per_self_max_hp', 'heal_known'
+]);
+const SEQUENCE_FEATURE_NAMES = Object.freeze(Array.from(
+  { length: SEQUENCE_ACTION_STEPS }, (_, index) =>
+    SEQUENCE_ACTION_FEATURES.map(name => 'sequence_lag_' + (index + 1) + '_' + name)
+).flat());
 
 const COUNTERS = Object.freeze([
   ['poison_turns', 'poisonTurns'],
@@ -79,7 +92,8 @@ const FEATURE_NAMES = Object.freeze([
   'legal_cost_known_fraction',
   'actor_known_skill_count_norm',
   'actor_known_skill_available_fraction',
-  'actor_known_skill_availability_known_fraction'
+  'actor_known_skill_availability_known_fraction',
+  ...SEQUENCE_FEATURE_NAMES
 ]);
 
 const FEATURE_CONFIG = Object.freeze({
@@ -90,7 +104,9 @@ const FEATURE_CONFIG = Object.freeze({
   target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
   actorPerspective: 'same_actor_relative_self_and_opponent',
   unitInputs: 'units[].public_only',
-  temporalInputs: 'last_eight_ordered_public_history_events_before_same_actor_continuation',
+  temporalInputs: 'last_eight_ordered_public_history_events_plus_four_newest_action_event_lags_before_same_actor_continuation',
+  sequenceActionSteps: SEQUENCE_ACTION_STEPS,
+  sequenceActionFeatureNames: SEQUENCE_ACTION_FEATURES,
   missingness: 'numeric_missingness_has_explicit_known_fraction_or_known_flag',
   cutoff: 'pre_action_exclusive',
   maxHistoryEvents: HISTORY_WINDOW,
@@ -108,6 +124,7 @@ const FEATURE_CONFIG = Object.freeze({
     sideSwitches: 'adjacent action-actor side comparisons only when both sides are known, with explicit comparison coverage',
     interactions: 'bounded_state_by_recent_damage_pressure_products_for_logistic_nonlinearity',
     lastAction: 'last_public_action_reduced_to_actor_target_roles_and_known_numeric_damage_heal',
+    orderedActionLags: 'four_newest_action_events_in_reverse_chronology_with_independent_actor_target_type_and_numeric_knownness_slots; missing slots are absent and unknown identities remain unknown',
     eventAndActionCounts: 'count_divided_by_eight_or_thirty_two_then_clipped_to_one'
   },
   exclusions: [
@@ -374,6 +391,7 @@ function buildCandidateContinuationFeatures(observation, context) {
         actorSide: eventActorSide ?? null,
         targetRef: event.targetRef ?? null,
         targetSide: eventTargetSide ?? null,
+        actionType: event.type,
         damage,
         heal,
         recencyWeight: eventIndex + 1,
@@ -550,6 +568,43 @@ function buildCandidateContinuationFeatures(observation, context) {
   features.last_action_heal_per_self_max_hp = lastAction && lastAction.heal !== null && maxHP
     ? clamp01(lastAction.heal / maxHP) : 0;
   features.last_action_heal_known = lastAction && lastAction.heal !== null ? 1 : 0;
+
+  // Preserve four explicit action lags instead of reducing all chronology to
+  // pooled counts, momentum and the final action. Lags are newest-first; an
+  // absent event leaves a zero/present=0 slot, while an event with unknown
+  // actor/target retains present=1 and knownness=0.
+  const sequenceActions = actionSequence.slice(-SEQUENCE_ACTION_STEPS).reverse();
+  const actionRole = (ref, side) => {
+    if (ref === actorRef) return 'self';
+    if (side === actorSide) return 'teammate';
+    if (side === 'ally' || side === 'enemy') return 'opponent';
+    return null;
+  };
+  for (let stepIndex = 0; stepIndex < SEQUENCE_ACTION_STEPS; stepIndex += 1) {
+    const lag = stepIndex + 1;
+    const action = sequenceActions[stepIndex] ?? null;
+    const prefix = 'sequence_lag_' + lag + '_';
+    features[prefix + 'present'] = action ? 1 : 0;
+    const actorRole = action ? actionRole(action.actorRef, action.actorSide) : null;
+    const targetRole = action ? actionRole(action.targetRef, action.targetSide) : null;
+    features[prefix + 'actor_is_self'] = actorRole === 'self' ? 1 : 0;
+    features[prefix + 'actor_is_teammate'] = actorRole === 'teammate' ? 1 : 0;
+    features[prefix + 'actor_is_opponent'] = actorRole === 'opponent' ? 1 : 0;
+    features[prefix + 'actor_known'] = actorRole !== null ? 1 : 0;
+    features[prefix + 'target_is_self'] = targetRole === 'self' ? 1 : 0;
+    features[prefix + 'target_is_teammate'] = targetRole === 'teammate' ? 1 : 0;
+    features[prefix + 'target_is_opponent'] = targetRole === 'opponent' ? 1 : 0;
+    features[prefix + 'target_known'] = targetRole !== null ? 1 : 0;
+    features[prefix + 'type_attack'] = action && action.actionType === 'attack_action' ? 1 : 0;
+    features[prefix + 'type_native'] = action && action.actionType === 'native_action' ? 1 : 0;
+    features[prefix + 'damage_per_self_max_hp'] = action && action.damage !== null && maxHP
+      ? clamp01(action.damage / maxHP) : 0;
+    features[prefix + 'damage_known'] = action && action.damage !== null ? 1 : 0;
+    features[prefix + 'heal_per_self_max_hp'] = action && action.heal !== null && maxHP
+      ? clamp01(action.heal / maxHP) : 0;
+    features[prefix + 'heal_known'] = action && action.heal !== null ? 1 : 0;
+  }
+
   features.self_hp_x_incoming_damage_pressure = clamp01(
     (features.self_hp_fraction ?? 0) * features.recent_incoming_damage_recency_weighted_norm
   );
@@ -614,6 +669,8 @@ module.exports = Object.freeze({
   FEATURE_SCHEMA,
   FEATURE_PROVIDER_ID,
   FEATURE_PROVIDER_VERSION,
+  SEQUENCE_ACTION_STEPS,
+  SEQUENCE_ACTION_FEATURES,
   FEATURE_NAMES,
   FEATURE_CONFIG,
   buildCandidateContinuationFeatures,
