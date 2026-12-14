@@ -416,8 +416,8 @@
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 34927,
-      "sha256": "12d90c309322f6254b05e8df2c55e81e2e41fe9e5072fa0733cf2f95962c7724",
+      "bytes": 40389,
+      "sha256": "a0fc0b449122cecf2feef38976d18fe27ca0938bf3b3d935095909a7e1959307",
       "added": true
     },
     {
@@ -431,8 +431,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 65744,
-      "sha256": "7951da2d2401e32aebe15a1de4bb1a71cfad7fb817da3758c51cdc896ef14690",
+      "bytes": 66587,
+      "sha256": "29fa709bac956f78f84b1c9d9e3425305eb11c5cd273788947835b1a51739716",
       "added": true
     },
     {
