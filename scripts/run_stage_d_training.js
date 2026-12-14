@@ -1033,6 +1033,7 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
           skillDescriptorSha256: expected.skillDescriptorSha256,
           descriptorKind: expected.descriptorKind,
           targetSemantics: expected.targetSemantics,
+          outcomeModelStatus: expected.outcomeModelStatus,
           candidateCount: candidateRows.length,
           candidateSetSha256: domain.candidateSetSha256,
           ...(recipientCoverage ? { recipientStateCoverage: recipientCoverage } : {})
