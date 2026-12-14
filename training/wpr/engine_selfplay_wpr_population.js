@@ -727,11 +727,11 @@
         policyId: boundModel.model.policyId,
         policyVersion: boundModel.model.policyVersion,
         simulatorVersion: boundModel.model.simulatorVersion,
-        simulatorIdentity: domain.identityBound ? domain.contract.simulatorIdentity : null,
+        simulatorIdentity: boundDomain.identityBound ? boundDomain.contract.simulatorIdentity : null,
         simulatorTrainingBinding: Object.freeze({
           modelVersion: boundModel.model.version,
-          trainingBoundField: domain.identityBound ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
-          exactSimulatorSourceIdentityBoundToTraining: domain.identityBound
+          trainingBoundField: boundDomain.identityBound ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
+          exactSimulatorSourceIdentityBoundToTraining: boundDomain.identityBound
         }),
         sourceAuthentication: 'not_established_by_this_metric_gate',
         realMatchQualification: false,
