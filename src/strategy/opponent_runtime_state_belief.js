@@ -598,9 +598,8 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
   };
 }
 
-function statusKnownnessForDigest(row) {
-  const knownness = row && typeof row.knownness === 'string'
-    ? row.knownness : 'status_knownness_not_observed';
+function fieldKnownnessForDigest(knownness) {
+  if (typeof knownness !== 'string') return 'field_knownness_not_observed';
   if (knownness === 'observed_numeric_zero' || knownness === 'observed_numeric_positive') {
     return 'observed_numeric';
   }
@@ -610,6 +609,10 @@ function statusKnownnessForDigest(row) {
   // Preserve malformed/absent/inherited/accessor/reflection categories. Exact
   // values remain in world/evidence state, not in the knownness digest.
   return knownness;
+}
+
+function rowKnownnessForDigest(row) {
+  return fieldKnownnessForDigest(row && row.knownness);
 }
 
 function normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch) {
@@ -1222,10 +1225,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
       }
       const knownnessOf = state => Object.fromEntries(Object.entries(state || {})
-        .map(([field, item]) => [field, item.knownness]));
+        .map(([field, item]) => [field, fieldKnownnessForDigest(item && item.knownness)]));
       const privateDimensionKnownness = dimensions => (dimensions || []).map(row => ({
         path: row.path,
-        knownness: row.knownness,
+        knownness: fieldKnownnessForDigest(row.knownness),
         evidenceClass: row.evidenceClass,
         valueKnownness: row.value === null ? 'explicit_unknown_null' : 'unexpected_value'
       }));
@@ -1233,9 +1236,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         unitRef: teammate.ref,
         public: knownnessOf(teammate.publicState),
         currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
-          .map(([field, channel]) => [field, channel.knownness])),
+          .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
-        status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, statusKnownnessForDigest(row)])),
+        status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
         engineRoster: {
           readiness: teammate.engineRosterProjection.engineRosterReadiness,
           missingRequiredFields: teammate.engineRosterProjection.missingRequiredFields
@@ -1243,9 +1246,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
         directCombatStats: teammate.directCombatStatObservations.map(item => ({
           field: item.field,
-          knownness: item.knownness,
-          presenceKnownness: item.presenceKnownness,
-          sourceFieldState: item.sourceFieldState
+          knownness: fieldKnownnessForDigest(item.knownness),
+          presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
+          sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
         }))
       }));
       const knownnessMap = {
@@ -1270,9 +1273,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorDirectCombatStats: (worldContext.controlledActorDirectCombatStatObservations || [])
           .map(item => ({
             field: item.field,
-            knownness: item.knownness,
-            presenceKnownness: item.presenceKnownness,
-            sourceFieldState: item.sourceFieldState
+            knownness: fieldKnownnessForDigest(item.knownness),
+            presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
+            sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
           })),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
@@ -1281,11 +1284,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             name: 'observed_text',
             targetType: 'observed_text',
             panel: 'observed_text',
-            tokenCost: skill.tokenCost.knownness,
-            resourceCost: skill.resourceCost.knownness,
-            requiresFullResource: skill.requiresFullResource.knownness,
-            advancedSkillId: skill.advancedSkillId.knownness,
-            isAdvanced: skill.isAdvanced.knownness
+            tokenCost: fieldKnownnessForDigest(skill.tokenCost.knownness),
+            resourceCost: fieldKnownnessForDigest(skill.resourceCost.knownness),
+            requiresFullResource: fieldKnownnessForDigest(skill.requiresFullResource.knownness),
+            advancedSkillId: fieldKnownnessForDigest(skill.advancedSkillId.knownness),
+            isAdvanced: fieldKnownnessForDigest(skill.isAdvanced.knownness)
           }))
         },
         opponents: opponents.map((opponent, opponentIndex) => {
