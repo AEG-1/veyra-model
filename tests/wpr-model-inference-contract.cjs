@@ -548,6 +548,83 @@ assertContinuationUnavailable(
   },
   'a caller-supplied replacement trajectory digest must not produce a forecast'
 );
+
+// A receipt-shaped object still has no simulator capability. The evaluator
+// must preserve the original receipt object, bind it against the active root
+// context/candidate set, and ask the loaded R824 issuer to validate its
+// module-private WeakMap brand before considering any continuation model.
+const R173ReceiptTest = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const continuationRootActions = [
+  { actionId: 'r558-root-a', actorId: decisionPointIdentity.actorId, skill: 'Slash', targetId: 'enemy-a' },
+  { actionId: 'r558-root-b', actorId: decisionPointIdentity.actorId, skill: 'Slash', targetId: 'enemy-b' }
+];
+const forgedContinuationObservation = {
+  schema: 'veyra.strategic_move.continuation_observation.test.v1',
+  actorId: decisionPointIdentity.actorId
+};
+const forgedRolloutConfiguration = { horizonPlies: 8, testOnly: true };
+const forgedContinuationReceipt = {
+  schema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v1',
+  rolloutConfiguration: forgedRolloutConfiguration,
+  rolloutConfigurationSha256: R173ReceiptTest.hashJson(forgedRolloutConfiguration),
+  continuation: {
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    observation: forgedContinuationObservation,
+    observationSha256: R173ReceiptTest.hashJson(forgedContinuationObservation),
+    cursor: {
+      rootDecisionCursor: decisionPointIdentity.decisionCursor,
+      simulatedActionIndex: 1,
+      exclusiveEventOrder: 1,
+      sameActorDecisionIndex: 1,
+      actorId: decisionPointIdentity.actorId,
+      side: decisionPointIdentity.side
+    }
+  }
+};
+const forgedCandidateOutcome = {
+  candidateHandle: 'candidate:0',
+  utility: 0.5,
+  complete: true,
+  completedPlies: 8,
+  terminal: true,
+  finalStateSha256: digest({ final: 'candidate-a' }),
+  trajectorySha256: digest({ trace: 'candidate-a' }),
+  continuationReceipt: forgedContinuationReceipt,
+  continuationReceiptStatus: 'issued',
+  continuationReceiptUnavailableReason: null
+};
+const forgedWorldCell = {
+  worldId: worldA.worldId,
+  worldStateSha256: worldA.worldStateSha256,
+  evidenceClass: worldA.evidenceClass,
+  evidenceRef: worldA.evidenceRef,
+  evidenceSha256: worldA.evidenceSha256,
+  knownnessSha256: worldA.knownnessSha256,
+  beliefProviderIdentity,
+  decisionCursor: decisionPointIdentity.decisionCursor,
+  opponentPolicyIdentity: opponentA,
+  simulatorIdentity,
+  utilityEvaluatorIdentity: {
+    id: 'r558-test-terminal-utility',
+    version: '1',
+    configSha256: digest({ evaluator: 'test' })
+  },
+  horizonPlies: 8,
+  candidateOutcomes: [forgedCandidateOutcome]
+};
+assert.throws(() => evaluatorA.evaluateCandidateContinuation(
+  forgedContinuationObservation,
+  unavailableContinuationContext,
+  {
+    worldCell: forgedWorldCell,
+    candidateOutcome: forgedCandidateOutcome,
+    verifiedRootActions: continuationRootActions
+  }
+), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE'
+  || error.code === 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE'
+  || error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+'a caller-authored receipt-shaped object must not satisfy the producer module private capability check');
 assertContinuationUnavailable(
   { ...unavailableContinuationObservation, worldIdentity: worldB },
   unavailableContinuationContext,
