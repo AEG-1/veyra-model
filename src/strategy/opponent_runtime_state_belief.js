@@ -3,9 +3,9 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.2.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.2.0';
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.2.0';
+const PROVIDER_VERSION = '1.3.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.3.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.3.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -95,8 +95,8 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
-  eventCursorBindingSource: 'r541_validated_event_cursor_binding',
-  decisionTimeCutoff: 'strictly_before_exclusive_turn_action_event_cursor',
+  eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
+  decisionTimeCutoff: 'same_response_roster_and_authorized_viewer_skills_only_until_event_cursor_producer_exists',
   currentActorSkillInventorySource: 'r244_normalized_me_skills_same_response_actor_bound',
   opponentSkillInventory: 'private_not_observed'
 });
@@ -249,6 +249,47 @@ function normalizeDecisionCursor(cursor, expectedTurnNo) {
   return { turnNo: turnNo.value, actionIndex: actionIndex.value, eventOrder: eventOrder.value };
 }
 
+const R558_DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
+
+function validateDecisionPointIdentity(identity, currentViewerBinding, decisionCursor) {
+  if (identity == null) return null;
+  if (!isRecord(identity)
+      || Object.keys(identity).sort().join('|') !== [
+        'schema', 'actorId', 'side', 'decisionCursor', 'rootStateSha256',
+        'candidateSetSha256', 'candidateCount'
+      ].sort().join('|')
+      || identity.schema !== R558_DECISION_POINT_SCHEMA
+      || typeof identity.actorId !== 'string' || !identity.actorId.trim()
+      || identity.actorId !== currentViewerBinding.actorId
+      || identity.side !== currentViewerBinding.side
+      || !isRecord(identity.decisionCursor)
+      || Object.keys(identity.decisionCursor).sort().join('|') !== 'actionIndex|eventOrder|turnNo'
+      || !Number.isSafeInteger(identity.decisionCursor.turnNo) || identity.decisionCursor.turnNo < 0
+      || !Number.isSafeInteger(identity.decisionCursor.actionIndex) || identity.decisionCursor.actionIndex < 0
+      || !Number.isSafeInteger(identity.decisionCursor.eventOrder) || identity.decisionCursor.eventOrder < 0
+      || identity.decisionCursor.turnNo !== decisionCursor.turnNo
+      || identity.decisionCursor.actionIndex !== decisionCursor.actionIndex
+      || identity.decisionCursor.eventOrder !== decisionCursor.eventOrder
+      || typeof identity.rootStateSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(identity.rootStateSha256)
+      || typeof identity.candidateSetSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(identity.candidateSetSha256)
+      || !Number.isSafeInteger(identity.candidateCount) || identity.candidateCount < 1 || identity.candidateCount > 512) {
+    throw new TypeError('decisionPointIdentity must be the exact R558 actor/side/root/candidate/cursor identity for this belief');
+  }
+  return {
+    schema: identity.schema,
+    actorId: identity.actorId,
+    side: identity.side,
+    decisionCursor: {
+      turnNo: identity.decisionCursor.turnNo,
+      actionIndex: identity.decisionCursor.actionIndex,
+      eventOrder: identity.decisionCursor.eventOrder
+    },
+    rootStateSha256: identity.rootStateSha256.toLowerCase(),
+    candidateSetSha256: identity.candidateSetSha256.toLowerCase(),
+    candidateCount: identity.candidateCount
+  };
+}
+
 function validateObservationBatch(batch, matchId) {
   if (!isRecord(batch) || batch.schemaVersion !== '1.2.0'
       || batch.source !== SOURCE
@@ -319,7 +360,7 @@ function projectTypedExchangeFields(source) {
   return projected;
 }
 
-function makeExchangeObservation(observation, role, unitRef, decisionBinding = null) {
+function makeExchangeObservation(observation, role, unitRef) {
   const profile = profileChannelsForObservation(observation, role);
   const skill = ownField(observation, 'skill');
   const skillRecord = skill.present && skill.status === 'present' && isRecord(skill.value)
@@ -357,11 +398,11 @@ function makeExchangeObservation(observation, role, unitRef, decisionBinding = n
     exchangeResolution: safeEvidence.resolution,
     exchangeContext: safeEvidence.exchange,
     decisionEligibility: {
-      eligibleAtDecision: Boolean(decisionBinding && decisionBinding.strictlyBeforeDecision),
-      reason: decisionBinding ? decisionBinding.eligibilityReason : 'no_validated_event_cursor_binding',
-      eventCursor: decisionBinding ? decisionBinding.eventCursor : null,
-      evidenceRef: decisionBinding ? decisionBinding.evidenceRef : null,
-      evidenceSha256: decisionBinding ? decisionBinding.evidenceSha256 : null
+      eligibleAtDecision: false,
+      reason: 'source_authenticated_per_event_cursor_producer_unavailable',
+      eventCursor: null,
+      evidenceRef: null,
+      evidenceSha256: null
     }
   };
 }
@@ -501,261 +542,6 @@ function makeUnknownAlternative(unitRef, currentProfile) {
   };
 }
 
-function makeCarryForwardAlternative(unitRef, currentProfile, latest, cursorContiguous) {
-  const values = { ...(currentProfile.profileValues || {}) };
-  for (const [field, value] of Object.entries(latest.profileValues)) {
-    if (!Object.prototype.hasOwnProperty.call(values, field)) values[field] = value;
-  }
-  const missing = ENGINE_PROFILE_FIELDS.filter(field => !Object.prototype.hasOwnProperty.call(values, field));
-  return {
-    id: 'conditional-carry-forward-log-' + latest.logId,
-    unitRef,
-    kind: 'conditional_latest_exchange_profile',
-    evidenceClass: 'simulator_assumption',
-    assumption: 'The latest event proven to precede this exclusive decision cursor supplies only fields not already present in the same-response current profile. The event values remain exchange-scoped; carry-forward is a conditional simulation world, not an observed persistent profile or loadout revision.',
-    temporalScope: 'conditional_from_prior_exchange_to_decision_cursor',
-    sourceTemporalScope: 'this_exchange_only',
-    responseBatchContiguous: cursorContiguous,
-    decisionCursor: latest.decisionEligibility.eventCursor,
-    profileValues: values,
-    missingEngineFields: missing,
-    simulatable: missing.length === 0 && cursorContiguous,
-    probability: null,
-    probabilityStatus: 'uncalibrated_not_assigned',
-    evidenceRefs: [latest.evidenceRef],
-    profileEvidenceRevision: sha256({
-      unitRef,
-      logId: latest.logId,
-      profileValues: values,
-      channels: latest.channels,
-      decisionCursor: latest.decisionEligibility.eventCursor
-    })
-  };
-}
-
-function compareDecisionCursors(left, right) {
-  if (left.turnNo !== right.turnNo) return left.turnNo < right.turnNo ? -1 : 1;
-  if (left.actionIndex === null || right.actionIndex === null) return null;
-  if (left.actionIndex !== right.actionIndex) return left.actionIndex < right.actionIndex ? -1 : 1;
-  if (left.eventOrder === null || right.eventOrder === null) return null;
-  if (left.eventOrder !== right.eventOrder) return left.eventOrder < right.eventOrder ? -1 : 1;
-  return 0;
-}
-
-function normalizeEventCursorBindings(bindings, observationBatch, matchId, decisionCursor) {
-  if (!Array.isArray(bindings)) throw new TypeError('eventCursorBindings must be an array');
-  const observationsById = new Map(observationBatch.attackObservations.map(row => [row.logId, row]));
-  const byLogId = new Map();
-  for (const binding of bindings) {
-    if (!isRecord(binding)
-        || binding.source !== 'r541_validated_event_cursor_binding'
-        || String(binding.matchId) !== String(matchId)
-        || !Number.isSafeInteger(binding.logId) || binding.logId < 1
-        || !Number.isSafeInteger(binding.turnNo) || binding.turnNo < 0
-        || !(binding.actionIndex === null || (Number.isSafeInteger(binding.actionIndex) && binding.actionIndex >= 0))
-        || !(binding.eventOrder === null || (Number.isSafeInteger(binding.eventOrder) && binding.eventOrder >= 0))
-        || typeof binding.actorUnitKey !== 'string' || !binding.actorUnitKey.trim()
-        || !['ally', 'enemy'].includes(binding.actorSide)
-        || typeof binding.targetUnitKey !== 'string' || !binding.targetUnitKey.trim()
-        || !['ally', 'enemy'].includes(binding.targetSide)
-        || typeof binding.evidenceRef !== 'string' || !binding.evidenceRef.trim()
-        || typeof binding.evidenceSha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(binding.evidenceSha256)) {
-      throw new TypeError('event cursor binding requires a versioned R541 source, same-match event identity, cursor and evidence digest');
-    }
-    if (binding.turnNo > observationBatch.turnNo) {
-      throw new TypeError('event cursor binding cannot point beyond the same-response state turn');
-    }
-    const observation = observationsById.get(binding.logId);
-    if (!observation || observation.actor.unitKey !== binding.actorUnitKey
-        || observation.actor.side !== binding.actorSide
-        || observation.target.unitKey !== binding.targetUnitKey
-        || observation.target.side !== binding.targetSide) {
-      throw new TypeError('event cursor binding must match the exact R246 actor/target identity for its log');
-    }
-    if (byLogId.has(binding.logId)) {
-      throw new TypeError('event cursor bindings must have unique log IDs');
-    }
-    const eventCursor = {
-      turnNo: binding.turnNo,
-      actionIndex: binding.actionIndex,
-      eventOrder: binding.eventOrder
-    };
-    const evidenceCore = {
-      source: binding.source,
-      matchId: String(matchId),
-      logId: binding.logId,
-      actorUnitKey: binding.actorUnitKey,
-      actorSide: binding.actorSide,
-      targetUnitKey: binding.targetUnitKey,
-      targetSide: binding.targetSide,
-      eventCursor
-    };
-    if (sha256(evidenceCore) !== binding.evidenceSha256.toLowerCase()
-        || binding.evidenceRef !== 'live-response:' + String(matchId) + ':log:' + binding.logId) {
-      throw new TypeError('event cursor binding evidence reference/digest does not match its event identity and cursor');
-    }
-    const order = compareDecisionCursors(eventCursor, decisionCursor);
-    byLogId.set(binding.logId, {
-      source: binding.source,
-      evidenceRef: binding.evidenceRef,
-      evidenceSha256: binding.evidenceSha256.toLowerCase(),
-      eventCursor,
-      strictlyBeforeDecision: order !== null && order < 0,
-      eligibilityReason: order === null ? 'event_order_unknown_or_ambiguous'
-        : order < 0 ? 'validated_prior_to_exclusive_decision_cursor'
-          : order === 0 ? 'same_as_exclusive_decision_cursor' : 'after_exclusive_decision_cursor'
-    });
-  }
-  return byLogId;
-}
-
-function normalizeCurrentActorSkillInventory(observation, {
-  matchId,
-  turnNo,
-  lastLogId,
-  actorUnitKey,
-  actorSide
-}) {
-  if (observation == null) {
-    return {
-      status: 'not_supplied_to_belief_provider',
-      knownness: 'unknown',
-      evidenceClass: 'unknown',
-      source: null,
-      sourcePath: null,
-      inventoryRevision: null,
-      skills: []
-    };
-  }
-  if (!isRecord(observation)
-      || observation.source !== 'r244_normalized_me_skills'
-      || String(observation.matchId) !== String(matchId)
-      || observation.turnNo !== turnNo
-      || observation.lastLogId !== lastLogId
-      || observation.actorUnitKey !== actorUnitKey
-      || observation.actorSide !== actorSide
-      || !Array.isArray(observation.skills)) {
-    throw new TypeError('controlled actor skill inventory must bind the same R244 response, match, turn, log watermark, actor and side');
-  }
-  const skills = observation.skills.map((skill, index) => {
-    if (!isRecord(skill)) {
-      throw new TypeError('normalized controlled actor skill[' + index + '] must be an object');
-    }
-    const readText = field => {
-      const read = ownField(skill, field);
-      if (!read.present || read.status !== 'present'
-          || typeof read.value !== 'string' || !read.value.trim()) {
-        throw new TypeError('normalized controlled actor skill[' + index + '].' + field + ' must be nonempty text');
-      }
-      return read.value;
-    };
-    const readBoolean = field => {
-      const read = ownField(skill, field);
-      if (!read.present || read.status !== 'present' || typeof read.value !== 'boolean') {
-        throw new TypeError('normalized controlled actor skill[' + index + '].' + field + ' must be boolean');
-      }
-      return read.value;
-    };
-    const readNumber = (field, fallbackField, presentField) => {
-      const sourcePresent = ownField(skill.sourceFieldsPresent, presentField);
-      const fallback = readBoolean(fallbackField);
-      const value = ownField(skill, field);
-      if (!sourcePresent.present || sourcePresent.status !== 'present'
-          || typeof sourcePresent.value !== 'boolean') {
-        throw new TypeError('normalized controlled actor skill[' + index + '].sourceFieldsPresent.' + presentField + ' must be boolean');
-      }
-      if (!sourcePresent.value || fallback) {
-        return {
-          value: null,
-          knownness: fallback ? 'normalized_fallback_not_source_value' : 'source_field_absent'
-        };
-      }
-      if (!value.present || value.status !== 'present'
-          || typeof value.value !== 'number' || !Number.isFinite(value.value) || value.value < 0) {
-        return { value: null, knownness: 'malformed_normalized_number' };
-      }
-      return { value: value.value, knownness: value.value === 0 ? 'observed_numeric_zero' : 'observed_numeric' };
-    };
-    const id = readText('id');
-    const name = readText('name');
-    const targetType = readText('targetType');
-    const panel = readText('panel');
-    const sourceFields = ownField(skill, 'sourceFieldsPresent');
-    if (!sourceFields.present || sourceFields.status !== 'present' || !isRecord(sourceFields.value)) {
-      throw new TypeError('normalized controlled actor skill[' + index + '].sourceFieldsPresent is required');
-    }
-    const requiresFullResourcePresent = ownField(sourceFields.value, 'requires_full_resource');
-    const requiresFullResource = ownField(skill, 'requiresFullResource');
-    const advancedSkillPresent = ownField(sourceFields.value, 'advanced_skill_id');
-    const advancedSkillId = ownField(skill, 'advancedSkillId');
-    const isAdvanced = ownField(skill, 'isAdvanced');
-    if (!requiresFullResourcePresent.present || requiresFullResourcePresent.status !== 'present'
-        || typeof requiresFullResourcePresent.value !== 'boolean'
-        || !advancedSkillPresent.present || advancedSkillPresent.status !== 'present'
-        || typeof advancedSkillPresent.value !== 'boolean'
-        || !isAdvanced.present || isAdvanced.status !== 'present' || typeof isAdvanced.value !== 'boolean') {
-      throw new TypeError('normalized controlled actor skill optional-field knownness flags are malformed');
-    }
-    const advancedSkillValue = advancedSkillPresent.value && advancedSkillId.present
-        && advancedSkillId.status === 'present' && typeof advancedSkillId.value === 'number'
-        && Number.isFinite(advancedSkillId.value)
-      ? advancedSkillId.value : null;
-    const sourceFieldsPresent = {};
-    for (const field of ['id', 'name', 'target', 'cost', 'resource_cost',
-      'requires_full_resource', 'advanced_skill_id']) {
-      const read = ownField(sourceFields.value, field);
-      sourceFieldsPresent[field] = read.present && read.status === 'present'
-        && typeof read.value === 'boolean' ? read.value : false;
-    }
-    return {
-      index,
-      id,
-      name,
-      targetType,
-      panel,
-      tokenCost: readNumber('tokenCost', 'tokenCostFallbackApplied', 'cost'),
-      resourceCost: readNumber('resourceCost', 'resourceCostFallbackApplied', 'resource_cost'),
-      requiresFullResource: requiresFullResourcePresent.value
-        ? (requiresFullResource.present && requiresFullResource.status === 'present'
-            && typeof requiresFullResource.value === 'boolean'
-          ? { value: requiresFullResource.value, knownness: 'observed_boolean' }
-          : { value: null, knownness: 'malformed_normalized_boolean' })
-        : { value: null, knownness: 'source_field_absent' },
-      advancedSkillId: {
-        value: advancedSkillValue,
-        knownness: advancedSkillValue === null
-          ? advancedSkillPresent.value ? 'malformed_or_missing_normalized_value' : 'source_field_absent'
-          : 'observed_numeric'
-      },
-      isAdvanced: { value: isAdvanced.value, knownness: 'derived_from_current_skill_identity' },
-      sourceFieldsPresent
-    };
-  });
-  const safeEnvelope = {
-    source: observation.source,
-    matchId: String(matchId),
-    turnNo,
-    lastLogId,
-    actorUnitKey,
-    actorSide,
-    skills
-  };
-  return {
-    status: skills.length === 0 ? 'observed_empty' : 'observed_nonempty',
-    knownness: skills.length === 0 ? 'observed_empty' : 'observed_inventory',
-    evidenceClass: 'observed_context',
-    source: 'pvp_battle_state.php',
-    sourcePath: 'me.skills',
-    temporalScope: 'current_same_response_actor_inventory',
-    matchId: String(matchId),
-    turnNo,
-    observedAtLogId: lastLogId,
-    actorRef: actorSide + ':' + actorUnitKey,
-    inventoryRevision: sha256(safeEnvelope),
-    skills
-  };
-}
-
 function buildActorRuntimeState({
   unit,
   identity,
@@ -763,8 +549,7 @@ function buildActorRuntimeState({
   matchId,
   observationBatch,
   batchCursor,
-  rosterByKey,
-  decisionBindings
+  rosterByKey
 }) {
   const publicState = projectCurrentPublicState(unit);
   const currentPrivateProfile = makeCurrentPrivateProfile(unit, identity.ref, matchId, observationBatch);
@@ -791,27 +576,22 @@ function buildActorRuntimeState({
       if (!actorIdentity || actorIdentity.identity.ref !== identity.ref) {
         unmatchedObservationRefs.push('live-response:' + matchId + ':log:' + observation.logId);
       } else {
-        observations.push(makeExchangeObservation(observation, 'actor', identity.ref,
-          decisionBindings.get(observation.logId) || null));
+        observations.push(makeExchangeObservation(observation, 'actor', identity.ref));
       }
     }
     if (String(target?.side) === identity.side && String(target?.unitKey) === identity.unitKey) {
       if (!targetIdentity || targetIdentity.identity.ref !== identity.ref) {
         unmatchedObservationRefs.push('live-response:' + matchId + ':log:' + observation.logId);
       } else {
-        observations.push(makeExchangeObservation(observation, 'target', identity.ref,
-          decisionBindings.get(observation.logId) || null));
+        observations.push(makeExchangeObservation(observation, 'target', identity.ref));
       }
     }
   }
   observations.sort((a, b) => a.logId - b.logId || a.role.localeCompare(b.role));
-  const eligible = observations.filter(row => row.decisionEligibility.eligibleAtDecision);
-  const latestEligible = eligible.length ? eligible[eligible.length - 1] : null;
+  // R246 log IDs and response watermarks do not authenticate the exclusive
+  // action/event cursor. Keep formula snapshots historical-only.
+  const eligible = [];
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile)];
-  if (latestEligible && currentPrivateProfile.missingEngineFields.length > 0) {
-    latentAlternatives.push(makeCarryForwardAlternative(
-      identity.ref, currentPrivateProfile, latestEligible, batchCursor.contiguous));
-  }
   const evidenceRefs = observations.map(row => row.evidenceRef);
   if (currentPrivateProfile.profileEvidenceRevision) evidenceRefs.push('current-roster:' + identity.ref);
   const profileEvidenceRevision = sha256({
@@ -993,7 +773,8 @@ function buildOpponentRuntimeStateBelief({
   decisionCursor,
   currentViewerBinding,
   observationBatch,
-  eventCursorBindings = [],
+  decisionPointIdentity = null,
+  eventCursorBindings = null,
   providerSourceSha256,
   maxWorlds = 256
 } = {}) {
@@ -1007,8 +788,9 @@ function buildOpponentRuntimeStateBelief({
   }
   const batchCursor = validateObservationBatch(observationBatch, matchId);
   const cursor = normalizeDecisionCursor(decisionCursor, observationBatch.turnNo);
-  const decisionBindings = normalizeEventCursorBindings(
-    eventCursorBindings, observationBatch, matchId, cursor);
+  if (eventCursorBindings !== null) {
+    throw new TypeError('caller-supplied per-event cursor bindings are not trusted; no source-authenticated event cursor producer exists');
+  }
 
   if (!isRecord(currentViewerBinding)
       || currentViewerBinding.currentViewerTurnVerified !== true
@@ -1021,6 +803,12 @@ function buildOpponentRuntimeStateBelief({
       || !['ally', 'enemy'].includes(viewerSide)) {
     throw new TypeError('currentViewerBinding requires its same-response unitKey and side');
   }
+  if (decisionPointIdentity != null && (!Number.isSafeInteger(cursor.actionIndex)
+      || cursor.actionIndex < 0 || !Number.isSafeInteger(cursor.eventOrder) || cursor.eventOrder < 0)) {
+    throw new TypeError('R558 decision-point identity requires an exact non-null actionIndex and eventOrder');
+  }
+  const normalizedDecisionPointIdentity = validateDecisionPointIdentity(
+    decisionPointIdentity, currentViewerBinding, cursor);
 
   const rosterByKey = new Map();
   const refs = new Set();
@@ -1055,8 +843,7 @@ function buildOpponentRuntimeStateBelief({
     matchId,
     observationBatch,
     batchCursor,
-    rosterByKey,
-    decisionBindings
+    rosterByKey
   });
   controlledActor.actorSkillInventory = actorSkillInventory;
   const opponents = rosterUnits
@@ -1069,8 +856,7 @@ function buildOpponentRuntimeStateBelief({
       matchId,
       observationBatch,
       batchCursor,
-      rosterByKey,
-      decisionBindings
+      rosterByKey
     }));
 
   const providerIdentity = {
@@ -1120,12 +906,7 @@ function buildOpponentRuntimeStateBelief({
         evidenceSha256: row.evidenceSha256
       }))
     })),
-    eventCursorBindings: [...decisionBindings.entries()].map(([logId, binding]) => ({
-      logId,
-      eventCursor: binding.eventCursor,
-      strictlyBeforeDecision: binding.strictlyBeforeDecision,
-      evidenceSha256: binding.evidenceSha256
-    }))
+    decisionTimeExchangeEligibility: 'disabled_without_source_authenticated_event_cursor_producer'
   };
   const evidenceSha256 = sha256(evidenceProjection);
   const decisionCursorSha256 = sha256(cursor);
