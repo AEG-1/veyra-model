@@ -101,4 +101,4 @@ assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
   featureNames
 }), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_RECEIPT_DUPLICATE');
 
-process.stdout.write('R419 continuation model-selection partition and cluster-weighted scoring contract passed\\n');
+process.stdout.write('R419 continuation model-selection partition and cluster-weighted scoring contract passed\n');
