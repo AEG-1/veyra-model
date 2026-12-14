@@ -496,6 +496,17 @@ const partialMatrix = inference.evaluateWprBeliefProjection({
 assert.equal(partialMatrix.worldPolicyGridComplete, true);
 assert.equal(partialMatrix.worldInventory.complete, false,
   'a complete policy grid over enumerated worlds must not imply complete state-world enumeration');
+const inconsistentWorldInventory = structuredClone(partialWorldInventory);
+inconsistentWorldInventory.coverage.worldsOmitted = 0;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: inconsistentWorldInventory,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_WORLD_COVERAGE_INVALID',
+'world inventory omission count must reconcile to the theoretical and emitted world counts');
 
 assert.throws(() => inference.evaluateWprBeliefProjection({
   featureProjection: beliefProjection,
