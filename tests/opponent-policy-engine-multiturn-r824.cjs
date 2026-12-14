@@ -311,6 +311,139 @@ assert.notEqual(
 );
 
 
+const engineActorRefs = [];
+const gameManagedActorRefs = [];
+function engineActorPolicyFactory() {
+  let selections = 0;
+  return {
+    id: 'r824-engine-controlled-actor-selector',
+    version: 'synthetic-engine-policy-v1',
+    configSha256: DIGEST('e'),
+    selectAction(input) {
+      const actorRef = input?.observation?.perspective?.actorRef;
+      engineActorRefs.push(actorRef);
+      if (actorRef !== 'self:1') {
+        throw new Error('R377 Engine component received a non-designated teammate actor');
+      }
+      if (!Array.isArray(input.candidates) || input.candidates.length === 0) {
+        throw new Error('R377 Engine component requires the current nonempty candidate set');
+      }
+      selections += 1;
+      return input.candidates[input.candidates.length - 1].handle;
+    },
+    snapshotState() {
+      return { selections };
+    },
+    restoreState(snapshot) {
+      assert.ok(Number.isSafeInteger(snapshot.selections));
+      selections = snapshot.selections;
+    }
+  };
+}
+function trackedGameManagedPolicyFactory(descriptor) {
+  return () => {
+    const delegate = descriptor.createPolicy();
+    assert.equal(typeof delegate.selectAction, 'function');
+    assert.equal(typeof delegate.snapshotState, 'function');
+    assert.equal(typeof delegate.restoreState, 'function');
+    return {
+      id: delegate.id,
+      version: delegate.version,
+      configSha256: delegate.configSha256,
+      selectAction(input) {
+        const actorRef = input?.observation?.perspective?.actorRef;
+        gameManagedActorRefs.push(actorRef);
+        if (!actorRef || actorRef === 'self:1') {
+          throw new Error('R377 game-managed component received the Engine-designated actor');
+        }
+        return delegate.selectAction(input);
+      },
+      snapshotState() {
+        return delegate.snapshotState();
+      },
+      restoreState(snapshot) {
+        return delegate.restoreState(snapshot);
+      }
+    };
+  };
+}
+const r377LowGameManaged = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r377-game-managed-low-health',
+  version: 'r376-synthetic-game-managed-v1',
+  seed: 82431,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+});
+const r377HighGameManaged = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r377-game-managed-high-health',
+  version: 'r376-synthetic-game-managed-v1',
+  seed: 82432,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_high' }
+});
+const hybridPolicies = [
+  Ensemble.createR377OpponentPolicyDescriptor({
+    id: 'r824-r377-engine-plus-low-health-teammates',
+    version: 'r377-synthetic-5v5-v1',
+    engineActorRef: 'self:1',
+    rosterSize: 5,
+    enginePolicyFactory: engineActorPolicyFactory,
+    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(r377LowGameManaged)
+  }),
+  Ensemble.createR377OpponentPolicyDescriptor({
+    id: 'r824-r377-engine-plus-high-health-teammates',
+    version: 'r377-synthetic-5v5-v1',
+    engineActorRef: 'self:1',
+    rosterSize: 5,
+    enginePolicyFactory: engineActorPolicyFactory,
+    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(r377HighGameManaged)
+  })
+];
+const hybridResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: hybridPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256
+});
+assert.equal(hybridResult.evaluation.worldCells.length, 4);
+assert.equal(hybridResult.evaluation.coverage.gridComplete, true);
+assert.ok(hybridResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === rootCandidates.length
+    && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
+), 'R377 hybrid policies must preserve the full forced-root candidate set through terminal continuations');
+assert.ok(engineActorRefs.length > 0 && engineActorRefs.every(actorRef => actorRef === 'self:1'),
+  'R377 must route only its designated self:1 actor through the Engine component');
+assert.ok(gameManagedActorRefs.length > 0
+  && gameManagedActorRefs.every(actorRef => /^self:[2-5]$/.test(actorRef)),
+  'R377 must route other same-side actors through the independent game-managed component');
+const lowHybridCell = hybridResult.evaluation.worldCells.find(cell =>
+  cell.worldId === 'r824-opponent-state-standard'
+    && cell.opponentPolicyIdentity.id === 'r824-r377-engine-plus-low-health-teammates');
+const highHybridCell = hybridResult.evaluation.worldCells.find(cell =>
+  cell.worldId === 'r824-opponent-state-standard'
+    && cell.opponentPolicyIdentity.id === 'r824-r377-engine-plus-high-health-teammates');
+assert.ok(lowHybridCell && highHybridCell);
+assert.notEqual(
+  lowHybridCell.candidateOutcomes[0].trajectorySha256,
+  highHybridCell.candidateOutcomes[0].trajectorySha256,
+  'R377 teammate policy profiles must produce different multi-turn Engine trajectories for the same forced root action'
+);
+const hybridReceipts = hybridResult.evaluation.worldCells.flatMap(cell =>
+  cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
+assert.ok(hybridReceipts.length > 0);
+assert.ok(hybridReceipts.every(receipt =>
+  Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
+    && receipt.opponentPolicyIdentity.id.startsWith('r824-r377-')
+));
+
 const stressScenarios = Array.from({ length: 32 }, (_unused, index) =>
   makeScenario(
     'r824-stress-world-' + String(index + 1).padStart(2, '0'),
