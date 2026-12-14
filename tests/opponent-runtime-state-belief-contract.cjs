@@ -660,6 +660,66 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(bounded.worldCoverage.omittedCount, 0);
 }
 
+// The R244 turn-owner capability is a normalizer-owned WeakMap entry, not a
+// caller-asserted source string or Boolean. It is required even when the
+// optional me.skills sidecar is not part of this belief.
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const currentViewerBinding = makeCurrentViewerBinding(source, { includeSkillInventory: false });
+  const base = {
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding,
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  };
+  const { r244NormalizedState: _unboundState, ...callerOnlyBinding } = currentViewerBinding;
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    ...base, currentViewerBinding: callerOnlyBinding
+  }), /normalizer-owned R244 current-viewer capability/);
+
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    ...base,
+    currentViewerBinding: {
+      ...currentViewerBinding,
+      unitKey: 'enemy-key-1',
+      side: 'enemy',
+      actorId: 'game-client:enemy:1'
+    }
+  }), /caller currentViewerBinding.unitKey must match/);
+
+  const copiedState = structuredClone(currentViewerBinding.r244NormalizedState);
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    ...base,
+    currentViewerBinding: {
+      ...currentViewerBinding,
+      r244NormalizedState: copiedState
+    }
+  }), /normalizer-owned R244 current-viewer capability/);
+
+  const mutableState = currentViewerBinding.r244NormalizedState;
+  const originalTurnKey = mutableState.turn.key;
+  const originalTurnSide = mutableState.turn.side;
+  mutableState.turn.key = 'enemy-key-1';
+  mutableState.turn.side = 'enemy';
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    ...base,
+    currentViewerBinding: {
+      ...currentViewerBinding,
+      unitKey: 'enemy-key-1',
+      side: 'enemy',
+      actorId: 'game-client:enemy:1'
+    }
+  }), /caller currentViewerBinding.unitKey must match/);
+  // The normalizer's private immutable capability remains authoritative even
+  // if a consumer mutates its public normalized projection after normalization.
+  const originalOwnerBelief = buildOpponentRuntimeStateBelief(base);
+  assert.equal(originalOwnerBelief.controlledActor.unitKey, 'ally-key-1');
+  mutableState.turn.key = originalTurnKey;
+  mutableState.turn.side = originalTurnSide;
+}
+
 {
   const source = payload();
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 2 });
