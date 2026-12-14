@@ -1233,10 +1233,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const accessorPoisonSource = payload();
   const accessorPoisonEnemy = accessorPoisonSource.teams.enemy.players_by_num['1'];
   Object.assign(accessorPoisonEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
-  Object.defineProperty(accessorPoisonEnemy, 'poisonTurns', {
+  const accessorPoisonPrototype = Object.create(Object.getPrototypeOf(accessorPoisonEnemy));
+  Object.defineProperty(accessorPoisonPrototype, 'poisonTurns', {
     enumerable: true, configurable: true,
     get() { poisonGetterCalls += 1; return 9; }
   });
+  Object.setPrototypeOf(accessorPoisonEnemy, accessorPoisonPrototype);
   const accessorPoison = makeBelief(accessorPoisonSource)
     .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
   assert.equal(poisonGetterCalls, 0, 'R246 descriptor inspection must never invoke status accessors');
@@ -1248,10 +1250,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const accessorBleedSource = payload();
   const accessorBleedEnemy = accessorBleedSource.teams.enemy.players_by_num['1'];
   Object.assign(accessorBleedEnemy, { poisonTurns: 1, poisoned: true, bleedStacks: 1 });
-  Object.defineProperty(accessorBleedEnemy, 'bleedTurns', {
+  const accessorBleedPrototype = Object.create(Object.getPrototypeOf(accessorBleedEnemy));
+  Object.defineProperty(accessorBleedPrototype, 'bleedTurns', {
     enumerable: true, configurable: true,
     get() { bleedGetterCalls += 1; return 2; }
   });
+  Object.setPrototypeOf(accessorBleedEnemy, accessorBleedPrototype);
   const accessorBleed = makeBelief(accessorBleedSource)
     .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
   assert.equal(bleedGetterCalls, 0, 'R246 descriptor inspection must never invoke status accessors');
