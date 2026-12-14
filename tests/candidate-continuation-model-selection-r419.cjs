@@ -18,6 +18,10 @@ assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
 ), [0.5, 0, 0, 0],
 'state-only ablation removes recent history, last-action and sequence-interaction inputs');
 assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, 0.25, 1, 0.1], projectionNames, 'sequence_only_ablation_v1'
+), [0, 0.25, 1, 0.1],
+'sequence-only ablation isolates recent history, last-action and temporal interaction inputs');
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
   [0.5, -0.25], ['self_hp_fraction', 'recent_incoming_damage_momentum_norm'],
   'identity_plus_elementwise_squares_v1'
 ), [0.5, -0.25, 0.25, 0.0625],
