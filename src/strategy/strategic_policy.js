@@ -2449,7 +2449,18 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
   if (!Number.isSafeInteger(point.candidateCount) || point.candidateCount < 1 || point.candidateCount > 512) {
     throw new TypeError('multiWorldEvaluation.decisionPoint.candidateCount must be an integer in [1,512]');
   }
-  if (isReceiptV3) {
+  const v3ClaimsIssuedContinuationReceipts = isReceiptV3
+    && Number.isSafeInteger(evaluation.continuationReceiptCoverage?.issuedReceiptCount)
+    && evaluation.continuationReceiptCoverage.issuedReceiptCount > 0;
+  const v3CarriesContinuationReceipt = isReceiptV3
+    && Array.isArray(evaluation.worldCells)
+    && evaluation.worldCells.some(cell => Array.isArray(cell?.candidateOutcomes)
+      && cell.candidateOutcomes.some(outcome =>
+        outcome?.continuationReceipt !== null && outcome?.continuationReceipt !== undefined));
+  // Diagnostic v3 grids can legitimately report only unavailable receipts and
+  // remain useful for terminal-utility ranking. Bind the exact candidate array
+  // whenever a real receipt is present or the coverage envelope claims one.
+  if (isReceiptV3 && (v3ClaimsIssuedContinuationReceipts || v3CarriesContinuationReceipt)) {
     if (!Array.isArray(verifiedRootActions)
         || verifiedRootActions.length !== point.candidateCount) {
       const error = new Error('R558 v3 receipt validation requires the exact caller-supplied ordered root candidate set');
