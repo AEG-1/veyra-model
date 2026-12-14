@@ -433,12 +433,15 @@ function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
   };
 }
 let exchangeFeatureRowsDeliveredToProvider = 0;
+let decisionIneligibleFeatureRowsDeliveredToProvider = 0;
 let featureProviderInvocationCount = 0;
 function featureProvider(observation) {
   featureProviderInvocationCount += 1;
   if (Array.isArray(observation.features)) {
     exchangeFeatureRowsDeliveredToProvider += observation.features.filter(row =>
       /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
+    decisionIneligibleFeatureRowsDeliveredToProvider += observation.features.filter(row =>
+      row.decisionEligible === false).length;
     return Object.fromEntries(observation.features.map(row => [row.field, row.value]));
   }
   return observation.features;
@@ -1072,7 +1075,7 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 const beliefProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.5.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
@@ -1120,25 +1123,25 @@ const beliefProjection = {
   })
 };
 
-// v1.4 is retired: only the current #823 v1.5 projection contract is
+// v1.5 is retired: only the current #823 v1.6 projection contract is
 // consumable. This synthetic receipt exercises schema admission only; it does
 // not assert that the live producer has an authenticated decision cursor.
 const legacyBeliefProjection = {
   ...beliefProjection,
-  schema: 'veyra.opponent_runtime_state_features.v1.4.0'
+  schema: 'veyra.opponent_runtime_state_features.v1.5.0'
 };
 assert.throws(() => inference.evaluateWprBeliefProjection({
   featureProjection: legacyBeliefProjection,
   modelBundles: [
     {
-      id: 'legacy-v1.4-opponent-a',
+      id: 'legacy-v1.5-opponent-a',
       boundModel: boundA.boundModel,
       featureProvider,
       featureProviderIdentity: providerIdentity,
       featureProviderIdentitySha256: providerIdentitySha256
     },
     {
-      id: 'legacy-v1.4-opponent-b',
+      id: 'legacy-v1.5-opponent-b',
       boundModel: boundB.boundModel,
       featureProvider,
       featureProviderIdentity: providerIdentity,
@@ -1147,7 +1150,7 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   ],
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
-'WPR inference rejects the retired #823 v1.4 projection schema');
+'WPR inference rejects the retired #823 v1.5 projection schema');
 
 const projectedMatrix = inference.evaluateWprBeliefProjection({
   featureProjection: beliefProjection,
@@ -1409,6 +1412,56 @@ assert.equal(exchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsInc
 assert.equal(exchangeFeatureRowsDeliveredToProvider, 0,
   'diagnostic exchange-scoped fields must be stripped before invoking any model feature provider');
 
+const conditionalProfileLeak = structuredClone(beliefProjection);
+conditionalProfileLeak.worldObservations[0].features.push({
+  actorRef: 'enemy:1',
+  actorRole: 'opponent',
+  field: 'latent_profile.conditional-latest-exchange-profile',
+  value: null,
+  knownness: 'conditional_hypothesis',
+  evidenceClass: 'simulator_assumption',
+  temporalScope: 'conditional_composite_exchange_profile',
+  decisionEligible: false,
+  profileValues: { attackCore: 80, defenseCore: 44 },
+  missingEngineFields: ['petAttackContribution'],
+  alternativeKind: 'conditional_latest_exchange_profile',
+  sourceEventChronologyAuthenticated: false,
+  probability: null,
+  probabilityStatus: 'uncalibrated_not_assigned'
+});
+const conditionalProfileResult = inference.evaluateWprBeliefProjection({
+  featureProjection: conditionalProfileLeak,
+  modelBundles: [
+    { id: 'conditional-profile-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'conditional-profile-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(conditionalProfileResult.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 1);
+assert.equal(conditionalProfileResult.decisionEligibility.decisionIneligibleFeatureRowsIncludedInPredictions, false);
+assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider, 0,
+  'conditional exchange-derived profile hypotheses must be removed before any trained WPR feature provider');
+
+const malformedDecisionEligibility = structuredClone(beliefProjection);
+malformedDecisionEligibility.worldObservations[0].features.push({
+  field: 'latent_profile.malformed-decision-eligibility',
+  value: 1,
+  decisionEligible: 'false'
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: malformedDecisionEligibility,
+  modelBundles: [
+    { id: 'malformed-eligibility-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'malformed-eligibility-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'non-Boolean decisionEligible feature flags must fail closed');
+
 const partialWorldInventory = structuredClone(beliefProjection);
 partialWorldInventory.coverage = {
   worldCount: 2,
@@ -1516,7 +1569,7 @@ for (let index = 0; index < 32; index++) {
   });
 }
 const scaleProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.5.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.6.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
