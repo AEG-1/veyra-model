@@ -51,8 +51,8 @@
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
-        "bytes": 1564038,
-        "sha256": "c1eee02a6c748333feef1b3364e6fe633fe1a6169ad54a67a87c549baa42b8b5",
+        "bytes": 1564317,
+        "sha256": "09616217bf68a3f24573f74d51a6f5e19230d48eb4c351271175a51fb31779df",
         "format": "browser_iife",
         "nodeBuiltins": false,
         "trainingPipelineIncluded": false,
