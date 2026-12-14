@@ -922,7 +922,7 @@ function evaluateWprBeliefProjection({
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
     if (observation.features.some(row =>
-      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')) {
+      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')) {
       fail('exchange-scoped formula observations are not decision-eligible without a source-authenticated event cursor',
         'WPR_RUNTIME_DECISION_FEATURE_LEAKAGE');
     }
