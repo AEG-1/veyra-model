@@ -992,6 +992,21 @@ assertAegisOverkillFailsAtomically(
   assert.equal(simultaneous.reconciled, true);
   assert.equal(simultaneousPair.recipient.alive, false);
   assert.equal(simultaneousPair.protector.alive, false);
+
+  const bothOverCapPair = makeRedirectPair({
+    recipientHp: 1, protectorHp: 1, recipientShield: 0, protectorShield: 0
+  });
+  const bothOverCap = SourceEffects.applyAegisInterventionRedirect(
+    bothOverCapPair.recipient, bothOverCapPair.protector, 11,
+    { overkillPolicy: 'redistribute_overflow_to_other_participant' }
+  );
+  assert.equal(bothOverCap.reallocatedToRecipient, 0,
+    'an already-over-cap recipient has no remaining capacity to receive protector overflow');
+  assert.equal(bothOverCap.reallocatedToProtector, 0,
+    'an already-over-cap protector has no remaining capacity to receive recipient overflow');
+  assert.equal(bothOverCap.recipientResult.dealt, 1);
+  assert.equal(bothOverCap.protectorResult.dealt, 1);
+  assert.equal(bothOverCap.wastedDamage, 9);
 }
 
 {
