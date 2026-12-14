@@ -414,7 +414,36 @@ try {
     assert.equal(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
       candidateHandle: receipt.rootCandidate.candidateHandle,
       rootActionSha256: receipt.rootCandidate.actionSha256,
-      sourceWorldId: receipt.sourceWorldIdentity.worldId
+      rootActionExecutionKey: receipt.rootCandidate.executionKey,
+      rootActionExecutionEventSha256: receipt.rootCandidate.executionEvent.eventSha256,
+      rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
+      sourceWorldId: receipt.sourceWorldIdentity.worldId,
+      sourceWorldStateSha256: receipt.sourceWorldIdentity.worldStateSha256,
+      knownnessSha256: receipt.sourceWorldIdentity.knownnessSha256,
+      sourceWorldIdentity: receipt.sourceWorldIdentity,
+      beliefProviderIdentity: receipt.sourceWorldIdentity.beliefProviderIdentity,
+      scenarioMaterializationIdentity: receipt.sourceWorldIdentity.scenarioMaterializationIdentity,
+      rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
+      rootDecisionPointSha256: runner.hashJson(receipt.rootDecisionPointIdentity),
+      opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+      simulatorIdentity: receipt.simulatorIdentity,
+      rolloutConfiguration: receipt.rolloutConfiguration,
+      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+      utilityEvaluatorIdentity: receipt.utilityEvaluatorIdentity,
+      trajectorySha256: receipt.trajectorySha256,
+      trajectoryEventCount: receipt.trajectoryEventCount,
+      terminalStateSha256: receipt.terminalStateSha256,
+      continuationDecisionPointIdentity: receipt.continuation.decisionPointIdentity,
+      continuationCursor: receipt.continuation.cursor,
+      continuationStateSha256: receipt.continuation.stateSha256,
+      continuationObservationSha256: receipt.continuation.observationSha256,
+      continuationObservation: receipt.continuation.observation,
+      continuationLegalCandidateSetSha256: receipt.continuation.legalCandidateSetSha256,
+      continuationLegalCandidateCount: receipt.continuation.legalCandidateCount,
+      continuationPrefixEventCount: receipt.continuation.prefixEventCount,
+      continuationPrefixSha256: receipt.continuation.prefixSha256,
+      featureCutoff: receipt.continuation.featureCutoff,
+      postDecisionOutcomeIncluded: receipt.continuation.postDecisionOutcomeIncluded
     }), receipt);
   }
   const authenticReceipt = issuedReceipts[0];
@@ -424,6 +453,10 @@ try {
   assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
     candidateHandle: 'candidate:forged'
   }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH');
+  assert.throws(() => Ensemble.validateSimulatorCreatedContinuationReceipt(authenticReceipt, {
+    continuationStateSha256: DIGEST('9')
+  }), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+  'the consumer validator must bind the actual later pre-action state');
   assert.equal(result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
     issuedReceipts.length);
   assert.equal(result.evaluation.continuationReceiptCoverage.complete, false,
