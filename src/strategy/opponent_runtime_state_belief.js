@@ -600,11 +600,20 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
 
 function fieldKnownnessForDigest(knownness) {
   if (typeof knownness !== 'string') return 'field_knownness_not_observed';
-  if (knownness === 'observed_numeric_zero' || knownness === 'observed_numeric_positive') {
-    return 'observed_numeric';
+  if ([
+    'observed_numeric_zero', 'observed_numeric_positive', 'number_zero', 'number_positive'
+  ].includes(knownness)) return 'observed_numeric';
+  if ([
+    'observed_boolean_true', 'observed_boolean_false', 'boolean_true', 'boolean_false'
+  ].includes(knownness)) return 'observed_boolean';
+  if (knownness === 'empty_string' || knownness === 'nonempty_string') {
+    return 'observed_string';
   }
-  if (knownness === 'observed_boolean_true' || knownness === 'observed_boolean_false') {
-    return 'observed_boolean';
+  if (knownness === 'empty_array' || knownness === 'nonempty_array') {
+    return 'observed_array';
+  }
+  if (knownness === 'empty_object' || knownness === 'nonempty_object') {
+    return 'observed_object';
   }
   // Preserve malformed/absent/inherited/accessor/reflection categories. Exact
   // values remain in world/evidence state, not in the knownness digest.
