@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const os = require('node:os');
 const { performance } = require('node:perf_hooks');
 const Quality = require('../training/evaluation/strategic_multiworld_quality.js');
 
@@ -312,10 +313,13 @@ function runProbe(name, dimensions, repetitions) {
   const { input, workload } = makeWorkload(dimensions);
   const evaluate = () => Quality.evaluateStrategicMultiWorldQuality(input);
 
-  for (let index = 0; index < 3; index += 1) evaluate();
+  const warmupRepetitions = 3;
+  for (let index = 0; index < warmupRepetitions; index += 1) evaluate();
 
   const memoryBefore = process.memoryUsage();
   let maximumObservedHeapUsed = memoryBefore.heapUsed;
+  let maximumObservedRssBytes = memoryBefore.rss;
+  const cpuBefore = process.cpuUsage();
   const samplesMs = [];
 
   for (let index = 0; index < repetitions; index += 1) {
@@ -332,9 +336,14 @@ function runProbe(name, dimensions, repetitions) {
     assert.equal(result.grid.candidateCount, workload.candidateCount);
     assert.equal(result.comparisonEvaluations.evaluators.length, 2);
     assert.equal(result.liveSubmissionAuthorized, false);
-    maximumObservedHeapUsed = Math.max(maximumObservedHeapUsed, process.memoryUsage().heapUsed);
+    const memorySample = process.memoryUsage();
+    maximumObservedHeapUsed = Math.max(maximumObservedHeapUsed, memorySample.heapUsed);
+    maximumObservedRssBytes = Math.max(maximumObservedRssBytes, memorySample.rss);
   }
 
+  const cpuDelta = process.cpuUsage(cpuBefore);
+  const cpuTotalMs = (cpuDelta.user + cpuDelta.system) / 1000;
+  const meanLatencyMs = samplesMs.reduce((sum, value) => sum + value, 0) / samplesMs.length;
   const memoryAfter = process.memoryUsage();
   const medianMs = nearestRank(samplesMs, 0.50);
   const gridRows = workload.cellCount * workload.candidateCount;
@@ -342,6 +351,13 @@ function runProbe(name, dimensions, repetitions) {
     probe: name,
     evidenceClass: 'synthetic_capacity_diagnostic_not_product_evidence',
     measurementPath: 'Quality.evaluateStrategicMultiWorldQuality only',
+    environment: {
+      nodeVersion: process.version,
+      platform: process.platform,
+      architecture: process.arch,
+      availableParallelism: typeof os.availableParallelism === 'function'
+        ? os.availableParallelism() : os.cpus().length
+    },
     workload: {
       ...workload,
       synthetic: true,
@@ -364,12 +380,20 @@ function runProbe(name, dimensions, repetitions) {
       ablation: input.comparisonEvaluations[1].id,
       opponentPolicyCount: workload.policyCount
     },
+    warmupRepetitions,
     repetitions,
     latencyMs: {
       p50: Number(nearestRank(samplesMs, 0.50).toFixed(3)),
       p95: Number(nearestRank(samplesMs, 0.95).toFixed(3)),
       p99: Number(nearestRank(samplesMs, 0.99).toFixed(3)),
+      mean: Number(meanLatencyMs.toFixed(3)),
       maximum: Number(Math.max(...samplesMs).toFixed(3))
+    },
+    cpuMs: {
+      user: Number((cpuDelta.user / 1000).toFixed(3)),
+      system: Number((cpuDelta.system / 1000).toFixed(3)),
+      total: Number(cpuTotalMs.toFixed(3)),
+      meanPerEvaluation: Number((cpuTotalMs / repetitions).toFixed(3))
     },
     throughputAtP50: {
       completeGridCellsPerSecond: Math.round(workload.cellCount * 1000 / medianMs),
@@ -383,7 +407,8 @@ function runProbe(name, dimensions, repetitions) {
       heapUsedBefore: memoryBefore.heapUsed,
       heapUsedAfter: memoryAfter.heapUsed,
       heapUsedDelta: memoryAfter.heapUsed - memoryBefore.heapUsed,
-      maximumObservedHeapUsed
+      maximumObservedHeapUsed,
+      maximumObservedRssBytes
     },
     qualificationBoundary: 'no simulator rollout generation, WPR inference, live data, product latency budget or quality qualification'
   };
