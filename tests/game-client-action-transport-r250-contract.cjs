@@ -5812,22 +5812,8 @@ async function main() {
         currentRoster: sourcePresentRoster,
         decisionModule: LiveHypothesisDecision
       });
-      assert.ok(sourcePresentHypotheses,
-        'the unresolved Party AP roster remains visible even when Poison duration hypotheses are suppressed');
-      assert.equal(sourcePresentHypotheses.coverage.hypothesisGroupCount, 0,
-        'source-present Poison state must not generate event-duration alternatives');
-      assert.equal(sourcePresentHypotheses.coverage.generatedScenarioCount, 1);
-      assert.equal(sourcePresentHypotheses.coverage.mechanicCoverageComplete, false);
-      assert.deepEqual(sourcePresentHypotheses.coverage.unmodeledMechanics.map(row =>
-        [row.mechanic, row.disposition, row.eventLogIds]), [
-        ['Party AP reapplication', 'current_roster_baseline_unresolved', []]
-      ]);
-      const preservedPoisonRecipient = sourcePresentHypotheses.scenarios[0].initialState.find(unit =>
-        unit.id === sourceRecipient.id);
-      assert.equal(preservedPoisonRecipient.poisonTurns, sourceVariant.turns,
-        'the diagnostic baseline retains the source-present or malformed Poison turn value');
-      assert.equal(preservedPoisonRecipient.poisoned, sourceVariant.poisoned,
-        'the diagnostic baseline retains the source-present Poison flag');
+      assert.equal(sourcePresentHypotheses, null,
+        'source-present Poison state and a fully observed inactive Party AP ledger must not generate event hypotheses');
     }
 
     // Conflicting alias fields remain visible as finite source-state enums,
