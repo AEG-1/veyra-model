@@ -201,109 +201,88 @@ assert.deepEqual(boundV7A.boundModel.calibrationBinding.simulatorIdentity, simul
 assert.equal(boundV7A.boundModel.calibrationBinding.simulatorIdentitySha256, digest(simulatorIdentity));
 assert.equal(inference.validateWprModel(boundV7A.model).modelVersion, 7);
 assert.equal(inference.verifyBoundWprModel(boundV7A.boundModel).domain.identityBound, true);
-const wrongV7CalibrationSchema = structuredClone(boundV7A.boundModel);
-wrongV7CalibrationSchema.calibrationBinding.calibration.modelBinding.schema =
+
+// Model v6 remains bound to the original version-only R369 contract.
+assert.equal(boundA.model.version, 6);
+assert.equal(boundA.calibration.calibration.modelBinding.schema, 'veyra.r369.wpr_calibration_model_binding.v1');
+assert.equal(boundA.boundModel.calibrationBinding.calibration.modelBinding.schema,
+  'veyra.r369.wpr_calibration_model_binding.v1');
+assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.identityBound, false);
+
+// Rehash every enclosing envelope after each mutation so that failures exercise
+// the v6/v7 contract itself, rather than stopping at a stale outer digest.
+const downgradedV7Calibration = structuredClone(boundV7A.boundModel);
+downgradedV7Calibration.calibrationBinding.calibration.modelBinding.schema =
   'veyra.r369.wpr_calibration_model_binding.v1';
-rehashBoundCalibration(wrongV7CalibrationSchema);
+rehashBoundCalibration(downgradedV7Calibration);
 assert.throws(
-  () => inference.verifyBoundWprModel(wrongV7CalibrationSchema),
+  () => inference.verifyBoundWprModel(downgradedV7Calibration),
   error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
   'WPR v7 rejects a downgraded R369 v1 calibration binding'
 );
 
 const missingV7CalibrationIdentity = structuredClone(boundV7A.boundModel);
-delete missingV7CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentity;
-delete missingV7CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentitySha256;
+const missingV7ModelBinding = missingV7CalibrationIdentity.calibrationBinding.calibration.modelBinding;
+delete missingV7ModelBinding.simulatorIdentity;
+delete missingV7ModelBinding.simulatorIdentitySha256;
 rehashBoundCalibration(missingV7CalibrationIdentity);
 assert.throws(
   () => inference.verifyBoundWprModel(missingV7CalibrationIdentity),
-  error => /simulatorIdentity/.test(error.message),
+  error => /simulatorIdentity/i.test(String(error.message)),
   'WPR v7 rejects a missing full simulator identity in the R369 binding'
 );
 
 const wrongV7CalibrationSource = structuredClone(boundV7A.boundModel);
-wrongV7CalibrationSource.calibrationBinding.calibration.modelBinding.simulatorIdentity.sourceSha256 =
-  'f'.repeat(64);
+const wrongV7SourceBinding = wrongV7CalibrationSource.calibrationBinding.calibration.modelBinding;
+wrongV7SourceBinding.simulatorIdentity.sourceSha256 = 'f'.repeat(64);
+wrongV7SourceBinding.simulatorIdentitySha256 = digest(wrongV7SourceBinding.simulatorIdentity);
 rehashBoundCalibration(wrongV7CalibrationSource);
 assert.throws(
   () => inference.verifyBoundWprModel(wrongV7CalibrationSource),
   error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
-  'WPR v7 rejects a calibration model-binding receipt for another R173 source identity'
+  'WPR v7 rejects an otherwise self-consistent R369 binding for another R173 source identity'
 );
 
 const wrongV7CalibrationConfig = structuredClone(boundV7A.boundModel);
-wrongV7CalibrationConfig.calibrationBinding.calibration.modelBinding.simulatorIdentity.configSha256 =
-  'f'.repeat(64);
+const wrongV7ConfigBinding = wrongV7CalibrationConfig.calibrationBinding.calibration.modelBinding;
+wrongV7ConfigBinding.simulatorIdentity.configSha256 = 'e'.repeat(64);
+wrongV7ConfigBinding.simulatorIdentitySha256 = digest(wrongV7ConfigBinding.simulatorIdentity);
 rehashBoundCalibration(wrongV7CalibrationConfig);
 assert.throws(
   () => inference.verifyBoundWprModel(wrongV7CalibrationConfig),
   error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
-  'WPR v7 rejects a calibration model-binding receipt for another R173 semantic configuration'
+  'WPR v7 rejects an otherwise self-consistent R369 binding for another R173 semantic configuration'
+);
+
+const wrongV7CalibrationIdentityDigest = structuredClone(boundV7A.boundModel);
+wrongV7CalibrationIdentityDigest.calibrationBinding.calibration.modelBinding.simulatorIdentitySha256 =
+  'f'.repeat(64);
+rehashBoundCalibration(wrongV7CalibrationIdentityDigest);
+assert.throws(
+  () => inference.verifyBoundWprModel(wrongV7CalibrationIdentityDigest),
+  error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+  'WPR v7 rejects a valid descriptor with a mismatched canonical simulator identity digest'
 );
 
 const unexpectedV6CalibrationIdentity = structuredClone(boundA.boundModel);
-unexpectedV6CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentity =
-  simulatorIdentity;
-unexpectedV6CalibrationIdentity.calibrationBinding.calibration.modelBinding.simulatorIdentitySha256 =
-  digest(simulatorIdentity);
+const unexpectedV6ModelBinding = unexpectedV6CalibrationIdentity.calibrationBinding.calibration.modelBinding;
+unexpectedV6ModelBinding.simulatorIdentity = simulatorIdentity;
+unexpectedV6ModelBinding.simulatorIdentitySha256 = digest(simulatorIdentity);
 rehashBoundCalibration(unexpectedV6CalibrationIdentity);
 assert.throws(
   () => inference.verifyBoundWprModel(unexpectedV6CalibrationIdentity),
   error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
   'WPR v6 rejects unexpected full simulator identity fields in the R369 v1 binding'
 );
-assert.deepEqual(boundV7A.boundModel.simulatorIdentity, simulatorIdentity);
-assert.equal(boundV7A.boundModel.simulatorIdentitySha256, digest(simulatorIdentity));
 
-// These tamper cases recompute the nested R369 and calibration digests so that
-// rejection is caused by the v6/v7 identity contract, not merely by stale hashes.
-function rehashCalibrationArtifact(calibrationArtifact) {
-  const { bindingSha256: ignoredBindingSha256, ...modelBindingCore } = calibrationArtifact.modelBinding;
-  calibrationArtifact.modelBinding.bindingSha256 = digest(modelBindingCore);
-  const { calibrationSha256: ignoredCalibrationSha256, ...calibrationCore } = calibrationArtifact;
-  calibrationArtifact.calibrationSha256 = digest(calibrationCore);
-}
-
-const legacyR369BindingUnderV7 = structuredClone(boundV7A.boundModel);
-const legacyR369Calibration = legacyR369BindingUnderV7.calibrationBinding.calibration;
-legacyR369Calibration.modelBinding.schema = 'veyra.r369.wpr_calibration_model_binding.v1';
-rehashCalibrationArtifact(legacyR369Calibration);
+const unexpectedV6BindingSchema = structuredClone(boundA.boundModel);
+unexpectedV6BindingSchema.calibrationBinding.calibration.modelBinding.schema =
+  'veyra.r369.wpr_calibration_model_binding.v2';
+rehashBoundCalibration(unexpectedV6BindingSchema);
 assert.throws(
-  () => inference.verifyBoundWprModel(legacyR369BindingUnderV7),
+  () => inference.verifyBoundWprModel(unexpectedV6BindingSchema),
   error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
-  'v7 rejects a v1 R369 calibration model-binding receipt even when its nested digests are valid'
-);
-
-const missingV7CalibrationIdentity = structuredClone(boundV7A.boundModel);
-const missingV7Calibration = missingV7CalibrationIdentity.calibrationBinding.calibration;
-delete missingV7Calibration.modelBinding.simulatorIdentity;
-delete missingV7Calibration.modelBinding.simulatorIdentitySha256;
-rehashCalibrationArtifact(missingV7Calibration);
-assert.throws(
-  () => inference.verifyBoundWprModel(missingV7CalibrationIdentity),
-  error => /simulatorIdentity/i.test(String(error.message)),
-  'v7 calibration model binding must include the full simulator identity and digest'
-);
-
-const wrongV7CalibrationConfigIdentity = structuredClone(boundV7A.boundModel);
-const wrongV7CalibrationConfig = wrongV7CalibrationConfigIdentity.calibrationBinding.calibration;
-wrongV7CalibrationConfig.modelBinding.simulatorIdentity.configSha256 = 'e'.repeat(64);
-rehashCalibrationArtifact(wrongV7CalibrationConfig);
-assert.throws(
-  () => inference.verifyBoundWprModel(wrongV7CalibrationConfigIdentity),
-  error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
-  'v7 rejects a calibration model binding with a different simulator configuration digest'
-);
-
-const unexpectedV6CalibrationIdentity = structuredClone(boundA.boundModel);
-const unexpectedV6Calibration = unexpectedV6CalibrationIdentity.calibrationBinding.calibration;
-unexpectedV6Calibration.modelBinding.simulatorIdentity = simulatorIdentity;
-unexpectedV6Calibration.modelBinding.simulatorIdentitySha256 = digest(simulatorIdentity);
-rehashCalibrationArtifact(unexpectedV6Calibration);
-assert.throws(
-  () => inference.verifyBoundWprModel(unexpectedV6CalibrationIdentity),
-  error => error.code === 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID',
-  'v6 calibration model binding must reject unexpected v7 simulator identity fields'
+  'WPR v6 rejects the R369 v2 calibration binding schema'
 );
 
 assert.throws(() => Learning.trainWpr({
