@@ -8244,6 +8244,59 @@ async function main() {
     assert.equal(submitCalls, 0);
   }
 
+  // A Strategic Move unresolved-proc abstention remains a first-class
+  // no-choice result through the actual current-viewer adapter. Preserve the
+  // complete legal candidate set for diagnostics, but never fingerprint or
+  // submit a guessed/zero-outcome candidate.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const lastLogId = payload.last_log_id;
+    let chooseCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId,
+      sinceLogId: lastLogId,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentGetRevive.bridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        chooseCalls += 1;
+        assert.ok(legalActions.length > 0,
+          'the exact verified candidate set remains present during policy abstention');
+        return {
+          selectionStatus: 'abstained_unresolved_proc_outcomes',
+          chosenAction: null,
+          rankedActions: legalActions.map(action => ({
+            action,
+            rankingEligible: false,
+            decisionScore: null,
+            procResolutionUncertainty: ['proc resolution unresolved:Mana Shield:unknown_shield_rate']
+          }))
+        };
+      },
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('an unresolved-proc abstention must never reach transport.submit');
+        }
+      }
+    });
+    assert.equal(chooseCalls, 1);
+    assert.equal(result.status, 'decision_abstained');
+    assert.equal(result.chosenAction, null);
+    assert.equal(result.decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
+    assert.equal(result.submission.status, 'not_attempted');
+    assert.equal(result.submission.code, 'STRATEGY_UNRESOLVED_MECHANICS');
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(submitCalls, 0);
+    assert.ok(actionTransport.createGameClientAutoPlayer.toString().includes("result.status === 'decision_abstained'"),
+      'the polling shell must block repeated evaluation of an abstained current turn');
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
