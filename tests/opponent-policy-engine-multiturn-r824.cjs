@@ -300,6 +300,105 @@ assert.notEqual(
   'different stateful R376 target policies must produce different Engine continuations for the same forced root action'
 );
 
+
+const stressScenarios = Array.from({ length: 32 }, (_unused, index) =>
+  makeScenario(
+    'r824-stress-world-' + String(index + 1).padStart(2, '0'),
+    (index % 8) * 50,
+    (index % 4) * 25
+  )
+);
+const stressWorlds = stressScenarios.map((scenario, index) => ({
+  worldId: 'r824-stress-opponent-world-' + String(index + 1).padStart(2, '0'),
+  scenario,
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'fixture://r824-stress-world-' + index,
+  evidenceSha256: DIGEST(String(index % 10))
+}));
+const stressPolicies = Array.from({ length: 8 }, (_unused, index) =>
+  Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-stress-policy-' + String(index + 1).padStart(2, '0'),
+    version: 'r376-synthetic-stress-fixture',
+    seed: 82500 + index,
+    defaultProfile: {
+      rotationSlots: ['Judgment Bash'],
+      targetType: index % 2 === 0 ? 'st_low' : 'st_high'
+    }
+  })
+);
+const stressResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 256,
+  maxTotalBranches: 10000
+});
+const stressWorkload = stressResult.diagnostics.performance.workload;
+const stressPerformance = stressResult.diagnostics.performance;
+assert.equal(stressWorkload.stateWorldCount, 32);
+assert.equal(stressWorkload.opponentPolicyCount, 8);
+assert.equal(stressWorkload.expectedCellCount, 256);
+assert.equal(stressWorkload.scheduledCellCount, 256);
+assert.equal(stressWorkload.completedCellCount, 256);
+assert.equal(stressWorkload.omittedCellCount, 0);
+assert.equal(stressWorkload.candidateCount, 3);
+assert.equal(stressWorkload.candidateOutcomeCount, 768);
+assert.equal(stressWorkload.horizonPlies, 32);
+assert.equal(stressResult.evaluation.coverage.gridComplete, true);
+assert.equal(stressResult.evaluation.worldCells.length, 256);
+assert.ok(stressResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === rootCandidates.length
+    && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
+));
+assert.equal(
+  stressResult.evaluation.continuationReceiptCoverage.issuedReceiptCount
+    + stressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+  768,
+  'every completed candidate branch must have an issued or explicitly unavailable receipt'
+);
+assert.ok([
+  stressPerformance.latencyMs.p50,
+  stressPerformance.latencyMs.p95,
+  stressPerformance.latencyMs.p99
+].every(value => Number.isFinite(value) && value >= 0));
+assert.ok(Number.isFinite(stressPerformance.throughput.cellsPerSecond)
+  && stressPerformance.throughput.cellsPerSecond > 0);
+assert.ok(Number.isFinite(stressPerformance.resources.cpuUserMs)
+  && Number.isFinite(stressPerformance.resources.cpuSystemMs)
+  && Number.isFinite(stressPerformance.resources.rssDeltaBytes));
+
+process.stdout.write(
+  'R824 synthetic 5v5 stress profile (capacity evidence only): '
+  + JSON.stringify({
+    qualification: 'not_qualified_synthetic_only',
+    stateWorlds: stressWorkload.stateWorldCount,
+    opponentPolicies: stressWorkload.opponentPolicyCount,
+    completedCells: stressWorkload.completedCellCount,
+    rootCandidates: stressWorkload.candidateCount,
+    candidateOutcomes: stressWorkload.candidateOutcomeCount,
+    horizonPlies: stressWorkload.horizonPlies,
+    continuationReceiptsIssued: stressResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    continuationReceiptsUnavailable: stressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+    latencyMs: stressPerformance.latencyMs,
+    throughput: stressPerformance.throughput,
+    resources: stressPerformance.resources,
+    simulatorIdentity: stressResult.diagnostics.simulatorIdentity,
+    rolloutConfigurationSha256: stressResult.diagnostics.rolloutConfigurationSha256,
+    worldProbabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  }) + '\\n'
+);
+
+
 process.stdout.write(
   'R824 maintained Engine integration passed: two opponent-state worlds × two stateful R376 response policies, '
   + 'three provider-emitted synthetic root target candidates retained, and multi-turn terminal continuations recorded. '
