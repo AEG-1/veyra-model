@@ -1810,6 +1810,9 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
  * independently validated action resolvers keyed by skill name or action kind.
  */
 const STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
+const STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
+const STRATEGIC_R824_CONTINUATION_RECEIPT_SCHEMA =
+  'veyra.strategic_move.candidate_continuation_receipt.r824.v1';
 const STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
 const STRATEGIC_WORLD_EVIDENCE_CLASSES = new Set([
   'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
@@ -1884,11 +1887,33 @@ function buildStrategicMoveDecisionPointIdentity({ state, actorId, legalActions,
   };
 }
 
-function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIdentity } = {}) {
+function loadStrategicR824ReceiptIssuer() {
+  try {
+    const issuer = __require('src/strategy/opponent_policy_ensemble.js');
+    if (!issuer || typeof issuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
+      throw new Error('R824 continuation receipt validator export is unavailable');
+    }
+    return issuer;
+  } catch (cause) {
+    const error = new Error('R824 continuation receipt issuer is not loaded in this runtime; v3 receipts remain fail-closed until the producer is integrated');
+    error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
+    error.cause = cause;
+    throw error;
+  }
+}
+
+function evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation, decisionPointIdentity, verifiedRootActions
+} = {}) {
+  const isReceiptV3 = evaluation?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA;
   strategicExactKeys(evaluation,
-    ['schema', 'decisionPoint', 'worldInventory', 'coverage', 'worldCells'],
+    isReceiptV3
+      ? ['schema', 'decisionPoint', 'worldInventory', 'coverage',
+        'continuationReceiptCoverage', 'worldCells']
+      : ['schema', 'decisionPoint', 'worldInventory', 'coverage', 'worldCells'],
     'multiWorldEvaluation');
-  if (evaluation.schema !== STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA) {
+  if (evaluation.schema !== STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA
+      && !isReceiptV3) {
     throw new TypeError('multiWorldEvaluation schema is unsupported');
   }
   if (!decisionPointIdentity || typeof decisionPointIdentity !== 'object') {
@@ -1933,6 +1958,48 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     'multiWorldEvaluation.coverage');
   if (!Array.isArray(evaluation.worldCells) || evaluation.worldCells.length < 2) {
     throw new TypeError('multiWorldEvaluation.worldCells must contain at least two evaluated cells');
+  }
+  let receiptCoverage = null;
+  if (isReceiptV3) {
+    strategicExactKeys(evaluation.continuationReceiptCoverage, [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount', 'missingReceiptKeys', 'complete'
+    ], 'multiWorldEvaluation.continuationReceiptCoverage');
+    receiptCoverage = evaluation.continuationReceiptCoverage;
+    for (const field of [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount'
+    ]) {
+      if (!Number.isSafeInteger(receiptCoverage[field]) || receiptCoverage[field] < 0) {
+        throw new TypeError(`multiWorldEvaluation.continuationReceiptCoverage.${field} must be a nonnegative safe integer`);
+      }
+    }
+    if (typeof receiptCoverage.complete !== 'boolean'
+        || !Array.isArray(receiptCoverage.missingReceiptKeys)
+        || receiptCoverage.missingReceiptKeys.some(value => typeof value !== 'string' || !value.trim())
+        || new Set(receiptCoverage.missingReceiptKeys).size !== receiptCoverage.missingReceiptKeys.length
+        || stableSerialize(receiptCoverage.missingReceiptKeys.slice().sort())
+          !== stableSerialize(receiptCoverage.missingReceiptKeys)) {
+      throw new TypeError('multiWorldEvaluation continuation receipt coverage keys/status are malformed');
+    }
+    const expectedReceiptCount = evaluation.coverage.expectedCellCount * evaluation.decisionPoint.candidateCount;
+    const completedCellReceiptCount = evaluation.coverage.completedCellCount
+      * evaluation.decisionPoint.candidateCount;
+    if (receiptCoverage.expectedReceiptCount !== expectedReceiptCount
+        || receiptCoverage.completedCellReceiptCount !== completedCellReceiptCount
+        || receiptCoverage.scheduledReceiptCount
+          !== receiptCoverage.completedCellReceiptCount + receiptCoverage.omittedCellReceiptCount
+        || receiptCoverage.expectedReceiptCount
+          !== receiptCoverage.scheduledReceiptCount + receiptCoverage.notScheduledReceiptCount
+        || receiptCoverage.issuedReceiptCount + receiptCoverage.unavailableReceiptCount
+          !== receiptCoverage.completedCellReceiptCount
+        || receiptCoverage.missingReceiptKeys.length !== receiptCoverage.unavailableReceiptCount
+        || receiptCoverage.complete
+          !== (receiptCoverage.issuedReceiptCount === receiptCoverage.expectedReceiptCount)) {
+      throw new Error('multiWorldEvaluation continuation receipt coverage does not reconcile to the world-policy candidate grid');
+    }
   }
   if (evaluation.worldCells.length > 256
       || evaluation.worldCells.length * point.candidateCount > 131072) {
@@ -2031,7 +2098,11 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     const candidateSeen = new Uint8Array(point.candidateCount);
     for (let rowIndex = 0; rowIndex < cell.candidateOutcomes.length; rowIndex += 1) {
       const outcome = cell.candidateOutcomes[rowIndex];
-      strategicExactKeys(outcome, [
+      strategicExactKeys(outcome, isReceiptV3 ? [
+        'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+        'finalStateSha256', 'trajectorySha256', 'continuationReceipt',
+        'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
+      ] : [
         'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
         'finalStateSha256', 'trajectorySha256'
       ], `worldCells[${index}].candidateOutcomes[${rowIndex}]`);
@@ -2053,6 +2124,77 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
       }
       strategicDigest(outcome.finalStateSha256, `candidate outcome ${handle}.finalStateSha256`);
       strategicDigest(outcome.trajectorySha256, `candidate outcome ${handle}.trajectorySha256`);
+      if (isReceiptV3) {
+        if (outcome.continuationReceiptStatus === 'issued') {
+          if (!outcome.continuationReceipt || typeof outcome.continuationReceipt !== 'object'
+              || Array.isArray(outcome.continuationReceipt)
+              || outcome.continuationReceiptUnavailableReason !== null
+              || outcome.continuationReceipt.schema !== STRATEGIC_R824_CONTINUATION_RECEIPT_SCHEMA) {
+            throw new TypeError(`candidate outcome ${handle} has an invalid issued R824 receipt disposition`);
+          }
+          if (!Array.isArray(verifiedRootActions)
+              || verifiedRootActions.length !== point.candidateCount
+              || !verifiedRootActions[candidateIndex]
+              || typeof verifiedRootActions[candidateIndex] !== 'object') {
+            throw new TypeError('R558 v3 receipt validation requires the exact caller-supplied ordered root candidate set');
+          }
+          const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
+          const rootActionExecutionKey = R173.counterfactualActionExecutionKey(
+            verifiedRootActions[candidateIndex]
+          );
+          const receipt = outcome.continuationReceipt;
+          const continuation = receipt.continuation;
+          if (!continuation || typeof continuation !== 'object'
+              || continuation.featureCutoff !== 'pre_action_exclusive'
+              || continuation.postDecisionOutcomeIncluded !== false
+              || !continuation.observation || typeof continuation.observation !== 'object'
+              || Array.isArray(continuation.observation)
+              || receipt.rolloutConfigurationSha256 !== R173.hashJson(receipt.rolloutConfiguration)
+              || continuation.observationSha256 !== R173.hashJson(continuation.observation)
+              || !continuation.cursor || typeof continuation.cursor !== 'object'
+              || stableSerialize(continuation.cursor.rootDecisionCursor)
+                !== stableSerialize(point.decisionCursor)
+              || continuation.cursor.actorId !== point.actorId
+              || continuation.cursor.side !== point.side
+              || !Number.isSafeInteger(continuation.cursor.simulatedActionIndex)
+              || continuation.cursor.simulatedActionIndex < 1
+              || !Number.isSafeInteger(continuation.cursor.exclusiveEventOrder)
+              || continuation.cursor.exclusiveEventOrder < 1
+              || !Number.isSafeInteger(continuation.cursor.sameActorDecisionIndex)
+              || continuation.cursor.sameActorDecisionIndex < 1) {
+            throw new Error(`candidate outcome ${handle} has an invalid or non-exclusive R824 continuation observation/cursor`);
+          }
+          const issuer = loadStrategicR824ReceiptIssuer();
+          issuer.validateSimulatorCreatedContinuationReceipt(receipt, {
+            candidateHandle: handle,
+            rootActionExecutionKey,
+            rootCandidateSetIdentity: {
+              candidateSetSha256: point.candidateSetSha256,
+              candidateCount: point.candidateCount
+            },
+            rootDecisionPointIdentity: point,
+            sourceWorldId: worldId,
+            sourceWorldStateSha256: worldStateSha256,
+            knownnessSha256,
+            beliefProviderIdentity: belief,
+            opponentPolicyIdentity: policy,
+            simulatorIdentity: simulator,
+            utilityEvaluatorIdentity: evaluator,
+            trajectorySha256: outcome.trajectorySha256,
+            terminalStateSha256: outcome.finalStateSha256,
+            featureCutoff: 'pre_action_exclusive',
+            postDecisionOutcomeIncluded: false
+          });
+        } else if (outcome.continuationReceiptStatus === 'unavailable') {
+          if (outcome.continuationReceipt !== null
+              || typeof outcome.continuationReceiptUnavailableReason !== 'string'
+              || !outcome.continuationReceiptUnavailableReason.trim()) {
+            throw new TypeError(`candidate outcome ${handle} has an invalid unavailable R824 receipt disposition`);
+          }
+        } else {
+          throw new TypeError(`candidate outcome ${handle} has an unsupported R824 receipt status`);
+        }
+      }
       candidateUtilities[candidateIndex] = outcome.utility;
       candidateSeen[candidateIndex] = 1;
     }
@@ -2083,6 +2225,17 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
       || evaluation.coverage.completedCellCount !== cells.length
       || evaluation.coverage.gridComplete !== (missingCellKeys.length === 0)) {
     throw new Error('multiWorldEvaluation coverage receipt does not match the supplied state-world × opponent-policy grid');
+  }
+
+  if (isReceiptV3) {
+    const issued = evaluation.worldCells.reduce((sum, cell) =>
+      sum + cell.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'issued').length, 0);
+    const unavailable = evaluation.worldCells.reduce((sum, cell) =>
+      sum + cell.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'unavailable').length, 0);
+    if (issued !== receiptCoverage.issuedReceiptCount
+        || unavailable !== receiptCoverage.unavailableReceiptCount) {
+      throw new Error('multiWorldEvaluation continuation receipt dispositions do not match the declared coverage counts');
+    }
   }
 
   const cellCount = cells.length;
@@ -2177,6 +2330,15 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
     summary: {
       schema: STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+      inputEvaluationSchema: evaluation.schema,
+      continuationReceiptCoverage: isReceiptV3 ? {
+        expectedReceiptCount: receiptCoverage.expectedReceiptCount,
+        issuedReceiptCount: receiptCoverage.issuedReceiptCount,
+        unavailableReceiptCount: receiptCoverage.unavailableReceiptCount,
+        omittedCellReceiptCount: receiptCoverage.omittedCellReceiptCount,
+        notScheduledReceiptCount: receiptCoverage.notScheduledReceiptCount,
+        complete: receiptCoverage.complete
+      } : null,
       chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
       aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
       probabilitiesAssigned: false,
@@ -2612,7 +2774,8 @@ function chooseStrategicMove({
     };
     multiWorldResult = evaluateStrategicMoveAcrossPolicyWorlds({
       evaluation: multiWorldEvaluation,
-      decisionPointIdentity: multiWorldDecisionPointIdentity
+      decisionPointIdentity: multiWorldDecisionPointIdentity,
+      verifiedRootActions: legalActions
     });
   }
   if (stateWprEvaluation != null && multiWorldEvaluation == null) {
@@ -2822,5 +2985,6 @@ const chooseStrategicAttack = chooseStrategicMove;
 
 module.exports = { DEFAULT_WEIGHTS, evaluateMaterialState, chooseStrategicMove, chooseStrategicAttack, chooseStrategicMoveStochastic,
   buildStrategicMoveDecisionPointIdentity, evaluateStrategicMoveAcrossPolicyWorlds,
-  STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA, STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA };
+  STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA, STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
+  STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA };
 
