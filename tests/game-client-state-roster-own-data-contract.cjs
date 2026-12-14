@@ -807,6 +807,274 @@ for (const [label, configure, path] of [
   assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
 }
 
+// A Proxy has trap must not be able to hide inherited status fields from
+// the native hypothesis provenance projection. Descriptor ancestry, not [[Has]],
+// determines whether a Poison/Bleed source field is inherited or absent.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(enemyRow));
+  Object.defineProperty(inheritedPrototype, 'bleedStacks', {
+    configurable: true,
+    enumerable: true,
+    value: 3,
+    writable: true
+  });
+  Object.setPrototypeOf(enemyRow, inheritedPrototype);
+  let hasCalls = 0;
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    has(_target, _key) {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const enemy = engineInput.roster.find(unit => unit.side === 'enemy');
+  assert.equal(enemy.sourceFieldStates.bleedStacks, 'inherited',
+    'an inherited Bleed counter must not be downgraded to absent');
+  assert.equal(Object.hasOwn(enemy, 'bleedStacks'), false);
+  assert.equal(hasCalls, 0, 'status ancestry checks must not invoke Proxy has traps');
+}
+
+// Inherited skill targets must not fall through to the client default of enemy
+// when a Proxy has trap falsely reports the inherited field absent.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(skill));
+  Object.defineProperty(inheritedPrototype, 'target', {
+    configurable: true,
+    enumerable: true,
+    value: 'ally',
+    writable: true
+  });
+  Object.setPrototypeOf(skill, inheritedPrototype);
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    has(_target, _key) {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(() => normalize(payload), error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+    && error.path === 'me.skills[0].target'
+    && error.present === false
+    && error.valueType === 'inherited');
+  assert.equal(hasCalls, 0, 'skill target ancestry checks must not invoke Proxy has traps');
+}
+
+// Skill-target ancestry inspection must also fail closed when Proxy
+// reflection itself fails; an uninspectable target must never become "enemy".
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      throw new Error('target prototype reflection failure');
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'target reflection failure must not invoke Proxy has traps');
+}
+
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  const prototype = new Proxy(Object.getPrototypeOf(skill), {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target') throw new Error('inherited target descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.setPrototypeOf(skill, prototype);
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'descriptor reflection failure must not invoke Proxy has traps');
+}
+
+// Own-descriptor Proxy failures must map to the skill-target diagnostic
+// instead of escaping as native reflection exceptions.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target') throw new Error('own target descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'own target descriptor failure must not invoke Proxy has traps');
+}
+
+// Skill metadata descriptor failures use their established field diagnostic.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'cost') throw new Error('own cost descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID'
+      && error.path === 'me.skills[0].cost'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'own skill descriptor failure must not invoke Proxy has traps');
+}
+
+// Skill-target ancestry cycles fail closed with a stable symbolic reason.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let prototypeCalls = 0;
+  let hasCalls = 0;
+  const cyclicPrototype = new Proxy({}, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return cyclicPrototype;
+    }
+  });
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return cyclicPrototype;
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'prototype_cycle'
+  );
+  assert.equal(prototypeCalls, 2, 'prototype-cycle detection must stop at the repeated object');
+  assert.equal(hasCalls, 0, 'prototype-cycle detection must not invoke Proxy has traps');
+}
+
+// The inherited-field walk stops at its 128-link inspection cap instead of
+// following an adversarially long but otherwise ordinary prototype chain.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let prototypeCalls = 0;
+  let hasCalls = 0;
+  let prototype = Object.create(null);
+  for (let index = 0; index < 129; index += 1) {
+    prototype = Object.create(prototype);
+  }
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return prototype;
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'prototype_depth_limit'
+  );
+  assert.equal(prototypeCalls, 1, 'depth-limit detection must not reread the source prototype');
+  assert.equal(hasCalls, 0, 'depth-limit detection must not invoke Proxy has traps');
+}
+
+// Cost/readiness metadata share the same own-data reader. A false-negative
+// Proxy has trap cannot turn an inherited cost into an absent-field zero default.
+for (const [field, inheritedValue] of [
+  ['cost', 7],
+  ['resource_cost', 4],
+  ['requires_full_resource', 1],
+  ['advanced_skill_id', 88]
+]) {
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill[field];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(skill));
+  Object.defineProperty(inheritedPrototype, field, {
+    configurable: true,
+    enumerable: true,
+    value: inheritedValue,
+    writable: true
+  });
+  Object.setPrototypeOf(skill, inheritedPrototype);
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    has(_target, _key) {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID'
+      && error.path === `me.skills[0].${field}`
+      && error.present === false
+      && error.valueType === 'inherited',
+    `${field}: inherited data must remain invalid when Proxy has reports absent`
+  );
+  assert.equal(hasCalls, 0, `${field}: own-data ancestry checks must not invoke Proxy has traps`);
+}
+
 // Reflection failures while reading either Bleed counter are normalized
 // without inspecting the thrown value or leaving an incomplete roster.
 {
