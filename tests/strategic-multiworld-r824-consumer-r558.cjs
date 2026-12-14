@@ -769,13 +769,21 @@ alteredTerminalRow.terminalOutcome = {
 expectConsumerRejects(alteredTerminalDiagnostic, result.diagnostics, rootCandidates,
   ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
 
+// The execution fingerprint intentionally excludes actionId. The exported
+// consumer must therefore verify that its caller-supplied candidate array still
+// reproduces the decision point's complete ordered candidate-set digest.
+const receiptCandidateHandle = originalReceipt.rootCandidate.candidateHandle;
+assert.match(receiptCandidateHandle, /^candidate:\d+$/);
+const receiptCandidateIndex = Number(receiptCandidateHandle.slice('candidate:'.length));
+assert.ok(receiptCandidateIndex >= 0 && receiptCandidateIndex < rootCandidates.length);
+
 // Force a same-execution-key metadata substitution only after the consumer has
 // checked the ordered candidate-set digest. The independent v3 candidate digest
 // must then reject the exact receipt join, even though the execution key agrees.
 const metadataSubstitutionReads = new Map();
 const metadataSubstitutionRootActions = new Proxy(rootCandidates, {
   get(target, property, receiver) {
-    if (typeof property === 'string' && /^\\d+$/.test(property)) {
+    if (typeof property === 'string' && /^\d+$/.test(property)) {
       const index = Number(property);
       if (index === receiptCandidateIndex) {
         const reads = (metadataSubstitutionReads.get(index) || 0) + 1;
@@ -794,21 +802,20 @@ const metadataSubstitutionRootActions = new Proxy(rootCandidates, {
     return Reflect.get(target, property, receiver);
   }
 });
+const metadataSubstitute = {
+  ...rootCandidates[receiptCandidateIndex],
+  actionId: String(rootCandidates[receiptCandidateIndex].actionId) + ':metadata-substituted',
+  legalityEvidence: { schema: 'test.legality.v1', sourceRef: 'tampered://same-execution-key' },
+  tokenTransitionEvidence: { before: 100, after: 0 }
+};
 assert.equal(
-  runner.counterfactualActionExecutionKey(metadataSubstitutionRootActions[receiptCandidateIndex]),
+  runner.counterfactualActionExecutionKey(metadataSubstitute),
   runner.counterfactualActionExecutionKey(rootCandidates[receiptCandidateIndex]),
   'metadata substitution intentionally retains the execution key'
 );
 expectConsumerRejects(result.evaluation, result.diagnostics, metadataSubstitutionRootActions,
   ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
 
-// The execution fingerprint intentionally excludes actionId. The exported
-// consumer must therefore verify that its caller-supplied candidate array still
-// reproduces the decision point's complete ordered candidate-set digest.
-const receiptCandidateHandle = originalReceipt.rootCandidate.candidateHandle;
-assert.match(receiptCandidateHandle, /^candidate:\d+$/);
-const receiptCandidateIndex = Number(receiptCandidateHandle.slice('candidate:'.length));
-assert.ok(receiptCandidateIndex >= 0 && receiptCandidateIndex < rootCandidates.length);
 const alteredVerifiedRootActions = rootCandidates.map((action, index) =>
   index === receiptCandidateIndex
     ? { ...action, actionId: String(action.actionId) + ':changed-after-verification' }
