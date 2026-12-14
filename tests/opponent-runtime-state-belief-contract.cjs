@@ -193,7 +193,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.12.0');
+  assert.equal(belief.provider.version, '1.13.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1268,6 +1268,118 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(world.worldIdentity.worldStateSha256, world.worldStateSha256);
   assert.ok(world.worldState.engineRosterProjection.actors.every(row => row.actorRef),
     'every projected actor must retain its source roster identity');
+}
+
+// R244 effect-member provenance is retained in a normalizer-owned frozen
+// sidecar and consumed only when the R244 state and R246 batch share the
+// identical source response object. It remains display evidence, not mechanics.
+{
+  const source = payload();
+  source.teams.enemy.players_by_num['1'].effects = [
+    { key: 'poison', kind: 'debuff', label: 'Poison', turns: 0, value: 0, extra: true },
+    { key: 'bind', kind: null, label: '', turns: 2, value: false }
+  ];
+  const normalized = normalizeCurrentViewerState(source);
+  const snapshot = gameClientState.readNormalizedR244EffectMemberObservations(normalized);
+  assert.ok(snapshot, 'eligible same-response R244 normalization exposes roster effect provenance');
+  assert.equal(Object.isFrozen(snapshot), true);
+  assert.equal(Object.isFrozen(snapshot.actors), true);
+  assert.equal(Object.isFrozen(snapshot.actors.find(row => row.actorUnitKey === 'enemy-key-1')
+    .effectMemberFieldObservations[0].sourceFieldStates), true);
+
+  // Mutating the caller-visible normalized projection cannot mutate the private
+  // source-bound immutable snapshot that the provider will consume.
+  normalized.teams.enemy[0].effects[0].key = 'forged';
+  normalized.teams.enemy[0].effectMemberFieldObservations[0].sourceFieldStates.key = 'number_zero';
+  const belief = makeBelief(source, {
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding',
+      r244NormalizedState: normalized
+    }
+  });
+  const opponent = belief.opponents.find(row => row.ref === 'enemy:1');
+  const effects = opponent.effectMemberObservations;
+  assert.equal(effects.status, 'observed_nonempty_array');
+  assert.equal(effects.knownness, 'nonempty_array');
+  assert.equal(effects.sourcePath, 'teams.enemy.players_by_num.1.effects');
+  assert.equal(effects.temporalScope, 'current_same_response_roster_display_only');
+  assert.equal(effects.mechanicsInterpretation, 'display_only_not_engine_effect_semantics');
+  assert.equal(effects.decisionEligible, false);
+  assert.equal(effects.effects[0].fields.key.value, 'poison',
+    'provider consumes the immutable normalizer-owned value, not the mutable display projection');
+  assert.equal(effects.effects[0].fields.turns.value, 0);
+  assert.equal(effects.effects[0].fields.turns.knownness, 'observed_numeric_zero');
+  assert.equal(effects.effects[0].fields.turns.sourceFieldState, 'number_zero');
+  assert.equal(effects.effects[0].fields.value.value, '0',
+    'the public display normalizer retains its established string projection');
+  assert.equal(effects.effects[0].fields.value.sourceFieldState, 'number_zero');
+  assert.equal(effects.effects[0].unmodeledMemberCount, 1);
+  assert.equal(effects.effects[1].fields.kind.value, null);
+  assert.equal(effects.effects[1].fields.kind.knownness, 'explicit_null');
+  assert.equal(effects.effects[1].fields.label.value, '');
+  assert.equal(effects.effects[1].fields.label.knownness, 'empty_string');
+  assert.equal(effects.effects[1].fields.value.value, 'false');
+  assert.equal(effects.effects[1].fields.value.knownness, 'observed_boolean_false');
+
+  const worldOpponent = belief.worlds[0].worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.deepEqual(worldOpponent.effectMemberObservations, effects,
+    'full effect provenance is carried into the materialized state world');
+  const knownness = belief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').effectMembers;
+  assert.equal(knownness.container, 'observed_array');
+  assert.equal(knownness.effects[0].fields.turns, 'observed_numeric');
+  assert.equal(knownness.effects[1].fields.kind, 'explicit_null');
+  assert.equal(knownness.effects[1].fields.value, 'observed_boolean');
+  assert.equal(belief.worlds[0].worldStateSha256, belief.worlds[0].worldIdentity.worldStateSha256);
+  assert.equal(belief.worlds[0].knownnessSha256, belief.worlds[0].worldIdentity.knownnessSha256);
+  assert.equal(belief.worlds[0].engineRosterReady, false,
+    'display effect observations do not synthesize the missing Engine profile');
+
+  const changedValueSource = structuredClone(source);
+  changedValueSource.teams.enemy.players_by_num['1'].effects[0].turns = 4;
+  const changedValueBelief = makeBelief(changedValueSource);
+  assert.notEqual(belief.worlds[0].worldStateSha256,
+    changedValueBelief.worlds[0].worldStateSha256,
+    'observed effect value changes alter exact state identity');
+  assert.equal(belief.worlds[0].knownnessSha256, changedValueBelief.worlds[0].knownnessSha256,
+    'zero-to-positive changes with unchanged numeric source type preserve knownness identity');
+
+  const absentSource = payload();
+  delete absentSource.teams.enemy.players_by_num['1'].effects;
+  const absent = makeBelief(absentSource).opponents.find(row => row.ref === 'enemy:1').effectMemberObservations;
+  assert.equal(absent.effectsFieldState, 'missing');
+  assert.equal(absent.knownness, 'source_field_absent');
+  const nullSource = payload();
+  nullSource.teams.enemy.players_by_num['1'].effects = null;
+  const explicitNull = makeBelief(nullSource).opponents.find(row => row.ref === 'enemy:1').effectMemberObservations;
+  assert.equal(explicitNull.effectsFieldState, 'null');
+  assert.equal(explicitNull.knownness, 'explicit_null');
+
+  const unbound = makeBeliefWithoutR244SkillInventory(payload())
+    .opponents.find(row => row.ref === 'enemy:1').effectMemberObservations;
+  assert.equal(unbound.status, 'unavailable_without_exact_r244_binding');
+  assert.equal(unbound.knownness, 'not_bound_to_exact_r244_source_response');
+  assert.equal(unbound.decisionEligible, false);
+
+  const foreignSource = structuredClone(source);
+  foreignSource.teams.enemy.players_by_num['1'].effects[0].turns = 9;
+  const foreignBatch = extractLiveCombatStatObservationsResearch246(foreignSource, { sinceLogId: 3 });
+  assert.throws(() => makeBelief(source, {
+    observationBatch: foreignBatch,
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding',
+      r244NormalizedState: normalized
+    }
+  }), /exact same source response object/,
+  'equal match/turn/log watermarks cannot pair effect evidence across separate polls');
 }
 
 // Current roster effects are an observed array, not a malformed scalar.
