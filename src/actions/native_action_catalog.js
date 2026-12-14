@@ -1371,6 +1371,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
   ].sort();
   const keys = new Set();
   const unresolved = [];
+  let defeatedRecipientCount = 0;
   const allowedStates = {
     hpSourceState: new Set(['number_zero', 'number_positive']),
     aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
@@ -1395,15 +1396,22 @@ function validateReviveRecipientStateProjection(projection, skill) {
         || !row.reviveShieldAmountSourceState
         || typeof row.reviveShieldTurnsSourceState !== 'string'
         || !row.reviveShieldTurnsSourceState) invalid();
-    // These optional fields remain diagnostic inputs for every recipient.
-    // Missing living-unit state makes the projection non-receiptable, but the
-    // target provider separately blocks only a defeated candidate whose prior
-    // shield amount or recipient-owner-turn clock is not typed.
-    for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
-      if (!['number_zero', 'number_positive'].includes(row[field])) {
-        unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+    // Prior amount and clock must be typed for every actual defeated
+    // recipient, while absent living-unit state remains an explicit diagnostic
+    // value and does not block an otherwise complete candidate partition.
+    const defeated = ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
+      && row.hpSourceState === 'number_zero';
+    if (defeated) {
+      defeatedRecipientCount += 1;
+      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
+        if (!['number_zero', 'number_positive'].includes(row[field])) {
+          unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+        }
       }
     }
+  }
+  if (defeatedRecipientCount === 0) {
+    unresolved.push('sameSideRoster.noDefeatedReviveRecipients');
   }
   if (projection.unresolvedFields.includes('currentViewerIdentity:unresolved')) {
     unresolved.push('currentViewerIdentity:unresolved');
