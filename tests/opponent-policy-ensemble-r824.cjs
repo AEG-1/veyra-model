@@ -427,6 +427,58 @@ try {
     issuedReceipts.length);
   assert.equal(result.evaluation.continuationReceiptCoverage.complete, false,
     'one intentionally omitted world-policy cell keeps the full receipt grid incomplete');
+  const incompleteContinuationProvider = (roster, actorId, context = {}) => {
+    if (context.phase === 'r824_candidate_continuation_pre_action') {
+      return {
+        complete: false,
+        evidence: 'synthetic incomplete continuation provider fixture',
+        coverage: {
+          actionSetCompleteness: 'incomplete',
+          trainingEligible: false,
+          winProbabilityEligible: false,
+          fixtureQualification: 'synthetic_test_only'
+        },
+        actions: []
+      };
+    }
+    return testLegalActionsProvider(roster, actorId, context);
+  };
+  const unavailableRun = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: incompleteContinuationProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 4
+  });
+  const unavailableRows = unavailableRun.evaluation.worldCells.flatMap(cell =>
+    cell.candidateOutcomes);
+  assert.equal(unavailableRows.length, 8);
+  assert.ok(unavailableRows.every(row => row.complete === true && row.terminal === true));
+  assert.ok(unavailableRows.every(row => row.continuationReceipt === null
+    && row.continuationReceiptStatus === 'unavailable'
+    && row.continuationReceiptUnavailableReason.startsWith(
+      'CONTINUATION_LEGAL_ACTIONS_UNAVAILABLE:'
+    )), 'an incomplete pre-action legal-action envelope must not issue a continuation receipt');
+  assert.deepEqual(unavailableRun.evaluation.continuationReceiptCoverage, {
+    expectedReceiptCount: 8,
+    scheduledReceiptCount: 8,
+    completedCellReceiptCount: 8,
+    issuedReceiptCount: 0,
+    unavailableReceiptCount: 8,
+    omittedCellReceiptCount: 0,
+    notScheduledReceiptCount: 0,
+    missingReceiptKeys: unavailableRun.evaluation.continuationReceiptCoverage.missingReceiptKeys,
+    complete: false
+  });
+  assert.equal(unavailableRun.evaluation.continuationReceiptCoverage.missingReceiptKeys.length, 8,
+    'all eight candidate/world/policy continuations must be explicitly represented as unavailable');
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[0].candidateHandle,
   'candidate:0');
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[1].candidateHandle,
