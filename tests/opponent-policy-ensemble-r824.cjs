@@ -67,11 +67,12 @@ function makeScenario(scenarioId, marker) {
     scenarioStartedAtMs: 110,
     randomSeed: 821 + marker,
     initialActorId: 'controlled-actor',
-    initiativeOrder: ['controlled-actor', 'enemy-actor'],
+    initiativeOrder: ['controlled-actor', 'enemy-actor', 'enemy-actor-2'],
     syntheticOnly: true,
     initialState: [
       makeUnit('controlled-actor', 'ally', 100, 0),
-      makeUnit('enemy-actor', 'enemy', 100 - marker, marker)
+      makeUnit('enemy-actor', 'enemy', 100 - marker, marker),
+      makeUnit('enemy-actor-2', 'enemy', 100, marker + 1)
     ]
   };
 }
@@ -110,11 +111,11 @@ const rootActions = [{
   targetId: 'enemy-actor'
 },
 {
-  actionId: 'controlled:power-slash',
+  actionId: 'controlled:slash-secondary',
   actorId: 'controlled-actor',
-  skill: 'Power Slash',
+  skill: 'Slash',
   kind: 'atk',
-  targetId: 'enemy-actor'
+  targetId: 'enemy-actor-2'
 }];
 function testLegalActionsProvider(roster, actorId) {
   const actor = roster.find(unit => String(unit.id) === String(actorId));
