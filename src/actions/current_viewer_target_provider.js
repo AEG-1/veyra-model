@@ -8,20 +8,22 @@ const { skillBook } = __require('src/core/skill_rules.js');
 
 const REVIVE_RECIPIENT_PROJECTION_SCHEMA = 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1';
 
-// This reader accepts only the per-combatant source map emitted inside
-// normalizeGameClientBattleState from the same parsed pvp_battle_state response.
-// The Engine roster is a separate adapter product and is never source evidence.
-function responseSourceFieldStateOf(normalizedUnit, field) {
-  const sourceFieldStates = normalizedUnit && normalizedUnit.sourceFieldStates;
-  if (!sourceFieldStates || typeof sourceFieldStates !== 'object'
-      || !Object.prototype.hasOwnProperty.call(sourceFieldStates, field)) {
+// Read provenance only through the R244 normalizer's private WeakMap
+// sidecar. Descriptors on an adapter-provided object cannot authenticate a
+// source type, even when a Proxy fabricates a plausible own data descriptor.
+function responseSourceFieldStateOf(readNormalizedSourceFieldState, normalizedUnit, field) {
+  if (typeof readNormalizedSourceFieldState !== 'function') return 'uninspectable';
+  try {
+    const state = readNormalizedSourceFieldState(normalizedUnit, field);
+    return typeof state === 'string' && state.length ? state : 'uninspectable';
+  } catch (_) {
     return 'uninspectable';
   }
-  const state = sourceFieldStates[field];
-  return typeof state === 'string' && state.length ? state : 'uninspectable';
 }
 
-function createReviveRecipientStateProjection({ responseRoster, identity, side, skillName }) {
+function createReviveRecipientStateProjection({
+  responseRoster, readNormalizedSourceFieldState, identity, side, skillName
+}) {
   const canonicalDescriptor = skillBook().skills[skillName];
   if (!canonicalDescriptor || typeof canonicalDescriptor !== 'object' || Array.isArray(canonicalDescriptor)) {
     throw Object.assign(new Error('R423 Revive projection requires the canonical skill-book descriptor'), {
@@ -80,10 +82,10 @@ function createReviveRecipientStateProjection({ responseRoster, identity, side, 
         targetSide,
         battleKey
       }),
-      hpSourceState: responseSourceFieldStateOf(unit, 'hp'),
-      aliveSourceState: responseSourceFieldStateOf(unit, 'alive'),
-      maxHpSourceState: responseSourceFieldStateOf(unit, 'hp_max'),
-      shieldSourceState: responseSourceFieldStateOf(unit, 'shield'),
+      hpSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp'),
+      aliveSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive'),
+      maxHpSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp_max'),
+      shieldSourceState: responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'shield'),
       targetSide,
       targetSideSourcePath,
       sameSideAsActor: true
@@ -127,10 +129,14 @@ function createReviveRecipientStateProjection({ responseRoster, identity, side, 
 
 function createCurrentViewerR244TargetProviderR423({
   normalizeGameClientBattleState,
+  readNormalizedSourceFieldState,
   resolveCurrentViewerSkillDescriptorBinding
 } = {}) {
   if (typeof normalizeGameClientBattleState !== 'function') {
     throw new TypeError('normalizeGameClientBattleState is required');
+  }
+  if (typeof readNormalizedSourceFieldState !== 'function') {
+    throw new TypeError('readNormalizedSourceFieldState is required');
   }
   if (typeof resolveCurrentViewerSkillDescriptorBinding !== 'function') {
     throw new TypeError('resolveCurrentViewerSkillDescriptorBinding is required');
@@ -220,7 +226,7 @@ function createCurrentViewerR244TargetProviderR423({
       const mappedKey = id && Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, id)
         ? String(nativeIdToBattleKey[id] ?? '') : '';
       const live = mappedKey ? liveByKey.get(mappedKey) : null;
-      const hpSourceState = responseSourceFieldStateOf(live, 'hp');
+      const hpSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, live, 'hp');
       const nativeHasHp = Object.prototype.hasOwnProperty.call(unit || {}, 'hp');
       // Numeric display projections remain comparable, but only the R244
       // response-derived source map below can establish a JSON-number type.
@@ -253,8 +259,8 @@ function createCurrentViewerR244TargetProviderR423({
     const reviveRecipientStateProjection = skill.kind === 'revive'
         && resolvedDescriptor.identity && typeof resolvedDescriptor.identity === 'object'
       ? createReviveRecipientStateProjection({
-        responseRoster, identity: resolvedDescriptor.identity,
-        side, skillName: skill.name
+        responseRoster, readNormalizedSourceFieldState,
+        identity: resolvedDescriptor.identity, side, skillName: skill.name
       })
       : null;
 
@@ -302,9 +308,9 @@ function createCurrentViewerR244TargetProviderR423({
       ? [liveByKey.get(String(normalized.turn.key))].filter(Boolean)
       : responseRoster.filter(unit => String(unit.side) === targetSide);
     const incompleteTargetDomain = targetDomain.some(unit => {
-      const hpSourceState = responseSourceFieldStateOf(unit, 'hp');
+      const hpSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'hp');
       const hpHasNumericJsonType = hpSourceState === 'number_zero' || hpSourceState === 'number_positive';
-      const aliveSourceState = responseSourceFieldStateOf(unit, 'alive');
+      const aliveSourceState = responseSourceFieldStateOf(readNormalizedSourceFieldState, unit, 'alive');
       const aliveHasSupportedJsonType = [
         'boolean_true', 'boolean_false', 'number_zero', 'number_one'
       ].includes(aliveSourceState);
