@@ -2573,6 +2573,9 @@ function witchHuntOwnerTurn(owner, enemies) {
   if (enabledDescriptor.value !== true) return { events: [], marks: [] };
   if (!Array.isArray(enemies)) throw new TypeError('Witch Hunt requires an enemy array');
   const ownerSide = readWitchHuntOwnData(owner, 'side').value;
+  if (!['ally', 'enemy'].includes(ownerSide)) {
+    witchHuntFieldError('side', 'invalid_value');
+  }
   const ownerId = readWitchHuntOwnData(owner, 'id').value;
 
   const eligible = [];
@@ -2580,7 +2583,14 @@ function witchHuntOwnerTurn(owner, enemies) {
     if (target == null) continue;
     const alive = readWitchHuntOwnData(target, 'alive').value;
     const side = readWitchHuntOwnData(target, 'side').value;
-    if (alive === true && side !== ownerSide) eligible.push(target);
+    if (alive !== true) continue;
+    // A side mismatch is not proof of an opposing participant when the
+    // source side itself is missing or malformed. Validate the identity
+    // before admitting the target to this all-enemy mark transaction.
+    if (!['ally', 'enemy'].includes(side)) {
+      witchHuntFieldError('side', 'invalid_value');
+    }
+    if (side !== ownerSide) eligible.push(target);
   }
 
   // Stage every counter and every threshold-hit precondition before the first
