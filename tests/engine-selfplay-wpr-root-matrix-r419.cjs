@@ -418,13 +418,40 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     policyConfigSha256,
     epochs: 500
   });
+  let accessorTrainerOptionReads = 0;
+  const accessorTrainerOptions = Object.defineProperties({}, {
+    epochs: { enumerable: true, get() { accessorTrainerOptionReads++; return 500; } },
+    learningRate: { enumerable: true, value: 0.05 },
+    lambda: { enumerable: true, value: 0.01 }
+  });
+  assert.throws(() => Pipeline.fitCrossFittedWprCalibration({
+    model,
+    rollouts: trainingRollouts,
+    featureNames: ['signal'],
+    policy: { id: policyId, version: policyVersion, configSha256: policyConfigSha256 },
+    trainingOptions: accessorTrainerOptions,
+    method: 'platt'
+  }), error => error?.code === 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID',
+  'an accessor-backed trainer option is rejected without invoking its getter');
+  assert.equal(accessorTrainerOptionReads, 0);
+
+  let proxyTrainerOptionReads = 0;
+  const proxyTrainerOptions = new Proxy({ epochs: 500 }, {
+    get(target, key, receiver) {
+      proxyTrainerOptionReads++;
+      return Reflect.get(target, key, receiver);
+    }
+  });
   const calibration = R419.fitWprPopulationCalibration({
     model,
     trainingRollouts,
     domainContract,
     method: 'platt',
-    trainingOptions: { epochs: 500 }
+    trainingOptions: proxyTrainerOptions
   });
+  assert.equal(proxyTrainerOptionReads, 0,
+    'calibration trainer options are captured from own data descriptors, not ordinary Proxy [[Get]]');
+
 
   // Bind the calibration receipt back to the exact training root/hash set
   // and its cluster mapping, not just the number or names of clusters.
@@ -441,7 +468,33 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     .map(([initialStateSha256, cluster]) => ({ initialStateSha256, cluster }));
   const expectedTrainingRootHashes = expectedTrainingRootIdentities.map(row => row.initialStateSha256);
   const expectedTrainingClusters = [...new Set(trainingRollouts.map(row => row.initialStateCluster))].sort();
+  assert.deepEqual(model.trainingRootIdentities, expectedTrainingRootIdentities,
+    'the exact root-to-cluster mapping is included in final WPR model provenance');
   assert.equal(calibration.modelSha256, model.modelSha256);
+  assert.equal(calibration.calibration.version, 2);
+  assert.equal(calibration.calibration.modelBinding.modelSha256, model.modelSha256);
+  assert.equal(calibration.calibration.modelBinding.trainingRowsSha256, model.trainingRowsSha256);
+  assert.equal(calibration.calibration.modelBinding.trainingRootIdentitiesSha256,
+    Learning.digest(expectedTrainingRootIdentities));
+  assert.equal(calibration.calibration.modelBinding.foldAssignmentsSha256,
+    Learning.digest(calibration.calibration.modelBinding.foldAssignments));
+  assert.match(calibration.calibration.modelBinding.evaluatorIdentity.identitySha256, /^[a-f0-9]{64}$/);
+  assert.equal(calibration.calibration.modelBinding.evaluatorIdentity.version, 2);
+  assert.equal(calibration.calibration.modelBinding.calibrationMethod, 'platt');
+
+  const originalPredictWpr = Learning.predictWpr;
+  try {
+    Learning.predictWpr = function alteredWprPredictorForEvaluatorIdentity(model, features) {
+      return originalPredictWpr(model, features);
+    };
+    assert.throws(() => Pipeline.validateWprCalibrationArtifact(calibration.calibration),
+      error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+      'a calibration receipt is rejected when a callable imported prediction dependency changes');
+  } finally {
+    Learning.predictWpr = originalPredictWpr;
+  }
+  assert.equal(Pipeline.validateWprCalibrationArtifact(calibration.calibration), true,
+    'restoring the exact imported learner function restores the original evaluator identity');
   assert.equal(calibration.trainingRowsSha256, model.trainingRowsSha256);
   assert.equal(calibration.featureNamesSha256, Learning.digest(model.featureNames));
   assert.equal(calibration.populationContractSha256, populationContractSha256);
@@ -450,6 +503,68 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   assert.deepEqual(calibration.calibration.trainingInitialStateHashes, expectedTrainingRootHashes);
   assert.deepEqual(calibration.calibration.trainingRootIdentities, expectedTrainingRootIdentities,
     'R419 must carry every exact source-root hash and its cluster mapping through cross-fit calibration');
+
+  function rehashCalibrationBinding(candidate) {
+    const { bindingSha256, ...bindingCore } = candidate.modelBinding;
+    candidate.modelBinding.bindingSha256 = Learning.digest(bindingCore);
+    const { calibrationSha256, ...artifactCore } = candidate;
+    candidate.calibrationSha256 = Learning.digest(artifactCore);
+    return candidate;
+  }
+
+  const tamperedFold = structuredClone(calibration.calibration);
+  tamperedFold.modelBinding.foldAssignments[0].foldIndex =
+    (tamperedFold.modelBinding.foldAssignments[0].foldIndex + 1) % tamperedFold.modelBinding.foldCount;
+  tamperedFold.foldAssignments = structuredClone(tamperedFold.modelBinding.foldAssignments);
+  tamperedFold.modelBinding.foldAssignmentsSha256 = Learning.digest(tamperedFold.modelBinding.foldAssignments);
+  rehashCalibrationBinding(tamperedFold);
+  assert.throws(() => Pipeline.validateWprCalibrationArtifact(tamperedFold),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+    'rehashed fold membership fails deterministic recomputation');
+
+  const tamperedFoldCount = structuredClone(calibration.calibration);
+  tamperedFoldCount.modelBinding.foldCount += 1;
+  const orderedClusters = tamperedFoldCount.trainingClusters.map(cluster => ({
+    cluster, key: Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster })
+  })).sort((left, right) => left.key.localeCompare(right.key));
+  const noncanonicalAssignments = orderedClusters.map((row, index) => ({
+    cluster: row.cluster, foldIndex: index % tamperedFoldCount.modelBinding.foldCount
+  })).sort((left, right) => left.cluster.localeCompare(right.cluster));
+  tamperedFoldCount.modelBinding.foldAssignments = noncanonicalAssignments;
+  tamperedFoldCount.modelBinding.foldAssignmentsSha256 = Learning.digest(noncanonicalAssignments);
+  tamperedFoldCount.foldAssignments = structuredClone(noncanonicalAssignments);
+  tamperedFoldCount.foldCount = tamperedFoldCount.modelBinding.foldCount;
+  rehashCalibrationBinding(tamperedFoldCount);
+  assert.throws(() => Pipeline.validateWprCalibrationArtifact(tamperedFoldCount),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+    'rehashed fold-count changes fail for the exact training root count');
+
+  const tamperedRootMap = structuredClone(calibration.calibration);
+  const forgedRootIdentities = tamperedRootMap.modelBinding.trainingRootIdentities.map((row, index) =>
+    index === 0 ? { ...row, cluster: 'not-a-training-root-cluster' } : row);
+  tamperedRootMap.modelBinding.trainingRootIdentities = forgedRootIdentities;
+  tamperedRootMap.trainingRootIdentities = structuredClone(forgedRootIdentities);
+  tamperedRootMap.modelBinding.trainingRootIdentitiesSha256 = Learning.digest(forgedRootIdentities);
+  rehashCalibrationBinding(tamperedRootMap);
+  assert.throws(() => Pipeline.validateWprCalibrationArtifact(tamperedRootMap),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+    'rehashed root-map edits cannot assign a root outside the declared clusters');
+
+  const swappedRootMap = structuredClone(calibration.calibration);
+  const swapped = swappedRootMap.modelBinding.trainingRootIdentities.slice();
+  const firstCluster = swapped[0].cluster;
+  const otherIndex = swapped.findIndex(row => row.cluster !== firstCluster);
+  assert.ok(otherIndex > 0);
+  [swapped[0].cluster, swapped[otherIndex].cluster] = [swapped[otherIndex].cluster, swapped[0].cluster];
+  swappedRootMap.modelBinding.trainingRootIdentities = swapped;
+  swappedRootMap.trainingRootIdentities = structuredClone(swapped);
+  swappedRootMap.modelBinding.trainingRootIdentitiesSha256 = Learning.digest(swapped);
+  rehashCalibrationBinding(swappedRootMap);
+  assert.equal(Pipeline.validateWprCalibrationArtifact(swappedRootMap), true,
+    'a rehashed root map can remain structurally valid without the model context');
+  assert.throws(() => Pipeline.validateWprCalibrationModelBinding({ model, calibration: swappedRootMap }),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
+    'the shared R369 evaluator rejects a root-to-cluster mapping swapped between known clusters');
   // R419 wraps the raw R369 calibrator for population binding. The R369
   // evaluator consumes the nested immutable artifact, not that outer wrapper.
   const rawCalibratedEvaluation = Pipeline.evaluateCalibratedWpr({
@@ -481,12 +596,38 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
     learningRate: 0.01
   });
   assert.notEqual(changedModel.modelSha256, model.modelSha256);
+  assert.equal(changedModel.trainingRowsSha256, model.trainingRowsSha256,
+    'the mismatch fixture uses identical training rows but a different trainer/model digest');
+  assert.throws(() => Pipeline.evaluateCalibratedWpr({
+    model: changedModel,
+    calibration: calibration.calibration,
+    rollouts: makeEvaluationRows(false)
+  }), error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
+  'the shared R369 evaluator rejects a calibrator fitted for another model');
+  const runtimePolicyKey = `${policyId}@${policyVersion}:${policyConfigSha256}`;
+  const runtimePolicy = { id: policyId, version: policyVersion, configSha256: policyConfigSha256 };
+  const mismatchedRuntimeResult = {
+    schema: 'veyra.engine_learning_pipeline_r369.v1',
+    artifacts: {
+      wprByPolicy: { [runtimePolicyKey]: { model: changedModel } },
+      wprCalibrationByPolicy: { [runtimePolicyKey]: calibration.calibration }
+    },
+    _runtime: {
+      trainedPolicy: runtimePolicy, wprPolicy: runtimePolicy, continuationPolicy: runtimePolicy,
+      actionFeatureProvider: () => ({}), wprFeatureProvider: () => ({ signal: 0 }),
+      rolloutFeatureProviderIdentity: model.rolloutFeatureProviderIdentity,
+      rolloutFeatureProviderIdentitySha256: model.rolloutFeatureProviderIdentitySha256
+    }
+  };
+  assert.throws(() => Pipeline.createResearchCandidateRuntime(mismatchedRuntimeResult, { includeWpr: true }),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
+    'the research-candidate runtime rejects a calibrator before constructing a runtime for another model');
   assert.throws(() => R419.bindWprModelToPopulation({
     model: changedModel,
     trainingRollouts,
     domainContract,
     calibration
-  }), error => error?.code === 'WPR_CALIBRATION_PROVENANCE_MISMATCH',
+  }), error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
   'a calibration binding cannot be reused against a different frozen model identity');
 
   const boundModel = R419.bindWprModelToPopulation({
@@ -865,7 +1006,33 @@ function expectedR369CrossFitFolds(clusterIds) {
   return folds;
 }
 
+function trainR369CrossFitFixtureModel(rollouts, policy, trainingOptions = {}) {
+  return Learning.trainWpr({
+    ...trainingOptions,
+    rollouts,
+    featureNames: ['signal', 'rootOffset'],
+    policyVersion: policy.version,
+    policyId: policy.id,
+    policyConfigSha256: policy.configSha256
+  });
+}
+
+function fitR369CrossFitFixture(fixture, { model = null, trainingOptions = null, method = 'platt' } = {}) {
+  const resolvedTrainingOptions = trainingOptions || { epochs: 250, learningRate: 0.05, lambda: 0.01 };
+  const finalModel = model || trainR369CrossFitFixtureModel(fixture.rows, fixture.policy, resolvedTrainingOptions);
+  return Pipeline.fitCrossFittedWprCalibration({
+    model: finalModel,
+    rollouts: fixture.rows,
+    featureNames: ['signal', 'rootOffset'],
+    policy: fixture.policy,
+    trainingOptions: resolvedTrainingOptions,
+    method
+  });
+}
+
 function captureR369CrossFitTrainingSets(rollouts, policy, method = 'platt') {
+  const model = trainR369CrossFitFixtureModel(rollouts, policy,
+    { epochs: 250, learningRate: 0.05, lambda: 0.01 });
   const originalTrainWpr = Learning.trainWpr;
   const fitCalls = [];
   Learning.trainWpr = options => {
@@ -883,13 +1050,13 @@ function captureR369CrossFitTrainingSets(rollouts, policy, method = 'platt') {
   };
   try {
     const calibration = Pipeline.fitCrossFittedWprCalibration({
-      rollouts,
+      model, rollouts,
       featureNames: ['signal', 'rootOffset'],
       policy,
       trainingOptions: { epochs: 250, learningRate: 0.05, lambda: 0.01 },
       method
     });
-    return { calibration, fitCalls };
+    return { model, calibration, fitCalls };
   } finally {
     Learning.trainWpr = originalTrainWpr;
   }
@@ -919,6 +1086,20 @@ test('R369 cross-fit deterministically isolates complete root clusters and check
   assert.equal(calibrationSha256, Learning.digest(calibrationBody));
   assert.equal(fitCalls.length, 2);
 
+  // R557.3's current development design is 24 independent roots per cell.
+  // This synthetic contract checks four deterministic folds and an 18-root
+  // training complement for every held-out group.
+  const scaleFixture = makeCrossFitFixtureRollouts({ clusterCount: 24 });
+  const scaleResult = captureR369CrossFitTrainingSets(scaleFixture.rows, scaleFixture.policy);
+  assert.equal(scaleResult.calibration.foldCount, 4);
+  assert.equal(scaleResult.calibration.modelBinding.foldCount, 4);
+  assert.equal(scaleResult.calibration.modelBinding.foldAssignments.length, 24);
+  assert.deepEqual(scaleResult.fitCalls.map(row => row.clusters.length), [18, 18, 18, 18]);
+
+  const isotonic = fitR369CrossFitFixture(initial, { method: 'isotonic' });
+  assert.equal(isotonic.modelBinding.calibrationMethod, 'isotonic');
+  assert.equal(Pipeline.validateWprCalibrationArtifact(isotonic), true);
+
   for (let foldIndex = 0; foldIndex < expectedFolds.length; foldIndex++) {
     const heldClusters = expectedFolds[foldIndex];
     const expectedFitClusters = clusterIds.filter(cluster => !heldClusters.has(cluster));
@@ -945,12 +1126,7 @@ test('R369 cross-fit deterministically isolates complete root clusters and check
 test('R369 cross-fit rejects fewer than ten development clusters before model fitting', () => {
   const fixture = makeCrossFitFixtureRollouts({ clusterCount: 9 });
   assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: fixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: fixture.policy,
-      method: 'platt'
-    }),
+    () => fitR369CrossFitFixture(fixture),
     error => error?.code === 'SELFPLAY_WPR_CALIBRATION_CLUSTERS_INSUFFICIENT'
   );
 });
@@ -961,13 +1137,7 @@ test('R369 cross-fit rejects a fold complement below the decisive-row floor whil
   }));
   const fixture = makeCrossFitFixtureRollouts({ clusterCount: 10, outcomeByCluster });
   assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: fixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: fixture.policy,
-      trainingOptions: { epochs: 100 },
-      method: 'platt'
-    }),
+    () => fitR369CrossFitFixture(fixture, { trainingOptions: { epochs: 100 } }),
     error => error?.code === 'SELFPLAY_DATA_INVALID'
       && /at least 20 decisive non-draw rollouts/.test(error.message),
     'the five-root fit complement has both classes but only ten decisive rows'
@@ -977,16 +1147,12 @@ test('R369 cross-fit rejects a fold complement below the decisive-row floor whil
 
 test('R369 cross-fit rejects one initial-state hash assigned to multiple clusters', () => {
   const fixture = makeCrossFitFixtureRollouts();
+  const model = trainR369CrossFitFixtureModel(fixture.rows, fixture.policy);
   const duplicate = structuredClone(fixture.rows[0]);
   duplicate.initialStateCluster = 'forged-second-cluster-for-same-root';
   fixture.rows.push(duplicate);
   assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: fixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: fixture.policy,
-      method: 'platt'
-    }),
+    () => fitR369CrossFitFixture(fixture, { model }),
     error => error?.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH'
   );
 });
@@ -1000,12 +1166,7 @@ test('R369 cross-fit fails when a fold-fit complement loses one outcome class', 
   for (const cluster of folds[1]) outcomeByCluster[cluster] = ['enemy'];
   const fixture = makeCrossFitFixtureRollouts({ outcomeByCluster });
   assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: fixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: fixture.policy,
-      method: 'platt'
-    }),
+    () => fitR369CrossFitFixture(fixture),
     /both policy-side-win and opponent-side-win outcomes/
   );
 });
@@ -1017,43 +1178,30 @@ test('R369 cross-fit fails when a fold-fit complement has fewer than five decisi
   const drawOnlyClusters = [...folds[0]].slice(0, 3);
   const fixture = makeCrossFitFixtureRollouts({ drawOnlyClusters });
   assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: fixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: fixture.policy,
-      method: 'platt'
-    }),
+    () => fitR369CrossFitFixture(fixture),
     /at least five independent initial-state clusters with decisive non-draw outcomes/
   );
 });
 
 test('R369 cross-fit rejects mixed feature-provider and policy identities', () => {
   const providerFixture = makeCrossFitFixtureRollouts();
+  const providerModel = trainR369CrossFitFixtureModel(providerFixture.rows, providerFixture.policy);
   const changedProvider = structuredClone(providerFixture.rows[0].rolloutFeatureProviderIdentity);
   changedProvider.id = 'unregistered-other-provider';
   providerFixture.rows[0].rolloutFeatureProviderIdentity = changedProvider;
   providerFixture.rows[0].rolloutFeatureProviderIdentitySha256 = Learning.digest(changedProvider);
   assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: providerFixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: providerFixture.policy,
-      method: 'platt'
-    }),
+    () => fitR369CrossFitFixture(providerFixture, { model: providerModel }),
     error => error?.code === 'SELFPLAY_FEATURE_PROVIDER_IDENTITY_MISMATCH'
   );
 
   const policyFixture = makeCrossFitFixtureRollouts();
+  const policyModel = trainR369CrossFitFixtureModel(policyFixture.rows, policyFixture.policy);
   const changedPolicyRow = policyFixture.rows.find(row => row.initialStateCluster === 'r369-cross-fit-root-00');
   changedPolicyRow.policyVersion = 'stale-policy-version';
   assert.throws(
-    () => Pipeline.fitCrossFittedWprCalibration({
-      rollouts: policyFixture.rows,
-      featureNames: ['signal', 'rootOffset'],
-      policy: policyFixture.policy,
-      method: 'platt'
-    }),
-    /frozen policy version/
+    () => fitR369CrossFitFixture(policyFixture, { model: policyModel }),
+    error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
   );
 });
 

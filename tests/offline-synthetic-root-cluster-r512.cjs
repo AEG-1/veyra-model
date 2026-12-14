@@ -359,40 +359,28 @@ function makeWprRollouts(prefix, clusterCount, count) {
     };
   });
 }
-const wprTrainingRollouts = makeWprRollouts('wpr-train', 6, 36);
+const wprTrainingRollouts = makeWprRollouts('wpr-train', 10, 100);
 const wprModel = WprLearning.trainWpr({
   rollouts: wprTrainingRollouts, featureNames: ['pressure'],
   policyVersion: wprPolicy.version, policyId: wprPolicy.id,
   policyConfigSha256: wprPolicy.configSha256, epochs: 100
 });
-function makeCalibration(trainingClusters, trainingInitialStateHashes = ['b'.repeat(64), 'c'.repeat(64)]) {
-  const body = {
-    kind: 'cluster_cross_fitted_identity_fallback',
-    version: 1,
-    foldCount: 2,
-    trainingClusters,
-    trainingInitialStateHashes,
-    trainingRootIdentities: trainingClusters.map((cluster, index) => ({
-      cluster, initialStateSha256: trainingInitialStateHashes[index]
-    })),
-    rolloutFeatureProviderIdentity: wprFeatureProviderIdentity,
-    rolloutFeatureProviderIdentitySha256: wprFeatureProviderIdentitySha256,
-    outOfFoldCount: 36,
-    outOfFoldSha256: WprLearning.digest({ fixture: 'cross-fitted-out-of-fold' }),
-    fallbackReason: 'negative_platt_slope_would_reverse_raw_model_ranking'
-  };
-  return { ...body, calibrationSha256: WprLearning.digest(body) };
-}
 const wprEvaluationRollouts = makeWprRollouts('wpr-eval', 4, 40);
 
 const splitRootHashRollouts = makeWprRollouts('wpr-crossfold-duplicate', 10, 30);
+const duplicateSnapshot = structuredClone(splitRootHashRollouts[0].initialStateSnapshot);
+const duplicateRootHash = WprLearning.digest(duplicateSnapshot);
+assert.equal(duplicateRootHash, splitRootHashRollouts[0].initialStateSha256,
+  'the duplicate root fixture must be internally consistent before testing its distinct cluster assignment');
 splitRootHashRollouts[1] = {
   ...splitRootHashRollouts[1],
   initialStateCluster: 'wpr-crossfold-duplicate:cluster:1',
-  initialStateSha256: splitRootHashRollouts[0].initialStateSha256
+  initialStateSnapshot: duplicateSnapshot,
+  initialStateSha256: duplicateRootHash
 };
 assert.throws(
   () => WprPipeline.fitCrossFittedWprCalibration({
+    model: wprModel,
     rollouts: splitRootHashRollouts,
     featureNames: ['pressure'],
     policy: wprPolicy
@@ -400,8 +388,16 @@ assert.throws(
   error => error.code === 'SELFPLAY_CLUSTER_IDENTITY_MISMATCH'
 );
 
-const disjointCalibration = makeCalibration(['wpr-calibration:root:0', 'wpr-calibration:root:1']);
+const disjointCalibration = WprPipeline.fitCrossFittedWprCalibration({
+  model: wprModel,
+  rollouts: wprTrainingRollouts,
+  featureNames: ['pressure'],
+  policy: wprPolicy,
+  trainingOptions: { epochs: 100, learningRate: 0.05, lambda: 0.01 }
+});
 assert.equal(WprPipeline.validateWprCalibrationArtifact(disjointCalibration), true);
+assert.equal(disjointCalibration.version, 2);
+assert.equal(disjointCalibration.modelBinding.modelSha256, wprModel.modelSha256);
 
 const wprReport = WprPipeline.evaluateCalibratedWpr({
   model: wprModel, calibration: disjointCalibration, rollouts: wprEvaluationRollouts
@@ -451,63 +447,90 @@ assert.equal(shuffledWprReport.rawMetrics.averagePrecision, wprReport.rawMetrics
 assert.deepEqual(shuffledWprReport.rawMetrics.uncertainty, wprReport.rawMetrics.uncertainty);
 assert.deepEqual(shuffledWprReport.calibratedMetrics.uncertainty, wprReport.calibratedMetrics.uncertainty);
 
-const overlappingCalibration = makeCalibration([
-  'wpr-calibration:root:0', 'wpr-eval:cluster:0'
-]);
 assert.throws(
   () => WprPipeline.evaluateCalibratedWpr({
-    model: wprModel, calibration: overlappingCalibration, rollouts: wprEvaluationRollouts
+    model: wprModel, calibration: disjointCalibration, rollouts: wprTrainingRollouts
   }),
-  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE' && error.details?.overlapClusterCount === 1
-);
-assert.throws(
-  () => WprPipeline.validateWprCalibrationArtifact(makeCalibration([
-    'wpr-calibration:duplicate', 'wpr-calibration:duplicate'
-  ])),
-  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE',
+  'the exact-model evaluator rejects reusing model/calibration training roots for evaluation'
 );
 
-const exactRootOverlap = makeCalibration(
-  ['wpr-calibration:root:0', 'wpr-calibration:root:1'],
-  [wprEvaluationRollouts[0].initialStateSha256, 'c'.repeat(64)]
-);
+const exactRootOverlapRollouts = structuredClone(wprEvaluationRollouts);
+exactRootOverlapRollouts[0] = {
+  ...exactRootOverlapRollouts[0],
+  initialStateCluster: 'wpr-eval:cluster:root-overlap',
+  initialStateSnapshot: structuredClone(wprTrainingRollouts[0].initialStateSnapshot),
+  initialStateSha256: wprTrainingRollouts[0].initialStateSha256
+};
 assert.throws(
   () => WprPipeline.evaluateCalibratedWpr({
-    model: wprModel, calibration: exactRootOverlap, rollouts: wprEvaluationRollouts
+    model: wprModel, calibration: disjointCalibration, rollouts: exactRootOverlapRollouts
   }),
-  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE' && error.details?.overlapRootHashCount === 1
-);
-assert.throws(
-  () => WprPipeline.validateWprCalibrationArtifact(makeCalibration(
-    ['wpr-calibration:root:0', 'wpr-calibration:root:1'],
-    ['c'.repeat(64), 'c'.repeat(64)]
-  )),
-  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+  error => error.code === 'SELFPLAY_EVALUATION_LEAKAGE',
+  'the exact-model evaluator rejects a training root hash hidden under a distinct evaluation cluster'
 );
 
+function resealCalibrationArtifact(artifact) {
+  const { bindingSha256, ...bindingCore } = artifact.modelBinding;
+  artifact.modelBinding.bindingSha256 = WprLearning.digest(bindingCore);
+  const { calibrationSha256, ...artifactCore } = artifact;
+  artifact.calibrationSha256 = WprLearning.digest(artifactCore);
+  return artifact;
+}
 
+const duplicateClusterCalibration = structuredClone(disjointCalibration);
+duplicateClusterCalibration.modelBinding.trainingInitialStateClusters[1] =
+  duplicateClusterCalibration.modelBinding.trainingInitialStateClusters[0];
+duplicateClusterCalibration.trainingClusters =
+  duplicateClusterCalibration.modelBinding.trainingInitialStateClusters.slice();
+resealCalibrationArtifact(duplicateClusterCalibration);
 assert.throws(
-  () => WprPipeline.validateWprCalibrationArtifact({
-    ...makeCalibration(['wpr-calibration:root:0', 'wpr-calibration:root:1']),
-    trainingRootIdentities: [
-      { cluster: 'wpr-calibration:root:0', initialStateSha256: 'd'.repeat(64) },
-      { cluster: 'wpr-calibration:root:1', initialStateSha256: 'd'.repeat(64) }
-    ],
-    trainingInitialStateHashes: ['d'.repeat(64)],
-    calibrationSha256: (() => {
-      const { calibrationSha256, ...body } = makeCalibration(['wpr-calibration:root:0', 'wpr-calibration:root:1']);
-      const altered = {
-        ...body,
-        trainingRootIdentities: [
-          { cluster: 'wpr-calibration:root:0', initialStateSha256: 'd'.repeat(64) },
-          { cluster: 'wpr-calibration:root:1', initialStateSha256: 'd'.repeat(64) }
-        ],
-        trainingInitialStateHashes: ['d'.repeat(64)]
-      };
-      return WprLearning.digest(altered);
-    })()
+  () => WprPipeline.validateWprCalibrationArtifact(duplicateClusterCalibration),
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+  'duplicate cluster membership remains invalid even when the binding and artifact digests are recomputed'
+);
+
+const duplicateRootHashCalibration = structuredClone(disjointCalibration);
+const duplicatedTrainingHash = duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[0];
+duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes[1] = duplicatedTrainingHash;
+duplicateRootHashCalibration.modelBinding.trainingRootIdentities[1] = {
+  ...duplicateRootHashCalibration.modelBinding.trainingRootIdentities[1],
+  initialStateSha256: duplicatedTrainingHash
+};
+duplicateRootHashCalibration.trainingInitialStateHashes =
+  duplicateRootHashCalibration.modelBinding.trainingInitialStateHashes.slice();
+duplicateRootHashCalibration.trainingRootIdentities =
+  structuredClone(duplicateRootHashCalibration.modelBinding.trainingRootIdentities);
+duplicateRootHashCalibration.modelBinding.trainingRootIdentitiesSha256 =
+  WprLearning.digest(duplicateRootHashCalibration.modelBinding.trainingRootIdentities);
+resealCalibrationArtifact(duplicateRootHashCalibration);
+assert.throws(
+  () => WprPipeline.validateWprCalibrationArtifact(duplicateRootHashCalibration),
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID',
+  'duplicate initial-state hashes remain invalid after all public digests are recomputed'
+);
+
+const mismatchedRootMapCalibration = structuredClone(disjointCalibration);
+const alteredRootIdentities = mismatchedRootMapCalibration.modelBinding.trainingRootIdentities.map(
+  (row, index) => index === 0 ? { ...row, initialStateSha256: 'd'.repeat(64) } : { ...row }
+).sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
+mismatchedRootMapCalibration.modelBinding.trainingRootIdentities = alteredRootIdentities;
+mismatchedRootMapCalibration.modelBinding.trainingRootIdentitiesSha256 =
+  WprLearning.digest(alteredRootIdentities);
+mismatchedRootMapCalibration.modelBinding.trainingInitialStateHashes =
+  alteredRootIdentities.map(row => row.initialStateSha256);
+mismatchedRootMapCalibration.trainingRootIdentities = structuredClone(alteredRootIdentities);
+mismatchedRootMapCalibration.trainingInitialStateHashes =
+  mismatchedRootMapCalibration.modelBinding.trainingInitialStateHashes.slice();
+resealCalibrationArtifact(mismatchedRootMapCalibration);
+assert.equal(WprPipeline.validateWprCalibrationArtifact(mismatchedRootMapCalibration), true,
+  'a unique, well-formed altered root inventory is internally valid without comparing it to a model');
+assert.throws(
+  () => WprPipeline.validateWprCalibrationModelBinding({
+    model: wprModel, calibration: mismatchedRootMapCalibration
   }),
-  error => error.code === 'SELFPLAY_WPR_CALIBRATION_INVALID'
+  error => error.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
+  'the altered root identity must fail against the exact WPR model even after receipt/artifact resealing'
 );
 
 const assessment = WprPipeline.buildPlan07WprCalibrationAssessment(wprReport);

@@ -1215,11 +1215,13 @@ assert.throws(() => Learning.validateWprModel(incompleteWprTrainerOptions),
   error => error?.code === 'SELFPLAY_WPR_TRAINER_OPTIONS_INVALID',
   'partial trainer settings cannot pass as a frozen configuration');
 
-// Preserve historical version-6 model receipts that predate this additive,
-// digest-bound metadata field. A newly trained model without its options must
-// not be mistaken for one of those legacy receipts.
+// Preserve historical version-6 model receipts that predate both the
+// optional trainer-options metadata and the later root-to-cluster identity map.
+// Newly trained models bind both fields into their digest and cannot have them
+// stripped to masquerade as one of these historical receipt shapes.
 const legacyWprModel = { ...syntheticWprModel };
 delete legacyWprModel.trainerOptions;
+delete legacyWprModel.trainingRootIdentities;
 const legacyWprModelCore = {
   policyId: legacyWprModel.policyId,
   policyVersion: legacyWprModel.policyVersion,
@@ -1248,7 +1250,12 @@ const missingTrainerOptionsFromNewModel = { ...syntheticWprModel };
 delete missingTrainerOptionsFromNewModel.trainerOptions;
 assert.throws(() => Learning.validateWprModel(missingTrainerOptionsFromNewModel),
   error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
-  'new model metadata cannot be stripped and treated as a legacy receipt');
+  'new model trainer metadata cannot be stripped and treated as a legacy receipt');
+const missingRootMapFromNewModel = { ...syntheticWprModel };
+delete missingRootMapFromNewModel.trainingRootIdentities;
+assert.throws(() => Learning.validateWprModel(missingRootMapFromNewModel),
+  error => error?.code === 'SELFPLAY_MODEL_DIGEST_MISMATCH',
+  'new model root-to-cluster identity metadata cannot be stripped and treated as a legacy receipt');
 
 assert.throws(() => Learning.trainWpr({
   rollouts: makeWprRollouts('wpr-insufficient', [

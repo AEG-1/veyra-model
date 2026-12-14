@@ -191,7 +191,7 @@
         fail('calibration rows do not reproduce the exact WPR model training digest', 'WPR_TRAINING_ROWS_DIGEST_MISMATCH');
       }
       const calibration = Pipeline.fitCrossFittedWprCalibration({
-        rollouts: trainingRollouts,
+        model, rollouts: trainingRollouts,
         featureNames: model.featureNames,
         policy: { id: model.policyId, version: model.policyVersion, configSha256: model.policyConfigSha256 },
         method: method || (domain.contract.matchMode === '5v5' ? 'isotonic' : 'platt'),
@@ -220,6 +220,7 @@
         fail('WPR calibration must be created by fitWprPopulationCalibration', 'WPR_CALIBRATION_PROVENANCE_MISMATCH');
       }
       Pipeline.validateWprCalibrationArtifact(binding.calibration);
+      Pipeline.validateWprCalibrationModelBinding({ model, calibration: binding.calibration });
       const trainingClusters = sortedUnique(model.trainingInitialStateClusters);
       const core = {
         schema: CALIBRATION_BINDING_SCHEMA,
