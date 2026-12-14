@@ -560,13 +560,16 @@ function makeCurrentStatusObservations(unit, identity, matchId, observationBatch
       if (field === 'poisoned') {
         knownness = typeof value === 'boolean'
           ? (value ? 'observed_boolean_true' : 'observed_boolean_false')
-          : classifyValue(value);
+          : value === null ? 'explicit_null'
+            : value === undefined ? 'explicit_undefined' : 'malformed_expected_boolean';
       } else if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
         knownness = value === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
       } else {
-        knownness = typeof value === 'number' && Number.isFinite(value)
-          ? 'malformed_numeric_not_nonnegative_safe_integer'
-          : classifyValue(value);
+        knownness = value === null ? 'explicit_null'
+          : value === undefined ? 'explicit_undefined'
+            : typeof value === 'number' && Number.isFinite(value)
+              ? 'malformed_numeric_not_nonnegative_safe_integer'
+              : 'malformed_expected_nonnegative_safe_integer';
       }
     }
     const valid = field === 'poisoned'
@@ -1720,7 +1723,7 @@ function buildOpponentRuntimeStateBelief({
     sourceEvidenceSha256: evidenceSha256
   });
   const evidenceRefs = [...new Set([
-    ...[controlledActor, ...opponents].flatMap(unit => unit.evidenceRefs),
+    ...[controlledActor, ...teammates, ...opponents].flatMap(unit => unit.evidenceRefs),
     ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
   ])].sort();
 
@@ -1987,6 +1990,9 @@ module.exports = {
   BELIEF_SCHEMA,
   FEATURE_SCHEMA,
   ENGINE_PROFILE_FIELDS,
+  R173_ENGINE_STATE_SCHEMA,
+  R173_REQUIRED_ENGINE_STATE_FIELDS,
+  R173_CONDITIONAL_ENGINE_STATE_FIELDS,
   PRIVATE_UNOBSERVED_DIMENSIONS,
   buildOpponentRuntimeStateBelief,
   projectOpponentRuntimeStateFeatures,
