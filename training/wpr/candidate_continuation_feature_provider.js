@@ -2,11 +2,11 @@
 
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 
-const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v2';
+const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v3';
 const FEATURE_PROVIDER_IDENTITY_SCHEMA =
   'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
 const FEATURE_PROVIDER_ID = 'veyra-candidate-continuation-public-sequence-features';
-const FEATURE_PROVIDER_VERSION = '2.0.0';
+const FEATURE_PROVIDER_VERSION = '3.0.0';
 const OBSERVATION_SCHEMA = 'veyra_decision_observation_v1';
 const FEATURE_CONTEXT_SCHEMA = 'veyra.wpr.candidate_continuation_feature_context.r419.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
@@ -55,7 +55,9 @@ const FEATURE_NAMES = Object.freeze([
   'recent_opponent_focus_teammate_fraction',
   'recent_opponent_focus_known_fraction',
   'recent_opponent_target_switch_fraction',
+  'recent_opponent_target_switch_known_fraction',
   'recent_action_side_switch_fraction',
+  'recent_action_side_switch_known_fraction',
   'last_action_actor_is_self',
   'last_action_actor_is_teammate',
   'last_action_actor_is_opponent',
@@ -101,7 +103,9 @@ const FEATURE_CONFIG = Object.freeze({
     counters: 'mean_known_nonnegative_counter_clipped_to_five_then_divided_by_five',
     damageAndHeal: 'sum_of_last_eight_public_event_amounts_divided_by_actor_max_hp',
     sequenceDynamics: 'ordered_last_eight_action_events_with_linear_recency_weights_and_newer_minus_older_half_delta',
-    targetFocus: 'opponent_action_target_refs_reduced_to_controlled_actor_or_teammate_role_counts_and_switch_rate',
+    targetFocus: 'opponent_action_target_refs_reduced_to_controlled_actor_or_teammate_role_counts',
+    targetSwitches: 'adjacent opponent-action target comparisons only when both target references are known, with explicit comparison coverage',
+    sideSwitches: 'adjacent action-actor side comparisons only when both sides are known, with explicit comparison coverage',
     interactions: 'bounded_state_by_recent_damage_pressure_products_for_logistic_nonlinearity',
     lastAction: 'last_public_action_reduced_to_actor_target_roles_and_known_numeric_damage_heal',
     eventAndActionCounts: 'count_divided_by_eight_or_thirty_two_then_clipped_to_one'
@@ -346,7 +350,7 @@ function buildCandidateContinuationFeatures(observation, context) {
   let opponentTargetKnownCount = 0;
   let opponentTargetActorCount = 0;
   let opponentTargetTeammateCount = 0;
-  const opponentKnownTargetSequence = [];
+  const opponentTargetSequence = [];
   for (let eventIndex = 0; eventIndex < recent.length; eventIndex += 1) {
     const event = recent[eventIndex];
     if (!isRecord(event)) fail('publicHistory entries must be objects');
@@ -380,11 +384,15 @@ function buildCandidateContinuationFeatures(observation, context) {
         outgoingActionCount++;
         if (damage !== null) outgoingDamageRows.push(sequenceRow);
       }
-      if (eventActorSide !== null && eventActorSide !== actorSide) {
+      if (eventActorSide === null) {
+        // An unknown actor may interrupt the opponent sequence; retain the gap.
+        opponentTargetSequence.push(null);
+      } else if (eventActorSide !== actorSide) {
+        // Keep unknown targets in sequence so known targets are never made adjacent.
+        opponentTargetSequence.push(event.targetRef ?? null);
         opponentTargetActionCount++;
         if (event.targetRef !== null && event.targetRef !== undefined) {
           opponentTargetKnownCount++;
-          opponentKnownTargetSequence.push(event.targetRef);
           if (eventTargetSide === actorSide) {
             if (event.targetRef === actorRef) opponentTargetActorCount++;
             else opponentTargetTeammateCount++;
@@ -497,21 +505,34 @@ function buildCandidateContinuationFeatures(observation, context) {
   features.recent_opponent_focus_known_fraction = opponentTargetActionCount
     ? opponentTargetKnownCount / opponentTargetActionCount : 0;
   let opponentTargetSwitches = 0;
-  for (let index = 1; index < opponentKnownTargetSequence.length; index += 1) {
-    if (opponentKnownTargetSequence[index] !== opponentKnownTargetSequence[index - 1]) {
-      opponentTargetSwitches++;
-    }
+  let opponentTargetSwitchComparisons = 0;
+  for (let index = 1; index < opponentTargetSequence.length; index += 1) {
+    const previousTarget = opponentTargetSequence[index - 1];
+    const currentTarget = opponentTargetSequence[index];
+    if (previousTarget === null || currentTarget === null) continue;
+    opponentTargetSwitchComparisons++;
+    if (currentTarget !== previousTarget) opponentTargetSwitches++;
   }
-  features.recent_opponent_target_switch_fraction = opponentKnownTargetSequence.length > 1
-    ? opponentTargetSwitches / (opponentKnownTargetSequence.length - 1) : 0;
-  const knownActionSides = actionSequence.map(row => row.actorSide)
-    .filter(side => side === 'ally' || side === 'enemy');
+  features.recent_opponent_target_switch_fraction = opponentTargetSwitchComparisons
+    ? opponentTargetSwitches / opponentTargetSwitchComparisons : 0;
+  features.recent_opponent_target_switch_known_fraction = opponentTargetSequence.length > 1
+    ? opponentTargetSwitchComparisons / (opponentTargetSequence.length - 1) : 0;
+
   let actionSideSwitches = 0;
-  for (let index = 1; index < knownActionSides.length; index += 1) {
-    if (knownActionSides[index] !== knownActionSides[index - 1]) actionSideSwitches++;
+  let actionSideSwitchComparisons = 0;
+  for (let index = 1; index < actionSequence.length; index += 1) {
+    const previousSide = actionSequence[index - 1].actorSide;
+    const currentSide = actionSequence[index].actorSide;
+    if (!['ally', 'enemy'].includes(previousSide) || !['ally', 'enemy'].includes(currentSide)) {
+      continue;
+    }
+    actionSideSwitchComparisons++;
+    if (currentSide !== previousSide) actionSideSwitches++;
   }
-  features.recent_action_side_switch_fraction = knownActionSides.length > 1
-    ? actionSideSwitches / (knownActionSides.length - 1) : 0;
+  features.recent_action_side_switch_fraction = actionSideSwitchComparisons
+    ? actionSideSwitches / actionSideSwitchComparisons : 0;
+  features.recent_action_side_switch_known_fraction = actionSequence.length > 1
+    ? actionSideSwitchComparisons / (actionSequence.length - 1) : 0;
   const lastAction = actionSequence.length ? actionSequence[actionSequence.length - 1] : null;
   features.last_action_actor_is_self = lastAction && lastAction.actorRef === actorRef ? 1 : 0;
   features.last_action_actor_is_teammate = lastAction
