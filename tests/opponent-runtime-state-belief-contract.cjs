@@ -757,6 +757,53 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(bounded.worldCoverage.omittedCount, 0);
 }
 
+// R246 batches are immutable producer-issued snapshots. Neither nested
+// returned data nor caller-owned raw payload objects may rewrite evidence
+// consumed and hashed by the belief provider.
+{
+  const source = payload();
+  source.new_logs.push(resourceLog(6, { key: 'enemy-key-1', side: 'enemy' }, {
+    resource: 'Mana', before: 12, after: 10, max: 100, consumed_before_gain: false
+  }));
+  source.last_log_id = 6;
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const currentViewerBinding = makeCurrentViewerBinding(source);
+  const enemyRow = batch.rosterState.find(row => row.unitKey === 'enemy-key-1');
+  assert.ok(enemyRow);
+  assert.equal(Object.isFrozen(batch), true);
+  assert.equal(Object.isFrozen(enemyRow.fields), true);
+  assert.throws(() => { enemyRow.fields.hp.value = 7; }, TypeError);
+  assert.throws(() => { batch.attackObservations[0].rawFormula.attack_core_effective = 7; }, TypeError);
+  assert.throws(() => { batch.resourceObservations[0].before = 1; }, TypeError);
+  assert.throws(() => { batch.logRows[0].kind = 'status'; }, TypeError);
+  assert.notStrictEqual(batch.logRows[0].rawDetailsSnapshot, source.new_logs[0].details);
+  source.teams.enemy.players_by_num['1'].hp = 7;
+  source.new_logs[0].details.formula.attack_core_effective = 7;
+  source.new_logs[2].details.formula.after = 1;
+  const belief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 1, eventOrder: 2 },
+    currentViewerBinding,
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+  assert.equal(belief.opponents.find(row => row.ref === 'enemy:1').publicState.hp.value, 80,
+    'belief uses the source HP captured by the R246 extractor, not later raw-payload edits');
+  assert.equal(belief.coverage.observedExchangeCount, 4,
+    'attack/exchange evidence remains the immutable extracted version');
+  assert.equal(belief.opponents.find(row => row.ref === 'enemy:1')
+    .resourceTransitionObservations[0].fields.after.value, 10,
+    'event/resource projection remains the immutable extracted version');
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7 },
+    currentViewerBinding,
+    observationBatch: { ...batch, rosterState: structuredClone(batch.rosterState) },
+    providerSourceSha256: providerRow.sha256
+  }), /immutable producer-issued R246 snapshot/,
+  'a copied envelope cannot mint the R246 issuer capability');
+}
+
 // The R244 turn-owner capability is a normalizer-owned WeakMap entry, not a
 // caller-asserted source string or Boolean. It is required even when the
 // optional me.skills sidecar is not part of this belief.

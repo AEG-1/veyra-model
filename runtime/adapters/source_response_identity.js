@@ -5,8 +5,6 @@
 // two separate polls may keep those values unchanged while me.skills changes.
 const responseIdentities = new WeakMap();
 const normalizedStates = new WeakMap();
-const observationBatches = new WeakMap();
-
 function requireObject(value, label) {
   if (value === null || typeof value !== 'object') {
     throw new TypeError(label + ' must be an object');
@@ -29,23 +27,17 @@ function bindNormalizedR244State(normalizedState, payload) {
   normalizedStates.set(normalizedState, identityFor(payload));
 }
 
-function bindObservationR246Batch(observationBatch, payload) {
-  requireObject(observationBatch, 'R246 observation batch');
-  observationBatches.set(observationBatch, identityFor(payload));
-}
-
-function areSameSourceResponse(normalizedState, observationBatch) {
+function areSameSourceResponse(normalizedState, sourcePayload) {
   if (normalizedState === null || typeof normalizedState !== 'object'
-      || observationBatch === null || typeof observationBatch !== 'object') return false;
+      || sourcePayload === null || typeof sourcePayload !== 'object') return false;
   const normalizedIdentity = normalizedStates.get(normalizedState);
-  const observationIdentity = observationBatches.get(observationBatch);
+  const payloadIdentity = responseIdentities.get(sourcePayload);
   return normalizedIdentity !== undefined
-    && observationIdentity !== undefined
-    && normalizedIdentity === observationIdentity;
+    && payloadIdentity !== undefined
+    && normalizedIdentity === payloadIdentity;
 }
 
 module.exports = Object.freeze({
   bindNormalizedR244State,
-  bindObservationR246Batch,
   areSameSourceResponse
 });

@@ -577,6 +577,20 @@ formula.unmapped_synthetic_marker = 'retained-without-projection';
 const payload = makePayload(formula);
 const before = structuredClone(payload);
 const batch = extractLiveCombatStatObservationsResearch246(payload);
+assert.equal(Object.isFrozen(batch), true, 'the issued R246 batch is immutable');
+assert.equal(Object.isFrozen(batch.attackObservations), true, 'attack observation arrays are immutable');
+assert.equal(Object.isFrozen(batch.attackObservations[0].rawFormula), true,
+  'nested formula maps are immutable');
+assert.notStrictEqual(batch.logRows[0].rawDetailsSnapshot, payload.new_logs[0].details,
+  'raw event details are a detached snapshot, never a source-response alias');
+assert.equal(Object.isFrozen(batch.logRows[0].rawDetailsSnapshot), true,
+  'detached event details are immutable');
+assert.throws(() => { batch.rosterState[0].fields.hp.value = 999; },
+  TypeError, 'caller edits cannot rewrite an issued actor roster observation');
+assert.throws(() => { batch.attackObservations[0].rawFormula.attack_core_effective = 999; },
+  TypeError, 'caller edits cannot rewrite an issued attack formula');
+assert.throws(() => { batch.logRows[0].rawDetailsSnapshot.formula.attack_core_effective = 999; },
+  TypeError, 'caller edits cannot rewrite detached event/log details');
 assert.equal(batch.attackObservations.length, 1);
 const [observation] = batch.attackObservations;
 assert.equal(observation.observationKind, 'attack_exchange_formula_snapshot');
@@ -663,7 +677,7 @@ for (const entry of supportFollowupCases) {
     entry.present ? typeof entry.value : 'undefined',
     entry.label + ' projected JavaScript type');
 
-  const rawSkill = result.logRows[0].rawDetails.skill;
+  const rawSkill = result.logRows[0].rawDetailsSnapshot.skill;
   assert.equal(Object.prototype.hasOwnProperty.call(rawSkill, 'is_support_followup'), entry.present,
     entry.label + ' raw-details own-property presence');
   if (entry.present) {
@@ -722,7 +736,7 @@ const nonAttackStageBatch = extractLiveCombatStatObservationsResearch246(
   makePayload(stageSnapshotFormula, 'status')
 );
 assert.equal(nonAttackStageBatch.attackObservations.length, 0);
-assert.deepEqual(nonAttackStageBatch.logRows[0].rawDetails.formula, stageSnapshotFormula,
+assert.deepEqual(nonAttackStageBatch.logRows[0].rawDetailsSnapshot.formula, stageSnapshotFormula,
   'non-attack stage formulas remain generic event observations');
 
 const nonAttackBatch = extractLiveCombatStatObservationsResearch246(makePayload(formula, 'status'));

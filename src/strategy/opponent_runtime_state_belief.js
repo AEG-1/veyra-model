@@ -2,7 +2,7 @@
 
 const { sha256Hex } = __require('src/core/sha256.js');
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
-const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
+const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
 const PROVIDER_VERSION = '1.20.0';
@@ -2471,6 +2471,12 @@ function buildOpponentRuntimeStateBelief({
   if (!Number.isSafeInteger(maxWorlds) || maxWorlds < 1 || maxWorlds > 256) {
     throw new RangeError('maxWorlds must be an integer in [1,256]');
   }
+  const issuedObservationBatch =
+    LiveCombatStatObservationR246.readIssuedObservationR246Batch(observationBatch);
+  if (!issuedObservationBatch) {
+    throw new TypeError('observationBatch must be an immutable producer-issued R246 snapshot');
+  }
+  observationBatch = issuedObservationBatch;
   const batchCursor = validateObservationBatch(observationBatch, matchId);
   const callerAssertedDecisionCursor = normalizeDecisionCursor(decisionCursor, observationBatch.turnNo);
   const observedDecisionCursor = {
@@ -2511,8 +2517,9 @@ function buildOpponentRuntimeStateBelief({
     // The current-viewer capability and R246 observation batch must share the
     // exact raw response identity even when optional me.skills/effect sidecars
     // were deliberately not supplied. Watermark equality alone is insufficient.
-    if (!SourceResponseIdentity.areSameSourceResponse(r244NormalizedState, observationBatch)) {
-      throw new TypeError('R244 current-viewer binding and R246 roster batch must originate from the exact same source response object');
+    if (!LiveCombatStatObservationR246.readIssuedObservationR246Batch(
+      observationBatch, r244NormalizedState)) {
+      throw new TypeError('R244 current-viewer binding and producer-issued R246 snapshot must originate from the exact same source response object');
     }
     if (String(matchId) !== String(trustedCurrentViewerBinding.matchId)
         || trustedCurrentViewerBinding.turnNo !== observationBatch.turnNo

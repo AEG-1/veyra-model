@@ -17,6 +17,41 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
 
 const SOURCE = 'pvp_battle_state.php';
 const SIDES = Object.freeze(['ally', 'enemy']);
+const issuedObservationBatches = new WeakMap();
+
+function freezeObservationSnapshot(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+    fail('R246_OBSERVATION_SNAPSHOT_VALUE_UNSUPPORTED',
+      'R246 issued observation snapshots may contain only plain objects and arrays');
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string') {
+      fail('R246_OBSERVATION_SNAPSHOT_SYMBOL_KEY',
+        'R246 issued observation snapshots may not contain symbol-keyed data');
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('R246_OBSERVATION_SNAPSHOT_ACCESSOR',
+        'R246 issued observation snapshots may contain only own data properties');
+    }
+    freezeObservationSnapshot(descriptor.value, seen);
+  }
+  return Object.freeze(value);
+}
+
+function readIssuedObservationR246Batch(observationBatch, normalizedR244State = null) {
+  if (observationBatch === null || typeof observationBatch !== 'object') return null;
+  const issued = issuedObservationBatches.get(observationBatch);
+  if (!issued || issued.snapshot !== observationBatch) return null;
+  if (normalizedR244State !== null
+      && !SourceResponseIdentity.areSameSourceResponse(normalizedR244State, issued.sourcePayload)) {
+    return null;
+  }
+  return issued.snapshot;
+}
 const CURRENT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective', 'equipment_attack', 'equipment_attack_base',
   'defense_core', 'defense_core_base', 'defense_core_effective', 'equipment_defense', 'equipment_defense_base',
@@ -628,8 +663,8 @@ function buildDetailedEventObservations(logRows, matchId) {
   const resourceObservations = [];
   const supportObservations = [];
   for (const row of logRows) {
-    if (!row.rawDetails) continue;
-    const details = row.rawDetails;
+    if (!row.rawDetailsSnapshot) continue;
+    const details = row.rawDetailsSnapshot;
     const formula = isRecord(details.formula) ? details.formula : {};
     const actor = isRecord(details.actor) ? details.actor : null;
     const target = isRecord(details.target) ? details.target : null;
@@ -644,7 +679,7 @@ function buildDetailedEventObservations(logRows, matchId) {
       target: target ? { key: target.key ?? null, name: target.name ?? null, side: target.side ?? null } : null,
       skill: skill ? { id: skill.id ?? null, name: skill.name ?? null, cost: skill.cost ?? null } : null,
       formula: { ...formula },
-      rawDetails: details
+      rawDetailsSnapshot: details
     };
     if (['passive', 'status'].includes(row.kind)) {
       const effectSource = projectSingleSourceField(formula, ['effect', 'curse', 'status']);
@@ -771,7 +806,7 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       hasFormula: Boolean(details && isRecord(details.formula)),
       // Retain the exact cached modal payload so non-attack records are not reduced
       // to a text-only placeholder and conflicting replays cannot pass unnoticed.
-      rawDetails: details
+      rawDetailsSnapshot: details
     });
     if (kind === 'attack' && details && isRecord(details.formula)) {
       attackObservations.push(buildAttackObservation(entry.raw, matchId));
@@ -804,8 +839,22 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       rosterDisplayStateIsNotCombatStatProfile: true
     }
   };
-  SourceResponseIdentity.bindObservationR246Batch(observationBatch, payload);
-  return observationBatch;
+  let detachedSnapshot;
+  try {
+    // Detach every nested roster, formula, event and log value from the raw
+    // caller-owned response graph before issuing this immutable batch.
+    detachedSnapshot = structuredClone(observationBatch);
+  } catch (cause) {
+    fail('R246_OBSERVATION_SNAPSHOT_DETACH_FAILED',
+      'R246 observation batch could not be detached from the source response',
+      { causeName: cause && cause.name ? String(cause.name) : 'unknown' });
+  }
+  freezeObservationSnapshot(detachedSnapshot);
+  issuedObservationBatches.set(detachedSnapshot, {
+    sourcePayload: payload,
+    snapshot: detachedSnapshot
+  });
+  return detachedSnapshot;
 }
 
 function createLiveCombatStatObservationLedgerResearch246() {
@@ -1022,6 +1071,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
 
 module.exports = {
   extractLiveCombatStatObservationsResearch246,
+  readIssuedObservationR246Batch,
   createLiveCombatStatObservationLedgerResearch246,
   ACTOR_ATTACK_FIELDS,
   ACTOR_DEFENSE_FIELDS,
