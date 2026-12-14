@@ -1,25 +1,31 @@
 'use strict';
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
+const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
 const R273_FEATURE_PROVIDER_IDENTITY_SCHEMA = 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
 const R419_POPULATION_SCHEMA = 'veyra.wpr.population_domain.r419.v1';
+const R419_POPULATION_SCHEMA_V2 = 'veyra.wpr.population_domain.r419.v2';
 const R419_BOUND_MODEL_SCHEMA = 'veyra.wpr.population_bound_model.r419.v1';
+const R419_BOUND_MODEL_SCHEMA_V2 = 'veyra.wpr.population_bound_model.r419.v2';
 const R419_CALIBRATION_BINDING_SCHEMA = 'veyra.wpr.population_calibration_binding.r419.v1';
+const R419_CALIBRATION_BINDING_SCHEMA_V2 = 'veyra.wpr.population_calibration_binding.r419.v2';
 const R369_CALIBRATION_MODEL_BINDING_SCHEMA = 'veyra.r369.wpr_calibration_model_binding.v1';
+const R369_CALIBRATION_MODEL_BINDING_SCHEMA_V2 = 'veyra.r369.wpr_calibration_model_binding.v2';
 const R558_DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
 const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
   'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
 ]);
 const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
 const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v1';
-const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
+const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
 const WPR_SNAPSHOT_ERRORS = new WeakSet();
+const VALIDATED_CANDIDATE_CONTINUATION_TRAINING_ROWS = new WeakSet();
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);
@@ -134,6 +140,7 @@ function immutableSnapshot(value) {
 // Feature vectors prepared from an exact, validated provider implementation
 // are immutable and may be shared across the policy-bound WPR models.
 const PREPARED_WPR_FEATURE_VECTORS = new WeakSet();
+const VALIDATED_WPR_NUMERIC_FEATURE_VECTORS = new WeakSet();
 function exactKeys(value, expected, label) {
   if (!isRecord(value) || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
     fail(label + ' must contain exactly: ' + expected.join(', '), 'WPR_RUNTIME_SCHEMA_INVALID');
@@ -266,8 +273,33 @@ function validateWprTrainerOptions(value) {
   return { epochs: value.epochs, learningRate: value.learningRate, lambda: value.lambda };
 }
 function validateWprModel(model) {
-  if (!isRecord(model) || model.kind !== 'engine_self_play_wpr' || model.version !== 6) {
-    fail('unsupported WPR model; feature-provider-bound version 6 is required', 'WPR_RUNTIME_MODEL_VERSION_UNSUPPORTED');
+  if (!isRecord(model) || model.kind !== 'engine_self_play_wpr'
+      || ![6, 7].includes(model.version)) {
+    fail('unsupported WPR model; version 6 or full-simulator-identity version 7 is required',
+      'WPR_RUNTIME_MODEL_VERSION_UNSUPPORTED');
+  }
+  const simulatorIdentityBound = model.version === 7;
+  const hasSimulatorIdentity = Object.prototype.hasOwnProperty.call(model, 'simulatorIdentity');
+  const hasSimulatorIdentitySha256 = Object.prototype.hasOwnProperty.call(model, 'simulatorIdentitySha256');
+  let simulatorIdentity = null;
+  let simulatorIdentitySha256 = null;
+  if (simulatorIdentityBound) {
+    if (!hasSimulatorIdentity || !hasSimulatorIdentitySha256) {
+      fail('WPR v7 requires the full four-field R173 semantic simulator identity',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_REQUIRED');
+    }
+    simulatorIdentity = validateSimulatorIdentity(
+      model.simulatorIdentity, 'model.simulatorIdentity'
+    );
+    simulatorIdentitySha256 = sha(model.simulatorIdentitySha256, 'model.simulatorIdentitySha256');
+    if (simulatorIdentity.version !== model.simulatorVersion
+        || simulatorIdentitySha256 !== sha256Hex(simulatorIdentity)) {
+      fail('WPR v7 simulator identity digest/version mismatch',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  } else if (hasSimulatorIdentity || hasSimulatorIdentitySha256) {
+    fail('WPR v6 cannot carry full simulator identity without retraining as v7',
+      'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
   }
   if (model.outcomeTarget !== WPR_MODEL_OUTCOME_TARGET || model.drawTreatment !== WPR_MODEL_DRAW_TREATMENT) {
     fail('WPR model outcome/draw contract is invalid', 'WPR_RUNTIME_MODEL_OUTCOME_CONTRACT_INVALID');
@@ -337,6 +369,7 @@ function validateWprModel(model) {
     policyVersion: model.policyVersion,
     policyConfigSha256: model.policyConfigSha256,
     simulatorVersion,
+    ...(simulatorIdentityBound ? { simulatorIdentity, simulatorIdentitySha256 } : {}),
     rolloutFeatureProviderIdentity: provider.identity,
     rolloutFeatureProviderIdentitySha256: provider.identitySha256,
     featureNames: model.featureNames,
@@ -360,7 +393,10 @@ function validateWprModel(model) {
     modelSha256: model.modelSha256,
     trainingRowsSha256: model.trainingRowsSha256,
     policyIdentity: Object.freeze(policyIdentity),
+    modelVersion: model.version,
     simulatorVersion,
+    simulatorIdentity,
+    simulatorIdentitySha256,
     featureNames: Object.freeze(model.featureNames.slice()),
     trainingInitialStateClusters: Object.freeze(clusters.slice().sort()),
     trainingInitialStateHashes: Object.freeze(hashes.map(value => value.toLowerCase()).sort()),
@@ -371,8 +407,10 @@ function validateWprModel(model) {
   });
 }
 function validatePopulationContract(contract) {
-  if (!isRecord(contract) || contract.schema !== R419_POPULATION_SCHEMA) {
-    fail('R419 WPR population contract is required', 'WPR_RUNTIME_POPULATION_CONTRACT_INVALID');
+  const identityBound = isRecord(contract) && contract.schema === R419_POPULATION_SCHEMA_V2;
+  if (!isRecord(contract) || (!identityBound && contract.schema !== R419_POPULATION_SCHEMA)) {
+    fail('R419 v1 or full-simulator-identity v2 WPR population contract is required',
+      'WPR_RUNTIME_POPULATION_CONTRACT_INVALID');
   }
   const populationId = text(contract.populationId, 'populationContract.populationId');
   const populations = [
@@ -392,6 +430,24 @@ function validatePopulationContract(contract) {
     configSha256: sha(contract.policyConfigSha256, 'populationContract.policyConfigSha256')
   };
   const simulatorVersion = text(contract.simulatorVersion, 'populationContract.simulatorVersion');
+  let simulatorIdentity = null;
+  let simulatorIdentitySha256 = null;
+  if (identityBound) {
+    simulatorIdentity = validateSimulatorIdentity(
+      contract.simulatorIdentity, 'populationContract.simulatorIdentity'
+    );
+    simulatorIdentitySha256 = sha(contract.simulatorIdentitySha256,
+      'populationContract.simulatorIdentitySha256');
+    if (simulatorIdentity.version !== simulatorVersion
+        || simulatorIdentitySha256 !== sha256Hex(simulatorIdentity)) {
+      fail('R419 v2 population simulator identity digest/version mismatch',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  } else if (Object.prototype.hasOwnProperty.call(contract, 'simulatorIdentity')
+      || Object.prototype.hasOwnProperty.call(contract, 'simulatorIdentitySha256')) {
+    fail('R419 v1 cannot carry full simulator identity; use v2',
+      'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
+  }
   const opponentPolicyIdentity = {
     id: text(contract.opponentPolicyId, 'populationContract.opponentPolicyId'),
     version: text(contract.opponentPolicyVersion, 'populationContract.opponentPolicyVersion'),
@@ -451,7 +507,7 @@ function validatePopulationContract(contract) {
         || teammatePolicyIdentity.id !== null) fail('engine_vs_engine population controller roles are invalid');
   }
   const normalized = Object.freeze({
-    schema: R419_POPULATION_SCHEMA,
+    schema: identityBound ? R419_POPULATION_SCHEMA_V2 : R419_POPULATION_SCHEMA,
     populationId,
     matchMode: contract.matchMode,
     sourceKind: 'engine_simulator',
@@ -461,6 +517,7 @@ function validatePopulationContract(contract) {
     policyVersion: policyIdentity.version,
     policyConfigSha256: policyIdentity.configSha256,
     simulatorVersion,
+    ...(identityBound ? { simulatorIdentity, simulatorIdentitySha256 } : {}),
     opponentPolicyId: opponentPolicyIdentity.id,
     opponentPolicyVersion: opponentPolicyIdentity.version,
     opponentPolicyConfigSha256: opponentPolicyIdentity.configSha256,
@@ -475,7 +532,10 @@ function validatePopulationContract(contract) {
     sha256: sha256Hex(normalized),
     policyIdentity: Object.freeze(policyIdentity),
     opponentPolicyIdentity: Object.freeze(opponentPolicyIdentity),
-    simulatorVersion
+    simulatorVersion,
+    simulatorIdentity,
+    simulatorIdentitySha256,
+    identityBound
   };
 }
 function sigmoid(value) {
@@ -539,8 +599,32 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
     fail('WPR calibration out-of-fold provenance is invalid', 'WPR_RUNTIME_CALIBRATION_PROVENANCE_INVALID');
   }
   const binding = calibration.modelBinding;
-  if (!isRecord(binding) || binding.schema !== R369_CALIBRATION_MODEL_BINDING_SCHEMA) {
-    fail('WPR calibration model-binding artifact is missing', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  const simulatorIdentityBound = modelIdentity.modelVersion === 7;
+  const expectedModelBindingSchema = simulatorIdentityBound
+    ? R369_CALIBRATION_MODEL_BINDING_SCHEMA_V2
+    : R369_CALIBRATION_MODEL_BINDING_SCHEMA;
+  if (!isRecord(binding) || binding.schema !== expectedModelBindingSchema) {
+    fail('WPR calibration model-binding schema does not match the WPR v6/v7 simulator identity contract',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  if (simulatorIdentityBound) {
+    const bindingSimulatorIdentity = validateSimulatorIdentity(
+      binding.simulatorIdentity, 'calibration.modelBinding.simulatorIdentity'
+    );
+    const bindingSimulatorIdentitySha256 = sha(
+      binding.simulatorIdentitySha256, 'calibration.modelBinding.simulatorIdentitySha256'
+    );
+    if (!same(bindingSimulatorIdentity, modelIdentity.simulatorIdentity)
+        || bindingSimulatorIdentitySha256 !== modelIdentity.simulatorIdentitySha256
+        || bindingSimulatorIdentitySha256 !== sha256Hex(bindingSimulatorIdentity)
+        || binding.simulatorVersion !== bindingSimulatorIdentity.version) {
+      fail('WPR calibration model binding differs from the exact four-field R173 simulator identity',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  } else if (Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentity')
+      || Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentitySha256')) {
+    fail('WPR v6 calibration cannot claim a full R173 semantic simulator identity',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
   }
   const bindingBody = { ...binding };
   delete bindingBody.bindingSha256;
@@ -658,8 +742,11 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
   });
 }
 function verifyCalibrationBinding(binding, modelIdentity, domain) {
-  if (!isRecord(binding) || binding.schema !== R419_CALIBRATION_BINDING_SCHEMA) {
-    fail('population-bound WPR calibration envelope is required', 'WPR_RUNTIME_CALIBRATION_BINDING_INVALID');
+  const expectedBindingSchema = domain.identityBound
+    ? R419_CALIBRATION_BINDING_SCHEMA_V2 : R419_CALIBRATION_BINDING_SCHEMA;
+  if (!isRecord(binding) || binding.schema !== expectedBindingSchema) {
+    fail('population-bound WPR calibration envelope version does not match the R419 simulator identity contract',
+      'WPR_RUNTIME_CALIBRATION_BINDING_INVALID');
   }
   const calibrationIdentity = validateCalibrationArtifact(binding.calibration, modelIdentity);
   const clusters = sortedUnique(modelIdentity.trainingInitialStateClusters);
@@ -669,17 +756,30 @@ function verifyCalibrationBinding(binding, modelIdentity, domain) {
       || binding.populationContractSha256 !== domain.sha256
       || !same(binding.trainingInitialStateClusters, clusters)
       || binding.calibrationSha256 !== calibrationIdentity.calibrationSha256
+      || (domain.identityBound && (
+        !same(binding.simulatorIdentity, domain.simulatorIdentity)
+        || binding.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
+        || binding.simulatorIdentitySha256 !== sha256Hex(binding.simulatorIdentity)
+      ))
+      || (!domain.identityBound && (
+        Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentity')
+        || Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentitySha256')
+      ))
       || !same(sortedUnique(binding.calibration.trainingClusters), clusters)) {
     fail('WPR calibration binding differs from its exact model/population/training roots',
       'WPR_RUNTIME_CALIBRATION_BINDING_MISMATCH');
   }
   const core = {
-    schema: R419_CALIBRATION_BINDING_SCHEMA,
+    schema: expectedBindingSchema,
     modelSha256: binding.modelSha256,
     trainingRowsSha256: binding.trainingRowsSha256,
     featureNamesSha256: binding.featureNamesSha256,
     populationContractSha256: binding.populationContractSha256,
     trainingInitialStateClusters: binding.trainingInitialStateClusters,
+    ...(domain.identityBound ? {
+      simulatorIdentity: binding.simulatorIdentity,
+      simulatorIdentitySha256: binding.simulatorIdentitySha256
+    } : {}),
     calibrationSha256: binding.calibrationSha256
   };
   if (sha256Hex(core) !== sha(binding.bindingSha256, 'calibrationBinding.bindingSha256')) {
@@ -688,44 +788,65 @@ function verifyCalibrationBinding(binding, modelIdentity, domain) {
   return binding.calibration;
 }
 function verifyBoundWprModel(boundModel) {
+  if (!isRecord(boundModel)) {
+    fail('R419 population-bound WPR envelope is required', 'WPR_RUNTIME_POPULATION_BINDING_INVALID');
+  }
+  const modelIdentity = validateWprModel(boundModel.model);
+  const domain = validatePopulationContract(boundModel.populationContract);
+  const expectedSchema = domain.identityBound
+    ? R419_BOUND_MODEL_SCHEMA_V2 : R419_BOUND_MODEL_SCHEMA;
   const expected = [
     'schema', 'modelSha256', 'trainingRowsSha256', 'populationContract',
     'populationContractSha256', 'trainingInitialStateClusters',
     'trainingInitialStateHashes', 'calibrationBindingSha256', 'calibrationBinding',
     'bindingSha256', 'model'
   ];
+  if (domain.identityBound) expected.push('simulatorIdentity', 'simulatorIdentitySha256');
   exactKeys(boundModel, expected, 'boundWprModel');
-  if (boundModel.schema !== R419_BOUND_MODEL_SCHEMA) {
-    fail('R419 population-bound WPR envelope is unsupported', 'WPR_RUNTIME_POPULATION_BINDING_INVALID');
+  if (boundModel.schema !== expectedSchema
+      || modelIdentity.modelVersion !== (domain.identityBound ? 7 : 6)) {
+    fail('R419 bound-model and population simulator-identity versions disagree',
+      'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
   }
-  const modelIdentity = validateWprModel(boundModel.model);
-  const domain = validatePopulationContract(boundModel.populationContract);
   if (boundModel.modelSha256 !== modelIdentity.modelSha256
       || boundModel.trainingRowsSha256 !== modelIdentity.trainingRowsSha256
       || modelIdentity.policyIdentity.id !== domain.policyIdentity.id
       || modelIdentity.policyIdentity.version !== domain.policyIdentity.version
       || modelIdentity.policyIdentity.configSha256 !== domain.policyIdentity.configSha256
       || modelIdentity.simulatorVersion !== domain.simulatorVersion
+      || (domain.identityBound && (
+        !same(modelIdentity.simulatorIdentity, domain.simulatorIdentity)
+        || !same(boundModel.simulatorIdentity, domain.simulatorIdentity)
+        || boundModel.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
+        || boundModel.simulatorIdentitySha256 !== sha256Hex(boundModel.simulatorIdentity)
+        || modelIdentity.simulatorIdentitySha256 !== domain.simulatorIdentitySha256
+      ))
       || domain.sha256 !== sha(boundModel.populationContractSha256, 'populationContractSha256')
       || boundModel.calibrationBindingSha256 !== (boundModel.calibrationBinding?.bindingSha256 || null)) {
-    fail('WPR model and population binding identities differ', 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
+    fail('WPR model and population binding identities differ',
+      'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
   }
   const trainingClusters = sortedUnique(modelIdentity.trainingInitialStateClusters);
   const trainingHashes = sortedUnique(boundModel.model.trainingInitialStateHashes.map(value => value.toLowerCase()));
   if (!same(boundModel.trainingInitialStateClusters, trainingClusters)
       || !same(boundModel.trainingInitialStateHashes, trainingHashes)) {
-    fail('WPR population binding training roots/clusters differ from the model', 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
+    fail('WPR population binding training roots/clusters differ from the model',
+      'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
   }
   const calibration = boundModel.calibrationBinding == null
     ? null : verifyCalibrationBinding(boundModel.calibrationBinding, modelIdentity, domain);
   const core = {
-    schema: R419_BOUND_MODEL_SCHEMA,
+    schema: expectedSchema,
     modelSha256: boundModel.modelSha256,
     trainingRowsSha256: boundModel.trainingRowsSha256,
     populationContract: domain.contract,
     populationContractSha256: domain.sha256,
     trainingInitialStateClusters: trainingClusters,
     trainingInitialStateHashes: trainingHashes,
+    ...(domain.identityBound ? {
+      simulatorIdentity: boundModel.simulatorIdentity,
+      simulatorIdentitySha256: boundModel.simulatorIdentitySha256
+    } : {}),
     calibrationBindingSha256: boundModel.calibrationBinding?.bindingSha256 || null
   };
   if (sha256Hex(core) !== sha(boundModel.bindingSha256, 'boundWprModel.bindingSha256')) {
@@ -739,18 +860,25 @@ function finiteVector(features, featureNames) {
   if (!same(keys, featureNames.slice().sort())) {
     fail('WPR runtime feature names differ from the exact trained schema', 'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
   }
-  const vector = featureNames.map(name => {
+  const vector = Object.freeze(featureNames.map(name => {
     const value = features[name];
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       fail('WPR feature ' + name + ' must be finite', 'WPR_RUNTIME_FEATURE_INVALID');
     }
     return value;
-  });
+  }));
+  // The private brand proves exact-schema finite validation already ran.
+  // Prepared policy-cell scoring can therefore avoid rescanning the same vector.
+  VALIDATED_WPR_NUMERIC_FEATURE_VECTORS.add(vector);
   return vector;
 }
-function predictWprRaw(model, features, prevalidatedIdentity = null) {
+function predictWprRawFromVector(model, vector, prevalidatedIdentity = null) {
   const identity = prevalidatedIdentity || validateWprModel(model);
-  const vector = finiteVector(features, identity.featureNames);
+  if (!Array.isArray(vector) || !VALIDATED_WPR_NUMERIC_FEATURE_VECTORS.has(vector)
+      || vector.length !== identity.featureNames.length) {
+    fail('prepared WPR numeric feature vector does not match the exact trained schema',
+      'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
+  }
   const score = vector.reduce((sum, value, index) => sum + value * model.coefficients[index + 1], model.coefficients[0]);
   const rawProbability = sigmoid(score);
   return Object.freeze({
@@ -763,6 +891,10 @@ function predictWprRaw(model, features, prevalidatedIdentity = null) {
     outcomeTarget: WPR_MODEL_OUTCOME_TARGET,
     drawTreatment: WPR_MODEL_DRAW_TREATMENT
   });
+}
+function predictWprRaw(model, features, prevalidatedIdentity = null) {
+  const identity = prevalidatedIdentity || validateWprModel(model);
+  return predictWprRawFromVector(model, finiteVector(features, identity.featureNames), identity);
 }
 function applyWprCalibration(rawProbability, calibration) {
   const x = probabilityLogit(rawProbability);
@@ -818,6 +950,19 @@ function validateRuntimeContext(context, verifiedBinding) {
   if (simulatorIdentity.version !== verifiedBinding.modelIdentity.simulatorVersion) {
     fail('WPR runtime simulator version differs from the trained model', 'WPR_RUNTIME_SIMULATOR_MISMATCH');
   }
+  if (verifiedBinding.modelIdentity.modelVersion === 7) {
+    if (!domain.identityBound
+        || !same(
+          simulatorIdentity, verifiedBinding.modelIdentity.simulatorIdentity
+        )
+        || !same(simulatorIdentity, domain.simulatorIdentity)) {
+      fail('WPR runtime simulator descriptor differs from the exact full identity bound during v7 training',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  } else if (domain.identityBound) {
+    fail('version-only WPR v6 cannot consume an R419 v2 full-identity population',
+      'WPR_RUNTIME_SIMULATOR_IDENTITY_VERSION_MISMATCH');
+  }
   const worldIdentity = validateWorldIdentity(context.worldIdentity);
   return {
     decisionPoint,
@@ -826,8 +971,358 @@ function validateRuntimeContext(context, verifiedBinding) {
     simulatorIdentity
   };
 }
+function validateCandidateContinuationReceipt({ receipt, expectedBindings, receiptValidator } = {}) {
+  if (receiptValidator !== R824.validateSimulatorCreatedContinuationReceipt) {
+    fail('candidate-continuation WPR requires the canonical same-process R824 receipt validator from this loaded Engine',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID');
+  }
+  if (typeof receiptValidator !== 'function') {
+    fail('candidate-continuation WPR requires the exact loaded R824 producer receipt validator',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE');
+  }
+  exactKeys(expectedBindings, [
+    'candidateHandle', 'rootActionSha256', 'rootActionExecutionKey',
+    'rootCandidateSetIdentity', 'rootDecisionPointIdentity', 'rootDecisionPointSha256',
+    'sourceWorldIdentity', 'opponentPolicyIdentity', 'simulatorIdentity',
+    'rolloutConfiguration', 'rolloutConfigurationSha256', 'utilityEvaluatorIdentity'
+  ], 'candidateContinuation.expectedBindings');
+
+  const point = validateDecisionPoint(expectedBindings.rootDecisionPointIdentity);
+  const match = /^candidate:(\d+)$/.exec(text(
+    expectedBindings.candidateHandle, 'candidateContinuation.expectedBindings.candidateHandle'
+  ));
+  if (!match || Number(match[1]) >= point.candidateCount) {
+    fail('candidate continuation handle is outside the independently verified root candidate set',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  const rootActionSha256 = sha(
+    expectedBindings.rootActionSha256, 'candidateContinuation.expectedBindings.rootActionSha256'
+  );
+  text(expectedBindings.rootActionExecutionKey,
+    'candidateContinuation.expectedBindings.rootActionExecutionKey');
+  exactKeys(expectedBindings.rootCandidateSetIdentity,
+    ['candidateSetSha256', 'candidateCount'],
+    'candidateContinuation.expectedBindings.rootCandidateSetIdentity');
+  if (sha(expectedBindings.rootCandidateSetIdentity.candidateSetSha256,
+      'candidateContinuation.expectedBindings.rootCandidateSetIdentity.candidateSetSha256')
+        !== point.candidateSetSha256
+      || expectedBindings.rootCandidateSetIdentity.candidateCount !== point.candidateCount) {
+    fail('candidate continuation expected candidate-set identity differs from the verified decision point',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  if (sha(expectedBindings.rootDecisionPointSha256,
+      'candidateContinuation.expectedBindings.rootDecisionPointSha256')
+        !== sha256Hex(stable(point))) {
+    fail('candidate continuation expected decision-point digest does not match its supplied identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+
+  const sourceWorld = expectedBindings.sourceWorldIdentity;
+  exactKeys(sourceWorld, [
+    'worldId', 'worldStateSha256', 'knownnessSha256', 'evidenceClass',
+    'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity',
+    'scenarioMaterializationIdentity'
+  ], 'candidateContinuation.expectedBindings.sourceWorldIdentity');
+  text(sourceWorld.worldId, 'candidateContinuation.expectedBindings.sourceWorldIdentity.worldId');
+  sha(sourceWorld.worldStateSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.worldStateSha256');
+  if (sourceWorld.knownnessSha256 !== null) {
+    sha(sourceWorld.knownnessSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.knownnessSha256');
+  } else if (sourceWorld.evidenceClass !== 'simulator_assumption'
+      || !String(sourceWorld.evidenceRef || '').startsWith('fixture://')) {
+    fail('only an explicitly synthetic fixture world may have unknown knownness for continuation WPR',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  if (!R558_WORLD_EVIDENCE_CLASSES.includes(sourceWorld.evidenceClass)) {
+    fail('candidate continuation source-world evidence class is unsupported',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  text(sourceWorld.evidenceRef, 'candidateContinuation.expectedBindings.sourceWorldIdentity.evidenceRef');
+  sha(sourceWorld.evidenceSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.evidenceSha256');
+  exactKeys(sourceWorld.beliefProviderIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'],
+    'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity');
+  text(sourceWorld.beliefProviderIdentity.id, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.id');
+  text(sourceWorld.beliefProviderIdentity.version, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.version');
+  sha(sourceWorld.beliefProviderIdentity.configSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.configSha256');
+  sha(sourceWorld.beliefProviderIdentity.sourceSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.beliefProviderIdentity.sourceSha256');
+  if (sourceWorld.scenarioMaterializationIdentity !== null) {
+    const materialization = sourceWorld.scenarioMaterializationIdentity;
+    exactKeys(materialization, [
+      'schema', 'id', 'version', 'configSha256', 'sourceSha256',
+      'matchId', 'worldId', 'inputWorldStateSha256', 'scenarioSha256'
+    ], 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity');
+    if (materialization.schema !== 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1'
+        || materialization.worldId !== sourceWorld.worldId
+        || sha(materialization.inputWorldStateSha256,
+          'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.inputWorldStateSha256')
+          !== sourceWorld.worldStateSha256) {
+      fail('candidate continuation scenario materialization is not bound to its exact source world',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+    }
+    text(materialization.id, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.id');
+    text(materialization.version, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.version');
+    sha(materialization.configSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.configSha256');
+    sha(materialization.sourceSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.sourceSha256');
+    text(materialization.matchId, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.matchId');
+    sha(materialization.scenarioSha256, 'candidateContinuation.expectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.scenarioSha256');
+  }
+
+  const opponentPolicyIdentity = validateOpponentPolicyIdentity(
+    expectedBindings.opponentPolicyIdentity, 'candidateContinuation.expectedBindings.opponentPolicyIdentity'
+  );
+  const simulatorIdentity = validateSimulatorIdentity(
+    expectedBindings.simulatorIdentity, 'candidateContinuation.expectedBindings.simulatorIdentity'
+  );
+  if (!isRecord(expectedBindings.rolloutConfiguration)) {
+    fail('candidate continuation rollout configuration must be the independently supplied producer configuration',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  const rolloutConfigurationSha256 = sha(expectedBindings.rolloutConfigurationSha256,
+    'candidateContinuation.expectedBindings.rolloutConfigurationSha256');
+  if (sha256Hex(stable(expectedBindings.rolloutConfiguration)) !== rolloutConfigurationSha256) {
+    fail('candidate continuation rollout configuration digest does not match the supplied configuration',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+  exactKeys(expectedBindings.utilityEvaluatorIdentity, ['id', 'version', 'configSha256'],
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity');
+  text(expectedBindings.utilityEvaluatorIdentity.id,
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.id');
+  text(expectedBindings.utilityEvaluatorIdentity.version,
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.version');
+  sha(expectedBindings.utilityEvaluatorIdentity.configSha256,
+    'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.configSha256');
+
+  if (!isRecord(receipt)) {
+    fail('candidate continuation must retain the original R824 receipt object',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_REQUIRED');
+  }
+  const validatedReceipt = receiptValidator(receipt, expectedBindings);
+  if (validatedReceipt !== receipt) {
+    fail('R824 receipt validator did not preserve original same-process receipt identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
+  }
+  const receiptSchema = receipt.schema;
+  if (!['veyra.strategic_move.candidate_continuation_receipt.r824.v1',
+    'veyra.strategic_move.candidate_continuation_receipt.r824.v2'].includes(receiptSchema)
+      || receipt.transferability !== 'same_process_capability_only'
+      || !isRecord(receipt.continuation)
+      || receipt.continuation.featureCutoff !== 'pre_action_exclusive'
+      || receipt.continuation.postDecisionOutcomeIncluded !== false
+      || !isRecord(receipt.continuation.observation)
+      || !isRecord(receipt.continuation.decisionPointIdentity)
+      || !isRecord(receipt.continuation.cursor)
+      || receipt.continuation.cursor.actorId !== point.actorId
+      || receipt.continuation.cursor.side !== point.side
+      || !Number.isSafeInteger(receipt.continuation.cursor.sameActorDecisionIndex)
+      || receipt.continuation.cursor.sameActorDecisionIndex < 1) {
+    fail('R824 receipt does not contain a later same-actor exclusive pre-action continuation observation',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_CUTOFF_INVALID');
+  }
+  const terminalStateSha256 = sha(receipt.terminalStateSha256,
+    'candidateContinuation.receipt.terminalStateSha256');
+  let terminalOutcome = null;
+  let terminalOutcomeSide = null;
+  if (receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2') {
+    const outcome = receipt.terminalOutcome;
+    exactKeys(outcome, ['outcome', 'rootActorSide', 'schema', 'terminalStateSha256', 'winnerSide'],
+      'candidateContinuation.receipt.terminalOutcome');
+    if (outcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
+        || !['ally', 'enemy'].includes(outcome.rootActorSide)
+        || !['ally', 'enemy', 'draw'].includes(outcome.winnerSide)
+        || !['policy_side_win', 'opponent_side_win', 'draw'].includes(outcome.outcome)
+        || outcome.rootActorSide !== point.side
+        || sha(outcome.terminalStateSha256, 'candidateContinuation.receipt.terminalOutcome.terminalStateSha256')
+          !== terminalStateSha256) {
+      fail('R824 v2 terminal outcome is malformed or detached from its root actor/final state',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+    }
+    const expectedOutcome = outcome.winnerSide === 'draw' ? 'draw'
+      : outcome.winnerSide === outcome.rootActorSide ? 'policy_side_win' : 'opponent_side_win';
+    if (outcome.outcome !== expectedOutcome) {
+      fail('R824 v2 terminal class does not match the authenticated root-side winner',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+    }
+    terminalOutcome = outcome.outcome;
+    terminalOutcomeSide = outcome.rootActorSide;
+  }
+  return Object.freeze({
+    schema: 'veyra.wpr.candidate_continuation_receipt_validation.r558.v1',
+    receiptSchema,
+    receiptSha256: sha(receipt.receiptSha256, 'candidateContinuation.receipt.receiptSha256'),
+    terminalOutcome,
+    terminalOutcomeSide,
+    terminalStateSha256,
+    syntheticOnly: receipt.syntheticOnly === true,
+    candidateHandle: expectedBindings.candidateHandle,
+    rootActionSha256,
+    rootDecisionPointIdentity: point,
+    sourceWorldIdentity: Object.freeze({ ...sourceWorld }),
+    opponentPolicyIdentity,
+    simulatorIdentity,
+    rolloutConfigurationSha256,
+    continuationDecisionPointIdentity: immutableSnapshot(receipt.continuation.decisionPointIdentity),
+    continuationCursor: immutableSnapshot(receipt.continuation.cursor),
+    continuationObservationSha256: sha(receipt.continuation.observationSha256,
+      'candidateContinuation.receipt.continuation.observationSha256'),
+    continuationObservation: immutableSnapshot(receipt.continuation.observation),
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false
+  });
+}
+
+
+function createCandidateContinuationTrainingRow({
+  receipt,
+  expectedBindings,
+  receiptValidator,
+  populationContract,
+  featureProvider,
+  featureProviderIdentity,
+  featureProviderIdentitySha256,
+  featureNames
+} = {}) {
+  const validated = validateCandidateContinuationReceipt({
+    receipt, expectedBindings, receiptValidator
+  });
+  if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
+      || !['policy_side_win', 'opponent_side_win', 'draw'].includes(validated.terminalOutcome)
+      || validated.terminalOutcomeSide !== validated.rootDecisionPointIdentity.side) {
+    fail('R824 receipt does not yet carry an authenticated terminal outcome label for continuation-WPR training',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_LABEL_UNAVAILABLE');
+  }
+  if (validated.syntheticOnly) {
+    fail('synthetic R824 continuation receipts are fixtures and cannot create training rows',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+  }
+  const domain = validatePopulationContract(populationContract);
+  if (!domain.identityBound || domain.contract.schema !== R419_POPULATION_SCHEMA_V2
+      || !same(domain.simulatorIdentity, validated.simulatorIdentity)
+      || domain.opponentPolicyIdentity.id !== validated.opponentPolicyIdentity.id
+      || domain.opponentPolicyIdentity.version !== validated.opponentPolicyIdentity.version
+      || domain.opponentPolicyIdentity.configSha256 !== validated.opponentPolicyIdentity.configSha256) {
+    fail('candidate-continuation receipt does not match the exact full-identity R419 v2 base population',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
+  }
+  if (typeof featureProvider !== 'function') {
+    fail('candidate-continuation row creation requires its exact feature-provider implementation',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_UNAVAILABLE');
+  }
+  const provider = validateFeatureProviderIdentity(
+    featureProviderIdentity, featureProviderIdentitySha256,
+    'candidateContinuation.featureProviderIdentity'
+  );
+  if (!Array.isArray(featureNames) || featureNames.length < 1
+      || featureNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(featureNames).size !== featureNames.length) {
+    fail('candidate-continuation featureNames must be unique nonempty names',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_SCHEMA_INVALID');
+  }
+  const materialization = validated.sourceWorldIdentity.scenarioMaterializationIdentity;
+  if (!isRecord(materialization) || typeof materialization.matchId !== 'string'
+      || !materialization.matchId.trim()) {
+    fail('candidate-continuation receipt has no exact source-world materialized match identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_MATCH_ID_UNAVAILABLE');
+  }
+  const featureContext = immutableSnapshot({
+    schema: 'veyra.wpr.candidate_continuation_feature_context.r419.v1',
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    rootDecisionPointIdentity: validated.rootDecisionPointIdentity,
+    sourceWorldIdentity: validated.sourceWorldIdentity,
+    opponentPolicyIdentity: validated.opponentPolicyIdentity,
+    simulatorIdentity: validated.simulatorIdentity,
+    rolloutConfigurationSha256: validated.rolloutConfigurationSha256,
+    continuationDecisionPointIdentity: validated.continuationDecisionPointIdentity,
+    continuationCursor: validated.continuationCursor,
+    continuationObservationSha256: validated.continuationObservationSha256
+  });
+  const features = immutableSnapshot(featureProvider(
+    validated.continuationObservation, featureContext
+  ));
+  if (!isRecord(features)) {
+    fail('candidate-continuation feature provider must return a plain numeric feature object',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_SCHEMA_INVALID');
+  }
+  finiteVector(features, featureNames);
+  const sourceMatchIdSha256 = sha256Hex(stable({
+    schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1',
+    matchId: materialization.matchId
+  }));
+  const sourceMatchClusterId = sha256Hex(stable({
+    schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
+    sourceMatchIdSha256
+  }));
+  const row = Object.freeze({
+    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v1',
+    target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
+    receiptSchema: validated.receiptSchema,
+    receiptSha256: validated.receiptSha256,
+    syntheticOnly: false,
+    terminalOutcome: validated.terminalOutcome,
+    terminalOutcomeSide: validated.terminalOutcomeSide,
+    terminalStateSha256: validated.terminalStateSha256,
+    sourceMatchIdSha256,
+    sourceMatchClusterId,
+    populationContractSha256: domain.sha256,
+    populationId: domain.contract.populationId,
+    matchMode: domain.contract.matchMode,
+    policyIdentity: Object.freeze({
+      id: domain.contract.policyId,
+      version: domain.contract.policyVersion,
+      configSha256: domain.contract.policyConfigSha256
+    }),
+    rootDecisionPointIdentity: validated.rootDecisionPointIdentity,
+    rootDecisionPointSha256: sha256Hex(stable(validated.rootDecisionPointIdentity)),
+    rootCandidateSetIdentity: Object.freeze({
+      candidateSetSha256: validated.rootDecisionPointIdentity.candidateSetSha256,
+      candidateCount: validated.rootDecisionPointIdentity.candidateCount
+    }),
+    candidateHandle: validated.candidateHandle,
+    rootActionSha256: validated.rootActionSha256,
+    sourceWorldIdentity: validated.sourceWorldIdentity,
+    opponentPolicyIdentity: validated.opponentPolicyIdentity,
+    simulatorIdentity: validated.simulatorIdentity,
+    rolloutConfigurationSha256: validated.rolloutConfigurationSha256,
+    utilityEvaluatorIdentity: Object.freeze({ ...receipt.utilityEvaluatorIdentity }),
+    continuationDecisionPointIdentity: validated.continuationDecisionPointIdentity,
+    continuationCursor: validated.continuationCursor,
+    continuationObservationSha256: validated.continuationObservationSha256,
+    continuationObservation: validated.continuationObservation,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    featureProviderIdentity: provider.identity,
+    featureProviderIdentitySha256: provider.identitySha256,
+    featureNames: Object.freeze(featureNames.slice()),
+    features
+  });
+  VALIDATED_CANDIDATE_CONTINUATION_TRAINING_ROWS.add(row);
+  return row;
+}
+function validateCandidateContinuationTrainingRowIdentity(row) {
+  if (!row || typeof row !== 'object'
+      || !VALIDATED_CANDIDATE_CONTINUATION_TRAINING_ROWS.has(row)) {
+    fail('candidate-continuation row was not created from an authenticated R824 v2 receipt by this loaded WPR module',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_ROW_NOT_AUTHENTICATED');
+  }
+  return row;
+}
+
+function evaluateCandidateContinuationWithReceiptValidator({
+  receipt, expectedBindings, receiptValidator
+} = {}) {
+  validateCandidateContinuationReceipt({ receipt, expectedBindings, receiptValidator });
+  // A valid receipt binds the root action to a later exclusive pre-action
+  // observation. The current R419 artifacts still predict only terminal-match
+  // outcomes from the root decision point, so they cannot score this target.
+  fail(
+    'candidate-continuation receipt is authentic and source-bound, but no continuation-target R419 model/population/calibration is installed',
+    'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE'
+  );
+}
+
 function createPopulationBoundWprEvaluator({
-  boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id
+  boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id,
+  continuationReceiptValidator = null
 } = {}) {
   const immutableBoundModel = immutableSnapshot(boundModel);
   const verified = verifyBoundWprModel(immutableBoundModel);
@@ -849,9 +1344,17 @@ function createPopulationBoundWprEvaluator({
   }
   const evaluatorId = text(id || ('r419-' + verified.domain.contract.populationId + '-' + verified.modelIdentity.policyIdentity.version),
     'evaluatorId');
+  if (continuationReceiptValidator !== null && typeof continuationReceiptValidator !== 'function') {
+    fail('continuationReceiptValidator must be the method from the exact loaded R824 producer module',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_INVALID');
+  }
 
-  function validateObservationContext(observation, context) {
-    const safeObservation = immutableSnapshot(observation);
+  function validateObservationContext(observation, context, prepared = null) {
+    // A prepared vector owns an immutable snapshot. The multi-policy session
+    // passes that exact snapshot back so sibling evaluators do not deep-clone
+    // the same world observation for every policy cell.
+    const safeObservation = prepared && observation === prepared.observation
+      ? prepared.observation : immutableSnapshot(observation);
     const safeContext = immutableSnapshot(context);
     const normalizedContext = validateRuntimeContext(safeContext, verified);
     if (!isRecord(safeObservation)
@@ -876,9 +1379,16 @@ function createPopulationBoundWprEvaluator({
       fail('WPR feature provider must return a plain numeric feature object',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    // Numeric projection and exact key validation are performed once per
+    // immutable world observation. A world-policy session may reuse this
+    // schema-bound vector across every calibrated opponent-policy model.
+    const featureNames = verified.modelIdentity.featureNames;
+    const vector = finiteVector(features, featureNames);
     const prepared = Object.freeze({
       observation: safeObservation,
       features,
+      featureNames,
+      vector,
       featureProviderImplementation: featureProvider,
       featureProviderIdentitySha256: runtimeProvider.identitySha256
     });
@@ -893,13 +1403,19 @@ function createPopulationBoundWprEvaluator({
       fail('WPR inference requires a feature vector prepared by this exact bound provider implementation',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
-    const input = validateObservationContext(observation, context);
-    if (!same(prepared.observation.worldIdentity, input.normalizedContext.worldIdentity)
+    if (!same(prepared.featureNames, verified.modelIdentity.featureNames)) {
+      fail('prepared WPR numeric vector belongs to a different exact trained feature schema',
+        'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
+    }
+    const input = validateObservationContext(observation, context, prepared);
+    if ((input.safeObservation !== prepared.observation
+          && !same(prepared.observation, input.safeObservation))
+        || !same(prepared.observation.worldIdentity, input.normalizedContext.worldIdentity)
         || !same(prepared.observation.decisionPointIdentity, input.normalizedContext.decisionPoint)) {
-      fail('prepared WPR features are bound to a different world or decision point',
+      fail('prepared WPR features are bound to a different exact observation, world or decision point',
         'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
     }
-    const raw = predictWprRaw(immutableBoundModel.model, prepared.features, verified.modelIdentity);
+    const raw = predictWprRawFromVector(immutableBoundModel.model, prepared.vector, verified.modelIdentity);
     const probability = applyWprCalibration(raw.rawProbability, verified.calibration);
     if (!(probability >= 0 && probability <= 1) || !Number.isFinite(probability)) {
       fail('calibrated WPR probability is outside [0,1]', 'WPR_RUNTIME_CALIBRATION_OUTPUT_INVALID');
@@ -911,6 +1427,14 @@ function createPopulationBoundWprEvaluator({
       calibrationKind: verified.calibration.kind,
       calibrationSha256: verified.calibration.calibrationSha256,
       modelSha256: verified.modelIdentity.modelSha256,
+      modelVersion: verified.modelIdentity.modelVersion,
+      simulatorTrainingBinding: Object.freeze({
+        modelVersion: verified.modelIdentity.modelVersion,
+        trainingBoundField: verified.domain.identityBound
+          ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
+        runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
+        exactSimulatorSourceIdentityBoundToTraining: verified.domain.identityBound
+      }),
       policyIdentity: verified.modelIdentity.policyIdentity,
       opponentPolicyIdentity: input.normalizedContext.opponentPolicyIdentity,
       populationContractSha256: verified.domain.sha256,
@@ -929,6 +1453,15 @@ function createPopulationBoundWprEvaluator({
     });
   }
 
+  function evaluateCandidateContinuation(input = {}) {
+    exactKeys(input, ['receipt', 'expectedBindings'], 'candidateContinuation');
+    return evaluateCandidateContinuationWithReceiptValidator({
+      receipt: input.receipt,
+      expectedBindings: input.expectedBindings,
+      receiptValidator: continuationReceiptValidator
+    });
+  }
+
   return Object.freeze({
     schema: 'veyra.wpr.population_bound_runtime_evaluator.r558.v1',
     id: evaluatorId,
@@ -936,10 +1469,20 @@ function createPopulationBoundWprEvaluator({
     matchMode: verified.domain.contract.matchMode,
     populationContractSha256: verified.domain.sha256,
     modelSha256: verified.modelIdentity.modelSha256,
+    modelVersion: verified.modelIdentity.modelVersion,
     calibrationSha256: verified.calibration.calibrationSha256,
     policyIdentity: verified.modelIdentity.policyIdentity,
     opponentPolicyIdentity: verified.domain.opponentPolicyIdentity,
     simulatorVersion: verified.modelIdentity.simulatorVersion,
+    simulatorIdentity: verified.modelIdentity.simulatorIdentity,
+    simulatorIdentitySha256: verified.modelIdentity.simulatorIdentitySha256,
+    simulatorTrainingBinding: Object.freeze({
+      modelVersion: verified.modelIdentity.modelVersion,
+      trainingBoundField: verified.domain.identityBound
+        ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
+      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
+      exactSimulatorSourceIdentityBoundToTraining: verified.domain.identityBound
+    }),
     featureProviderIdentity: runtimeProvider.identity,
     // Used by the projection consumer to extract one immutable feature vector
     // per world observation, then reuse it across all opponent-policy models.
@@ -953,7 +1496,8 @@ function createPopulationBoundWprEvaluator({
       const input = validateObservationContext(observation, context);
       const prepared = prepareFeatureVector(input.safeObservation, input.safeContext);
       return predictionFromPrepared(prepared, input.safeObservation, input.safeContext);
-    }
+    },
+    evaluateCandidateContinuation
   });
 }
 function validateBeliefProviderIdentity(identity, label = 'beliefProviderIdentity') {
@@ -994,6 +1538,7 @@ function prepareWprBeliefProjectionModels({
   const bundles = [];
   let commonOwnPolicy = null;
   let commonPopulation = null;
+  let commonSimulatorTrainingBinding = null;
   let commonFeatureProvider = null;
   let commonFeatureProviderImplementation = null;
   let commonFeatureNames = null;
@@ -1016,6 +1561,25 @@ function prepareWprBeliefProjectionModels({
       fail('runtime simulator version differs from the R419-trained WPR model version',
         'WPR_RUNTIME_SIMULATOR_MISMATCH');
     }
+    if (verified.modelIdentity.modelVersion === 7
+        && (!verified.domain.identityBound
+          || !same(verified.modelIdentity.simulatorIdentity, simulator)
+          || !same(verified.domain.simulatorIdentity, simulator))) {
+      fail('runtime simulator descriptor differs from the exact R173 identity bound by WPR v7 training',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+    const simulatorTrainingBinding = Object.freeze({
+      modelVersion: verified.modelIdentity.modelVersion,
+      trainingBoundField: verified.domain.identityBound
+        ? 'full_r173_semantic_identity_v1' : 'simulatorVersion',
+      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
+      exactSimulatorSourceIdentityBoundToTraining: verified.domain.identityBound
+    });
+    if (commonSimulatorTrainingBinding && !same(commonSimulatorTrainingBinding, simulatorTrainingBinding)) {
+      fail('opponent-policy WPR models must share one simulator training-identity version',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MIXED');
+    }
+    commonSimulatorTrainingBinding = simulatorTrainingBinding;
     if (typeof bundle.featureProvider !== 'function') {
       fail('every model bundle must use a featureProvider function',
         'WPR_RUNTIME_FEATURE_PROVIDER_MISSING');
@@ -1058,6 +1622,7 @@ function prepareWprBeliefProjectionModels({
       sourceKind: verified.domain.contract.sourceKind,
       labelSource: verified.domain.contract.labelSource,
       seedProtocol: verified.domain.contract.seedProtocol,
+      identityBound: verified.domain.identityBound,
       controllerCounts: verified.domain.contract.controllerCounts,
       startingAliveCounts: verified.domain.contract.startingAliveCounts,
       teammatePolicyIdentity: {
@@ -1101,6 +1666,7 @@ function prepareWprBeliefProjectionModels({
     bundles: Object.freeze(bundles.map(bundle => Object.freeze(bundle))),
     commonOwnPolicy,
     commonPopulation: Object.freeze(commonPopulation),
+    simulatorTrainingBinding: commonSimulatorTrainingBinding,
     commonFeatureProvider,
     commonFeatureProviderImplementation,
     commonFeatureNames,
@@ -1201,18 +1767,58 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     }
     if (!Array.isArray(observation.features)
         || observation.features.some(row => !isRecord(row)
-          || typeof row.field !== 'string' || !row.field.trim())) {
-      fail('world feature projection must contain typed feature rows',
+          || typeof row.field !== 'string' || !row.field.trim()
+          || (Object.prototype.hasOwnProperty.call(row, 'decisionEligible')
+            && typeof row.decisionEligible !== 'boolean'))) {
+      fail('world feature projection must contain typed rows and Boolean decisionEligible flags when supplied',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    // R246's latest-exchange profile is a composite, chronology-unverified
+    // hypothesis. It must remain diagnostic-only until source-authenticated
+    // event ordering and a decision cutoff exist; never admit a relabelled or
+    // partially stripped version into a trained WPR feature provider.
+    for (const row of observation.features) {
+      const isConditionalLatestExchangeProfile =
+        row.field === 'latent_profile.conditional-latest-exchange-profile'
+        || row.alternativeKind === 'conditional_latest_exchange_profile'
+        || row.temporalScope === 'conditional_composite_exchange_profile';
+      if (isConditionalLatestExchangeProfile
+          && (row.field !== 'latent_profile.conditional-latest-exchange-profile'
+            || row.alternativeKind !== 'conditional_latest_exchange_profile'
+            || row.temporalScope !== 'conditional_composite_exchange_profile'
+            || row.evidenceClass !== 'simulator_assumption'
+            || row.knownness !== 'conditional_hypothesis'
+            || row.value !== null
+            || row.decisionEligible !== false
+            || row.sourceEventChronologyAuthenticated !== false
+            || row.probability !== null
+            || row.probabilityStatus !== 'uncalibrated_not_assigned')) {
+        fail('conditional latest-exchange profile must remain an unweighted, non-chronological simulator hypothesis excluded from WPR decision features',
+          'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+      }
+    }
+    // Exchange-only observations and explicitly decision-ineligible hypotheses
+    // are preserved upstream for diagnostics, but must never reach a trained
+    // WPR feature provider as current decision-time inputs.
+    const exchangeScopedFeatures = observation.features.filter(row =>
+      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only');
+    const decisionIneligibleFeatures = observation.features.filter(row =>
+      row.decisionEligible === false);
     const decisionEligibleFeatures = observation.features.filter(row =>
-      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only'));
-    const excludedExchangeFeatureRowCount = observation.features.length - decisionEligibleFeatures.length;
+      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')
+      && row.decisionEligible !== false);
+    const excludedExchangeFeatureRowCount = exchangeScopedFeatures.length;
+    const excludedDecisionIneligibleFeatureRowCount = decisionIneligibleFeatures.length;
     const sanitizedObservation = immutableSnapshot({
       ...observation,
       features: decisionEligibleFeatures
     });
-    worldRows.push({ observation: sanitizedObservation, worldIdentity, excludedExchangeFeatureRowCount });
+    worldRows.push({
+      observation: sanitizedObservation,
+      worldIdentity,
+      excludedExchangeFeatureRowCount,
+      excludedDecisionIneligibleFeatureRowCount
+    });
   }
 
 
@@ -1226,7 +1832,8 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     );
     for (const bundle of bundles) {
       const contract = bundle.domain.contract;
-      const prediction = bundle.evaluator.evaluateWithPreparedFeatures(preparedFeatures, observation, {
+      const prediction = bundle.evaluator.evaluateWithPreparedFeatures(
+        preparedFeatures, preparedFeatures.observation, {
         schema: WPR_DECISION_CONTEXT_SCHEMA,
         decisionPointIdentity: point,
         observationCursor: cursor,
@@ -1276,15 +1883,14 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
       exchangeScopedFeatureRowsExcluded: worldRows.reduce(
         (sum, row) => sum + row.excludedExchangeFeatureRowCount, 0
       ),
-      exchangeScopedFeatureRowsIncludedInPredictions: false
+      exchangeScopedFeatureRowsIncludedInPredictions: false,
+      decisionIneligibleFeatureRowsExcluded: worldRows.reduce(
+        (sum, row) => sum + row.excludedDecisionIneligibleFeatureRowCount, 0
+      ),
+      decisionIneligibleFeatureRowsIncludedInPredictions: false
     }),
-    simulatorTrainingBinding: Object.freeze({
-      modelVersion: 6,
-      trainingBoundField: 'simulatorVersion',
-      runtimeDescriptorFieldsCompared: Object.freeze(['id', 'version', 'configSha256', 'sourceSha256']),
-      exactSimulatorSourceIdentityBoundToTraining: false
-    }),
-    qualification: 'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation'
+    simulatorTrainingBinding: prepared.simulatorTrainingBinding,
+    qualification: 'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation'
   });
 }
 
@@ -1338,6 +1944,7 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   const worldById = new Map(worlds.map(row => [row.worldId, row]));
   const policyByKey = new Map(policies.map(row => [stable(row), row]));
   const seen = new Set();
+  const modelBindingByPolicy = new Map();
   let ownPolicyIdentity = null;
   let simulatorIdentity = null;
   let providerIdentity = null;
@@ -1374,10 +1981,26 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     if (probability < 0 || probability > 1 || rawProbability < 0 || rawProbability > 1
         || !/^[a-f0-9]{64}$/i.test(prediction.modelSha256 || '')
         || !/^[a-f0-9]{64}$/i.test(prediction.calibrationSha256 || '')
-        || !/^[a-f0-9]{64}$/i.test(prediction.populationContractSha256 || '')) {
+        || !/^[a-f0-9]{64}$/i.test(prediction.populationContractSha256 || '')
+        || !['cluster_cross_fitted_identity_fallback', 'cluster_cross_fitted_platt',
+          'cluster_cross_fitted_isotonic'].includes(prediction.calibrationKind)) {
       fail('WPR prediction values or model/calibration identities are invalid',
         'WPR_RUNTIME_PREDICTION_INVALID');
     }
+    // An opponent-policy binding is one trained model + calibration over all
+    // supplied state worlds. It must not silently swap fit artifacts mid-grid.
+    const modelBinding = {
+      modelSha256: prediction.modelSha256.toLowerCase(),
+      calibrationSha256: prediction.calibrationSha256.toLowerCase(),
+      calibrationKind: prediction.calibrationKind,
+      populationContractSha256: prediction.populationContractSha256.toLowerCase()
+    };
+    const previousModelBinding = modelBindingByPolicy.get(policyKey);
+    if (previousModelBinding && !same(previousModelBinding, modelBinding)) {
+      fail('WPR state worlds change the trained model/calibration/population binding for one opponent policy',
+        'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED');
+    }
+    modelBindingByPolicy.set(policyKey, modelBinding);
     const own = validateOwnPolicyIdentity(prediction.policyIdentity, 'prediction.policyIdentity');
     const simulator = validateSimulatorIdentity(prediction.simulatorIdentity, 'prediction.simulatorIdentity');
     const provider = validateFeatureProviderIdentity(
@@ -1409,9 +2032,11 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     worldSummary.cellCount++;
     return Object.freeze({
       worldId: world.worldId,
+      knownnessSha256: world.knownnessSha256,
       opponentPolicyIdentity: opponent,
       probability,
       rawProbability,
+      calibrationKind: prediction.calibrationKind,
       modelSha256: prediction.modelSha256,
       calibrationSha256: prediction.calibrationSha256,
       populationContractSha256: prediction.populationContractSha256
@@ -1423,8 +2048,11 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     if (row.cellCount !== policies.length) fail('WPR state world lacks a complete opponent-policy comparison',
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
     return Object.freeze({
-      worldId: row.worldId, minProbability: row.minProbability,
-      maxProbability: row.maxProbability, cellCount: row.cellCount
+      worldId: row.worldId,
+      knownnessSha256: worlds.find(world => world.worldId === row.worldId).knownnessSha256,
+      minProbability: row.minProbability,
+      maxProbability: row.maxProbability,
+      cellCount: row.cellCount
     });
   });
   return Object.freeze({
@@ -1443,6 +2071,10 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     weightedProbability: null,
     aggregation: 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies',
     probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
+    worldKnownness: Object.freeze(worlds.map(world => Object.freeze({
+      worldId: world.worldId,
+      knownnessSha256: world.knownnessSha256
+    }))),
     perWorld: Object.freeze(perWorldSummary),
     predictions: Object.freeze(normalized),
     liveSubmissionAuthorized: false,
@@ -1460,6 +2092,10 @@ module.exports = Object.freeze({
   verifyBoundWprModel,
   predictWprRaw,
   applyWprCalibration,
+  validateCandidateContinuationReceipt,
+  createCandidateContinuationTrainingRow,
+  validateCandidateContinuationTrainingRowIdentity,
+  evaluateCandidateContinuation: evaluateCandidateContinuationWithReceiptValidator,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
   evaluateWprConditionalWorldMatrix,

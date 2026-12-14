@@ -668,6 +668,12 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   });
   assert.equal(report.rawR408Metrics.rolloutStateCount, 176);
   assert.equal(report.rawR408Metrics.drawCount, 16);
+  assert.equal(report.simulatorIdentity, null);
+  assert.deepEqual(report.simulatorTrainingBinding, {
+    modelVersion: 6,
+    trainingBoundField: 'simulatorVersion',
+    exactSimulatorSourceIdentityBoundToTraining: false
+  }, 'R419 v1 population evaluation keeps its explicit version-only training provenance');
   assert.equal(report.rawMetrics.count, 160);
   assert.equal(report.calibratedMetrics.count, 160);
   for (const metricSet of [report.rawMetrics, report.calibratedMetrics]) {
@@ -1203,6 +1209,115 @@ test('R369 cross-fit rejects mixed feature-provider and policy identities', () =
     () => fitR369CrossFitFixture(policyFixture, { model: policyModel }),
     error => error?.code === 'SELFPLAY_WPR_CALIBRATION_MODEL_BINDING_MISMATCH',
   );
+});
+
+
+
+test('R419 continuation target keeps all candidate branches in one source-match cluster', () => {
+  const SimulatorIdentity = require('../src/strategy/engine_simulator_identity.js');
+  const simulatorIdentity = SimulatorIdentity.getSimulatorIdentity();
+  const base = R419.validatePopulationDomain({
+    schema: R419.SCHEMA_V2, populationId: 'engine_vs_defense_ai', matchMode: '1v1',
+    sourceKind: 'engine_simulator', labelSource: 'engine_terminal_outcome', seedProtocol: 'deterministic_no_luck',
+    policyId: 'candidate-policy', policyVersion: 'v1', policyConfigSha256: '1'.repeat(64),
+    simulatorVersion: simulatorIdentity.version, simulatorIdentity,
+    simulatorIdentitySha256: Learning.digest(simulatorIdentity),
+    opponentPolicyId: 'opponent-policy', opponentPolicyVersion: 'v1', opponentPolicyConfigSha256: '2'.repeat(64),
+    teammatePolicyId: null, teammatePolicyVersion: null, teammatePolicyConfigSha256: null,
+    controllerCounts: { ally: { engine: 1, gameAi: 0, player: 0 }, enemy: { engine: 0, gameAi: 1, player: 0 } },
+    startingAliveCounts: { ally: 1, enemy: 1 }
+  });
+  const utility = { id: 'r824-known-terminal-outcome-utility', version: 'v1', configSha256: '3'.repeat(64) };
+  const contract = {
+    schema: R419.CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
+    target: R419.CANDIDATE_CONTINUATION_TARGET,
+    labelSource: 'r824_authenticated_terminal_state_outcome',
+    drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
+    receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
+    basePopulationContract: base.contract, basePopulationContractSha256: base.sha256,
+    featureProviderIdentity: rolloutFeatureProviderIdentity,
+    featureProviderIdentitySha256: rolloutFeatureProviderIdentitySha256,
+    featureNames: ['continuation_health', 'continuation_pressure'],
+    utilityEvaluatorIdentity: utility, rolloutConfigurationSha256: '4'.repeat(64),
+    branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
+    minimumIndependentMatchClusters: 5
+  };
+  const validDomain = R419.validateCandidateContinuationPopulationContract(contract);
+  assert.equal(validDomain.contract.basePopulationContractSha256, base.sha256);
+
+  function rowsForMatch(index) {
+    const matchId = 'synthetic-match-' + index;
+    const matchSha = Learning.digest({ schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1', matchId });
+    const clusterId = Learning.digest({ schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
+      sourceMatchIdSha256: matchSha });
+    const worldId = 'world-' + index, worldStateSha256 = Learning.digest({ worldId });
+    const material = { schema: 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1',
+      id: 'fixture', version: 'v1', configSha256: '5'.repeat(64), sourceSha256: '6'.repeat(64),
+      matchId, worldId, inputWorldStateSha256: worldStateSha256, scenarioSha256: Learning.digest({ matchId, worldId }) };
+    const world = { worldId, worldStateSha256, knownnessSha256: Learning.digest({ worldId }),
+      evidenceClass: 'simulator_assumption', evidenceRef: 'fixture://wpr/' + matchId,
+      evidenceSha256: Learning.digest({ evidence: matchId }),
+      beliefProviderIdentity: { id: 'fixture-belief', version: 'v1', configSha256: '7'.repeat(64), sourceSha256: '8'.repeat(64) },
+      scenarioMaterializationIdentity: material };
+    const point = { schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+      actorId: 'ally-1', side: 'ally', decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+      rootStateSha256: Learning.digest({ root: matchId }),
+      candidateSetSha256: Learning.digest(['candidate:0', 'candidate:1']), candidateCount: 2 };
+    const pointSha = Learning.digest(canonical(point));
+    const observation = { schema: 'fixture.continuation.v1', matchId, worldId,
+      featureCutoff: 'pre_action_exclusive', postDecisionOutcomeIncluded: false };
+    const observationSha = Learning.digest(canonical(observation));
+    const cursor = { schema: 'veyra.r824.simulated_continuation_decision_point.v1',
+      rootDecisionCursor: point.decisionCursor, simulatedActionIndex: 3, exclusiveEventOrder: 6,
+      sameActorDecisionIndex: 1, actorId: point.actorId, side: point.side };
+    const continuation = { schema: cursor.schema, rootDecisionPointSha256: pointSha,
+      actorId: point.actorId, side: point.side, cursor,
+      stateSha256: Learning.digest({ state: matchId }), observationSha256: observationSha,
+      candidateSetSha256: Learning.digest({ legal: matchId }), candidateCount: 2 };
+    return [0, 1].map(candidate => ({
+      schema: R419.CANDIDATE_CONTINUATION_ROW_SCHEMA, target: R419.CANDIDATE_CONTINUATION_TARGET,
+      receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
+      receiptSha256: Learning.digest({ matchId, candidate }), syntheticOnly: true,
+      terminalOutcome: candidate === 0 ? 'policy_side_win' : 'opponent_side_win',
+      terminalOutcomeSide: 'ally', terminalStateSha256: Learning.digest({ terminal: matchId, candidate }),
+      sourceMatchIdSha256: matchSha, sourceMatchClusterId: clusterId,
+      populationContractSha256: base.sha256, populationId: base.contract.populationId, matchMode: base.contract.matchMode,
+      policyIdentity: { id: base.contract.policyId, version: base.contract.policyVersion, configSha256: base.contract.policyConfigSha256 },
+      rootDecisionPointIdentity: point, rootDecisionPointSha256: pointSha,
+      rootCandidateSetIdentity: { candidateSetSha256: point.candidateSetSha256, candidateCount: 2 },
+      candidateHandle: 'candidate:' + candidate, rootActionSha256: Learning.digest({ matchId, candidate }),
+      sourceWorldIdentity: world,
+      opponentPolicyIdentity: { id: base.contract.opponentPolicyId, version: base.contract.opponentPolicyVersion,
+        configSha256: base.contract.opponentPolicyConfigSha256 },
+      simulatorIdentity, rolloutConfigurationSha256: contract.rolloutConfigurationSha256,
+      utilityEvaluatorIdentity: utility, continuationDecisionPointIdentity: continuation, continuationCursor: cursor,
+      continuationObservationSha256: observationSha, continuationObservation: observation,
+      featureCutoff: 'pre_action_exclusive', postDecisionOutcomeIncluded: false,
+      featureProviderIdentity: rolloutFeatureProviderIdentity,
+      featureProviderIdentitySha256: rolloutFeatureProviderIdentitySha256,
+      featureNames: contract.featureNames, features: { continuation_health: 0.7, continuation_pressure: 0.2 }
+    }));
+  }
+  const rows = Array.from({ length: 10 }, (_, i) => rowsForMatch(i)).flat();
+  const result = R419.validateCandidateContinuationTrainingRows(rows, contract, { allowSyntheticFixtures: true });
+  assert.equal(result.rowCount, 20);
+  assert.equal(result.sourceMatchClusterCount, 10);
+  assert.equal(result.completeWorldPolicyCellCount, 10);
+  assert.equal(result.trainingEligible, false);
+  assert.equal(result.syntheticFixtureCount, 20);
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(rows, contract),
+    error => error.code === 'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+  const callerAuthored = structuredClone(rows);
+  callerAuthored.forEach(row => { row.syntheticOnly = false; });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(callerAuthored, contract),
+    error => error.code === 'WPR_CONTINUATION_AUTHENTIC_ROW_VALIDATOR_REQUIRED');
+  const missingBranch = rows.filter((row, i) => i !== 1);
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(missingBranch, contract, { allowSyntheticFixtures: true }),
+    error => error.code === 'WPR_CONTINUATION_CANDIDATE_BRANCH_COVERAGE_INCOMPLETE');
+  const split = structuredClone(rows);
+  split[1].sourceMatchClusterId = Learning.digest({ forged: true });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(split, contract, { allowSyntheticFixtures: true }),
+    error => error.code === 'WPR_CONTINUATION_SPLIT_CLUSTER_MISMATCH');
 });
 
 process.stdout.write('R419 cross-population root-cluster matrix and population metric checks complete\n');
