@@ -726,6 +726,24 @@ function makeBelief(source, options = {}) {
   assert.equal(changed.opponents.find(row => row.ref === 'enemy:1')
     .statusObservations.find(row => row.field === 'poisonTurns').value, 2);
 
+  // The controlled actor uses the same value-independent knownness identity.
+  const changedControlledSource = structuredClone(statusSource);
+  changedControlledSource.teams.ally.players_by_num['1'].poisonTurns = 2;
+  changedControlledSource.teams.ally.players_by_num['1'].poisoned = true;
+  const changedControlled = makeBelief(changedControlledSource);
+  assert.notEqual(baseline.sourceEvidence.sha256, changedControlled.sourceEvidence.sha256);
+  assert.notEqual(baseline.worlds[0].worldStateSha256, changedControlled.worlds[0].worldStateSha256);
+  assert.equal(baseline.worlds[0].knownnessSha256, changedControlled.worlds[0].knownnessSha256,
+    'a controlled-actor status value change preserves source/type knownness');
+  const baselineControlledStatus = baseline.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:1').statusCoverage.fields;
+  const changedControlledStatus = changedControlled.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:1').statusCoverage.fields;
+  assert.equal(baselineControlledStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_zero');
+  assert.equal(changedControlledStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_positive');
+
   const legacyOnlySource = payload();
   const legacyOnlyEnemy = legacyOnlySource.teams.enemy.players_by_num['1'];
   Object.assign(legacyOnlyEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
@@ -930,7 +948,26 @@ function makeBelief(source, options = {}) {
       bleedTurns: 0
     };
   }
-  const belief = makeBelief(source);
+  const teammateBaseline = makeBelief(source);
+  const changedTeammateSource = structuredClone(source);
+  changedTeammateSource.teams.ally.players_by_num['2'].poisonTurns = 2;
+  changedTeammateSource.teams.ally.players_by_num['2'].poisoned = true;
+  const changedTeammate = makeBelief(changedTeammateSource);
+  assert.notEqual(teammateBaseline.sourceEvidence.sha256, changedTeammate.sourceEvidence.sha256);
+  assert.notEqual(teammateBaseline.worlds[0].worldStateSha256, changedTeammate.worlds[0].worldStateSha256);
+  assert.equal(teammateBaseline.worlds[0].knownnessSha256, changedTeammate.worlds[0].knownnessSha256,
+    'a same-side teammate status value change preserves source/type knownness');
+  const baselineTeammateStatus = teammateBaseline.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:2').statusCoverage.fields;
+  const changedTeammateStatus = changedTeammate.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:2').statusCoverage.fields;
+  assert.equal(baselineTeammateStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_zero');
+  assert.equal(changedTeammateStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_positive');
+  assert.equal(teammateBaseline.worlds[0].knownnessMap.teammates
+    .find(row => row.unitRef === 'ally:2').status.poisonTurns, 'observed_numeric');
+  const belief = teammateBaseline;
   assert.equal(belief.teammates.length, 4,
     'all four same-side teammates must be represented separately from the controlled actor');
   assert.deepEqual(belief.teammates.map(row => row.ref), [
