@@ -1012,7 +1012,7 @@ function buildOpponentRuntimeStateBelief({
   }
   const batchCursor = validateObservationBatch(observationBatch, matchId);
   const callerAssertedDecisionCursor = normalizeDecisionCursor(decisionCursor, observationBatch.turnNo);
-  const decisionCursor = {
+  const observedDecisionCursor = {
     turnNo: observationBatch.turnNo,
     actionIndex: null,
     eventOrder: null
@@ -1023,7 +1023,7 @@ function buildOpponentRuntimeStateBelief({
     eventOrder: 'not_exposed_by_current_source_contract'
   };
   const decisionCursorSha256 = sha256({
-    decisionCursor,
+    decisionCursor: observedDecisionCursor,
     decisionCursorKnownness
   });
   if (eventCursorBindings !== null) {
@@ -1158,7 +1158,7 @@ function buildOpponentRuntimeStateBelief({
   const worldCoverage = productAlternatives(opponents, maxWorlds, {
     provider: providerIdentity,
     matchId: String(matchId),
-    decisionCursor,
+    decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     decisionCursorSha256,
     decisionPointIdentity: null,
@@ -1197,7 +1197,7 @@ function buildOpponentRuntimeStateBelief({
       binding: 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
     },
     controlledActor,
-    decisionCursor,
+    decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     decisionCursorSha256,
     decisionPointIdentity: null,
