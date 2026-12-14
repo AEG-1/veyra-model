@@ -1298,7 +1298,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
 
   const longClockSource = payload();
   Object.assign(longClockSource.teams.enemy.players_by_num['1'], {
-    poisonTurns: 21, poisoned: true, bleedStacks: 3, bleedTurns: 21
+    poisonTurns: 21, poisoned: true, bleedStacks: 3, bleedTurns: 21,
+    reviveShieldAmount: 4.5, reviveShieldTurns: 2
   });
   const longClock = makeBelief(longClockSource)
     .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
