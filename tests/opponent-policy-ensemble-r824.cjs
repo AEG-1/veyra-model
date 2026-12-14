@@ -61,7 +61,7 @@ function makeUnit(id, side, hp, marker) {
 function makeScenario(scenarioId, marker) {
   return {
     scenarioId,
-    sourceMatchId: \`synthetic-\${scenarioId}\`,
+    sourceMatchId: `synthetic-${scenarioId}`,
     sourceMatchStartedAtMs: 100,
     sourceMatchFinalAtMs: 300,
     scenarioStartedAtMs: 110,
@@ -79,7 +79,7 @@ const worlds = [{
   worldId: 'world-a',
   scenario: makeScenario('scenario-a',
   0),
-  evidenceClass: 'observed_context',
+  evidenceClass: 'simulator_assumption',
   evidenceRef: 'fixture://world-a',
   evidenceSha256: DIGEST('c')
 },
