@@ -4951,15 +4951,16 @@ async function main() {
     skill: { name: 'Heal', kind: 'heal', cost: 5 },
     context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
   });
-  assert.equal(currentGetHealEnvelope.status, 'unresolved',
-    'the R244 current-viewer actor remains unresolved when no approved event-time Heal multiplier path exists');
-  assert.deepEqual(currentGetHealEnvelope.unresolvedInputs, [
+  assert.equal(currentGetHealEnvelope.outcomeStatus, 'unresolved',
+    'the R244 current-viewer actor retains a legal Heal envelope with unresolved outcome when no approved event-time multiplier path exists');
+  assert.equal(currentGetHealEnvelope.outcomeReasonCode, 'heal_multiplier_incomplete');
+  assert.deepEqual(currentGetHealEnvelope.outcomeUnresolvedInputs, [
     'eventTimeHealMultiplier',
     'healMultiplierCompleteness',
     'healMultiplierSourceEvidence',
     'healMultiplierStagePrePoison'
   ],
-  'Heal remains quarantined until a complete, same-decision, pre-Poison multiplier value and source contract are available');
+  'Heal outcome remains quarantined until a complete, same-decision, pre-Poison multiplier value and source contract are available');
 
   // Exercise the exact current-viewer composition used by the browser path:
   // R244 owns this GET response and native roster, R422 binds its raw
