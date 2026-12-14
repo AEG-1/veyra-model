@@ -837,6 +837,8 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       const unresolvedProcStatuses = new Set([
         'unknown_frostfire_rate_or_amount',
         'unknown_shield_rate',
+        'unknown_shield_core_attack_used',
+        'unknown_shield_flat_bonus',
         'varkhoryn_outcome_required',
         'mana_shield_refresh_lower_grant_unresolved',
         'mana_shield_generic_overlap_unresolved',
