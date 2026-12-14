@@ -14,6 +14,7 @@ on:
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
       - tests/game-client-action-transport-r250-contract.cjs
+      - tests/live-combat-stat-observation-r246-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
       - tests/opponent-runtime-state-belief-contract.cjs
