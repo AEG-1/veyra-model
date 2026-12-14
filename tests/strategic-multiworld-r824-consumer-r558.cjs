@@ -343,8 +343,9 @@ assert.equal(validatedWprContinuation.syntheticOnly, true,
 assert.deepEqual(validatedWprContinuation.continuationObservation,
   wprContinuationEntry.outcome.continuationReceipt.continuation.observation);
 
-assert.deepEqual(validatedWprContinuation.terminalOutcomeIdentity,
-  wprContinuationEntry.outcome.continuationReceipt.terminalOutcome);
+assert.equal(runner.hashJson(validatedWprContinuation.terminalOutcomeIdentity),
+  runner.hashJson(wprContinuationEntry.outcome.continuationReceipt.terminalOutcome),
+  'the immutable WPR snapshot preserves the exact authenticated R824 terminal outcome fields');
 assert.equal(validatedWprContinuation.terminalOutcome,
   validatedWprContinuation.terminalOutcomeIdentity.outcome);
 assert.equal(validatedWprContinuation.terminalOutcomeSide,
