@@ -1887,22 +1887,6 @@ function buildStrategicMoveDecisionPointIdentity({ state, actorId, legalActions,
   };
 }
 
-function loadStrategicR824ReceiptIssuer() {
-  try {
-    const issuer = __require('src/strategy/opponent_policy_ensemble.js');
-    if (!issuer || typeof issuer.validateSimulatorCreatedContinuationReceipt !== 'function'
-        || typeof issuer.isSimulatorCreatedContinuationReceipt !== 'function') {
-      throw new Error('R824 continuation receipt capability exports are unavailable');
-    }
-    return issuer;
-  } catch (cause) {
-    const error = new Error('R824 continuation receipt issuer is not loaded in this runtime; v3 receipts remain fail-closed until the producer is integrated');
-    error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
-    error.cause = cause;
-    throw error;
-  }
-}
-
 function failStrategicR824ReceiptBinding(message) {
   const error = new Error(message);
   error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
@@ -2044,7 +2028,8 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
 }
 
 function evaluateStrategicMoveAcrossPolicyWorlds({
-  evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions
+  evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions,
+  receiptIssuer = null
 } = {}) {
   const isReceiptV3 = evaluation?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA;
   strategicExactKeys(evaluation,
@@ -2399,7 +2384,14 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           }
           strategicDecisionCursor(continuationPoint.cursor.rootDecisionCursor,
             `candidate outcome ${handle}.continuation.rootDecisionCursor`);
-          const issuer = loadStrategicR824ReceiptIssuer();
+          const issuer = receiptIssuer;
+          if (!issuer
+              || typeof issuer.isSimulatorCreatedContinuationReceipt !== 'function'
+              || typeof issuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
+            const error = new Error('the original loaded R824 producer module must be supplied in-process to validate issued receipts');
+            error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
+            throw error;
+          }
           if (!issuer.isSimulatorCreatedContinuationReceipt(receipt)) {
             const error = new Error('candidate continuation receipt is not the original object issued by the loaded R824 module');
             error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
@@ -3024,15 +3016,17 @@ function chooseStrategicMove({
   let multiWorldDecisionPointIdentity = null;
   let multiWorldEvaluationPayload = multiWorldEvaluation;
   let multiWorldProducerDiagnostics = null;
+  let multiWorldReceiptIssuer = null;
   if (multiWorldEvaluation != null
       && multiWorldEvaluation !== null
       && typeof multiWorldEvaluation === 'object'
       && !Array.isArray(multiWorldEvaluation)
       && Object.hasOwn(multiWorldEvaluation, 'evaluation')) {
-    strategicExactKeys(multiWorldEvaluation, ['evaluation', 'diagnostics'],
+    strategicExactKeys(multiWorldEvaluation, ['evaluation', 'diagnostics', 'receiptIssuer'],
       'multiWorldEvaluation.producerResult');
     multiWorldEvaluationPayload = multiWorldEvaluation.evaluation;
     multiWorldProducerDiagnostics = multiWorldEvaluation.diagnostics;
+    multiWorldReceiptIssuer = multiWorldEvaluation.receiptIssuer;
   }
   if (multiWorldEvaluationPayload?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA
       && multiWorldProducerDiagnostics == null) {
@@ -3056,7 +3050,8 @@ function chooseStrategicMove({
       evaluation: multiWorldEvaluationPayload,
       producerDiagnostics: multiWorldProducerDiagnostics,
       decisionPointIdentity: multiWorldDecisionPointIdentity,
-      verifiedRootActions: legalActions
+      verifiedRootActions: legalActions,
+      receiptIssuer: multiWorldReceiptIssuer
     });
   }
   if (stateWprEvaluation != null && multiWorldEvaluation == null) {
