@@ -1,6 +1,8 @@
 
 'use strict';
 
+const HypothesisEngineAssumptions = __require("src/core/hypothesis_engine_assumptions.js");
+
 function assertRealCombatantTarget(target, operation = 'effect') {
   if (target && typeof target === 'object' && target.slotVacant === true) {
     const error = new Error(`${operation} cannot target a vacant initiative slot`);
@@ -4201,12 +4203,17 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, {
 } = {}) {
   let reapplicationPolicy = null;
   if (hypothesisScenario != null) {
-    // effects.js is loaded through the repository's shared module loader
-    // in both browser and Node targets; never fall back to native Node require.
-    const liveHypothesis = __require("src/strategy/live_hypothesis_decision.js");
-    reapplicationPolicy = liveHypothesis.resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(
-      hypothesisScenario
-    );
+    // Core reads only the private capability attached by the maintained
+    // hypothesis scorer. Copying a scenario or supplying a policy string
+    // cannot authorize a non-default reapplication behavior.
+    const assumptions = HypothesisEngineAssumptions
+      .readTrustedHypothesisScenarioEngineAssumptions(hypothesisScenario);
+    if (!assumptions) {
+      throw new TypeError(
+        'Party AP reapplication requires an exact scorer-issued hypothesis scenario'
+      );
+    }
+    reapplicationPolicy = assumptions.partyApReapplicationPolicy ?? null;
   }
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
