@@ -1412,8 +1412,7 @@ assert.equal(exchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsInc
 assert.equal(exchangeFeatureRowsDeliveredToProvider, 0,
   'diagnostic exchange-scoped fields must be stripped before invoking any model feature provider');
 
-const conditionalProfileLeak = structuredClone(beliefProjection);
-conditionalProfileLeak.worldObservations[0].features.push({
+const conditionalLatestExchangeProfileRow = {
   actorRef: 'enemy:1',
   actorRole: 'opponent',
   field: 'latent_profile.conditional-latest-exchange-profile',
@@ -1428,6 +1427,10 @@ conditionalProfileLeak.worldObservations[0].features.push({
   sourceEventChronologyAuthenticated: false,
   probability: null,
   probabilityStatus: 'uncalibrated_not_assigned'
+};
+const conditionalProfileLeak = structuredClone(beliefProjection);
+conditionalProfileLeak.worldObservations[0].features.push({
+  ...conditionalLatestExchangeProfileRow
 });
 const conditionalProfileResult = inference.evaluateWprBeliefProjection({
   featureProjection: conditionalProfileLeak,
@@ -1443,6 +1446,54 @@ assert.equal(conditionalProfileResult.decisionEligibility.decisionIneligibleFeat
 assert.equal(conditionalProfileResult.decisionEligibility.decisionIneligibleFeatureRowsIncludedInPredictions, false);
 assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider, 0,
   'conditional exchange-derived profile hypotheses must be removed before any trained WPR feature provider');
+
+const malformedConditionalProfileVariants = [
+  {
+    name: 'decision-eligible latest-exchange profile',
+    alter: row => ({ ...row, decisionEligible: true })
+  },
+  {
+    name: 'latest-exchange profile missing decision eligibility',
+    alter: row => {
+      const altered = { ...row };
+      delete altered.decisionEligible;
+      return altered;
+    }
+  },
+  {
+    name: 'latest-exchange profile with asserted chronology',
+    alter: row => ({ ...row, sourceEventChronologyAuthenticated: true })
+  },
+  {
+    name: 'latest-exchange profile with assigned probability',
+    alter: row => ({ ...row, probability: 0.5, probabilityStatus: 'calibrated' })
+  },
+  {
+    name: 'latest-exchange profile relabelled as observed',
+    alter: row => ({ ...row, evidenceClass: 'observed_context' })
+  },
+  {
+    name: 'latest-exchange profile with downgraded temporal scope',
+    alter: row => ({ ...row, temporalScope: 'current_profile_unresolved' })
+  }
+];
+for (const variant of malformedConditionalProfileVariants) {
+  const malformed = structuredClone(beliefProjection);
+  malformed.worldObservations[0].features.push(
+    variant.alter(conditionalLatestExchangeProfileRow)
+  );
+  assert.throws(() => inference.evaluateWprBeliefProjection({
+    featureProjection: malformed,
+    modelBundles: [
+      { id: 'malformed-conditional-a', boundModel: boundA.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+      { id: 'malformed-conditional-b', boundModel: boundB.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+    ],
+    simulatorIdentity
+  }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  variant.name + ' must fail closed before WPR feature projection');
+}
 
 const malformedDecisionEligibility = structuredClone(beliefProjection);
 malformedDecisionEligibility.worldObservations[0].features.push({
