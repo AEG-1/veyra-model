@@ -1129,6 +1129,36 @@ function makeBelief(source, options = {}) {
     .find(row => row.unitRef === 'enemy:1').public.effects,
   'nonempty_array_with_malformed_members');
 
+  // Response-owned iterator and member accessors must remain inert during
+  // public effect projection. Only own data descriptors are copied.
+  const accessorSource = payload();
+  let effectGetterCalls = 0;
+  const accessorEffect = {
+    key: 'poison', kind: 'debuff', label: 'Poison', value: 'active'
+  };
+  Object.defineProperty(accessorEffect, 'turns', {
+    enumerable: true,
+    get() { effectGetterCalls += 1; return 4; }
+  });
+  const accessorEffects = [accessorEffect];
+  Object.defineProperty(accessorEffects, Symbol.iterator, {
+    configurable: true,
+    get() {
+      effectGetterCalls += 1;
+      return Array.prototype[Symbol.iterator];
+    }
+  });
+  accessorSource.teams.enemy.players_by_num['1'].effects = accessorEffects;
+  const accessorBelief = makeBelief(accessorSource);
+  const accessorProjection = accessorBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.equal(effectGetterCalls, 0,
+    'effect iterator and member accessors must not execute during model projection');
+  assert.equal(accessorProjection.knownness, 'nonempty_array_with_malformed_members');
+  assert.deepEqual(accessorProjection.value, [{
+    key: 'poison', kind: 'debuff', label: 'Poison', value: 'active'
+  }]);
+  assert.equal(accessorProjection.malformedMemberCount, 1);
+
   const absentSource = payload();
   delete absentSource.teams.enemy.players_by_num['1'].effects;
   assert.equal(makeBelief(absentSource).opponents.find(row => row.ref === 'enemy:1')

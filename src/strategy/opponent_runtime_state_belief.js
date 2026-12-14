@@ -247,17 +247,50 @@ function projectPublicEffects(read) {
       memberCount: null, malformedMemberCount: null
     };
   }
-  if (!Array.isArray(read.value)) {
+  let arrayValue = false;
+  try {
+    arrayValue = Array.isArray(read.value);
+  } catch (_error) {
+    return {
+      value: null, knownness: 'malformed_array_reflection_error',
+      memberCount: null, malformedMemberCount: null
+    };
+  }
+  if (!arrayValue) {
     return {
       value: null, knownness: 'malformed_array_type',
       memberCount: null, malformedMemberCount: null
     };
   }
 
+  // Do not use for..of, Array#map or direct index reads here: a response-owned
+  // iterator/index accessor could execute code during feature projection.
+  const lengthRead = ownField(read.value, 'length');
+  if (!lengthRead.present || lengthRead.status !== 'present'
+      || !Number.isSafeInteger(lengthRead.value) || lengthRead.value < 0) {
+    return {
+      value: null, knownness: 'malformed_array_length',
+      memberCount: null, malformedMemberCount: null
+    };
+  }
+
   const rows = [];
   let malformedMemberCount = 0;
-  for (const row of read.value) {
-    if (!isRecord(row)) {
+  for (let index = 0; index < lengthRead.value; index += 1) {
+    const rowRead = ownField(read.value, String(index));
+    if (!rowRead.present || rowRead.status !== 'present') {
+      rows.push({});
+      malformedMemberCount += 1;
+      continue;
+    }
+    const row = rowRead.value;
+    let rowIsRecord = false;
+    try {
+      rowIsRecord = isRecord(row);
+    } catch (_error) {
+      rowIsRecord = false;
+    }
+    if (!rowIsRecord) {
       rows.push({});
       malformedMemberCount += 1;
       continue;
