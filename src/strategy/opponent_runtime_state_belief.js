@@ -1389,6 +1389,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         rosterShape: { ...worldContext.rosterShape },
         engineRosterProjection: {
           schema: R173_ENGINE_ROSTER_SCHEMA,
+          rosterShape: { ...worldContext.rosterShape },
           actors: [
             worldContext.controlledActorRuntimeState.engineRosterProjection,
             ...teammates.map(row => row.engineRosterProjection),
