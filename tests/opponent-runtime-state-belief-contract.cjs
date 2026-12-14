@@ -1243,8 +1243,9 @@ function makeBeliefWithoutR244SkillInventory(source) {
     .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
   assert.equal(poisonGetterCalls, 0, 'R246 descriptor inspection must never invoke status accessors');
   assert.equal(accessorPoison.statusCoverage.poisonStatus.knownness,
-    'malformed_or_unusable_source_poison_field');
-  assert.equal(accessorPoison.missingRequiredFields.includes('poisonStatus'), true);
+    'observed_legacy_boolean',
+    'an inherited accessor is ignored like other inherited poison counters');
+  assert.equal(accessorPoison.missingRequiredFields.includes('poisonStatus'), false);
 
   let bleedGetterCalls = 0;
   const accessorBleedSource = payload();
