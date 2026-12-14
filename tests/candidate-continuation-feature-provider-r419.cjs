@@ -167,7 +167,12 @@ const terminalLeak = structuredClone(observation);
 terminalLeak.publicHistory.push({ type: 'terminal', winnerSide: 'ally' });
 assert.throws(() => bundle.featureProvider(terminalLeak, contextFor(terminalLeak)),
   error => error.code === 'WPR_CONTINUATION_FEATURE_POST_DECISION_LEAKAGE');
+const badSideRef = structuredClone(observation);
+badSideRef.units[1].ref = 'ally:1';
+assert.throws(() => bundle.featureProvider(badSideRef, contextFor(badSideRef)),
+  /structural public observation boundary/);
 const badRoster = structuredClone(observation);
+badRoster.units[1].side = 'ally';
 badRoster.units[1].ref = 'ally:1';
 assert.throws(() => bundle.featureProvider(badRoster, contextFor(badRoster)),
   /duplicate structural references/);
