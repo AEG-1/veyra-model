@@ -96,6 +96,55 @@ const rootActions = [{
   kind: 'atk',
   targetId: 'enemy-actor'
 }];
+function testLegalActionsProvider(roster, actorId) {
+  const actor = roster.find(unit => String(unit.id) === String(actorId));
+  if (!actor) throw new Error('unit test continuation provider received an unknown actor');
+  const eligibleTargetIds = roster.filter(unit =>
+    unit.slotVacant !== true && unit.side !== actor.side
+      && unit.alive === true && unit.hp > 0
+  ).map(unit => String(unit.id)).sort();
+  const eligible = new Set(eligibleTargetIds);
+  const excludedUnits = roster.filter(unit => !eligible.has(String(unit.id))).map(unit => ({
+    unitId: String(unit.id),
+    reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+    evidence: 'synthetic unit-test continuation fixture'
+  }));
+  const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+  const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+  const skillNames = [...new Set(rootActions.map(action => action.skill))].sort();
+  const excludedSkills = declaredSkillNames.filter(name => !skillNames.includes(name)).map(skillName => ({
+    skillName, reason: 'not_in_unit_test_loadout',
+    evidence: 'synthetic unit-test continuation fixture'
+  }));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName, reason: 'not_in_unit_test_loadout',
+    evidence: 'synthetic unit-test continuation fixture'
+  }));
+  return {
+    complete: true,
+    evidence: 'synthetic unit-test continuation fixture',
+    coverage: {
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleTargetIds,
+      excludedUnits,
+      declaredSkillNames,
+      skillNames,
+      excludedSkills,
+      unresolvedSkills: [],
+      declaredNativeActionNames,
+      nativeActionNames: [],
+      excludedNativeActions,
+      unresolvedNativeActions: [],
+      nativeActionTargetCoverage: [],
+      actionSetCompleteness: 'complete',
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      fixtureQualification: 'synthetic_test_only'
+    },
+    actions: rootActions
+  };
+}
+
 const opponentActions = [{
   actionId: 'enemy:slash',
   actorId: 'enemy-actor',
@@ -281,7 +330,7 @@ try {
   const result = Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
@@ -388,7 +437,7 @@ try {
   const alternateRollout = Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
@@ -409,7 +458,7 @@ try {
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
@@ -427,7 +476,7 @@ try {
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: DIGEST('9'),
     legalActionProviderIdentity,
@@ -451,7 +500,7 @@ try {
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds: changedOwnSide,
     opponentPolicies: policies,
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
@@ -464,7 +513,7 @@ try {
     worlds,
     opponentPolicies: [wrongIdentity,
     policies[1]],
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
@@ -533,7 +582,7 @@ try {
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds: [current823NotReadyWorld, current823NotReadyWorld],
     opponentPolicies: policies,
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
@@ -551,7 +600,7 @@ try {
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds: [syntheticWorldWithRealIdentity, worlds[1]],
     opponentPolicies: policies,
-    legalActionsProvider: () => rootActions,
+    legalActionsProvider: testLegalActionsProvider,
     verifiedRootLegalActions: rootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
