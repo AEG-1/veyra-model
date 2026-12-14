@@ -82,6 +82,20 @@ function payload({ changed = false } = {}) {
   };
 }
 
+function payloadWithMultipleOpponentExchanges() {
+  const source = payload();
+  const enemy = source.teams.enemy.players_by_num['1'];
+  const ally = source.teams.ally.players_by_num['1'];
+  const secondFormula = structuredClone(source.new_logs[1].details.formula);
+  // Enemy 1 is the target in log 4 and the actor in log 5. The two formula
+  // snapshots deliberately differ so one composite cannot stand in for both.
+  source.new_logs[1] = log(5,
+    { ...enemy, side: 'enemy' },
+    { ...ally, side: 'ally' },
+    secondFormula);
+  return source;
+}
+
 function normalizeCurrentViewerState(source, { includeSkillInventory = true } = {}) {
   return gameClientState.normalizeGameClientBattleState(source, {
     pageUserId: 'controlled-user',
@@ -193,7 +207,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.13.0');
+  assert.equal(belief.provider.version, '1.14.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -491,6 +505,81 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
     && row.field === 'private.attackCore' && row.value === null
     && row.knownness === 'not_observed_as_current_profile'));
+
+  // When one opponent appears in multiple exchanges, retain one conditional
+  // hypothesis per exchange as well as the existing per-field latest composite.
+  // This preserves within-event channel co-occurrence instead of blending the
+  // attack/defence operands from different logs into one synthetic profile.
+  const multiExchangeBelief = makeBelief(payloadWithMultipleOpponentExchanges());
+  const multiExchangeEnemy = multiExchangeBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.equal(multiExchangeEnemy.exchangeObservations.length, 2);
+  const exchangeAlternatives = multiExchangeEnemy.latentAlternatives
+    .filter(row => row.kind === 'conditional_exchange_snapshot_profile');
+  assert.equal(exchangeAlternatives.length, 2);
+  const byExchangeId = new Map(exchangeAlternatives.map(row => [row.id, row]));
+  const log4Target = byExchangeId.get('conditional-exchange-profile-log-4-target');
+  const log5Actor = byExchangeId.get('conditional-exchange-profile-log-5-actor');
+  assert.ok(log4Target && log5Actor, 'each source exchange has a deterministic actor-specific alternative');
+
+  assert.equal(log4Target.selectedExchangeRole, 'target');
+  assert.deepEqual(log4Target.selectedLogIds, [4]);
+  assert.equal(log4Target.compositeAcrossExchanges, false);
+  assert.equal(log4Target.profileValues.attackCore, 80);
+  assert.equal(log4Target.profileValues.attackEquipment, 22);
+  assert.equal(log4Target.profileValues.petDefenseContribution, 0);
+  assert.equal(Object.hasOwn(log4Target.profileValues, 'petAttackContribution'), false,
+    'the first alternative must not import a pet-attack channel from the later exchange');
+  assert.equal(log4Target.exchangeFieldEvidence.attackCore.sourcePath,
+    'new_logs[id=4].details.formula.defender_attack_core_effective');
+  assert.equal(log4Target.exchangeFieldEvidence.attackCore.evidenceRef,
+    'live-response:7001:log:4');
+
+  assert.equal(log5Actor.selectedExchangeRole, 'actor');
+  assert.deepEqual(log5Actor.selectedLogIds, [5]);
+  assert.equal(log5Actor.compositeAcrossExchanges, false);
+  assert.equal(log5Actor.profileValues.attackCore, 170);
+  assert.equal(log5Actor.profileValues.attackEquipment, 55);
+  assert.equal(log5Actor.profileValues.petAttackContribution, 25);
+  assert.equal(Object.hasOwn(log5Actor.profileValues, 'petDefenseContribution'), false,
+    'the second alternative must not import a pet-defence channel from the earlier exchange');
+  assert.equal(log5Actor.exchangeFieldEvidence.attackCore.sourcePath,
+    'new_logs[id=5].details.formula.attack_core_effective');
+  assert.equal(log5Actor.exchangeFieldEvidence.attackCore.evidenceRef,
+    'live-response:7001:log:5');
+
+  for (const alternative of exchangeAlternatives) {
+    assert.equal(alternative.evidenceClass, 'simulator_assumption');
+    assert.equal(alternative.temporalScope, 'conditional_single_exchange_profile');
+    assert.equal(alternative.sourceEventChronologyAuthenticated, false);
+    assert.equal(alternative.decisionEligible, false);
+    assert.equal(alternative.probability, null);
+    assert.equal(alternative.probabilityStatus, 'uncalibrated_not_assigned');
+    assert.equal(alternative.engineRosterReady, false);
+    assert.equal(alternative.simulatable, false);
+    assert.equal(alternative.engineRosterProjection.engineRosterReady, false,
+      'exchange-local formula operands never establish current Native roster readiness');
+    assert.ok(alternative.engineRosterProjection.missingRequiredFields
+      .includes('exchangeSnapshotNotCurrentProfile'));
+    assert.equal(alternative.evidenceRefs.length, 1);
+  }
+  assert.equal(multiExchangeBelief.worldCoverage.theoreticalCount, 4,
+    'the unknown, latest-composite and two exchange-local opponent alternatives remain explicit worlds');
+  assert.equal(multiExchangeBelief.worldCoverage.generatedCount, 4);
+  assert.ok(multiExchangeBelief.worlds.some(world => world.knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').selectedAlternative.kind
+      === 'conditional_exchange_snapshot_profile'));
+
+  const multiExchangeFeatures = projectOpponentRuntimeStateFeatures(multiExchangeBelief);
+  for (const id of [log4Target.id, log5Actor.id]) {
+    const feature = multiExchangeFeatures.features.find(row => row.actorRef === 'enemy:1'
+      && row.field === 'latent_profile.' + id);
+    assert.equal(feature.knownness, 'conditional_hypothesis');
+    assert.equal(feature.evidenceClass, 'simulator_assumption');
+    assert.equal(feature.decisionEligible, false);
+  }
+  assert.equal(multiExchangeFeatures.wprReady, false);
+  assert.equal(multiExchangeFeatures.decisionPointReady, false,
+    'exchange-scoped alternatives cannot fill an unauthenticated decision cursor');
 
   const serialized = JSON.stringify(belief);
   for (const secret of ['private-enemy-account-1', 'private-enemy-account-2',
