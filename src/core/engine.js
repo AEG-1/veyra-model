@@ -121,13 +121,54 @@ const PROC_RESOLUTION_SUCCESS_STATUSES = Object.freeze([
 function collectProcResolutionUncertainty(procResults) {
   if (!Array.isArray(procResults)) return [];
   const uncertainty = [];
+  const ownData = (record, key) => {
+    if (!record || typeof record !== 'object') return { kind: 'invalid' };
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(record, key);
+    } catch (_reflectionError) {
+      return { kind: 'invalid' };
+    }
+    if (!descriptor) return { kind: 'missing' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { kind: 'invalid' };
+    return { kind: 'value', value: descriptor.value };
+  };
+  const safeLabel = record => {
+    const name = ownData(record, 'name');
+    if (name.kind === 'value' && typeof name.value === 'string' && name.value.trim()) return name.value;
+    const effect = ownData(record, 'effect');
+    if (effect.kind === 'value' && typeof effect.value === 'string' && effect.value.trim()) return effect.value;
+    return 'unnamed';
+  };
   for (const procResult of procResults) {
-    const status = procResult?.applied?.status;
-    if (typeof status !== 'string' || PROC_RESOLUTION_SUCCESS_STATUSES.includes(status)) continue;
-    const label = procResult.name || procResult.effect || 'unnamed';
-    const disposition = PROC_RESOLUTION_UNRESOLVED_STATUSES.includes(status)
+    const label = safeLabel(procResult);
+    // trigger() and forcedTrigger() produce an explicit boolean. A false
+    // result is a known non-trigger, not missing applied-outcome evidence.
+    const triggered = ownData(procResult, 'triggered');
+    if (triggered.kind === 'value' && triggered.value === false) continue;
+
+    const applied = ownData(procResult, 'applied');
+    if (applied.kind === 'missing') {
+      uncertainty.push(`proc resolution status missing:${label}:applied`);
+      continue;
+    }
+    if (applied.kind !== 'value' || !applied.value || typeof applied.value !== 'object') {
+      uncertainty.push(`proc resolution status invalid:${label}:applied`);
+      continue;
+    }
+    const status = ownData(applied.value, 'status');
+    if (status.kind === 'missing') {
+      uncertainty.push(`proc resolution status missing:${label}:status`);
+      continue;
+    }
+    if (status.kind !== 'value' || typeof status.value !== 'string' || !status.value.trim()) {
+      uncertainty.push(`proc resolution status invalid:${label}:status`);
+      continue;
+    }
+    if (PROC_RESOLUTION_SUCCESS_STATUSES.includes(status.value)) continue;
+    const disposition = PROC_RESOLUTION_UNRESOLVED_STATUSES.includes(status.value)
       ? 'unresolved' : 'status unrecognized';
-    uncertainty.push(`proc resolution ${disposition}:${label}:${status}`);
+    uncertainty.push(`proc resolution ${disposition}:${label}:${status.value}`);
   }
   return uncertainty;
 }
