@@ -1347,7 +1347,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
   const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
   if (!projection || typeof projection !== 'object' || Array.isArray(projection)
       || Object.keys(projection).sort().join('|') !== projectionFields.join('|')
-      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v1'
+      || projection.schema !== 'veyra.current_viewer_r244_revive_recipient_projection.r423.v2'
       || !['complete', 'incomplete'].includes(projection.completeness)
       || typeof projection.evidence !== 'string' || !projection.evidence.trim()
       || !isDigest(projection.descriptorBindingSha256)
@@ -1366,7 +1366,8 @@ function validateReviveRecipientStateProjection(projection, skill) {
   }
   const recipientFields = [
     'targetKey', 'hpSourceState', 'aliveSourceState', 'maxHpSourceState',
-    'shieldSourceState', 'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
+    'shieldSourceState', 'reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState',
+    'targetSide', 'targetSideSourcePath', 'sameSideAsActor'
   ].sort();
   const keys = new Set();
   const unresolved = [];
@@ -1389,6 +1390,19 @@ function validateReviveRecipientStateProjection(projection, skill) {
     for (const [field, allowed] of Object.entries(allowedStates)) {
       if (typeof row[field] !== 'string' || !row[field]) invalid();
       if (!allowed.has(row[field])) unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+    }
+    if (typeof row.reviveShieldAmountSourceState !== 'string'
+        || !row.reviveShieldAmountSourceState
+        || typeof row.reviveShieldTurnsSourceState !== 'string'
+        || !row.reviveShieldTurnsSourceState) invalid();
+    const defeated = row.aliveSourceState === 'boolean_false'
+      && row.hpSourceState === 'number_zero';
+    if (defeated) {
+      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
+        if (!['number_zero', 'number_positive'].includes(row[field])) {
+          unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
+        }
+      }
     }
   }
   if (projection.unresolvedFields.includes('currentViewerIdentity:unresolved')) {
@@ -1414,6 +1428,8 @@ function createReviveRecipientStateCoverageR489(projection) {
     aliveSourceState: recipient.aliveSourceState,
     maxHpSourceState: recipient.maxHpSourceState,
     shieldSourceState: recipient.shieldSourceState,
+    reviveShieldAmountSourceState: recipient.reviveShieldAmountSourceState,
+    reviveShieldTurnsSourceState: recipient.reviveShieldTurnsSourceState,
     descriptorBindingSha256: projection.descriptorBindingSha256,
     responseIdentitySha256: projection.responseIdentitySha256,
     turnIdentitySha256: projection.turnIdentitySha256,
@@ -1427,7 +1443,7 @@ function createReviveRecipientStateCoverageR489(projection) {
   rows.sort((left, right) => left.targetKey.localeCompare(right.targetKey));
   const recipientSetSha256 = sha256Hex(rows);
   return {
-    schema: 'veyra.r489.revive_recipient_state_coverage.v2',
+    schema: 'veyra.r489.revive_recipient_state_coverage.v3',
     completeness: 'complete',
     descriptorBindingSha256: projection.descriptorBindingSha256,
     responseIdentitySha256: projection.responseIdentitySha256,
