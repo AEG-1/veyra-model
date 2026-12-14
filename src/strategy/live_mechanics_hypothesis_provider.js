@@ -459,8 +459,8 @@ function buildLiveMechanicsHypothesisSet({
         || !['ally', 'enemy'].includes(row.actor.side)
         || !['ally', 'enemy'].includes(row.target.side)) return null;
 
-    const actorId = nativeByBattleKey.get(row.actor.key);
-    const recipientId = nativeByBattleKey.get(row.target.key);
+    const actorId = nativeByBattleKey.get(readObservationUnitKey(row.actor));
+    const recipientId = nativeByBattleKey.get(readObservationUnitKey(row.target));
     const actor = actorId ? unitsById.get(actorId) : null;
     const recipient = recipientId ? unitsById.get(recipientId) : null;
     if (!actor || !recipient
