@@ -40,6 +40,7 @@ function validateReapplicationBaseline(baselineState, actorId) {
   }
   const ids = new Set();
   const records = [];
+  const recordsById = new Map();
   for (let index = 0; index < length; index += 1) {
     const unit = ownDataValue(baselineState, String(index), 'baseline roster');
     const id = ownDataValue(unit, 'id', 'baseline unit');
@@ -57,7 +58,9 @@ function validateReapplicationBaseline(baselineState, actorId) {
         || !Number.isFinite(hp) || hp < 0) {
       throw new TypeError('Party AP reapplication baseline unit life state is malformed for ' + id);
     }
-    records.push({ unit, id, side, alive, hp });
+    const row = { unit, id, side, alive, hp };
+    records.push(row);
+    recordsById.set(id, row);
   }
   if (typeof actorId !== 'string' || !actorId.trim()) {
     throw new TypeError('Party AP reapplication actor id must be a nonempty string');
@@ -88,7 +91,21 @@ function validateReapplicationBaseline(baselineState, actorId) {
         || typeof skip !== 'boolean') {
       throw new TypeError('Party AP reapplication baseline recipient state is malformed for ' + row.id);
     }
-    if (turns > 0 || partyBuff > 0 || skip === true) activeRecipients += 1;
+    const active = turns > 0 || partyBuff > 0 || skip === true;
+    if (active) {
+      const applier = typeof applierId === 'string' ? recordsById.get(applierId) : null;
+      if (turns < 1 || partyBuff <= 0 || !applier || applier.side !== actor.side) {
+        throw new TypeError(
+          'Active Party AP recipient requires a positive buff/owner-turn clock and a known same-side applier for ' + row.id
+        );
+      }
+      if (skip === true && applierId !== row.id) {
+        throw new TypeError('Party AP owner-end skip latch must belong to its applier recipient ' + row.id);
+      }
+      activeRecipients += 1;
+    } else if (applierId !== null) {
+      throw new TypeError('Inactive Party AP recipient must have an empty applier ledger for ' + row.id);
+    }
   }
   if (activeRecipients === 0) {
     const error = new TypeError('Party AP reapplication hypotheses require at least one explicitly active recipient');
