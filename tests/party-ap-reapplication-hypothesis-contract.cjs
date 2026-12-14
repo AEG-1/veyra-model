@@ -269,8 +269,12 @@ const analysis = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   scoreScenario({ scenario, legalActions }) {
     scorerCalls += 1;
     assert.equal(legalActions.length, 1);
-    assert.equal(legalActions[0], legalAction,
-      'every hypothesis receives the exact caller-supplied candidate object');
+    assert.deepEqual(legalActions[0], legalAction,
+      'every hypothesis receives an isolated clone of the same caller-verified candidate');
+    assert.notEqual(legalActions[0], legalAction,
+      'world isolation must not alias the caller-owned candidate object');
+    assert.equal(legalActions[0].actionId, legalAction.actionId,
+      'the candidate execution identity is unchanged across worlds');
     const policy = LiveHypothesis.resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(scenario);
     assert.ok(PartyAp.PARTY_AP_REAPPLICATION_POLICIES.includes(policy));
     scenariosByPolicy.set(policy, scenario);
