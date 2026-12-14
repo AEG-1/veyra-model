@@ -501,6 +501,14 @@
       "sha256": "402f4db61707c856d0d2d807001b83293a7042ec7b4ff0b950af11ec8e37e4b4"
     },
     {
+      "id": "training/evaluation/strategic_multiworld_quality.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 51728,
+      "sha256": "e02026f916e7502cb2083f8c3cb464aa573b45e5bc0aea22e33c774362368166",
+      "added": true
+    },
+    {
       "id": "training/models/r455/model.json",
       "oldId": null,
       "type": "json",
