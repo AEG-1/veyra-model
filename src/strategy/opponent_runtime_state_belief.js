@@ -542,6 +542,154 @@ function makeUnknownAlternative(unitRef, currentProfile) {
   };
 }
 
+function normalizeCurrentActorSkillInventory(observation, {
+  matchId,
+  turnNo,
+  lastLogId,
+  actorUnitKey,
+  actorSide
+}) {
+  if (observation == null) {
+    return {
+      status: 'not_supplied_to_belief_provider',
+      knownness: 'unknown',
+      evidenceClass: 'unknown',
+      source: null,
+      sourcePath: null,
+      inventoryRevision: null,
+      skills: []
+    };
+  }
+  if (!isRecord(observation)
+      || observation.source !== 'r244_normalized_me_skills'
+      || String(observation.matchId) !== String(matchId)
+      || observation.turnNo !== turnNo
+      || observation.lastLogId !== lastLogId
+      || observation.actorUnitKey !== actorUnitKey
+      || observation.actorSide !== actorSide
+      || !Array.isArray(observation.skills)) {
+    throw new TypeError('controlled actor skill inventory must bind the same R244 response, match, turn, log watermark, actor and side');
+  }
+  const skills = observation.skills.map((skill, index) => {
+    if (!isRecord(skill)) {
+      throw new TypeError('normalized controlled actor skill[' + index + '] must be an object');
+    }
+    const readText = field => {
+      const read = ownField(skill, field);
+      if (!read.present || read.status !== 'present'
+          || typeof read.value !== 'string' || !read.value.trim()) {
+        throw new TypeError('normalized controlled actor skill[' + index + '].' + field + ' must be nonempty text');
+      }
+      return read.value;
+    };
+    const readBoolean = field => {
+      const read = ownField(skill, field);
+      if (!read.present || read.status !== 'present' || typeof read.value !== 'boolean') {
+        throw new TypeError('normalized controlled actor skill[' + index + '].' + field + ' must be boolean');
+      }
+      return read.value;
+    };
+    const readNumber = (field, fallbackField, presentField) => {
+      const sourcePresent = ownField(skill.sourceFieldsPresent, presentField);
+      const fallback = readBoolean(fallbackField);
+      const value = ownField(skill, field);
+      if (!sourcePresent.present || sourcePresent.status !== 'present'
+          || typeof sourcePresent.value !== 'boolean') {
+        throw new TypeError('normalized controlled actor skill[' + index + '].sourceFieldsPresent.' + presentField + ' must be boolean');
+      }
+      if (!sourcePresent.value || fallback) {
+        return {
+          value: null,
+          knownness: fallback ? 'normalized_fallback_not_source_value' : 'source_field_absent'
+        };
+      }
+      if (!value.present || value.status !== 'present'
+          || typeof value.value !== 'number' || !Number.isFinite(value.value) || value.value < 0) {
+        return { value: null, knownness: 'malformed_normalized_number' };
+      }
+      return { value: value.value, knownness: value.value === 0 ? 'observed_numeric_zero' : 'observed_numeric' };
+    };
+    const id = readText('id');
+    const name = readText('name');
+    const targetType = readText('targetType');
+    const panel = readText('panel');
+    const sourceFields = ownField(skill, 'sourceFieldsPresent');
+    if (!sourceFields.present || sourceFields.status !== 'present' || !isRecord(sourceFields.value)) {
+      throw new TypeError('normalized controlled actor skill[' + index + '].sourceFieldsPresent is required');
+    }
+    const requiresFullResourcePresent = ownField(sourceFields.value, 'requires_full_resource');
+    const requiresFullResource = ownField(skill, 'requiresFullResource');
+    const advancedSkillPresent = ownField(sourceFields.value, 'advanced_skill_id');
+    const advancedSkillId = ownField(skill, 'advancedSkillId');
+    const isAdvanced = ownField(skill, 'isAdvanced');
+    if (!requiresFullResourcePresent.present || requiresFullResourcePresent.status !== 'present'
+        || typeof requiresFullResourcePresent.value !== 'boolean'
+        || !advancedSkillPresent.present || advancedSkillPresent.status !== 'present'
+        || typeof advancedSkillPresent.value !== 'boolean'
+        || !isAdvanced.present || isAdvanced.status !== 'present' || typeof isAdvanced.value !== 'boolean') {
+      throw new TypeError('normalized controlled actor skill optional-field knownness flags are malformed');
+    }
+    const advancedSkillValue = advancedSkillPresent.value && advancedSkillId.present
+        && advancedSkillId.status === 'present' && typeof advancedSkillId.value === 'number'
+        && Number.isFinite(advancedSkillId.value)
+      ? advancedSkillId.value : null;
+    const sourceFieldsPresent = {};
+    for (const field of ['id', 'name', 'target', 'cost', 'resource_cost',
+      'requires_full_resource', 'advanced_skill_id']) {
+      const read = ownField(sourceFields.value, field);
+      sourceFieldsPresent[field] = read.present && read.status === 'present'
+        && typeof read.value === 'boolean' ? read.value : false;
+    }
+    return {
+      index,
+      id,
+      name,
+      targetType,
+      panel,
+      tokenCost: readNumber('tokenCost', 'tokenCostFallbackApplied', 'cost'),
+      resourceCost: readNumber('resourceCost', 'resourceCostFallbackApplied', 'resource_cost'),
+      requiresFullResource: requiresFullResourcePresent.value
+        ? (requiresFullResource.present && requiresFullResource.status === 'present'
+            && typeof requiresFullResource.value === 'boolean'
+          ? { value: requiresFullResource.value, knownness: 'observed_boolean' }
+          : { value: null, knownness: 'malformed_normalized_boolean' })
+        : { value: null, knownness: 'source_field_absent' },
+      advancedSkillId: {
+        value: advancedSkillValue,
+        knownness: advancedSkillValue === null
+          ? advancedSkillPresent.value ? 'malformed_or_missing_normalized_value' : 'source_field_absent'
+          : 'observed_numeric'
+      },
+      isAdvanced: { value: isAdvanced.value, knownness: 'derived_from_current_skill_identity' },
+      sourceFieldsPresent
+    };
+  });
+  const safeEnvelope = {
+    source: observation.source,
+    matchId: String(matchId),
+    turnNo,
+    lastLogId,
+    actorUnitKey,
+    actorSide,
+    skills
+  };
+  return {
+    status: skills.length === 0 ? 'observed_empty' : 'observed_nonempty',
+    knownness: skills.length === 0 ? 'observed_empty' : 'observed_inventory',
+    evidenceClass: 'observed_context',
+    source: 'pvp_battle_state.php',
+    sourcePath: 'me.skills',
+    temporalScope: 'current_same_response_actor_inventory',
+    matchId: String(matchId),
+    turnNo,
+    observedAtLogId: lastLogId,
+    actorRef: actorSide + ':' + actorUnitKey,
+    inventoryRevision: sha256(safeEnvelope),
+    evidenceRef: 'live-response:' + String(matchId) + ':me.skills@last_log_id:' + lastLogId,
+    skills
+  };
+}
+
 function buildActorRuntimeState({
   unit,
   identity,
@@ -773,7 +921,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       // evidenceClass describes the observed response context. Unknown private
       // values remain explicitly unknown in the knownness map and latent alternatives.
       const evidenceClass = assumptions.length > 0
-        || selected.some(alternative => alternative.evidenceClass === 'simulator_assumption')
+        || selected.some(alternative => alternative.evidenceClass === 'simulator_assumption'
+          || alternative.evidenceClass === 'unknown'
+          || alternative.kind === 'unknown_current_profile'
+          || (Array.isArray(alternative.missingEngineFields) && alternative.missingEngineFields.length > 0))
         ? 'simulator_assumption' : 'observed_context';
       const worldId = 'opponent-world:' + sha256({
         worldStateSha256,
