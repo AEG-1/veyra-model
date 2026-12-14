@@ -332,6 +332,27 @@ assert.deepEqual(assessment, {
   assert.equal(unsupportedStatusScorerCalls, 0,
     'unsupported non-null outcome statuses fail before entering the generic scorer');
 
+  let malformedMetadataScorerCalls = 0;
+  assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: liveSet,
+    legalActions: [
+      {
+        ...legalActions[0],
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: 'heal_multiplier_incomplete',
+        outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
+        // outcomeEvidence intentionally absent
+      },
+      legalActions[1]
+    ],
+    scoreScenario() {
+      malformedMetadataScorerCalls += 1;
+      throw new Error('malformed unresolved metadata must fail before scoring');
+    }
+  }), /malformed unresolved-outcome metadata/);
+  assert.equal(malformedMetadataScorerCalls, 0,
+    'unresolved candidates require complete reason/input/evidence metadata before any world scorer can run');
+
   assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: liveSet,
     legalActions: legalActionsWithUnresolvedHeal,
@@ -343,7 +364,7 @@ assert.deepEqual(assessment, {
         ]
       };
     }
-  }), /did not score the complete outcome-resolvable candidate set/,
+  }), /did not score the complete current candidate set of outcome-resolvable actions/,
   'the scorer cannot assign a score to an unresolved action or smuggle it through the scoreable result rows');
 }
 
