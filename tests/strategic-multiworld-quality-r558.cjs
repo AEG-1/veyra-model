@@ -48,6 +48,20 @@ const referenceUtilities = [
 ];
 const riskScores = [0.9, 0.2, 0.1, 0.3];
 
+function actionFor(candidateIndex) {
+  const targetId = 'quality-fixture-target-' + candidateIndex;
+  return {
+    actionId: 'quality-fixture-action-' + candidateIndex,
+    actorId: decisionPoint.actorId,
+    targetId,
+    targetIds: [targetId],
+    skill: 'quality-fixture-skill-' + candidateIndex,
+    kind: 'attack',
+    mode: 'active',
+    variant: null
+  };
+}
+
 function makeFixtures(values = plannerUtilities) {
   const plannerCells = [];
   const referenceCells = [];
@@ -178,12 +192,12 @@ function makeFixtures(values = plannerUtilities) {
     reports: Array.from({ length: decisionPoint.candidateCount }, (_, candidateIndex) => {
       const aggregate = aggregates.find(row => row.candidateIndex === candidateIndex);
       return {
-        action: { candidateHandle: 'candidate:' + candidateIndex },
+        action: actionFor(candidateIndex),
         decisionScore: aggregate.worstCaseUtility,
         multiWorld: aggregate
       };
     }),
-    chosenAction: chosenCandidateHandle === null ? null : { candidateHandle: chosenCandidateHandle }
+    chosenAction: chosenCandidateHandle === null ? null : actionFor(Number(chosenCandidateHandle.slice('candidate:'.length)))
   };
   const multiWorldEvaluation = {
     schema: Quality.PLANNER_SCHEMA,
@@ -369,12 +383,15 @@ assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(wrongChosenAction
   'the returned chosen action must be the action associated with the recomputed robust winner');
 
 const mismatchedReportAction = makeFixtures();
-mismatchedReportAction.plannerResult.reports.find(
+const winningReport = mismatchedReportAction.plannerResult.reports.find(
+  report => report.multiWorld.candidateIndex === 0
+);
+winningReport.action = structuredClone(mismatchedReportAction.plannerResult.reports.find(
   report => report.multiWorld.candidateIndex === 1
-).action.candidateHandle = 'candidate:2';
+).action);
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(mismatchedReportAction),
   error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
-  'the selected candidate report action cannot be relabelled as a different candidate');
+  'the report selected by multiWorld.candidateHandle must retain its own returned action');
 
 const badPlannerReport = makeFixtures();
 badPlannerReport.plannerResult.reports[0].multiWorld.worstCaseRegret += 1;
