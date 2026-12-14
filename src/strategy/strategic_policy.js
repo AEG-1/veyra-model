@@ -2009,6 +2009,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
   }
   const cursorKey = stableSerialize(decisionPointIdentity.decisionCursor);
   const cells = [];
+  const observedMissingReceiptKeys = [];
   const cellKeys = new Set();
   const worldById = new Map();
   const policies = new Map();
@@ -2113,10 +2114,12 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           || candidateIndex >= point.candidateCount || candidateSeen[candidateIndex]) {
         throw new Error(`world-policy cell ${worldId}/${policy.id} has an unknown or duplicate candidate handle`);
       }
-      if (typeof outcome.utility !== 'number' || !Number.isFinite(outcome.utility)) {
-        throw new TypeError(`candidate outcome ${handle} utility must be finite`);
+      if (typeof outcome.utility !== 'number' || !Number.isFinite(outcome.utility)
+          || (isReceiptV3 && (outcome.utility < 0 || outcome.utility > 1))) {
+        throw new TypeError(`candidate outcome ${handle} utility must be finite${isReceiptV3 ? ' and within [0,1]' : ''}`);
       }
       if (outcome.complete !== true || typeof outcome.terminal !== 'boolean'
+          || (isReceiptV3 && outcome.terminal !== true)
           || !Number.isSafeInteger(outcome.completedPlies) || outcome.completedPlies < 1
           || outcome.completedPlies > cell.horizonPlies
           || (!outcome.terminal && outcome.completedPlies !== cell.horizonPlies)) {
@@ -2191,6 +2194,10 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               || !outcome.continuationReceiptUnavailableReason.trim()) {
             throw new TypeError(`candidate outcome ${handle} has an invalid unavailable R824 receipt disposition`);
           }
+          observedMissingReceiptKeys.push(JSON.stringify([
+            worldId, policy.id, policy.version, policy.configSha256,
+            handle, outcome.continuationReceiptUnavailableReason
+          ]));
         } else {
           throw new TypeError(`candidate outcome ${handle} has an unsupported R824 receipt status`);
         }
@@ -2232,9 +2239,12 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       sum + cell.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'issued').length, 0);
     const unavailable = evaluation.worldCells.reduce((sum, cell) =>
       sum + cell.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'unavailable').length, 0);
+    observedMissingReceiptKeys.sort();
     if (issued !== receiptCoverage.issuedReceiptCount
-        || unavailable !== receiptCoverage.unavailableReceiptCount) {
-      throw new Error('multiWorldEvaluation continuation receipt dispositions do not match the declared coverage counts');
+        || unavailable !== receiptCoverage.unavailableReceiptCount
+        || stableSerialize(observedMissingReceiptKeys)
+          !== stableSerialize(receiptCoverage.missingReceiptKeys)) {
+      throw new Error('multiWorldEvaluation continuation receipt dispositions/missing keys do not match the declared coverage');
     }
   }
 
