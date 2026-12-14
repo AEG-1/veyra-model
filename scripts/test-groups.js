@@ -26,6 +26,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/frostfire-state-boundary-r548.cjs',
     'tests/status-proc-duration-preflight.cjs',
     'tests/unknown-trigger-proc-no-sampling.cjs',
+    'tests/witch-hunt-mark-own-data-contract.cjs',
     'tests/timed-curse-safe-integer-duration.cjs',
     'tests/timed-modifier-safe-integer-consumption.cjs',
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
@@ -93,6 +94,7 @@ const TEST_GROUPS = Object.freeze({
   ]),
   'training-evaluation': Object.freeze([
     'tests/model-inference-equivalence.cjs',
+    'tests/wpr-model-inference-contract.cjs',
     'tests/offline-provider-inventory-provenance.cjs',
     'tests/offline-action-domain-matrix-r509.cjs',
     'tests/offline-actor-loadout-manifest-r510.cjs',

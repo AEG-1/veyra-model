@@ -278,8 +278,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 223363,
-      "sha256": "57f90aa1164787f345c0abb3af62769d3a902689e370959aad465837bf873d5d"
+      "bytes": 231619,
+      "sha256": "c0c28c2902dacaeed14c917255356913a37ce7651110e3bce836e24dee0bbf65"
     },
     {
       "id": "src/core/engine.js",
@@ -306,8 +306,8 @@
       "id": "src/core/native_turn_preparation.js",
       "oldId": "src/native_turn_preparation.js",
       "type": "js",
-      "bytes": 83608,
-      "sha256": "4dfcd088a9f301613f95465a06440a1afec1d08d1a841ae97430d7fe68cb2683"
+      "bytes": 85691,
+      "sha256": "23cd6186cff6ec9dd108e1783d23b0e3670a0746f09296ca1103e1d97bbb82cb"
     },
     {
       "id": "src/core/random_triggers.js",
@@ -369,8 +369,8 @@
       "id": "src/entry/player_decision_kernel.js",
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
-      "bytes": 3752,
-      "sha256": "b173bd9921c834cdda544e8790e635ff204ab8970962ae0cd3f5b6f85dec6c5c",
+      "bytes": 3849,
+      "sha256": "0926f2a1265b04f056823c45378de4768a3321e306e3e78d90f2cc47465dc683",
       "added": true
     },
     {
@@ -410,14 +410,6 @@
       "type": "js",
       "bytes": 5206,
       "sha256": "0571ad52e8ec47f53409d0f855af456e9642cdb8e7cdaf9293b2657bddaee0d7"
-    },
-    {
-      "id": "src/strategy/opponent_policy_ensemble.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 40265,
-      "sha256": "8006014d490b830ca9bf8a98498cdaef710f5298e9b27084e6a2326a113044c4",
-      "added": true
     },
     {
       "id": "src/strategy/policy_runtime.js",
@@ -477,6 +469,14 @@
       "type": "js",
       "bytes": 25068,
       "sha256": "d6a79403d4d17dc9ef10a1ab692f71eee1eec30ea9e67d623331858dc12d713d"
+    },
+    {
+      "id": "src/strategy/wpr_model_inference.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 77181,
+      "sha256": "c1af2cfb80f4d89b5dfa2a2ccceebddbea60af215491b470a7fae2ee9a089316",
+      "added": true
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",

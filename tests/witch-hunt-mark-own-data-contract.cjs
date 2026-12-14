@@ -1,0 +1,282 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const effects = api.effects;
+
+function makeOwner(id = 'witch-hunt-owner', overrides = {}) {
+  return effects.makeCombatant({
+    id, side: 'ally', maxHP: 1000, hp: 1000, class: 'Inquisitor',
+    witchHuntEnabled: true, ...overrides
+  });
+}
+
+function makeZealOwner(id = 'witch-hunt-native-owner') {
+  return makeOwner(id, {
+    resource: 25, resourceMax: 100,
+    advancedResourceName: 'Zeal', advancedResource: 25, advancedResourceMax: 100,
+    poisonTurns: 1
+  });
+}
+
+function prepareNativeWitchHunt(owner, target) {
+  const lifecycle = api.nativeTurnPreparation.createNativeTurnLifecycle();
+  return lifecycle.prepareActorTurn([owner, target], owner.id);
+}
+
+function makeTarget(id, overrides = {}) {
+  return effects.makeCombatant({
+    id, side: 'enemy', maxHP: 1000, hp: 1000,
+    witchMarks: 0, ...overrides
+  });
+}
+
+// The supported positive counter boundary increments without firing.
+{
+  const owner = makeOwner();
+  const target = makeTarget('witch-mark-eight', { witchMarks: 8 });
+  const result = effects.witchHuntOwnerTurn(owner, [target]);
+  assert.deepEqual(result.marks, [{
+    targetId: target.id, marksBefore: 8, marks: 9, triggered: false
+  }]);
+  assert.deepEqual(result.events, []);
+  assert.equal(target.witchMarks, 9);
+  assert.equal(target.hp, 1000);
+}
+
+// The established tenth mark resets the target counter and resolves the
+// integer-rounded 30% max-HP damage only after all input preflight succeeds.
+{
+  const owner = makeOwner();
+  const target = makeTarget('witch-mark-nine', { witchMarks: 9 });
+  const result = effects.witchHuntOwnerTurn(owner, [target]);
+  assert.deepEqual(result.marks, [{
+    targetId: target.id, marksBefore: 9, marks: 0, triggered: true
+  }]);
+  assert.equal(result.events.length, 1);
+  assert.equal(result.events[0].actorId, owner.id);
+  assert.equal(result.events[0].targetId, target.id);
+  assert.equal(result.events[0].dealt, 300);
+  assert.equal(target.witchMarks, 0);
+  assert.equal(target.hp, 700);
+}
+
+// Own accessors are rejected by descriptor without executing the getter.
+{
+  const owner = makeOwner();
+  const target = makeTarget('witch-mark-own-accessor');
+  let getterCalls = 0;
+  Object.defineProperty(target, 'witchMarks', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 8; }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'witchMarks');
+    assert.equal(error.reason, 'accessor');
+    return true;
+  });
+  assert.equal(getterCalls, 0);
+  assert.equal(target.hp, 1000);
+}
+
+// Inherited mark values are not a fallback and inherited getters remain inert.
+{
+  const owner = makeOwner();
+  const target = makeTarget('witch-mark-inherited-accessor');
+  delete target.witchMarks;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'witchMarks', {
+    configurable: true,
+    get() { getterCalls += 1; return 8; }
+  });
+  Object.setPrototypeOf(target, prototype);
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'witchMarks');
+    assert.equal(error.reason, 'missing_own_data');
+    return true;
+  });
+  assert.equal(getterCalls, 0);
+  assert.equal(target.hp, 1000);
+}
+
+// A present but read-only counter is rejected before any mark or HP mutation.
+{
+  const owner = makeOwner();
+  const target = makeTarget('witch-mark-readonly', { witchMarks: 8 });
+  Object.defineProperty(target, 'witchMarks', {
+    configurable: true, enumerable: true, writable: false, value: 8
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target]), error => {
+    assert.equal(error.code, 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED');
+    assert.equal(error.field, 'witchMarks');
+    assert.equal(error.reason, 'not_writable');
+    return true;
+  });
+  assert.equal(target.witchMarks, 8);
+  assert.equal(target.hp, 1000);
+}
+
+// Every target counter is preflighted before the batch mutates its first row.
+{
+  const owner = makeOwner();
+  const first = makeTarget('witch-mark-batch-first', { witchMarks: 3 });
+  const second = makeTarget('witch-mark-batch-second');
+  let getterCalls = 0;
+  Object.defineProperty(second, 'witchMarks', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 4; }
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, second]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_MARK_STATE_UNRESOLVED'
+      && error.field === 'witchMarks' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(first.witchMarks, 3,
+    'a malformed later target must not leave an earlier mark advanced');
+  assert.equal(second.hp, 1000);
+}
+
+// A threshold damage path must preflight all mutation destinations before the
+// mark reset. A read-only HP field cannot leave the target at mark zero.
+{
+  const owner = makeOwner();
+  const target = makeTarget('witch-mark-readonly-hp', { witchMarks: 9 });
+  Object.defineProperty(target, 'hp', {
+    configurable: true, enumerable: true, writable: false, value: 1000
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
+      && error.field === 'hp' && error.reason === 'not_writable');
+  assert.equal(target.witchMarks, 9);
+  assert.equal(target.hp, 1000);
+}
+
+// Class resolution is also part of the later applyDamage call. An
+// inherited class getter is rejected during preflight and never invoked.
+{
+  const owner = makeOwner();
+  const target = makeTarget('witch-mark-inherited-class', { witchMarks: 9 });
+  delete target.class;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'class', {
+    configurable: true,
+    get() { getterCalls += 1; return 'Saint'; }
+  });
+  Object.setPrototypeOf(target, prototype);
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [target]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
+      && error.field === 'class' && error.reason === 'inherited_value');
+  assert.equal(getterCalls, 0);
+  assert.equal(target.witchMarks, 9);
+  assert.equal(target.hp, 1000);
+}
+
+// applyDamage's vacant-slot guard must not execute an inherited getter after
+// a prior target has been advanced.
+{
+  const owner = makeOwner();
+  const first = makeTarget('witch-mark-slot-valid-first', { witchMarks: 2 });
+  const second = makeTarget('witch-mark-slot-inherited-getter', { witchMarks: 9 });
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(second));
+  Object.defineProperty(prototype, 'slotVacant', {
+    configurable: true,
+    get() { getterCalls += 1; return false; }
+  });
+  Object.setPrototypeOf(second, prototype);
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, second]), error =>
+    error.code === 'STRATEGY_WITCH_HUNT_TARGET_STATE_INVALID'
+      && error.field === 'slotVacant' && error.reason === 'inherited_value');
+  assert.equal(getterCalls, 0);
+  assert.equal(first.witchMarks, 2);
+  assert.equal(second.witchMarks, 9);
+  assert.equal(second.hp, 1000);
+}
+
+// An invalid shield ledger on a later threshold target is detected before an
+// earlier target's counter is advanced.
+{
+  const owner = makeOwner();
+  const first = makeTarget('witch-mark-valid-first', { witchMarks: 2 });
+  const second = makeTarget('witch-mark-invalid-shield-second', {
+    witchMarks: 9, shield: 50
+  });
+  assert.throws(() => effects.witchHuntOwnerTurn(owner, [first, second]));
+  assert.equal(first.witchMarks, 2);
+  assert.equal(second.witchMarks, 9);
+  assert.equal(second.hp, 1000);
+}
+
+// Native prepareActorTurn must use the same descriptor boundary before owner-start
+// effects. An own HP accessor on the target is rejected without invoking it or
+// ticking the actor's Poison/Zeal state.
+{
+  const owner = makeZealOwner('witch-native-hp-accessor-owner');
+  const target = makeTarget('witch-native-hp-accessor-target', { witchMarks: 3 });
+  let getterCalls = 0;
+  Object.defineProperty(target, 'hp', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 1000; }
+  });
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED'
+      && error.field === 'hp' && error.reason === 'accessor');
+  assert.equal(getterCalls, 0);
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1,
+    'an invalid target accessor rejects before owner-start Poison is applied');
+  assert.equal(owner.resource, 25,
+    'an invalid target accessor rejects before the captured Zeal gain is applied');
+  assert.equal(target.witchMarks, 3);
+}
+
+// An inherited slotVacant getter is rejected in the native roster filter,
+// before class, HP, Zeal or any owner-start effect is touched.
+{
+  const owner = makeZealOwner('witch-native-slot-getter-owner');
+  const target = makeTarget('witch-native-slot-getter-target', { witchMarks: 3 });
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(target));
+  Object.defineProperty(prototype, 'slotVacant', {
+    configurable: true,
+    get() { getterCalls += 1; return false; }
+  });
+  Object.setPrototypeOf(target, prototype);
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === 'NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED'
+      && error.field === 'slotVacant' && error.reason === 'inherited_value');
+  assert.equal(getterCalls, 0);
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.witchMarks, 3);
+}
+
+// Class fallback must not invoke an inherited getter during native owner or
+// target identity resolution.
+for (const role of ['owner', 'target']) {
+  const owner = makeZealOwner('witch-native-class-getter-owner-' + role);
+  const target = makeTarget('witch-native-class-getter-target-' + role, { witchMarks: 3 });
+  const subject = role === 'owner' ? owner : target;
+  delete subject.class;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(subject));
+  Object.defineProperty(prototype, 'class', {
+    configurable: true,
+    get() { getterCalls += 1; return 'Inquisitor'; }
+  });
+  Object.setPrototypeOf(subject, prototype);
+  assert.throws(() => prepareNativeWitchHunt(owner, target), error =>
+    error.code === (role === 'owner' ? 'NATIVE_TURN_WITCH_HUNT_INPUT_UNRESOLVED' : 'NATIVE_TURN_WITCH_HUNT_TARGET_UNRESOLVED')
+      && error.field === 'class' && error.reason === 'inherited_value');
+  assert.equal(getterCalls, 0);
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1);
+  assert.equal(owner.resource, 25);
+  assert.equal(target.witchMarks, 3);
+}
+
+console.log('Witch Hunt own-data contract passed: direct helper batches and native owner-turn preflight reject accessor/inherited state before mutation.');
