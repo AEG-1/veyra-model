@@ -10,6 +10,7 @@ let counterfactualModule = null;
 const { EngineSelfPlayElo } = __require("training/evaluation/engine_selfplay_elo.js");
 const Learning = __require("training/pipeline/engine_selfplay_learning.js");
 const RootSource = __require("training/pipeline/engine_simulator_root_source.js");
+const EngineSimulatorIdentity = __require("src/strategy/engine_simulator_identity.js");
 const { buildPublicStateValueObservation } = __require("src/strategy/strategic_value_observation.js");
 
 const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
@@ -405,6 +406,14 @@ function buildRollouts({
     throw new TypeError('rolloutFeatureProviderIdentitySha256 does not match the declared provider identity');
   }
   const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, initialState);
+  const maintainedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+  // Keep foreign/synthetic simulator fixtures on the legacy v6 version-only
+  // path. A full-identity v7 row is emitted only when the match's own simulator
+  // version exactly identifies the maintained R173 implementation.
+  const simulatorIdentity = match.row.simulatorVersion === maintainedSimulatorIdentity.version
+    ? maintainedSimulatorIdentity : null;
+  const simulatorIdentitySha256 = simulatorIdentity
+    ? Learning.digest(simulatorIdentity) : null;
   const initialStateSha256 = Learning.digest(initialState);
   if (match.row.initialStateHash !== initialStateSha256) {
     throw new Error('WPR rollout initial-state snapshot does not match the simulator match root');
@@ -484,6 +493,10 @@ function buildRollouts({
       initialStateSnapshot: structuredClone(initialState),
       terminalStateSha256: match.row.finalStateHash,
       simulatorVersion: match.row.simulatorVersion,
+      ...(simulatorIdentity ? {
+        simulatorIdentity: clone(simulatorIdentity),
+        simulatorIdentitySha256
+      } : {}),
       deterministicNoLuck: true
     };
   });
