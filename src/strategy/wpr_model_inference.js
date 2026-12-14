@@ -960,6 +960,28 @@ function evaluateWprBeliefProjection({
   let commonOwnPolicy = null;
   let commonPopulation = null;
   let commonFeatureProvider = null;
+  let sharedFeatureProvider = null;
+  let featureProviderInvocationCount = 0;
+  const sharedFeaturesByObservation = new WeakMap();
+  const sharedFeatureProviderProxy = (observation, context) => {
+    if (!isRecord(observation)) {
+      fail('WPR feature provider observation must be an object', 'WPR_RUNTIME_FEATURE_PROVIDER_INVALID');
+    }
+    if (sharedFeaturesByObservation.has(observation)) {
+      return sharedFeaturesByObservation.get(observation);
+    }
+    if (typeof sharedFeatureProvider !== 'function') {
+      fail('shared WPR feature provider was not initialized', 'WPR_RUNTIME_FEATURE_PROVIDER_MISSING');
+    }
+    const features = sharedFeatureProvider(observation, context);
+    if (!isRecord(features)) {
+      fail('WPR feature provider must return a feature object', 'WPR_RUNTIME_FEATURE_INVALID');
+    }
+    const immutableFeatures = Object.freeze({ ...features });
+    sharedFeaturesByObservation.set(observation, immutableFeatures);
+    featureProviderInvocationCount += 1;
+    return immutableFeatures;
+  };
   for (let index = 0; index < modelBundles.length; index++) {
     const bundle = modelBundles[index];
     exactKeys(bundle, [
@@ -969,6 +991,15 @@ function evaluateWprBeliefProjection({
     const bundleId = text(bundle.id, 'modelBundles[' + index + '].id');
     if (bundles.some(row => row.id === bundleId)) {
       fail('modelBundles contains a duplicate bundle id', 'WPR_RUNTIME_MODEL_BUNDLE_DUPLICATE');
+    }
+    if (typeof bundle.featureProvider !== 'function') {
+      fail('every opponent-policy model bundle must supply the common feature-provider implementation',
+        'WPR_RUNTIME_FEATURE_PROVIDER_MISSING');
+    }
+    if (sharedFeatureProvider === null) sharedFeatureProvider = bundle.featureProvider;
+    else if (bundle.featureProvider !== sharedFeatureProvider) {
+      fail('opponent-policy models with one exact feature-provider identity must share one feature-provider implementation',
+        'WPR_RUNTIME_FEATURE_PROVIDER_IMPLEMENTATION_MISMATCH');
     }
     const verified = verifyBoundWprModel(bundle.boundModel);
     if (!verified.calibration) {
@@ -981,7 +1012,7 @@ function evaluateWprBeliefProjection({
     }
     const evaluator = createPopulationBoundWprEvaluator({
       boundModel: bundle.boundModel,
-      featureProvider: bundle.featureProvider,
+      featureProvider: sharedFeatureProviderProxy,
       featureProviderIdentity: bundle.featureProviderIdentity,
       featureProviderIdentitySha256: bundle.featureProviderIdentitySha256,
       id: bundleId
@@ -1087,6 +1118,12 @@ function evaluateWprBeliefProjection({
         (sum, row) => sum + row.excludedExchangeFeatureRowCount, 0
       ),
       exchangeScopedFeatureRowsIncludedInPredictions: false
+    }),
+    featureExtraction: Object.freeze({
+      strategy: 'one_shared_extraction_per_world_across_opponent_policy_models',
+      providerInvocationCount: featureProviderInvocationCount,
+      expectedCellCount,
+      invocationsAvoided: expectedCellCount - featureProviderInvocationCount
     }),
     simulatorTrainingBinding: Object.freeze({
       modelVersion: 6,
