@@ -14,6 +14,69 @@ const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_
 const DIGEST = value => String(value).repeat(64);
 const actorId = 'ally-paladin-1';
 
+/*
+ * R173 currently has deterministic no-luck combat resolution. R376's st_rand
+ * target policy is the remaining stochastic-looking decision path: it derives
+ * a repeatable decision variate from actorRef, ply and targetType. Restoring
+ * the same policy snapshot and replaying the same actor-observable decision
+ * must therefore give the paired branch the same target draw.
+ */
+const pairedRandomPolicyDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-paired-random-target-policy',
+  version: 'r376-st-rand-paired-decision-v1',
+  seed: 82477,
+  defaultProfile: {
+    rotationSlots: ['Judgment Bash'],
+    targetType: 'st_rand'
+  }
+});
+const pairedRandomPolicy = pairedRandomPolicyDescriptor.createPolicy();
+const pairedRandomInput = {
+  ply: 6,
+  observation: {
+    perspective: { actorRef: 'self:1' },
+    units: [
+      {
+        ref: 'self:1',
+        side: 'self',
+        public: { alive: true, hp: 100, maxHP: 100, class: 'Paladin', role: 'Warrior' }
+      },
+      {
+        ref: 'opponent:1',
+        side: 'opponent',
+        public: { alive: true, hp: 80, maxHP: 100, class: 'Paladin', role: 'Warrior' }
+      },
+      {
+        ref: 'opponent:2',
+        side: 'opponent',
+        public: { alive: true, hp: 60, maxHP: 100, class: 'Paladin', role: 'Warrior' }
+      },
+      {
+        ref: 'opponent:3',
+        side: 'opponent',
+        public: { alive: true, hp: 40, maxHP: 100, class: 'Paladin', role: 'Warrior' }
+      }
+    ]
+  },
+  candidates: ['opponent:1', 'opponent:2', 'opponent:3'].map((target, index) => ({
+    handle: 'candidate:' + index,
+    skill: 'Judgment Bash',
+    kind: 'attack',
+    target
+  }))
+};
+const pairedRandomBaseline = pairedRandomPolicy.snapshotState();
+const pairedRandomRootA = pairedRandomPolicy.selectAction(pairedRandomInput);
+const pairedRandomStateAfterRootA = pairedRandomPolicy.snapshotState();
+pairedRandomPolicy.restoreState(pairedRandomBaseline);
+const pairedRandomRootB = pairedRandomPolicy.selectAction(structuredClone(pairedRandomInput));
+assert.equal(pairedRandomRootA, pairedRandomRootB,
+  'the same st_rand actor/ply/target observation and restored policy state must reuse the same paired target draw');
+assert.ok(pairedRandomInput.candidates.some(candidate => candidate.handle === pairedRandomRootA),
+  'paired target selection must remain within the supplied legal candidate set');
+assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
+  'restored paired branches must finish with identical policy state');
+
 function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
   const unit = api.effects.makeCombatant({
     id,
