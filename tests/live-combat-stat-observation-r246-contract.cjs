@@ -442,7 +442,7 @@ function makePayload(formula, kind = 'attack') {
     'R246 must not invoke inherited status accessors');
 }
 
-// Own status accessors fail closed; their getters are never invoked.
+// Own status accessors remain explicitly unknown; their getters never run.
 {
   const source = makePayload({});
   const enemy = source.teams.enemy.players_by_num['1'];
@@ -451,9 +451,12 @@ function makePayload(formula, kind = 'attack') {
     configurable: true, enumerable: true,
     get() { getterCalls += 1; return 8; }
   });
-  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
-    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID');
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.side === 'enemy');
+  const poison = actor.statusObservations.find(row => row.field === 'poisonTurns');
   assert.equal(getterCalls, 0);
+  assert.equal(poison.knownness, 'accessor');
+  assert.equal(poison.value, null);
 }
 
 // A descriptor-denying Proxy cannot degrade a status field to an apparently
