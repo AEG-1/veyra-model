@@ -462,8 +462,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 150401,
-      "sha256": "780dcff254d2338b5c125fea789b406240a4fac4cef3010a64280c81eeea5537"
+      "bytes": 150678,
+      "sha256": "c2fed48002b89fb7c95ec6317d6db1faa475347158fbc4ea21f7723472c60d31"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
