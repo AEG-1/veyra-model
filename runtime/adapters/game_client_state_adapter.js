@@ -413,7 +413,15 @@ function asClientNumber(value, fallback, path, integer = false) {
 
 function readOwnSkillDataField(source, field, index) {
   const fieldPath = `me.skills[${index}].${field}`;
-  const descriptor = Object.getOwnPropertyDescriptor(source, field);
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, field);
+  } catch (_) {
+    fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+      `${fieldPath} descriptor could not be inspected`, {
+        path: fieldPath, present: false, valueType: 'reflection_error'
+      });
+  }
   if (!descriptor) {
     const inherited = inspectInheritedClientStateField(source, field);
     if (inherited.state === 'invalid') {
@@ -580,7 +588,16 @@ function resolveGameClientMatchIdentity(payload, {
 function resolveGameClientSkillTargetType(skill, skillPath = 'me.skills[]') {
   objectAt(skill, skillPath);
   const targetPath = skillPath + '.target';
-  const descriptor = Object.getOwnPropertyDescriptor(skill, 'target');
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(skill, 'target');
+  } catch (_) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' descriptor could not be inspected', {
+      path: targetPath,
+      present: false,
+      valueType: 'reflection_error'
+    });
+  }
   const hasOwnTarget = Boolean(descriptor);
   const hasOwnDataTarget = hasOwnTarget
     && Object.prototype.hasOwnProperty.call(descriptor, 'value');
