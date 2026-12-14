@@ -43,14 +43,6 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
-      "added": true
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json",
@@ -64,6 +56,14 @@
       "type": "json",
       "bytes": 5981,
       "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196",
+      "added": true
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
       "added": true
     },
     {
@@ -162,8 +162,8 @@
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 32512,
-      "sha256": "a42b3a5199bc4ebc9937847d1ebe6ca31582883bd64e8b4b04dec3746cc90892",
+      "bytes": 36928,
+      "sha256": "99e29270565fc4f64c57510034b61f36382be4658e5b7b5881e0314f95fdf233",
       "added": true
     },
     {
@@ -412,6 +412,14 @@
       "sha256": "0571ad52e8ec47f53409d0f855af456e9642cdb8e7cdaf9293b2657bddaee0d7"
     },
     {
+      "id": "src/strategy/opponent_runtime_state_belief.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 86598,
+      "sha256": "298f3d39eefe8bec50339448d3c530c36d45c405231d1d27aaa83481235183b7",
+      "added": true
+    },
+    {
       "id": "src/strategy/policy_runtime.js",
       "oldId": "src/strategy/r455_policy_runtime.js",
       "type": "js",
@@ -439,8 +447,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 32764,
-      "sha256": "ecfe8c900f5798122eda0ae752644b7cecf24b130c263f7237f888080dd46d96"
+      "bytes": 32980,
+      "sha256": "3250319f43ccae2c232a5e062ac4e1d675ce6f1c4b178ebc746cee0dd58cdc6"
     },
     {
       "id": "src/strategy/strategic_policy.js",
