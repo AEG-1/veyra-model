@@ -322,6 +322,7 @@ async function main() {
   let providerCalls=0;
   const runtimeRequests=[];
   const errors=[];
+  const results=[];
   let clock=1000;
   let timers=0;
   const timerFn=()=>++timers;
@@ -663,6 +664,7 @@ async function main() {
         engineInputProvider:async()=>{providerCalls+=1;throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
     },
     setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onResult:result=>results.push(result),
     onError:error=>errors.push(error)
   });
   assert.equal(contextCalls,0,'host construction never reads account or match context');
@@ -682,7 +684,9 @@ async function main() {
   assert.equal(runtimeRequests[0].options.redirect,'manual');
   assert.equal(runtimeRequests[0].options.cache,'no-store');
   assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
-  assert.equal(providerCalls,1,'the poller reaches the page-owned Engine input provider after a valid state read');
+  assert.equal(providerCalls,1,
+    'the poller reaches the page-owned Engine input provider after a valid state read; result='
+      + JSON.stringify(results.at(-1) ?? null) + '; errors=' + JSON.stringify(errors));
   assert.equal(errors[0]?.code,'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED',
     'known maintained Engine error codes remain useful after diagnostic sanitization');
   clock=1350;
