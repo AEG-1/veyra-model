@@ -27,28 +27,102 @@ function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
-// Bound WPR artifacts are validated once when an evaluator is constructed.
-// Snapshot the JSON-shaped binding so a caller cannot mutate model weights,
-// calibration knots or population/provenance fields after that validation.
-function immutableSnapshot(value, seen = new WeakMap()) {
-  if (!Array.isArray(value) && !isRecord(value)) return value;
-  if (seen.has(value)) return seen.get(value);
-  if (Array.isArray(value)) {
-    const copy = [];
-    seen.set(value, copy);
-    for (const item of value) copy.push(immutableSnapshot(item, seen));
+// Accept only JSON-shaped, plain data. Descriptors are inspected before values
+// are copied so getters/accessors are never invoked while taking a trusted
+// model/calibration snapshot. Proxy reflection failures become one stable error.
+function immutableSnapshot(value) {
+  const copies = new WeakMap();
+  const active = new WeakSet();
+  const invalid = () => fail(
+    'WPR runtime inputs must be plain JSON data without accessors, sparse arrays, cycles or custom prototypes',
+    'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID'
+  );
+  const clone = input => {
+    if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
+    if (typeof input === 'number' && Number.isFinite(input)) return input;
+    if (typeof input !== 'object') return invalid();
+    if (active.has(input)) return invalid();
+    if (copies.has(input)) return copies.get(input);
+
+    let array;
+    let prototype;
+    let keys;
+    try {
+      array = Array.isArray(input);
+      prototype = Object.getPrototypeOf(input);
+      keys = Reflect.ownKeys(input);
+    } catch (_) {
+      return invalid();
+    }
+
+    if (array) {
+      if (prototype !== Array.prototype || keys.some(key => typeof key !== 'string')) return invalid();
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(input, 'length');
+      } catch (_) {
+        return invalid();
+      }
+      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+          || keys.length !== lengthDescriptor.value + 1) return invalid();
+      const copy = new Array(lengthDescriptor.value);
+      copies.set(input, copy);
+      active.add(input);
+      for (let index = 0; index < lengthDescriptor.value; index += 1) {
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(input, String(index));
+        } catch (_) {
+          return invalid();
+        }
+        if (!descriptor || !descriptor.enumerable
+            || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || Object.prototype.hasOwnProperty.call(descriptor, 'get')
+            || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
+        copy[index] = clone(descriptor.value);
+      }
+      active.delete(input);
+      return Object.freeze(copy);
+    }
+
+    if (prototype !== Object.prototype && prototype !== null
+        || keys.some(key => typeof key !== 'string')) return invalid();
+    const copy = Object.create(null);
+    copies.set(input, copy);
+    active.add(input);
+    for (const key of keys) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(input, key);
+      } catch (_) {
+        return invalid();
+      }
+      if (!descriptor || !descriptor.enumerable
+          || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || Object.prototype.hasOwnProperty.call(descriptor, 'get')
+          || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
+      Object.defineProperty(copy, key, {
+        value: clone(descriptor.value),
+        enumerable: true,
+        writable: false,
+        configurable: false
+      });
+    }
+    active.delete(input);
     return Object.freeze(copy);
+  };
+  try {
+    return clone(value);
+  } catch (error) {
+    if (error && error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID') throw error;
+    return invalid();
   }
-  const copy = Object.create(null);
-  seen.set(value, copy);
-  for (const key of Object.keys(value)) {
-    Object.defineProperty(copy, key, {
-      value: immutableSnapshot(value[key], seen),
-      enumerable: true
-    });
-  }
-  return Object.freeze(copy);
 }
+
+// Feature vectors prepared from an exact, validated provider implementation
+// are immutable and may be shared across the policy-bound WPR models.
+const PREPARED_WPR_FEATURE_VECTORS = new WeakSet();
 function exactKeys(value, expected, label) {
   if (!isRecord(value) || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
     fail(label + ' must contain exactly: ' + expected.join(', '), 'WPR_RUNTIME_SCHEMA_INVALID');
