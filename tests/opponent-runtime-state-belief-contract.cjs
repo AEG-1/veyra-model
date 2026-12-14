@@ -64,43 +64,16 @@ function payload({ changed = false } = {}) {
   };
 }
 
-function makePriorEventBindings() {
-  const make = (logId, actorUnitKey, actorSide, targetUnitKey, targetSide, eventCursor) => {
-    const binding = {
-      source: 'r541_validated_event_cursor_binding',
-      matchId: '7001',
-      logId,
-      actorUnitKey,
-      actorSide,
-      targetUnitKey,
-      targetSide,
-      ...eventCursor,
-      evidenceRef: 'live-response:7001:log:' + logId
-    };
-    const evidenceCore = {
-      source: binding.source,
-      matchId: binding.matchId,
-      logId: binding.logId,
-      actorUnitKey: binding.actorUnitKey,
-      actorSide: binding.actorSide,
-      targetUnitKey: binding.targetUnitKey,
-      targetSide: binding.targetSide,
-      eventCursor: {
-        turnNo: binding.turnNo,
-        actionIndex: binding.actionIndex,
-        eventOrder: binding.eventOrder
-      }
-    };
-    binding.evidenceSha256 = require('../src/strategy/opponent_runtime_state_belief.js')
-      .hashOpponentRuntimeStateValue(evidenceCore);
-    return binding;
+function makeDecisionPointIdentity() {
+  return {
+    schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+    actorId: 'game-client:ally:1',
+    side: 'ally',
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    rootStateSha256: 'a'.repeat(64),
+    candidateSetSha256: 'b'.repeat(64),
+    candidateCount: 4
   };
-  return [
-    make(4, 'ally-key-1', 'ally', 'enemy-key-1', 'enemy',
-      { turnNo: 7, actionIndex: 1, eventOrder: 5 }),
-    make(5, 'enemy-key-2', 'enemy', 'ally-key-1', 'ally',
-      { turnNo: 6, actionIndex: 4, eventOrder: 7 })
-  ];
 }
 
 function makeActorSkillInventory() {
@@ -154,13 +127,16 @@ function makeBelief(source, options = {}) {
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    decisionPointIdentity: makeDecisionPointIdentity(),
     currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding',
       skillInventoryObservation: makeActorSkillInventory()
     },
     observationBatch: batch,
-    eventCursorBindings: makePriorEventBindings(),
     providerSourceSha256: providerRow.sha256,
     ...options
   });
@@ -173,7 +149,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.2.0');
+  assert.equal(belief.provider.version, '1.3.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -183,19 +159,19 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.coverage.opponentCount, 2);
   assert.equal(belief.coverage.responseBatchContiguous, true);
   assert.equal(belief.coverage.observedExchangeCount, 4);
-  assert.equal(belief.coverage.decisionEligibleExchangeCount, 4);
+  assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
   assert.equal(belief.coverage.currentPrivateProfilesEstablished, 0);
   assert.equal(belief.controlledActor.actorRole, 'controlled_actor');
   assert.equal(belief.controlledActor.ref, 'ally:1');
-  assert.equal(belief.controlledActor.decisionTimeExchangeObservations.length, 2);
+  assert.equal(belief.controlledActor.decisionTimeExchangeObservations.length, 0);
   assert.equal(belief.controlledActor.actorSkillInventory.status, 'observed_nonempty');
   assert.equal(belief.controlledActor.actorSkillInventory.skills.length, 2);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.value, 0);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric_zero');
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].resourceCost.value, 12);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].requiresFullResource.value, true);
-  assert.equal(belief.worldCoverage.theoreticalCount, 4);
-  assert.equal(belief.worldCoverage.generatedCount, 4);
+  assert.equal(belief.worldCoverage.theoreticalCount, 1);
+  assert.equal(belief.worldCoverage.generatedCount, 1);
   assert.ok(belief.worlds.every(world => world.matchId === belief.matchId
     && world.decisionCursorSha256 === belief.decisionCursorSha256
     && world.controlledActorRef === belief.controlledActor.ref
@@ -206,8 +182,16 @@ function makeBelief(source, options = {}) {
     && world.controlledActorSkillInventory.skills.length === 2
     && world.actorProfiles[belief.controlledActor.ref]
     && JSON.stringify(world.controlledActorProfile.missingEngineFields)
-      === JSON.stringify(ENGINE_PROFILE_FIELDS)),
-  'each world must bind provider, current actor, source evidence and exclusive decision cursor');
+      === JSON.stringify(ENGINE_PROFILE_FIELDS)
+    && world.worldIdentity.worldId === world.id
+    && world.worldIdentity.worldStateSha256 === world.worldStateSha256
+    && world.worldIdentity.evidenceClass === 'observed_context'
+    && world.worldIdentity.evidenceRef === belief.sourceEvidence.responseRef
+    && world.worldIdentity.evidenceSha256 === belief.sourceEvidence.sha256
+    && world.worldIdentity.beliefProviderIdentity.sourceSha256 === providerRow.sha256
+    && world.worldIdentity.knownnessSha256 === world.knownnessSha256
+    && world.decisionPointIdentity.schema === 'veyra.strategic_move.decision_point_identity.r558.v1'),
+  'each world binds exact R558 decision identity, state/evidence/provider identity and explicit knownness');
   assert.equal(belief.authority.opponentPrivateInventoryFetched, false);
   assert.equal(belief.authority.publicWprSchemaModified, false);
 
@@ -258,7 +242,7 @@ function makeBelief(source, options = {}) {
   assert.equal(carry.probabilityStatus, 'uncalibrated_not_assigned');
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.2.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.3.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -267,14 +251,20 @@ function makeBelief(source, options = {}) {
   assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
     && row.field === 'private_skill_inventory.status'
     && row.knownness === 'not_observed_private_opponent_inventory'));
-  assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
-    && row.field === 'exchange.attackEquipment' && row.value === 22
-    && row.temporalScope === 'this_exchange_only'));
-  assert.ok(features.features.some(row => row.actorRef === 'ally:1'
-    && row.actorRole === 'controlled_actor' && row.field === 'exchange.attackEquipment'
-    && row.value === 30 && row.eventCursor.actionIndex === 1));
-  assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
-    && row.field === 'exchange_resolution.skillMultiplier' && row.value === 1.25));
+  assert.equal(features.features.some(row => row.field.startsWith('exchange.')
+    || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')), false,
+  'formula outcomes without source-authenticated event chronology remain historical-only');
+  assert.equal(features.wprReady, true);
+  assert.equal(features.worldObservations.length, belief.worlds.length);
+  assert.deepEqual(features.decisionPointIdentity, belief.decisionPointIdentity);
+  assert.deepEqual(features.worldObservations[0].decisionPointIdentity, belief.decisionPointIdentity);
+  assert.deepEqual(features.worldObservations[0].worldIdentity, belief.worlds[0].worldIdentity);
+  assert.deepEqual(features.worldObservations[0].observationCursor, belief.decisionCursor);
+  assert.equal(features.worldObservations[0].featureCutoff, 'pre_action_exclusive');
+  assert.equal(features.worldObservations[0].postDecisionOutcomeIncluded, false);
+  assert.equal(features.worldObservations[0].knownnessSha256, belief.worlds[0].knownnessSha256);
+  assert.equal(features.worldObservations[0].worldIdentity.knownnessSha256,
+    features.worldObservations[0].knownnessSha256);
   assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
     && row.field === 'private.attackCore' && row.value === null
     && row.knownness === 'not_observed_as_current_profile'));
@@ -315,7 +305,6 @@ function makeBelief(source, options = {}) {
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
     },
     observationBatch: batch,
-    eventCursorBindings: makePriorEventBindings(),
     providerSourceSha256: providerRow.sha256
   };
   assert.throws(() => buildOpponentRuntimeStateBelief({
@@ -333,11 +322,10 @@ function makeBelief(source, options = {}) {
   const bounded = buildOpponentRuntimeStateBelief({
     ...base, decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 }, maxWorlds: 2
   });
-  assert.equal(bounded.worldCoverage.status, 'incomplete_product_not_enumerated');
-  assert.equal(bounded.worldCoverage.generatedCount, 0,
-    'over-budget world products must not expose an order-biased prefix');
-  assert.equal(bounded.worldCoverage.theoreticalCount, 4);
-  assert.equal(bounded.worldCoverage.omittedCount, 4);
+  assert.equal(bounded.worldCoverage.status, 'complete_enumeration');
+  assert.equal(bounded.worldCoverage.generatedCount, 1);
+  assert.equal(bounded.worldCoverage.theoreticalCount, 1);
+  assert.equal(bounded.worldCoverage.omittedCount, 0);
 }
 
 {
@@ -350,15 +338,15 @@ function makeBelief(source, options = {}) {
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
     },
     observationBatch: batch,
-    eventCursorBindings: makePriorEventBindings(),
     providerSourceSha256: providerRow.sha256
   });
   assert.equal(belief.coverage.responseBatchContiguous, false);
   assert.equal(belief.coverage.responseBatchStatus, 'response_batch_has_cursor_gaps');
-  const carry = belief.opponents.find(unit => unit.ref === 'enemy:1')
-    .latentAlternatives.find(row => row.kind === 'conditional_latest_exchange_profile');
-  assert.equal(carry.responseBatchContiguous, false);
-  assert.equal(carry.simulatable, false);
+  const enemy = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  assert.equal(enemy.latentAlternatives.length, 1,
+    'a response gap cannot create an event-derived carry-forward alternative');
+  assert.equal(enemy.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
+  assert.equal(enemy.decisionTimeExchangeObservations.length, 0);
 }
 
 {
@@ -382,7 +370,6 @@ function makeBelief(source, options = {}) {
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
     },
     observationBatch: batch,
-    eventCursorBindings: makePriorEventBindings(),
     providerSourceSha256: providerRow.sha256
   });
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
@@ -417,7 +404,6 @@ function makeBelief(source, options = {}) {
       skillInventoryObservation: { ...makeActorSkillInventory(), skills: [] }
     },
     observationBatch: batch,
-    eventCursorBindings: makePriorEventBindings(),
     providerSourceSha256: providerRow.sha256
   });
   assert.equal(emptySkillBelief.controlledActor.actorSkillInventory.status, 'observed_empty');
@@ -429,7 +415,6 @@ function makeBelief(source, options = {}) {
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
     },
     observationBatch: batch,
-    eventCursorBindings: makePriorEventBindings(),
     providerSourceSha256: providerRow.sha256
   });
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.status,
@@ -450,6 +435,59 @@ function makeBelief(source, options = {}) {
 
 {
   const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding'
+    },
+    observationBatch: batch,
+    eventCursorBindings: [{
+      source: 'r541_validated_event_cursor_binding',
+      matchId: '7001',
+      logId: 5,
+      turnNo: 7,
+      actionIndex: 1,
+      eventOrder: 1,
+      actorUnitKey: 'enemy-key-2',
+      actorSide: 'enemy',
+      targetUnitKey: 'ally-key-1',
+      targetSide: 'ally',
+      evidenceRef: 'live-response:7001:log:5',
+      evidenceSha256: 'a'.repeat(64)
+    }],
+    providerSourceSha256: providerRow.sha256
+  }), /caller-supplied per-event cursor bindings are not trusted/,
+  'a caller-computable digest cannot authenticate an event chronology');
+}
+
+{
+  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    decisionPointIdentity: {
+      ...makeDecisionPointIdentity(),
+      decisionCursor: { turnNo: 7, actionIndex: 3, eventOrder: 9 }
+    },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding'
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  }), /decisionPointIdentity must be the exact R558/);
+}
+
+{
+  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
   const noBinding = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
@@ -463,13 +501,16 @@ function makeBelief(source, options = {}) {
   const enemyOne = noBinding.opponents.find(unit => unit.ref === 'enemy:1');
   assert.equal(enemyOne.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
   assert.equal(enemyOne.exchangeObservations[0].decisionEligibility.reason,
-    'no_validated_event_cursor_binding');
+    'source_authenticated_per_event_cursor_producer_unavailable');
   assert.equal(enemyOne.decisionTimeExchangeObservations.length, 0);
   assert.equal(noBinding.coverage.decisionEligibleExchangeCount, 0);
   const noLeakFeatures = projectOpponentRuntimeStateFeatures(noBinding);
-  assert.equal(noLeakFeatures.features.some(row => row.actorRef === 'enemy:1'
-    && row.field === 'exchange.attackEquipment'), false,
-  'unbound post-action formula evidence must not enter decision-time features');
+  assert.equal(noLeakFeatures.features.some(row => row.field.startsWith('exchange.')
+    || row.field.startsWith('exchange_resolution.')
+    || row.field.startsWith('exchange_context.')), false);
+  assert.equal(noLeakFeatures.wprReady, false);
+  assert.equal(noLeakFeatures.worldObservations.length, 0,
+    'a belief without an exact R558 decision-point identity is not WPR-ready');
 }
 
 {
