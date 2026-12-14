@@ -3848,6 +3848,132 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
   return { targets: staged.map(row => row.id), buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
+function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(unit, field);
+  } catch (_reflectionError) {
+    throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+  }
+  if (!descriptor) {
+    let inherited;
+    try {
+      inherited = field in unit;
+    } catch (_reflectionError) {
+      throw partyArmorPenStateError(unitId, field, 'reflection_failure');
+    }
+    if (inherited) throw partyArmorPenStateError(unitId, field, 'inherited_property');
+    return { value: fallback, descriptor: null };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    throw partyArmorPenStateError(unitId, field, 'accessor');
+  }
+  return { value: descriptor.value, descriptor };
+}
+
+/**
+ * Stage the recipient-owned Party AP expiry before any owner-turn state moves.
+ * The captured one-turn grant keeps its existing clock and skip-latch rules;
+ * this plan only makes its coupled writes atomic with respect to the rest of
+ * advanceOwnerTurn().
+ */
+function preparePartyArmorPenOwnerTurnPlan(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    throw partyArmorPenStateError('unknown', 'partyArmorPenTurns', 'invalid_recipient');
+  }
+  const idValue = readPartyArmorPenOwnerTurnField(unit, 'unknown', 'id', null).value;
+  if (idValue !== null
+      && !((typeof idValue === 'string' && idValue.trim() !== '')
+        || (typeof idValue === 'number' && Number.isFinite(idValue))
+        || typeof idValue === 'bigint')) {
+    throw partyArmorPenStateError('unknown', 'id', 'invalid_identity');
+  }
+  const unitId = idValue == null ? 'unknown' : String(idValue);
+  const turns = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenTurns', 0);
+  const partyBuff = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenBuff', 0);
+  const applierId = readPartyArmorPenOwnerTurnField(unit, unitId, 'partyArmorPenApplierId', null);
+  const skipNextOwnerEnd = readPartyArmorPenOwnerTurnField(
+    unit, unitId, 'partyArmorPenSkipNextOwnerEnd', false
+  );
+  const armorPenBuff = readPartyArmorPenOwnerTurnField(unit, unitId, 'armorPenBuff', 0);
+
+  if (typeof turns.value !== 'number' || !Number.isSafeInteger(turns.value) || turns.value < 0) {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenTurns', 'invalid_value');
+  }
+  if (typeof partyBuff.value !== 'number' || !Number.isFinite(partyBuff.value) || partyBuff.value < 0) {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenBuff', 'invalid_value');
+  }
+  if (applierId.value !== null
+      && !((typeof applierId.value === 'string' && applierId.value.trim() !== '')
+        || (typeof applierId.value === 'number' && Number.isFinite(applierId.value))
+        || typeof applierId.value === 'bigint')) {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenApplierId', 'invalid_value');
+  }
+  if (typeof skipNextOwnerEnd.value !== 'boolean') {
+    throw partyArmorPenStateError(unitId, 'partyArmorPenSkipNextOwnerEnd', 'invalid_value');
+  }
+  if (typeof armorPenBuff.value !== 'number' || !Number.isFinite(armorPenBuff.value)) {
+    throw partyArmorPenStateError(unitId, 'armorPenBuff', 'invalid_value');
+  }
+
+  let nextTurns = turns.value;
+  let nextPartyBuff = partyBuff.value;
+  let nextApplierId = applierId.value;
+  let nextSkip = skipNextOwnerEnd.value;
+  let nextArmorPenBuff = armorPenBuff.value;
+  const writes = [];
+  const stage = (field, fallback, nextValue, force = false) => {
+    const current = field === 'partyArmorPenTurns' ? turns
+      : field === 'partyArmorPenBuff' ? partyBuff
+        : field === 'partyArmorPenApplierId' ? applierId
+          : field === 'partyArmorPenSkipNextOwnerEnd' ? skipNextOwnerEnd
+            : armorPenBuff;
+    if (force || !Object.is(current.value, nextValue)) {
+      writes.push({
+        destination: preparePartyArmorPenField(unit, unitId, field, fallback),
+        value: nextValue
+      });
+    }
+  };
+
+  if (turns.value > 0) {
+    if (skipNextOwnerEnd.value === true) {
+      // The casting action owns this first owner-end; consume only its skip latch.
+      nextSkip = false;
+      stage('partyArmorPenSkipNextOwnerEnd', false, nextSkip);
+    } else {
+      nextTurns = turns.value - 1;
+      stage('partyArmorPenTurns', 0, nextTurns);
+      if (nextTurns === 0) {
+        nextArmorPenBuff = Math.max(0, armorPenBuff.value - partyBuff.value);
+        nextPartyBuff = 0;
+        nextApplierId = null;
+        stage('armorPenBuff', 0, nextArmorPenBuff);
+        stage('partyArmorPenBuff', 0, nextPartyBuff);
+        stage('partyArmorPenApplierId', null, nextApplierId);
+      }
+    }
+  } else {
+    // Preserve the existing owner-end normalization of the skip latch.
+    nextSkip = false;
+    stage('partyArmorPenSkipNextOwnerEnd', false, nextSkip, true);
+  }
+
+  return {
+    commit() {
+      for (const write of writes) write.destination.validate();
+      for (const write of writes) write.destination.write(write.value);
+      return {
+        partyArmorPenTurns: nextTurns,
+        partyArmorPenBuff: nextPartyBuff,
+        partyArmorPenApplierId: nextApplierId,
+        partyArmorPenSkipNextOwnerEnd: nextSkip,
+        armorPenBuff: nextArmorPenBuff
+      };
+    }
+  };
+}
+
 function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true } = {}) {
   const field = 'stunTurns';
   const fail = reason => {
@@ -3976,6 +4102,7 @@ function inspectMiracleThreadHealCut(unit, {
 }
 
 function advanceOwnerTurn(unit) {
+  const partyArmorPenOwnerTurnPlan = preparePartyArmorPenOwnerTurnPlan(unit);
   // Preflight the complete shield ledger before any owner-turn field changes.
   // In particular, a positive Revive shield is an isolated one-turn layer:
   // expiry must not clamp away another source or hide a malformed aggregate.
@@ -4101,22 +4228,7 @@ function advanceOwnerTurn(unit) {
       unit.reviveShieldAmount = 0;
     }
   }
-  if (unit.partyArmorPenTurns > 0) {
-    if (unit.partyArmorPenSkipNextOwnerEnd === true) {
-      // The first owner-end after application belongs to the casting action;
-      // do not consume the newly granted full turn on the application action.
-      unit.partyArmorPenSkipNextOwnerEnd = false;
-    } else {
-      unit.partyArmorPenTurns--;
-      if (unit.partyArmorPenTurns === 0) {
-        unit.armorPenBuff = Math.max(0, (unit.armorPenBuff || 0) - (unit.partyArmorPenBuff || 0));
-        unit.partyArmorPenBuff = 0;
-        unit.partyArmorPenApplierId = null;
-      }
-    }
-  } else {
-    unit.partyArmorPenSkipNextOwnerEnd = false;
-  }
+  partyArmorPenOwnerTurnPlan.commit();
   if (recipientTimedEffectPlan) {
     // Commit recipient-owned clocks at the previous phase point. Applier-owned
     // rows remain live until their own action advances them.
