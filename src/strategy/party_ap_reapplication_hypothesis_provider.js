@@ -189,8 +189,22 @@ function createPartyApReapplicationActionResolver(scenario) {
     if (recipients.length !== 5 || recipients.every(unit => String(ownDataValue(unit, 'id', 'recipient')) !== actorId)) {
       throw new TypeError('Sanctified Breach hypothesis recipient partition must be five living same-side combatants including its actor');
     }
-    if (action.targetCount !== 5) {
-      throw new TypeError('Sanctified Breach hypothesis candidate must retain the source-bound five-recipient target count');
+    if (action.targetId != null || !Array.isArray(action.targetIds) || action.targetIds.length !== 0
+        || action.targetCount !== 5) {
+      throw new TypeError('Sanctified Breach hypothesis candidate must retain its un-targeted five-recipient partition');
+    }
+    if (action.skill.cost !== 3) {
+      throw new TypeError('Sanctified Breach hypothesis candidate must retain its source-bound three-token cost');
+    }
+    const tokenTransition = action.tokenTransition;
+    if (!tokenTransition || typeof tokenTransition !== 'object'
+        || ownDataValue(tokenTransition, 'cost', 'token transition') !== 3
+        || ownDataValue(tokenTransition, 'gain', 'token transition') !== 0
+        || ownDataValue(tokenTransition, 'max', 'token transition') !== 100
+        || ownDataValue(tokenTransition, 'costPhase', 'token transition') !== 'before_action'
+        || ownDataValue(tokenTransition, 'gainPhase', 'token transition') !== 'after_action'
+        || ownDataValue(tokenTransition, 'gainOnlyIfActorAlive', 'token transition') !== true) {
+      throw new TypeError('Sanctified Breach hypothesis requires the R187 three-token before-action transition');
     }
     const transition = action.resourceTransition;
     if (!transition || typeof transition !== 'object'
@@ -201,11 +215,13 @@ function createPartyApReapplicationActionResolver(scenario) {
       throw new TypeError('Sanctified Breach hypothesis requires the R187 +25/100 resource transition');
     }
     const resourceDescriptor = Object.getOwnPropertyDescriptor(actor, 'resource');
+    const resourceMax = ownDataValue(actor, 'resourceMax', 'Sanctified Breach actor');
     if (!resourceDescriptor || !Object.prototype.hasOwnProperty.call(resourceDescriptor, 'value')
-        || resourceDescriptor.writable !== true || !Number.isFinite(resourceDescriptor.value)) {
-      throw new TypeError('Sanctified Breach actor resource must be a writable own finite data value');
+        || resourceDescriptor.writable !== true || !Number.isFinite(resourceDescriptor.value)
+        || resourceDescriptor.value < 0 || resourceMax !== 100 || resourceDescriptor.value > resourceMax) {
+      throw new TypeError('Sanctified Breach actor resource must be a writable own value within the R187 100-point cap');
     }
-    const nextResource = Math.min(100, resourceDescriptor.value + 25);
+    const nextResource = Math.min(resourceMax, resourceDescriptor.value + 25);
     let effectResult = null;
     let rejected = false;
     try {
