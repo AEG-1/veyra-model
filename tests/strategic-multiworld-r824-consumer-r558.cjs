@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ContinuationRows = global.__require('training/wpr/candidate_continuation_training_rows.js');
 const ContinuationFeatures = global.__require('training/wpr/candidate_continuation_feature_provider.js');
+const SelfPlayRunner = global.__require('training/pipeline/engine_selfplay_runner.js');
 const R419Population = global.__require('training/wpr/engine_selfplay_wpr_population.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
@@ -382,13 +383,20 @@ const candidatePopulationBaseContract = {
 const normalizedCandidatePopulationBase = WprInference.validatePopulationContract(
   candidatePopulationBaseContract
 );
+const registeredContinuationFeatureProvider =
+  SelfPlayRunner.resolveRegisteredCandidateContinuationFeatureProvider();
 const continuationFeatureProviderPath = path.join(
   __dirname, '..', 'training', 'wpr', 'candidate_continuation_feature_provider.js'
 );
 const continuationFeatureProviderSourceSha256 = crypto.createHash('sha256')
   .update(fs.readFileSync(continuationFeatureProviderPath)).digest('hex');
+assert.equal(registeredContinuationFeatureProvider.sourceSha256,
+  continuationFeatureProviderSourceSha256,
+  'the registered continuation-provider source digest must match the exact maintained module bytes');
+assert.equal(registeredContinuationFeatureProvider.provider,
+  ContinuationFeatures.buildCandidateContinuationFeatures);
 const continuationFeatureBundle = ContinuationFeatures.createCandidateContinuationFeatureProvider({
-  sourceSha256: continuationFeatureProviderSourceSha256
+  sourceSha256: registeredContinuationFeatureProvider.sourceSha256
 });
 const candidateContinuationPopulationContract =
   R419Population.validateCandidateContinuationPopulationContract({
@@ -442,6 +450,22 @@ assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContra
   featureProviderIdentitySha256: runner.hashJson(staleFeatureIdentity)
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH',
 'a stale feature-provider version cannot claim the v5 population contract');
+
+const forgedProviderIdentity = {
+  ...continuationFeatureBundle.identity,
+  sourceSha256: DIGEST('f')
+};
+assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContract({
+  ...continuationTrainingContractInput,
+  populationContract: {
+    ...candidateContinuationPopulationContract.contract,
+    featureProviderIdentity: forgedProviderIdentity,
+    featureProviderIdentitySha256: runner.hashJson(forgedProviderIdentity)
+  },
+  featureProviderIdentity: forgedProviderIdentity,
+  featureProviderIdentitySha256: runner.hashJson(forgedProviderIdentity)
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH',
+'a caller cannot substitute an arbitrary source digest for the registered continuation provider');
 
 assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContract({
   ...continuationTrainingContractInput,
