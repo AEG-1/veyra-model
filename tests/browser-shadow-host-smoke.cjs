@@ -319,6 +319,7 @@ async function main() {
   assert.equal(engineApi.production.activationAuthorized,false);
 
   let contextCalls=0;
+  let providerCalls=0;
   const runtimeRequests=[];
   const errors=[];
   let clock=1000;
@@ -659,7 +660,7 @@ async function main() {
       assert.deepEqual(startOptions,{pageUserId:'u-1',myBattleSide:'ally'},
         'explicit panel pin values are forwarded without a hidden account lookup');
       return {matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
-        engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
+        engineInputProvider:async()=>{providerCalls+=1;throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
     },
     setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
     onError:error=>errors.push(error)
@@ -681,6 +682,7 @@ async function main() {
   assert.equal(runtimeRequests[0].options.redirect,'manual');
   assert.equal(runtimeRequests[0].options.cache,'no-store');
   assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
+  assert.equal(providerCalls,1,'the poller reaches the page-owned Engine input provider after a valid state read');
   assert.equal(errors[0]?.code,'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED',
     'known maintained Engine error codes remain useful after diagnostic sanitization');
   clock=1350;
