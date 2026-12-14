@@ -240,7 +240,7 @@ function coverageEvidence(domain) {
     sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/independent-sibling-audit-aegis-intervention-r524.cjs';
   } else if (domain.descriptorKind === 'heal') {
-    sourcePath = 'src/actions/current_viewer_action_envelope_provider.js';
+    sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
   } else if (domain.descriptorKind === 'support') {
     sourcePath = 'src/actions/current_viewer_target_provider.js';
@@ -353,23 +353,22 @@ function mandatoryExclusion(domain) {
   if (domain.skillName === 'Aegis Intervention') {
     return { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' };
   }
-  if (domain.descriptorKind === 'heal') {
-    return { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' };
-  }
   if (domain.descriptorKind === 'support') {
     return { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' };
   }
   return null;
 }
 
-function makeCoverageCells(binding, { includeRevive = true, allExcluded = false } = {}) {
+function makeCoverageCells(binding, { includeRevive = true, includeHeal = false, allExcluded = false } = {}) {
   return binding.cellKeys.map(cellKey => {
     const domains = binding.classSkillDomains.map(expected => {
       const evidence = coverageEvidence(expected);
       const forced = mandatoryExclusion(expected);
       const supported = !allExcluded
         && !forced
-        && (expected.skillName === 'Slash' || (includeRevive && expected.descriptorKind === 'revive'));
+        && (expected.skillName === 'Slash'
+          || (includeRevive && expected.descriptorKind === 'revive')
+          || (includeHeal && expected.descriptorKind === 'heal'));
       if (supported) {
         const targetKey = 'recipient:' + cellKey + ':' + expected.domainId;
         const candidate = makeCandidate(expected, cellKey, targetKey);
@@ -418,6 +417,33 @@ function makeCoverageCells(binding, { includeRevive = true, allExcluded = false 
     };
   });
 }
+
+const healDomain = candidateBinding.classSkillDomains.find(row => row.descriptorKind === 'heal');
+assert.ok(healDomain, 'the canonical domain inventory contains Heal');
+assert.equal(healDomain.targetSemantics, 'descriptor_bound_self_or_ally_alive');
+assert.deepEqual(healDomain.outcomeModelStatus, {
+  status: 'unresolved',
+  reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED',
+  sourcePath: 'src/actions/current_viewer_action_envelope_provider.js',
+  testPath: 'tests/game-client-action-transport-r250-contract.cjs',
+  evidenceClass: 'outcome_model_only_not_candidate_set_completeness'
+});
+assert.equal(mandatoryExclusion(healDomain), null,
+  'an unresolved Heal outcome must not be encoded as an unresolved target/candidate-set rule');
+
+const healCandidateCells = makeCoverageCells(candidateBinding, { includeHeal: true });
+const validatedHealCells = Runner.validateCandidateCoverageDomains(
+  { cells: healCandidateCells }, candidateBinding, skillBook
+);
+assert.ok(validatedHealCells.every(cell =>
+  cell.supportedDomains.some(domain => domain.skillName === 'Heal')),
+'a complete descriptor-bound Heal target candidate can be admitted independently of the R447 outcome-model gap');
+assert.ok(validatedHealCells.every(cell => {
+  const domain = cell.supportedDomains.find(row => row.skillName === 'Heal');
+  return domain && domain.targetSemantics === 'descriptor_bound_self_or_ally_alive'
+    && domain.outcomeModelStatus?.status === 'unresolved'
+    && domain.outcomeModelStatus?.reasonCode === 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED';
+}), 'candidate acceptance retains the separate unresolved outcome-model dependency');
 
 const coverageCells = makeCoverageCells(candidateBinding);
 const validatedCells = Runner.validateCandidateCoverageDomains(

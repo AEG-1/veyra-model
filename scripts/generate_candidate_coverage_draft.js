@@ -119,10 +119,17 @@ function providerReferences(domain, mode, binding) {
   } else if (domain.descriptorKind === 'heal') {
     references.push({
       ...lockedReference(binding, 'provider',
+        'src/actions/current_viewer_target_provider.js', domain.domainId),
+      contractId: 'R423_HEAL_DESCRIPTOR_BOUND_TARGET_ENUMERATION',
+      sourceRef: lineReference('src/actions/current_viewer_target_provider.js', "else if (skill.kind === 'heal') expectedTargetType = 'ally_alive';"),
+      evidenceClass: 'same_response_descriptor_bound_self_or_ally_alive_target_domain'
+    });
+    references.push({
+      ...lockedReference(binding, 'provider',
         'src/actions/current_viewer_action_envelope_provider.js', domain.domainId),
       contractId: 'R447_HEAL_EVENT_TIME_MULTIPLIER_ENVELOPE',
       sourceRef: lineReference('src/actions/current_viewer_action_envelope_provider.js', 'function buildHealEnvelope'),
-      evidenceClass: 'event_time_heal_multiplier_remains_unresolved'
+      evidenceClass: 'outcome_model_unresolved_not_candidate_legality'
     });
   } else {
     references.push({
@@ -206,9 +213,23 @@ function testReferences(domain, cellKey, binding) {
     references.push({
       ...lockedReference(binding, 'test',
         'tests/game-client-action-transport-r250-contract.cjs', domain.domainId),
+      testId: 'R423_HEAL_SOURCE_TYPED_TARGET_ENUMERATION',
+      testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', 'const selfHealWithLivingAlly = makeTargetDomainFixture({'),
+      evidenceClass: 'target_legality_positive_not_full_candidate_receipt'
+    });
+    references.push({
+      ...lockedReference(binding, 'test',
+        'tests/game-client-action-transport-r250-contract.cjs', domain.domainId),
+      testId: 'R422_R423_HEAL_CURRENT_RESPONSE_DESCRIPTOR_BINDING',
+      testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', 'const currentGetHealDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({'),
+      evidenceClass: 'same_response_descriptor_and_roster_binding'
+    });
+    references.push({
+      ...lockedReference(binding, 'test',
+        'tests/game-client-action-transport-r250-contract.cjs', domain.domainId),
       testId: 'R447_HEAL_MULTIPLIER_MISSING_NEGATIVE',
       testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', "assert.equal(currentGetHealEnvelope.status, 'unresolved'"),
-      evidenceClass: 'current_viewer_negative_boundary_only'
+      evidenceClass: 'outcome_model_negative_only_not_candidate_legality'
     });
   } else if (domain.skillName === 'Revive') {
     references.push({
@@ -300,8 +321,13 @@ function dispositionFor(domain, mode) {
   if (domain.skillName === 'Heal' || domain.descriptorKind === 'heal') {
     return {
       disposition: 'excluded_incomplete',
-      reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED',
-      reason: 'The same-response current-viewer path does not bind the event-time pre-Poison Heal multiplier and stage.'
+      reasonCode: 'R489_EXACT_R550_R511_R514_CANDIDATE_ROWS_MISSING',
+      reason: 'R423 establishes the response-bound self or ally_alive target domain, but this draft has no exact source-bound R550 candidate rows with matching R511 decision-root and R514 independent-sibling receipts. Candidate completeness remains unknown; the separate R447 event-time pre-Poison multiplier gap affects outcome modeling, not target legality.',
+      outcomeStatus: {
+        status: 'unresolved',
+        reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED',
+        evidenceClass: 'outcome_model_only_not_candidate_set_completeness'
+      }
     };
   }
   if (domain.skillName === 'Sanctified Breach' || domain.descriptorKind === 'support') {
@@ -421,6 +447,7 @@ function generateCandidateCoverageDraftR489(api = require(path.join(ROOT, 'dist'
         candidateSetSha256: null,
         reasonCode: decision.reasonCode,
         reason: decision.reason,
+        outcomeStatus: decision.outcomeStatus ?? null,
         evidence: {
           sourceContract: {
             ...providerRefs[0],
