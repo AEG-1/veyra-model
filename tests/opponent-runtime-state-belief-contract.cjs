@@ -1616,15 +1616,10 @@ function makeBeliefWithoutR244SkillInventory(source) {
   malformedSource.teams.enemy.players_by_num['1'].effects = [
     { key: 'poison', turns: 2 }, malformedAccessorEffect
   ];
-  const malformedBelief = makeBeliefWithoutR244SkillInventory(malformedSource);
-  const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
-  assert.equal(malformedMemberGetterCalls, 0, 'R246 must not inspect or invoke raw effect member accessors');
-  assert.equal(malformedEffects.knownness, 'not_bound_to_exact_r244_source_response');
-  assert.equal(malformedEffects.value, null,
-    'raw malformed effects are withheld until the exact-response R244 sanitizer supplies a sidecar');
-  assert.equal(malformedBelief.worlds[0].knownnessMap.opponents
-    .find(row => row.unitRef === 'enemy:1').public.effects,
-  'not_bound_to_exact_r244_source_response');
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(malformedSource),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID',
+    'nested effect accessors reject the entire untrusted R246 roster row');
+  assert.equal(malformedMemberGetterCalls, 0, 'row descriptor capture must never invoke nested effect accessors');
 
   // Response-owned iterator and member accessors must remain inert during
   // public effect projection. Only own data descriptors are copied.
@@ -1646,12 +1641,11 @@ function makeBeliefWithoutR244SkillInventory(source) {
     }
   });
   accessorSource.teams.enemy.players_by_num['1'].effects = accessorEffects;
-  const accessorBelief = makeBeliefWithoutR244SkillInventory(accessorSource);
-  const accessorProjection = accessorBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(accessorSource),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID',
+    'an accessor-backed nested effect or array iterator rejects the full R246 row');
   assert.equal(effectGetterCalls, 0,
-    'R246 must not inspect raw response effect iterators or member accessors');
-  assert.equal(accessorProjection.knownness, 'not_bound_to_exact_r244_source_response');
-  assert.equal(accessorProjection.value, null);
+    'the R246 descriptor graph must not execute raw effect iterator or member getters');
 
   const absentSource = payload();
   delete absentSource.teams.enemy.players_by_num['1'].effects;
