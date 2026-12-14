@@ -715,7 +715,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   // The normalizer's private immutable capability remains authoritative even
   // if a consumer mutates its public normalized projection after normalization.
   const originalOwnerBelief = buildOpponentRuntimeStateBelief(base);
-  assert.equal(originalOwnerBelief.controlledActor.unitKey, 'ally-key-1');
+  assert.equal(originalOwnerBelief.controlledActor.ref, 'ally:1');
   mutableState.turn.key = originalTurnKey;
   mutableState.turn.side = originalTurnSide;
 }
