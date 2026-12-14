@@ -1182,14 +1182,19 @@ function makeBeliefWithoutR244SkillInventory(source) {
   });
   const baseline = makeBelief(statusSource);
   const enemy = baseline.opponents.find(row => row.ref === 'enemy:1');
-  assert.deepEqual(enemy.statusObservations.map(row => row.value), [0, false, 2, 3]);
+  assert.deepEqual(enemy.statusObservations.map(row => row.value), [0, false, 2, 3, null, null]);
   assert.deepEqual(enemy.statusObservations.map(row => row.knownness), [
     'observed_numeric_zero', 'observed_boolean_false',
-    'observed_numeric_positive', 'observed_numeric_positive'
+    'observed_numeric_positive', 'observed_numeric_positive',
+    'absent', 'absent'
   ]);
   assert.ok(enemy.statusObservations.every(row => row.temporalScope === 'current_same_response_roster'
     && row.matchId === '7001' && row.turnNo === 7 && row.observedAtLogId === 5));
-  assert.equal(enemy.engineRosterProjection.statusCoverage.complete, true);
+  assert.equal(enemy.engineRosterProjection.statusCoverage.complete, false,
+    'Revive shield amount/clock are absent and remain an Engine coverage blocker');
+  assert.equal(enemy.engineRosterProjection.statusCoverage.poisonStatus.known, true);
+  assert.equal(enemy.engineRosterProjection.statusCoverage.bleedStatus.known, true);
+  assert.equal(enemy.engineRosterProjection.statusCoverage.reviveShield.known, false);
   assert.deepEqual(enemy.engineRosterProjection.engineStatusFields, {
     poisonTurns: 0, poisoned: false, bleedStacks: 2, bleedTurns: 3
   });
