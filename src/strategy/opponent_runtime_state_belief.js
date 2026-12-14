@@ -1713,6 +1713,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       const teammateKnownness = teammates.map(teammate => ({
         unitRef: teammate.ref,
         public: knownnessOf(teammate.publicState),
+        effectMembers: effectMemberKnownnessForDigest(teammate.effectMemberObservations),
         currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
           .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
@@ -1734,6 +1735,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         rosterShape: { ...worldContext.rosterShape },
         teammates: teammateKnownness,
         controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
+        controlledActorEffectMembers: effectMemberKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.effectMemberObservations),
         controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
           .map(row => [row.field, rowKnownnessForDigest(row)])),
         controlledActorEngineRoster: {
@@ -1774,6 +1777,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           return {
             unitRef: opponent.ref,
             public: knownnessOf(opponent.publicState),
+            effectMembers: effectMemberKnownnessForDigest(opponent.effectMemberObservations),
             currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
               .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
@@ -1818,6 +1822,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatObservations: stableValue(
           worldContext.controlledActorDirectCombatStatObservations),
         statusObservations: stableValue(worldContext.controlledActorStatusObservations),
+        effectMemberObservations: stableValue(
+          worldContext.controlledActorRuntimeState.effectMemberObservations),
         engineRosterProjection: stableValue(worldContext.controlledActorEngineRosterProjection),
         unobservedPrivateDimensions: stableValue(
           worldContext.controlledActorUnobservedPrivateDimensions)
@@ -1831,6 +1837,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
         directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
         statusObservations: stableValue(teammate.statusObservations),
+        effectMemberObservations: stableValue(teammate.effectMemberObservations),
         engineRosterProjection: stableValue(teammate.engineRosterProjection),
         unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions),
         actorSkillInventory: stableValue(teammate.actorSkillInventory)
@@ -1846,6 +1853,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
           statusObservations: stableValue(opponent.statusObservations),
+          effectMemberObservations: stableValue(opponent.effectMemberObservations),
           engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
