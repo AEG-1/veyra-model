@@ -13,6 +13,7 @@
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
 const { normalizeGameClientBattleState, resolveGameClientMatchIdentity } = gameClientState;
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
+const EFFECT_MEMBER_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -66,6 +67,60 @@ function appendUnitEvidence(target, unitKey, evidence) {
   if (!unit) return false;
   unit.exchangeEvidence.push(evidence);
   return true;
+}
+
+function projectCurrentRosterEffectMemberObservations(unit, { matchId, turnNo, lastLogId }) {
+  // R244 has already normalized and own-data-validated these aligned arrays.
+  // Missing/null/malformed effects remain unavailable; [] remains observed-empty.
+  if (!Array.isArray(unit.effects)
+      || !Array.isArray(unit.effectMemberFieldObservations)) return null;
+  if (unit.effects.length !== unit.effectMemberFieldObservations.length) {
+    fail('R248_EFFECT_OBSERVATION_INCONSISTENT',
+      'R244 normalized effect values and source-field observations must remain index-aligned', {
+        unitKey: unit.key, side: unit.side
+      });
+  }
+
+  return unit.effectMemberFieldObservations.map((member, effectIndex) => {
+    if (!isRecord(member) || !isRecord(member.sourceFieldStates)
+        || !Number.isSafeInteger(member.unmodeledMemberCount)
+        || member.unmodeledMemberCount < 0) {
+      fail('R248_EFFECT_OBSERVATION_INCONSISTENT',
+        'R244 effect-member provenance must have the normalized field-state shape', {
+          unitKey: unit.key, side: unit.side, effectIndex
+        });
+    }
+
+    const sourceFieldStates = {};
+    for (const field of EFFECT_MEMBER_FIELDS) {
+      if (!Object.prototype.hasOwnProperty.call(member.sourceFieldStates, field)
+          || typeof member.sourceFieldStates[field] !== 'string') {
+        fail('R248_EFFECT_OBSERVATION_INCONSISTENT',
+          'R244 effect-member provenance is missing a recognized source-field state', {
+            unitKey: unit.key, side: unit.side, effectIndex, field
+          });
+      }
+      sourceFieldStates[field] = member.sourceFieldStates[field];
+    }
+
+    return {
+      observationKind: 'current_roster_effect_member_fields',
+      source: 'pvp_battle_state.php',
+      temporalScope: 'same_response_roster_snapshot',
+      matchId,
+      turnNo,
+      observedAtLogId: lastLogId,
+      unitKey: unit.key,
+      side: unit.side,
+      slot: unit.slot,
+      effectIndex,
+      sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot
+        + '.effects[' + effectIndex + ']',
+      sourceFieldStates,
+      unmodeledMemberCount: member.unmodeledMemberCount,
+      semantics: 'observed_member_fields_only_no_engine_owner_phase_or_expiry_inference'
+    };
+  });
 }
 
 function buildLiveDecisionObservationResearch248(payload, {
@@ -137,8 +192,15 @@ function buildLiveDecisionObservationResearch248(payload, {
         advancedResourceName: unit.advancedResourceName,
         advancedResource: unit.advancedResource,
         advancedResourceMax: unit.advancedResourceMax,
-        effects: unit.effects
+        effects: unit.effects,
+        effectsFieldPresent: unit.effectsFieldPresent === true,
+        effectsFieldState: unit.effectsFieldState || 'unknown'
       },
+      effectMemberObservations: projectCurrentRosterEffectMemberObservations(unit, {
+        matchId,
+        turnNo: state.match.turnNo,
+        lastLogId: state.stream.lastLogId
+      }),
       combatStats: {
         status: 'unknown_not_reconstructed_from_current_state_response',
         attack: null,
@@ -224,7 +286,7 @@ function buildLiveDecisionObservationResearch248(payload, {
   if (unmatchedNonAttackEventRefs) blockers.push('some_detailed_event_actor_or_target_keys_do_not_match_the_current_roster');
 
   return {
-    schemaVersion: '1.0.0',
+    schemaVersion: '1.1.0',
     source: 'shared_live_decision_observation_research248',
     matchId,
     matchIdentity,
@@ -291,6 +353,7 @@ function buildLiveDecisionObservationResearch248(payload, {
     },
     semantics: {
       currentRoster: 'viewer-relative_state_response_observation_at_last_log_cursor',
+      rosterEffects: 'same-response_actor-bound_member_field_states_only_not_engine_ledger_state',
       aggregateShield: 'current_observed_aggregate_only_not_source_owned_layer_ledger',
       formulaEvidence: 'per-exchange_evidence_only_no_current_stat_promotion',
       historicalR247Loadouts: 'not_imported_into_live_decision_frame',

@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 68331,
-      "sha256": "d30bed8d13b3751242ba507b5dfc02026997a89dd44d98269d207dbfe7007571",
+      "bytes": 71248,
+      "sha256": "cb35211e2b3de5ce7cffd0dd398b172b1836706df29942260c34dbc8f1e66473",
       "added": true
     },
     {
@@ -170,8 +170,8 @@
       "id": "runtime/adapters/live_decision_observation.js",
       "oldId": "runtime/adapters/live_decision_observation_research248.js",
       "type": "js",
-      "bytes": 12106,
-      "sha256": "8bac7516176b49147a23f0214eebdcf2acc40d91cee9d8f135a40f7a563fada6",
+      "bytes": 14872,
+      "sha256": "3b70a882bf2f443746c4b323c8f4bf145e002472898dfc8ed4d317296044bdf7",
       "added": true
     },
     {
@@ -226,16 +226,16 @@
       "id": "src/actions/current_viewer_target_provider.js",
       "oldId": "src/actions/current_viewer_target_provider_r423.js",
       "type": "js",
-      "bytes": 19186,
-      "sha256": "26511580515079cb540dcb66ed64358fc0c3b70b8882faffcf8050891c8a031d",
+      "bytes": 21303,
+      "sha256": "98e393daea9178aee175a01a4ae5eab06b0970adfce19c61b7cf2260ea4fa2c6",
       "added": true
     },
     {
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 139163,
-      "sha256": "cd80ade5d2e5e352f8dbcc50a821a2b279a06885372c6297a2ed5ba371cda775"
+      "bytes": 144416,
+      "sha256": "dcf2b1a689afc9d3b828c87b5b16ccf5a1eade12be546d2aa941f4e356baf788"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -278,8 +278,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 231619,
-      "sha256": "c0c28c2902dacaeed14c917255356913a37ce7651110e3bce836e24dee0bbf65"
+      "bytes": 236625,
+      "sha256": "a23d5418d32d45d3a06af26585990dcd2d74b117ba564c183c0023129989e6bb"
     },
     {
       "id": "src/core/engine.js",
@@ -446,8 +446,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 149744,
-      "sha256": "f29083d1a067e792b222101ffe31b4f17f1b86b9dc89c40838cd26b1e6eb98c7"
+      "bytes": 105414,
+      "sha256": "76b2e9e91e9eb167e01f05558526bd462b21ed159175a37eb079aa507a79d2ee"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -474,8 +474,8 @@
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 78565,
-      "sha256": "823f8d7613e8248c2d395d086013d43c9d2ba6cb853bfa4225ea90e45957f35c",
+      "bytes": 77181,
+      "sha256": "c1af2cfb80f4d89b5dfa2a2ccceebddbea60af215491b470a7fae2ee9a089316",
       "added": true
     },
     {
