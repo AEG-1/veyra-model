@@ -342,9 +342,9 @@ function normalizeR378TargetObservation(value, row, index) {
       label + ' is permitted only on an observed attack action');
   }
   if (!Array.isArray(snapshot.candidates)
-      || snapshot.candidates.length < 2 || snapshot.candidates.length > 32) {
+      || snapshot.candidates.length < 1 || snapshot.candidates.length > 32) {
     throw r378Error('R378_OBSERVED_TARGET_CANDIDATES_INVALID',
-      label + '.candidates must contain between two and 32 decision-time target alternatives');
+      label + '.candidates must contain between one and 32 decision-time target alternatives');
   }
   const candidates = snapshot.candidates.map((candidate, candidateIndex) => {
     const candidateLabel = label + '.candidates[' + candidateIndex + ']';
@@ -653,16 +653,25 @@ function createR378ObservedGameAiPolicyDescriptors({
   });
   const sourceTraceCutoffSha256 = R173.hashJson(cutoff);
   const search = enumerateR378MinimalRotationHypotheses(normalizedRows);
+  const targetedAttackRows = normalizedRows.filter(row =>
+    ['atk', 'attack'].includes(String(row.kind).toLowerCase()) && row.targetId != null);
   const targetObservations = normalizedRows
     .filter(row => row.targetObservation)
     .map(row => ({
       candidates: row.targetObservation.candidates,
       targetKey: row.targetObservation.targetKey
     }));
-  const targetInference = targetObservations.length
+  // Sticky-target inference is sequential. Do not compress missing targeted
+  // attack decisions out of the trace and accidentally treat two nonadjacent
+  // observations as consecutive decisions.
+  const targetDecisionCoverageComplete =
+    targetObservations.length === targetedAttackRows.length;
+  const targetInference = targetObservations.length && targetDecisionCoverageComplete
     ? GameAI.inferTargetBehavior(targetObservations)
     : null;
-  const targetTypeRanking = targetInference
+  const targetInferenceInformative = targetInference != null
+    && targetInference.informativeObservationCount > 0;
+  const targetTypeRanking = targetInferenceInformative
     ? Object.entries(targetInference.posterior)
       .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
       .map(([targetType], index) => ({ targetType, rank: index + 1 }))
@@ -708,10 +717,10 @@ function createR378ObservedGameAiPolicyDescriptors({
         targetTypeRank: targetAlternative.rank,
         hypothesisCount: combinedHypothesisCount,
         hypothesisSha256,
-        scope: targetInference
+        scope: targetInferenceInformative
           ? 'minimal_consistent_observed_skill_rotation_and_target_rule_alternative'
           : 'minimal_consistent_observed_skill_rotation',
-        targetBehaviorEvidence: targetInference ? {
+        targetBehaviorEvidence: targetInferenceInformative ? {
           schema: targetInference.schema,
           evidenceClass: sourceEvidenceClass,
           observedDecisionCount: targetInference.observationCount,
@@ -766,7 +775,9 @@ function createR378ObservedGameAiPolicyDescriptors({
       sourceActorIdentitySha256,
       sourceTraceCutoffSha256,
       rowCount: normalizedRows.length,
-      targetDecisionCount: targetObservations.length
+      targetedAttackCount: targetedAttackRows.length,
+      targetDecisionCount: targetObservations.length,
+      targetDecisionCoverageComplete
     },
     admission: {
       status: assessment.status,
@@ -782,21 +793,29 @@ function createR378ObservedGameAiPolicyDescriptors({
       mode: first.mode,
       otherActorsUseExplicitDefaultProfile: true
     },
-    targetBehavior: targetInference ? {
+    targetBehavior: targetInferenceInformative ? {
       status: 'observed_target_rule_alternatives',
       schema: targetInference.schema,
       evidenceClass: sourceEvidenceClass,
+      targetedAttackCount: targetedAttackRows.length,
       observedDecisionCount: targetInference.observationCount,
       informativeDecisionCount: targetInference.informativeObservationCount,
+      decisionCoverageComplete: true,
       alternatives: targetTypeRanking,
       rankSemantics: 'descending_r376_legacy_target_posterior_compatibility',
       posteriorWeightsExposed: false,
       worldProbabilitiesAssigned: false,
       qualification: targetInference.qualification
     } : {
-      status: 'not_observed',
-      observedDecisionCount: 0,
-      informativeDecisionCount: 0,
+      status: targetedAttackRows.length && !targetDecisionCoverageComplete
+        ? 'incomplete_decision_observations'
+        : targetObservations.length
+          ? 'insufficient_informative_observations'
+          : 'not_observed',
+      targetedAttackCount: targetedAttackRows.length,
+      observedDecisionCount: targetObservations.length,
+      informativeDecisionCount: targetInference?.informativeObservationCount || 0,
+      decisionCoverageComplete: targetDecisionCoverageComplete,
       alternatives: [],
       posteriorWeightsExposed: false,
       worldProbabilitiesAssigned: false,
