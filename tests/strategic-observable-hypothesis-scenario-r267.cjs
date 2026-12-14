@@ -1767,7 +1767,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   const scaleCellRows = [];
   for (let worldIndex = 0; worldIndex < scaleWorldCount; worldIndex += 1) {
     const worldId = 'r558-scale-world-' + String(worldIndex).padStart(2, '0');
-    const worldStateSha256 = worldIndex.toString(16).repeat(64);
+    const worldStateSha256 = worldIndex.toString(16).padStart(2, '0').repeat(32);
     const evidenceRef = 'fixture://r558/scale/' + worldId;
     for (let policyIndex = 0; policyIndex < scalePolicies.length; policyIndex += 1) {
       const utilities = Array.from({ length: scaleCandidateCount }, (_, candidateIndex) =>
