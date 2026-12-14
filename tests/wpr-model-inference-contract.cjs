@@ -176,7 +176,7 @@ assert.throws(() => inference.verifyBoundWprModel({
 
 assert.equal(boundV7A.model.version, 7);
 assert.equal(boundV7A.domain.schema, 'veyra.wpr.population_domain.r419.v2');
-assert.equal(boundV7A.calibration.modelBinding.schema, 'veyra.r369.wpr_calibration_model_binding.v2');
+assert.equal(boundV7A.calibration.calibration.modelBinding.schema, 'veyra.r369.wpr_calibration_model_binding.v2');
 assert.equal(boundV7A.boundModel.schema, 'veyra.wpr.population_bound_model.r419.v2');
 assert.equal(inference.validateWprModel(boundV7A.model).modelVersion, 7);
 assert.equal(inference.verifyBoundWprModel(boundV7A.boundModel).domain.identityBound, true);
