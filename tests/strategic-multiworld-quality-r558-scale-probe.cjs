@@ -319,13 +319,18 @@ function runProbe(name, dimensions, repetitions) {
   const memoryBefore = process.memoryUsage();
   let maximumObservedHeapUsed = memoryBefore.heapUsed;
   let maximumObservedRssBytes = memoryBefore.rss;
-  const cpuBefore = process.cpuUsage();
+  let cpuUserMicroseconds = 0;
+  let cpuSystemMicroseconds = 0;
   const samplesMs = [];
 
   for (let index = 0; index < repetitions; index += 1) {
+    const cpuBefore = process.cpuUsage();
     const started = performance.now();
     const result = evaluate();
     samplesMs.push(performance.now() - started);
+    const cpuSample = process.cpuUsage(cpuBefore);
+    cpuUserMicroseconds += cpuSample.user;
+    cpuSystemMicroseconds += cpuSample.system;
     assert.equal(result.status, 'complete_conditional_quality_evaluation');
     assert.equal(result.qualification, 'not_qualified');
     assert.equal(result.grid.completedCellCount, workload.cellCount);
@@ -341,8 +346,7 @@ function runProbe(name, dimensions, repetitions) {
     maximumObservedRssBytes = Math.max(maximumObservedRssBytes, memorySample.rss);
   }
 
-  const cpuDelta = process.cpuUsage(cpuBefore);
-  const cpuTotalMs = (cpuDelta.user + cpuDelta.system) / 1000;
+  const cpuTotalMs = (cpuUserMicroseconds + cpuSystemMicroseconds) / 1000;
   const meanLatencyMs = samplesMs.reduce((sum, value) => sum + value, 0) / samplesMs.length;
   const memoryAfter = process.memoryUsage();
   const medianMs = nearestRank(samplesMs, 0.50);
@@ -390,8 +394,9 @@ function runProbe(name, dimensions, repetitions) {
       maximum: Number(Math.max(...samplesMs).toFixed(3))
     },
     cpuMs: {
-      user: Number((cpuDelta.user / 1000).toFixed(3)),
-      system: Number((cpuDelta.system / 1000).toFixed(3)),
+      measurementScope: 'per-evaluator-invocation_process_cpu_usage_delta',
+      user: Number((cpuUserMicroseconds / 1000).toFixed(3)),
+      system: Number((cpuSystemMicroseconds / 1000).toFixed(3)),
       total: Number(cpuTotalMs.toFixed(3)),
       meanPerEvaluation: Number((cpuTotalMs / repetitions).toFixed(3))
     },
