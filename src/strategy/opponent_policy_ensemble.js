@@ -1091,6 +1091,7 @@ function runOpponentPolicyEnsemble({
   const rolloutConfiguration = {
     schema: 'veyra.r824_opponent_policy_ensemble_rollout_configuration.v1',
     continuationPolicy,
+    perspectiveSide,
     continuationPolicyIdentity: continuationDescriptor ? {
       id: continuationDescriptor.id,
       version: continuationDescriptor.version,
@@ -1337,10 +1338,6 @@ function runOpponentPolicyEnsemble({
       });
     }
   }
-  const representedWorldIds = new Set(worldCells.map(cell => cell.worldId));
-  const representedPolicyKeys = new Set(worldCells.map(cell => JSON.stringify([cell.opponentPolicyIdentity.id,
-  cell.opponentPolicyIdentity.version,
-  cell.opponentPolicyIdentity.configSha256])));
   // A page may intentionally cover only part of the grid. The complete
   // schedule and explicit nextCursor make that partial coverage resumable.
   const failedCellKeys = diagnostics.filter(row => row.status === 'omitted')

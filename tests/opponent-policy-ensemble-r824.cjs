@@ -613,6 +613,11 @@ try {
   assert.equal(new Set(pageOne.evaluation.worldCells.map(cell =>
     cell.opponentPolicyIdentity.id)).size, 2,
     'the first page must cover distinct response policies');
+  assert.equal(pageOne.diagnostics.schedule.schema, Ensemble.SCHEDULE_CURSOR_SCHEMA);
+  assert.ok(Object.isFrozen(pageOne.diagnostics.schedule.nextCursor));
+  const serializedResumeCursor = JSON.parse(JSON.stringify(
+    pageOne.diagnostics.schedule.nextCursor
+  ));
 
   const cursorTamper = {
     ...pageOne.diagnostics.schedule.nextCursor,
@@ -654,6 +659,24 @@ try {
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume against a changed policy identity');
 
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    perspectiveSide: 'ally',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: serializedResumeCursor
+  }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a checkpoint must not resume after a perspective/rollout configuration change');
+
   const pageTwo = Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
@@ -667,7 +690,7 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: pageOne.diagnostics.schedule.nextCursor
+    resumeCursor: serializedResumeCursor
   });
   assert.equal(pageTwo.evaluation.worldCells.length, 1);
   assert.equal(pageTwo.diagnostics.schedule.startIndex, 2);
