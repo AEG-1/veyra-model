@@ -571,7 +571,7 @@ function makeBelief(source, options = {}) {
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
-  }), /same R244 response, match, turn, log watermark, actor and side/);
+  }), /exact same source response object/);
 
   // Equal match/turn/log/actor/side watermarks do not bind separate polls.
   // This catches the subtle case where me.skills changes between two state
