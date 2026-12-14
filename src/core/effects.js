@@ -976,7 +976,10 @@ function advanceAegisProtectionAction(units, protectorId) {
   // decremented by a partially completed protector action.
   for (const recipient of unitList) {
     if (!recipient || typeof recipient !== 'object') continue;
-    const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+    // Preserve the pre-existing destination error contract before checking
+    // ledger ownership. This also rejects an unreplaceable Proxy-backed
+    // destination without reflecting over its nested array.
+    const descriptor = inspectAegisProtectionWriteDestination(recipient);
     assertEngineOwnedAegisLedger(recipient, descriptor);
     if (!descriptor) {
       if ('aegisProtections' in recipient) validateAegisProtectionState(recipient);
