@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.15.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.15.0';
+const PROVIDER_VERSION = '1.16.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.16.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -117,6 +117,8 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   providerVersion: PROVIDER_VERSION,
   source: SOURCE,
   currentRosterScope: 'same_response_public_roster_fields_only',
+  rowSnapshotScope: 'single_own_descriptor_map_per_roster_row',
+  rosterEffectsSource: 'exact_response_r244_sanitized_effect_member_sidecar_only',
   exchangeScope: 'exact_actor_or_target_formula_snapshot_this_exchange_only',
   resourceTransitionScope: 'same_response_actor_bound_event_transition_not_current_resource_or_decision_time',
   persistentProfilePromotion: 'forbidden_without_same_actor_current_profile_or_explicit_state_rule',
@@ -233,102 +235,80 @@ function safePublicValue(fieldName, value) {
   return rows;
 }
 
-function projectPublicEffects(read) {
-  if (!read.present) {
+function projectPublicEffectsFromR244Observation(observation) {
+  if (!isRecord(observation)) {
+    return { value: null, knownness: 'effect_member_observation_unavailable',
+      memberCount: null, malformedMemberCount: null };
+  }
+  const knownnessRead = ownField(observation, 'knownness');
+  const effectsRead = ownField(observation, 'effects');
+  const countRead = ownField(observation, 'effectCount');
+  if (!knownnessRead.present || knownnessRead.status !== 'present'
+      || typeof knownnessRead.value !== 'string'
+      || !effectsRead.present || effectsRead.status !== 'present') {
+    return { value: null, knownness: 'effect_member_observation_malformed',
+      memberCount: null, malformedMemberCount: null };
+  }
+  const containerKnownness = knownnessRead.value;
+  if (!['empty_array', 'nonempty_array'].includes(containerKnownness)) {
     return {
-      value: null, knownness: read.status,
-      memberCount: null, malformedMemberCount: null
+      value: null,
+      knownness: containerKnownness === 'source_field_absent' ? 'absent' : containerKnownness,
+      memberCount: countRead.present && countRead.status === 'present' ? countRead.value : null,
+      malformedMemberCount: null
     };
   }
-  if (read.status !== 'present') {
-    return {
-      value: null, knownness: 'malformed_' + read.status,
-      memberCount: null, malformedMemberCount: null
-    };
+  if (!Array.isArray(effectsRead.value)
+      || (containerKnownness === 'empty_array') !== (effectsRead.value.length === 0)) {
+    return { value: null, knownness: 'effect_member_observation_malformed',
+      memberCount: null, malformedMemberCount: null };
   }
-  if (read.value === null) {
-    return {
-      value: null, knownness: 'explicit_null',
-      memberCount: null, malformedMemberCount: null
-    };
+  if (containerKnownness === 'empty_array') {
+    return { value: [], knownness: 'empty_array', memberCount: 0, malformedMemberCount: 0 };
   }
-  let arrayValue = false;
-  try {
-    arrayValue = Array.isArray(read.value);
-  } catch (_error) {
-    return {
-      value: null, knownness: 'malformed_array_reflection_error',
-      memberCount: null, malformedMemberCount: null
-    };
-  }
-  if (!arrayValue) {
-    return {
-      value: null, knownness: 'malformed_array_type',
-      memberCount: null, malformedMemberCount: null
-    };
-  }
-
-  // Do not use for..of, Array#map or direct index reads here: a response-owned
-  // iterator/index accessor could execute code during feature projection.
-  const ownArrayField = key => {
-    let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(read.value, key);
-    } catch (_error) {
-      return { present: true, status: 'reflection_error' };
-    }
-    if (!descriptor) return { present: false, status: 'absent' };
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      return { present: true, status: 'accessor' };
-    }
-    return { present: true, value: descriptor.value, status: 'present' };
-  };
-  const lengthRead = ownArrayField('length');
-  if (!lengthRead.present || lengthRead.status !== 'present'
-      || !Number.isSafeInteger(lengthRead.value) || lengthRead.value < 0) {
-    return {
-      value: null, knownness: 'malformed_array_length',
-      memberCount: null, malformedMemberCount: null
-    };
-  }
-
   const rows = [];
   let malformedMemberCount = 0;
-  for (let index = 0; index < lengthRead.value; index += 1) {
-    const rowRead = ownArrayField(String(index));
-    if (!rowRead.present || rowRead.status !== 'present') {
+  for (const effect of effectsRead.value) {
+    if (!isRecord(effect)) {
       rows.push({});
       malformedMemberCount += 1;
       continue;
     }
-    const row = rowRead.value;
-    let rowIsRecord = false;
-    try {
-      rowIsRecord = isRecord(row);
-    } catch (_error) {
-      rowIsRecord = false;
-    }
-    if (!rowIsRecord) {
+    const fieldsRead = ownField(effect, 'fields');
+    const unmodeledRead = ownField(effect, 'unmodeledMemberCount');
+    if (!fieldsRead.present || fieldsRead.status !== 'present' || !isRecord(fieldsRead.value)
+        || !unmodeledRead.present || unmodeledRead.status !== 'present'
+        || !Number.isSafeInteger(unmodeledRead.value) || unmodeledRead.value < 0) {
       rows.push({});
       malformedMemberCount += 1;
       continue;
     }
-
     const projected = {};
-    let malformedMember = false;
-    for (const key of ['key', 'kind', 'label', 'turns', 'value']) {
-      const member = ownField(row, key);
-      if (!member.present) {
-        if (member.status !== 'absent') malformedMember = true;
-        continue;
-      }
-      if (member.status !== 'present') {
+    let malformedMember = unmodeledRead.value > 0;
+    for (const field of EFFECT_SOURCE_FIELDS) {
+      const fieldRead = ownField(fieldsRead.value, field);
+      if (!fieldRead.present || fieldRead.status !== 'present' || !isRecord(fieldRead.value)) {
         malformedMember = true;
         continue;
       }
-      const scalar = member.value;
-      if (scalar === null || ['string', 'number', 'boolean'].includes(typeof scalar)) {
-        projected[key] = scalar;
+      const valueTypeRead = ownField(fieldRead.value, 'valueType');
+      const valueRead = ownField(fieldRead.value, 'value');
+      const sourceStateRead = ownField(fieldRead.value, 'sourceFieldState');
+      if (!valueTypeRead.present || valueTypeRead.status !== 'present'
+          || !valueRead.present || valueRead.status !== 'present'
+          || !sourceStateRead.present || sourceStateRead.status !== 'present') {
+        malformedMember = true;
+        continue;
+      }
+      if (valueTypeRead.value === 'unavailable') {
+        if (!['absent', 'inherited'].includes(sourceStateRead.value)) malformedMember = true;
+        continue;
+      }
+      if (valueTypeRead.value === 'null' && valueRead.value === null) {
+        projected[field] = null;
+      } else if (['string', 'number', 'boolean'].includes(valueTypeRead.value)
+          && typeof valueRead.value === valueTypeRead.value) {
+        projected[field] = valueRead.value;
       } else {
         malformedMember = true;
       }
@@ -336,17 +316,15 @@ function projectPublicEffects(read) {
     rows.push(projected);
     if (malformedMember) malformedMemberCount += 1;
   }
-
   return {
     value: rows,
-    knownness: malformedMemberCount > 0 ? 'nonempty_array_with_malformed_members'
-      : rows.length === 0 ? 'empty_array' : 'nonempty_array',
+    knownness: malformedMemberCount > 0 ? 'nonempty_array_with_malformed_members' : 'nonempty_array',
     memberCount: rows.length,
     malformedMemberCount
   };
 }
 
-function projectCurrentPublicState(unit) {
+function projectCurrentPublicState(unit, effectMemberObservations) {
   const fields = ownField(unit, 'fields');
   const source = fields.present && fields.status === 'present' && isRecord(fields.value)
     ? fields.value : {};
@@ -360,11 +338,15 @@ function projectCurrentPublicState(unit) {
     }
 
     if (spec.name === 'effects') {
-      const effects = projectPublicEffects(read);
+      // R246 deliberately does not expose the raw response-owned effects array.
+      // Public display values come only from the exact-response R244 sidecar,
+      // whose array members and own scalar fields were already sanitized.
+      const effects = projectPublicEffectsFromR244Observation(effectMemberObservations);
       projected[spec.name] = {
         value: effects.value,
         knownness: effects.knownness,
-        evidenceClass: 'observed_context',
+        evidenceClass: isRecord(effectMemberObservations)
+          ? effectMemberObservations.evidenceClass || 'unknown' : 'unknown',
         temporalScope: 'current_same_response_roster',
         sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourceField,
         memberCount: effects.memberCount,
@@ -1785,14 +1767,14 @@ function buildActorRuntimeState({
   rosterByKey,
   effectMemberObservationSnapshot
 }) {
-  const publicState = projectCurrentPublicState(unit);
+  const effectMemberObservations = normalizeCurrentEffectMemberObservations(
+    effectMemberObservationSnapshot, identity, matchId, observationBatch);
+  const publicState = projectCurrentPublicState(unit, effectMemberObservations);
   const currentPrivateProfile = makeCurrentPrivateProfile(unit, identity.ref, matchId, observationBatch);
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
   const statusObservations = normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch);
-  const effectMemberObservations = normalizeCurrentEffectMemberObservations(
-    effectMemberObservationSnapshot, identity, matchId, observationBatch);
   const resourceTransitionObservations = normalizeActorResourceTransitionObservations({
     identity, matchId, observationBatch, batchCursor, rosterByKey
   });
