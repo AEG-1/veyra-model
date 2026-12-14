@@ -1,0 +1,175 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+global.nativeRequire = require;
+global.__nativeRequire = require;
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
+const Features = require('../training/wpr/candidate_continuation_feature_provider.js');
+
+const sourcePath = path.join(__dirname, '..', 'training/wpr/candidate_continuation_feature_provider.js');
+const sourceSha256 = crypto.createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
+const bundle = R419.createCandidateContinuationFeatureProvider({ sourceSha256 });
+assert.equal(bundle.schema, Features.FEATURE_SCHEMA);
+assert.deepEqual(bundle.featureNames, Features.FEATURE_NAMES);
+assert.equal(bundle.identity.sourceSha256, sourceSha256);
+assert.equal(bundle.identitySha256, Learning.digest(bundle.identity));
+assert.equal(bundle.identity.id, 'veyra-candidate-continuation-public-sequence-features');
+assert.equal(Object.isFrozen(bundle.identity), true);
+
+const decisionCursor = { turnNo: 7, actionIndex: 2, eventOrder: 9 };
+const continuationCursor = {
+  schema: 'veyra.r824.simulated_continuation_decision_point.v1',
+  rootDecisionCursor: decisionCursor,
+  simulatedActionIndex: 4,
+  exclusiveEventOrder: 12,
+  sameActorDecisionIndex: 2,
+  actorId: 'actor-private-id-not-projected',
+  side: 'ally'
+};
+const rootDecisionPointIdentity = {
+  schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+  actorId: continuationCursor.actorId,
+  side: 'ally',
+  decisionCursor,
+  rootStateSha256: Learning.digest({ root: 1 }),
+  candidateSetSha256: Learning.digest(['candidate:0', 'candidate:1']),
+  candidateCount: 2
+};
+const observation = {
+  schema: 'veyra_decision_observation_v1',
+  perspective: { actorRef: 'ally:1', side: 'ally' },
+  units: [
+    {
+      ref: 'ally:1', side: 'ally',
+      public: {
+        class: 'Knight', hp: 70, maxHP: 100, alive: true, shield: 20,
+        resource: 5, resourceMax: 10, damageDealt: 30,
+        poisonTurns: 2, bleedStacks: 1, bleedTurns: 2, burnTurns: 0,
+        stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1,
+        effects: [{ kind: 'poison', stacks: 1, turns: 2 }]
+      },
+      actorPrivate: { attackCore: 999999, attackEquipment: 999999, petAttackRaw: 999999 }
+    },
+    {
+      ref: 'enemy:1', side: 'enemy',
+      public: {
+        class: 'Mage', hp: 45, maxHP: 90, alive: true, shield: 5,
+        resource: 2, resourceMax: 8, damageDealt: 45,
+        poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 1,
+        stunTurns: 0, tauntTurnsRemaining: 1, debuffCount: 2,
+        effects: [{ kind: 'burn', stacks: 1, turns: 1 }]
+      },
+      actorPrivate: { attackCore: 1, equipment: { secret: true }, pet: { secret: true } }
+    }
+  ],
+  actorKnownSkills: [
+    { index: 0, skillName: 'Strike', available: true, cooldownRemaining: 0 },
+    { index: 1, skillName: 'Guard', available: false, cooldownRemaining: 2 }
+  ],
+  legalActions: [
+    { handle: 'candidate:0', skill: 'Strike', kind: 'attack', target: 'enemy:1', resourceCost: 2 },
+    { handle: 'candidate:1', skill: 'Guard', kind: 'shield', target: 'ally:1', resourceCost: 1 }
+  ],
+  publicHistory: [
+    { type: 'attack_action', actorRef: 'ally:1', targetRef: 'enemy:1', skillName: 'Strike', damage: 18, turnNo: 5 },
+    { type: 'damage', actorRef: 'enemy:1', targetRef: 'ally:1', damage: 9, turnNo: 6 },
+    { type: 'native_action', actorRef: 'ally:1', targetRef: 'ally:1', skillName: 'Guard', heal: 4, turnNo: 7 }
+  ],
+  turn: { events: [], skippedActorRefs: [] }
+};
+function contextFor(observed) {
+  const observationSha256 = Learning.digest(observed);
+  return {
+    schema: 'veyra.wpr.candidate_continuation_feature_context.r419.v1',
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    rootDecisionPointIdentity,
+    sourceWorldIdentity: { worldId: 'world-a', evidenceClass: 'simulator_assumption' },
+    opponentPolicyIdentity: { id: 'policy-a', version: 'v1', configSha256: '1'.repeat(64) },
+    simulatorIdentity: { id: 'r173', version: 'v1', configSha256: '2'.repeat(64), sourceSha256: '3'.repeat(64) },
+    rolloutConfigurationSha256: '4'.repeat(64),
+    continuationDecisionPointIdentity: {
+      schema: continuationCursor.schema,
+      rootDecisionPointSha256: Learning.digest(rootDecisionPointIdentity),
+      actorId: continuationCursor.actorId,
+      side: continuationCursor.side,
+      cursor: continuationCursor,
+      stateSha256: Learning.digest({ state: 2 }),
+      observationSha256,
+      candidateSetSha256: Learning.digest(['continuation:0']),
+      candidateCount: 1
+    },
+    continuationCursor,
+    continuationObservationSha256: observationSha256
+  };
+}
+
+const context = contextFor(observation);
+const features = bundle.featureProvider(observation, context);
+assert.deepEqual(Object.keys(features), bundle.featureNames);
+assert.ok(Object.values(features).every(Number.isFinite));
+assert.equal(features.self_hp_fraction, 0.7);
+assert.equal(features.self_hp_known, 1);
+assert.equal(features.self_shield_fraction, 0.2);
+assert.equal(features.self_resource_fraction, 0.5);
+assert.equal(features.opponent_hp_fraction_mean, 0.5);
+assert.equal(features.recent_event_count_norm, 3 / 8);
+assert.equal(features.recent_actor_action_count_norm, 2 / 8);
+assert.equal(features.recent_opponent_action_count_norm, 1 / 8);
+assert.equal(features.legal_action_count_norm, 2 / 32);
+assert.equal(features.legal_attack_action_fraction, 0.5);
+assert.equal(features.actor_known_skill_available_fraction, 0.5);
+assert.equal(features.self_poison_turns_mean, 2 / 5);
+assert.equal(features.opponent_burn_turns_mean, 1 / 5);
+assert.equal(Object.keys(features).some(key => /equipment|pet|inventory|attackCore/i.test(key)), false);
+
+// Actor-private and opponent-hidden payload changes do not affect public features.
+const privateChanged = structuredClone(observation);
+privateChanged.units[0].actorPrivate.attackCore = 1;
+privateChanged.units[0].actorPrivate.petAttackRaw = 2;
+privateChanged.units[1].actorPrivate.equipment.secret = 'changed';
+privateChanged.units[1].actorPrivate.pet.secret = 'changed';
+assert.deepEqual(bundle.featureProvider(privateChanged, contextFor(privateChanged)), features);
+
+// Sequence and public-state changes have a measurable feature effect.
+const laterHistory = structuredClone(observation);
+laterHistory.publicHistory.push({
+  type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', skillName: 'Blast',
+  damage: 20, turnNo: 8
+});
+const laterFeatures = bundle.featureProvider(laterHistory, contextFor(laterHistory));
+assert.ok(laterFeatures.recent_event_count_norm > features.recent_event_count_norm);
+assert.ok(laterFeatures.recent_opponent_action_count_norm > features.recent_opponent_action_count_norm);
+assert.ok(laterFeatures.recent_damage_per_self_max_hp > features.recent_damage_per_self_max_hp);
+
+const missingPublic = structuredClone(observation);
+delete missingPublic.units[0].public.shield;
+const missingFeatures = bundle.featureProvider(missingPublic, contextFor(missingPublic));
+assert.equal(missingFeatures.self_shield_fraction, 0);
+assert.equal(missingFeatures.self_shield_known, 0);
+
+// The feature provider is fail-closed on post-decision and non-provenance inputs.
+assert.throws(() => bundle.featureProvider(observation, {
+  ...context,
+  postDecisionOutcomeIncluded: true
+}), error => error.code === 'WPR_CONTINUATION_FEATURE_CUTOFF_INVALID');
+assert.throws(() => bundle.featureProvider(observation, {
+  ...context,
+  continuationObservationSha256: 'f'.repeat(64)
+}), error => error.code === 'WPR_CONTINUATION_FEATURE_OBSERVATION_MISMATCH');
+const terminalLeak = structuredClone(observation);
+terminalLeak.publicHistory.push({ type: 'terminal', winnerSide: 'ally' });
+assert.throws(() => bundle.featureProvider(terminalLeak, contextFor(terminalLeak)),
+  error => error.code === 'WPR_CONTINUATION_FEATURE_POST_DECISION_LEAKAGE');
+const badRoster = structuredClone(observation);
+badRoster.units[1].ref = 'ally:1';
+assert.throws(() => bundle.featureProvider(badRoster, contextFor(badRoster)),
+  /duplicate structural references/);
+
+process.stdout.write('R419 candidate-continuation public sequence feature provider contract passed\n');

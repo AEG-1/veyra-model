@@ -15,6 +15,7 @@ const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCH
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
+const { sha256Hex } = __require("src/core/sha256.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -1808,6 +1809,1726 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
  * shared deterministic kernel. Heal/revive/support kinds require injected,
  * independently validated action resolvers keyed by skill name or action kind.
  */
+const STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
+const STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
+const STRATEGIC_R824_CONTINUATION_RECEIPT_SCHEMA =
+  'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
+const STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
+const STRATEGIC_WORLD_EVIDENCE_CLASSES = new Set([
+  'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
+]);
+
+function strategicExactKeys(value, expected, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
+    throw new TypeError(`${label} must contain exactly: ${expected.join(', ')}`);
+  }
+}
+function strategicText(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} must be a nonempty string`);
+  return value.trim();
+}
+function strategicDigest(value, label) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
+    throw new TypeError(`${label} must be a SHA-256 digest`);
+  }
+  return value.toLowerCase();
+}
+function strategicDecisionCursor(cursor, label = 'decisionCursor') {
+  strategicExactKeys(cursor, ['turnNo', 'actionIndex', 'eventOrder'], label);
+  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+    if (!Number.isSafeInteger(cursor[field]) || cursor[field] < 0) {
+      throw new TypeError(`${label}.${field} must be a nonnegative safe integer`);
+    }
+  }
+  return { turnNo: cursor.turnNo, actionIndex: cursor.actionIndex, eventOrder: cursor.eventOrder };
+}
+function strategicIdentity(identity, fields, label) {
+  strategicExactKeys(identity, fields, label);
+  const result = { id: strategicText(identity.id, `${label}.id`),
+    version: strategicText(identity.version, `${label}.version`) };
+  if (fields.includes('configSha256')) {
+    result.configSha256 = strategicDigest(identity.configSha256, `${label}.configSha256`);
+  }
+  if (fields.includes('sourceSha256')) {
+    result.sourceSha256 = strategicDigest(identity.sourceSha256, `${label}.sourceSha256`);
+  }
+  return result;
+}
+function strategicIdentityKey(identity) {
+  return stableSerialize(identity);
+}
+function strategicWorldCellKey(worldId, policyIdentity) {
+  return stableSerialize([worldId, policyIdentity.id, policyIdentity.version, policyIdentity.configSha256]);
+}
+
+/**
+ * Bind a live decision to its exact actor state, exclusive cursor and ordered
+ * legal candidate set. #824 must carry this identity unchanged into every
+ * state-world/opponent-policy cell; the planner verifies it before ranking.
+ */
+function buildStrategicMoveDecisionPointIdentity({ state, actorId, legalActions, decisionCursor } = {}) {
+  const roster = normalizeRoster(state && state.combatants);
+  const actor = findUnit(roster, actorId, 'actor');
+  if (!actor.alive || actor.hp <= 0) throw new RangeError(`actor ${actorId} is not alive`);
+  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+    throw new TypeError('legalActions must be the nonempty trusted root candidate set');
+  }
+  const cursor = strategicDecisionCursor(decisionCursor);
+  const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
+  return {
+    schema: STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA,
+    actorId: String(actorId),
+    side: String(actor.side),
+    decisionCursor: cursor,
+    rootStateSha256: sha256Hex(roster),
+    candidateSetSha256: sha256Hex(normalizedActions),
+    candidateCount: normalizedActions.length
+  };
+}
+
+function strategicR173HashJson(value) {
+  // Matches R173 hashJson: SHA-256 over recursively key-sorted JSON.
+  // Use the browser-safe maintained SHA module so this consumer does not
+  // statically pull the Node-only simulator/training dependency graph.
+  return sha256Hex(value);
+}
+
+function strategicR173ActionExecutionKey(action) {
+  if (!action || typeof action !== 'object' || Array.isArray(action)) {
+    throw new TypeError('R824 candidate binding requires an action object');
+  }
+  const material = structuredClone(action);
+  delete material.actionId;
+  delete material.legalityEvidence;
+  delete material.tokenTransitionEvidence;
+  const skillName = typeof material.skill === 'string' ? material.skill : material.skill?.name;
+  if (typeof skillName !== 'string' || !skillName.trim()) {
+    throw new TypeError('R824 candidate binding requires a skill name');
+  }
+  material.skill = skillName;
+  return strategicR173HashJson(material);
+}
+
+function failStrategicR824ReceiptBinding(message) {
+  const error = new Error(message);
+  error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
+  throw error;
+}
+
+function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIdentity) {
+  const label = 'multiWorldEvaluation.diagnostics';
+  strategicExactKeys(diagnostics, [
+    'simulatorIdentity', 'rolloutConfiguration', 'rolloutConfigurationSha256',
+    'utilityEvaluatorIdentity', 'legalActionProviderIdentity', 'beliefProviderIdentity',
+    'worldProvenance', 'performance', 'cells'
+  ], label);
+  const simulatorIdentity = strategicIdentity(diagnostics.simulatorIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'], label + '.simulatorIdentity');
+  const utilityEvaluatorIdentity = strategicIdentity(diagnostics.utilityEvaluatorIdentity,
+    ['id', 'version', 'configSha256'], label + '.utilityEvaluatorIdentity');
+  const beliefProviderIdentity = strategicIdentity(diagnostics.beliefProviderIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'], label + '.beliefProviderIdentity');
+  strategicIdentity(diagnostics.legalActionProviderIdentity,
+    ['id', 'version', 'configSha256'], label + '.legalActionProviderIdentity');
+  if (!diagnostics.rolloutConfiguration || typeof diagnostics.rolloutConfiguration !== 'object'
+      || Array.isArray(diagnostics.rolloutConfiguration)) {
+    throw new TypeError(label + '.rolloutConfiguration must be the exact producer configuration object');
+  }
+  const rolloutConfigurationSha256 = strategicDigest(
+    diagnostics.rolloutConfigurationSha256, label + '.rolloutConfigurationSha256'
+  );
+  if (strategicR173HashJson(diagnostics.rolloutConfiguration) !== rolloutConfigurationSha256) {
+    throw new Error(label + ' rollout configuration digest does not match the producer configuration');
+  }
+  if (!Array.isArray(diagnostics.worldProvenance)
+      || diagnostics.worldProvenance.length < 2
+      || diagnostics.worldProvenance.length > 32
+      || !diagnostics.performance || typeof diagnostics.performance !== 'object'
+      || Array.isArray(diagnostics.performance)
+      || !Array.isArray(diagnostics.cells)) {
+    throw new TypeError(label + ' must retain world provenance and producer performance/cell diagnostics');
+  }
+  const worldProvenance = new Map();
+  for (let index = 0; index < diagnostics.worldProvenance.length; index += 1) {
+    const row = diagnostics.worldProvenance[index];
+    strategicExactKeys(row, [
+      'source', 'worldId', 'worldStateSha256', 'knownnessSha256',
+      'evidenceClass', 'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity',
+      'decisionPointIdentity', 'scenarioMaterializationIdentity', 'scenarioSha256', 'status'
+    ], label + '.worldProvenance[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.worldProvenance.worldId');
+    if (worldProvenance.has(worldId)) {
+      throw new Error(label + ' worldProvenance contains a duplicate source world');
+    }
+    const worldStateSha256 = strategicDigest(row.worldStateSha256,
+      label + '.worldProvenance.worldStateSha256');
+    const evidenceSha256 = strategicDigest(row.evidenceSha256,
+      label + '.worldProvenance.evidenceSha256');
+    if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(row.evidenceClass)) {
+      throw new TypeError(label + '.worldProvenance.evidenceClass is unsupported');
+    }
+    const evidenceRef = strategicText(row.evidenceRef, label + '.worldProvenance.evidenceRef');
+    const knownnessSha256 = row.knownnessSha256 === null
+      ? null : strategicDigest(row.knownnessSha256, label + '.worldProvenance.knownnessSha256');
+    const provider = strategicIdentity(row.beliefProviderIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      label + '.worldProvenance.beliefProviderIdentity');
+    const sourcePoint = row.decisionPointIdentity;
+    strategicExactKeys(sourcePoint, [
+      'schema', 'actorId', 'side', 'decisionCursor',
+      'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+    ], label + '.worldProvenance.decisionPointIdentity');
+    if (stableSerialize(sourcePoint) !== stableSerialize(decisionPointIdentity)
+        || stableSerialize(strategicDecisionCursor(sourcePoint.decisionCursor,
+          label + '.worldProvenance.decisionPointIdentity.decisionCursor'))
+          !== stableSerialize(decisionPointIdentity.decisionCursor)) {
+      failStrategicR824ReceiptBinding(label + ' source world provenance does not bind the active root decision/cursor');
+    }
+    strategicDigest(row.scenarioSha256, label + '.worldProvenance.scenarioSha256');
+    if (row.source === 'synthetic_r173_test_scenario') {
+      if (row.status !== 'synthetic_test_only'
+          || row.knownnessSha256 !== null
+          || row.evidenceClass !== 'simulator_assumption'
+          || !evidenceRef.startsWith('fixture://')
+          || row.scenarioMaterializationIdentity !== null) {
+        failStrategicR824ReceiptBinding(label + ' synthetic world provenance must remain explicitly fixture-only without source knownness/materialization');
+      }
+    } else if (row.source === 'opponent_runtime_state_belief_r823') {
+      if (row.status !== 'source_world_materialized_for_r173' || knownnessSha256 === null) {
+        failStrategicR824ReceiptBinding(label + ' source-backed world provenance lacks an authenticated source-knownness/materialization status');
+      }
+      const materialization = row.scenarioMaterializationIdentity;
+      strategicExactKeys(materialization, [
+        'schema', 'id', 'version', 'configSha256', 'sourceSha256',
+        'matchId', 'worldId', 'inputWorldStateSha256', 'scenarioSha256'
+      ], label + '.worldProvenance.scenarioMaterializationIdentity');
+      if (materialization.schema !== 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1'
+          || String(materialization.matchId).trim() === ''
+          || materialization.worldId !== worldId
+          || strategicDigest(materialization.inputWorldStateSha256,
+            label + '.worldProvenance.scenarioMaterializationIdentity.inputWorldStateSha256')
+            !== worldStateSha256
+          || strategicDigest(materialization.scenarioSha256,
+            label + '.worldProvenance.scenarioMaterializationIdentity.scenarioSha256')
+            !== row.scenarioSha256) {
+        failStrategicR824ReceiptBinding(label + ' scenario materialization identity is not bound to this source world');
+      }
+      strategicText(materialization.id, label + '.worldProvenance.scenarioMaterializationIdentity.id');
+      strategicText(materialization.version, label + '.worldProvenance.scenarioMaterializationIdentity.version');
+      strategicDigest(materialization.configSha256, label + '.worldProvenance.scenarioMaterializationIdentity.configSha256');
+      strategicDigest(materialization.sourceSha256, label + '.worldProvenance.scenarioMaterializationIdentity.sourceSha256');
+    } else {
+      throw new TypeError(label + '.worldProvenance source kind is unsupported');
+    }
+    if (strategicIdentityKey(provider) !== strategicIdentityKey(beliefProviderIdentity)) {
+      failStrategicR824ReceiptBinding(label + ' world belief provider differs from the producer-level provider identity');
+    }
+    worldProvenance.set(worldId, Object.freeze({
+      source: row.source,
+      worldId,
+      worldStateSha256,
+      knownnessSha256,
+      evidenceClass: row.evidenceClass,
+      evidenceRef,
+      evidenceSha256,
+      beliefProviderIdentity: Object.freeze(provider),
+      decisionPointIdentity: sourcePoint,
+      decisionCursor: sourcePoint.decisionCursor,
+      scenarioMaterializationIdentity: row.scenarioMaterializationIdentity
+    }));
+  }
+  return Object.freeze({
+    simulatorIdentity: Object.freeze(simulatorIdentity),
+    utilityEvaluatorIdentity: Object.freeze(utilityEvaluatorIdentity),
+    beliefProviderIdentity: Object.freeze(beliefProviderIdentity),
+    rolloutConfiguration: diagnostics.rolloutConfiguration,
+    rolloutConfigurationSha256,
+    worldProvenance
+  });
+}
+
+function failStrategicR824Schedule(message) {
+  const error = new Error(message);
+  error.code = 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID';
+  throw error;
+}
+
+/**
+ * Assemble the original in-process R824 page results into one complete
+ * world × policy evaluation. Receipt objects are never cloned or serialized:
+ * their WeakMap issuance capability must survive from the producer module to
+ * the final Strategic Move planner call.
+ */
+function assembleStrategicMovePolicyWorldEvaluationPages({
+  pages, decisionPointIdentity, verifiedRootActions, receiptIssuer
+} = {}) {
+  if (!Array.isArray(pages) || pages.length < 1 || pages.length > 1024) {
+    throw new TypeError('R824 pages must contain from 1 through 1024 producer results');
+  }
+  if (!receiptIssuer
+      || typeof receiptIssuer.isSimulatorCreatedContinuationReceipt !== 'function'
+      || typeof receiptIssuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
+    const error = new Error('the exact loaded R824 producer module is required to assemble same-process continuation receipts');
+    error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
+    throw error;
+  }
+  const point = decisionPointIdentity;
+  strategicExactKeys(point, [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ], 'decisionPointIdentity');
+  if (!Array.isArray(verifiedRootActions)
+      || verifiedRootActions.length !== point.candidateCount) {
+    throw new TypeError('verifiedRootActions must be the exact ordered root candidate set');
+  }
+  const verifiedCandidateSetSha256 = sha256Hex(
+    verifiedRootActions.map(action => normalizeAction(action, point.actorId))
+  );
+  if (verifiedCandidateSetSha256 !== point.candidateSetSha256) {
+    const error = new Error('verified root candidate actions do not reproduce the supplied decision-point candidate-set digest');
+    error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+    throw error;
+  }
+  const pointKey = stableSerialize(point);
+  let expectedCellCount = null;
+  let scheduleSha256 = null;
+  let expectedStartIndex = 0;
+  let previousCursor = null;
+  let finalScheduleExhausted = false;
+  let previousInventoryKey = null;
+  let producerIdentityKey = null;
+  let baseDiagnostics = null;
+  let baseProducerContext = null;
+  const allCells = [];
+  const allPageDiagnostics = [];
+  const seenCellKeys = new Set();
+  const policyByKey = new Map();
+  let worldInventory = null;
+  let globalWorldProvenance = null;
+
+  const scheduleSchema = 'veyra.r824.opponent_policy_ensemble_schedule_cursor.v1';
+  for (let pageIndex = 0; pageIndex < pages.length; pageIndex += 1) {
+    const page = pages[pageIndex];
+    strategicExactKeys(page, ['evaluation', 'diagnostics'],
+      'pages[' + pageIndex + ']');
+    const evaluation = page.evaluation;
+    const diagnostics = page.diagnostics;
+    strategicExactKeys(evaluation, [
+      'schema', 'decisionPoint', 'worldInventory', 'coverage',
+      'continuationReceiptCoverage', 'worldCells'
+    ], 'pages[' + pageIndex + '].evaluation');
+    if (evaluation.schema !== STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA
+        || stableSerialize(evaluation.decisionPoint) !== pointKey) {
+      failStrategicR824Schedule('every R824 page must use the exact same R558 v3 root decision point');
+    }
+    if (!Array.isArray(evaluation.worldCells)
+        || !Array.isArray(diagnostics?.performance?.schedule)
+          && (!diagnostics?.performance || typeof diagnostics.performance !== 'object')) {
+      failStrategicR824Schedule('each R824 page must retain its world cells and scheduler diagnostics');
+    }
+    const schedule = diagnostics.performance.schedule;
+    strategicExactKeys(schedule, [
+      'schema', 'scheduleSha256', 'startIndex', 'nextIndex',
+      'expectedCellCount', 'scheduledCellCount', 'attemptedCellCount',
+      'retryCellCount', 'newCellCount', 'branchBudgetLimit', 'branchBudgetUsed',
+      'branchBudgetDeferredCellCount', 'pendingCellKeys', 'nextCursor', 'exhausted'
+    ], 'pages[' + pageIndex + '].diagnostics.performance.schedule');
+    if (schedule.schema !== scheduleSchema
+        || !/^[a-f0-9]{64}$/i.test(schedule.scheduleSha256 || '')
+        || !Number.isSafeInteger(schedule.startIndex) || schedule.startIndex < 0
+        || !Number.isSafeInteger(schedule.nextIndex) || schedule.nextIndex < schedule.startIndex
+        || !Number.isSafeInteger(schedule.expectedCellCount) || schedule.expectedCellCount < 4
+        || !Number.isSafeInteger(schedule.scheduledCellCount) || schedule.scheduledCellCount < 0
+        || !Number.isSafeInteger(schedule.attemptedCellCount) || schedule.attemptedCellCount < 0
+        || !Number.isSafeInteger(schedule.retryCellCount) || schedule.retryCellCount < 0
+        || !Number.isSafeInteger(schedule.newCellCount) || schedule.newCellCount < 0
+        || !Number.isSafeInteger(schedule.branchBudgetLimit) || schedule.branchBudgetLimit < 0
+        || !Number.isSafeInteger(schedule.branchBudgetUsed) || schedule.branchBudgetUsed < 0
+        || !Number.isSafeInteger(schedule.branchBudgetDeferredCellCount) || schedule.branchBudgetDeferredCellCount < 0
+        || schedule.scheduledCellCount !== schedule.retryCellCount + schedule.newCellCount
+        || schedule.attemptedCellCount + schedule.branchBudgetDeferredCellCount !== schedule.scheduledCellCount
+        || schedule.nextIndex - schedule.startIndex !== schedule.newCellCount
+        || schedule.branchBudgetUsed !== schedule.attemptedCellCount * point.candidateCount
+        || schedule.branchBudgetUsed > schedule.branchBudgetLimit
+        || !Array.isArray(schedule.pendingCellKeys)
+        || schedule.pendingCellKeys.some(key => typeof key !== 'string' || !key.trim())
+        || new Set(schedule.pendingCellKeys).size !== schedule.pendingCellKeys.length
+        || schedule.branchBudgetDeferredCellCount > schedule.pendingCellKeys.length
+        || typeof schedule.exhausted !== 'boolean') {
+      failStrategicR824Schedule('page ' + pageIndex + ' has invalid R824 scheduler counters or cursor metadata');
+    }
+    const workload = diagnostics.performance.workload;
+    if (!workload || typeof workload !== 'object'
+        || workload.expectedCellCount !== schedule.expectedCellCount
+        || workload.scheduledCellCount !== schedule.scheduledCellCount
+        || workload.completedCellCount + workload.omittedCellCount !== schedule.attemptedCellCount
+        || workload.branchBudgetLimit !== schedule.branchBudgetLimit
+        || workload.branchBudgetUsed !== schedule.branchBudgetUsed
+        || workload.branchBudgetDeferredCellCount !== schedule.branchBudgetDeferredCellCount) {
+      failStrategicR824Schedule('page ' + pageIndex + ' schedule counters do not reconcile with producer workload diagnostics');
+    }
+    if (pageIndex === 0) {
+      if (schedule.startIndex !== 0 || schedule.retryCellCount !== 0) {
+        failStrategicR824Schedule('the first R824 page must start at schedule index zero without retries');
+      }
+      scheduleSha256 = schedule.scheduleSha256;
+      expectedCellCount = schedule.expectedCellCount;
+      worldInventory = evaluation.worldInventory;
+      previousInventoryKey = stableSerialize(worldInventory);
+      baseDiagnostics = diagnostics;
+      const checkedDiagnostics = validateStrategicR824ProducerDiagnostics(
+        diagnostics, point
+      );
+      globalWorldProvenance = checkedDiagnostics.worldProvenance;
+      baseProducerContext = {
+        simulatorIdentity: checkedDiagnostics.simulatorIdentity,
+        utilityEvaluatorIdentity: checkedDiagnostics.utilityEvaluatorIdentity,
+        beliefProviderIdentity: checkedDiagnostics.beliefProviderIdentity,
+        rolloutConfiguration: checkedDiagnostics.rolloutConfiguration,
+        rolloutConfigurationSha256: checkedDiagnostics.rolloutConfigurationSha256,
+        legalActionProviderIdentity: diagnostics.legalActionProviderIdentity,
+        worldProvenance: diagnostics.worldProvenance
+      };
+      producerIdentityKey = stableSerialize(baseProducerContext);
+    } else {
+      if (schedule.scheduleSha256 !== scheduleSha256
+          || schedule.expectedCellCount !== expectedCellCount
+          || schedule.startIndex !== expectedStartIndex
+          || stableSerialize(evaluation.worldInventory) !== previousInventoryKey) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' does not resume the exact preceding schedule/inventory checkpoint');
+      }
+      const checkedDiagnostics = validateStrategicR824ProducerDiagnostics(
+        diagnostics, point
+      );
+      const context = {
+        simulatorIdentity: checkedDiagnostics.simulatorIdentity,
+        utilityEvaluatorIdentity: checkedDiagnostics.utilityEvaluatorIdentity,
+        beliefProviderIdentity: checkedDiagnostics.beliefProviderIdentity,
+        rolloutConfiguration: checkedDiagnostics.rolloutConfiguration,
+        rolloutConfigurationSha256: checkedDiagnostics.rolloutConfigurationSha256,
+        legalActionProviderIdentity: diagnostics.legalActionProviderIdentity,
+        worldProvenance: diagnostics.worldProvenance
+      };
+      if (stableSerialize(context) !== producerIdentityKey) {
+        failStrategicR824Schedule('R824 pages do not share one exact producer, world provenance and rollout configuration');
+      }
+    }
+    if (schedule.startIndex !== expectedStartIndex) {
+      failStrategicR824Schedule('R824 scheduler pages are out of order or skip a checkpoint');
+    }
+    if (previousCursor) {
+      if (previousCursor.schema !== scheduleSchema
+          || previousCursor.scheduleSha256 !== scheduleSha256
+          || previousCursor.nextIndex !== schedule.startIndex
+          || schedule.retryCellCount > previousCursor.pendingCellKeys.length
+          || (previousCursor.pendingCellKeys.length > 0 && schedule.retryCellCount === 0)
+          || (previousCursor.pendingCellKeys.length === 0 && schedule.retryCellCount !== 0)) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' does not consume the exact preceding resume cursor');
+      }
+    }
+    strategicExactKeys(evaluation.coverage, [
+      'expectedCellCount', 'completedCellCount', 'missingCellKeys', 'gridComplete'
+    ], 'pages[' + pageIndex + '].evaluation.coverage');
+    if (evaluation.coverage.expectedCellCount !== expectedCellCount
+        || evaluation.coverage.completedCellCount !== evaluation.worldCells.length
+        || !Array.isArray(evaluation.coverage.missingCellKeys)
+        || evaluation.coverage.missingCellKeys.some(key => typeof key !== 'string')
+        || new Set(evaluation.coverage.missingCellKeys).size !== evaluation.coverage.missingCellKeys.length
+        || stableSerialize(evaluation.coverage.missingCellKeys.slice().sort())
+          !== stableSerialize(evaluation.coverage.missingCellKeys)
+        || evaluation.coverage.gridComplete !== (evaluation.coverage.missingCellKeys.length === 0)) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' has inconsistent grid coverage metadata');
+    }
+    if (evaluation.worldCells.length > schedule.scheduledCellCount) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' completed more cells than it scheduled');
+    }
+    for (const cell of evaluation.worldCells) {
+      const policy = strategicIdentity(cell.opponentPolicyIdentity,
+        ['id', 'version', 'configSha256'], 'pages[' + pageIndex + '].worldCell.opponentPolicyIdentity');
+      const cellKey = strategicWorldCellKey(cell.worldId, policy);
+      if (seenCellKeys.has(cellKey)) {
+        failStrategicR824Schedule('R824 page assembly contains a duplicate completed world-policy cell');
+      }
+      seenCellKeys.add(cellKey);
+      policyByKey.set(strategicIdentityKey(policy), policy);
+      allCells.push(cell);
+    }
+
+    strategicExactKeys(evaluation.continuationReceiptCoverage, [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount', 'missingReceiptKeys', 'complete'
+    ], 'pages[' + pageIndex + '].evaluation.continuationReceiptCoverage');
+    const receiptPage = evaluation.continuationReceiptCoverage;
+    const candidateCount = point.candidateCount;
+    const completedReceipts = evaluation.worldCells.length * candidateCount;
+    const omittedPageCells = diagnostics.cells.filter(row => row.status === 'omitted').length;
+    for (const field of [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount'
+    ]) {
+      if (!Number.isSafeInteger(receiptPage[field]) || receiptPage[field] < 0) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' has invalid continuation receipt counters');
+      }
+    }
+    if (receiptPage.expectedReceiptCount !== expectedCellCount * candidateCount
+        || receiptPage.completedCellReceiptCount !== completedReceipts
+        || receiptPage.scheduledReceiptCount !== schedule.scheduledCellCount * candidateCount
+        || receiptPage.omittedCellReceiptCount !== omittedPageCells * candidateCount
+        || receiptPage.scheduledReceiptCount
+          !== receiptPage.completedCellReceiptCount + receiptPage.omittedCellReceiptCount
+        || receiptPage.notScheduledReceiptCount
+          !== (expectedCellCount - schedule.scheduledCellCount) * candidateCount
+        || receiptPage.issuedReceiptCount + receiptPage.unavailableReceiptCount !== completedReceipts
+        || !Array.isArray(receiptPage.missingReceiptKeys)
+        || receiptPage.missingReceiptKeys.length !== receiptPage.unavailableReceiptCount
+        || new Set(receiptPage.missingReceiptKeys).size !== receiptPage.missingReceiptKeys.length
+        || stableSerialize(receiptPage.missingReceiptKeys.slice().sort())
+          !== stableSerialize(receiptPage.missingReceiptKeys)
+        || receiptPage.complete !== (receiptPage.issuedReceiptCount === receiptPage.expectedReceiptCount)) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' continuation receipt coverage does not reconcile');
+    }
+    if (!Array.isArray(diagnostics.cells)
+        || diagnostics.cells.length !== schedule.scheduledCellCount
+        || diagnostics.cells.filter(row => row.status === 'complete').length
+          !== evaluation.worldCells.length
+        || omittedPageCells !== schedule.scheduledCellCount - evaluation.worldCells.length) {
+      failStrategicR824Schedule('R824 page ' + pageIndex + ' scheduler diagnostics do not reconcile to completed/omitted cells');
+    }
+    allPageDiagnostics.push({
+      schedule,
+      workload: diagnostics.performance.workload ?? null,
+      latencyMs: diagnostics.performance.latencyMs ?? null,
+      throughput: diagnostics.performance.throughput ?? null,
+      resources: diagnostics.performance.resources ?? null,
+      cells: diagnostics.cells
+    });
+    expectedStartIndex = schedule.nextIndex;
+    previousCursor = schedule.nextCursor;
+    if (schedule.nextCursor == null) {
+      if (schedule.exhausted !== true
+          || schedule.pendingCellKeys.length !== 0
+          || schedule.nextIndex !== expectedCellCount
+          || pageIndex !== pages.length - 1) {
+        failStrategicR824Schedule('R824 schedule ended early or contains pages after exhaustion');
+      }
+      finalScheduleExhausted = true;
+    } else {
+      if (schedule.exhausted !== false) {
+        failStrategicR824Schedule('R824 page with a resume cursor cannot be marked exhausted');
+      }
+      strategicExactKeys(schedule.nextCursor, [
+        'schema', 'scheduleSha256', 'nextIndex', 'pendingCellKeys', 'checkpointSha256'
+      ], 'pages[' + pageIndex + '].diagnostics.performance.schedule.nextCursor');
+      const cursorPayload = {
+        schema: scheduleSchema,
+        scheduleSha256: schedule.nextCursor.scheduleSha256,
+        nextIndex: schedule.nextCursor.nextIndex,
+        pendingCellKeys: schedule.nextCursor.pendingCellKeys
+      };
+      if (schedule.nextCursor.schema !== scheduleSchema
+          || schedule.nextCursor.scheduleSha256 !== scheduleSha256
+          || schedule.nextCursor.nextIndex !== schedule.nextIndex
+          || !Array.isArray(schedule.nextCursor.pendingCellKeys)
+          || stableSerialize(schedule.nextCursor.pendingCellKeys) !== stableSerialize(schedule.pendingCellKeys)
+          || schedule.nextCursor.checkpointSha256 !== strategicR173HashJson(cursorPayload)) {
+        failStrategicR824Schedule('R824 page ' + pageIndex + ' contains an invalid resume checkpoint');
+      }
+    }
+  }
+  if (!finalScheduleExhausted || previousCursor !== null
+      || expectedStartIndex !== expectedCellCount) {
+    failStrategicR824Schedule('R824 page sequence ended before the scheduler exhausted its complete world-policy inventory');
+  }
+
+  const worlds = [...globalWorldProvenance.values()];
+  const policies = [...policyByKey.values()];
+  const computedCellKeys = new Set();
+  for (const world of worlds) {
+    for (const policy of policies) computedCellKeys.add(strategicWorldCellKey(world.worldId, policy));
+  }
+  if (computedCellKeys.size !== expectedCellCount || allCells.length !== expectedCellCount
+      || [...computedCellKeys].some(key => !seenCellKeys.has(key))) {
+    failStrategicR824Schedule('R824 pages did not assemble a complete, duplicate-free state-world × policy grid');
+  }
+  const candidateCount = point.candidateCount;
+  const missingReceiptKeys = [];
+  let issuedReceiptCount = 0;
+  let unavailableReceiptCount = 0;
+  for (const cell of allCells) {
+    const policy = cell.opponentPolicyIdentity;
+    for (const outcome of cell.candidateOutcomes) {
+      if (outcome.continuationReceiptStatus === 'issued') {
+        if (!receiptIssuer.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt)) {
+          const error = new Error('assembled R824 pages contain a copied or non-issued receipt object');
+          error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
+          throw error;
+        }
+        issuedReceiptCount += 1;
+      } else if (outcome.continuationReceiptStatus === 'unavailable') {
+        if (outcome.continuationReceipt != null
+            || typeof outcome.continuationReceiptUnavailableReason !== 'string'
+            || !outcome.continuationReceiptUnavailableReason.trim()) {
+          failStrategicR824Schedule('assembled R824 page has malformed unavailable receipt disposition');
+        }
+        unavailableReceiptCount += 1;
+        missingReceiptKeys.push(JSON.stringify([
+          cell.worldId, policy.id, policy.version, policy.configSha256,
+          outcome.candidateHandle, outcome.continuationReceiptUnavailableReason
+        ]));
+      } else {
+        failStrategicR824Schedule('assembled R824 candidate outcome has no explicit receipt disposition');
+      }
+    }
+  }
+  missingReceiptKeys.sort();
+  const totalReceiptCount = expectedCellCount * candidateCount;
+  if (issuedReceiptCount + unavailableReceiptCount !== totalReceiptCount) {
+    failStrategicR824Schedule('assembled R824 receipt dispositions do not cover every world-policy candidate');
+  }
+  const evaluation = {
+    schema: STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
+    decisionPoint: pages[0].evaluation.decisionPoint,
+    worldInventory,
+    coverage: {
+      expectedCellCount,
+      completedCellCount: allCells.length,
+      missingCellKeys: [],
+      gridComplete: true
+    },
+    continuationReceiptCoverage: {
+      expectedReceiptCount: totalReceiptCount,
+      scheduledReceiptCount: totalReceiptCount,
+      completedCellReceiptCount: totalReceiptCount,
+      issuedReceiptCount,
+      unavailableReceiptCount,
+      omittedCellReceiptCount: 0,
+      notScheduledReceiptCount: 0,
+      missingReceiptKeys,
+      complete: issuedReceiptCount === totalReceiptCount
+    },
+    worldCells: allCells
+  };
+  const diagnostics = {
+    ...baseDiagnostics,
+    performance: {
+      schedule: allPageDiagnostics[allPageDiagnostics.length - 1].schedule,
+      pageCount: allPageDiagnostics.length,
+      pageWorkloads: allPageDiagnostics.map(page => ({
+        schedule: page.schedule,
+        workload: page.workload,
+        latencyMs: page.latencyMs,
+        throughput: page.throughput,
+        resources: page.resources
+      }))
+    },
+    cells: allPageDiagnostics.flatMap(page => page.cells)
+  };
+  const assembled = { evaluation, diagnostics, receiptIssuer };
+  // Full source/evidence/receipt binding and candidate ranking run once in
+  // chooseStrategicMove/evaluateStrategicMoveAcrossPolicyWorlds. Running the
+  // planner here and discarding its result would repeat the O(cells × candidates)
+  // receipt validation and ranking work immediately before the decision.
+  return assembled;
+}
+
+function evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions,
+  receiptIssuer = null, candidateContinuationWprEvaluator = null
+} = {}) {
+  if (candidateContinuationWprEvaluator !== null
+      && typeof candidateContinuationWprEvaluator !== 'function') {
+    throw new TypeError('candidateContinuationWprEvaluator must be an injected synchronous WPR evaluator function');
+  }
+  const isReceiptV3 = evaluation?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA;
+  strategicExactKeys(evaluation,
+    isReceiptV3
+      ? ['schema', 'decisionPoint', 'worldInventory', 'coverage',
+        'continuationReceiptCoverage', 'worldCells']
+      : ['schema', 'decisionPoint', 'worldInventory', 'coverage', 'worldCells'],
+    'multiWorldEvaluation');
+  if (evaluation.schema !== STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA
+      && !isReceiptV3) {
+    throw new TypeError('multiWorldEvaluation schema is unsupported');
+  }
+  if (!decisionPointIdentity || typeof decisionPointIdentity !== 'object') {
+    throw new TypeError('the verified live decision-point identity is required');
+  }
+  strategicExactKeys(evaluation.decisionPoint,
+    ['schema', 'actorId', 'side', 'decisionCursor', 'rootStateSha256', 'candidateSetSha256', 'candidateCount'],
+    'multiWorldEvaluation.decisionPoint');
+  const point = evaluation.decisionPoint;
+  if (point.schema !== STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+      || point.actorId !== decisionPointIdentity.actorId
+      || point.side !== decisionPointIdentity.side
+      || point.rootStateSha256 !== decisionPointIdentity.rootStateSha256
+      || point.candidateSetSha256 !== decisionPointIdentity.candidateSetSha256
+      || point.candidateCount !== decisionPointIdentity.candidateCount
+      || stableSerialize(strategicDecisionCursor(point.decisionCursor, 'multiWorldEvaluation.decisionPoint.decisionCursor'))
+        !== stableSerialize(decisionPointIdentity.decisionCursor)) {
+    const error = new Error('multi-world evaluation does not bind the exact live actor, root state, exclusive cursor and ordered legal candidate set');
+    error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+    throw error;
+  }
+  if (!Number.isSafeInteger(point.candidateCount) || point.candidateCount < 1 || point.candidateCount > 512) {
+    throw new TypeError('multiWorldEvaluation.decisionPoint.candidateCount must be an integer in [1,512]');
+  }
+  const v3ClaimsIssuedContinuationReceipts = isReceiptV3
+    && Number.isSafeInteger(evaluation.continuationReceiptCoverage?.issuedReceiptCount)
+    && evaluation.continuationReceiptCoverage.issuedReceiptCount > 0;
+  const v3CarriesContinuationReceipt = isReceiptV3
+    && Array.isArray(evaluation.worldCells)
+    && evaluation.worldCells.some(cell => Array.isArray(cell?.candidateOutcomes)
+      && cell.candidateOutcomes.some(outcome =>
+        outcome?.continuationReceipt !== null && outcome?.continuationReceipt !== undefined));
+  // Diagnostic v3 grids can legitimately report only unavailable receipts and
+  // remain useful for terminal-utility ranking. Bind the exact candidate array
+  // whenever a real receipt is present or the coverage envelope claims one.
+  if (isReceiptV3 && (v3ClaimsIssuedContinuationReceipts || v3CarriesContinuationReceipt)) {
+    if (!Array.isArray(verifiedRootActions)
+        || verifiedRootActions.length !== point.candidateCount) {
+      const error = new Error('R558 v3 receipt validation requires the exact caller-supplied ordered root candidate set');
+      error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+      throw error;
+    }
+    const verifiedCandidateSetSha256 = sha256Hex(
+      verifiedRootActions.map(action => normalizeAction(action, point.actorId))
+    );
+    if (verifiedCandidateSetSha256 !== point.candidateSetSha256) {
+      const error = new Error('verified root candidate actions do not reproduce the supplied decision-point candidate-set digest');
+      error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+      throw error;
+    }
+  }
+
+  strategicExactKeys(evaluation.worldInventory,
+    evaluation.worldInventory?.complete === true
+      ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256'] : ['complete'],
+    'multiWorldEvaluation.worldInventory');
+  if (typeof evaluation.worldInventory.complete !== 'boolean') {
+    throw new TypeError('multiWorldEvaluation.worldInventory.complete must be explicit');
+  }
+  if (evaluation.worldInventory.complete) {
+    strategicText(evaluation.worldInventory.completenessEvidenceRef,
+      'multiWorldEvaluation.worldInventory.completenessEvidenceRef');
+    strategicDigest(evaluation.worldInventory.completenessEvidenceSha256,
+      'multiWorldEvaluation.worldInventory.completenessEvidenceSha256');
+  }
+
+  strategicExactKeys(evaluation.coverage,
+    ['expectedCellCount', 'completedCellCount', 'missingCellKeys', 'gridComplete'],
+    'multiWorldEvaluation.coverage');
+  if (!Array.isArray(evaluation.worldCells) || evaluation.worldCells.length < 2) {
+    throw new TypeError('multiWorldEvaluation.worldCells must contain at least two evaluated cells');
+  }
+  let receiptCoverage = null;
+  const receiptContext = isReceiptV3
+    ? validateStrategicR824ProducerDiagnostics(producerDiagnostics, point)
+    : null;
+  if (isReceiptV3) {
+    strategicExactKeys(evaluation.continuationReceiptCoverage, [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount', 'missingReceiptKeys', 'complete'
+    ], 'multiWorldEvaluation.continuationReceiptCoverage');
+    receiptCoverage = evaluation.continuationReceiptCoverage;
+    for (const field of [
+      'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
+      'issuedReceiptCount', 'unavailableReceiptCount', 'omittedCellReceiptCount',
+      'notScheduledReceiptCount'
+    ]) {
+      if (!Number.isSafeInteger(receiptCoverage[field]) || receiptCoverage[field] < 0) {
+        throw new TypeError(`multiWorldEvaluation.continuationReceiptCoverage.${field} must be a nonnegative safe integer`);
+      }
+    }
+    if (typeof receiptCoverage.complete !== 'boolean'
+        || !Array.isArray(receiptCoverage.missingReceiptKeys)
+        || receiptCoverage.missingReceiptKeys.some(value => typeof value !== 'string' || !value.trim())
+        || new Set(receiptCoverage.missingReceiptKeys).size !== receiptCoverage.missingReceiptKeys.length
+        || stableSerialize(receiptCoverage.missingReceiptKeys.slice().sort())
+          !== stableSerialize(receiptCoverage.missingReceiptKeys)) {
+      throw new TypeError('multiWorldEvaluation continuation receipt coverage keys/status are malformed');
+    }
+    const expectedReceiptCount = evaluation.coverage.expectedCellCount * evaluation.decisionPoint.candidateCount;
+    const completedCellReceiptCount = evaluation.coverage.completedCellCount
+      * evaluation.decisionPoint.candidateCount;
+    if (receiptCoverage.expectedReceiptCount !== expectedReceiptCount
+        || receiptCoverage.completedCellReceiptCount !== completedCellReceiptCount
+        || receiptCoverage.scheduledReceiptCount
+          !== receiptCoverage.completedCellReceiptCount + receiptCoverage.omittedCellReceiptCount
+        || receiptCoverage.expectedReceiptCount
+          !== receiptCoverage.scheduledReceiptCount + receiptCoverage.notScheduledReceiptCount
+        || receiptCoverage.issuedReceiptCount + receiptCoverage.unavailableReceiptCount
+          !== receiptCoverage.completedCellReceiptCount
+        || receiptCoverage.missingReceiptKeys.length !== receiptCoverage.unavailableReceiptCount
+        || receiptCoverage.complete
+          !== (receiptCoverage.issuedReceiptCount === receiptCoverage.expectedReceiptCount)) {
+      throw new Error('multiWorldEvaluation continuation receipt coverage does not reconcile to the world-policy candidate grid');
+    }
+  }
+  if (evaluation.worldCells.length > 256
+      || evaluation.worldCells.length * point.candidateCount > 131072) {
+    const error = new RangeError('multi-world planner work exceeds the 256-cell / 131072 candidate-outcome bound');
+    error.code = 'STRATEGIC_MULTI_WORLD_WORK_BUDGET_EXCEEDED';
+    throw error;
+  }
+  const cursorKey = stableSerialize(decisionPointIdentity.decisionCursor);
+  const cells = [];
+  const observedMissingReceiptKeys = [];
+  const candidateContinuationWprRows = [];
+  const cellKeys = new Set();
+  const worldById = new Map();
+  const policies = new Map();
+  let simulatorIdentity = null;
+  let beliefProviderIdentity = null;
+  let utilityEvaluatorIdentity = null;
+  let horizonPlies = null;
+
+  for (let index = 0; index < evaluation.worldCells.length; index += 1) {
+    const cell = evaluation.worldCells[index];
+    strategicExactKeys(cell, [
+      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef', 'evidenceSha256', 'knownnessSha256',
+      'beliefProviderIdentity', 'decisionCursor', 'opponentPolicyIdentity',
+      'simulatorIdentity', 'utilityEvaluatorIdentity', 'horizonPlies', 'candidateOutcomes'
+    ], `multiWorldEvaluation.worldCells[${index}]`);
+    const worldId = strategicText(cell.worldId, `worldCells[${index}].worldId`);
+    const worldStateSha256 = strategicDigest(cell.worldStateSha256, `worldCells[${index}].worldStateSha256`);
+    if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(cell.evidenceClass)) {
+      throw new TypeError(`worldCells[${index}].evidenceClass is unsupported`);
+    }
+    const evidenceRef = strategicText(cell.evidenceRef, `worldCells[${index}].evidenceRef`);
+    const evidenceSha256 = strategicDigest(cell.evidenceSha256, `worldCells[${index}].evidenceSha256`);
+    const syntheticFixture = cell.evidenceClass === 'simulator_assumption'
+      && evidenceRef.startsWith('fixture://');
+    let knownnessSha256;
+    if (cell.knownnessSha256 === null) {
+      if (!syntheticFixture) {
+        throw new TypeError(`worldCells[${index}].knownnessSha256 may be null only for an explicitly synthetic fixture cell`);
+      }
+      knownnessSha256 = null;
+    } else {
+      if (syntheticFixture) {
+        throw new TypeError(`worldCells[${index}] synthetic fixture must not claim an upstream knownnessSha256`);
+      }
+      knownnessSha256 = strategicDigest(cell.knownnessSha256, `worldCells[${index}].knownnessSha256`);
+    }
+    const cellCursor = strategicDecisionCursor(cell.decisionCursor, `worldCells[${index}].decisionCursor`);
+    if (stableSerialize(cellCursor) !== cursorKey) {
+      throw new Error(`worldCells[${index}] uses a different decision-time cutoff`);
+    }
+    const belief = strategicIdentity(cell.beliefProviderIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'], `worldCells[${index}].beliefProviderIdentity`);
+    const policy = strategicIdentity(cell.opponentPolicyIdentity,
+      ['id', 'version', 'configSha256'], `worldCells[${index}].opponentPolicyIdentity`);
+    const simulator = strategicIdentity(cell.simulatorIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'], `worldCells[${index}].simulatorIdentity`);
+    const evaluator = strategicIdentity(cell.utilityEvaluatorIdentity,
+      ['id', 'version', 'configSha256'], `worldCells[${index}].utilityEvaluatorIdentity`);
+    let sourceWorldProvenance = null;
+    if (isReceiptV3) {
+      sourceWorldProvenance = receiptContext.worldProvenance.get(worldId);
+      if (!sourceWorldProvenance
+          || sourceWorldProvenance.worldStateSha256 !== worldStateSha256
+          || sourceWorldProvenance.knownnessSha256 !== knownnessSha256
+          || sourceWorldProvenance.evidenceClass !== cell.evidenceClass
+          || sourceWorldProvenance.evidenceRef !== evidenceRef
+          || sourceWorldProvenance.evidenceSha256 !== evidenceSha256
+          || strategicIdentityKey(sourceWorldProvenance.beliefProviderIdentity)
+            !== strategicIdentityKey(belief)) {
+        failStrategicR824ReceiptBinding(`worldCells[${index}] evidence/materialization provenance differs from the same R824 producer evaluation`);
+      }
+      if (strategicIdentityKey(receiptContext.simulatorIdentity) !== strategicIdentityKey(simulator)
+          || strategicIdentityKey(receiptContext.utilityEvaluatorIdentity) !== strategicIdentityKey(evaluator)
+          || strategicIdentityKey(receiptContext.beliefProviderIdentity) !== strategicIdentityKey(belief)) {
+        failStrategicR824ReceiptBinding(`worldCells[${index}] simulator/evaluator/belief identity differs from the producer evaluation diagnostics`);
+      }
+    }
+    if (!Number.isSafeInteger(cell.horizonPlies) || cell.horizonPlies < 2 || cell.horizonPlies > 32) {
+      throw new TypeError(`worldCells[${index}].horizonPlies must be an integer in [2,32]`);
+    }
+    if (horizonPlies == null) horizonPlies = cell.horizonPlies;
+    else if (horizonPlies !== cell.horizonPlies) throw new Error('all world-policy cells must use the same continuation horizon');
+    if (simulatorIdentity == null) simulatorIdentity = simulator;
+    else if (strategicIdentityKey(simulatorIdentity) !== strategicIdentityKey(simulator)) {
+      throw new Error('world-policy cells must use one exact simulator identity');
+    }
+    if (beliefProviderIdentity == null) beliefProviderIdentity = belief;
+    else if (strategicIdentityKey(beliefProviderIdentity) !== strategicIdentityKey(belief)) {
+      throw new Error('world-policy cells must use one exact actor-belief provider identity');
+    }
+    if (utilityEvaluatorIdentity == null) utilityEvaluatorIdentity = evaluator;
+    else if (strategicIdentityKey(utilityEvaluatorIdentity) !== strategicIdentityKey(evaluator)) {
+      throw new Error('world-policy cells must use one exact utility-evaluator identity and scale');
+    }
+
+    const previousWorld = worldById.get(worldId);
+    const worldIdentity = { worldStateSha256, evidenceClass: cell.evidenceClass, evidenceRef,
+      evidenceSha256, knownnessSha256, beliefProviderIdentity: belief };
+    if (previousWorld && strategicIdentityKey(previousWorld) !== strategicIdentityKey(worldIdentity)) {
+      throw new Error(`world ${worldId} changes state/evidence identity across opponent policies`);
+    }
+    worldById.set(worldId, worldIdentity);
+    const policyKey = strategicIdentityKey(policy);
+    policies.set(policyKey, policy);
+    const cellKey = strategicWorldCellKey(worldId, policy);
+    if (cellKeys.has(cellKey)) throw new Error(`duplicate world-policy cell: ${worldId}/${policy.id}`);
+    cellKeys.add(cellKey);
+
+    if (!Array.isArray(cell.candidateOutcomes) || cell.candidateOutcomes.length !== point.candidateCount) {
+      throw new Error(`world-policy cell ${worldId}/${policy.id} does not cover every root candidate`);
+    }
+    // Candidate handles are the stable numeric indices from the verified root
+    // set. Store only the utility after validating the complete terminal receipt;
+    // a Map of objects per cell is unnecessary for downstream aggregation.
+    const candidateUtilities = new Float64Array(point.candidateCount);
+    const candidateSeen = new Uint8Array(point.candidateCount);
+    for (let rowIndex = 0; rowIndex < cell.candidateOutcomes.length; rowIndex += 1) {
+      const outcome = cell.candidateOutcomes[rowIndex];
+      if (isReceiptV3) {
+        const receiptOutcomeFields = [
+          'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+          'finalStateSha256', 'trajectorySha256', 'continuationReceipt',
+          'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
+        ];
+        const receiptOutcomeFieldsWithTerminal = receiptOutcomeFields.concat('terminalOutcome');
+        const actualOutcomeFields = Object.keys(outcome).sort().join('|');
+        if (actualOutcomeFields !== receiptOutcomeFields.slice().sort().join('|')
+            && actualOutcomeFields !== receiptOutcomeFieldsWithTerminal.slice().sort().join('|')) {
+          throw new TypeError(`worldCells[${index}].candidateOutcomes[${rowIndex}] has an unsupported R824 outcome shape`);
+        }
+      } else {
+        strategicExactKeys(outcome, [
+          'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+          'finalStateSha256', 'trajectorySha256'
+        ], `worldCells[${index}].candidateOutcomes[${rowIndex}]`);
+      }
+      const handle = strategicText(outcome.candidateHandle, 'candidateOutcomes.candidateHandle');
+      const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
+      const candidateIndex = handleMatch ? Number(handleMatch[1]) : -1;
+      if (!Number.isSafeInteger(candidateIndex) || candidateIndex < 0
+          || candidateIndex >= point.candidateCount || candidateSeen[candidateIndex]) {
+        throw new Error(`world-policy cell ${worldId}/${policy.id} has an unknown or duplicate candidate handle`);
+      }
+      if (typeof outcome.utility !== 'number' || !Number.isFinite(outcome.utility)
+          || (isReceiptV3 && (outcome.utility < 0 || outcome.utility > 1))) {
+        throw new TypeError(`candidate outcome ${handle} utility must be finite${isReceiptV3 ? ' and within [0,1]' : ''}`);
+      }
+      if (outcome.complete !== true || typeof outcome.terminal !== 'boolean'
+          || (isReceiptV3 && outcome.terminal !== true)
+          || !Number.isSafeInteger(outcome.completedPlies) || outcome.completedPlies < 1
+          || outcome.completedPlies > cell.horizonPlies
+          || (!outcome.terminal && outcome.completedPlies !== cell.horizonPlies)) {
+        throw new Error(`candidate outcome ${handle} is incomplete for its declared horizon`);
+      }
+      strategicDigest(outcome.finalStateSha256, `candidate outcome ${handle}.finalStateSha256`);
+      strategicDigest(outcome.trajectorySha256, `candidate outcome ${handle}.trajectorySha256`);
+      if (isReceiptV3) {
+        if (outcome.continuationReceiptStatus === 'issued' && !outcome.terminalOutcome) {
+          throw new TypeError(`candidate outcome ${handle} is missing the terminal outcome identity required by its R824 receipt`);
+        }
+        if (outcome.terminalOutcome !== undefined) {
+          strategicExactKeys(outcome.terminalOutcome,
+            ['schema', 'rootActorSide', 'winnerSide', 'outcome', 'terminalStateSha256'],
+            `candidate outcome ${handle}.terminalOutcome`);
+          const expectedTerminalClass = outcome.terminalOutcome.winnerSide === 'draw' ? 'draw'
+            : outcome.terminalOutcome.winnerSide === point.side ? 'policy_side_win' : 'opponent_side_win';
+          if (outcome.terminalOutcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
+              || outcome.terminalOutcome.rootActorSide !== point.side
+              || !['ally', 'enemy', 'draw'].includes(outcome.terminalOutcome.winnerSide)
+              || outcome.terminalOutcome.outcome !== expectedTerminalClass
+              || outcome.terminalOutcome.terminalStateSha256 !== outcome.finalStateSha256) {
+            throw new TypeError(`candidate outcome ${handle} has a malformed or root-unbound terminal outcome identity`);
+          }
+        }
+      }
+      if (isReceiptV3) {
+        if (outcome.continuationReceiptStatus === 'issued') {
+          if (!outcome.continuationReceipt || typeof outcome.continuationReceipt !== 'object'
+              || Array.isArray(outcome.continuationReceipt)
+              || outcome.continuationReceiptUnavailableReason !== null
+              || outcome.continuationReceipt.schema !== STRATEGIC_R824_CONTINUATION_RECEIPT_SCHEMA) {
+            throw new TypeError(`candidate outcome ${handle} has an invalid issued R824 receipt disposition`);
+          }
+          if (!Array.isArray(verifiedRootActions)
+              || verifiedRootActions.length !== point.candidateCount
+              || !verifiedRootActions[candidateIndex]
+              || typeof verifiedRootActions[candidateIndex] !== 'object') {
+            throw new TypeError('R558 v3 receipt validation requires the exact caller-supplied ordered root candidate set');
+          }
+          const rootAction = verifiedRootActions[candidateIndex];
+          const rootActionExecutionKey = strategicR173ActionExecutionKey(rootAction);
+          // This digest is computed from the caller-owned, ordered verified
+          // candidate array. Never source the expected value from the receipt.
+          const verifiedRootActionSha256 = strategicR173HashJson(rootAction);
+          const receipt = outcome.continuationReceipt;
+          const continuation = receipt.continuation;
+          const rootCandidate = receipt.rootCandidate;
+          const receiptRootAction = rootCandidate?.action;
+          const rootExecutionEvent = rootCandidate?.executionEvent;
+          const receiptRootActionSha256 = receiptRootAction
+            ? strategicR173HashJson(receiptRootAction) : null;
+          const receiptRootActionExecutionKey = receiptRootAction
+            ? strategicR173ActionExecutionKey(receiptRootAction) : null;
+          if (!receiptIssuer
+              || typeof receiptIssuer.isSimulatorCreatedContinuationReceipt !== 'function'
+              || typeof receiptIssuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
+            const error = new Error('the original loaded R824 producer module must be supplied in-process to validate issued receipts');
+            error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
+            throw error;
+          }
+          if (!receiptIssuer.isSimulatorCreatedContinuationReceipt(receipt)) {
+            const error = new Error('candidate continuation receipt is not the original object issued by this loaded R824 module instance');
+            error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
+            throw error;
+          }
+          const expectedSourceWorldIdentity = {
+            worldId,
+            worldStateSha256,
+            knownnessSha256,
+            evidenceClass: cell.evidenceClass,
+            evidenceRef,
+            evidenceSha256,
+            beliefProviderIdentity: belief,
+            scenarioMaterializationIdentity: sourceWorldProvenance.scenarioMaterializationIdentity
+          };
+          const receiptRootActionSkill = typeof receiptRootAction?.skill === 'string'
+            ? receiptRootAction.skill : receiptRootAction?.skill?.name;
+          const rootReceiptBindingChecks = {
+            rootCandidatePresent: Boolean(rootCandidate && receiptRootAction),
+            executionEventPresent: Boolean(rootExecutionEvent),
+            actionDigestMatches: receiptRootActionSha256 !== null
+              && rootCandidate.actionSha256 === receiptRootActionSha256,
+            executionKeyMatchesVerifiedCandidate: receiptRootActionExecutionKey !== null
+              && receiptRootActionExecutionKey === rootActionExecutionKey
+              && rootCandidate.executionKey === rootActionExecutionKey,
+            verifiedCandidateDigestMatches: Boolean(rootCandidate?.verifiedRootAction)
+              && rootCandidate.verifiedRootActionSha256 === verifiedRootActionSha256
+              && strategicR173HashJson(rootCandidate.verifiedRootAction) === verifiedRootActionSha256,
+            eventActorMatches: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.actorId === point.actorId,
+            eventActionIdMatchesReceiptAction: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.actionId === String(receiptRootAction?.actionId),
+            eventSkillMatchesReceiptAction: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.skill === String(receiptRootActionSkill),
+            eventTargetMatchesReceiptAction: Boolean(rootExecutionEvent)
+              && rootExecutionEvent.targetId === (receiptRootAction?.targetId == null
+                ? null : String(receiptRootAction.targetId)),
+            eventTypeSupported: Boolean(rootExecutionEvent)
+              && ['attack_action', 'native_action'].includes(rootExecutionEvent.eventType),
+            eventDigestValid: Boolean(rootExecutionEvent)
+              && /^[a-f0-9]{64}$/i.test(rootExecutionEvent.eventSha256 || ''),
+            syntheticScopeMatches: receipt.syntheticOnly
+              === (sourceWorldProvenance.source === 'synthetic_r173_test_scenario'),
+            sameProcessCapabilityOnly: receipt.transferability === 'same_process_capability_only',
+            receiptFrozen: Object.isFrozen(receipt),
+            rootCandidateFrozen: Boolean(rootCandidate) && Object.isFrozen(rootCandidate),
+            sourceWorldFrozen: Object.isFrozen(receipt.sourceWorldIdentity)
+          };
+          const failedRootReceiptChecks = Object.keys(rootReceiptBindingChecks)
+            .filter(key => rootReceiptBindingChecks[key] !== true);
+          if (failedRootReceiptChecks.length) {
+            failStrategicR824ReceiptBinding(
+              `candidate outcome ${handle} root receipt context mismatch: ${failedRootReceiptChecks.join(', ')}`
+            );
+          }
+          if (receipt.rolloutConfigurationSha256 !== receiptContext.rolloutConfigurationSha256
+              || strategicR173HashJson(receipt.rolloutConfiguration) !== receiptContext.rolloutConfigurationSha256
+              || stableSerialize(receipt.rolloutConfiguration)
+                !== stableSerialize(receiptContext.rolloutConfiguration)) {
+            failStrategicR824ReceiptBinding(`candidate outcome ${handle} rollout configuration differs from the same R824 producer evaluation`);
+          }
+          if (!continuation || typeof continuation !== 'object'
+              || continuation.featureCutoff !== 'pre_action_exclusive'
+              || continuation.postDecisionOutcomeIncluded !== false
+              || !continuation.observation || typeof continuation.observation !== 'object'
+              || Array.isArray(continuation.observation)
+              || receipt.rolloutConfigurationSha256 !== strategicR173HashJson(receipt.rolloutConfiguration)
+              || continuation.observationSha256 !== strategicR173HashJson(continuation.observation)
+              || !continuation.cursor || typeof continuation.cursor !== 'object'
+              || stableSerialize(continuation.cursor.rootDecisionCursor)
+                !== stableSerialize(point.decisionCursor)
+              || continuation.cursor.actorId !== point.actorId
+              || continuation.cursor.side !== point.side
+              || !Number.isSafeInteger(continuation.cursor.simulatedActionIndex)
+              || continuation.cursor.simulatedActionIndex < 1
+              || !Number.isSafeInteger(continuation.cursor.exclusiveEventOrder)
+              || continuation.cursor.exclusiveEventOrder < 1
+              || !Number.isSafeInteger(continuation.cursor.sameActorDecisionIndex)
+              || continuation.cursor.sameActorDecisionIndex < 1
+              || !/^[a-f0-9]{64}$/i.test(continuation.stateSha256 || '')
+              || !/^[a-f0-9]{64}$/i.test(continuation.legalCandidateSetSha256 || '')
+              || !Number.isSafeInteger(continuation.legalCandidateCount)
+              || continuation.legalCandidateCount < 1
+              || !Number.isSafeInteger(continuation.prefixEventCount)
+              || continuation.prefixEventCount < 2
+              || continuation.prefixEventCount !== continuation.cursor.exclusiveEventOrder
+              || !/^[a-f0-9]{64}$/i.test(continuation.prefixSha256 || '')) {
+            throw new Error(`candidate outcome ${handle} has an invalid or non-exclusive R824 continuation observation/cursor`);
+          }
+          const continuationCursor = continuation.cursor;
+          strategicExactKeys(continuation, [
+            'decisionPointIdentity', 'cursor', 'stateSha256', 'observationSha256',
+            'observation', 'legalCandidateSetSha256', 'legalCandidateCount',
+            'prefixEventCount', 'prefixSha256', 'featureCutoff', 'postDecisionOutcomeIncluded'
+          ], `candidate outcome ${handle}.continuation`);
+          const continuationPoint = continuation.decisionPointIdentity;
+          strategicExactKeys(continuationPoint, [
+            'schema', 'rootDecisionPointSha256', 'actorId', 'side', 'cursor',
+            'stateSha256', 'observationSha256', 'candidateSetSha256', 'candidateCount'
+          ], `candidate outcome ${handle}.continuation.decisionPointIdentity`);
+          if (continuationPoint.schema !== 'veyra.r824.simulated_continuation_decision_point.v1'
+              || continuationPoint.rootDecisionPointSha256 !== strategicR173HashJson(point)
+              || continuationPoint.actorId !== point.actorId
+              || continuationPoint.side !== point.side
+              || stableSerialize(continuationPoint.cursor) !== stableSerialize(continuationCursor)
+              || continuationPoint.stateSha256 !== continuation.stateSha256
+              || continuationPoint.observationSha256 !== continuation.observationSha256
+              || continuationPoint.candidateSetSha256 !== continuation.legalCandidateSetSha256
+              || continuationPoint.candidateCount !== continuation.legalCandidateCount) {
+            throw new Error(`candidate outcome ${handle} continuation decision identity does not match its state/observation/cursor/candidate-set receipt`);
+          }
+          strategicDecisionCursor(continuationPoint.cursor.rootDecisionCursor,
+            `candidate outcome ${handle}.continuation.rootDecisionCursor`);
+          const expectedContinuationBindings = {
+            candidateHandle: handle,
+            rootActionSha256: receiptRootActionSha256,
+            verifiedRootActionSha256,
+            rootActionExecutionKey,
+            rootCandidateSetIdentity: {
+              candidateSetSha256: point.candidateSetSha256,
+              candidateCount: point.candidateCount
+            },
+            rootDecisionPointIdentity: point,
+            rootDecisionPointSha256: strategicR173HashJson(point),
+            sourceWorldIdentity: expectedSourceWorldIdentity,
+            opponentPolicyIdentity: policy,
+            simulatorIdentity: simulator,
+            rolloutConfiguration: receiptContext.rolloutConfiguration,
+            rolloutConfigurationSha256: receiptContext.rolloutConfigurationSha256,
+            utilityEvaluatorIdentity: evaluator
+          };
+          receiptIssuer.validateSimulatorCreatedContinuationReceipt(receipt, {
+            ...expectedContinuationBindings,
+            rootActionExecutionEventSha256: rootExecutionEvent.eventSha256,
+            sourceWorldId: worldId,
+            sourceWorldStateSha256: worldStateSha256,
+            knownnessSha256,
+            beliefProviderIdentity: belief,
+            scenarioMaterializationIdentity: sourceWorldProvenance.scenarioMaterializationIdentity,
+            trajectorySha256: outcome.trajectorySha256,
+            trajectoryEventCount: receipt.trajectoryEventCount,
+            terminalStateSha256: outcome.finalStateSha256,
+            continuationDecisionPointIdentity: continuationPoint,
+            continuationCursor,
+            continuationStateSha256: continuation.stateSha256,
+            continuationObservationSha256: continuation.observationSha256,
+            continuationObservation: continuation.observation,
+            continuationLegalCandidateSetSha256: continuation.legalCandidateSetSha256,
+            continuationLegalCandidateCount: continuation.legalCandidateCount,
+            continuationPrefixEventCount: continuation.prefixEventCount,
+            continuationPrefixSha256: continuation.prefixSha256,
+            featureCutoff: 'pre_action_exclusive',
+            postDecisionOutcomeIncluded: false
+          });
+          if (strategicR173HashJson(outcome.terminalOutcome)
+              !== strategicR173HashJson(receipt.terminalOutcome)) {
+            failStrategicR824ReceiptBinding(
+              `candidate outcome ${handle} terminalOutcome mirror differs from the authenticated R824 receipt`
+            );
+          }
+          if (candidateContinuationWprEvaluator) {
+            try {
+              const forecast = candidateContinuationWprEvaluator({
+                receipt,
+                expectedBindings: expectedContinuationBindings
+              });
+              if (forecast && typeof forecast.then === 'function') {
+                throw new TypeError('candidateContinuationWprEvaluator must be synchronous');
+              }
+              if (!isRecord(forecast)) {
+                throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
+              }
+              candidateContinuationWprRows.push({
+                candidateHandle: handle,
+                worldId,
+                opponentPolicyIdentity: policy,
+                status: 'available',
+                forecast
+              });
+            } catch (error) {
+              if (error?.code !== 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE') throw error;
+              candidateContinuationWprRows.push({
+                candidateHandle: handle,
+                worldId,
+                opponentPolicyIdentity: policy,
+                status: 'model_unavailable',
+                reasonCode: error.code
+              });
+            }
+          }
+        } else if (outcome.continuationReceiptStatus === 'unavailable') {
+          if (outcome.continuationReceipt !== null
+              || typeof outcome.continuationReceiptUnavailableReason !== 'string'
+              || !outcome.continuationReceiptUnavailableReason.trim()) {
+            throw new TypeError(`candidate outcome ${handle} has an invalid unavailable R824 receipt disposition`);
+          }
+          observedMissingReceiptKeys.push(JSON.stringify([
+            worldId, policy.id, policy.version, policy.configSha256,
+            handle, outcome.continuationReceiptUnavailableReason
+          ]));
+          if (candidateContinuationWprEvaluator) {
+            candidateContinuationWprRows.push({
+              candidateHandle: handle,
+              worldId,
+              opponentPolicyIdentity: policy,
+              status: 'receipt_unavailable',
+              reasonCode: outcome.continuationReceiptUnavailableReason
+            });
+          }
+        } else {
+          throw new TypeError(`candidate outcome ${handle} has an unsupported R824 receipt status`);
+        }
+      }
+      candidateUtilities[candidateIndex] = outcome.utility;
+      candidateSeen[candidateIndex] = 1;
+    }
+    for (let candidateIndex = 0; candidateIndex < point.candidateCount; candidateIndex += 1) {
+      if (candidateSeen[candidateIndex] !== 1) {
+        throw new Error(`world-policy cell ${worldId}/${policy.id} is missing candidate:${candidateIndex}`);
+      }
+    }
+    cells.push({ worldId, policy, candidateUtilities, cellKey });
+  }
+
+  if (worldById.size < 2 || policies.size < 2) {
+    throw new Error('multi-world Strategic Move evaluation requires at least two state worlds and two opponent policies');
+  }
+  const expectedCellCount = worldById.size * policies.size;
+  const missingCellKeys = [];
+  for (const worldId of worldById.keys()) {
+    for (const policy of policies.values()) {
+      const key = strategicWorldCellKey(worldId, policy);
+      if (!cellKeys.has(key)) missingCellKeys.push(key);
+    }
+  }
+  missingCellKeys.sort();
+  const suppliedMissing = evaluation.coverage.missingCellKeys;
+  if (!Array.isArray(suppliedMissing) || suppliedMissing.some(value => typeof value !== 'string')
+      || stableSerialize(suppliedMissing.slice().sort()) !== stableSerialize(missingCellKeys)
+      || evaluation.coverage.expectedCellCount !== expectedCellCount
+      || evaluation.coverage.completedCellCount !== cells.length
+      || evaluation.coverage.gridComplete !== (missingCellKeys.length === 0)) {
+    throw new Error('multiWorldEvaluation coverage receipt does not match the supplied state-world × opponent-policy grid');
+  }
+
+  if (isReceiptV3) {
+    const issued = evaluation.worldCells.reduce((sum, cell) =>
+      sum + cell.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'issued').length, 0);
+    const unavailable = evaluation.worldCells.reduce((sum, cell) =>
+      sum + cell.candidateOutcomes.filter(row => row.continuationReceiptStatus === 'unavailable').length, 0);
+    observedMissingReceiptKeys.sort();
+    if (issued !== receiptCoverage.issuedReceiptCount
+        || unavailable !== receiptCoverage.unavailableReceiptCount
+        || stableSerialize(observedMissingReceiptKeys)
+          !== stableSerialize(receiptCoverage.missingReceiptKeys)) {
+      throw new Error('multiWorldEvaluation continuation receipt dispositions/missing keys do not match the declared coverage');
+    }
+  }
+
+  const cellCount = cells.length;
+  const candidateCount = point.candidateCount;
+  // Flat numeric buffers replace per-candidate JS arrays and per-cell maps of
+  // objects. The layout is candidate-major so each candidate's summary column
+  // is contiguous when calculating its median across the enumerated cells.
+  const utilityByCandidate = new Float64Array(candidateCount * cellCount);
+  const regretByCandidate = new Float64Array(candidateCount * cellCount);
+  const rankByCandidate = new Uint16Array(candidateCount * cellCount);
+  const candidateOrder = new Uint16Array(candidateCount);
+  for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+    const values = cells[cellIndex].candidateUtilities;
+    let bestUtility = -Infinity;
+    for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+      if (values[candidateIndex] > bestUtility) bestUtility = values[candidateIndex];
+    }
+    // Reuse one typed index buffer across cells. Native typed-array sorting
+    // avoids allocating a fresh JS index array for each world-policy cell.
+    for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+      candidateOrder[candidateIndex] = candidateIndex;
+    }
+    const ordered = candidateOrder.sort((left, right) =>
+      values[right] - values[left] || left - right);
+    let aheadCount = 0;
+    let previousUtility = null;
+    let competitionRank = 1;
+    for (const candidateIndex of ordered) {
+      const utility = values[candidateIndex];
+      if (previousUtility === null || utility !== previousUtility) competitionRank = aheadCount + 1;
+      const offset = candidateIndex * cellCount + cellIndex;
+      utilityByCandidate[offset] = utility;
+      regretByCandidate[offset] = bestUtility - utility;
+      rankByCandidate[offset] = competitionRank;
+      aheadCount += 1;
+      previousUtility = utility;
+    }
+  }
+  // Median utility and rank are scalar summaries, so reuse one scratch
+  // buffer rather than allocating two typed arrays for every root candidate.
+  // Each call overwrites every cell before sorting; no sorted data is retained.
+  const medianScratch = new Float64Array(cellCount);
+  const medianColumn = (buffer, candidateIndex) => {
+    const offset = candidateIndex * cellCount;
+    for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+      medianScratch[cellIndex] = buffer[offset + cellIndex];
+    }
+    medianScratch.sort();
+    const middle = Math.floor(cellCount / 2);
+    return cellCount % 2
+      ? medianScratch[middle] : (medianScratch[middle - 1] + medianScratch[middle]) / 2;
+  };
+  const rankedCandidates = Array.from({ length: candidateCount }, (_, candidateIndex) => {
+    const offset = candidateIndex * cellCount;
+    let worstCaseUtility = Infinity;
+    let bestCaseUtility = -Infinity;
+    let worstCaseRegret = -Infinity;
+    let bestRank = Infinity;
+    let worstRank = -Infinity;
+    for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+      const utility = utilityByCandidate[offset + cellIndex];
+      const regret = regretByCandidate[offset + cellIndex];
+      const rank = rankByCandidate[offset + cellIndex];
+      if (utility < worstCaseUtility) worstCaseUtility = utility;
+      if (utility > bestCaseUtility) bestCaseUtility = utility;
+      if (regret > worstCaseRegret) worstCaseRegret = regret;
+      if (rank < bestRank) bestRank = rank;
+      if (rank > worstRank) worstRank = rank;
+    }
+    const continuationWprRows = candidateContinuationWprRows.filter(
+      row => row.candidateHandle === `candidate:${candidateIndex}`
+    );
+    const candidateContinuationWpr = candidateContinuationWprEvaluator === null
+      ? { status: 'not_requested', evaluatedReceiptCount: 0 }
+      : {
+        status: continuationWprRows.some(row => row.status === 'available')
+          ? 'partially_available'
+          : (continuationWprRows.some(row => row.status === 'model_unavailable')
+            ? 'model_unavailable' : 'no_authentic_receipts_available'),
+        evaluatedReceiptCount: continuationWprRows.filter(row =>
+          row.status === 'available' || row.status === 'model_unavailable').length,
+        availableForecastCount: continuationWprRows.filter(row => row.status === 'available').length,
+        modelUnavailableCount: continuationWprRows.filter(row => row.status === 'model_unavailable').length,
+        receiptUnavailableCount: continuationWprRows.filter(row => row.status === 'receipt_unavailable').length,
+        dispositions: continuationWprRows
+      };
+    return {
+      candidateHandle: `candidate:${candidateIndex}`,
+      candidateIndex,
+      worstCaseUtility,
+      bestCaseUtility,
+      medianUtilityAcrossEnumeratedCells: medianColumn(utilityByCandidate, candidateIndex),
+      utilityRange: { min: worstCaseUtility, max: bestCaseUtility },
+      worstCaseRegret,
+      rankRange: { best: bestRank, worst: worstRank },
+      medianRankAcrossEnumeratedCells: medianColumn(rankByCandidate, candidateIndex),
+      candidateContinuationWpr
+    };
+  }).sort((a, b) => b.worstCaseUtility - a.worstCaseUtility
+    || a.worstCaseRegret - b.worstCaseRegret
+    || a.rankRange.worst - b.rankRange.worst
+    || a.candidateIndex - b.candidateIndex);
+  const first = rankedCandidates[0];
+  const second = rankedCandidates[1];
+  const uniqueLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
+    || first.worstCaseRegret !== second.worstCaseRegret
+    || first.rankRange.worst !== second.rankRange.worst;
+  return {
+    rankedCandidates,
+    chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
+    summary: {
+      schema: STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+      inputEvaluationSchema: evaluation.schema,
+      continuationReceiptCoverage: isReceiptV3 ? {
+        expectedReceiptCount: receiptCoverage.expectedReceiptCount,
+        issuedReceiptCount: receiptCoverage.issuedReceiptCount,
+        unavailableReceiptCount: receiptCoverage.unavailableReceiptCount,
+        omittedCellReceiptCount: receiptCoverage.omittedCellReceiptCount,
+        notScheduledReceiptCount: receiptCoverage.notScheduledReceiptCount,
+        complete: receiptCoverage.complete
+      } : null,
+      chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
+      aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+      probabilitiesAssigned: false,
+      worldInventoryComplete: evaluation.worldInventory.complete,
+      stateWorldCount: worldById.size,
+      worldKnownness: [...worldById.entries()].map(([worldId, identity]) => ({ worldId, knownnessSha256: identity.knownnessSha256 })),
+      opponentPolicyCount: policies.size,
+      completedCellCount: cells.length,
+      expectedCellCount,
+      candidateOutcomeCount: cells.length * point.candidateCount,
+      workBudget: { maxCells: 256, maxCandidateOutcomes: 131072, maxRootCandidates: 512 },
+      gridComplete: missingCellKeys.length === 0,
+      missingCellKeys,
+      horizonPlies,
+      beliefProviderIdentity,
+      simulatorIdentity,
+      utilityEvaluatorIdentity,
+      candidateContinuationWpr: {
+        status: candidateContinuationWprEvaluator === null ? 'not_requested'
+          : (candidateContinuationWprRows.some(row => row.status === 'available')
+            ? 'partially_available'
+            : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
+              ? 'model_unavailable' : 'no_authentic_receipts_available')),
+        evaluatorInvoked: candidateContinuationWprEvaluator !== null,
+        evaluatedReceiptCount: candidateContinuationWprRows.filter(row =>
+          row.status === 'available' || row.status === 'model_unavailable').length,
+        availableForecastCount: candidateContinuationWprRows.filter(row => row.status === 'available').length,
+        modelUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'model_unavailable').length,
+        receiptUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'receipt_unavailable').length
+      },
+      recommendation: {
+        status: uniqueLeader ? 'conditional_robust_candidate_over_enumerated_cells' : 'withheld_robust_tie',
+        candidateHandle: uniqueLeader ? first.candidateHandle : null,
+        liveSubmissionAuthorized: false,
+        qualification: 'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation'
+      }
+    }
+  };
+}
+
+function bindStrategicStateWprEvaluation({
+  stateWprEvaluation, multiWorldEvaluation, decisionPointIdentity, multiWorldResult
+}) {
+  const label = 'stateWprEvaluation';
+  strategicExactKeys(stateWprEvaluation, [
+    'schema', 'status', 'decisionPointIdentity', 'ownPolicyIdentity',
+    'simulatorIdentity', 'featureProviderIdentity', 'stateWorldCount',
+    'opponentPolicyCount', 'expectedCellCount', 'completedCellCount',
+    'probabilitiesAssigned', 'worldLikelihoodsAssigned', 'weightedProbability',
+    'aggregation', 'probabilityRange', 'worldKnownness', 'perWorld', 'predictions',
+    'liveSubmissionAuthorized', 'qualification', 'worldPolicyGridComplete',
+    'beliefProviderIdentity', 'worldInventory', 'decisionEligibility',
+    'simulatorTrainingBinding'
+  ], label);
+  if (stateWprEvaluation.schema !== 'veyra.wpr.conditional_world_matrix.r558.v1'
+      || stateWprEvaluation.status !== 'complete_conditional_world_matrix') {
+    throw new TypeError(label + ' must be a completed R558 conditional WPR world matrix');
+  }
+  const point = stateWprEvaluation.decisionPointIdentity;
+  strategicExactKeys(point, [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ], label + '.decisionPointIdentity');
+  if (point.schema !== STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+      || point.actorId !== decisionPointIdentity.actorId
+      || point.side !== decisionPointIdentity.side
+      || point.rootStateSha256 !== decisionPointIdentity.rootStateSha256
+      || point.candidateSetSha256 !== decisionPointIdentity.candidateSetSha256
+      || point.candidateCount !== decisionPointIdentity.candidateCount
+      || stableSerialize(strategicDecisionCursor(point.decisionCursor, label + '.decisionPointIdentity.decisionCursor'))
+        !== stableSerialize(decisionPointIdentity.decisionCursor)) {
+    const error = new Error(label + ' is not bound to the same actor, root, exclusive cursor and ordered legal candidate set as Strategic Move');
+    error.code = 'STRATEGIC_STATE_WPR_DECISION_POINT_MISMATCH';
+    throw error;
+  }
+
+  if (multiWorldResult.summary.gridComplete !== true
+      || multiWorldEvaluation.coverage.gridComplete !== true) {
+    throw new Error(label + ' can be joined only to a complete Strategic Move world-policy rollout grid');
+  }
+  const expectedCellCount = multiWorldResult.summary.expectedCellCount;
+  if (stateWprEvaluation.worldPolicyGridComplete !== true
+      || stateWprEvaluation.stateWorldCount !== multiWorldResult.summary.stateWorldCount
+      || stateWprEvaluation.opponentPolicyCount !== multiWorldResult.summary.opponentPolicyCount
+      || stateWprEvaluation.expectedCellCount !== expectedCellCount
+      || stateWprEvaluation.completedCellCount !== expectedCellCount
+      || expectedCellCount !== multiWorldResult.summary.completedCellCount
+      || stateWprEvaluation.probabilitiesAssigned !== false
+      || stateWprEvaluation.worldLikelihoodsAssigned !== false
+      || stateWprEvaluation.weightedProbability !== null
+      || stateWprEvaluation.aggregation
+        !== 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies'
+      || stateWprEvaluation.liveSubmissionAuthorized !== false) {
+    throw new Error(label + ' coverage or probability semantics do not match the complete unweighted Strategic Move grid');
+  }
+
+  strategicExactKeys(stateWprEvaluation.probabilityRange, ['min', 'max'], label + '.probabilityRange');
+  const rangeMin = stateWprEvaluation.probabilityRange.min;
+  const rangeMax = stateWprEvaluation.probabilityRange.max;
+  if (typeof rangeMin !== 'number' || !Number.isFinite(rangeMin) || rangeMin < 0 || rangeMin > 1
+      || typeof rangeMax !== 'number' || !Number.isFinite(rangeMax)
+      || rangeMax < rangeMin || rangeMax > 1) {
+    throw new TypeError(label + '.probabilityRange must be an ordered probability range in [0,1]');
+  }
+
+  const ownPolicyIdentity = strategicIdentity(
+    stateWprEvaluation.ownPolicyIdentity,
+    ['id', 'version', 'configSha256'],
+    label + '.ownPolicyIdentity'
+  );
+  const simulatorIdentity = strategicIdentity(
+    stateWprEvaluation.simulatorIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'],
+    label + '.simulatorIdentity'
+  );
+  if (strategicIdentityKey(simulatorIdentity)
+      !== strategicIdentityKey(multiWorldResult.summary.simulatorIdentity)) {
+    throw new Error(label + ' simulator identity differs from the Strategic Move rollout simulator');
+  }
+  const beliefProviderIdentity = strategicIdentity(
+    stateWprEvaluation.beliefProviderIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'],
+    label + '.beliefProviderIdentity'
+  );
+  if (strategicIdentityKey(beliefProviderIdentity)
+      !== strategicIdentityKey(multiWorldResult.summary.beliefProviderIdentity)) {
+    throw new Error(label + ' actor-belief provider differs from the Strategic Move world grid');
+  }
+  strategicExactKeys(stateWprEvaluation.featureProviderIdentity,
+    ['schema', 'id', 'version', 'configSha256', 'sourceSha256'],
+    label + '.featureProviderIdentity');
+  const featureProviderIdentity = Object.freeze({
+    schema: strategicText(stateWprEvaluation.featureProviderIdentity.schema,
+      label + '.featureProviderIdentity.schema'),
+    id: strategicText(stateWprEvaluation.featureProviderIdentity.id,
+      label + '.featureProviderIdentity.id'),
+    version: strategicText(stateWprEvaluation.featureProviderIdentity.version,
+      label + '.featureProviderIdentity.version'),
+    configSha256: strategicDigest(stateWprEvaluation.featureProviderIdentity.configSha256,
+      label + '.featureProviderIdentity.configSha256'),
+    sourceSha256: strategicDigest(stateWprEvaluation.featureProviderIdentity.sourceSha256,
+      label + '.featureProviderIdentity.sourceSha256')
+  });
+
+  strategicExactKeys(stateWprEvaluation.worldInventory, [
+    'status', 'generatedWorldCount', 'theoreticalWorldCount',
+    'omittedWorldCount', 'complete', 'likelihoodsAssigned'
+  ], label + '.worldInventory');
+  const inventory = stateWprEvaluation.worldInventory;
+  if (typeof inventory.status !== 'string' || !inventory.status.trim()
+      || !Number.isSafeInteger(inventory.generatedWorldCount)
+      || inventory.generatedWorldCount !== stateWprEvaluation.stateWorldCount
+      || !Number.isSafeInteger(inventory.theoreticalWorldCount)
+      || inventory.theoreticalWorldCount < inventory.generatedWorldCount
+      || !Number.isSafeInteger(inventory.omittedWorldCount) || inventory.omittedWorldCount < 0
+      || inventory.omittedWorldCount !== inventory.theoreticalWorldCount - inventory.generatedWorldCount
+      || typeof inventory.complete !== 'boolean'
+      || inventory.complete !== multiWorldEvaluation.worldInventory.complete
+      || inventory.likelihoodsAssigned !== false
+      || (inventory.complete && inventory.omittedWorldCount !== 0)
+      || (!inventory.complete && inventory.omittedWorldCount === 0)) {
+    throw new Error(label + ' world-inventory coverage is inconsistent or differs from Strategic Move');
+  }
+
+  strategicExactKeys(stateWprEvaluation.decisionEligibility, [
+    'eventCursorBindingsAccepted', 'exchangeScopedFeatureRowsExcluded',
+    'exchangeScopedFeatureRowsIncludedInPredictions',
+    'decisionIneligibleFeatureRowsExcluded',
+    'decisionIneligibleFeatureRowsIncludedInPredictions'
+  ], label + '.decisionEligibility');
+  const eligibility = stateWprEvaluation.decisionEligibility;
+  if (eligibility.eventCursorBindingsAccepted !== false
+      || !Number.isSafeInteger(eligibility.exchangeScopedFeatureRowsExcluded)
+      || eligibility.exchangeScopedFeatureRowsExcluded < 0
+      || eligibility.exchangeScopedFeatureRowsIncludedInPredictions !== false
+      || !Number.isSafeInteger(eligibility.decisionIneligibleFeatureRowsExcluded)
+      || eligibility.decisionIneligibleFeatureRowsExcluded < 0
+      || eligibility.decisionIneligibleFeatureRowsIncludedInPredictions !== false) {
+    throw new Error(label + ' contains unsupported decision eligibility, exchange-scoped features or decision-ineligible hypotheses');
+  }
+  strategicExactKeys(stateWprEvaluation.simulatorTrainingBinding, [
+    'modelVersion', 'trainingBoundField', 'runtimeDescriptorFieldsCompared',
+    'exactSimulatorSourceIdentityBoundToTraining'
+  ], label + '.simulatorTrainingBinding');
+  const trainingBinding = stateWprEvaluation.simulatorTrainingBinding;
+  const fullSimulatorIdentityBound = trainingBinding.modelVersion === 7;
+  if (![6, 7].includes(trainingBinding.modelVersion)
+      || trainingBinding.trainingBoundField !== (fullSimulatorIdentityBound
+        ? 'full_r173_semantic_identity_v1' : 'simulatorVersion')
+      || stableSerialize(trainingBinding.runtimeDescriptorFieldsCompared)
+        !== stableSerialize(['id', 'version', 'configSha256', 'sourceSha256'])
+      || trainingBinding.exactSimulatorSourceIdentityBoundToTraining !== fullSimulatorIdentityBound) {
+    throw new Error(label + ' simulator training-binding declaration is unsupported');
+  }
+  if (fullSimulatorIdentityBound) {
+    const trainedSimulator = strategicIdentity(
+      stateWprEvaluation.simulatorIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      label + '.simulatorIdentity'
+    );
+    if (strategicIdentityKey(trainedSimulator)
+        !== strategicIdentityKey(multiWorldResult.summary.simulatorIdentity)) {
+      throw new Error(label + ' WPR v7 training identity differs from the exact Strategic Move R173 simulator');
+    }
+  }
+
+  const expectedKnownness = new Map(multiWorldResult.summary.worldKnownness.map(row => {
+    if (!row || typeof row.worldId !== 'string'
+        || typeof row.knownnessSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(row.knownnessSha256)) {
+      throw new Error(label + ' requires source-knownness digests for every joined state world');
+    }
+    return [row.worldId, row.knownnessSha256.toLowerCase()];
+  }));
+  if (!Array.isArray(stateWprEvaluation.worldKnownness)
+      || stateWprEvaluation.worldKnownness.length !== expectedKnownness.size) {
+    throw new Error(label + ' world-knownness inventory differs from the Strategic Move worlds');
+  }
+  const seenWorldKnownness = new Map();
+  for (let index = 0; index < stateWprEvaluation.worldKnownness.length; index += 1) {
+    const row = stateWprEvaluation.worldKnownness[index];
+    strategicExactKeys(row, ['worldId', 'knownnessSha256'], label + '.worldKnownness[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.worldKnownness[' + index + '].worldId');
+    const knownnessSha256 = strategicDigest(row.knownnessSha256,
+      label + '.worldKnownness[' + index + '].knownnessSha256');
+    if (seenWorldKnownness.has(worldId) || expectedKnownness.get(worldId) !== knownnessSha256) {
+      throw new Error(label + ' world-knownness identity differs from the Strategic Move rollout grid');
+    }
+    seenWorldKnownness.set(worldId, knownnessSha256);
+  }
+
+  const policyByKey = new Map();
+  for (let index = 0; index < multiWorldEvaluation.worldCells.length; index += 1) {
+    const policy = strategicIdentity(
+      multiWorldEvaluation.worldCells[index].opponentPolicyIdentity,
+      ['id', 'version', 'configSha256'],
+      'multiWorldEvaluation.worldCells[' + index + '].opponentPolicyIdentity'
+    );
+    policyByKey.set(strategicWorldCellKey(multiWorldEvaluation.worldCells[index].worldId, policy), policy);
+  }
+  const seenCells = new Set();
+  const probabilityByWorld = new Map();
+  let minimumProbability = Infinity;
+  let maximumProbability = -Infinity;
+  const calibrationKinds = new Set();
+  const modelSha256s = new Set();
+  const calibrationSha256s = new Set();
+  const populationContractSha256s = new Set();
+  if (!Array.isArray(stateWprEvaluation.predictions)
+      || stateWprEvaluation.predictions.length !== expectedCellCount) {
+    throw new Error(label + ' predictions must cover every Strategic Move world-policy cell exactly once');
+  }
+  for (let index = 0; index < stateWprEvaluation.predictions.length; index += 1) {
+    const row = stateWprEvaluation.predictions[index];
+    strategicExactKeys(row, [
+      'worldId', 'knownnessSha256', 'opponentPolicyIdentity', 'probability',
+      'rawProbability', 'calibrationKind', 'modelSha256', 'calibrationSha256',
+      'populationContractSha256'
+    ], label + '.predictions[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.predictions[' + index + '].worldId');
+    const knownnessSha256 = strategicDigest(row.knownnessSha256,
+      label + '.predictions[' + index + '].knownnessSha256');
+    if (expectedKnownness.get(worldId) !== knownnessSha256) {
+      throw new Error(label + ' prediction knownness differs from the matching Strategic Move world');
+    }
+    const policy = strategicIdentity(row.opponentPolicyIdentity,
+      ['id', 'version', 'configSha256'], label + '.predictions[' + index + '].opponentPolicyIdentity');
+    const cellKey = strategicWorldCellKey(worldId, policy);
+    if (!policyByKey.has(cellKey) || seenCells.has(cellKey)) {
+      throw new Error(label + ' predictions contain an undeclared or duplicate world-policy cell');
+    }
+    seenCells.add(cellKey);
+    const probability = row.probability;
+    const rawProbability = row.rawProbability;
+    if (typeof probability !== 'number' || !Number.isFinite(probability) || probability < 0 || probability > 1
+        || typeof rawProbability !== 'number' || !Number.isFinite(rawProbability)
+        || rawProbability < 0 || rawProbability > 1) {
+      throw new TypeError(label + ' prediction probabilities must be in [0,1]');
+    }
+    const calibrationKind = strategicText(row.calibrationKind,
+      label + '.predictions[' + index + '].calibrationKind');
+    if (!['cluster_cross_fitted_identity_fallback', 'cluster_cross_fitted_platt',
+      'cluster_cross_fitted_isotonic'].includes(calibrationKind)) {
+      throw new TypeError(label + ' prediction calibrationKind is unsupported');
+    }
+    const modelSha256 = strategicDigest(row.modelSha256, label + '.predictions[' + index + '].modelSha256');
+    const calibrationSha256 = strategicDigest(row.calibrationSha256,
+      label + '.predictions[' + index + '].calibrationSha256');
+    const populationContractSha256 = strategicDigest(row.populationContractSha256,
+      label + '.predictions[' + index + '].populationContractSha256');
+    const worldSummary = probabilityByWorld.get(worldId) || {
+      knownnessSha256, probabilities: []
+    };
+    worldSummary.probabilities.push(probability);
+    probabilityByWorld.set(worldId, worldSummary);
+    calibrationKinds.add(calibrationKind);
+    modelSha256s.add(modelSha256);
+    calibrationSha256s.add(calibrationSha256);
+    populationContractSha256s.add(populationContractSha256);
+    minimumProbability = Math.min(minimumProbability, probability);
+    maximumProbability = Math.max(maximumProbability, probability);
+  }
+  if (seenCells.size !== expectedCellCount
+      || minimumProbability !== rangeMin || maximumProbability !== rangeMax) {
+    throw new Error(label + ' probability range or world-policy coverage does not match its predictions');
+  }
+
+  if (!Array.isArray(stateWprEvaluation.perWorld)
+      || stateWprEvaluation.perWorld.length !== expectedKnownness.size) {
+    throw new Error(label + ' perWorld summaries do not cover the declared state worlds');
+  }
+  const perWorld = [];
+  const seenPerWorld = new Set();
+  for (let index = 0; index < stateWprEvaluation.perWorld.length; index += 1) {
+    const row = stateWprEvaluation.perWorld[index];
+    strategicExactKeys(row, [
+      'worldId', 'knownnessSha256', 'minProbability', 'maxProbability', 'cellCount'
+    ], label + '.perWorld[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.perWorld[' + index + '].worldId');
+    const knownnessSha256 = strategicDigest(row.knownnessSha256,
+      label + '.perWorld[' + index + '].knownnessSha256');
+    const summary = probabilityByWorld.get(worldId);
+    if (!summary || seenPerWorld.has(worldId)
+        || expectedKnownness.get(worldId) !== knownnessSha256
+        || row.cellCount !== stateWprEvaluation.opponentPolicyCount) {
+      throw new Error(label + ' perWorld identity or policy coverage is inconsistent');
+    }
+    const minProbability = Math.min(...summary.probabilities);
+    const maxProbability = Math.max(...summary.probabilities);
+    if (row.minProbability !== minProbability || row.maxProbability !== maxProbability) {
+      throw new Error(label + ' perWorld probability summary does not match its cells');
+    }
+    seenPerWorld.add(worldId);
+    perWorld.push(Object.freeze({
+      worldId, knownnessSha256, minProbability, maxProbability, cellCount: row.cellCount
+    }));
+  }
+  if (seenPerWorld.size !== expectedKnownness.size) {
+    throw new Error(label + ' perWorld summary omitted one or more joined worlds');
+  }
+
+  return Object.freeze({
+    schema: stateWprEvaluation.schema,
+    status: 'aligned_conditional_world_wpr',
+    decisionPointIdentity,
+    probability: null,
+    probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
+    stateWorldCount: stateWprEvaluation.stateWorldCount,
+    opponentPolicyCount: stateWprEvaluation.opponentPolicyCount,
+    expectedCellCount,
+    completedCellCount: seenCells.size,
+    probabilitiesAssigned: false,
+    worldLikelihoodsAssigned: false,
+    weightedProbability: null,
+    worldInventory: Object.freeze({ ...inventory }),
+    worldKnownness: Object.freeze([...seenWorldKnownness.entries()].map(([worldId, knownnessSha256]) =>
+      Object.freeze({ worldId, knownnessSha256 }))),
+    perWorld: Object.freeze(perWorld),
+    ownPolicyIdentity: Object.freeze(ownPolicyIdentity),
+    simulatorIdentity: Object.freeze(simulatorIdentity),
+    beliefProviderIdentity: Object.freeze(beliefProviderIdentity),
+    featureProviderIdentity,
+    calibrationKinds: Object.freeze([...calibrationKinds].sort()),
+    modelSha256s: Object.freeze([...modelSha256s].sort()),
+    calibrationSha256s: Object.freeze([...calibrationSha256s].sort()),
+    populationContractSha256s: Object.freeze([...populationContractSha256s].sort()),
+    decisionEligibility: Object.freeze({ ...eligibility }),
+    simulatorTrainingBinding: Object.freeze({ ...trainingBinding }),
+    predictions: Object.freeze(stateWprEvaluation.predictions.map(row => Object.freeze({ ...row }))),
+    liveSubmissionAuthorized: false,
+    qualification: stateWprEvaluation.qualification
+  });
+}
+
 function chooseStrategicMove({
   state,
   actorId,
@@ -1827,7 +3548,10 @@ function chooseStrategicMove({
   maxPlies = 4,
   nodeBudget = 2500,
   actionValueModel = null,
-  actionFeatureProvider = null
+  actionFeatureProvider = null,
+  multiWorldEvaluation = null,
+  stateWprEvaluation = null,
+  candidateContinuationWprEvaluator = null
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
@@ -1855,8 +3579,73 @@ function chooseStrategicMove({
   if (!Number.isInteger(randomSeed)) throw new TypeError('randomSeed must be an integer');
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
+  if (candidateContinuationWprEvaluator !== null
+      && typeof candidateContinuationWprEvaluator !== 'function') {
+    throw new TypeError('candidateContinuationWprEvaluator must be an injected synchronous WPR evaluator function');
+  }
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
+  if (multiWorldEvaluation != null && actionValueModel != null) {
+    throw new TypeError('multiWorldEvaluation supplies candidate-conditioned rollout utility; do not silently combine a second local action-value model');
+  }
+  if (multiWorldEvaluation != null && stateEvaluator != null) {
+    throw new TypeError('multiWorldEvaluation requires the public outcomeEvaluator or material reference; legacy full-state evaluation is not actor-safe');
+  }
+  let multiWorldResult = null;
+  let multiWorldDecisionPointIdentity = null;
+  let multiWorldEvaluationPayload = multiWorldEvaluation;
+  let multiWorldProducerDiagnostics = null;
+  let multiWorldReceiptIssuer = null;
+  if (multiWorldEvaluation != null
+      && multiWorldEvaluation !== null
+      && typeof multiWorldEvaluation === 'object'
+      && !Array.isArray(multiWorldEvaluation)
+      && Object.hasOwn(multiWorldEvaluation, 'evaluation')) {
+    strategicExactKeys(multiWorldEvaluation, ['evaluation', 'diagnostics', 'receiptIssuer'],
+      'multiWorldEvaluation.producerResult');
+    multiWorldEvaluationPayload = multiWorldEvaluation.evaluation;
+    multiWorldProducerDiagnostics = multiWorldEvaluation.diagnostics;
+    multiWorldReceiptIssuer = multiWorldEvaluation.receiptIssuer;
+  }
+  if (multiWorldEvaluationPayload?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA
+      && multiWorldProducerDiagnostics == null) {
+    throw new TypeError('R558 v3 must be passed as the original R824 producer result { evaluation, diagnostics }; the evaluation alone omits source materialization and rollout identity');
+  }
+  if (multiWorldEvaluation != null) {
+    if (scheduledSearchRequested || replyActorIds.length) {
+      throw new TypeError('multiWorldEvaluation already contains the continuation search; do not combine it with a second local reply/scheduler search');
+    }
+    multiWorldDecisionPointIdentity = {
+      schema: STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA,
+      actorId: String(actorId),
+      side: perspectiveSide,
+      decisionCursor: strategicDecisionCursor(multiWorldEvaluationPayload?.decisionPoint?.decisionCursor,
+        'multiWorldEvaluation.decisionPoint.decisionCursor'),
+      rootStateSha256: sha256Hex(roster),
+      candidateSetSha256: sha256Hex(normalizedActions),
+      candidateCount: normalizedActions.length
+    };
+    multiWorldResult = evaluateStrategicMoveAcrossPolicyWorlds({
+      evaluation: multiWorldEvaluationPayload,
+      producerDiagnostics: multiWorldProducerDiagnostics,
+      decisionPointIdentity: multiWorldDecisionPointIdentity,
+      verifiedRootActions: legalActions,
+      receiptIssuer: multiWorldReceiptIssuer,
+      candidateContinuationWprEvaluator
+    });
+  }
+  if (stateWprEvaluation != null && multiWorldEvaluation == null) {
+    throw new TypeError('stateWprEvaluation requires the matching multiWorldEvaluation');
+  }
+  if (stateWprEvaluation != null && outcomeEvaluator != null) {
+    throw new TypeError('supply the aligned multi-world stateWprEvaluation or a single root outcomeEvaluator, not both');
+  }
+  const stateWprResult = stateWprEvaluation == null ? null : bindStrategicStateWprEvaluation({
+    stateWprEvaluation,
+    multiWorldEvaluation,
+    decisionPointIdentity: multiWorldDecisionPointIdentity,
+    multiWorldResult
+  });
   const actorObservableInput = actionValueModel ? buildActorObservableSelectorInput({
     roster, actorId, legalActions: normalizedActions, perspectiveSide, ply: 0
   }) : null;
@@ -1866,7 +3655,33 @@ function chooseStrategicMove({
   });
   const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
-  const reports = normalizedActions.map((action, candidateIndex) => {
+  // Supplied world cells already contain candidate-conditioned continuation
+  // utilities. Do not resolve the root action again against a single local
+  // Engine baseline: incomplete proc/lifecycle previews must not become a
+  // hidden second objective or gate on the multi-turn rollout result.
+  const reports = multiWorldResult
+    ? normalizedActions.map((action, candidateIndex) => {
+      const aggregate = multiWorldResult.rankedCandidates.find(row => row.candidateIndex === candidateIndex);
+      if (!aggregate) throw new Error(`multi-world result omitted root candidate index ${candidateIndex}`);
+      const report = {
+        action: { ...actionLineItem(action), actionId: action.actionId ?? action.id ?? null },
+        deterministic: null,
+        luck: null,
+        search: { status: 'consumed_precomputed_multi_world_rollout_cells' },
+        learnedActionValue: null,
+        multiWorld: aggregate,
+        localDecisionScoreBeforeMultiWorld: null,
+        decisionScore: aggregate.worstCaseUtility,
+        decisionBasis: multiWorldResult.chosenCandidateHandle
+          ? 'robust_maximin_across_state_policy_worlds' : 'multi_world_recommendation_withheld'
+      };
+      Object.defineProperty(report, '_sourceCandidateIndex', {
+        value: candidateIndex, enumerable: false, configurable: false, writable: false
+      });
+      return report;
+    })
+    : (() => {
+    return normalizedActions.map((action, candidateIndex) => {
     const resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
     const report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
       valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector);
@@ -1942,12 +3757,23 @@ function chooseStrategicMove({
     });
     return ranked;
   });
-  reports.sort((a, b) => b.decisionScore - a.decisionScore);
+
+    })();
+  reports.sort((a, b) => {
+    const left = Number.isFinite(a.decisionScore) ? a.decisionScore : -Infinity;
+    const right = Number.isFinite(b.decisionScore) ? b.decisionScore : -Infinity;
+    return right - left || a._sourceCandidateIndex - b._sourceCandidateIndex;
+  });
+  const multiWorldChosen = multiWorldResult?.chosenCandidateHandle
+    ? reports.find(report => report._sourceCandidateIndex === Number(
+      multiWorldResult.chosenCandidateHandle.slice('candidate:'.length)))
+    : null;
   return {
     task: 'strategic_move_selection',
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
-    scope: scheduledSearchRequested ? 'deterministic_multi_ply_search_with_caller_scheduler'
-      : (replyActorIds.length ? 'deterministic_move_search_with_explicit_reply_order' : 'one_ply_move_policy'),
+    scope: multiWorldResult ? 'multi_world_minimax_over_actor_state_and_opponent_policy_cells'
+      : (scheduledSearchRequested ? 'deterministic_multi_ply_search_with_caller_scheduler'
+        : (replyActorIds.length ? 'deterministic_move_search_with_explicit_reply_order' : 'one_ply_move_policy')),
     perspective: { actorId, side: actor.side },
     initialUtility: initial.score,
     evaluator: initial.evaluator,
@@ -1958,6 +3784,7 @@ function chooseStrategicMove({
     evaluatorDetails: initial.breakdown ?? null,
     evaluatorModel: evaluatorDescriptor,
     actionValueModel: actionValueModel ? { kind: actionValueModel.kind, version: actionValueModel.version, policyVersion: actionValueModel.policyVersion, modelSha256: actionValueModel.modelSha256 } : null,
+    decisionPointIdentity: multiWorldDecisionPointIdentity,
     valueContext: valueContextProvider ? 'caller_supplied_public_turn_context' : 'not_supplied',
     assumptions: [
       'legalActions are supplied by a trusted legality source; this module does not infer skill availability, costs, cooldowns, or targets.',
@@ -1970,7 +3797,15 @@ function chooseStrategicMove({
       'Every simulated transition requires publicHistoryBranchProjector to return only newly revealed player-public events plus a strictly advanced exclusive cursor; events are accumulated on that branch only, and any skipped/declined transition permanently invalidates incremental continuity. The projector is a trusted caller callback, not proof that live log rows are player-public.',
       'Future status/effect value is not priced by default because universal scheduler and effect-tick order are not certified.',
       'Luck is reported separately and influences ranking only when critical, retaliation-critical, evasion and proc inputs are complete.',
-      ...(scheduledSearchRequested ? ['Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.'] : [])
+      ...(scheduledSearchRequested ? ['Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.'] : []),
+      ...(multiWorldResult ? [
+        'Multi-world Strategic Move consumes precomputed actor-state × opponent-policy continuation cells for the exact ordered legal candidate set; it does not run a second one-ply Engine preview.',
+        'The root decision-point WPR candidate, when supplied, is reported separately and is never used to weight uncalibrated state/policy worlds.'
+      ] : []),
+      ...(stateWprResult ? [
+        'The R558 state-WPR grid is joined to the exact same actor/root/cursor/candidate set, belief worlds, knownness digests, opponent policies and simulator as Strategic Move.',
+        'The WPR range remains an unweighted conditional forecast; it does not assign world likelihoods or change candidate utilities/rankings.'
+      ] : [])
     ],
     search: scheduledSearchRequested ? {
       status: 'enabled', mode: 'deterministic_minimax_with_caller_scheduler', maxPlies, nodeBudget,
@@ -1981,14 +3816,32 @@ function chooseStrategicMove({
       interpretation: 'Caller-supplied actor order and legal-action provider; no hidden turn scheduler is assumed.'
     } : { status: 'not_requested' }),
     rankedActions: reports,
-    chosenAction: reports[0].action,
-    chosenScore: reports[0].decisionScore,
-    chosenDecisionBasis: reports[0].decisionBasis
+    stateWpr: stateWprResult ?? (outcomeEvaluator == null ? {
+      status: 'not_supplied', probability: null,
+      qualification: 'no_public_state_outcome_evaluator_supplied'
+    } : {
+      status: initial.breakdown?.terminal === true
+        ? 'terminal_state_outcome' : 'decision_point_state_probability_candidate',
+      probability: initial.score,
+      evaluator: { id: evaluatorDescriptor.id, version: evaluatorDescriptor.version },
+      calibrationStatus: initial.breakdown?.calibrationStatus ?? evaluatorDescriptor.calibrationStatus ?? 'uncalibrated',
+      qualification: initial.qualification,
+      scope: 'root_decision_point_before_candidate_action'
+    }),
+    multiWorldPlanner: multiWorldResult?.summary ?? null,
+    chosenAction: multiWorldResult ? (multiWorldChosen?.action ?? null) : reports[0].action,
+    chosenScore: multiWorldResult ? (multiWorldChosen?.decisionScore ?? null) : reports[0].decisionScore,
+    chosenDecisionBasis: multiWorldResult ? (multiWorldChosen?.decisionBasis ?? 'multi_world_robust_tie_withheld') : reports[0].decisionBasis
   };
 }
+
 
 // Backwards-compatible API name; returns the generalized move-policy schema.
 const chooseStrategicAttack = chooseStrategicMove;
 
-module.exports = { DEFAULT_WEIGHTS, evaluateMaterialState, chooseStrategicMove, chooseStrategicAttack, chooseStrategicMoveStochastic };
+module.exports = { DEFAULT_WEIGHTS, evaluateMaterialState, chooseStrategicMove, chooseStrategicAttack, chooseStrategicMoveStochastic,
+  buildStrategicMoveDecisionPointIdentity, evaluateStrategicMoveAcrossPolicyWorlds,
+  assembleStrategicMovePolicyWorldEvaluationPages,
+  STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA, STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA,
+  STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA };
 

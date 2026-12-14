@@ -31,12 +31,14 @@ function trainingModules() {
   const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source.js'));
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr.js'));
+  const CandidateContinuationFeatures = require(path.join(ROOT, 'training/wpr/candidate_continuation_feature_provider.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
   const GameAI = require(path.join(ROOT, 'training/opponents/game_ai_behavior_policy_r376.js'));
   const Hybrid = require(path.join(ROOT, 'training/opponents/engine_hybrid_policy_r377.js'));
   const TurnScheduler = require(path.join(ROOT, 'src/core/turn_scheduler.js'));
   const R550 = require(path.join(ROOT, 'scripts/candidate_coverage_bridge.js'));
-  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, Counterfactual, GameAI, Hybrid, TurnScheduler, R550 });
+  const EngineSimulatorIdentity = require(path.join(ROOT, 'src/strategy/engine_simulator_identity.js'));
+  STACK = Object.freeze({ Learning, R419, RootSource, SelfPlay, CandidateWpr, CandidateContinuationFeatures, Counterfactual, EngineSimulatorIdentity, GameAI, Hybrid, TurnScheduler, R550 });
   return STACK;
 }
 
@@ -217,8 +219,14 @@ function makePopulationContract(populationId, matchMode, policies) {
       enemy: { engine: slots, gameAi: 0, player: 0 }
     };
   }
+  const simulatorIdentity = Stack.EngineSimulatorIdentity.getSimulatorIdentity();
+  const simulatorIdentitySha256 = Stack.Learning.digest(simulatorIdentity);
+  if (simulatorIdentity.version !== Stack.Counterfactual.SIMULATION_VERSION) {
+    fail('Stage D R173 identity does not match the loaded counterfactual runner version',
+      'STAGE_D_SIMULATOR_IDENTITY_MISMATCH');
+  }
   const contract = {
-    schema: 'veyra.wpr.population_domain.r419.v1',
+    schema: Stack.R419.SCHEMA_V2,
     populationId,
     matchMode,
     sourceKind: 'engine_simulator',
@@ -227,7 +235,9 @@ function makePopulationContract(populationId, matchMode, policies) {
     policyId: policies.policyA.id,
     policyVersion: policies.policyA.version,
     policyConfigSha256: policies.policyA.configSha256,
-    simulatorVersion: Stack.Counterfactual.SIMULATION_VERSION,
+    simulatorVersion: simulatorIdentity.version,
+    simulatorIdentity,
+    simulatorIdentitySha256,
     opponentPolicyId: policies.policyB.id,
     opponentPolicyVersion: policies.policyB.version,
     opponentPolicyConfigSha256: policies.policyB.configSha256,
@@ -347,9 +357,13 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'src/actions/current_viewer_native_legal_action_provider.js',
   'src/actions/native_action_catalog.js',
   'training/pipeline/engine_simulator_root_source.js',
+  'src/strategy/engine_simulator_identity.js',
+  'data/r173_simulator_identity.json',
   'training/pipeline/engine_selfplay_runner.js',
   'training/pipeline/engine_selfplay_learning.js',
   'training/wpr/engine_selfplay_wpr_population.js',
+  'training/wpr/candidate_continuation_feature_provider.js',
+  'tests/candidate-continuation-feature-provider-r419.cjs',
   'training/wpr/policy_win_features.js',
   'training/opponents/game_ai_behavior_policy_r376.js',
   'training/opponents/engine_hybrid_policy_r377.js',
