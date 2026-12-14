@@ -4200,7 +4200,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
   if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
   if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
   if (reapplicationPolicy !== null
-      && !['reject_reapplication', 'refresh_latest', 'replace_latest', 'additive_refresh_latest'].includes(reapplicationPolicy)) {
+      && !['reject_reapplication', 'refresh_preserve_source', 'replace_latest', 'additive_refresh_latest'].includes(reapplicationPolicy)) {
     const error = new TypeError('Party armor penetration reapplication hypothesis is unsupported');
     error.code = 'STRATEGY_PARTY_AP_REAPPLICATION_POLICY_INVALID';
     throw error;
@@ -4268,7 +4268,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
     }
     const nextPartyBuff = !active || reapplicationPolicy === 'replace_latest'
       ? buffRate
-      : reapplicationPolicy === 'refresh_latest'
+      : reapplicationPolicy === 'refresh_preserve_source'
         ? existingPartyBuff
         : reapplicationPolicy === 'additive_refresh_latest'
           ? existingPartyBuff + buffRate
@@ -4285,8 +4285,12 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
         armorPenBuff: nextArmorPenBuff,
         partyArmorPenBuff: nextPartyBuff,
         partyArmorPenTurns: duration,
-        partyArmorPenApplierId: appliedById == null ? null : String(appliedById),
-        partyArmorPenSkipNextOwnerEnd: appliedById != null && id === String(appliedById)
+        partyArmorPenApplierId: active && reapplicationPolicy === 'refresh_preserve_source'
+          ? prepared.partyArmorPenApplierId.value
+          : appliedById == null ? null : String(appliedById),
+        partyArmorPenSkipNextOwnerEnd: active && reapplicationPolicy === 'refresh_preserve_source'
+          ? prepared.partyArmorPenSkipNextOwnerEnd.value
+          : appliedById != null && id === String(appliedById)
       }
     });
   }
