@@ -109,17 +109,14 @@ function createReviveRecipientStateProjection({
         unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
       }
     }
-    // Prior Revive protection is relevant only for a currently defeated
-    // same-side candidate. Living allies are not Revive recipients and must
-    // not make an otherwise complete candidate set unresolved merely because
-    // their optional prior-Revive fields are absent.
-    const defeated = ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
-      && recipient.hpSourceState === 'number_zero';
-    if (defeated) {
-      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
-        if (!['number_zero', 'number_positive'].includes(recipient[field])) {
-          unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
-        }
+    // Preserve unknown optional prior-state fields in the diagnostic
+    // projection even for living allies. They do not affect target eligibility
+    // unless the unit is actually defeated; the provider's candidate guard
+    // below applies that narrower requirement. An incomplete projection must
+    // not become an R489 recipient-state coverage receipt.
+    for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
+      if (!['number_zero', 'number_positive'].includes(recipient[field])) {
+        unresolvedFields.push(recipient.targetKey + ':' + field + '=' + recipient[field]);
       }
     }
   }
@@ -340,11 +337,11 @@ function createCurrentViewerR244TargetProviderR423({
     });
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
 
-    // Revive regrant safety depends on both the prior Revive shield amount
-    // and its recipient-owner-turn clock. Aggregate shield === 0 cannot stand
-    // in for either value. Require explicit typed values for every defeated
-    // same-side target; keep the whole Revive set unresolved if any candidate
-    // lacks either field, while unrelated skill siblings remain available.
+    // Candidate eligibility depends on prior amount/clock only for a
+    // currently defeated recipient. The separate recipient-state diagnostic
+    // retains unknown optional fields on living allies too, which withholds an
+    // R489 state-coverage receipt without blocking an exhaustive empty set.
+    // Aggregate shield === 0 cannot stand in for either prior Revive value.
     if (skill.kind === 'revive') {
       const unresolvedReviveState = targetDomain
         .filter(unit => unit.alive === false && unit.hp === 0)
