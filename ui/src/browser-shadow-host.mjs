@@ -594,6 +594,82 @@ export function createVeyraBrowserShadowHost({
       ? value : null;
   }
 
+  // R558 v2 planner summaries are display-only. Read own data descriptors
+  // and project fixed fields so IDs, identities, digests and caller strings
+  // cannot cross the browser diagnostic boundary.
+  function ownDataValue(record, key) {
+    if (!record || typeof record !== 'object') return undefined;
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(record, key);
+      return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? descriptor.value : undefined;
+    } catch (_) {
+      return undefined;
+    }
+  }
+
+  function boundedDiagnosticInteger(value, min, max) {
+    return Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+  }
+
+  function boundedDiagnosticArrayLength(value, max) {
+    if (!Array.isArray(value)) return null;
+    return boundedDiagnosticInteger(ownDataValue(value, 'length'), 0, max);
+  }
+
+  function summarizeMultiWorldPlanner(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)
+        || ownDataValue(raw, 'schema') !== 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2') {
+      return null;
+    }
+    const recommendation = ownDataValue(raw, 'recommendation');
+    const rawRecommendationStatus = ownDataValue(recommendation, 'status');
+    const recommendationStatus = rawRecommendationStatus === 'conditional_robust_candidate_over_enumerated_cells'
+      ? 'conditional_robust_candidate'
+      : rawRecommendationStatus === 'withheld_robust_tie' ? 'withheld_robust_tie' : 'not_observed';
+    const rawWorldKnownness = ownDataValue(raw, 'worldKnownness');
+    const worldKnownnessLength = boundedDiagnosticArrayLength(rawWorldKnownness, 256);
+    let knownnessDigestWorldCount = 0;
+    if (worldKnownnessLength !== null) {
+      for (let index = 0; index < worldKnownnessLength; index += 1) {
+        const row = ownDataValue(rawWorldKnownness, String(index));
+        const digest = ownDataValue(row, 'knownnessSha256');
+        if (typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) {
+          knownnessDigestWorldCount += 1;
+        }
+      }
+    }
+    const rawMissingCellKeys = ownDataValue(raw, 'missingCellKeys');
+    const missingCellCount = boundedDiagnosticArrayLength(rawMissingCellKeys, 256);
+    const completedCellCount = boundedDiagnosticInteger(ownDataValue(raw, 'completedCellCount'), 0, 256);
+    const expectedCellCount = boundedDiagnosticInteger(ownDataValue(raw, 'expectedCellCount'), 0, 256);
+    const gridComplete = ownDataValue(raw, 'gridComplete') === true
+      && missingCellCount === 0
+      && expectedCellCount !== null
+      && completedCellCount === expectedCellCount;
+    return Object.freeze({
+      schema: 'r558_v2',
+      aggregation: ownDataValue(raw, 'aggregation')
+          === 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells'
+        ? 'maximin_over_enumerated_cells' : 'not_observed',
+      probabilitiesAssigned: ownDataValue(raw, 'probabilitiesAssigned') === false ? false : null,
+      worldInventoryComplete: typeof ownDataValue(raw, 'worldInventoryComplete') === 'boolean'
+        ? ownDataValue(raw, 'worldInventoryComplete') : null,
+      stateWorldCount: boundedDiagnosticInteger(ownDataValue(raw, 'stateWorldCount'), 1, 256),
+      knownnessDigestWorldCount,
+      opponentPolicyCount: boundedDiagnosticInteger(ownDataValue(raw, 'opponentPolicyCount'), 1, 256),
+      completedCellCount,
+      expectedCellCount,
+      candidateOutcomeCount: boundedDiagnosticInteger(ownDataValue(raw, 'candidateOutcomeCount'), 0, 131072),
+      gridComplete,
+      missingCellCount,
+      horizonPlies: boundedDiagnosticInteger(ownDataValue(raw, 'horizonPlies'), 1, 160),
+      recommendationStatus,
+      qualification: 'research_only_unqualified',
+      liveSubmissionAuthorized: false
+    });
+  }
+
   // Runtime errors can originate in the page-supplied Engine input provider.
   // Forward only bounded symbolic codes from maintained internal contracts;
   // arbitrary caller-provided strings may contain account IDs, URLs or tokens.
@@ -843,8 +919,10 @@ export function createVeyraBrowserShadowHost({
       : result?.chosenAction?.targetId == null ? 0 : 1;
     const hasMappedActor = typeof result?.actorId === 'string' && result.actorId.length > 0
       && typeof result?.actorBattleKey === 'string' && result.actorBattleKey.length > 0;
-    const rawHypothesis = result?.decision?.liveHypothesisAnalysis;
-    const rawHypothesisStatus = result?.decision?.liveHypothesisAnalysisStatus;
+    const decision = ownDataValue(result, 'decision');
+    const rawHypothesis = ownDataValue(decision, 'liveHypothesisAnalysis');
+    const rawHypothesisStatus = ownDataValue(decision, 'liveHypothesisAnalysisStatus');
+    const multiWorldAnalysis = summarizeMultiWorldPlanner(ownDataValue(decision, 'multiWorldPlanner'));
     const hypothesisDiagnosticCode = rawHypothesis && typeof rawHypothesis === 'object'
       ? 'not_observed' : safeHypothesisDiagnosticCode(rawHypothesisStatus?.code);
     const hypothesisAnalysis = rawHypothesis && typeof rawHypothesis === 'object'
@@ -948,6 +1026,7 @@ export function createVeyraBrowserShadowHost({
       reconciliation: lastReconciliation
         ? Object.freeze({ ...lastReconciliation }) : Object.freeze({ status: 'not_observed' }),
       hypothesisAnalysis,
+      multiWorldAnalysis,
       turnCycleObservation: lastTurnCycleObservation,
       turnCycleObservationError: lastTurnCycleObservationError,
       serverTimestampUsed: false
