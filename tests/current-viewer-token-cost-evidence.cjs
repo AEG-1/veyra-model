@@ -8,6 +8,7 @@ const path = require('node:path');
 global.__require = id => require(path.join(__dirname, '..', id));
 
 const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const { createGameClientActionTransport } = require('../runtime/adapters/game_client_action_transport.js');
 const R385 = require('../src/actions/native_availability_evidence_adapter.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const R420 = __require('src/actions/current_viewer_skill_descriptor_metadata.js');
@@ -21,7 +22,7 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
     requires_full_resource: 0
   };
   if (!omitCost) descriptor.cost = descriptorCost;
-  return {
+  return JSON.parse(JSON.stringify({
     ok: true,
     season_match: { id: 7001 },
     match_id: 7001,
@@ -50,11 +51,13 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
     },
     last_log_id: 12,
     new_logs: []
-  };
+  }));
 }
 
 function assess(skillName, descriptorCost, options = {}) {
   const payload = battlePayload(skillName, descriptorCost, options);
+  // The normal fixture models native Response.json() output. preparePayload is
+  // used only by negative tests to inject malformed/out-of-contract source shapes.
   if (typeof options.preparePayload === 'function') options.preparePayload(payload);
   const bridge = gameClientState.buildGameClientNativeEngineInput({
     payload, pageUserId: 'u-1', myBattleSide: 'ally'
@@ -323,6 +326,219 @@ for (const field of ['rate', 'cost_scaled']) {
   assert.equal(getTrapCalls, 0, field + ': Proxy coercion get trap must not execute');
 }
 
+// R420 must distinguish a genuine sparse hole from an inherited array slot
+// without asking a caller-controlled Proxy [[HasProperty]] trap.
+for (const inheritedKind of ['data', 'accessor']) {
+  let inheritedGetterCalls = 0;
+  let hasTrapCalls = 0;
+  const arrayPrototype = Object.create(Array.prototype);
+  if (inheritedKind === 'data') {
+    Object.defineProperty(arrayPrototype, '0', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: 'inherited-data-slot'
+    });
+  } else {
+    Object.defineProperty(arrayPrototype, '0', {
+      configurable: true,
+      enumerable: true,
+      get() {
+        inheritedGetterCalls += 1;
+        return 'inherited-accessor-slot';
+      }
+    });
+  }
+  const target = [];
+  target.length = 1;
+  Object.setPrototypeOf(target, arrayPrototype);
+  const hiddenInheritedSlot = new Proxy(target, {
+    has(inner, key) {
+      if (key === '0') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, key);
+    }
+  });
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({
+      advanced_effect_json: hiddenInheritedSlot
+    }, 3),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[3].advanced_effect_json[0]'
+      && error.valueType === 'inherited',
+    inheritedKind + ': a false-negative Proxy has trap must not hide an inherited array slot'
+  );
+  assert.equal(hasTrapCalls, 0, inheritedKind + ': array ancestry must not invoke Proxy has');
+  assert.equal(inheritedGetterCalls, 0, inheritedKind + ': inherited array getter must not execute');
+  assert.strictEqual(Object.getPrototypeOf(target), arrayPrototype,
+    inheritedKind + ': inspection must preserve the original custom prototype');
+}
+
+// Prototype reflection errors, cycles and unbounded-looking chains fail closed
+// without falling back to Proxy [[HasProperty]] or reading an inherited slot.
+for (const [mode, expectedValueType, expectedPrototypeCalls] of [
+  ['throw', 'reflection_error', 1],
+  ['cycle', 'prototype_cycle', 2],
+  ['depth', 'prototype_depth_limit', 1]
+]) {
+  let hasTrapCalls = 0;
+  let prototypeCalls = 0;
+  const target = new Array(1);
+  let prototype;
+  if (mode === 'cycle') {
+    prototype = new Proxy({}, {
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return arrayProxy;
+      }
+    });
+  } else if (mode === 'depth') {
+    prototype = Array.prototype;
+    for (let index = 0; index < 129; index += 1) {
+      prototype = Object.create(prototype);
+    }
+  }
+  let arrayProxy;
+  arrayProxy = new Proxy(target, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      if (mode === 'throw') throw new Error('prototype reflection unavailable');
+      return prototype;
+    },
+    has(inner, key) {
+      if (key === '0') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, key);
+    }
+  });
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({
+      advanced_effect_json: arrayProxy
+    }, 5),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[5].advanced_effect_json[0]'
+      && error.valueType === expectedValueType,
+    mode + ': uninspectable array ancestry must remain invalid'
+  );
+  assert.equal(prototypeCalls, expectedPrototypeCalls,
+    mode + ': prototype traversal stops at its bounded failure point');
+  assert.equal(hasTrapCalls, 0, mode + ': array ancestry must not invoke Proxy has');
+}
+
+// A genuine sparse hole remains JSON-normalized to null, but its Proxy has trap
+// is irrelevant and must not execute.
+{
+  let hasTrapCalls = 0;
+  const target = new Array(1);
+  const sparseHole = new Proxy(target, {
+    has(inner, key) {
+      if (key === '0') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, key);
+    }
+  });
+  const metadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
+    advanced_effect_json: sparseHole
+  }, 4);
+  assert.deepEqual(metadata.advancedEffectJson, [null]);
+  assert.equal(hasTrapCalls, 0, 'genuine sparse-hole handling must not invoke Proxy has');
+}
+
+// Array length and own-slot reflection are also captured descriptors. Neither
+// the loop bound nor slot contents may be influenced by Proxy [[Get]] traps.
+{
+  let lengthGetCalls = 0;
+  let slotGetCalls = 0;
+  const target = ['own-data-slot'];
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'length') {
+        lengthGetCalls += 1;
+        throw new Error('array length [[Get]] must not execute');
+      }
+      if (key === '0') {
+        slotGetCalls += 1;
+        return 'substituted-slot';
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const metadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
+    advanced_effect_json: proxy
+  }, 6);
+  assert.deepEqual(metadata.advancedEffectJson, ['own-data-slot']);
+  assert.equal(lengthGetCalls, 0, 'array loop bound must come from one own length descriptor');
+  assert.equal(slotGetCalls, 0, 'array slot value must come from its own data descriptor');
+}
+
+for (const trappedProperty of ['length', '0']) {
+  let descriptorTrapCalls = 0;
+  const target = ['own-data-slot'];
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, property) {
+      if (property === trappedProperty) {
+        descriptorTrapCalls += 1;
+        throw new Error('array descriptor reflection unavailable');
+      }
+      return Object.getOwnPropertyDescriptor(inner, property);
+    }
+  });
+  const field = trappedProperty === 'length'
+    ? 'me.skills[7].advanced_effect_json.length'
+    : 'me.skills[7].advanced_effect_json[0]';
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({
+      advanced_effect_json: proxy
+    }, 7),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === field && error.path === field
+      && error.valueType === 'reflection_error',
+    trappedProperty + ': own array descriptor exceptions use the fixed R420 field diagnostic'
+  );
+  assert.equal(descriptorTrapCalls, 1,
+    trappedProperty + ': each failing own descriptor is inspected exactly once');
+}
+
+// JSON-parser arrays are finite, but the metadata boundary still caps work
+// before iterating a caller-supplied or forged length descriptor.
+{
+  let lengthDescriptorCalls = 0;
+  let slotDescriptorCalls = 0;
+  let lengthGetCalls = 0;
+  const target = new Array(65537);
+  const oversized = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'length') {
+        lengthGetCalls += 1;
+        throw new Error('oversized array length [[Get]] must not execute');
+      }
+      return Reflect.get(inner, key, receiver);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'length') lengthDescriptorCalls += 1;
+      else if (typeof key === 'string' && /^\\d+$/.test(key)) slotDescriptorCalls += 1;
+      return Object.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(
+    () => R420.normalizeDescriptorMetadata({ advanced_effect_json: oversized }, 8),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_JSON_INVALID'
+      && error.field === 'me.skills[8].advanced_effect_json.length'
+      && error.valueType === 'array_length_limit'
+      && error.maximumLength === 65536,
+    'array lengths above the fixed R420 snapshot bound reject before slot iteration'
+  );
+  assert.equal(lengthDescriptorCalls, 1, 'length is inspected exactly once');
+  assert.equal(slotDescriptorCalls, 0, 'oversized arrays do not inspect any indexed slot');
+  assert.equal(lengthGetCalls, 0, 'bounded length validation does not invoke Proxy get');
+}
+
 // Existing primitive conversions remain intact for metadata observations.
 const primitiveMetadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
   rate: '1.25',
@@ -560,3 +776,55 @@ for (const field of ['lastLogId', 'turnNo']) {
 }
 
 console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
+
+// Production-path trust contract: the maintained transport calls native
+// Response.json(), and that parser-produced response object is passed directly
+// into the same R244 adapter that invokes the R420 descriptor snapshot.
+(async () => {
+  const livePayload = battlePayload('Slash', 5);
+  livePayload.me.skills[0].advanced_effect_json = [{
+    effect_id: 17,
+    turns: 2,
+    modifiers: [{ stat: 'attack', amount: 4 }]
+  }];
+  const responseBody = JSON.stringify(livePayload);
+  let fetchCalls = 0;
+  const transport = createGameClientActionTransport({
+    fetchImpl: async (url, init) => {
+      fetchCalls += 1;
+      assert.equal(init.method, 'GET');
+      assert.equal(new URL(url, 'https://veyra.test').searchParams.get('match_id'), '7001');
+      return new Response(responseBody, {
+        status: 200,
+        headers: { 'content-type': 'application/json' }
+      });
+    }
+  });
+  const parsedPayload = await transport.readBattleState(7001, 12);
+  assert.equal(fetchCalls, 1, 'the maintained state transport performs one GET');
+  assert.notStrictEqual(parsedPayload, livePayload,
+    'Response.json() must return a parsed graph, not the caller-held fixture');
+  const normalized = gameClientState.normalizeGameClientBattleState(parsedPayload, {
+    pageUserId: 'u-1',
+    myBattleSide: 'ally'
+  });
+  assert.deepEqual(
+    normalized.me.skills[0].descriptorMetadata.advancedEffectJson,
+    [{
+      effect_id: 17,
+      turns: 2,
+      modifiers: [{ stat: 'attack', amount: 4 }]
+    }],
+    'the exact Response.json() result reaches R420 through the maintained R244 adapter'
+  );
+  assert.equal(
+    Object.getPrototypeOf(parsedPayload.me.skills[0].advanced_effect_json),
+    Array.prototype,
+    'the production parser yields ordinary parsed arrays at the R420 input boundary'
+  );
+  console.log('R420 production-path contract passed: native Response.json() payload reaches the R244 adapter and descriptor snapshot unchanged.');
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
