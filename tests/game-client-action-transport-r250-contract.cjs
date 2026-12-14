@@ -91,6 +91,20 @@ function battlePayload(overrides = {}) {
   };
 }
 
+function r244ResponseIdentityFor(payload) {
+  try {
+    const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    return gameClientState.readNormalizedR244SourceResponseIdentity(normalized);
+  } catch (_error) {
+    // The provider under test should surface the more specific malformed
+    // descriptor error before reaching the exact-response identity guard.
+    return null;
+  }
+}
+
 function identityError(fn, code) {
   assert.throws(fn, error => error && error.code === code);
 }
@@ -440,13 +454,18 @@ async function main() {
   // The R244 inventory receipt is scoped to the state GET and actor binding.
   // It must never claim that the later action POST was submitted or accepted.
   const runtimeSkillInventoryProvider = gameClientState.createGameClientRuntimeSkillInventoryProvider();
+  const inventoryPayload = battlePayload();
+  const inventoryBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: inventoryPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
   const runtimeSkillInventory = runtimeSkillInventoryProvider({
-    actorId: bridged.actorId,
+    actorId: inventoryBridge.actorId,
     context: {
-      gameClientState: battlePayload(),
-      gameClientActorId: bridged.actorId,
+      ...inventoryBridge.context,
+      gameClientState: inventoryPayload,
+      gameClientActorId: inventoryBridge.actorId,
       gameClientActorUserId: 'u-1',
-      gameClientActorBattleKey: bridged.actorBattleKey,
+      gameClientActorBattleKey: inventoryBridge.actorBattleKey,
       gameClientBattleSide: 'ally',
       gameClientPageUserId: 'u-1'
     }
@@ -461,6 +480,68 @@ async function main() {
   assert.doesNotMatch(runtimeSkillInventory.evidence,
     /response confirms request acceptance|accepted action/i,
     'a state/inventory read cannot claim a later action POST was accepted');
+
+  // The Native inventory now retains the exact R244-owned descriptor snapshot,
+  // including response watermark, actor/side, source-field knownness and a
+  // digest of the sanitized descriptor projection. It is evidence of the
+  // state GET only, not server action legality or request acceptance.
+  const inventoryObservation = runtimeSkillInventory.sourceObservation;
+  assert.ok(inventoryObservation, 'the current-viewer reader must return its normalizer-owned descriptor capability');
+  assert.equal(inventoryObservation.schemaVersion, '1.0.0');
+  assert.equal(inventoryObservation.source, 'r244_normalized_me_skills');
+  assert.equal(inventoryObservation.sourceEndpoint, 'pvp_battle_state.php');
+  assert.equal(inventoryObservation.sourcePath, 'me.skills');
+  assert.equal(inventoryObservation.temporalScope, 'current_same_response_actor_inventory');
+  assert.equal(inventoryObservation.bindingStatus, 'r244_current_page_account_living_turn_owner');
+  assert.equal(inventoryObservation.matchId, 7001);
+  assert.equal(inventoryObservation.turnNo, 4);
+  assert.equal(inventoryObservation.lastLogId, 12);
+  assert.equal(inventoryObservation.actorUnitKey, 'ally:1');
+  assert.equal(inventoryObservation.actorSide, 'ally');
+  assert.equal(inventoryObservation.sourceFieldState, 'nonempty_array');
+  assert.match(inventoryObservation.inventoryRevision, /^[0-9a-f]{64}$/);
+  assert.equal(Object.isFrozen(inventoryObservation), true);
+  assert.equal(Object.isFrozen(inventoryObservation.skills), true);
+  assert.equal(Object.isFrozen(inventoryObservation.skills[0]), true);
+  assert.deepEqual(inventoryObservation.skills.map(skill => skill.name), runtimeSkillInventory.skillNames);
+  assert.equal(inventoryObservation.skills[0].index, 0);
+  assert.equal(inventoryObservation.skills[0].id, 'live-skill-0');
+  assert.equal(inventoryObservation.skills[0].targetType, 'enemy');
+  assert.equal(inventoryObservation.skills[0].tokenCost, 0);
+  assert.equal(inventoryObservation.skills[0].tokenCostFallbackApplied, false);
+  assert.equal(inventoryObservation.skills[0].resourceCost, 0);
+  assert.equal(inventoryObservation.skills[0].resourceCostFallbackApplied, false);
+  assert.equal(inventoryObservation.skills[0].sourceFieldsPresent.id, true);
+  assert.equal(inventoryObservation.skills[0].sourceFieldsPresent.target, true);
+  const inventoryObservationSnapshot = structuredClone(inventoryObservation);
+  inventoryPayload.me.skills[0].target = 'self';
+  inventoryPayload.me.skills[0].cost = 99;
+  inventoryPayload.me.skills[0].name = 'Mutated After Normalization';
+  assert.deepEqual(inventoryObservation, inventoryObservationSnapshot,
+    'later raw payload mutation cannot rewrite the normalizer-owned Native inventory observation');
+
+  const emptyInventoryPayload = battlePayload();
+  emptyInventoryPayload.me.skills = [];
+  const emptyInventoryBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: emptyInventoryPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const emptyRuntimeInventory = runtimeSkillInventoryProvider({
+    actorId: emptyInventoryBridge.actorId,
+    context: {
+      ...emptyInventoryBridge.context,
+      gameClientState: emptyInventoryPayload,
+      gameClientActorId: emptyInventoryBridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientActorBattleKey: emptyInventoryBridge.actorBattleKey,
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1'
+    }
+  });
+  assert.equal(emptyRuntimeInventory.complete, true,
+    'an explicitly empty me.skills array is a complete empty source observation');
+  assert.deepEqual(emptyRuntimeInventory.skillNames, []);
+  assert.equal(emptyRuntimeInventory.sourceObservation.sourceFieldState, 'empty_array');
+  assert.deepEqual(emptyRuntimeInventory.sourceObservation.skills, []);
 
   // Source capture records me.skills[].id as a string. Missing or malformed
   // identities must fail before R244 can report a complete runtime inventory;
@@ -494,6 +575,7 @@ async function main() {
       actorId: bridged.actorId,
       context: {
         gameClientState: malformedPayload,
+        gameClientSourceResponseIdentity: r244ResponseIdentityFor(malformedPayload),
         gameClientActorId: bridged.actorId,
         gameClientActorUserId: 'u-1',
         gameClientActorBattleKey: bridged.actorBattleKey,
@@ -5166,22 +5248,23 @@ async function main() {
     skills: currentGetHealState.me.skills
   });
   const currentViewerLegalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const currentGetHealProviderContext = {
+    ...currentGetHealBridge.context,
+    gameClientState: currentGetHealPayload,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
+    gameClientActorId: currentGetHealBridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1',
+    gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
+    gameClientIsSoloBattle: true,
+    rootConstruction: currentGetHealRoot,
+    currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
+  };
   const currentViewerLegalActions = currentViewerLegalProvider(
     currentGetHealBridge.roster,
     currentGetHealBridge.actorId,
-    {
-      ...currentGetHealBridge.context,
-      gameClientState: currentGetHealPayload,
-      gameClientBattleSide: 'ally',
-      gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
-      gameClientActorId: currentGetHealBridge.actorId,
-      gameClientActorUserId: 'u-1',
-      gameClientPageUserId: 'u-1',
-      gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
-      gameClientIsSoloBattle: true,
-      rootConstruction: currentGetHealRoot,
-      currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
-    }
+    currentGetHealProviderContext
   );
   assert.deepEqual(currentViewerLegalActions, [],
     'the full R553 current-viewer provider must not emit a Heal action without an event-time pre-Poison multiplier');
@@ -5201,6 +5284,64 @@ async function main() {
   assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.targetId,
     currentGetHealActor.id,
     'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
+ 
+  const currentNativeInventory = currentViewerLegalActions._nativeDecisionMetadata.runtimeInventory;
+  assert.equal(currentNativeInventory.mode, 'decision_bound_runtime_inventory');
+  assert.equal(currentNativeInventory.sourceObservation.matchId, currentGetHealRoot.matchId);
+  assert.equal(currentNativeInventory.sourceObservation.turnNo, currentGetHealRoot.turnNo);
+  assert.equal(currentNativeInventory.sourceObservation.lastLogId, currentGetHealRoot.lastLogId);
+  assert.equal(currentNativeInventory.sourceObservation.actorUnitKey, currentGetHealRoot.actorBattleKey);
+  assert.equal(currentNativeInventory.sourceObservation.actorSide, currentGetHealRoot.viewerSide);
+  assert.equal(currentNativeInventory.sourceObservation.inventoryRevision,
+    currentNativeInventory.evidence.sourceObservation.inventoryRevision,
+    'Native disposition metadata and source evidence must retain one exact inventory revision');
+
+  // Reusing all public cursor labels is not sufficient to pair a roster with
+  // another poll's private inventory. The opaque R244 identity token must
+  // match the exact raw response object that produced the Native roster.
+  const foreignSameWatermarkPayload = structuredClone(currentGetHealPayload);
+  foreignSameWatermarkPayload.me.skills[0].cost += 1;
+  assert.equal(foreignSameWatermarkPayload.match.match_id, currentGetHealPayload.match.match_id);
+  assert.equal(foreignSameWatermarkPayload.match.turn_no, currentGetHealPayload.match.turn_no);
+  assert.equal(foreignSameWatermarkPayload.last_log_id, currentGetHealPayload.last_log_id);
+  assert.equal(foreignSameWatermarkPayload.turn.key, currentGetHealPayload.turn.key);
+  assert.throws(() => currentViewerLegalProvider(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    {
+      ...currentGetHealProviderContext,
+      gameClientState: foreignSameWatermarkPayload
+    }
+  ), error => error?.code === 'GAME_CLIENT_SKILL_INVENTORY_RESPONSE_IDENTITY_MISMATCH',
+  'separate source polls with equal cursor/actor labels cannot be cross-paired in Native inventory evidence');
+
+  assert.throws(() => currentViewerLegalProvider(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    {
+      ...currentGetHealProviderContext,
+      rootConstruction: {
+        ...currentGetHealRoot,
+        lastLogId: currentGetHealRoot.lastLogId + 1
+      }
+    }
+  ), error => error?.code === 'STRATEGY_R244_SKILL_INVENTORY_RESPONSE_BINDING_MISMATCH'
+    && error.mismatchedFields.includes('lastLogId'),
+  'a stale source inventory watermark must not bind to a newer Native decision root');
+
+  const currentViewerHealValueObservation = currentViewerLegalProvider.forValueObservation(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    'ally',
+    currentGetHealProviderContext,
+    currentGetHealState.me.skills
+  );
+  assert.equal(currentViewerHealValueObservation.evidence.runtimeSkillInventoryObservation.inventoryRevision,
+    currentNativeInventory.sourceObservation.inventoryRevision,
+    'the public value-observation evidence must retain the exact Native R244 source inventory revision');
+  assert.equal(currentViewerHealValueObservation.complete, false,
+    'source descriptor provenance must not bypass the separate unresolved Heal action-envelope outcome');
+
 
   // Exercise the maintained one-turn runner through the complete current-viewer
   // stack on a synthetic 5v5 state. This proves implementation wiring and
@@ -5940,7 +6081,7 @@ async function main() {
   // R442 (through R443/R445) supplies the exact Revive token/expiry envelope;
   // R553 validates the full candidate; R245 only builds a request object below.
   // No transport is created and no POST is sent.
-  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null) {
+  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null, providerOptions = {}) {
     const deadTargetSlotSet = new Set(deadTargetSlots);
     const payload = battlePayload();
     const allies = {};
@@ -6026,7 +6167,7 @@ async function main() {
       pageUserIdType: state.decision.pageUserIdType,
       skills: state.me.skills
     });
-    const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+    const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider(providerOptions);
     const providerContext = {
       ...bridge.context,
       gameClientState: parsedPayload,
@@ -6052,6 +6193,79 @@ async function main() {
       deadTargetNativeId: deadTargetNativeIds[0],
       deadTargetNativeIds
     };
+  }
+
+  // R509 class-kit reconciliation: most skill-book class memberships remain
+  // reference-only. A known skill in the exact current-viewer R244 inventory
+  // is evaluated through the maintained Native gates even when the reference
+  // kit omits it; an inventory skill without a canonical Native definition is
+  // retained as unresolved and prevents a complete action-set projection.
+  {
+    const fixture = currentGetReviveCase(
+      { reviveShieldAmount: 0, reviveShieldTurns: 0 },
+      [2],
+      payload => {
+        payload.me.skills.push({
+          id: 'live-ironclad-cleric-loadout',
+          name: 'Ironclad Strike',
+          type: 'atk',
+          target: 'enemy',
+          cost: 6,
+          resource_cost: 0,
+          requires_full_resource: 0
+        });
+        payload.me.skills.push({
+          id: 'live-uncatalogued-cleric-loadout',
+          name: 'Uncatalogued Study Skill',
+          type: 'atk',
+          target: 'enemy',
+          cost: 0,
+          resource_cost: 0,
+          requires_full_resource: 0
+        });
+      },
+      { unresolvedAvailabilityPolicy: 'exclude_skill' }
+    );
+    const nativeMeta = fixture.legalActions._nativeDecisionMetadata;
+    assert.deepEqual(nativeMeta.runtimeInventory.skillNames, [
+      'Revive', 'Ironclad Strike', 'Uncatalogued Study Skill'
+    ]);
+    assert.deepEqual(nativeMeta.runtimeInventory.outsideClassKitSkillNames, [
+      'Ironclad Strike', 'Uncatalogued Study Skill'
+    ]);
+    assert.equal(nativeMeta.runtimeInventory.sourceObservation.actorUnitKey, 'ally:1');
+    assert.deepEqual(nativeMeta.runtimeInventory.sourceObservation.skills.map(row => row.name), [
+      'Revive', 'Ironclad Strike', 'Uncatalogued Study Skill'
+    ]);
+    assert.equal(nativeMeta.runtimeInventory.sourceObservation.skills
+      .find(row => row.name === 'Ironclad Strike').targetType, 'enemy');
+    const observedIronclad = nativeMeta.skillDispositionReport.find(row => row.skillName === 'Ironclad Strike');
+    assert.ok(observedIronclad, 'known observed skills outside the reference kit receive a Native disposition');
+    assert.notEqual(observedIronclad.reasonCode, 'not_in_runtime_skill_inventory',
+      'the exact observed skill must not be misreported as absent from the actor inventory');
+    const uncatalogued = nativeMeta.skillDispositionReport.find(row => row.skillName === 'Uncatalogued Study Skill');
+    assert.equal(uncatalogued.status, 'unresolved');
+    assert.equal(uncatalogued.reasonCode, 'runtime_skill_not_in_native_catalog');
+    assert.equal(uncatalogued.targetCandidateCountKnown, false);
+    assert.equal(fixture.legalActions.some(action => action.skill?.name === 'Uncatalogued Study Skill'), false,
+      'an uncatalogued observed skill remains evidence-only, never an invented candidate');
+
+    const valueObservation = fixture.provider.forValueObservation(
+      fixture.bridge.roster,
+      fixture.bridge.actorId,
+      'ally',
+      fixture.providerContext,
+      ['Revive', 'Ironclad Strike', 'Uncatalogued Study Skill']
+    );
+    assert.equal(valueObservation.complete, false);
+    assert.equal(valueObservation.evidence.actionSetCompleteness, 'known_candidates_with_unresolved_action_exclusions');
+    assert.equal(valueObservation.evidence.sourceAuthentication, 'integration_unverified',
+      'R244 source identity does not become server-side acceptance authority');
+    assert.ok(valueObservation.evidence.unresolvedActionDispositions
+      .some(row => row.skillName === 'Uncatalogued Study Skill'
+        && row.reasonCode === 'runtime_skill_not_in_native_catalog'));
+    assert.deepEqual(valueObservation.evidence.runtimeSkillInventoryObservation.skills
+      .map(row => row.name), ['Revive', 'Ironclad Strike', 'Uncatalogued Study Skill']);
   }
 
   const directR423ReviveTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
@@ -7662,6 +7876,14 @@ async function main() {
   // against the pre-callback binding before strategy scoring or transport.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    // This is the identity the transport must retain from its pre-callback
+    // normalization. The returned native bridge below deliberately carries
+    // a different response token, even though it has matching visible labels.
+    const descriptorSourceResponseIdentity = r244ResponseIdentityFor(payload);
+    assert.ok(descriptorSourceResponseIdentity);
+    assert.notStrictEqual(currentGetRevive.bridge.context.gameClientSourceResponseIdentity,
+      descriptorSourceResponseIdentity,
+      'the page bridge starts with an identity from a different raw response');
     const descriptor = payload.me.skills[0];
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     await assert.rejects(() => actionTransport.runGameClientEngineTurn({
@@ -7687,6 +7909,11 @@ async function main() {
       },
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
+        const nativeContext = args[2];
+        assert.strictEqual(nativeContext.gameClientState, payload,
+          'the Native inventory reader receives the exact un-cloned raw payload');
+        assert.strictEqual(nativeContext.gameClientSourceResponseIdentity, descriptorSourceResponseIdentity,
+          'the pre-callback identity overrides the stale page/bridge-supplied response token');
         return currentGetRevive.provider(...args);
       },
       chooseMove({ legalActions }) {

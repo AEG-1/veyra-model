@@ -21,6 +21,7 @@
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { composeCaptureBackedActionResolvers, assertCaptureBackedActionResolverTable } = __require("src/core/native_transition.js");
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
 const LiveHypothesisDecision = __require("src/strategy/live_hypothesis_decision.js");
@@ -1675,6 +1676,13 @@ async function runGameClientEngineTurn({
     ...(Array.isArray(pageLayout?.enemy) ? { enemyLayout: pageLayout.enemy } : {}),
     ...(typeof isSoloBattle === 'boolean' ? { isSoloBattle } : {})
   });
+  // Bind the downstream Native reader to the exact raw response whose skill
+  // descriptors were captured above. Do not inherit a page/bridge-supplied
+  // identity: callbacks may mutate me.skills, but cannot replace this opaque
+  // pre-callback response capability. A missing identity remains null so the
+  // Native inventory reader continues to fail closed.
+  const descriptorSourceResponseIdentity =
+    SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(descriptorState);
   const rootConstruction = Object.freeze({
     matchId: matchIdentity.matchIdString,
     lastLogId: cursorEvidence.lastLogId,
@@ -1813,6 +1821,7 @@ async function runGameClientEngineTurn({
     rootConstruction,
     currentViewerSkillDescriptorBinding,
     gameClientState: payload,
+    gameClientSourceResponseIdentity: descriptorSourceResponseIdentity,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
     gameClientLogCursorEvidence: cursorEvidence,

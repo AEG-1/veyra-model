@@ -27,6 +27,11 @@ function bindNormalizedR244State(normalizedState, payload) {
   normalizedStates.set(normalizedState, identityFor(payload));
 }
 
+function readNormalizedR244SourceResponseIdentity(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return normalizedStates.get(normalizedState) || null;
+}
+
 function areSameSourceResponse(normalizedState, sourcePayload) {
   if (normalizedState === null || typeof normalizedState !== 'object'
       || sourcePayload === null || typeof sourcePayload !== 'object') return false;
@@ -39,5 +44,6 @@ function areSameSourceResponse(normalizedState, sourcePayload) {
 
 module.exports = Object.freeze({
   bindNormalizedR244State,
+  readNormalizedR244SourceResponseIdentity,
   areSameSourceResponse
 });
