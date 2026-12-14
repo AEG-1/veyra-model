@@ -561,7 +561,15 @@ function prepareAegisProtectionStateWrite(recipient, links) {
   } else {
     write = () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
   }
-  return { validate: validateUnchangedDestination, write };
+  // Preserve the historical callable-write contract used by owner-turn
+  // expiry paths; batches additionally invoke its attached validation phase.
+  Object.defineProperty(write, 'validate', {
+    value: validateUnchangedDestination,
+    enumerable: false,
+    configurable: false,
+    writable: false
+  });
+  return write;
 }
 
 /** Apply or refresh exactly one protector→recipient relation. */
@@ -689,7 +697,7 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
       // between prepare and commit and turn a validated batch into a partial
       // cross-recipient update.
       for (const row of staged) row.write.validate();
-      for (const row of staged) row.write.write();
+      for (const row of staged) row.write();
       committed = true;
       return staged.map(row => ({ ...row.result }));
     }
