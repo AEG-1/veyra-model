@@ -189,6 +189,29 @@ assert.equal(eventGapFeatures.sequence_lag_2_events_since_cutoff_norm, 3 / 7);
 assert.equal(eventGapFeatures.sequence_lag_3_present, 0);
 assert.equal(eventGapFeatures.sequence_lag_3_events_since_cutoff_norm, 0);
 
+ // The fixed eight-event window defines the age scale. The oldest retained
+ // action is age 1.0 even when only two recognized actions exist; intervening
+ // non-action events still consume the full temporal distance.
+const fullWindowAgeObservation = structuredClone(observation);
+fullWindowAgeObservation.publicHistory = [
+  { type: 'attack_action', actorRef: 'ally:1', targetRef: 'enemy:1', damage: 1, turnNo: 1 },
+  { type: 'non_action_event', turnNo: 2 },
+  { type: 'non_action_event', turnNo: 3 },
+  { type: 'non_action_event', turnNo: 4 },
+  { type: 'non_action_event', turnNo: 5 },
+  { type: 'non_action_event', turnNo: 6 },
+  { type: 'native_action', actorRef: 'ally:1', targetRef: 'ally:1', heal: 1, turnNo: 7 },
+  { type: 'non_action_event', turnNo: 8 }
+];
+const fullWindowAgeFeatures = bundle.featureProvider(
+  fullWindowAgeObservation, contextFor(fullWindowAgeObservation)
+);
+assert.equal(fullWindowAgeFeatures.recent_event_count_norm, 1);
+assert.equal(fullWindowAgeFeatures.sequence_lag_1_events_since_cutoff_norm, 1 / 7);
+assert.equal(fullWindowAgeFeatures.sequence_lag_2_events_since_cutoff_norm, 1);
+assert.equal(fullWindowAgeFeatures.sequence_lag_2_present, 1);
+
+
 assert.equal(features.legal_action_count_norm, 2 / 32);
 assert.equal(features.legal_attack_action_fraction, 0.5);
 assert.equal(features.actor_known_skill_available_fraction, 0.5);
