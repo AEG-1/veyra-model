@@ -14,7 +14,7 @@ const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_
 const DIGEST = value => String(value).repeat(64);
 const actorId = 'ally-paladin-1';
 
-function fighter(id, side, position, attackEquipment, hp) {
+function fighter(id, side, position, attackEquipment, hp, defenseCore = 5) {
   const unit = api.effects.makeCombatant({
     id,
     side,
@@ -37,7 +37,7 @@ function fighter(id, side, position, attackEquipment, hp) {
     attackCore: 10000,
     attackEquipment,
     petAttackContribution: 0,
-    defenseCore: 5,
+    defenseCore,
     defenseEquipment: 0,
     petDefenseContribution: 0,
     petDefenseRaw: 0
@@ -58,10 +58,18 @@ function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
     // remaining team and enemy HP stay near the original low-HP fixture scale,
     // so surviving attacks reach a real terminal outcome within 32 plies.
     const allyHp = position === 1 ? 75000 : position === 2 ? 100 : 0;
-    const enemyHp = position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
+    // Root Slash deals at most 2,500 against the profiled foe's stronger
+    // defense, so enemy-paladin-1 survives the forced root and can expose
+    // its R378 target choice. The other foes remain at the original low HP.
+    const enemyHp = position === 1 ? 5000
+      : position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
+    // Judgment Bash is a defensive-family attack. Raise only the synthetic
+    // foe defense stat so the 75k controlled actor can reach a real terminal
+    // result within the fixed 32-ply horizon; attackCore alone does not do it.
+    const enemyDefenseCore = position <= 3 ? 12500 : 5;
 
     initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
-    initialState.push(fighter(enemyId, 'enemy', position, enemyAttackEquipment, enemyHp));
+    initialState.push(fighter(enemyId, 'enemy', position, enemyAttackEquipment, enemyHp, enemyDefenseCore));
     initiativeOrder.push(allyId, enemyId);
   }
 
