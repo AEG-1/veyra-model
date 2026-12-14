@@ -539,6 +539,52 @@ assert.throws(() => inference.createPopulationBoundWprEvaluator({
 }), error => error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_DIGEST_MISMATCH'
   || error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
 
+// Each opponent policy remains bound to one exact trained model,
+ // calibration and population contract across every enumerated state world.
+const mixedModelBindingRows = predictionRows.map((row, index) => index === 2
+  ? { ...row, prediction: { ...row.prediction, modelSha256: '9'.repeat(64) } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: mixedModelBindingRows
+}), error => error.code === 'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED',
+'one opponent policy cannot switch model weights between state worlds');
+
+const mixedCalibrationBindingRows = predictionRows.map((row, index) => index === 2
+  ? { ...row, prediction: { ...row.prediction, calibrationSha256: '8'.repeat(64) } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: mixedCalibrationBindingRows
+}), error => error.code === 'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED',
+'one opponent policy cannot switch calibration between state worlds');
+
+const mixedPopulationBindingRows = predictionRows.map((row, index) => index === 2
+  ? { ...row, prediction: { ...row.prediction, populationContractSha256: '7'.repeat(64) } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: mixedPopulationBindingRows
+}), error => error.code === 'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED',
+'one opponent policy cannot switch the trained population contract between worlds');
+
+const unsupportedCalibrationKindRows = predictionRows.map((row, index) => index === 0
+  ? { ...row, prediction: { ...row.prediction, calibrationKind: 'uncalibrated_guess' } }
+  : row);
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: unsupportedCalibrationKindRows
+}), error => error.code === 'WPR_RUNTIME_PREDICTION_INVALID',
+'conditional WPR rows must carry one declared supported calibration kind');
+
 // Every world-policy cell must be present exactly once.
 assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
   decisionPointIdentity,
