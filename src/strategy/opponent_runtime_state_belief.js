@@ -2594,7 +2594,8 @@ function buildOpponentRuntimeStateBelief({
     && rosterShape.allyCount === 1 && rosterShape.enemyCount === 1)
     || (rosterShape.actorCount === 10
       && rosterShape.allyCount === 5 && rosterShape.enemyCount === 5);
-  const worldCoverage = productAlternatives(opponents, maxWorlds, {
+  const worldCoverage = currentViewerBindingVerified
+    ? productAlternatives(opponents, maxWorlds, {
     provider: providerIdentity,
     matchId: String(matchId),
     decisionCursor: observedDecisionCursor,
@@ -2630,7 +2631,14 @@ function buildOpponentRuntimeStateBelief({
     },
     controlledActorSkillInventory: actorSkillInventory,
     sourceEvidenceSha256: evidenceSha256
-  });
+  })
+    : {
+      worlds: [],
+      complete: false,
+      theoreticalCount: 0,
+      omittedCount: 0,
+      status: 'unbound_current_viewer_context'
+    };
   const evidenceRefs = [...new Set([
     ...[controlledActor, ...teammates, ...opponents].flatMap(unit => unit.evidenceRefs),
     ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
@@ -2740,6 +2748,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
       || !isRecord(belief.provider) || !isRecord(belief.decisionCursor)
       || !isRecord(belief.controlledActor) || !Array.isArray(belief.opponents)) {
     throw new TypeError('a versioned opponent runtime-state belief is required');
+  }
+  if (!isRecord(belief.perspective) || belief.perspective.bindingVerified !== true) {
+    throw new TypeError('public opponent features require a normalizer-bound current-viewer perspective');
   }
   const features = [];
   const actorRows = [
