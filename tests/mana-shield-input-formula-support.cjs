@@ -510,7 +510,53 @@ for (const row of nativeManaShieldCases) {
     'Strategic Move must not rank Mana Shield ' + row.name + ' disposition');
   }
 
-  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, all Native unresolved dispositions and Strategic Move abstention');
+  // The deterministic one-ply selector uses the Engine preview directly,
+  // not Native transition. It must not turn an omitted Mana Shield outcome
+  // into a ranked zero-shield candidate either.
+  for (const row of nativeManaShieldRuns) {
+    const decision = policy.chooseStrategicMove({
+      state: { combatants: [row.actor, row.target] },
+      actorId: row.actor.id,
+      legalActions: [row.action],
+      luckSamples: 0,
+      randomSeed: 81103
+    });
+    assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes',
+      'deterministic Strategic Move must abstain for ' + row.name);
+    assert.equal(decision.chosenAction, null,
+      'no action may be chosen when every candidate has an unresolved proc outcome');
+    assert.equal(decision.rankedActions.length, 1);
+    assert.equal(decision.rankedActions[0].rankingEligible, false);
+    assert.equal(decision.rankedActions[0].decisionScore, null);
+    assert.ok(decision.rankedActions[0].procResolutionUncertainty.some(item => item.includes(row.expected)),
+      row.name + ' must remain inspectable in deterministic candidate diagnostics');
+  }
+
+  // A rejected candidate does not make independently resolved siblings
+  // disappear. The same verified action set remains in the report; only the
+  // unresolved outcome candidate is withheld from ranking.
+  {
+    const row = nativeManaShieldRuns.find(item => item.name === 'missing-core-attack-used');
+    const resolvedSibling = structuredClone(row.action);
+    resolvedSibling.actionId = 'mana-shield-resolved-sibling';
+    resolvedSibling.procConfig = [];
+    const decision = policy.chooseStrategicMove({
+      state: { combatants: [row.actor, row.target] },
+      actorId: row.actor.id,
+      legalActions: [row.action, resolvedSibling],
+      luckSamples: 0,
+      randomSeed: 81104
+    });
+    assert.equal(decision.selectionStatus, 'ranked_with_unresolved_candidate_exclusions');
+    assert.equal(decision.chosenAction.actionId, resolvedSibling.actionId,
+      'deterministic policy may select a separately resolved sibling but not the unresolved Mana Shield candidate');
+    assert.equal(decision.rankedActions.length, 2);
+    assert.equal(decision.rankedActions[0].rankingEligible, true);
+    assert.equal(decision.rankedActions[1].rankingEligible, false);
+    assert.equal(decision.rankedActions[1].decisionScore, null);
+  }
+
+  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, Native and deterministic unresolved dispositions, sibling preservation, and Strategic Move abstention');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
