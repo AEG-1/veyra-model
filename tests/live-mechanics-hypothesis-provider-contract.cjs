@@ -1076,12 +1076,8 @@ for (const invalid of [
       effectObservations: [invalid]
     }
   });
-  assert.ok(result,
-    'malformed status evidence does not erase the independent Party AP baseline gap');
-  assert.equal(result.coverage.hypothesisGroupCount, 0);
-  assert.equal(result.coverage.generatedScenarioCount, 1);
-  assert.deepEqual(withoutPartyApCoverage(result), [],
-    'malformed or unbound status evidence creates no status mechanic candidate');
+  assert.equal(result, null,
+    'malformed or unbound event status evidence remains a hard-fail rather than a baseline diagnostic');
 }
 
 
