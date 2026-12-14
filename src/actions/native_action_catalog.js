@@ -1742,14 +1742,21 @@ function createNativeLegalActionProvider({
       runtimeInventoryInvocation += 1;
       const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, context);
       const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${String(actorId)}:${decisionStateSha256.slice(0, 24)}`;
-      // Preserve the opaque, frozen R244 source-response identity token by
-      // reference across the defensive context clone. Cloning this capability
-      // would turn it into a different object and erase the raw-response
-      // identity proof; all other caller context remains deeply cloned.
-      const runtimeInventoryContext = structuredClone(context);
+      // The live state payload and its opaque R244 identity are one
+      // indivisible source capability. Deep-clone the remaining caller context,
+      // but pass these two exact references through unchanged: cloning either
+      // the payload or token would erase the raw-response identity proof.
+      const {
+        gameClientState: exactSourceResponsePayload,
+        gameClientSourceResponseIdentity: exactSourceResponseIdentity,
+        ...cloneableRuntimeInventoryContext
+      } = context;
+      const runtimeInventoryContext = structuredClone(cloneableRuntimeInventoryContext);
+      if (Object.prototype.hasOwnProperty.call(context, 'gameClientState')) {
+        runtimeInventoryContext.gameClientState = exactSourceResponsePayload;
+      }
       if (Object.prototype.hasOwnProperty.call(context, 'gameClientSourceResponseIdentity')) {
-        runtimeInventoryContext.gameClientSourceResponseIdentity =
-          context.gameClientSourceResponseIdentity;
+        runtimeInventoryContext.gameClientSourceResponseIdentity = exactSourceResponseIdentity;
       }
       const readerResult = runtimeSkillInventoryProvider({
         roster: structuredClone(roster),
