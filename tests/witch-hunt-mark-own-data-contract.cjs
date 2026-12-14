@@ -64,7 +64,7 @@ function makeTarget(id, overrides = {}) {
 // Side inequality is an enemy relationship only after both identities
 // are valid source values. Malformed owner-side values fail before a target
 // can enter the mark transaction.
-for (const invalidSide of [null, '', 42]) {
+for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']) {
   const owner = makeOwner('witch-owner-invalid-side');
   const target = makeTarget('witch-target-invalid-owner-side', { witchMarks: 4 });
   owner.side = invalidSide;
@@ -81,7 +81,7 @@ for (const invalidSide of [null, '', 42]) {
 // A malformed later target side must not be treated as an enemy merely
 // because it differs from the valid owner side, or leave an earlier target
 // partially marked.
-for (const invalidSide of [null, '', 42]) {
+for (const invalidSide of [null, '', 42, 'spectator', 'neutral', 'unknown-side']) {
   const owner = makeOwner('witch-owner-valid-side');
   const first = makeTarget('witch-valid-enemy-first', { witchMarks: 4 });
   const invalid = makeTarget('witch-invalid-side-later', { witchMarks: 9 });
