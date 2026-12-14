@@ -790,6 +790,27 @@ assert.equal(Object.hasOwn(runicMomentumOnly.scenarios[0].initialState[0], 'runi
 assert.deepEqual(magicKnightRoster, magicKnightBaseline,
   'candidate attack handling must not mutate the baseline roster');
 
+const runicDiagnosticActions = [
+  { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
+  { actionId: 'power-slash', actorId: 'paladin-1', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'rogue-1' }
+];
+const runicDiagnosticRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet: runicMomentumOnly,
+  actorId: 'paladin-1',
+  legalActions: runicDiagnosticActions,
+  scoreScenario({ legalActions }) {
+    return { rankedActions: legalActions.map((action, index) => ({
+      action, decisionScore: index === 0 ? 0.8 : 0.2
+    })) };
+  }
+});
+assert.equal(runicDiagnosticRanking.recommendation.status, 'baseline_diagnostic_only_unmodeled_mechanics');
+assert.equal(runicDiagnosticRanking.recommendation.candidateHandle, null,
+  'a single baseline scenario with Runic state unmodeled cannot produce a candidate recommendation');
+assert.equal(runicDiagnosticRanking.rankedCandidates.every(row => row.worstCaseScore === null), true);
+assert.equal(runicDiagnosticRanking.liveSubmissionAuthorized, false);
+assert.equal(runicDiagnosticRanking.recommendation.liveSubmissionAuthorized, false);
+
 const runeboundSlashObservation = {
   ...runicAttackObservation,
   skill: { name: 'Runebound Slash' }
