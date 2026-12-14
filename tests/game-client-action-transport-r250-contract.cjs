@@ -2928,6 +2928,7 @@ async function main() {
   // a missing/incorrect mapping fails closed before returning any target set.
   const targetProvider = R423.createCurrentViewerR244TargetProviderR423({
     normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
     resolveCurrentViewerSkillDescriptorBinding(context, actorId, skillName) {
       assert.equal(actorId, observedProviderContext.gameClientActorId);
       assert.equal(skillName, 'Slash');
@@ -2993,6 +2994,7 @@ async function main() {
       normalized.teams.enemy[0].key = normalized.teams.ally[0].key;
       return normalized;
     },
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
     resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
   });
   let duplicateRosterKeyError;
@@ -3078,6 +3080,9 @@ async function main() {
           turn: { key: 'ally:1' },
           teams
         };
+      },
+      readNormalizedSourceFieldState(unit, field) {
+        return unit?.sourceFieldStates?.[field] ?? 'uninspectable';
       },
       resolveCurrentViewerSkillDescriptorBinding() {
         return { descriptor: { id: 'live-skill-0', targetType } };
@@ -5872,6 +5877,7 @@ async function main() {
 
   const directR423ReviveTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
     normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
     resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
   });
   function directR423ReviveProjection(fixture) {
@@ -5918,6 +5924,26 @@ async function main() {
       hp_max: 'number_positive',
       shield: 'number_zero'
     });
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(responseTarget, 'hp'), 'number_zero',
+      'the trusted reader recognizes the exact R244 normalized row');
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+      structuredClone(responseTarget), 'hp'
+    ), 'uninspectable',
+    'a structurally identical clone cannot inherit response-provenance identity');
+    const forgedResponseRow = new Proxy(responseTarget, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'sourceFieldStates') {
+          return {
+            configurable: true, enumerable: true, writable: true,
+            value: { hp: 'number_positive' }
+          };
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      getPrototypeOf() { return null; }
+    });
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(forgedResponseRow, 'hp'), 'uninspectable',
+      'a Proxy cannot forge R244 response identity with a plausible descriptor or prototype report');
   }
 
   function assertResponseBoundIncompleteProjection(fixture, expectedHpState, label) {
