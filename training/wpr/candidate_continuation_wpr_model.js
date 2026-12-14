@@ -192,7 +192,7 @@ function minimumModelFamilyRows(featureCount) {
 }
 
 function isPublicSequenceFeature(name) {
-  return name.startsWith('recent_') || name.startsWith('last_action_')
+  return name.startsWith('recent_') || name.startsWith('last_action_') || name.startsWith('sequence_lag_')
     || name === 'self_hp_x_incoming_damage_pressure'
     || name === 'opponent_hp_x_outgoing_damage_pressure'
     || name === 'self_stun_x_incoming_damage_pressure'
