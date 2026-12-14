@@ -185,6 +185,20 @@ assert.deepEqual(boundV7A.boundModel.calibrationBinding.simulatorIdentity, simul
 assert.equal(boundV7A.boundModel.calibrationBinding.simulatorIdentitySha256, digest(simulatorIdentity));
 assert.equal(inference.validateWprModel(boundV7A.model).modelVersion, 7);
 assert.equal(inference.verifyBoundWprModel(boundV7A.boundModel).domain.identityBound, true);
+const wrongV7CalibrationIdentity = structuredClone(boundV7A.boundModel);
+const wrongV7Calibration = wrongV7CalibrationIdentity.calibrationBinding.calibration;
+wrongV7Calibration.modelBinding.simulatorIdentity.sourceSha256 = 'f'.repeat(64);
+const { bindingSha256: ignoredCalibrationModelBindingSha256, ...wrongCalibrationModelBindingCore } =
+  wrongV7Calibration.modelBinding;
+wrongV7Calibration.modelBinding.bindingSha256 = digest(wrongCalibrationModelBindingCore);
+const { calibrationSha256: ignoredWrongCalibrationSha256, ...wrongCalibrationCore } =
+  wrongV7Calibration;
+wrongV7Calibration.calibrationSha256 = digest(wrongCalibrationCore);
+assert.throws(
+  () => inference.verifyBoundWprModel(wrongV7CalibrationIdentity),
+  error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+  'WPR v7 rejects a calibration model-binding receipt for another R173 source identity'
+);
 assert.deepEqual(boundV7A.boundModel.simulatorIdentity, simulatorIdentity);
 assert.equal(boundV7A.boundModel.simulatorIdentitySha256, digest(simulatorIdentity));
 
