@@ -364,10 +364,16 @@ function makeBelief(source, options = {}) {
       .tokenCost.knownness, 'observed_numeric_zero');
     assert.equal(changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
       .tokenCost.knownness, 'observed_numeric');
-    assert.equal(baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
-      .requiresFullResource.knownness, 'observed_boolean_false');
-    assert.equal(changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
-      .requiresFullResource.knownness, 'observed_boolean_true');
+    const baselineSkillState = baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0];
+    const changedSkillState = changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0];
+    assert.equal(baselineSkillState.requiresFullResource.knownness, 'observed_boolean');
+    assert.equal(changedSkillState.requiresFullResource.knownness, 'observed_boolean');
+    assert.equal(baselineSkillState.tokenCost.value, 0);
+    assert.equal(changedSkillState.tokenCost.value, 2);
+    assert.equal(baselineSkillState.resourceCost.value, 0);
+    assert.equal(changedSkillState.resourceCost.value, 5);
+    assert.equal(baselineSkillState.requiresFullResource.value, false);
+    assert.equal(changedSkillState.requiresFullResource.value, true);
   }
 
   const e1Exchange = e1.exchangeObservations.at(-1);
