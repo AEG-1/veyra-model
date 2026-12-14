@@ -789,7 +789,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
       ...currentViewerBinding,
       r244NormalizedState: copiedState
     }
-  }), /normalizer-owned R244 current-viewer capability/);
+  }), /normalizer-owned current-viewer capability/);
 
   const mutableState = currentViewerBinding.r244NormalizedState;
   const originalTurnKey = mutableState.turn.key;
