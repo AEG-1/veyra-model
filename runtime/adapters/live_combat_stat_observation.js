@@ -193,7 +193,60 @@ function copyNestedMappedFields(source, mapping) {
   return output;
 }
 
+function classifyCapturedRosterFieldValue(field, value) {
+  if (value !== null && typeof value === 'object') {
+    if (Array.isArray(value)) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      } catch (_) {
+        return 'reflection_error';
+      }
+      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+        return 'reflection_error';
+      }
+      return lengthDescriptor.value === 0 ? 'empty_array' : 'nonempty_array';
+    }
+    // Do not enumerate response-owned objects merely to classify them: a Proxy
+    // ownKeys trap is not part of this field's value snapshot.
+    return 'nonempty_object';
+  }
+  const capturedSource = Object.create(null);
+  Object.defineProperty(capturedSource, field, {
+    value, enumerable: true, configurable: true
+  });
+  try {
+    return classifySourceFieldState(capturedSource, field);
+  } catch (_) {
+    return 'reflection_error';
+  }
+}
+
+function snapshotOwnRosterField(rawUnit, field) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
+  } catch (_) {
+    return { present: false, state: 'reflection_error', value: undefined };
+  }
+  if (!descriptor) {
+    return { present: false, state: inspectInheritedRosterField(rawUnit, field), value: undefined };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { present: true, state: 'accessor', value: undefined };
+  }
+  return {
+    present: true,
+    state: classifyCapturedRosterFieldValue(field, descriptor.value),
+    value: descriptor.value
+  };
+}
+
 function snapshotOwnCombatStatField(rawUnit, field, rowPath) {
+  return snapshotOwnRosterField(rawUnit, field);
+}
+
   const fieldPath = rowPath + '.' + field;
   let descriptor;
   try {
@@ -338,7 +391,16 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
     const players = recordAt(sidePayload.players_by_num, `teams.${side}.players_by_num`);
     for (const [slot, rawUnitValue] of Object.entries(players)) {
       const rawUnit = recordAt(rawUnitValue, `teams.${side}.players_by_num.${slot}`);
-      const unitKey = requiredText(rawUnit.key, `teams.${side}.players_by_num.${slot}.key`);
+      const rowPath = `teams.${side}.players_by_num.${slot}`;
+      const unitKeySnapshot = snapshotOwnRosterField(rawUnit, 'key');
+      if (!unitKeySnapshot.present || unitKeySnapshot.state === 'accessor'
+          || unitKeySnapshot.state === 'reflection_error') {
+        fail('R246_ROSTER_UNIT_KEY_INVALID',
+          rowPath + '.key must be an own data property so actor identity can be bound without invoking accessors', {
+            path: rowPath + '.key', valueType: unitKeySnapshot.state
+          });
+      }
+      const unitKey = requiredText(unitKeySnapshot.value, rowPath + '.key');
       const unit = {
         matchId,
         observedAtLogId: lastLogId,
@@ -346,19 +408,17 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         source: SOURCE,
         observationKind: 'current_roster_display_snapshot',
         unitKey,
+        unitKeyFieldState: unitKeySnapshot.state,
         side,
         slot: String(slot),
         statusObservations: CURRENT_STATUS_FIELDS.map(spec =>
           observeCurrentStatusField(rawUnit, spec, { side, slot: String(slot) },
             matchId, lastLogId, turnNo)),
-        // Token values and their wire-field states are one same-response,
-        // match/turn/side-scoped observation. These remain diagnostic and do
-        // not establish the lifecycle between roster polls.
-        tokenFieldStates: {
-          tokens: classifySourceFieldState(rawUnit, 'tokens'),
-          tokensMax: classifySourceFieldState(rawUnit, 'tokens_max')
-        },
-        fields: {}
+        // Every public field is captured from one own descriptor. Accessors are
+        // represented in fieldStates and are never evaluated.
+        tokenFieldStates: { tokens: 'not_captured', tokensMax: 'not_captured' },
+        fields: {},
+        fieldStates: {}
       };
       const fields = {
         username: 'username',
@@ -376,11 +436,21 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         advancedResourceMax: 'advanced_resource_max',
         effects: 'effects'
       };
-      for (const [destination, field] of Object.entries(fields)) {
-        if (Object.prototype.hasOwnProperty.call(rawUnit, field)) unit.fields[destination] = rawUnit[field];
+      const fieldSnapshots = Object.fromEntries(Object.entries(fields).map(([destination, field]) =>
+        [destination, snapshotOwnRosterField(rawUnit, field)]));
+      for (const [destination, snapshot] of Object.entries(fieldSnapshots)) {
+        unit.fieldStates[destination] = snapshot.state;
+        if (snapshot.present && snapshot.state !== 'accessor'
+            && snapshot.state !== 'reflection_error') {
+          unit.fields[destination] = snapshot.value;
+        }
       }
+      unit.tokenFieldStates = {
+        tokens: fieldSnapshots.tokens.state,
+        tokensMax: fieldSnapshots.tokensMax.state
+      };
       const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, snapshotOwnCombatStatField(rawUnit, field, 'teams.' + side + '.players_by_num.' + slot)
+        field, snapshotOwnCombatStatField(rawUnit, field, rowPath)
       ]));
       unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
         combatStatSnapshots[field].present);
