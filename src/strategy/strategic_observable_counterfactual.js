@@ -405,7 +405,11 @@ function scoreLiveCandidatesAcrossHypotheses({
   }]));
   const outcomeUnresolvedByKey = new Map();
   legalActions.forEach((action, index) => {
-    if (action?.outcomeStatus !== 'unresolved') return;
+    const outcomeStatus = action?.outcomeStatus;
+    if (outcomeStatus == null) return;
+    if (outcomeStatus !== 'unresolved') {
+      throw new TypeError('legal action has an unsupported outcome status');
+    }
     const inputs = action.outcomeUnresolvedInputs;
     if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
         || !Array.isArray(inputs) || inputs.length === 0
@@ -422,8 +426,6 @@ function scoreLiveCandidatesAcrossHypotheses({
   });
   const scoreableCandidateKeys = candidateKeys.filter(key => !outcomeUnresolvedByKey.has(key));
   const scoreableActions = scoreableCandidateKeys.map(key => candidateByKey.get(key).action);
-  const unresolvedActions = candidateKeys.filter(key => outcomeUnresolvedByKey.has(key))
-    .map(key => candidateByKey.get(key).action);
   const perCandidate = new Map(scoreableCandidateKeys.map(key => [key, {
     handle: candidateByKey.get(key).handle,
     inputOrder: candidateByKey.get(key).inputOrder,
@@ -445,15 +447,16 @@ function scoreLiveCandidatesAcrossHypotheses({
       error.code = 'LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH';
       throw error;
     }
-    // Only outcome-resolvable actions cross the scoring/simulation boundary.
-    // The complete candidate set is still passed separately for identity and
-    // completeness reconciliation; unresolved candidates are never offered as
-    // scoreable actions to the world evaluator.
+    // The full verified candidate identity map stays inside this consumer.
+    // The generic scorer receives only outcome-resolvable action objects;
+    // unresolved candidates are represented in the returned opaque-handle rows.
+    if (scoreableCandidateKeys.length === 0) {
+      uniqueBestByWorld.push(null);
+      continue;
+    }
     const result = scoreScenario({
       initialState: structuredClone(scenario.initialState),
       legalActions: structuredClone(scoreableActions),
-      candidateSet: structuredClone(legalActions),
-      unresolvedActions: structuredClone(unresolvedActions),
       scenario: Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: structuredClone(scenario.hypothesisTrace || []),
