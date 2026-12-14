@@ -144,6 +144,24 @@ assert.equal(features.last_action_target_is_actor, 1);
 assert.equal(features.last_action_heal_per_self_max_hp, 4 / 100);
 assert.equal(features.last_action_heal_known, 1);
 assert.equal(features.last_action_damage_known, 0);
+assert.equal(features.sequence_lag_1_present, 1);
+assert.equal(features.sequence_lag_1_actor_is_self, 1);
+assert.equal(features.sequence_lag_1_target_is_self, 1);
+assert.equal(features.sequence_lag_1_type_native, 1);
+assert.equal(features.sequence_lag_1_damage_known, 0);
+assert.equal(features.sequence_lag_1_heal_known, 1);
+assert.equal(features.sequence_lag_1_heal_per_self_max_hp, 4 / 100);
+assert.equal(features.sequence_lag_2_present, 1);
+assert.equal(features.sequence_lag_2_actor_is_opponent, 1);
+assert.equal(features.sequence_lag_2_target_is_self, 1);
+assert.equal(features.sequence_lag_2_type_attack, 1);
+assert.equal(features.sequence_lag_2_damage_known, 1);
+assert.equal(features.sequence_lag_2_damage_per_self_max_hp, 9 / 100);
+assert.equal(features.sequence_lag_3_present, 1);
+assert.equal(features.sequence_lag_3_actor_is_self, 1);
+assert.equal(features.sequence_lag_3_target_is_opponent, 1);
+assert.equal(features.sequence_lag_3_damage_per_self_max_hp, 18 / 100);
+assert.equal(features.sequence_lag_4_present, 0);
 assert.equal(features.legal_action_count_norm, 2 / 32);
 assert.equal(features.legal_attack_action_fraction, 0.5);
 assert.equal(features.actor_known_skill_available_fraction, 0.5);
@@ -189,6 +207,14 @@ assert.notEqual(reorderedFeatures.recent_incoming_damage_momentum_norm,
   features.recent_incoming_damage_momentum_norm);
 assert.notEqual(reorderedFeatures.recent_action_side_switch_fraction,
   features.recent_action_side_switch_fraction);
+assert.equal(reorderedFeatures.sequence_lag_2_actor_is_self, 1);
+assert.equal(reorderedFeatures.sequence_lag_2_actor_is_opponent, 0);
+assert.equal(reorderedFeatures.sequence_lag_3_actor_is_opponent, 1);
+assert.equal(features.sequence_lag_2_actor_is_opponent, 1);
+assert.equal(features.sequence_lag_3_actor_is_self, 1);
+assert.notEqual(reorderedFeatures.sequence_lag_2_damage_per_self_max_hp,
+  features.sequence_lag_2_damage_per_self_max_hp,
+  'lagged sequence features preserve chronology even when the event multiset is unchanged');
 
 // In 5v5, actor and teammate focus remain distinct and target switching is
 // reduced to a bounded rate, never a serialized participant identifier.
@@ -233,6 +259,11 @@ const unknownActorSideFeatures = bundle.featureProvider(
 );
 assert.equal(unknownActorSideFeatures.recent_action_side_switch_fraction, 0.5);
 assert.equal(unknownActorSideFeatures.recent_action_side_switch_known_fraction, 0.5);
+assert.equal(unknownActorSideFeatures.sequence_lag_3_present, 1);
+assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_known, 0);
+assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_is_self, 0);
+assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_is_teammate, 0);
+assert.equal(unknownActorSideFeatures.sequence_lag_3_actor_is_opponent, 0);
 
 // Unknown opponent targets remain as barriers instead of being removed from
 // the sequence and making non-adjacent known targets appear consecutive.
@@ -249,6 +280,13 @@ const unknownOpponentTargetFeatures = bundle.featureProvider(
 );
 assert.equal(unknownOpponentTargetFeatures.recent_opponent_target_switch_fraction, 0.5);
 assert.equal(unknownOpponentTargetFeatures.recent_opponent_target_switch_known_fraction, 0.5);
+assert.equal(unknownOpponentTargetFeatures.sequence_lag_3_present, 1);
+assert.equal(unknownOpponentTargetFeatures.sequence_lag_3_target_known, 1);
+assert.equal(unknownOpponentTargetFeatures.sequence_lag_4_present, 1);
+assert.equal(unknownOpponentTargetFeatures.sequence_lag_4_target_known, 0);
+assert.equal(unknownOpponentTargetFeatures.sequence_lag_4_target_is_self, 0);
+assert.equal(unknownOpponentTargetFeatures.sequence_lag_4_target_is_teammate, 0);
+assert.equal(unknownOpponentTargetFeatures.sequence_lag_4_target_is_opponent, 0);
 
 // An unknown-side action also breaks target adjacency: it may be opponent
 // activity, but its actor identity is insufficient to classify it as such.
