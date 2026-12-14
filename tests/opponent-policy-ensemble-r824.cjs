@@ -371,7 +371,7 @@ runner.runCounterfactualActionComparison = args => {
         actionCount: 4 + index,
         terminalUtility: index === 0 ? 0.75: 0.25,
         outcomeKnown: true,
-        winnerSide,
+        winnerSide: index === 0 ? 'ally' : 'enemy',
         draw: false
       }))
     }],
