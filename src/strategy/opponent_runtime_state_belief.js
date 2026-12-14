@@ -949,6 +949,208 @@ function buildActorRuntimeState({
   };
 }
 
+const R173_PUBLIC_FIELD_BINDINGS = Object.freeze({
+  class: 'class',
+  maxHP: 'maxHP',
+  hp: 'hp',
+  alive: 'alive',
+  shield: 'shield',
+  resource: 'resource',
+  resourceMax: 'resourceMax',
+  tokens: 'tokens',
+  tokensMax: 'tokensMax'
+});
+const R173_PROFILE_FIELD_BINDINGS = Object.freeze({
+  attackCore: 'attackCore',
+  attackEquipment: 'attackEquipment',
+  petAttackContribution: 'petAttackContribution',
+  defenseCore: 'defenseCore',
+  defenseEquipment: 'defenseEquipment',
+  petDefenseContribution: 'petDefenseContribution',
+  petDefenseRaw: 'petDefenseRaw'
+});
+const R173_STATUS_FIELD_BINDINGS = Object.freeze({
+  poisonTurns: 'poisonTurns',
+  bleedStacks: 'bleedStacks',
+  bleedTurns: 'bleedTurns'
+});
+
+function buildR173EngineRosterProjection(worldContext, opponents, selectedAlternatives) {
+  function projectActor(actor, profileValues, role) {
+    const partialState = {};
+    const fieldProvenance = {};
+    const knownness = {};
+    const missingFields = [];
+    const conditionalMissingFields = [];
+    const markKnown = (field, value, details) => {
+      partialState[field] = value;
+      fieldProvenance[field] = details;
+      knownness[field] = details.knownness;
+    };
+    const markMissing = (field, state) => {
+      missingFields.push(field);
+      knownness[field] = state || 'not_observed_in_current_source_contract';
+    };
+
+    const id = 'game-client:' + actor.side + ':' + encodeURIComponent(actor.slot);
+    markKnown('id', id, {
+      knownness: 'derived_same_response_native_slot_identity',
+      evidenceClass: 'observed_context',
+      temporalScope: 'current_same_response_roster',
+      sourcePath: 'R246 roster side + slot'
+    });
+    markKnown('side', actor.side, {
+      knownness: 'observed_same_response_roster_side',
+      evidenceClass: 'observed_context',
+      temporalScope: 'current_same_response_roster',
+      sourcePath: 'R246 roster.side'
+    });
+    const slotNumber = /^\\d+$/.test(String(actor.slot)) ? Number(actor.slot) : null;
+    if (Number.isSafeInteger(slotNumber) && slotNumber >= 1 && slotNumber <= 5) {
+      markKnown('position', slotNumber, {
+        knownness: 'derived_same_response_roster_slot',
+        evidenceClass: 'observed_context',
+        temporalScope: 'current_same_response_roster',
+        sourcePath: 'R246 roster.slot'
+      });
+    } else {
+      knownness.position = 'unsupported_roster_slot';
+    }
+
+    for (const [engineField, publicField] of Object.entries(R173_PUBLIC_FIELD_BINDINGS)) {
+      const item = actor.publicState?.[publicField];
+      const value = item?.value;
+      const valid = engineField === 'class'
+        ? typeof value === 'string' && value.trim().length > 0
+        : engineField === 'alive'
+          ? typeof value === 'boolean'
+          : typeof value === 'number' && Number.isFinite(value);
+      if (valid) {
+        markKnown(engineField, value, {
+          knownness: item.knownness,
+          evidenceClass: item.evidenceClass,
+          temporalScope: item.temporalScope,
+          sourcePath: item.sourcePath
+        });
+      } else {
+        markMissing(engineField, item?.knownness || 'not_observed_in_current_source_contract');
+      }
+    }
+
+    for (const [engineField, profileField] of Object.entries(R173_PROFILE_FIELD_BINDINGS)) {
+      const value = profileValues?.[profileField];
+      const channel = actor.currentPrivateProfile?.channels?.[profileField];
+      if (typeof value === 'number' && Number.isFinite(value) && value >= 0) {
+        markKnown(engineField, value, {
+          knownness: channel?.knownness || 'observed_numeric',
+          evidenceClass: channel?.evidenceClass || 'observed_context',
+          temporalScope: channel?.temporalScope || 'current_same_response_roster',
+          sourcePath: channel?.sourcePath || null
+        });
+      } else {
+        markMissing(engineField, channel?.knownness || 'not_observed_as_current_profile');
+      }
+    }
+
+    const statusByField = new Map((actor.currentStatusObservations || [])
+      .map(item => [item.field, item]));
+    for (const [engineField, statusField] of Object.entries(R173_STATUS_FIELD_BINDINGS)) {
+      const item = statusByField.get(statusField);
+      if (item && (item.knownness === 'observed_numeric_zero'
+          || item.knownness === 'observed_numeric_positive')
+          && Number.isSafeInteger(item.value) && item.value >= 0) {
+        markKnown(engineField, item.value, {
+          knownness: item.knownness,
+          evidenceClass: item.evidenceClass,
+          temporalScope: item.temporalScope,
+          sourcePath: item.sourcePath,
+          matchId: item.matchId,
+          turnNo: item.turnNo,
+          observedAtLogId: item.observedAtLogId
+        });
+      } else {
+        markMissing(engineField, item?.knownness || 'status_not_observed_in_current_source_contract');
+      }
+    }
+
+    for (const field of R173_REQUIRED_ENGINE_STATE_FIELDS) {
+      if (!Object.prototype.hasOwnProperty.call(partialState, field)) {
+        if (!Object.prototype.hasOwnProperty.call(knownness, field)) {
+          markMissing(field);
+        } else if (!missingFields.includes(field)) {
+          missingFields.push(field);
+        }
+      }
+    }
+    const className = partialState.class;
+    if (className === 'Saint' && !Object.prototype.hasOwnProperty.call(partialState, 'miracleThreadUsed')) {
+      conditionalMissingFields.push('miracleThreadUsed');
+    }
+    if (Number.isSafeInteger(partialState.chaosMarks) && partialState.chaosMarks >= 9
+        && !Object.prototype.hasOwnProperty.call(partialState, 'chaosRecoveryRate')) {
+      conditionalMissingFields.push('chaosRecoveryRate');
+    }
+    if (Number.isSafeInteger(partialState.partyArmorPenTurns) && partialState.partyArmorPenTurns > 0
+        && !Object.prototype.hasOwnProperty.call(partialState, 'partyArmorPenApplierId')) {
+      conditionalMissingFields.push('partyArmorPenApplierId');
+    }
+    const uniqueMissing = [...new Set(missingFields)].sort();
+    const uniqueConditionalMissing = [...new Set(conditionalMissingFields)].sort();
+    const profileComplete = ENGINE_PROFILE_FIELDS.every(field =>
+      typeof profileValues?.[field] === 'number' && Number.isFinite(profileValues[field]) && profileValues[field] >= 0);
+    const engineRosterReady = uniqueMissing.length === 0 && uniqueConditionalMissing.length === 0;
+    return {
+      unitRef: actor.ref,
+      role,
+      side: actor.side,
+      slot: actor.slot,
+      profileComplete,
+      engineRosterReady,
+      partialState,
+      fieldProvenance,
+      knownness,
+      missingFields: uniqueMissing,
+      conditionalMissingFields: uniqueConditionalMissing,
+      observedStatus: (actor.currentStatusObservations || []).map(item => ({ ...item }))
+    };
+  }
+
+  const actorRows = [{
+    actor: worldContext.controlledActorRuntimeState,
+    profileValues: worldContext.controlledActorProfile.profileValues,
+    role: 'controlled_actor'
+  }];
+  for (const actor of worldContext.controlledActorTeammates || []) {
+    actorRows.push({ actor, profileValues: actor.currentPrivateProfile.profileValues, role: 'teammate' });
+  }
+  for (let index = 0; index < opponents.length; index += 1) {
+    actorRows.push({
+      actor: opponents[index],
+      profileValues: selectedAlternatives[index].profileValues,
+      role: 'opponent'
+    });
+  }
+  const actors = actorRows.map(row => projectActor(row.actor, row.profileValues, row.role));
+  const allyCount = actors.filter(row => row.side === worldContext.controlledActorSide).length;
+  const enemyCount = actors.filter(row => row.side !== worldContext.controlledActorSide).length;
+  const rosterShapeReady = (actors.length === 2 && allyCount === 1 && enemyCount === 1)
+    || (actors.length === 10 && allyCount === 5 && enemyCount === 5);
+  const engineRosterReady = rosterShapeReady && actors.every(actor => actor.engineRosterReady);
+  const scenarioReady = engineRosterReady && worldContext.decisionPointIdentity != null;
+  return {
+    schema: R173_ENGINE_STATE_SCHEMA,
+    simulationVersion: R173_SIMULATION_VERSION,
+    evidenceScope: 'partial_same_response_actor_state_no_synthesized_engine_defaults',
+    rosterShape: { actorCount: actors.length, allyCount, enemyCount, ready: rosterShapeReady },
+    actors,
+    engineRosterReady,
+    scenarioReady,
+    readinessReason: !rosterShapeReady ? 'unsupported_or_incomplete_roster_shape'
+      : !engineRosterReady ? 'required_r173_engine_actor_state_fields_unobserved'
+        : !scenarioReady ? 'source_authenticated_decision_point_unavailable' : 'ready'
+  };
+}
+
 function productAlternatives(opponents, maxWorlds, worldContext) {
   let theoreticalCount = 1;
   for (const opponent of opponents) {
