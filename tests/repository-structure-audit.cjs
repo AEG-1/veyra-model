@@ -26,9 +26,12 @@ assert.ok(agentInstructions.includes('not a quota or a reason to make work artif
 assert.ok(agentInstructions.includes('The game has rules whether or not the client exposes every rule as a named field'));
 assert.ok(agentInstructions.includes('do not treat an inferred mechanic as inherently untrusted'));
 assert.ok(agentInstructions.includes('data-handling checks are not a generic reason to stop unrelated work'));
-assert.ok(agentInstructions.includes('The hourly retention job trims repetitive history on active work threads'));
+assert.ok(agentInstructions.includes('The retention job keeps the latest 12 comments overall and the latest 3 per contributor'));
 assert.ok(agentInstructions.includes('<!-- veyra-dispatch-keep -->'),
-  'contributors can pin durable decision/evidence comments against hourly retention');
+  'the maintained #492 status snapshot retains its marker');
+assert.ok(agentInstructions.includes('The keep marker is reserved for that #492 snapshot'));
+assert.ok(agentInstructions.includes('link the exact comment from that body'),
+  'durable task-thread evidence is retained through canonical body links, not marker accumulation');
 assert.ok(!agentInstructions.includes('raw player/account IDs'));
 assert.ok(agentInstructions.includes('Do not bulk-load the full Plan'));
 
