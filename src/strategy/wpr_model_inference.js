@@ -865,14 +865,21 @@ function createPopulationBoundWprEvaluator({
       fail('WPR feature provider must return a plain numeric feature object',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
-    const prepared = Object.freeze({ observation: safeObservation, features });
+    const prepared = Object.freeze({
+      observation: safeObservation,
+      features,
+      featureProviderImplementation: featureProvider,
+      featureProviderIdentitySha256: runtimeProvider.identitySha256
+    });
     PREPARED_WPR_FEATURE_VECTORS.add(prepared);
     return prepared;
   }
 
   function predictionFromPrepared(prepared, observation, context) {
-    if (!PREPARED_WPR_FEATURE_VECTORS.has(prepared)) {
-      fail('WPR inference requires a feature vector prepared by the bound provider',
+    if (!PREPARED_WPR_FEATURE_VECTORS.has(prepared)
+        || prepared.featureProviderImplementation !== featureProvider
+        || prepared.featureProviderIdentitySha256 !== runtimeProvider.identitySha256) {
+      fail('WPR inference requires a feature vector prepared by this exact bound provider implementation',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
     const input = validateObservationContext(observation, context);
