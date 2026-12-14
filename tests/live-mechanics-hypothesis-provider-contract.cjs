@@ -54,6 +54,17 @@ const input = {
   eventEvidence: structuredClone(eventEvidence),
   decisionModule: LiveHypothesisDecision
 };
+function withoutPartyApCoverage(hypothesisSet) {
+  const rows = hypothesisSet.coverage.unmodeledMechanics;
+  const partyApGaps = rows.filter(row => row.mechanic === 'Party AP reapplication');
+  assert.equal(partyApGaps.length, 1,
+    'every nonempty current roster without the Native Party AP ledger retains exactly one Party AP coverage gap');
+  assert.equal(partyApGaps[0].disposition, 'current_roster_baseline_unresolved');
+  assert.deepEqual(partyApGaps[0].evidenceRefs, ['live-response:7001:turn:4:roster']);
+  assert.equal(hypothesisSet.coverage.mechanicCoverageComplete, false);
+  return rows.filter(row => row.mechanic !== 'Party AP reapplication');
+}
+
 const set = buildLiveMechanicsHypothesisSet(input);
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1.1.0');
 assert.equal(set.hiddenStateSet.complete, false);
@@ -794,19 +805,19 @@ const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: po
 assert.equal(poisonOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(poisonOnly.coverage.generatedScenarioCount, 1);
 assert.equal(poisonOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(poisonOnly.coverage.unmodeledMechanics.map(row => row.mechanic), ['Poison'],
+assert.deepEqual(withoutPartyApCoverage(poisonOnly).map(row => row.mechanic), ['Poison'],
   'an observed Poison application/refresh is explicitly carried as unmodeled coverage');
 const bleedOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: bleedEvidence });
 assert.equal(bleedOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(bleedOnly.coverage.generatedScenarioCount, 1);
 assert.equal(bleedOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(bleedOnly.coverage.unmodeledMechanics.map(row => row.mechanic), ['Bleed'],
+assert.deepEqual(withoutPartyApCoverage(bleedOnly).map(row => row.mechanic), ['Bleed'],
   'an observed Bleed application/refresh is explicitly carried as unmodeled coverage');
 const burnOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: burnEvidence });
 assert.equal(burnOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(burnOnly.coverage.generatedScenarioCount, 1);
 assert.equal(burnOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(burnOnly.coverage.unmodeledMechanics.map(row => [
+assert.deepEqual(withoutPartyApCoverage(burnOnly).map(row => [
   row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
 ]), [[
   'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43],
@@ -832,7 +843,7 @@ const judgmentSealOnly = buildLiveMechanicsHypothesisSet({
 assert.equal(judgmentSealOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(judgmentSealOnly.coverage.generatedScenarioCount, 1);
 assert.equal(judgmentSealOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
+assert.deepEqual(withoutPartyApCoverage(judgmentSealOnly).map(row => [
   row.mechanic, row.recipientId, row.sourceActorId, row.disposition, row.eventLogIds, row.evidenceRefs
 ]), [[
   'Judgment Seal', 'warrior-2', 'rogue-1',
@@ -875,7 +886,7 @@ const runicMomentumOnly = buildLiveMechanicsHypothesisSet({
 assert.equal(runicMomentumOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(runicMomentumOnly.coverage.generatedScenarioCount, 1);
 assert.equal(runicMomentumOnly.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(runicMomentumOnly.coverage.unmodeledMechanics.map(row => [
+assert.deepEqual(withoutPartyApCoverage(runicMomentumOnly).map(row => [
   row.mechanic, row.recipientId, row.sourceActorId, row.disposition, row.eventLogIds, row.evidenceRefs
 ]), [[
   'Runic Momentum', 'paladin-1', 'paladin-1',
@@ -921,7 +932,7 @@ const runeboundSlashSet = buildLiveMechanicsHypothesisSet({
 assert.equal(runeboundSlashSet.coverage.hypothesisGroupCount, 0);
 assert.equal(runeboundSlashSet.coverage.generatedScenarioCount, 1);
 assert.deepEqual(
-  runeboundSlashSet.coverage.unmodeledMechanics.map(row => row.mechanic).sort(),
+  withoutPartyApCoverage(runeboundSlashSet).map(row => row.mechanic).sort(),
   ['Runebound Slash', 'Runic Momentum', 'Runic/skill co-grant'].sort(),
   'a Magic Knight Runebound Slash may have both the rider and Runic co-grant paths; none is assumed applied'
 );
@@ -933,7 +944,7 @@ const runeboundUnknownClass = buildLiveMechanicsHypothesisSet({
   currentRoster: structuredClone(roster),
   eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
 });
-assert.deepEqual(runeboundUnknownClass.coverage.unmodeledMechanics.map(row => [
+assert.deepEqual(withoutPartyApCoverage(runeboundUnknownClass).map(row => [
   row.mechanic, row.recipientId, row.disposition, row.eventLogIds
 ]), [[
   'Runebound Slash', 'paladin-1',
@@ -960,7 +971,7 @@ const runicPlusAegisSet = buildLiveMechanicsHypothesisSet({
 assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 2);
 assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 6);
 assert.equal(runicPlusAegisSet.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic),
+assert.deepEqual(withoutPartyApCoverage(runicPlusAegisSet).map(row => row.mechanic),
   ['Runic Momentum']);
 const runicPlusAegisDecision = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: runicPlusAegisSet,
@@ -983,7 +994,7 @@ assert.equal(runicPlusAegisDecision.recommendation.status, 'conditional_candidat
 assert.equal(runicPlusAegisDecision.recommendation.candidateHandle, 'candidate:1');
 assert.equal(runicPlusAegisDecision.recommendation.mechanicCoverageComplete, false);
 assert.deepEqual(runicPlusAegisDecision.recommendation.unmodeledMechanics.map(row => row.mechanic),
-  ['Runic Momentum']);
+  ['Runic Momentum', 'Party AP reapplication']);
 assert.equal(runicPlusAegisDecision.rankedCandidates.every(row => row.worstCaseScore === null), true);
 assert.equal(runicPlusAegisDecision.liveSubmissionAuthorized, false);
 assert.equal(runicPlusAegisDecision.recommendation.liveSubmissionAuthorized, false);
@@ -1301,7 +1312,7 @@ for (const configure of [
     'the verified Aegis group remains available independently of unbounded status refreshes');
   assert.equal(combined.coverage.generatedScenarioCount, 6);
   assert.equal(combined.coverage.mechanicCoverageComplete, false);
-  assert.deepEqual(combined.coverage.unmodeledMechanics.map(row => [
+  assert.deepEqual(withoutPartyApCoverage(combined).map(row => [
     row.mechanic, row.recipientId, row.disposition, row.eventLogIds
   ]), [
     ['Bleed', 'warrior-2', 'unbounded_application_or_refresh_clock', [43]],
@@ -1370,7 +1381,7 @@ for (const configure of [
   });
   assert.equal(repeated.coverage.hypothesisGroupCount, 2,
     'the independently observed Aegis event remains rankable beside repeated Poison rows');
-  assert.deepEqual(repeated.coverage.unmodeledMechanics[0].eventLogIds, [42, 43]);
+  assert.deepEqual(withoutPartyApCoverage(repeated).find(row => row.mechanic === 'Poison').eventLogIds, [42, 43]);
 }
 
 // Repeated Burn observations are all retained. The later, shorter duration is
@@ -1394,7 +1405,7 @@ for (const configure of [
   assert.equal(repeatedBurn.coverage.hypothesisGroupCount, 0);
   assert.equal(repeatedBurn.coverage.generatedScenarioCount, 1);
   assert.equal(repeatedBurn.coverage.mechanicCoverageComplete, false);
-  assert.deepEqual(repeatedBurn.coverage.unmodeledMechanics.map(row => [
+  assert.deepEqual(withoutPartyApCoverage(repeatedBurn).map(row => [
     row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
   ]), [[
     'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43, 44],
