@@ -314,6 +314,24 @@ function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
 const originalReceiptEntry = issuedEntries[0];
 const originalReceipt = originalReceiptEntry.outcome.continuationReceipt;
 
+// The execution fingerprint intentionally excludes actionId. The full receipt
+// digest must still be bound to the exact caller-verified candidate, so a
+// same-execution-key replacement cannot reuse the original producer receipt.
+const receiptCandidateIndex = rootCandidates.findIndex(action =>
+  String(action.actionId) === String(originalReceipt.rootCandidate.action.actionId));
+assert.notEqual(receiptCandidateIndex, -1);
+const alteredVerifiedRootActions = rootCandidates.map((action, index) =>
+  index === receiptCandidateIndex
+    ? { ...action, actionId: String(action.actionId) + ':changed-after-verification' }
+    : action);
+assert.equal(
+  runner.counterfactualActionExecutionKey(alteredVerifiedRootActions[receiptCandidateIndex]),
+  runner.counterfactualActionExecutionKey(rootCandidates[receiptCandidateIndex]),
+  'the regression must preserve the execution key while changing the exact action digest'
+);
+expectConsumerRejects(result.evaluation, result.diagnostics,
+  alteredVerifiedRootActions, ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+
 const shallowCopyEvaluation = copyEvaluationPreservingReceiptReferences();
 shallowCopyEvaluation.worldCells[originalReceiptEntry.cellIndex]
   .candidateOutcomes[originalReceiptEntry.outcomeIndex].continuationReceipt = { ...originalReceipt };
