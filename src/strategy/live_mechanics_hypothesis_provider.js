@@ -86,6 +86,47 @@ function readObservationUnitKey(participant) {
   }
 }
 
+function cloneOwnDataGraph(value, seen = new WeakMap()) {
+  if (value === null || typeof value !== 'object') return value;
+  if (seen.has(value)) return seen.get(value);
+  let descriptors;
+  let prototype;
+  try {
+    // Descriptor enumeration never invokes getters. Accessor properties are
+    // intentionally omitted from the scenario baseline after their source
+    // presence has already been classified by inspectProjectedOwnField().
+    descriptors = Object.getOwnPropertyDescriptors(value);
+    prototype = Object.getPrototypeOf(value);
+  } catch (_) {
+    throw new TypeError('live hypothesis baseline contains an uninspectable object');
+  }
+  if (Array.isArray(value)) {
+    const lengthDescriptor = descriptors.length;
+    if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+        || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+      throw new TypeError('live hypothesis baseline contains an invalid array length');
+    }
+    const copy = new Array(lengthDescriptor.value);
+    seen.set(value, copy);
+    for (let index = 0; index < lengthDescriptor.value; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+      copy[index] = cloneOwnDataGraph(descriptor.value, seen);
+    }
+    return copy;
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError('live hypothesis baseline contains a non-plain object');
+  }
+  const copy = prototype === null ? Object.create(null) : {};
+  seen.set(value, copy);
+  for (const [key, descriptor] of Object.entries(descriptors)) {
+    if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    copy[key] = cloneOwnDataGraph(descriptor.value, seen);
+  }
+  return copy;
+}
+
 function readProjectedCombatClass(unit) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return null;
   for (const field of ['advanced_class_name', 'advancedClassName', 'class', 'role']) {
@@ -612,11 +653,21 @@ function buildLiveMechanicsHypothesisSet({
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {
     throw new TypeError('live hypothesis decision module must be injected by the registered player kernel');
   }
+  let baselineState;
+  try {
+    // The decision module deep-clones its baseline. Do not pass the source
+    // roster directly: structuredClone would execute accessor-backed fields
+    // even after inspectProjectedOwnField() had rejected them. Preserve only
+    // descriptor-safe own data values in the hypothesis scenario snapshot.
+    baselineState = cloneOwnDataGraph(currentRoster);
+  } catch (_) {
+    return null;
+  }
   return decisionModule.buildLiveHypothesisSet({
     matchId,
     turnNo,
     actorId,
-    baselineState: currentRoster,
+    baselineState,
     sourceCursor: eventEvidence.cursor,
     hypothesisGroups,
     unmodeledMechanics,
