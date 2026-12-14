@@ -152,6 +152,7 @@ function coercionSentinel(counter, label) {
 // through an R244-owned WeakMap sidecar on the exact normalized response object.
 {
   const payload = battlePayload();
+  const before = structuredClone(payload);
   const normalized = normalize(payload);
   const observation = gameClientState.readNormalizedR244SkillInventoryObservation(normalized);
   assert.ok(observation, 'a verified living current-account turn owns a private skill snapshot');
@@ -181,6 +182,7 @@ function coercionSentinel(counter, label) {
     sourceFieldState: 'nonempty_array'
   });
   assert.equal(observation.skills[0].name, 'Slash');
+  assert.deepEqual(payload, before, 'R244 snapshot construction must not mutate the raw response');
   assert.equal(Object.isFrozen(observation), true);
   assert.equal(Object.isFrozen(observation.skills), true);
   assert.equal(Object.isFrozen(observation.skills[0]), true);

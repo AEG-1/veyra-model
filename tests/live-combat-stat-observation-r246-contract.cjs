@@ -105,11 +105,16 @@ function makePayload(formula, kind = 'attack') {
 {
   const source = makePayload({});
   const unit = source.teams.ally.players_by_num['1'];
+  const before = structuredClone(source);
   let getterCalls = 0;
+  function capturedGetter() {
+    getterCalls += 1;
+    return 0;
+  }
   Object.defineProperty(unit, 'attack_core_effective', {
     configurable: true,
     enumerable: true,
-    get() { getterCalls += 1; return 0; }
+    get: capturedGetter
   });
   assert.throws(
     () => extractLiveCombatStatObservationsResearch246(source),
@@ -118,6 +123,18 @@ function makePayload(formula, kind = 'attack') {
     'an accessor-backed direct stat must fail closed'
   );
   assert.equal(getterCalls, 0, 'the direct-stat getter must never execute');
+  assert.deepEqual(source.teams.ally.players_by_num['1'].key,
+    before.teams.ally.players_by_num['1'].key);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(unit, 'attack_core_effective'),
+    { configurable: true, enumerable: true, get: capturedGetter, set: undefined },
+    'R246 must leave the source accessor descriptor untouched'
+  );
+  assert.deepEqual(
+    Object.keys(source.teams.ally.players_by_num['1']).filter(key => key !== 'attack_core_effective').sort(),
+    Object.keys(before.teams.ally.players_by_num['1']).sort(),
+    'R246 must not add or remove any source roster fields'
+  );
 }
 
 // A Proxy that changes the descriptor on each read must not split knownness
@@ -125,6 +142,7 @@ function makePayload(formula, kind = 'attack') {
 {
   const source = makePayload({});
   const row = source.teams.ally.players_by_num['1'];
+  const before = structuredClone(row);
   let descriptorReads = 0;
   source.teams.ally.players_by_num['1'] = new Proxy(row, {
     getOwnPropertyDescriptor(target, key) {
@@ -147,6 +165,10 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(actor.combatStatFieldStates.attack_core_effective, 'number_zero');
   assert.equal(actor.combatStatValues.attack_core_effective, 0,
     'the projected value must be the exact value used for its knownness classification');
+  assert.deepEqual(row, before,
+    'descriptor capture must not mutate the target row behind the Proxy');
+  assert.equal(Object.hasOwn(row, 'attack_core_effective'), false,
+    'the descriptor trap must not materialize synthetic properties in source data');
 }
 
 // Missing, null, explicit zero and malformed text remain distinct under the

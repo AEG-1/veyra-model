@@ -614,9 +614,11 @@ function normalizeCurrentActorSkillInventory(observation, {
     };
   }
   if (!isRecord(observation)
+      || observation.schemaVersion !== '1.0.0'
       || observation.source !== 'r244_normalized_me_skills'
       || observation.sourceEndpoint !== 'pvp_battle_state.php'
       || observation.sourcePath !== 'me.skills'
+      || observation.temporalScope !== 'current_same_response_actor_inventory'
       || !Array.isArray(observation.skills)
       || !['empty_array', 'nonempty_array'].includes(observation.sourceFieldState)
       || ((observation.sourceFieldState === 'empty_array') !== (observation.skills.length === 0))
@@ -722,7 +724,11 @@ function normalizeCurrentActorSkillInventory(observation, {
     };
   });
   const safeEnvelope = {
+    schemaVersion: observation.schemaVersion,
     source: observation.source,
+    sourceEndpoint: observation.sourceEndpoint,
+    sourcePath: observation.sourcePath,
+    temporalScope: observation.temporalScope,
     sourceFieldState: observation.sourceFieldState,
     matchId: String(matchId),
     turnNo,
