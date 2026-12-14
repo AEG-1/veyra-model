@@ -2660,6 +2660,11 @@ try {
     rolloutFeatureProviderIdentitySha256: R273.sha256(providerIdentity),
     pairId: 'synthetic-public-state-feature-pair'
   });
+  assert.equal(rolloutRows.length, 1);
+  assert.equal(rolloutRows[0].simulatorVersion, 'synthetic-public-state-feature-simulator-v1');
+  assert.equal(Object.hasOwn(rolloutRows[0], 'simulatorIdentity'), false);
+  assert.equal(Object.hasOwn(rolloutRows[0], 'simulatorIdentitySha256'), false,
+    'a foreign synthetic simulator fixture remains version-only instead of claiming the maintained R173 identity');
   // Verify the maintained R369 orchestration binding selects the exact
   // R273-registered provider export and propagates its module-file SHA into
   // both the training and held-out evaluation callback slots.
