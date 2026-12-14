@@ -51,6 +51,41 @@ function inspectProjectedOwnField(unit, field) {
   }
 }
 
+function readObservationUnitKey(participant) {
+  if (!participant || typeof participant !== 'object' || Array.isArray(participant)) return null;
+  try {
+    const primary = Object.getOwnPropertyDescriptor(participant, 'unitKey');
+    const legacy = Object.getOwnPropertyDescriptor(participant, 'key');
+    for (const descriptor of [primary, legacy]) {
+      if (descriptor && !Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+      if (descriptor && descriptor.value != null
+          && (typeof descriptor.value !== 'string' || !descriptor.value.trim())) return null;
+    }
+    if (primary?.value != null && legacy?.value != null && primary.value !== legacy.value) return null;
+    return primary?.value ?? legacy?.value ?? null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function readProjectedCombatClass(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) return null;
+  for (const field of ['advanced_class_name', 'advancedClassName', 'class', 'role']) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_) {
+      return null;
+    }
+    if (!descriptor) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return null;
+    if (descriptor.value == null || descriptor.value === '') continue;
+    return typeof descriptor.value === 'string' && descriptor.value.trim()
+      ? descriptor.value : null;
+  }
+  return null;
+}
+
 function buildLiveMechanicsHypothesisSet({
   matchId, turnNo, actorId, currentRoster, nativeIdToBattleKey, eventEvidence, decisionModule
 } = {}) {
@@ -291,8 +326,10 @@ function buildLiveMechanicsHypothesisSet({
         || row.durationFullTurns < 1) {
       return null;
     }
-    const actorId = nativeByBattleKey.get(row.actor.key);
-    const recipientId = nativeByBattleKey.get(row.target.key);
+    const actorKey = readObservationUnitKey(row.actor);
+    const targetKey = readObservationUnitKey(row.target);
+    const actorId = nativeByBattleKey.get(actorKey);
+    const recipientId = nativeByBattleKey.get(targetKey);
     const actor = actorId ? unitsById.get(actorId) : null;
     const recipient = recipientId ? unitsById.get(recipientId) : null;
     if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
@@ -344,6 +381,61 @@ function buildLiveMechanicsHypothesisSet({
         ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite counterfactual range is emitted.'
         : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite paired state is emitted.');
   }
+  // Runic Momentum is a Magic Knight passive and Runebound Slash is a
+  // skill rider. An attack row identifies only a candidate event: it does
+  // not prove a connected outcome, full Runic Energy consumption, shield
+  // grant, or the unresolved recipient-owner-turn residual clock.
+  for (const row of eventEvidence.attackObservations || []) {
+    const skillName = row?.skill?.name;
+    const actorKey = readObservationUnitKey(row?.actor);
+    const actorId = actorKey ? nativeByBattleKey.get(actorKey) : null;
+    const actor = actorId ? unitsById.get(actorId) : null;
+    const combatClass = actor ? readProjectedCombatClass(actor) : null;
+    const runicMomentumCandidate = combatClass === 'Magic Knight';
+    const runeboundSlashCandidate = skillName === 'Runebound Slash'
+      && combatClass === 'Magic Knight';
+    const runeboundClassUnresolved = skillName === 'Runebound Slash' && combatClass === null;
+    if (!runicMomentumCandidate && !runeboundSlashCandidate && !runeboundClassUnresolved) continue;
+
+    const sourceLog = Number.isSafeInteger(row?.logId)
+      ? sourceLogById.get(row.logId) : null;
+    const targetKey = readObservationUnitKey(row?.target);
+    const recipientId = actorId;
+    const targetId = targetKey ? nativeByBattleKey.get(targetKey) : null;
+    const target = targetId ? unitsById.get(targetId) : null;
+    if (!sourceLog || sourceLog.kind !== 'attack'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+        || row.source !== 'pvp_battle_state.php'
+        || row.observationKind !== 'attack_exchange_formula_snapshot'
+        || row.temporalScope !== 'this_exchange_only'
+        || row.matchId !== Number(matchId)
+        || !Number.isSafeInteger(row.logId)
+        || row.logId <= eventEvidence.cursor.sinceLogId
+        || row.logId > eventEvidence.cursor.lastLogId
+        || !Array.isArray(row.formulaFieldsPresent)
+        || typeof skillName !== 'string' || !skillName.trim()
+        || !actor || !target || !recipientId || !targetId || recipientId === targetId
+        || !['ally', 'enemy'].includes(row.actor?.side)
+        || !['ally', 'enemy'].includes(row.target?.side)
+        || row.actor.side !== actor.side || row.target.side !== target.side
+        || actor.side === target.side) return null;
+
+    if (runicMomentumCandidate) {
+      recordUnmodeledMechanic('Runic Momentum', recipientId, row.logId,
+        'A same-response attack exchange is bound to a Magic Knight, but this attack row does not prove that Runic Energy was full and consumed before the action, that the hit connected under the passive trigger rule, or that a shield was granted. Even an applied residual has unresolved recipient-owner-turn expiry; no shield layer, amount or clock is patched.',
+        recipientId, 'trigger_and_recipient_owner_turn_expiry_unresolved');
+    }
+    if (runeboundSlashCandidate || runeboundClassUnresolved) {
+      recordUnmodeledMechanic('Runebound Slash', recipientId, row.logId,
+        'A same-response Runebound Slash attack row is only a candidate application event. The source projection does not prove Magic Knight eligibility, a connected outcome or that the 25% rider was applied, and the residual recipient-owner-turn expiry is unresolved; no shield layer, amount or clock is patched.',
+        recipientId, 'class_eligibility_application_and_recipient_owner_turn_expiry_unresolved');
+    }
+    if (runicMomentumCandidate && skillName === 'Runebound Slash') {
+      recordUnmodeledMechanic('Runic/skill co-grant', recipientId, row.logId,
+        'A Magic Knight Runebound Slash attack may involve the Runic Momentum and skill-rider co-grant path, but the attack row does not establish full Runic Energy consumption, both applied components, component allocation or residual expiry; no composite ledger is synthesized.',
+        recipientId, 'co_grant_membership_component_allocation_and_expiry_unresolved');
+    }
+  }
   // Judgment Seal is identified by a same-response attack/skill row, not
   // a status-effect row. An attack row is only a candidate application event:
   // it does not prove the modifier landed, expose its recipient clock, or
@@ -362,13 +454,13 @@ function buildLiveMechanicsHypothesisSet({
         || row.logId <= eventEvidence.cursor.sinceLogId
         || row.logId > eventEvidence.cursor.lastLogId
         || !Array.isArray(row.formulaFieldsPresent)
-        || typeof row.actor?.key !== 'string' || !row.actor.key.trim()
-        || typeof row.target?.key !== 'string' || !row.target.key.trim()
+        || !readObservationUnitKey(row.actor)
+        || !readObservationUnitKey(row.target)
         || !['ally', 'enemy'].includes(row.actor.side)
         || !['ally', 'enemy'].includes(row.target.side)) return null;
 
-    const actorId = nativeByBattleKey.get(row.actor.key);
-    const recipientId = nativeByBattleKey.get(row.target.key);
+    const actorId = nativeByBattleKey.get(readObservationUnitKey(row.actor));
+    const recipientId = nativeByBattleKey.get(readObservationUnitKey(row.target));
     const actor = actorId ? unitsById.get(actorId) : null;
     const recipient = recipientId ? unitsById.get(recipientId) : null;
     if (!actor || !recipient
