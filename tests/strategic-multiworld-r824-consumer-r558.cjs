@@ -340,6 +340,12 @@ assert.throws(() => WprInference.createCandidateContinuationTrainingRow({
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_LABEL_UNAVAILABLE',
 'authentic R824 v1 receipts do not authenticate a terminal outcome label and cannot become supervised WPR rows');
 assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: receipt => receipt
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID',
+'a caller-supplied pass-through validator cannot mint an authentic continuation row');
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
   receipt: { ...wprContinuationEntry.outcome.continuationReceipt },
   expectedBindings: wprExpectedBindings,
   receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt

@@ -1,6 +1,7 @@
 'use strict';
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
+const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
@@ -971,6 +972,10 @@ function validateRuntimeContext(context, verifiedBinding) {
   };
 }
 function validateCandidateContinuationReceipt({ receipt, expectedBindings, receiptValidator } = {}) {
+  if (receiptValidator !== R824.validateSimulatorCreatedContinuationReceipt) {
+    fail('candidate-continuation WPR requires the canonical same-process R824 receipt validator from this loaded Engine',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID');
+  }
   if (typeof receiptValidator !== 'function') {
     fail('candidate-continuation WPR requires the exact loaded R824 producer receipt validator',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE');
