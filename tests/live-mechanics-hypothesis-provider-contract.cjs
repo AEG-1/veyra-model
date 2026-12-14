@@ -842,6 +842,53 @@ assert.deepEqual(runeboundUnknownClass.coverage.unmodeledMechanics.map(row => [
   'class_eligibility_application_and_recipient_owner_turn_expiry_unresolved', [46]
 ]], 'missing class evidence preserves only the unresolved Runebound eligibility/application event, not a Runic passive claim');
 assert.equal(runeboundUnknownClass.scenarios[0].hypothesisTrace.length, 0);
+
+// The Runic event must coexist with an independently modeled Aegis clock:
+// the exact same caller-verified candidate objects are ranked in every
+// bounded world, while the unmodeled shield gap prevents a global worst case.
+const runicPlusAegisEvidence = {
+  ...runicAttackEvidence,
+  logRows: [
+    { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
+    { logId: 46, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  supportObservations: eventEvidence.supportObservations
+};
+const runicPlusAegisSet = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: magicKnightRoster,
+  eventEvidence: runicPlusAegisEvidence
+});
+assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 1);
+assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 3);
+assert.equal(runicPlusAegisSet.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic),
+  ['Runic Momentum']);
+const runicPlusAegisDecision = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet: runicPlusAegisSet,
+  actorId: 'paladin-1',
+  legalActions: runicDiagnosticActions,
+  scoreScenario({ scenario, legalActions }) {
+    assert.deepEqual(legalActions, runicDiagnosticActions,
+      'the same verified candidate objects must be scored in every Runic/Aegis world');
+    const option = scenario.hypothesisTrace[0].optionId;
+    const scores = option === 'no-active-protection-at-current-cursor' ? [0.2, 0.5]
+      : option === 'protector-action-duration-1' ? [1, 0.4] : [0.2, 0.8];
+    return { rankedActions: legalActions.map((action, index) => ({
+      action, decisionScore: scores[index]
+    })) };
+  }
+});
+assert.equal(runicPlusAegisDecision.candidateSetUnchangedAcrossWorlds, true);
+assert.equal(runicPlusAegisDecision.worldCount, 3);
+assert.equal(runicPlusAegisDecision.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
+assert.equal(runicPlusAegisDecision.recommendation.candidateHandle, 'candidate:1');
+assert.equal(runicPlusAegisDecision.recommendation.mechanicCoverageComplete, false);
+assert.deepEqual(runicPlusAegisDecision.recommendation.unmodeledMechanics.map(row => row.mechanic),
+  ['Runic Momentum']);
+assert.equal(runicPlusAegisDecision.rankedCandidates.every(row => row.worstCaseScore === null), true);
+assert.equal(runicPlusAegisDecision.liveSubmissionAuthorized, false);
+assert.equal(runicPlusAegisDecision.recommendation.liveSubmissionAuthorized, false);
 const nonMagicKnightRoster = structuredClone(roster);
 nonMagicKnightRoster[0].advanced_class_name = 'Archer';
 assert.equal(buildLiveMechanicsHypothesisSet({
