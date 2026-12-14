@@ -643,7 +643,8 @@ function runOpponentPolicyEnsemble({
       diagnostics.push({
         cellKey: key,
         status: 'omitted',
-        errorCode: error?.code || 'R824_CELL_FAILED'
+        errorCode: error?.code || 'R824_CELL_FAILED',
+        errorMessage: typeof error?.message === 'string' ? error.message.slice(0, 200) : 'unknown cell failure'
       });
     }
   }
@@ -652,8 +653,11 @@ function runOpponentPolicyEnsemble({
   cell.opponentPolicyIdentity.version,
   cell.opponentPolicyIdentity.configSha256])));
   if (representedWorldIds.size !== normalizedWorlds.length || representedPolicyKeys.size !== normalizedPolicies.length) {
-    const error = new Error('the completed partial grid does not represent every declared world and opponent policy');
+    const failures = diagnostics.filter(row => row.status === 'omitted')
+      .map(row => `${row.cellKey}: ${row.errorCode}: ${row.errorMessage}`).join(' | ');
+    const error = new Error(`the completed partial grid does not represent every declared world and opponent policy; cell failures: ${failures}`);
     error.code = 'R824_WORLD_POLICY_GRID_UNEVALUABLE';
+    error.cellFailures = diagnostics.filter(row => row.status === 'omitted');
     error.worldCount = representedWorldIds.size;
     error.policyCount = representedPolicyKeys.size;
     error.omittedCellCount = diagnostics.filter(row => row.status === 'omitted').length;
