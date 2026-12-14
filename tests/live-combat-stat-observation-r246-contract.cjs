@@ -100,6 +100,26 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
+
+ // A polluted ordinary object prototype must not supply a missing protocol
+// value (or run an inherited getter) during downstream projection.
+{
+  const source = makePayload({});
+  let getterCalls = 0;
+  Object.defineProperty(Object.prototype, 'kind', {
+    configurable: true,
+    get() { getterCalls += 1; return 'attack'; }
+  });
+  try {
+    delete source.new_logs[0].details.kind;
+    assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+      error => error && error.code === 'R246_LOG_GRAPH_INHERITED_FIELD');
+    assert.equal(getterCalls, 0, 'polluted prototype accessors remain inert');
+  } finally {
+    delete Object.prototype.kind;
+  }
+}
+
  // The complete new_logs graph is validated before event/attack projection.
 {
   const source = makePayload({});

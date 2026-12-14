@@ -205,13 +205,42 @@ function recordAt(value, path) {
   return value;
 }
 
+
 const LOG_GRAPH_PROTOCOL_FIELDS = Object.freeze([
   'id', 'datetime', 'details', 'content', 'kind', 'formula',
   'actor', 'target', 'skill', 'auto', 'side', 'key', 'name',
   'hp_before', 'hp_after', 'shield_before', 'shield_after',
   'source_name', 'cost', 'is_support_followup', 'attack_notes', 'defense_notes',
   'effect', 'curse', 'status', 'duration_full_turns', 'duration_turns',
-  'resource', 'before', 'after', 'max', 'consumed_before_gain'
+  'resource', 'before', 'after', 'max', 'consumed_before_gain',
+  'attack_core_base', 'attack_core_before_live_buffs', 'attack_core_legacy_bonus',
+  'attack_slot_buff_pct', 'attack_skill_buff_pct', 'attack_live_bonus', 'attack_core_effective',
+  'equipment_attack_base', 'equipment_attack_legacy_bonus', 'equipment_attack',
+  'pet_attack_raw_total', 'pet_attack_base', 'pet_attack_legacy_bonus_raw',
+  'pet_attack_contribution_base', 'pet_attack_contribution_legacy_bonus', 'pet_attack_contribution',
+  'attacker_defense_core_effective', 'attacker_equipment_defense',
+  'attacker_pet_defense_raw_total', 'defender_attack_core_effective',
+  'defender_equipment_attack', 'defender_pet_attack_raw_total',
+  'defense_core_base', 'defense_core_before_live_buffs', 'defense_core_legacy_bonus',
+  'defense_slot_buff_pct', 'defense_skill_buff_pct', 'defense_live_bonus', 'defense_core_effective',
+  'equipment_defense_base', 'equipment_defense_legacy_bonus', 'equipment_defense',
+  'pet_defense_raw_total', 'pet_defense_base', 'pet_defense_legacy_bonus_raw',
+  'pet_defense_contribution_base', 'pet_defense_contribution_legacy_bonus', 'pet_defense_contribution',
+  'exchange_attacker_score', 'exchange_defender_score', 'exchange_advantage_score',
+  'exchange_winner', 'score_attacker_attack_core', 'score_attacker_equipment_attack',
+  'score_defender_defense_core', 'score_defender_equipment_defense',
+  'exchange_target_damage_base', 'exchange_self_damage_base', 'advanced_damage_base_to_target',
+  'skill_exchange_multiplier', 'skill_extra_damage', 'retaliation_token_multiplier',
+  'clash_retaliation_token_multiplier', 'pre_outgoing_target_damage', 'pre_outgoing_self_damage',
+  'combat_outgoing_multiplier', 'outgoing_multiplier', 'power_slash_multiplier',
+  'turn_bonus_steps', 'turn_bonus_interval', 'turn_bonus_multiplier', 'global_damage_multiplier',
+  'actor_exchange_damage_multiplier', 'target_exchange_damage_multiplier',
+  'target_damage_taken_multiplier', 'actor_damage_taken_multiplier',
+  'pre_critical_target_damage', 'pre_critical_self_damage', 'critical_chance',
+  'critical_triggered', 'critical_multiplier', 'retaliation_critical_chance',
+  'retaliation_critical_triggered', 'retaliation_critical_multiplier',
+  'target_damage_input', 'self_damage_input', 'target_blocked', 'target_damage_dealt',
+  'self_blocked', 'self_damage_dealt'
 ]);
 
 // Capture every value in new_logs through one own-data descriptor snapshot per
@@ -321,7 +350,7 @@ function materializeCapturedLogGraph(value, descriptorGraph, materialized = new 
       'a source graph object was not present in the captured descriptor snapshot');
   }
   const isArray = Array.isArray(value);
-  const output = isArray ? [] : Object.create(null);
+  const output = isArray ? [] : {};
   materialized.set(value, output);
   for (const key of Reflect.ownKeys(descriptors)) {
     if (isArray && key === 'length') continue;
