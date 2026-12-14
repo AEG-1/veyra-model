@@ -248,7 +248,7 @@ const observedTimeoutTargetTrace = Array.from({ length: 4 }, (_unused, index) =>
     }
   };
 });
-const makeObservedTargetPolicySet = idPrefix =>
+const makeObservedTargetPolicySet = (idPrefix, defaultTargetType) =>
   Ensemble.createR378ObservedGameAiPolicyDescriptors({
     idPrefix,
     actorRef: 'self:1',
@@ -258,16 +258,18 @@ const makeObservedTargetPolicySet = idPrefix =>
     sourceEvidenceClass: 'simulator_assumption',
     sourceTraceCutoff: { exclusiveLogId: 2000, turnNo: 20, timestamp: 6000 },
     side: 'foe',
-    // The inferred self:1 profile is actor-scoped. Keep every other
-    // simulated teammate on the same explicit target-rule baseline in both
-    // policy sets, so only self:1's inferred target hypothesis changes.
-    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+    // The source trace maps only to self:1; the remaining synthetic
+    // teammates use an explicit per-cell baseline aligned to this target
+    // alternative, matching the original 5v5 fixture's sensitivity.
+    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: defaultTargetType }
   });
 const lowestTargetPolicySet = makeObservedTargetPolicySet(
-  'r824-engine-multiturn-r378-target-low'
+  'r824-engine-multiturn-r378-target-low',
+  'st_low'
 );
 const highestTargetPolicySet = makeObservedTargetPolicySet(
-  'r824-engine-multiturn-r378-target-high'
+  'r824-engine-multiturn-r378-target-high',
+  'st_high'
 );
 for (const policySet of [lowestTargetPolicySet, highestTargetPolicySet]) {
   assert.equal(policySet.targetBehavior.status, 'observed_target_rule_alternatives');
