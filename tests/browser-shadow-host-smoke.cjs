@@ -353,6 +353,32 @@ async function main() {
     accessorStartContext('isSoloBattle','VEYRA_BROWSER_START_CONTEXT_INVALID')
   );
 
+  for (const [label, strategyOptions] of [
+    ['string', 'aggressive'],
+    ['number', 1],
+    ['boolean', false],
+    ['function', () => 'ignored']
+  ]) {
+    rejectedStartContexts.push({
+      label: 'primitive strategyOptions (' + label + ')',
+      context: { ...startContextBase(), strategyOptions },
+      code: 'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID',
+      getterCalls: () => 0
+    });
+  }
+  for (const [label, isSoloBattle] of [
+    ['string', 'false'],
+    ['number', 0],
+    ['object', {}]
+  ]) {
+    rejectedStartContexts.push({
+      label: 'malformed isSoloBattle (' + label + ')',
+      context: { ...startContextBase(), isSoloBattle },
+      code: 'VEYRA_BROWSER_START_CONTEXT_INVALID',
+      getterCalls: () => 0
+    });
+  }
+
   const inheritedPageUser = Object.assign(
     Object.create({ pageUserId:'u-1' }),
     { matchId:7001, myBattleSide:'ally', initialSinceLogId:12 }
@@ -555,7 +581,8 @@ async function main() {
         ? options => {
           captured = {
             actionResolvers:options.actionResolvers,
-            strategyOptions:options.strategyOptions
+            strategyOptions:options.strategyOptions,
+            isSoloBattle:options.isSoloBattle
           };
           return { start:() => true, stop:() => true, tickNow:() => true };
         }
@@ -579,6 +606,16 @@ async function main() {
   try {
     const defaultConfiguration = captureStartConfiguration(startContextBase());
     assert.ok(defaultConfiguration);
+    assert.equal(defaultConfiguration.isSoloBattle,undefined,
+      'an absent optional page-mode value remains unknown');
+    const nullConfiguration = captureStartConfiguration({
+      ...startContextBase(), strategyOptions:null, isSoloBattle:null
+    });
+    assert.ok(nullConfiguration);
+    assert.equal(Object.getPrototypeOf(nullConfiguration.strategyOptions),null,
+      'explicit null options retain the documented empty-default behavior');
+    assert.equal(nullConfiguration.isSoloBattle,undefined,
+      'explicit null solo-mode remains unknown rather than false');
     assert.equal(Object.getPrototypeOf(defaultConfiguration.actionResolvers),null,
       'the absent action-resolver default is null-prototype');
     assert.equal(Object.getPrototypeOf(defaultConfiguration.strategyOptions),null,
