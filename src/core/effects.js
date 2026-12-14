@@ -4921,9 +4921,14 @@ function advanceApplierAction(units, applierId) {
   // legacy no-Aegis path without having to masquerade as trusted participants.
   // Once any branded participant is present, advanceAegisProtectionAction()
   // requires the complete roster to be branded before touching a ledger.
-  if (unitList.some(unit => unit && typeof unit === 'object'
-      && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit))) {
-    expired.push(...advanceAegisProtectionAction(unitList, applierId).map(link => ({
+  const aegisOwnedParticipants = unitList.filter(unit => unit
+    && typeof unit === 'object' && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit));
+  if (aegisOwnedParticipants.length) {
+    // Only Engine-owned participants can carry a valid Aegis ledger: grant
+    // creation rejects caller-owned identities. Keep ordinary non-Aegis
+    // roster objects out of the Aegis transaction rather than requiring every
+    // unrelated teammate/enemy to share the private Aegis capability.
+    expired.push(...advanceAegisProtectionAction(aegisOwnedParticipants, applierId).map(link => ({
       targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
     })));
   }
