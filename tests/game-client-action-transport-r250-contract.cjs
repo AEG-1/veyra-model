@@ -7803,6 +7803,14 @@ async function main() {
   // against the pre-callback binding before strategy scoring or transport.
   {
     const payload = structuredClone(currentGetRevive.payload);
+    // This is the identity the transport must retain from its pre-callback
+    // normalization. The returned native bridge below deliberately carries
+    // a different response token, even though it has matching visible labels.
+    const descriptorSourceResponseIdentity = r244ResponseIdentityFor(payload);
+    assert.ok(descriptorSourceResponseIdentity);
+    assert.notStrictEqual(currentGetRevive.bridge.context.gameClientSourceResponseIdentity,
+      descriptorSourceResponseIdentity,
+      'the page bridge starts with an identity from a different raw response');
     const descriptor = payload.me.skills[0];
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     await assert.rejects(() => actionTransport.runGameClientEngineTurn({
@@ -7828,6 +7836,11 @@ async function main() {
       },
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
+        const nativeContext = args[2];
+        assert.strictEqual(nativeContext.gameClientState, payload,
+          'the Native inventory reader receives the exact un-cloned raw payload');
+        assert.strictEqual(nativeContext.gameClientSourceResponseIdentity, descriptorSourceResponseIdentity,
+          'the pre-callback identity overrides the stale page/bridge-supplied response token');
         return currentGetRevive.provider(...args);
       },
       chooseMove({ legalActions }) {
