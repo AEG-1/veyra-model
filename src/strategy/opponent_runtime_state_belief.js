@@ -1107,9 +1107,15 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       const actorProfiles = {
         [controlledActorProfile.unitRef]: { ...controlledActorProfile.profileValues }
       };
+      const teammates = worldContext.controlledActorTeammates || [];
+      for (const teammate of teammates) {
+        actorProfiles[teammate.ref] = { ...teammate.currentPrivateProfile.profileValues };
+      }
       const assumptions = [];
-      const evidenceRefs = [];
+      const evidenceRefs = teammates.flatMap(teammate => teammate.evidenceRefs);
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
+      if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
+          || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
       for (let i = 0; i < selected.length; i += 1) {
         const alternative = selected[i];
         actorProfiles[opponents[i].ref] = { ...alternative.profileValues };
@@ -1132,8 +1138,29 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         evidenceClass: row.evidenceClass,
         valueKnownness: row.value === null ? 'explicit_unknown_null' : 'unexpected_value'
       }));
+      const teammateKnownness = teammates.map(teammate => ({
+        unitRef: teammate.ref,
+        public: knownnessOf(teammate.publicState),
+        currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
+          .map(([field, channel]) => [field, channel.knownness])),
+        currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
+        status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, row.knownness])),
+        engineRoster: {
+          readiness: teammate.engineRosterProjection.engineRosterReadiness,
+          missingRequiredFields: teammate.engineRosterProjection.missingRequiredFields
+        },
+        directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
+        directCombatStats: teammate.directCombatStatObservations.map(item => ({
+          field: item.field,
+          knownness: item.knownness,
+          presenceKnownness: item.presenceKnownness,
+          sourceFieldState: item.sourceFieldState
+        }))
+      }));
       const knownnessMap = {
         decisionCursor: { ...worldContext.decisionCursorKnownness },
+        rosterShape: { ...worldContext.rosterShape },
+        teammates: teammateKnownness,
         controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
         controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
           .map(row => [row.field, row.knownness])),
@@ -1219,6 +1246,19 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         unobservedPrivateDimensions: stableValue(
           worldContext.controlledActorUnobservedPrivateDimensions)
       };
+      const teammateObservations = teammates.map(teammate => ({
+        unitRef: teammate.ref,
+        side: teammate.side,
+        slot: teammate.slot,
+        publicState: stableValue(teammate.publicState),
+        currentPrivateProfile: stableValue(teammate.currentPrivateProfile),
+        directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
+        directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
+        statusObservations: stableValue(teammate.statusObservations),
+        engineRosterProjection: stableValue(teammate.engineRosterProjection),
+        unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions),
+        actorSkillInventory: stableValue(teammate.actorSkillInventory)
+      }));
       const opponentObservations = opponents.map((opponent, opponentIndex) => {
         const alternative = selected[opponentIndex];
         return {
@@ -1255,13 +1295,24 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorObservation,
         controlledActorProfile,
         controlledActorSkillInventory,
+        rosterShape: { ...worldContext.rosterShape },
         engineRosterProjection: {
           schema: R173_ENGINE_ROSTER_SCHEMA,
-          actors: [controlledActor.engineRosterProjection, ...opponents.map(row => row.engineRosterProjection)],
-          allActorsReady: [controlledActor, ...opponents].every(row => row.engineRosterProjection.engineRosterReady),
+          actors: [
+            controlledActor.engineRosterProjection,
+            ...teammates.map(row => row.engineRosterProjection),
+            ...opponents.map(row => row.engineRosterProjection)
+          ],
+          allActorsReady: [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
+            .every(row => row.engineRosterProjection.engineRosterReady),
+          supportedNativeShape: worldContext.rosterShape.supportedNativeShape,
+          engineRosterReady: worldContext.rosterShape.supportedNativeShape
+            && [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
+              .every(row => row.engineRosterProjection.engineRosterReady),
           scenarioDecisionReady: false,
           scenarioBlockers: R173_SCENARIO_BLOCKERS.slice()
         },
+        teammates: teammateObservations,
         opponents: opponentObservations,
         alternatives,
         actorProfiles,
@@ -1318,10 +1369,14 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         actorProfiles,
         assumptions,
         evidenceRefs: [...new Set(evidenceRefs)].sort(),
+        rosterShape: { ...worldContext.rosterShape },
         profileComplete: controlledActorProfile.missingEngineFields.length === 0
+          && teammates.every(teammate => teammate.currentPrivateProfile.missingEngineFields.length === 0)
           && selected.every((alternative, index) =>
             alternative.profileComplete && opponents[index].currentPrivateProfile.missingEngineFields.length === 0),
-        engineRosterReady: [controlledActor, ...opponents].every(row => row.engineRosterProjection.engineRosterReady),
+        engineRosterReady: worldContext.rosterShape.supportedNativeShape
+          && [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
+            .every(row => row.engineRosterProjection.engineRosterReady),
         scenarioDecisionReady: false,
         simulatable,
         probability: null,
@@ -1442,6 +1497,18 @@ function buildOpponentRuntimeStateBelief({
     rosterByKey
   });
   controlledActor.actorSkillInventory = actorSkillInventory;
+  const teammates = rosterUnits
+    .filter(row => row.identity.side === viewerSide && row.identity.ref !== viewer.identity.ref)
+    .sort((a, b) => a.identity.slot.localeCompare(b.identity.slot))
+    .map(({ unit, identity }) => buildActorRuntimeState({
+      unit,
+      identity,
+      actorRole: 'teammate',
+      matchId,
+      observationBatch,
+      batchCursor,
+      rosterByKey
+    }));
   const opponents = rosterUnits
     .filter(row => row.identity.side !== viewerSide)
     .sort((a, b) => a.identity.slot.localeCompare(b.identity.slot))
@@ -1502,6 +1569,19 @@ function buildOpponentRuntimeStateBelief({
         statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch)
       };
     }),
+    teammates: teammates.map(unit => ({
+      ref: unit.ref,
+      profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
+      directCombatStatObservations: unit.directCombatStatObservations,
+      statusObservations: unit.statusObservations,
+      engineRosterProjection: unit.engineRosterProjection,
+      exchangeObservations: unit.exchangeObservations.map(row => ({
+        logId: row.logId,
+        role: row.role,
+        decisionEligibility: row.decisionEligibility,
+        evidenceSha256: row.evidenceSha256
+      }))
+    })),
     opponents: opponents.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
@@ -1518,6 +1598,15 @@ function buildOpponentRuntimeStateBelief({
     decisionTimeExchangeEligibility: 'disabled_without_source_authenticated_event_cursor_producer'
   };
   const evidenceSha256 = sha256(evidenceProjection);
+  const rosterShape = {
+    actorCount: rosterUnits.length,
+    allyCount: rosterUnits.filter(row => row.identity.side === 'ally').length,
+    enemyCount: rosterUnits.filter(row => row.identity.side === 'enemy').length
+  };
+  rosterShape.supportedNativeShape = (rosterShape.actorCount === 2
+    && rosterShape.allyCount === 1 && rosterShape.enemyCount === 1)
+    || (rosterShape.actorCount === 10
+      && rosterShape.allyCount === 5 && rosterShape.enemyCount === 5);
   const worldCoverage = productAlternatives(opponents, maxWorlds, {
     provider: providerIdentity,
     matchId: String(matchId),
@@ -1530,6 +1619,9 @@ function buildOpponentRuntimeStateBelief({
       + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
     controlledActorId: expectedNativeActorId,
+    controlledActorRuntimeState: controlledActor,
+    controlledActorTeammates: teammates,
+    rosterShape,
     controlledActorSide: controlledActor.side,
     controlledActorSlot: controlledActor.slot,
     controlledActorPublicState: controlledActor.publicState,
@@ -1553,7 +1645,7 @@ function buildOpponentRuntimeStateBelief({
     sourceEvidenceSha256: evidenceSha256
   });
   const evidenceRefs = [...new Set([
-    ...[controlledActor, ...opponents].flatMap(unit => unit.evidenceRefs),
+    ...[controlledActor, ...teammates, ...opponents].flatMap(unit => unit.evidenceRefs),
     ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
   ])].sort();
 
@@ -1598,17 +1690,19 @@ function buildOpponentRuntimeStateBelief({
       evidenceRefs
     },
     coverage: {
+      teammateCount: teammates.length,
       opponentCount: opponents.length,
+      supportedNativeRosterShape: rosterShape.supportedNativeShape,
       responseBatchContiguous: batchCursor.contiguous,
       responseBatchStatus: batchCursor.status,
-      observedExchangeCount: [controlledActor, ...opponents]
+      observedExchangeCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.exchangeObservations.length, 0),
-      decisionEligibleExchangeCount: [controlledActor, ...opponents]
+      decisionEligibleExchangeCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.decisionTimeExchangeObservations.length, 0),
       opponentsWithExchangeStats: opponents.filter(unit => unit.exchangeObservations.length > 0).length,
       opponentsWithDecisionTimeExchangeStats: opponents
         .filter(unit => unit.decisionTimeExchangeObservations.length > 0).length,
-      currentPrivateProfilesEstablished: [controlledActor, ...opponents]
+      currentPrivateProfilesEstablished: [controlledActor, ...teammates, ...opponents]
         .filter(unit => Object.values(unit.currentPrivateProfile.channels)
           .some(channel => channel.value !== null)).length,
       privateProfileRevisionKnown: false,
@@ -1619,6 +1713,7 @@ function buildOpponentRuntimeStateBelief({
       worldEnumerationStatus: worldCoverage.status,
       worldsOmitted: worldCoverage.omittedCount
     },
+    teammates,
     opponents,
     worlds: worldCoverage.worlds,
     worldCoverage: {
