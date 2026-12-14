@@ -4195,7 +4195,19 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
   };
 }
 
-function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null, reapplicationPolicy = null } = {}) {
+function partyArmorPenetration(units, buffRate = 0.10, duration = 1, {
+  appliedById = null,
+  hypothesisScenario = null
+} = {}) {
+  let reapplicationPolicy = null;
+  if (hypothesisScenario != null) {
+    const liveHypothesis = typeof __require === 'function'
+      ? __require("src/strategy/live_hypothesis_decision.js")
+      : require('../strategy/live_hypothesis_decision.js');
+    reapplicationPolicy = liveHypothesis.resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(
+      hypothesisScenario
+    );
+  }
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
   if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
