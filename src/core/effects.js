@@ -4207,6 +4207,10 @@ function advanceOwnerTurn(unit) {
   // this owner-end boundary. Validate the parent, slots and clocks before
   // Poison/Burn/Bleed/Miracle Thread/taunt/shield state is mutated.
   const recipientTimedEffectPlan = prepareRecipientOwnedTimedEffectPlan(unit);
+  // Complete the Party AP destination reflection pass and final source
+  // recheck before any unrelated owner-turn field is mutated. Proxy descriptor
+  // traps must not turn a rejected AP expiry into a partially advanced turn.
+  partyArmorPenOwnerTurnPlan.commit();
   if (dotOwnerTurnWasPrepared && poisonStatus.hasTurnCounter && poisonStatus.turns > 0) {
     writePoisonTurns(unit, Math.max(0, poisonStatus.turns - 1), poisonStatus);
   }
@@ -4267,7 +4271,6 @@ function advanceOwnerTurn(unit) {
       unit.reviveShieldAmount = 0;
     }
   }
-  partyArmorPenOwnerTurnPlan.commit();
   if (recipientTimedEffectPlan) {
     // Commit recipient-owned clocks at the previous phase point. Applier-owned
     // rows remain live until their own action advances them.
