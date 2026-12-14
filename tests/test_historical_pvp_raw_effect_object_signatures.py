@@ -4,12 +4,14 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "historical_pvp_corpus"))
 
 from summarize_raw_effect_object_signatures import (
     RawEffectObjectSignatureError,
+    _validated_skill_book_sha256,
     summarize_effect_member_signatures,
 )
 
@@ -288,6 +290,30 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         self.assertTrue(report["scope"]["focused_effect_label_matches_are_exact_string_only"])
         self.assertFalse(report["scope"]["focused_effect_label_values_emitted"])
         self.assertFalse(report["scope"]["focused_effect_label_match_establishes_effect_identity"])
+
+    def test_canonical_skill_book_is_hashed_and_missing_focused_name_fails_closed(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "skill_book.json"
+            path.write_text(
+                json.dumps({"skills": {"Aegis Intervention": {"cost": 6}}}),
+                encoding="utf-8",
+            )
+            digest = _validated_skill_book_sha256(path)
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
+            path.write_text(json.dumps({"skills": {"Other Skill": {}}}), encoding="utf-8")
+            with self.assertRaisesRegex(
+                RawEffectObjectSignatureError,
+                "do not resolve in the canonical skill book",
+            ):
+                _validated_skill_book_sha256(path)
+
+            path.unlink()
+            with self.assertRaisesRegex(
+                RawEffectObjectSignatureError,
+                "Canonical skill book is unavailable or invalid",
+            ):
+                _validated_skill_book_sha256(path)
 
     def test_signature_limit_fails_closed(self):
         records = [
