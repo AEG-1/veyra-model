@@ -682,22 +682,39 @@ function runOpponentPolicyEnsemble({
   normalizedPolicies,
   maxCells);
   const expectedCellCount = normalizedWorlds.length * normalizedPolicies.length;
-  const simulatorConfig = {
+  // Simulator identity describes the shared R173 implementation, not
+  // this producer's continuation/search budget. Training and every R173
+  // consumer must bind the same four-field identity for the same runner.
+  const simulatorEngineConfiguration = {
+    schema: 'veyra.r173_simulator_engine_configuration.v1',
     simulationVersion: R173.SIMULATION_VERSION,
-    continuationPolicy,
-    searchPlies,
-    nodeBudget,
-    horizonPlies,
-    maxCandidates,
-    maxTotalBranches,
-    weights
+    scope: 'implementation_semantics_only'
   };
   const simulatorIdentity = {
     id: SIMULATOR_ID,
     version: R173.SIMULATION_VERSION,
-    configSha256: R173.hashJson(simulatorConfig),
+    configSha256: R173.hashJson(simulatorEngineConfiguration),
     sourceSha256: SIMULATOR_SOURCE_SHA256
   };
+  // Search/horizon/workload knobs are a separate per-run identity and must
+  // never be compared with the training simulator's canonical configSha256.
+  const rolloutConfiguration = {
+    schema: 'veyra.r824_opponent_policy_ensemble_rollout_configuration.v1',
+    continuationPolicy,
+    continuationPolicyIdentity: continuationDescriptor ? {
+      id: continuationDescriptor.id,
+      version: continuationDescriptor.version,
+      configSha256: continuationDescriptor.configSha256
+    } : null,
+    searchPlies,
+    nodeBudget,
+    horizonPlies,
+    maxCandidates,
+    maxCells,
+    maxTotalBranches,
+    weights
+  };
+  const rolloutConfigurationSha256 = R173.hashJson(rolloutConfiguration);
   const utilityEvaluatorIdentity = {
     id: UTILITY_ID,
     version: UTILITY_VERSION,
@@ -932,6 +949,8 @@ function runOpponentPolicyEnsemble({
     },
     diagnostics: {
       simulatorIdentity,
+      rolloutConfiguration,
+      rolloutConfigurationSha256,
       utilityEvaluatorIdentity,
       legalActionProviderIdentity: legalProvider,
       beliefProviderIdentity: belief,
