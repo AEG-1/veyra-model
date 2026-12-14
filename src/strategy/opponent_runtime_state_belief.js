@@ -1245,6 +1245,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       }));
       const engineStateProjection = buildR173EngineRosterProjection(worldContext, opponents, selected);
       const profileComplete = worldContext.controlledActorProfile.missingEngineFields.length === 0
+        && (worldContext.controlledActorTeammates || []).every(teammate =>
+          teammate.currentPrivateProfile.missingEngineFields.length === 0)
         && selected.every(alternative => alternative.profileComplete === true);
       const simulatable = engineStateProjection.scenarioReady;
       const controlledActorProfile = {
