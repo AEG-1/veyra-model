@@ -2,6 +2,7 @@
 'use strict';
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 /**
  * Read-only ingestion of the live PvP state endpoint's action-formula snapshots.
@@ -192,6 +193,44 @@ function copyNestedMappedFields(source, mapping) {
   return output;
 }
 
+function snapshotOwnCombatStatField(rawUnit, field, rowPath) {
+  const fieldPath = rowPath + '.' + field;
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
+  } catch (_) {
+    fail('R246_ROSTER_COMBAT_STAT_DESCRIPTOR_INVALID',
+      fieldPath + ' descriptor could not be inspected', {
+        path: fieldPath, valueType: 'reflection_error'
+      });
+  }
+  if (!descriptor) return { present: false, state: 'absent', value: undefined };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('R246_ROSTER_COMBAT_STAT_ACCESSOR_INVALID',
+      fieldPath + ' must be an own data property; accessor values are not executed', {
+        path: fieldPath, valueType: 'accessor'
+      });
+  }
+  const value = descriptor.value;
+  if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+    return { present: true, state: 'malformed_type', value };
+  }
+  const capturedSource = Object.create(null);
+  Object.defineProperty(capturedSource, field, {
+    value, enumerable: true, configurable: true
+  });
+  let state;
+  try {
+    state = classifySourceFieldState(capturedSource, field);
+  } catch (_) {
+    fail('R246_ROSTER_COMBAT_STAT_CLASSIFICATION_INVALID',
+      fieldPath + ' captured value could not be classified', {
+        path: fieldPath, valueType: 'classification_error'
+      });
+  }
+  return { present: true, state, value };
+}
+
 const CURRENT_STATUS_FIELDS = Object.freeze([
   { field: 'poisonTurns', valueType: 'nonnegative_safe_integer' },
   { field: 'poisoned', valueType: 'boolean' },
@@ -340,13 +379,17 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
       for (const [destination, field] of Object.entries(fields)) {
         if (Object.prototype.hasOwnProperty.call(rawUnit, field)) unit.fields[destination] = rawUnit[field];
       }
-      unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field));
+      const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+        field, snapshotOwnCombatStatField(rawUnit, field, 'teams.' + side + '.players_by_num.' + slot)
+      ]));
+      unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
+        combatStatSnapshots[field].present);
       unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, classifySourceFieldState(rawUnit, field)
+        field, combatStatSnapshots[field].state
       ]));
       unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
-        .filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field))
-        .map(field => [field, rawUnit[field]]));
+        .filter(field => combatStatSnapshots[field].present)
+        .map(field => [field, combatStatSnapshots[field].value]));
       // Deliberately do not infer core attack/defense, equipment, or pet stats
       // from visible card values; only explicitly present server fields are listed.
       units.push(unit);
@@ -613,7 +656,7 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const eventObservations = buildDetailedEventObservations(logRows, matchId);
   const rosterState = includeRosterState
     ? normalizeRosterState(payload, matchId, lastLogId, turnNo) : []; 
-  return {
+  const observationBatch = {
     schemaVersion: '1.3.0',
     source: SOURCE,
     matchId,
@@ -636,6 +679,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       rosterDisplayStateIsNotCombatStatProfile: true
     }
   };
+  SourceResponseIdentity.bindObservationR246Batch(observationBatch, payload);
+  return observationBatch;
 }
 
 function createLiveCombatStatObservationLedgerResearch246() {

@@ -148,6 +148,62 @@ function coercionSentinel(counter, label) {
   assert.ok(before, 'the fixture is a JSON-shaped response');
 }
 
+// The controlled skill inventory is exposed only through an R244-owned,
+// immutable sidecar attached to the exact normalized response object.
+{
+  const source = battlePayload();
+  const before = structuredClone(source);
+  const normalized = normalize(source);
+  const observation = gameClientState.readNormalizedR244SkillInventoryObservation(normalized);
+  assert.ok(observation, 'a verified living current-account turn owns a private skill snapshot');
+  assert.deepEqual({
+    schemaVersion: observation.schemaVersion,
+    source: observation.source,
+    sourceEndpoint: observation.sourceEndpoint,
+    sourcePath: observation.sourcePath,
+    temporalScope: observation.temporalScope,
+    matchId: observation.matchId,
+    turnNo: observation.turnNo,
+    lastLogId: observation.lastLogId,
+    actorUnitKey: observation.actorUnitKey,
+    actorSide: observation.actorSide,
+    sourceFieldState: observation.sourceFieldState
+  }, {
+    schemaVersion: '1.0.0',
+    source: 'r244_normalized_me_skills',
+    sourceEndpoint: 'pvp_battle_state.php',
+    sourcePath: 'me.skills',
+    temporalScope: 'current_same_response_actor_inventory',
+    matchId: 7001,
+    turnNo: 4,
+    lastLogId: 12,
+    actorUnitKey: 'ally:1',
+    actorSide: 'ally',
+    sourceFieldState: 'nonempty_array'
+  });
+  assert.equal(observation.skills[0].name, 'Slash');
+  assert.deepEqual(source, before, 'R244 snapshot construction must not mutate the raw response');
+  assert.equal(Object.isFrozen(observation), true);
+  assert.equal(Object.isFrozen(observation.skills), true);
+  assert.equal(Object.isFrozen(observation.skills[0]), true);
+  normalized.me.skills[0].name = 'caller-mutated-copy';
+  assert.equal(observation.skills[0].name, 'Slash',
+    'trusted inventory is an immutable snapshot, not the public mutable normalized row');
+  const copiedState = { ...normalized };
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(copiedState), null,
+    'copying visible normalized fields cannot forge the private R244 capability');
+  const wrongTurnPayload = battlePayload();
+  wrongTurnPayload.turn.user_id = 'another-account';
+  const wrongTurn = normalize(wrongTurnPayload);
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(wrongTurn), null,
+    'a response that is not the page account own-turn cannot issue an inventory capability');
+  const inventoryDisabled = gameClientState.normalizeGameClientBattleState(source, {
+    pageUserId: 'u-1', myBattleSide: 'ally', includeSkillInventory: false
+  });
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(inventoryDisabled), null,
+    'normalization that excludes skills cannot issue an inventory capability');
+}
+
 // The native bridge uses role only as a fallback when no advanced class
 // is available. A populated advanced_class_name must prevent role reads in
 // both normalization and source-field provenance construction.

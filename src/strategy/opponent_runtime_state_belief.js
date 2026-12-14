@@ -1,6 +1,8 @@
 'use strict';
 
 const { sha256Hex } = __require('src/core/sha256.js');
+const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
 const PROVIDER_VERSION = '1.11.0';
@@ -1032,13 +1034,19 @@ function normalizeCurrentActorSkillInventory(observation, {
     };
   }
   if (!isRecord(observation)
+      || observation.schemaVersion !== '1.0.0'
       || observation.source !== 'r244_normalized_me_skills'
+      || observation.sourceEndpoint !== 'pvp_battle_state.php'
+      || observation.sourcePath !== 'me.skills'
+      || observation.temporalScope !== 'current_same_response_actor_inventory'
+      || !Array.isArray(observation.skills)
+      || !['empty_array', 'nonempty_array'].includes(observation.sourceFieldState)
+      || ((observation.sourceFieldState === 'empty_array') !== (observation.skills.length === 0))
       || String(observation.matchId) !== String(matchId)
       || observation.turnNo !== turnNo
       || observation.lastLogId !== lastLogId
       || observation.actorUnitKey !== actorUnitKey
-      || observation.actorSide !== actorSide
-      || !Array.isArray(observation.skills)) {
+      || observation.actorSide !== actorSide) {
     throw new TypeError('controlled actor skill inventory must bind the same R244 response, match, turn, log watermark, actor and side');
   }
   const skills = observation.skills.map((skill, index) => {
@@ -1136,7 +1144,12 @@ function normalizeCurrentActorSkillInventory(observation, {
     };
   });
   const safeEnvelope = {
+    schemaVersion: observation.schemaVersion,
     source: observation.source,
+    sourceEndpoint: observation.sourceEndpoint,
+    sourcePath: observation.sourcePath,
+    temporalScope: observation.temporalScope,
+    sourceFieldState: observation.sourceFieldState,
     matchId: String(matchId),
     turnNo,
     lastLogId,
@@ -1151,6 +1164,7 @@ function normalizeCurrentActorSkillInventory(observation, {
     source: 'pvp_battle_state.php',
     sourcePath: 'me.skills',
     temporalScope: 'current_same_response_actor_inventory',
+    sourceFieldState: observation.sourceFieldState,
     matchId: String(matchId),
     turnNo,
     observedAtLogId: lastLogId,
@@ -1709,7 +1723,13 @@ function buildOpponentRuntimeStateBelief({
   if (decisionPointIdentity != null && currentViewerBinding.actorId !== expectedNativeActorId) {
     throw new TypeError('R558 decision-point actorId must bind the R244 native Engine actor ID');
   }
-  const actorSkillInventoryObservation = currentViewerBinding.skillInventoryObservation;
+  const r244NormalizedState = currentViewerBinding.r244NormalizedState;
+  const actorSkillInventoryObservation =
+    gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState);
+  if (actorSkillInventoryObservation != null
+      && !SourceResponseIdentity.areSameSourceResponse(r244NormalizedState, observationBatch)) {
+    throw new TypeError('controlled actor skill inventory and R246 observation batch must originate from the exact same source response object');
+  }
   const actorSkillInventory = normalizeCurrentActorSkillInventory(
     actorSkillInventoryObservation,
     {

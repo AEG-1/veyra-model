@@ -100,6 +100,74 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
+// Current combat-stat source state/value must come from one own descriptor
+// snapshot. Accessors are rejected without invoking the getter.
+{
+  const source = makePayload({});
+  const unit = source.teams.ally.players_by_num['1'];
+  const before = structuredClone(source);
+  let getterCalls = 0;
+  function capturedGetter() { getterCalls += 1; return 0; }
+  Object.defineProperty(unit, 'attack_core_effective', {
+    configurable: true, enumerable: true, get: capturedGetter
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error?.code === 'R246_ROSTER_COMBAT_STAT_ACCESSOR_INVALID'
+      && error.path === 'teams.ally.players_by_num.1.attack_core_effective');
+  assert.equal(getterCalls, 0, 'the direct-stat getter must never execute');
+  assert.deepEqual(source.teams.ally.players_by_num['1'].key,
+    before.teams.ally.players_by_num['1'].key);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(unit, 'attack_core_effective'),
+    { configurable: true, enumerable: true, get: capturedGetter, set: undefined });
+  assert.deepEqual(
+    Object.keys(source.teams.ally.players_by_num['1']).filter(key => key !== 'attack_core_effective').sort(),
+    Object.keys(before.teams.ally.players_by_num['1']).sort());
+}
+
+// A changing Proxy descriptor is sampled exactly once; source state and value
+// derive from the same captured data property.
+{
+  const source = makePayload({});
+  const row = source.teams.ally.players_by_num['1'];
+  const before = structuredClone(row);
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'attack_core_effective') {
+        descriptorReads += 1;
+        return { configurable: true, enumerable: true, writable: true,
+          value: descriptorReads === 1 ? 0 : 999 };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(unit => unit.unitKey === 'synthetic-actor');
+  assert.equal(descriptorReads, 1);
+  assert.ok(actor.combatStatFieldsPresent.includes('attack_core_effective'));
+  assert.equal(actor.combatStatFieldStates.attack_core_effective, 'number_zero');
+  assert.equal(actor.combatStatValues.attack_core_effective, 0);
+  assert.deepEqual(row, before);
+  assert.equal(Object.hasOwn(row, 'attack_core_effective'), false);
+}
+
+// Missing, null, zero and malformed direct-stat values remain distinct.
+{
+  const source = makePayload({});
+  const ally = source.teams.ally.players_by_num['1'];
+  const enemy = source.teams.enemy.players_by_num['1'];
+  ally.attack_core_effective = 0;
+  enemy.attack_core_effective = null;
+  enemy.equipment_attack = '0';
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const rows = new Map(batch.rosterState.map(unit => [unit.unitKey, unit]));
+  assert.equal(rows.get('synthetic-actor').combatStatFieldStates.attack_core_effective, 'number_zero');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.attack_core_effective, 'null');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.equipment_attack, 'nonempty_string');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.pet_defense_contribution, 'absent');
+}
+
 // Current roster token values retain match/cursor/turn/side context and
 // distinguish absent, null, explicit zero and positive values without
 // inferring token debits or gains between observations.
