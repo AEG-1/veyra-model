@@ -360,16 +360,26 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
   }
 
   // These policies are deliberately confined to explicit simulator
-  // hypotheses. "Cap" discards a share beyond that participant's HP.
-  // "Redistribute" transfers only the overflow portion to the other
-  // participant; it does not invent a recipient-priority or death-order rule.
+  // hypotheses. "Cap" discards a share beyond that participant's capacity.
+  // "Redistribute" transfers only the portion that fits inside the other
+  // participant's remaining shield + HP capacity. If both participants are
+  // already over cap, neither has spare capacity and no transfer occurs.
   const redistribute = overkillPolicy === 'redistribute_overflow_to_other_participant';
+  const recipientRemainingShield = ignoreRecipientShield
+    ? 0 : Math.max(0, recipient.shield - recipientShieldBlock);
+  const protectorRemainingShield = Math.max(0, protector.shield - protectorShieldBlock);
+  const recipientSpareCapacity = Math.max(0,
+    recipient.hp - recipientHpDemand + recipientRemainingShield);
+  const protectorSpareCapacity = Math.max(0,
+    protector.hp - protectorHpDemand + protectorRemainingShield);
+  const reallocatedToProtector = redistribute
+    ? Math.min(recipientOverflow, protectorSpareCapacity) : 0;
+  const reallocatedToRecipient = redistribute
+    ? Math.min(protectorOverflow, recipientSpareCapacity) : 0;
   const recipientAppliedShare = recipientShare
-    - (redistribute ? recipientOverflow : 0)
-    + (redistribute ? protectorOverflow : 0);
+    - reallocatedToProtector + reallocatedToRecipient;
   const protectorAppliedShare = protectorShare
-    - (redistribute ? protectorOverflow : 0)
-    + (redistribute ? recipientOverflow : 0);
+    - reallocatedToRecipient + reallocatedToProtector;
   const recipientResult = applyDamage(recipient, recipientAppliedShare, {
     ignoreShield: ignoreRecipientShield, source, tag: 'aegis_recipient_share'
   });
@@ -399,8 +409,8 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     protectorShare,
     recipientOverflow,
     protectorOverflow,
-    reallocatedToRecipient: redistribute ? protectorOverflow : 0,
-    reallocatedToProtector: redistribute ? recipientOverflow : 0,
+    reallocatedToRecipient,
+    reallocatedToProtector,
     wastedDamage,
     recipientResult,
     protectorResult,
