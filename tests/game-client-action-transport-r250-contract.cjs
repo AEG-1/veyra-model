@@ -7778,10 +7778,9 @@ async function main() {
     assert.equal(submitCalls, 0);
   }
 
-  // Judgment Seal must survive the real R246 → R245 path even when the
-  // event has no duration field. The live evidence supports application and
-  // participant linkage only; it does not establish the source-owned expiry
-  // or post-applier-death lifetime.
+  // Judgment Seal is identified by a same-response attack/skill row, not
+  // a status/effect row. The typed event duration survives as an event-time
+  // value only; it is not a remaining clock or proof that the modifier landed.
   {
     const payload = structuredClone(currentGetRevive.payload);
     payload.me.skills = [{
@@ -7799,11 +7798,13 @@ async function main() {
       datetime: 'private-judgment-seal-datetime',
       content: 'private-judgment-seal-content',
       details: {
-        kind: 'status',
+        kind: 'attack',
         actor: { key: 'ally:1', side: 'ally', name: 'PRIVATE_SEAL_APPLIER' },
         target: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_SEAL_RECIPIENT' },
+        skill: { name: 'Judgment Seal', id: 'private-skill-id' },
         formula: {
-          effect: 'Judgment Seal',
+          damage: 7,
+          duration_full_turns: 1,
           privateFormulaField: 'PRIVATE_SEAL_FORMULA'
         }
       }
@@ -7855,34 +7856,33 @@ async function main() {
     });
     assert.equal(result.status, 'shadow_only');
     assert.equal(hypothesisCalls, 1,
-      'the same-response Judgment Seal event must reach the real hypothesis callback');
-    const sealEvent = capturedSealEventEvidence?.effectObservations?.find(row => row.logId === 13);
+      'the same-response Judgment Seal attack event must reach the real hypothesis callback');
+    const sealEvent = capturedSealEventEvidence?.attackObservations?.find(row => row.logId === 13);
     assert.ok(sealEvent,
-      'the R246 Judgment Seal observation must survive the R245 sanitized projection');
-    assert.equal(sealEvent.kind, 'status');
+      'the R246 Judgment Seal attack observation must survive the R245 sanitized projection');
     assert.equal(sealEvent.source, 'pvp_battle_state.php');
     assert.equal(sealEvent.matchId, 7001);
-    assert.equal(sealEvent.effect, 'Judgment Seal',
-      'the bounded R245 effect allowlist must preserve the exact supported Judgment Seal label');
-    assert.equal(sealEvent.durationFullTurns, null,
-      'no event-duration field is present or inferred');
-    assert.equal(sealEvent.durationFullTurnsSource?.status, 'absent');
-    assert.equal(sealEvent.temporalScope,
-      'event_application_or_refresh_requires_lifecycle_reducer');
-    assert.deepEqual(sealEvent.effectSource, {
-      status: 'single_field',
-      field: 'effect',
-      fieldState: 'nonempty_string',
-      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
-    });
+    assert.equal(sealEvent.observationKind, 'attack_exchange_formula_snapshot');
     assert.deepEqual(sealEvent.actor, { key: 'ally:1', side: 'ally' });
     assert.deepEqual(sealEvent.target, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(sealEvent.skill, { name: 'Judgment Seal' });
+    assert.equal(sealEvent.logId, 13);
+    assert.equal(sealEvent.temporalScope, 'this_exchange_only');
+    assert.equal(sealEvent.durationFullTurns, 1,
+      'positive typed event duration is retained without becoming a remaining-turn clock');
+    assert.deepEqual(sealEvent.durationFullTurnsSource, {
+      status: 'single_field',
+      field: 'duration_full_turns',
+      fieldState: 'number_positive',
+      fieldStates: { duration_full_turns: 'number_positive' }
+    });
+    assert.equal(sealEvent.formulaFieldsPresent.includes('duration_full_turns'), true);
     for (const secret of [
       'PRIVATE_SEAL_APPLIER', 'PRIVATE_SEAL_RECIPIENT', 'PRIVATE_SEAL_FORMULA',
-      'private-judgment-seal-content', 'private-judgment-seal-datetime'
+      'private-skill-id', 'private-judgment-seal-content', 'private-judgment-seal-datetime'
     ]) {
       assert.equal(JSON.stringify(sealEvent).includes(secret), false,
-        'the Judgment Seal event projection must not retain ' + secret);
+        'the Judgment Seal attack projection must not retain ' + secret);
     }
     assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 0);
     assert.equal(capturedSealHypothesisSet.coverage.generatedScenarioCount, 1);
@@ -7891,9 +7891,9 @@ async function main() {
       row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
     ]), [[
       'Judgment Seal', 'game-client:enemy:1',
-      'source_owned_clock_and_applier_death_lifetime_unresolved', [13],
+      'application_and_source_owned_clock_unresolved', [13],
       ['live-response:7001:log:13']
-    ]], 'the source-owned event is retained as unresolved lifecycle evidence, not a finite state patch');
+    ]], 'an attack/skill row is only candidate application evidence, not proof the modifier landed');
     assert.equal(capturedSealHypothesisSet.scenarios[0].hypothesisTrace.length, 0);
     assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedSealHypothesisSet.coverage.unmodeledMechanics);
