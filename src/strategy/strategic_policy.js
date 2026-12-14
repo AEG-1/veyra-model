@@ -2087,6 +2087,7 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
   let scheduleSha256 = null;
   let expectedStartIndex = 0;
   let previousCursor = null;
+  let finalScheduleExhausted = false;
   let previousInventoryKey = null;
   let producerIdentityKey = null;
   let baseDiagnostics = null;
@@ -2286,7 +2287,11 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
           || pageIndex !== pages.length - 1) {
         failStrategicR824Schedule('R824 schedule ended early or contains pages after exhaustion');
       }
+      finalScheduleExhausted = true;
     } else {
+      if (schedule.exhausted !== false) {
+        failStrategicR824Schedule('R824 page with a resume cursor cannot be marked exhausted');
+      }
       strategicExactKeys(schedule.nextCursor, [
         'schema', 'scheduleSha256', 'nextIndex', 'pendingCellKeys', 'checkpointSha256'
       ], 'pages[' + pageIndex + '].diagnostics.performance.schedule.nextCursor');
@@ -2306,7 +2311,8 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
       }
     }
   }
-  if (!previousCursor || expectedStartIndex !== expectedCellCount) {
+  if (!finalScheduleExhausted || previousCursor !== null
+      || expectedStartIndex !== expectedCellCount) {
     failStrategicR824Schedule('R824 page sequence ended before the scheduler exhausted its complete world-policy inventory');
   }
 
