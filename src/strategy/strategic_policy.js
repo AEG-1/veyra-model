@@ -2950,12 +2950,19 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               if (!isRecord(forecast)) {
                 throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
               }
+              // There is not yet a canonical R419 continuation prediction
+              // schema/validator that binds a returned value to the registered
+              // model, calibration, feature provider and population. A caller
+              // injected object is therefore not an authenticated forecast:
+              // retain only its disposition, never its values or "available"
+              // status. This keeps an ad-hoc probability from being mistaken
+              // for calibrated WPR while the dedicated model remains gated.
               candidateContinuationWprRows.push({
                 candidateHandle: handle,
                 worldId,
                 opponentPolicyIdentity: policy,
-                status: 'available',
-                forecast
+                status: 'unvalidated_evaluator_output',
+                reasonCode: 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
               });
             } catch (error) {
               if (error?.code !== 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE') throw error;
@@ -3110,14 +3117,20 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     const candidateContinuationWpr = candidateContinuationWprEvaluator === null
       ? { status: 'not_requested', evaluatedReceiptCount: 0 }
       : {
-        status: continuationWprRows.some(row => row.status === 'available')
-          ? 'partially_available'
-          : (continuationWprRows.some(row => row.status === 'model_unavailable')
-            ? 'model_unavailable' : 'no_authentic_receipts_available'),
+        status: continuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
+          ? 'unvalidated_evaluator_output'
+          : (continuationWprRows.some(row => row.status === 'available')
+            ? 'partially_available'
+            : (continuationWprRows.some(row => row.status === 'model_unavailable')
+              ? 'model_unavailable' : 'no_authentic_receipts_available')),
         evaluatedReceiptCount: continuationWprRows.filter(row =>
-          row.status === 'available' || row.status === 'model_unavailable').length,
+          row.status === 'available'
+          || row.status === 'model_unavailable'
+          || row.status === 'unvalidated_evaluator_output').length,
         availableForecastCount: continuationWprRows.filter(row => row.status === 'available').length,
         modelUnavailableCount: continuationWprRows.filter(row => row.status === 'model_unavailable').length,
+        unvalidatedEvaluatorOutputCount: continuationWprRows.filter(row =>
+          row.status === 'unvalidated_evaluator_output').length,
         receiptUnavailableCount: continuationWprRows.filter(row => row.status === 'receipt_unavailable').length,
         dispositions: continuationWprRows
       };
