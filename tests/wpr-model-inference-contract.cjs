@@ -906,6 +906,80 @@ assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdenti
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
 
+// Full-grid R419 v2 inference is separately trained and calibrated under the
+// exact R173 semantic simulator identity. Every opponent-policy model must use
+// the same training-identity version and exact runtime simulator descriptor.
+const projectedV7Matrix = inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    {
+      id: 'projected-v7-opponent-a',
+      boundModel: boundV7A.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'projected-v7-opponent-b',
+      boundModel: boundV7B.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(projectedV7Matrix.expectedCellCount, 4);
+assert.equal(projectedV7Matrix.completedCellCount, 4);
+assert.equal(projectedV7Matrix.predictions.length, 4);
+assert.equal(projectedV7Matrix.simulatorTrainingBinding.modelVersion, 7);
+assert.equal(projectedV7Matrix.simulatorTrainingBinding.trainingBoundField,
+  'full_r173_semantic_identity_v1');
+assert.equal(projectedV7Matrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
+
+assert.throws(() => inference.createWprBeliefProjectionEvaluator({
+  modelBundles: [
+    {
+      id: 'mixed-v6-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'mixed-v7-opponent-b',
+      boundModel: boundV7B.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MIXED',
+'one WPR world-policy grid cannot mix version-only and full-simulator-identity training contracts');
+
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    {
+      id: 'wrong-simulator-v7-opponent-a',
+      boundModel: boundV7A.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'wrong-simulator-v7-opponent-b',
+      boundModel: boundV7B.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'the WPR v7 world-policy session rejects a runtime simulator source digest that differs from training');
+
 
 let sharedProviderCalls = 0;
 let providerMutationBlocks = 0;
