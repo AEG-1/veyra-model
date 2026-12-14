@@ -582,7 +582,13 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
       return Reflect.get(target, key, receiver);
     }
   });
-  const actionsWithGetTrap = new Proxy([{ skill: 'Revive' }, { skill: 'Slash' }], {
+  const actionWithGetTrap = new Proxy({ skill: 'Revive' }, {
+    get(target, key, receiver) {
+      getTrapCalls.action += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const actionsWithGetTrap = new Proxy([actionWithGetTrap, { skill: 'Slash' }], {
     get(target, key, receiver) {
       getTrapCalls.actions += 1;
       if (key === 'length') return 0;
