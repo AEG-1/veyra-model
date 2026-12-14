@@ -1022,9 +1022,8 @@ try {
   assert.equal(observedPolicySet.admission.explicitTimeoutRows, observedRows.length);
   assert.equal(observedPolicySet.admission.actionAutoFlagIsNonAuthoritative, true);
   assert.equal(observedPolicySet.inference.enumerationComplete, true);
-  assert.equal(observedPolicySet.inference.maxRotationSlots, 6);
-  assert.equal(observedPolicySet.inference.replayObservationStepLimit, 10000000);
-  assert.ok(observedPolicySet.inference.replayObservationSteps > 0);
+  assert.equal(observedPolicySet.inference.candidatesTested, 6);
+  assert.equal(observedPolicySet.inference.skipVariantsTested, 6);
 
   // R376 supports repeated skills in its saved rotation slots. R378 must
   // recover a repeated-slot pattern rather than only permutations.
@@ -1064,10 +1063,37 @@ try {
     'veyra.r378.observed_timeout_ai_rotation_policy_set.v2');
   assert.equal(repeatedPolicySet.inference.enumerationComplete, true);
   assert.equal(repeatedPolicySet.inference.minimalSlotCount, 3);
-  assert.ok(repeatedPolicySet.hypotheses.some(hypothesis =>
+  const repeatedHypothesis = repeatedPolicySet.hypotheses.find(hypothesis =>
     JSON.stringify(hypothesis.rotationSlots)
       === JSON.stringify(['Judgment Bash', 'Judgment Bash', 'Slash'])
-  ), 'R378 must infer a valid R376 rotation with duplicate skill slots');
+  );
+  assert.ok(repeatedHypothesis,
+    'R378 must infer a valid R376 rotation with duplicate skill slots');
+  assert.equal(repeatedPolicySet.inference.candidatesTested, 14);
+  assert.equal(repeatedPolicySet.inference.skipVariantsTested, 14);
+
+  const repeatedPolicyDescriptor = repeatedPolicySet.policies[
+    repeatedHypothesis.hypothesisIndex
+  ];
+  const repeatedPolicyInstance = repeatedPolicyDescriptor.createPolicy();
+  const repeatedPolicyInput = {
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [{ ref: 'self:1', side: 'self', public: {} }]
+    },
+    candidates: [
+      { handle: 'candidate:slash', skill: 'Slash', kind: 'atk' },
+      { handle: 'candidate:judgment-bash', skill: 'Judgment Bash', kind: 'atk' }
+    ],
+    ply: 0
+  };
+  const repeatedPolicySelections = repeatedObservedSkills.map((_skillName, ply) =>
+    repeatedPolicyInstance.selectAction({ ...repeatedPolicyInput, ply })
+  );
+  assert.deepEqual(repeatedPolicySelections, [
+    'candidate:judgment-bash', 'candidate:judgment-bash', 'candidate:slash',
+    'candidate:judgment-bash', 'candidate:judgment-bash', 'candidate:slash'
+  ], 'a policy built from the inferred duplicate-slot rotation must retain its six-action cycle');
   assert.ok(repeatedPolicySet.policies.every(policy =>
     policy.version === 'r378-observed-timeout-rotation-hypotheses-v2'
   ));
