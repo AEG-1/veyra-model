@@ -2,6 +2,9 @@
 
 require('../scripts/test-support/register-source-loader.cjs');
 
+global.nativeRequire = require;
+global.__nativeRequire = require;
+
 const assert = require('node:assert/strict');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
