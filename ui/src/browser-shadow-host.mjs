@@ -864,16 +864,20 @@ export function createVeyraBrowserShadowHost({
           liveSubmissionAuthorized: rawHypothesis.recommendation?.liveSubmissionAuthorized === true
         }),
         rankedCandidates: Object.freeze((Array.isArray(rawHypothesis.rankedCandidates)
-          ? rawHypothesis.rankedCandidates.slice(0, 5) : []).map(row => Object.freeze({
-          candidateHandle: typeof row?.candidateHandle === 'string' && /^candidate:[0-9]+$/.test(row.candidateHandle)
-            ? row.candidateHandle : null,
-          scoreRange: row?.scoreRange && Number.isFinite(row.scoreRange.min)
-            && Number.isFinite(row.scoreRange.max)
-            ? Object.freeze({ min: row.scoreRange.min, max: row.scoreRange.max }) : null,
-          rankRange: row?.rankRange && Number.isSafeInteger(row.rankRange.best)
-            && Number.isSafeInteger(row.rankRange.worst)
-            ? Object.freeze({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
-        }))),
+          ? rawHypothesis.rankedCandidates.slice(0, 5) : []).map(row => {
+          const outcomeUnresolved = row?.status === 'outcome_unresolved';
+          return Object.freeze({
+            candidateHandle: typeof row?.candidateHandle === 'string' && /^candidate:[0-9]+$/.test(row.candidateHandle)
+              ? row.candidateHandle : null,
+            ...(outcomeUnresolved ? { status: 'outcome_unresolved' } : {}),
+            scoreRange: !outcomeUnresolved && row?.scoreRange && Number.isFinite(row.scoreRange.min)
+              && Number.isFinite(row.scoreRange.max)
+              ? Object.freeze({ min: row.scoreRange.min, max: row.scoreRange.max }) : null,
+            rankRange: !outcomeUnresolved && row?.rankRange && Number.isSafeInteger(row.rankRange.best)
+              && Number.isSafeInteger(row.rankRange.worst)
+              ? Object.freeze({ best: row.rankRange.best, worst: row.rankRange.worst }) : null
+          });
+        })),
         assumptions: Object.freeze((Array.isArray(rawHypothesis.hypothesisSet?.assumptions)
           ? rawHypothesis.hypothesisSet.assumptions : []).slice(0, 8).map(row => Object.freeze({
           assumption: typeof row?.assumption === 'string' ? row.assumption.slice(0, 240) : 'unavailable',
@@ -905,6 +909,10 @@ export function createVeyraBrowserShadowHost({
     const selectionBasis = !chosenAction ? 'not_observed'
       : selectedCandidateHandle !== null ? chosenDecisionBasis
         : chosenDecisionBasis == null ? 'configured_policy' : 'not_observed';
+    const unresolvedOutcomeAbstention = !chosenAction
+      && result?.decision?.selectionStatus === 'abstain_unresolved_action_outcomes'
+      && Array.isArray(result?.decision?.selectionBlockers)
+      && result.decision.selectionBlockers.length > 0;
     const reasons = Array.isArray(result?.reasons)
       ? [...new Set(result.reasons.filter(reason => TURN_REASON_CODES.has(reason)))] : [];
     const partyLeadershipStatus = PARTY_LEADERSHIP_CODES.has(result?.partyLeadershipStatus)
@@ -925,7 +933,8 @@ export function createVeyraBrowserShadowHost({
         ?? (legalActionCount == null ? 'not_observed' : 'completeness_unverified'),
       candidateSetCoverage,
       selectedAction: Object.freeze({
-        status: chosenAction ? 'selected' : 'not_selected',
+        status: chosenAction ? 'selected'
+          : unresolvedOutcomeAbstention ? 'withheld_unresolved_outcome' : 'not_selected',
         actionType: chosenAction
           ? selectedSkill ? 'skill' : 'other' : 'not_observed',
         candidateHandle: selectedCandidateHandle,

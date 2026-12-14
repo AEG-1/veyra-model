@@ -1311,6 +1311,49 @@ async function main() {
               scenarioScoreBasis:'PRIVATE_ACCOUNT_4401_SCORE'
             }}
           });
+          options.onResult({
+            ...baselineResult,
+            chosenAction:null,
+            decision:{
+              selectionStatus:'abstain_unresolved_action_outcomes',
+              selectionBlockers:[{
+                reasonCode:'heal_multiplier_incomplete',
+                unresolvedInputs:['eventTimeHealMultiplier'],
+                privateTargetId:'private-unresolved-target'
+              }],
+              liveHypothesisAnalysis:{
+                status:'conditional_live_analysis',
+                worldCount:3,
+                hypothesisSet:{complete:false,probabilitiesAssigned:false,assumptions:[]},
+                probabilitiesAssigned:false,
+                recommendation:{
+                  status:'withheld_unresolved_action_outcomes',
+                  candidateHandle:null,
+                  unresolvedCandidates:[{
+                    candidateHandle:'candidate:0',
+                    reasonCode:'heal_multiplier_incomplete'
+                  }],
+                  liveSubmissionAuthorized:false
+                },
+                rankedCandidates:[
+                  {
+                    candidateHandle:'candidate:0',
+                    status:'outcome_unresolved',
+                    scoreRange:{min:-999,max:999},
+                    rankRange:{best:1,worst:99},
+                    reasonCode:'heal_multiplier_incomplete',
+                    unresolvedInputs:['eventTimeHealMultiplier'],
+                    privateTargetId:'private-unresolved-target'
+                  },
+                  {
+                    candidateHandle:'candidate:1',
+                    scoreRange:{min:-0.5,max:0.1},
+                    rankRange:{best:2,worst:3}
+                  }
+                ]
+              }
+            }
+          });
           return true;
         },
         stop() { return true; },
@@ -1333,8 +1376,8 @@ async function main() {
     onResult:result=>coverageDiagnosticCallbacks.push(result)
   });
   assert.equal(coverageDiagnosticHost.startShadow(),true);
-  assert.equal(coverageDiagnosticCallbacks.length,2,
-    'both controlled hypothesis status results reach the sanitized observer');
+  assert.equal(coverageDiagnosticCallbacks.length,3,
+    'coverage and unresolved-outcome results reach the sanitized observer');
   const trustedCoverageStatus=coverageDiagnosticCallbacks[0].hypothesisAnalysis;
   assert.equal(trustedCoverageStatus.status,'incomplete_coverage');
   assert.equal(trustedCoverageStatus.diagnosticCode,'mechanics_coverage_incomplete',
@@ -1374,6 +1417,30 @@ async function main() {
     'lookalike codes cannot smuggle account or other private values into browser diagnostics');
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.scenarioScoreBasis,null,
     'caller-controlled score-basis strings are not reflected into browser diagnostics');
+  const unresolvedOutcomeDiagnostics=coverageDiagnosticCallbacks[2];
+  assert.equal(unresolvedOutcomeDiagnostics.selectedAction.status,'withheld_unresolved_outcome',
+    'the host distinguishes safe policy abstention from a generic missing selection');
+  assert.deepEqual({...unresolvedOutcomeDiagnostics.selectedAction},{
+    status:'withheld_unresolved_outcome',
+    actionType:'not_observed',
+    candidateHandle:null,
+    selectionBasis:'not_observed',
+    targetCount:0
+  });
+  assert.equal(unresolvedOutcomeDiagnostics.hypothesisAnalysis.recommendation.status,
+    'withheld_unresolved_action_outcomes');
+  assert.deepEqual({...unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates[0]},{
+    candidateHandle:'candidate:0',
+    status:'outcome_unresolved',
+    scoreRange:null,
+    rankRange:null
+  },'unresolved candidates remain visible without scores, ranks, or raw outcome evidence');
+  assert.deepEqual({...unresolvedOutcomeDiagnostics.hypothesisAnalysis.rankedCandidates[1]},{
+    candidateHandle:'candidate:1',
+    scoreRange:{min:-0.5,max:0.1},
+    rankRange:{best:2,worst:3}
+  },'the browser retains an independently scoreable sibling candidate');
+  assert.equal(unresolvedOutcomeDiagnostics.requestOutcome.requestSent,false);
   const coverageDiagnosticJson=JSON.stringify(coverageDiagnosticHost.getStatus())
     + JSON.stringify(coverageDiagnosticCallbacks);
   assert.equal(coverageDiagnosticJson.includes('LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'),false,
@@ -1382,6 +1449,9 @@ async function main() {
     'caller-controlled diagnostic suffixes are not forwarded');
   assert.equal(coverageDiagnosticJson.includes('private-actor-id'),false);
   assert.equal(coverageDiagnosticJson.includes('private-target-id'),false);
+  assert.equal(coverageDiagnosticJson.includes('private-unresolved-target'),false);
+  assert.equal(coverageDiagnosticJson.includes('eventTimeHealMultiplier'),false);
+  assert.equal(coverageDiagnosticJson.includes('heal_multiplier_incomplete'),false);
   assert.equal(coverageDiagnosticSubmitCalls,0,
     'surfacing incomplete hypothesis coverage does not invoke submission');
   coverageDiagnosticHost.stop();
