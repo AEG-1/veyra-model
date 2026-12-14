@@ -238,11 +238,25 @@ function buildLiveHypothesisSet({
           || !Array.isArray(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
+      let engineAssumptions = null;
+      if (Object.hasOwn(option, 'engineAssumptions')) {
+        record(option.engineAssumptions, 'hypothesis engineAssumptions');
+        if (Object.keys(option.engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
+            || option.evidenceClass !== 'simulator_assumption'
+            || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
+              .includes(option.engineAssumptions.aegisOverkillPolicy)) {
+          throw new TypeError('hypothesis Engine assumptions permit only a supported Aegis overkill simulator policy');
+        }
+        engineAssumptions = { aegisOverkillPolicy: option.engineAssumptions.aegisOverkillPolicy };
+      }
       for (const patch of option.patches) {
         record(patch, 'hypothesis patch');
         validateHypothesisPatch({ ...patch, roster: baseline });
       }
-      return clone(option);
+      return {
+        ...clone(option),
+        ...(engineAssumptions ? { engineAssumptions } : {})
+      };
     });
     return { id: group.id, rationale: group.rationale, evidenceRefs: group.evidenceRefs.slice(), options };
   });
@@ -288,7 +302,10 @@ function buildLiveHypothesisSet({
       optionId: row.option.id,
       assumption: row.option.assumption,
       evidenceClass: row.option.evidenceClass,
-      evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs
+      evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs,
+      ...(row.option.engineAssumptions ? {
+        engineAssumptions: clone(row.option.engineAssumptions)
+      } : {})
     }));
     scenarios.push({
       scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace
