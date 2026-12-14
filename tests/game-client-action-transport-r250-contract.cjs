@@ -6133,6 +6133,24 @@ async function main() {
       'R423 does not depend on a Proxy prototype answer for response provenance');
   }
 
+  // An exhaustive empty Revive target partition is complete without
+  // demanding prior shield values from living allies. The empty set remains
+  // empty and the full source roster is still accounted for.
+  {
+    const emptyRevive = currentGetReviveCase({}, []);
+    const emptyTargetSet = directR423ReviveProjection(emptyRevive);
+    assert.equal(emptyTargetSet.complete, true,
+      'an empty defeated-ally partition is a complete R423 target set');
+    assert.deepEqual(emptyTargetSet.targets, [],
+      'empty Revive target enumeration must not create a synthetic target');
+    assert.deepEqual(emptyTargetSet.coverage.eligibleUnitIds, []);
+    assert.equal(emptyTargetSet.coverage.evaluatedUnitIds.length, emptyRevive.bridge.roster.length,
+      'the empty partition still accounts for the complete same-response roster');
+    assert.equal(emptyTargetSet.coverage.excludedUnits.length, emptyRevive.bridge.roster.length);
+    assert.equal(emptyTargetSet.reviveRecipientStateProjection.completeness, 'incomplete',
+      'diagnostic prior-state unknowns do not become a coverage receipt or block an empty candidate set');
+  }
+
   const currentGetRevive = currentGetReviveCase();
   const currentGetReviveActor = currentGetRevive.bridge.roster
     .find(unit => unit.id === currentGetRevive.bridge.actorId);
