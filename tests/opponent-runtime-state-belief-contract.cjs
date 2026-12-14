@@ -1305,7 +1305,10 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(longClock.engineStatusFields.poisonTurns, 21);
   assert.equal(longClock.engineStatusFields.bleedTurns, 21);
   assert.equal(longClock.engineStatusFields.bleedStacks, 3);
-  assert.equal(longClock.statusCoverage.complete, true);
+  assert.equal(longClock.statusCoverage.complete, false,
+    'Revive shield fields remain independently required for complete status coverage');
+  assert.equal(longClock.statusCoverage.bleedStatus.known, true);
+  assert.equal(longClock.statusCoverage.reviveShield.known, false);
 
   const malformedBleedSource = payload();
   Object.assign(malformedBleedSource.teams.enemy.players_by_num['1'], {
