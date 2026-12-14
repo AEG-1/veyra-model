@@ -152,7 +152,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.6.0');
+  assert.equal(belief.provider.version, '1.8.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -266,7 +266,7 @@ function makeBelief(source, options = {}) {
   assert.equal(world.knownnessMap.controlledActorLoadoutRevision,
     'not_exposed_in_current_source_contract');
   const engineState = world.worldState.r173EngineStateProjection;
-  assert.equal(engineState.schema, 'veyra.opponent_runtime_state.r173_engine_roster_projection.v1');
+  assert.equal(engineState.schema, 'veyra.opponent_runtime_state.r173_engine_roster_projection.v2');
   assert.equal(engineState.simulationVersion, 'r421_rampage_howl_captured_modifier_variants_v1');
   assert.equal(engineState.engineRosterReady, false);
   assert.equal(engineState.scenarioReady, false);
@@ -277,8 +277,11 @@ function makeBelief(source, options = {}) {
   assert.equal(engineEnemy.partialState.poisonTurns, 2);
   assert.equal(engineEnemy.partialState.bleedStacks, 1);
   assert.equal(engineEnemy.partialState.bleedTurns, 3);
-  assert.equal(Object.hasOwn(engineEnemy.partialState, 'poisoned'), false,
-    'display Poison boolean is not substituted for an Engine owner-clock field');
+  assert.equal(engineEnemy.partialState.poisoned, true,
+    'same-response Poison boolean is retained as an Engine-compatible legacy input');
+  assert.equal(engineEnemy.knownness.poisonStatus,
+    'observed_counter_and_legacy_boolean_consistent');
+  assert.equal(engineEnemy.poisonStatusCompatible, true);
   assert.ok(engineEnemy.missingFields.includes('chaosMarks'));
   assert.ok(engineEnemy.missingFields.includes('burnTurns'));
   assert.ok(engineEnemy.missingFields.includes('stunTurns'));
@@ -779,6 +782,45 @@ function makeBelief(source, options = {}) {
   assert.equal(world.simulatable, false);
 }
 
+// Engine Poison accepts a current counter, a legacy boolean, or a consistent
+// pair. Missing/malformed/conflicting values remain explicit and cannot make
+// an R173 actor appear ready.
+{
+  const legacyOnlySource = payload();
+  const legacyOnlyEnemy = legacyOnlySource.teams.enemy.players_by_num['1'];
+  delete legacyOnlyEnemy.poisonTurns;
+  Object.assign(legacyOnlyEnemy, { poisoned: true, bleedStacks: 0, bleedTurns: 1 });
+  const legacyOnlyBelief = makeBelief(legacyOnlySource);
+  const legacyOnlyActor = legacyOnlyBelief.worlds[0].engineStateProjection.actors
+    .find(row => row.unitRef === 'enemy:1');
+  assert.equal(legacyOnlyActor.partialState.poisoned, true);
+  assert.equal(Object.hasOwn(legacyOnlyActor.partialState, 'poisonTurns'), false);
+  assert.equal(legacyOnlyActor.knownness.poisonStatus, 'observed_legacy_boolean');
+  assert.equal(legacyOnlyActor.missingFields.includes('poisonStatus'), false,
+    'the Engine legacy boolean is a sufficient Poison input when no counter exists');
+
+  const conflictingSource = payload();
+  Object.assign(conflictingSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 0, poisoned: true, bleedStacks: 0, bleedTurns: 1
+  });
+  const conflictingBelief = makeBelief(conflictingSource);
+  const conflictingActor = conflictingBelief.worlds[0].engineStateProjection.actors
+    .find(row => row.unitRef === 'enemy:1');
+  assert.equal(conflictingActor.knownness.poisonStatus, 'contradictory_source_poison_fields');
+  assert.ok(conflictingActor.missingFields.includes('poisonStatus'));
+  assert.equal(conflictingActor.poisonStatusCompatible, false);
+  assert.equal(conflictingActor.engineRosterReady, false);
+  assert.equal(conflictingActor.observedStatus.find(row => row.field === 'poisonTurns').value, 0);
+  assert.equal(conflictingActor.observedStatus.find(row => row.field === 'poisoned').value, true);
+
+  const absentBelief = makeBelief(payload());
+  const absentActor = absentBelief.worlds[0].engineStateProjection.actors
+    .find(row => row.unitRef === 'enemy:1');
+  assert.ok(absentActor.missingFields.includes('poisonStatus'));
+  assert.equal(absentActor.knownness.poisonStatus,
+    'poison_status_not_observed_in_current_source_contract');
+}
+ 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
 assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOpponentRuntimeStateFeatures);
 

@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.7.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.7.0';
+const PROVIDER_VERSION = '1.8.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.8.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -26,13 +26,13 @@ const DIRECT_COMBAT_STAT_FIELDS = Object.freeze([
   'pet_defense', 'pet_defense_raw_total', 'pet_defense_contribution'
 ]);
 const CURRENT_STATUS_FIELDS = Object.freeze(['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
-const R173_ENGINE_STATE_SCHEMA = 'veyra.opponent_runtime_state.r173_engine_roster_projection.v1';
+const R173_ENGINE_STATE_SCHEMA = 'veyra.opponent_runtime_state.r173_engine_roster_projection.v2';
 const R173_SIMULATION_VERSION = 'r421_rampage_howl_captured_modifier_variants_v1';
 const R173_REQUIRED_ENGINE_STATE_FIELDS = Object.freeze([
   'id', 'side', 'class', 'maxHP', 'hp', 'alive', 'shield', 'resource', 'resourceMax',
   'chaosMarks', 'attackCore', 'attackEquipment', 'petAttackContribution',
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw',
-  'poisonTurns', 'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
+  'bleedStacks', 'bleedTurns', 'burnTurns', 'stunTurns',
   'burnDamagePenaltyActive', 'burnActionPending', 'witchHuntEnabled', 'partyArmorPenSkipNextOwnerEnd',
   'chaosRecoveryTurns', 'witchMarks', 'miracleThreadHealCut', 'oathShieldCooldown',
   'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns',
@@ -980,6 +980,7 @@ const R173_PROFILE_FIELD_BINDINGS = Object.freeze({
 });
 const R173_STATUS_FIELD_BINDINGS = Object.freeze({
   poisonTurns: 'poisonTurns',
+  poisoned: 'poisoned',
   bleedStacks: 'bleedStacks',
   bleedTurns: 'bleedTurns'
 });
@@ -1065,9 +1066,13 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
       .map(item => [item.field, item]));
     for (const [engineField, statusField] of Object.entries(R173_STATUS_FIELD_BINDINGS)) {
       const item = statusByField.get(statusField);
-      if (item && (item.knownness === 'observed_numeric_zero'
+      const valid = engineField === 'poisoned'
+        ? item && (item.knownness === 'observed_boolean_true'
+          || item.knownness === 'observed_boolean_false') && typeof item.value === 'boolean'
+        : item && (item.knownness === 'observed_numeric_zero'
           || item.knownness === 'observed_numeric_positive')
-          && Number.isSafeInteger(item.value) && item.value >= 0) {
+          && Number.isSafeInteger(item.value) && item.value >= 0;
+      if (valid) {
         markKnown(engineField, item.value, {
           knownness: item.knownness,
           evidenceClass: item.evidenceClass,
@@ -1077,9 +1082,31 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
           turnNo: item.turnNo,
           observedAtLogId: item.observedAtLogId
         });
+      } else if (engineField === 'poisonTurns' || engineField === 'poisoned') {
+        // The maintained Engine accepts either its owner-turn counter or the
+        // legacy boolean, but validates their agreement when both are present.
+        knownness[engineField] = item?.knownness || 'status_not_observed_in_current_source_contract';
       } else {
         markMissing(engineField, item?.knownness || 'status_not_observed_in_current_source_contract');
       }
+    }
+    const poisonTurns = statusByField.get('poisonTurns');
+    const poisoned = statusByField.get('poisoned');
+    const poisonCounterKnown = Object.prototype.hasOwnProperty.call(partialState, 'poisonTurns');
+    const poisonFlagKnown = Object.prototype.hasOwnProperty.call(partialState, 'poisoned');
+    if (poisonCounterKnown && poisonFlagKnown
+        && (partialState.poisonTurns > 0) !== partialState.poisoned) {
+      markMissing('poisonStatus', 'contradictory_source_poison_fields');
+    } else if (poisonCounterKnown && poisonFlagKnown) {
+      knownness.poisonStatus = 'observed_counter_and_legacy_boolean_consistent';
+    } else if (poisonCounterKnown) {
+      knownness.poisonStatus = 'observed_numeric_counter';
+    } else if (poisonFlagKnown) {
+      knownness.poisonStatus = 'observed_legacy_boolean';
+    } else {
+      markMissing('poisonStatus', poisonTurns?.knownness === 'absent' && poisoned?.knownness === 'absent'
+        ? 'poison_status_not_observed_in_current_source_contract'
+        : 'poison_status_not_validated_from_current_source_contract');
     }
 
     for (const field of R173_REQUIRED_ENGINE_STATE_FIELDS) {
@@ -1160,6 +1187,12 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
     }
     const uniqueMissing = [...new Set(missingFields)].sort();
     const uniqueConditionalMissing = [...new Set(conditionalMissingFields)].sort();
+    for (const item of uniqueConditionalMissing) {
+      const field = item.split(':')[0];
+      if (!Object.prototype.hasOwnProperty.call(knownness, field)) {
+        knownness[field] = 'conditional_state_required_but_unobserved';
+      }
+    }
     const profileComplete = ENGINE_PROFILE_FIELDS.every(field =>
       typeof profileValues?.[field] === 'number' && Number.isFinite(profileValues[field]) && profileValues[field] >= 0);
     const engineRosterReady = uniqueMissing.length === 0 && uniqueConditionalMissing.length === 0;
@@ -1175,7 +1208,8 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
       knownness,
       missingFields: uniqueMissing,
       conditionalMissingFields: uniqueConditionalMissing,
-      observedStatus: (actor.currentStatusObservations || []).map(item => ({ ...item }))
+      observedStatus: (actor.currentStatusObservations || []).map(item => ({ ...item })),
+      poisonStatusCompatible: !missingFields.includes('poisonStatus')
     };
   }
 
@@ -1529,6 +1563,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         assumptions,
         evidenceRefs: [...new Set(evidenceRefs)].sort(),
         simulatable,
+        simulatableReason: engineStateProjection.readinessReason,
         probability: null,
         probabilityStatus: 'uncalibrated_not_assigned'
       });
