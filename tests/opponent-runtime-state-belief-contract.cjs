@@ -274,6 +274,7 @@ function makeBelief(source, options = {}) {
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
     },
     observationBatch: batch,
+    eventCursorBindings: makePriorEventBindings(),
     providerSourceSha256: providerRow.sha256
   });
   assert.equal(belief.coverage.responseBatchContiguous, false);
