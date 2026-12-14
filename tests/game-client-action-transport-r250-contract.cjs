@@ -4951,6 +4951,19 @@ async function main() {
     skill: { name: 'Heal', kind: 'heal', cost: 5 },
     context: { runtimeProviderCallbackBinding: tokenEnvelopeBinding }
   });
+  console.log('HEAL_OUTCOME_DIAGNOSTIC', JSON.stringify({
+    envelopeStatus: currentGetHealEnvelope.status ?? null,
+    envelopeReasonCode: currentGetHealEnvelope.reasonCode ?? null,
+    envelopeUnresolvedInputs: currentGetHealEnvelope.unresolvedInputs ?? null,
+    outcomeStatus: currentGetHealEnvelope.outcomeStatus ?? null,
+    outcomeReasonCode: currentGetHealEnvelope.outcomeReasonCode ?? null,
+    actorClass: currentGetHealActor.class,
+    actorTokens: currentGetHealActor.tokens,
+    actorTokensMax: currentGetHealActor.tokensMax,
+    actorSourceFieldStates: currentGetHealActor.sourceFieldStates,
+    skillClasses: require('../dist/veyra-headless-runtime-r508.cjs')
+      ? null : null
+  }));
   assert.equal(currentGetHealEnvelope.outcomeStatus, 'unresolved',
     'the R244 current-viewer actor retains a legal Heal envelope with unresolved outcome when no approved event-time multiplier path exists');
   assert.equal(currentGetHealEnvelope.outcomeReasonCode, 'heal_multiplier_incomplete');
