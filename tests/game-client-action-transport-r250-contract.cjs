@@ -6102,6 +6102,7 @@ async function main() {
       alive: 'boolean_false',
       hp_max: 'number_positive',
       shield: 'number_zero',
+      advanced_class_slug: 'absent',
       reviveShieldAmount: 'absent',
       reviveShieldTurns: 'absent'
     });
