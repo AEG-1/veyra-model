@@ -53,6 +53,7 @@ function createCurrentViewerNativeLegalActionProvider(options = {}) {
   if (!Object.prototype.hasOwnProperty.call(configured, 'targetProvider')) {
     configured.targetProvider = TargetProviderR423.createCurrentViewerR244TargetProviderR423({
       normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+      readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
       resolveCurrentViewerSkillDescriptorBinding: DescriptorMetadataR422.resolveCurrentViewerSkillDescriptorBinding
     });
   }
