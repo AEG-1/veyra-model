@@ -49,6 +49,71 @@ function verifyReceiptDigest(value, field, label) {
   if (hashOfflineSelfPlayValueR500(payload) !== expected) fail(label + ' payload digest mismatch', 'R550_RECEIPT_DIGEST_MISMATCH');
   return expected;
 }
+function candidateTargetSignature(row, label) {
+  if (!isRecord(row)) {
+    fail(label + ' candidate row must be an object', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  }
+  const targetId = row.targetId == null ? null : String(row.targetId);
+  if (targetId != null && !targetId.trim()) {
+    fail(label + ' candidate targetId must be nonempty when supplied', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  }
+  if (row.targetIds != null && !Array.isArray(row.targetIds)) {
+    fail(label + ' candidate targetIds must be an array when supplied', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  }
+  const targetIds = (row.targetIds ?? []).map(String);
+  if (targetIds.some(id => !id.trim()) || new Set(targetIds).size !== targetIds.length) {
+    fail(label + ' candidate targetIds must be nonempty and duplicate-free', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  }
+  const targetCount = row.targetCount == null ? null : row.targetCount;
+  if (targetCount != null && (!Number.isSafeInteger(targetCount) || targetCount < 1)) {
+    fail(label + ' candidate targetCount must be a positive safe integer', 'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  }
+  const recipientSource = row.targetMetadata?.aegisRecipientIds
+    ?? row.riderOutcomes?.aegisProtection?.recipientIds
+    ?? row.aegisRecipientIds
+    ?? row.recipientIds
+    ?? [];
+  if (!Array.isArray(recipientSource)) {
+    fail(label + ' candidate Aegis recipient IDs must be an array when supplied',
+      'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  }
+  const aegisRecipientIds = recipientSource.map(String);
+  if (aegisRecipientIds.some(id => !id.trim()) || new Set(aegisRecipientIds).size !== aegisRecipientIds.length) {
+    fail(label + ' candidate Aegis recipient IDs must be nonempty and duplicate-free',
+      'R550_AUDIT_CANDIDATE_ROW_INVALID');
+  }
+  return {
+    targetId,
+    targetIds: targetIds.sort(),
+    targetCount,
+    aegisRecipientIds: aegisRecipientIds.sort()
+  };
+}
+function candidateTargetSignatureSet(rows, label) {
+  if (!Array.isArray(rows)) {
+    fail(label + ' candidates must be an array', 'R550_AUDIT_CANDIDATE_SET_INVALID');
+  }
+  const signatures = rows.map(row =>
+    hashOfflineSelfPlayValueR500(candidateTargetSignature(row, label))).sort();
+  if (new Set(signatures).size !== signatures.length) {
+    fail(label + ' candidate identities contain duplicates', 'R550_AUDIT_CANDIDATE_SET_DUPLICATE');
+  }
+  return signatures;
+}
+function verifyIndependentSiblingCandidates(independent, receiptActions, skillName) {
+  const expected = candidateTargetSignatureSet(independent.expected,
+    'R514 expected ' + skillName);
+  const actual = candidateTargetSignatureSet(independent.actual,
+    'R514 actual ' + skillName);
+  const source = candidateTargetSignatureSet(receiptActions,
+    'R511 receipt ' + skillName);
+  const same = (left, right) => left.length === right.length
+    && left.every((value, index) => value === right[index]);
+  if (!same(expected, actual) || !same(actual, source)) {
+    fail('R514 expected/actual sibling rows do not exactly reproduce the R511 candidates for ' + skillName,
+      'R550_AUDIT_CANDIDATE_SET_MISMATCH');
+  }
+}
 function canonicalKind(name, attackNames) {
   if (attackNames.has(name)) return 'atk';
   if (name === 'Heal') return 'heal';
@@ -381,6 +446,7 @@ function createR173LegalActionSetFromR514({
       && Array.isArray(independent.expected) && Array.isArray(independent.actual)
       && independent.expected.length === skillActions.length
       && independent.actual.length === skillActions.length;
+    if (exact) verifyIndependentSiblingCandidates(independent, skillActions, name);
     const nativeSupported = isAttack || supportedNativeActions.has(name);
     if (exact && nativeSupported && (!isAttack || opponentTargetDomainComplete)) {
       promotedNames.add(name);
