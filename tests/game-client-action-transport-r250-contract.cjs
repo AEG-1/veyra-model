@@ -5957,6 +5957,42 @@ async function main() {
       'R423 must not use Proxy has to decide whether sourceFieldStates exists');
   }
 
+  // Failure to inspect the outer sourceFieldStates descriptor itself is
+  // localized as incomplete provenance; R423 must not fall back to [[Get]].
+  {
+    const fixture = currentGetReviveCase();
+    const targetIndex = fixture.bridge.roster.findIndex(unit => unit.id === fixture.deadTargetNativeId);
+    const target = fixture.bridge.roster[targetIndex];
+    let descriptorCalls = 0;
+    let getCalls = 0;
+    let hasCalls = 0;
+    fixture.bridge.roster[targetIndex] = new Proxy(target, {
+      getOwnPropertyDescriptor(target, key) {
+        if (key === 'sourceFieldStates') {
+          descriptorCalls += 1;
+          throw new Error('hostile outer source-map descriptor');
+        }
+        return Reflect.getOwnPropertyDescriptor(target, key);
+      },
+      get(target, key, receiver) {
+        if (key === 'sourceFieldStates') getCalls += 1;
+        return Reflect.get(target, key, receiver);
+      },
+      has(target, key) {
+        if (key === 'sourceFieldStates') hasCalls += 1;
+        return Reflect.has(target, key);
+      }
+    });
+    const projection = assertIncompleteR423ReviveProjection(fixture, 'outer source-map descriptor failure');
+    assert.equal(projection.recipients.some(row => row.hpSourceState === 'uninspectable'), true);
+    assert.ok(descriptorCalls > 0,
+      'R423 must attempt guarded own-descriptor inspection for the outer source map');
+    assert.equal(getCalls, 0,
+      'an uninspectable outer source map must not fall back to Proxy get');
+    assert.equal(hasCalls, 0,
+      'an uninspectable outer source map must not fall back to Proxy has');
+  }
+
   // An inherited map is not an R244 source observation, even when its getter
   // would return a perfectly typed map. R423 must reject it by descriptor.
   {
