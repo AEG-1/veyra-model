@@ -236,7 +236,7 @@ def summarize_effect_member_signatures(
                 raise RawEffectObjectSignatureError(
                     "Focused exact-label roster-unit multiplicity does not reconcile for " + alias
                 )
-            if unit_count > roster_unit_objects[side] or snapshot_count > expected_rows:
+            if snapshot_count > unit_count or unit_count > roster_unit_objects[side] or snapshot_count > expected_rows:
                 raise RawEffectObjectSignatureError(
                     "Focused exact-label denominator exceeds its source population for " + alias
                 )
