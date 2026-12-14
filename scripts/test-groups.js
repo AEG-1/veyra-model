@@ -77,6 +77,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/live-mechanics-hypothesis-provider-contract.cjs',
     'tests/strategic-observable-hypothesis-scenario-r267.cjs',
     'tests/opponent-policy-ensemble-r824.cjs',
+    'tests/opponent-policy-engine-multiturn-r824.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
     'tests/game-client-state-roster-own-data-contract.cjs',
