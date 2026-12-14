@@ -7,6 +7,8 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Effects = require('../src/core/effects.js');
+const NativeTransition = require('../src/core/native_transition.js');
+const LiveMechanicsHypotheses = require('../src/strategy/live_mechanics_hypothesis_provider.js');
 const EngineAssumptions = require('../src/core/hypothesis_engine_assumptions.js');
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
@@ -82,6 +84,7 @@ function makeLegalAction() {
     targetId: null,
     targetIds: [],
     targetCount: 5,
+    expiryClock: 'recipient_owner_turn',
     turnBonus: 1,
     resourceTransition: {
       gain: 25,
@@ -201,6 +204,61 @@ assert.equal(baseline[0].partyArmorPenBuff, 0.10,
   'building hypotheses must not mutate the observed baseline');
 assert.equal(baseline[1].resource, 0);
 
+const nativeIdToBattleKey = Object.fromEntries(baseline.map(unit => [unit.id, unit.id]));
+const liveEventEvidence = {
+  matchId: 818,
+  turnNo: 2,
+  cursor: sourceCursor,
+  logRows: [],
+  supportObservations: [],
+  effectObservations: [],
+  attackObservations: []
+};
+const liveHypothesisSet = LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+  matchId: 818,
+  turnNo: 2,
+  actorId: 'ally-2',
+  currentRoster: structuredClone(baseline),
+  nativeIdToBattleKey,
+  eventEvidence: liveEventEvidence,
+  decisionModule: LiveHypothesis
+});
+assert.equal(liveHypothesisSet.coverage.hypothesisGroupCount, 1,
+  'the maintained live provider must consume the Party AP hypothesis provider');
+assert.equal(liveHypothesisSet.coverage.generatedScenarioCount, 4);
+assert.deepEqual(
+  liveHypothesisSet.scenarios.map(row => row.hypothesisTrace[0].groupId),
+  Array(4).fill('party-ap-reapplication-policy')
+);
+const inactivePartyApRoster = structuredClone(baseline);
+for (const unit of inactivePartyApRoster.slice(0, 5)) {
+  unit.armorPenBuff -= unit.partyArmorPenBuff;
+  unit.partyArmorPenBuff = 0;
+  unit.partyArmorPenTurns = 0;
+  unit.partyArmorPenApplierId = null;
+  unit.partyArmorPenSkipNextOwnerEnd = false;
+}
+assert.equal(LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+  matchId: 818,
+  turnNo: 2,
+  actorId: 'ally-2',
+  currentRoster: inactivePartyApRoster,
+  nativeIdToBattleKey,
+  eventEvidence: liveEventEvidence,
+  decisionModule: LiveHypothesis
+}), null, 'an explicitly inactive Party AP ledger does not generate reapplication worlds');
+const incompletePartyApRoster = structuredClone(baseline);
+delete incompletePartyApRoster[2].partyArmorPenApplierId;
+assert.equal(LiveMechanicsHypotheses.buildLiveMechanicsHypothesisSet({
+  matchId: 818,
+  turnNo: 2,
+  actorId: 'ally-2',
+  currentRoster: incompletePartyApRoster,
+  nativeIdToBattleKey,
+  eventEvidence: liveEventEvidence,
+  decisionModule: LiveHypothesis
+}), null, 'an incomplete Party AP ledger must not be defaulted into a reapplication baseline');
+
 const legalAction = makeLegalAction();
 const scenariosByPolicy = new Map();
 let scorerCalls = 0;
@@ -315,7 +373,7 @@ for (const [policy, expected] of Object.entries(expectedPolicies)) {
     state: strategicState,
     actorId: 'ally-2',
     legalActions: [makeLegalAction()],
-    actionResolvers: { 'Sanctified Breach': resolver },
+    actionResolvers: NativeTransition.createCaptureBackedActionResolvers(),
     hypothesisScenario: scenario,
     luckSamples: 0
   });
