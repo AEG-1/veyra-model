@@ -451,6 +451,47 @@ async function main() {
     getterCalls:() => contextProxyGetCalls
   });
 
+  const revokedStartContext = Proxy.revocable(startContextBase(), {});
+  revokedStartContext.revoke();
+  rejectedStartContexts.push({
+    label:'revoked Start context Proxy',
+    context:revokedStartContext.proxy,
+    code:'VEYRA_BROWSER_CONTEXT_INVALID',
+    getterCalls:() => 0
+  });
+
+  const revokedStrategyOptions = Proxy.revocable({ mode:'aggressive' }, {});
+  revokedStrategyOptions.revoke();
+  rejectedStartContexts.push({
+    label:'revoked strategyOptions Proxy',
+    context:{...startContextBase(),strategyOptions:revokedStrategyOptions.proxy},
+    code:'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID',
+    getterCalls:() => 0
+  });
+
+  const revokedNestedStrategyOptions = Proxy.revocable({ mode:'aggressive' }, {});
+  revokedNestedStrategyOptions.revoke();
+  rejectedStartContexts.push({
+    label:'revoked nested strategyOptions Proxy',
+    context:{
+      ...startContextBase(),
+      strategyOptions:{ policy:revokedNestedStrategyOptions.proxy }
+    },
+    code:'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID',
+    getterCalls:() => 0
+  });
+
+  const revokedPageLayout = Proxy.revocable({
+    ally:[1,2,3,4,5], enemy:[1,2,3,4,5]
+  }, {});
+  revokedPageLayout.revoke();
+  rejectedStartContexts.push({
+    label:'revoked pageLayout Proxy',
+    context:{...startContextBase(),pageLayout:revokedPageLayout.proxy},
+    code:'VEYRA_BROWSER_PAGE_LAYOUT_INVALID',
+    getterCalls:() => 0
+  });
+
   for (const testCase of rejectedStartContexts) {
     const diagnostics = [];
     let stateFetchCalls = 0;

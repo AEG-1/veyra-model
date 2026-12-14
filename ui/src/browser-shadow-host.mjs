@@ -13,8 +13,17 @@ function fail(code, message, details = {}) {
   throw error;
 }
 
+function isStartContextArray(value, path, errorCode) {
+  try {
+    return Array.isArray(value);
+  } catch {
+    fail(errorCode, path + ' array identity could not be inspected', { field: path });
+  }
+}
+
 function validRecord(value, path) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object'
+      || isStartContextArray(value, path, 'VEYRA_BROWSER_CONTEXT_INVALID')) {
     fail('VEYRA_BROWSER_CONTEXT_INVALID', path + ' must be an object');
   }
   return value;
@@ -241,7 +250,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
   state.seen.add(value);
 
   let snapshot;
-  if (Array.isArray(value)) {
+  if (isStartContextArray(value, path, errorCode)) {
     let lengthDescriptor;
     let keys;
     try {
@@ -337,7 +346,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
 
 function snapshotStartContextRecord(value, path, errorCode) {
   if (value === undefined || value === null) return value;
-  if (typeof value !== 'object' || Array.isArray(value)) {
+  if (typeof value !== 'object' || isStartContextArray(value, path, errorCode)) {
     fail(errorCode, path + ' must be a plain object when supplied', { field: path });
   }
   return snapshotStartContextValue(value, path, errorCode, {
@@ -347,7 +356,8 @@ function snapshotStartContextRecord(value, path, errorCode) {
 }
 
 function snapshotStartContextLayoutArray(value, path) {
-  if (value === undefined || value === null || !Array.isArray(value)) return value;
+  if (value === undefined || value === null
+      || !isStartContextArray(value, path, 'VEYRA_BROWSER_PAGE_LAYOUT_INVALID')) return value;
   let lengthDescriptor;
   try {
     lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
@@ -390,7 +400,8 @@ function snapshotStartContextLayoutArray(value, path) {
 }
 
 function snapshotStartContextPageLayout(value) {
-  if (value === undefined || value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (value === undefined || value === null || typeof value !== 'object'
+      || isStartContextArray(value, 'pageLayout', 'VEYRA_BROWSER_PAGE_LAYOUT_INVALID')) {
     return undefined;
   }
   const ally = readStartContextDataField(
