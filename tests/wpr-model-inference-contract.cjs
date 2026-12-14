@@ -156,6 +156,12 @@ assert.equal(inference.validateWprModel(boundA.model).modelSha256, boundA.model.
 assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.sha256,
   boundA.boundModel.populationContractSha256);
 
+assert.throws(() => inference.verifyBoundWprModel({
+  ...boundA.boundModel,
+  calibrationBindingSha256: 'f'.repeat(64)
+}), error => error.code === 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH',
+'R419 calibrationBindingSha256 must match the nested calibration artifact digest');
+
 const decisionPointIdentity = Object.freeze({
   schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
   actorId: 'r558-live-actor',

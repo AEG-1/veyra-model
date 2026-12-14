@@ -582,7 +582,8 @@ function verifyBoundWprModel(boundModel) {
   const expected = [
     'schema', 'modelSha256', 'trainingRowsSha256', 'populationContract',
     'populationContractSha256', 'trainingInitialStateClusters',
-    'trainingInitialStateHashes', 'calibrationBinding', 'bindingSha256', 'model'
+    'trainingInitialStateHashes', 'calibrationBindingSha256', 'calibrationBinding',
+    'bindingSha256', 'model'
   ];
   exactKeys(boundModel, expected, 'boundWprModel');
   if (boundModel.schema !== R419_BOUND_MODEL_SCHEMA) {
@@ -596,7 +597,8 @@ function verifyBoundWprModel(boundModel) {
       || modelIdentity.policyIdentity.version !== domain.policyIdentity.version
       || modelIdentity.policyIdentity.configSha256 !== domain.policyIdentity.configSha256
       || modelIdentity.simulatorVersion !== domain.simulatorVersion
-      || domain.sha256 !== sha(boundModel.populationContractSha256, 'populationContractSha256')) {
+      || domain.sha256 !== sha(boundModel.populationContractSha256, 'populationContractSha256')
+      || boundModel.calibrationBindingSha256 !== (boundModel.calibrationBinding?.bindingSha256 || null)) {
     fail('WPR model and population binding identities differ', 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH');
   }
   const trainingClusters = sortedUnique(modelIdentity.trainingInitialStateClusters);
