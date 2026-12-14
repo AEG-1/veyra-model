@@ -391,4 +391,103 @@ assert.throws(
 assert.deepEqual(directAtomicBreachRoster, directAtomicBreachSnapshot,
   'partyArmorPenetration completes its validation pass before its mutation pass');
 
+
+const readOnlyBreachRoster = structuredClone(breachClockRoster);
+const readOnlyFirst = readOnlyBreachRoster[0];
+const readOnlyLater = readOnlyBreachRoster[1];
+Object.defineProperty(readOnlyLater, 'partyArmorPenTurns', {
+  value: 0, enumerable: true, configurable: false, writable: false
+});
+const readOnlyBreachSnapshot = structuredClone(readOnlyBreachRoster);
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    readOnlyBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-ally-2' && error.field === 'partyArmorPenTurns'
+);
+assert.deepEqual(readOnlyBreachRoster, readOnlyBreachSnapshot);
+assert.equal(readOnlyFirst.partyArmorPenBuff, 0);
+assert.equal(readOnlyFirst.partyArmorPenTurns, 0);
+assert.equal(readOnlyLater.partyArmorPenTurns, 0);
+assert.equal(Object.getOwnPropertyDescriptor(readOnlyLater, 'partyArmorPenTurns').writable, false);
+
+const getterBreachRoster = structuredClone(breachClockRoster);
+let partyApGetterCalls = 0;
+Object.defineProperty(getterBreachRoster[1], 'partyArmorPenBuff', {
+  get() { partyApGetterCalls += 1; return 0; },
+  configurable: true,
+  enumerable: true
+});
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    getterBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-ally-2' && error.field === 'partyArmorPenBuff'
+);
+assert.equal(partyApGetterCalls, 0);
+assert.equal(getterBreachRoster[0].partyArmorPenBuff, 0);
+assert.equal(getterBreachRoster[0].partyArmorPenTurns, 0);
+assert.equal(getterBreachRoster[1].partyArmorPenTurns, 0);
+
+const idAccessorBreachRoster = structuredClone(breachClockRoster);
+const partyApState = unit => ({
+  armorPenBuff: unit.armorPenBuff,
+  partyArmorPenBuff: unit.partyArmorPenBuff,
+  partyArmorPenTurns: unit.partyArmorPenTurns,
+  partyArmorPenApplierId: unit.partyArmorPenApplierId,
+  partyArmorPenSkipNextOwnerEnd: unit.partyArmorPenSkipNextOwnerEnd
+});
+const idAccessorFirstBefore = partyApState(idAccessorBreachRoster[0]);
+const idAccessorLaterBefore = partyApState(idAccessorBreachRoster[1]);
+let recipientIdGetterCalls = 0;
+Object.defineProperty(idAccessorBreachRoster[1], 'id', {
+  get() { recipientIdGetterCalls += 1; throw new Error('recipient id getter must not execute'); },
+  configurable: true,
+  enumerable: true
+});
+assert.throws(
+  () => api.effects.partyArmorPenetration(
+    idAccessorBreachRoster.filter(unit => unit.side === 'ally'),
+    0.10,
+    1,
+    { appliedById: 'breach-ally-1' }
+  ),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'unknown' && error.field === 'id' && error.reason === 'accessor'
+);
+assert.equal(recipientIdGetterCalls, 0,
+  'party armor penetration inspects recipient identity descriptors without invoking accessors');
+assert.deepEqual(partyApState(idAccessorBreachRoster[0]), idAccessorFirstBefore,
+  'an accessor-backed later recipient ID rejects the complete batch before the first write');
+assert.deepEqual(partyApState(idAccessorBreachRoster[1]), idAccessorLaterBefore);
+
+const proxyIdTarget = structuredClone(breachClockRoster[0]);
+let proxyIdGetCalls = 0;
+const proxyIdRecipient = new Proxy(proxyIdTarget, {
+  get(target, property, receiver) {
+    if (property === 'id') proxyIdGetCalls += 1;
+    return Reflect.get(target, property, receiver);
+  }
+});
+const proxyIdResult = api.effects.partyArmorPenetration(
+  [proxyIdRecipient],
+  0.10,
+  1,
+  { appliedById: 'breach-ally-1' }
+);
+assert.deepEqual(proxyIdResult.targets, ['breach-ally-1'],
+  'the committed result uses the normalized preflight identity snapshot');
+assert.equal(proxyIdGetCalls, 0,
+  'the write and result projection never re-read recipient IDs through Proxy get traps');
+assert.equal(proxyIdTarget.partyArmorPenBuff, 0.10);
+assert.equal(proxyIdTarget.partyArmorPenTurns, 1);
+
 console.log('R523 Sanctified Breach R187 audit and R443 recipient-owner-turn transition contract passed: two exact 5v5 Grace/Zeal roots reproduce one count-only support action each with five living same-side recipients; wrong resource, active party-AP stacking and partial party cases remain quarantined; Tier 1 only');
