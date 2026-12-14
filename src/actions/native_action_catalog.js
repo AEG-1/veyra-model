@@ -2078,7 +2078,7 @@ function createNativeLegalActionProvider({
       const envelopeRejections = [];
       const envelopeCallbackBindings = [];
       let unresolvedActionEnvelope = false;
-      let unresolvedHealOutcome = null;
+      let healOutcomeState = null;
       for (const spec of validatedSpecs) {
         const targetSignature = JSON.stringify([spec.targetId, spec.targetIds, spec.targetCount ?? null,
           skillName === 'Aegis Intervention' ? spec.targetMetadata?.aegisRecipientIds || null : null]);
@@ -2199,18 +2199,23 @@ function createNativeLegalActionProvider({
               unresolvedInputs: normalizedInputs,
               evidence: envelope.outcomeEvidence
             };
-            if (unresolvedHealOutcome
-                && JSON.stringify(unresolvedHealOutcome) !== JSON.stringify(outcomeRecord)) {
+            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(outcomeRecord)) {
               fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
                 'every target in one Heal action set must carry the same actor-bound outcome completeness state');
             }
-            unresolvedHealOutcome = outcomeRecord;
+            healOutcomeState = outcomeRecord;
           } else {
             if (envelope.outcomeStatus != null || envelope.outcomeReasonCode != null
                 || envelope.outcomeUnresolvedInputs != null || envelope.outcomeEvidence != null) {
               fail('STRATEGY_HEAL_OUTCOME_STATUS_INVALID',
                 'Heal outcome metadata must use the exact unresolved status schema or be absent for a fully resolved envelope');
             }
+            const completeOutcomeState = { status: 'complete' };
+            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(completeOutcomeState)) {
+              fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
+                'every target in one Heal action set must carry the same actor-bound outcome completeness state');
+            }
+            healOutcomeState = completeOutcomeState;
             if (unresolvedInputs.length) {
               const rejection = {
                 targetId: spec.targetId == null ? null : String(spec.targetId),
@@ -2327,6 +2332,8 @@ function createNativeLegalActionProvider({
         continue;
       }
       const generatedCount = legal.length - actionStartIndex;
+      const unresolvedHealOutcome = healOutcomeState?.status === 'unresolved'
+        ? healOutcomeState : null;
       if (unresolvedHealOutcome && generatedCount !== validatedSpecs.length) {
         fail('STRATEGY_HEAL_OUTCOME_CANDIDATE_SET_PARTIAL',
           'an outcome-unresolved Heal action set must retain every independently validated eligible target');
