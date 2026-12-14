@@ -7923,19 +7923,19 @@ async function main() {
     const statusDisposition = unmodeled.find(row => row.recipientId === 'game-client:enemy:1');
     assert.ok(statusDisposition);
     assert.deepEqual([
-      statusDisposition.mechanic, statusDisposition.disposition,
+      statusDisposition.mechanic, statusDisposition.sourceActorId, statusDisposition.disposition,
       statusDisposition.eventLogIds, statusDisposition.evidenceRefs
     ], [
-      'Judgment Seal', 'source_owned_clock_and_applier_death_lifetime_unresolved',
+      'Judgment Seal', 'game-client:ally:1', 'application_and_source_owned_clock_unresolved',
       [13], ['live-response:7001:log:13']
     ]);
     const attackDisposition = unmodeled.find(row => row.recipientId === 'game-client:ally:1');
     assert.ok(attackDisposition);
     assert.deepEqual([
-      attackDisposition.mechanic, attackDisposition.disposition,
+      attackDisposition.mechanic, attackDisposition.sourceActorId, attackDisposition.disposition,
       attackDisposition.eventLogIds, attackDisposition.evidenceRefs
     ], [
-      'Judgment Seal', 'application_and_source_owned_clock_unresolved',
+      'Judgment Seal', 'game-client:enemy:1', 'application_and_source_owned_clock_unresolved',
       [14], ['live-response:7001:log:14']
     ], 'an attack/skill row remains candidate application evidence, not proof the modifier landed');
     assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 0);
