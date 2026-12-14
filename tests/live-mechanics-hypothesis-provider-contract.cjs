@@ -1056,8 +1056,9 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     'a Burn application clears the pending one-action penalty latch');
 }
 
-// Malformed or ambiguous status rows remain fail-closed; no duration value is
-// used to generate candidate counter states.
+// Malformed or ambiguous status rows remain excluded; no duration value
+// generates a status counter world, while independent Party AP roster coverage
+// remains explicitly unknown.
 for (const invalid of [
   { ...poisonObservation, effect: 'poison' },
   { ...poisonObservation, durationFullTurns: '2' },
@@ -1075,13 +1076,18 @@ for (const invalid of [
       effectObservations: [invalid]
     }
   });
-  assert.equal(result, null, 'malformed or unbound status evidence must not create a hypothesis');
+  assert.ok(result,
+    'malformed status evidence does not erase the independent Party AP baseline gap');
+  assert.equal(result.coverage.hypothesisGroupCount, 0);
+  assert.equal(result.coverage.generatedScenarioCount, 1);
+  assert.deepEqual(withoutPartyApCoverage(result), [],
+    'malformed or unbound status evidence creates no status mechanic candidate');
 }
 
 
-// A source-marked accessor is not an absent field. Descriptor inspection must
-// reject it without invoking the getter, rather than synthesizing a status-only
-// diagnostic from an incomplete source projection.
+// A source-marked accessor is not an absent field. Descriptor inspection
+// rejects the status operand without invoking the getter; the independent Party
+// AP baseline diagnostic remains, but no status scenario is synthesized.
 {
   const accessorRoster = structuredClone(input.currentRoster);
   const recipient = accessorRoster.find(unit => unit.id === 'warrior-2');
@@ -1098,11 +1104,15 @@ for (const invalid of [
       throw new Error('status accessor must never execute');
     }
   });
-  assert.equal(buildLiveMechanicsHypothesisSet({
+  const accessorSet = buildLiveMechanicsHypothesisSet({
     ...input,
     currentRoster: accessorRoster,
     eventEvidence: poisonEvidence
-  }), null);
+  });
+  assert.ok(accessorSet);
+  assert.equal(accessorSet.coverage.hypothesisGroupCount, 0);
+  assert.deepEqual(withoutPartyApCoverage(accessorSet), [],
+    'an accessor-backed Poison operand is not promoted into a mechanic candidate');
   assert.equal(getterCalls, 0);
 }
 
@@ -1140,11 +1150,15 @@ for (const configure of [
   const malformedRoster = structuredClone(input.currentRoster);
   const recipient = malformedRoster.find(unit => unit.id === 'warrior-2');
   const readCount = configure(recipient);
-  assert.equal(buildLiveMechanicsHypothesisSet({
+  const malformedStatusSet = buildLiveMechanicsHypothesisSet({
     ...input,
     currentRoster: malformedRoster,
     eventEvidence: poisonEvidence
-  }), null);
+  });
+  assert.ok(malformedStatusSet);
+  assert.equal(malformedStatusSet.coverage.hypothesisGroupCount, 0);
+  assert.deepEqual(withoutPartyApCoverage(malformedStatusSet), [],
+    'malformed Poison field-state metadata is quarantined, not inferred');
   if (typeof readCount === 'function') assert.equal(readCount(), 0);
 }
 
