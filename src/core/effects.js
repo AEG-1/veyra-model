@@ -896,15 +896,25 @@ function applyAegisProtection(recipient, protector, options = {}) {
 function advanceAegisProtectionAction(units, protectorId) {
   const expired = [];
   const pendingWrites = [];
+  const unitList = Array.from(units || []);
   const protectorKey = (typeof protectorId === 'string'
       || (typeof protectorId === 'number' && Number.isFinite(protectorId))
       || typeof protectorId === 'bigint')
     ? String(protectorId) : null;
   if (protectorKey === null) throw new TypeError('Aegis protector identity must be a string or finite number');
+  // Aegis expiry is an Engine-owned state transition. Admit the whole roster
+  // by identity before inspecting any participant ledger: a Proxy wrapping an
+  // otherwise valid recipient is not the branded combatant and may execute
+  // arbitrary code from descriptor traps during a multi-recipient preflight.
+  // The no-Aegis detached-preview path is handled by advanceApplierAction()
+  // without invoking this function.
+  for (let index = 0; index < unitList.length; index += 1) {
+    assertEngineOwnedAegisParticipant(unitList[index], 'Aegis expiry participant ' + index);
+  }
   // Stage and preflight every recipient ledger before replacing any of them.
   // A read-only or malformed later recipient must not leave earlier clocks
   // decremented by a partially completed protector action.
-  for (const recipient of units || []) {
+  for (const recipient of unitList) {
     if (!recipient || typeof recipient !== 'object') continue;
     const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
     if (!descriptor) {
@@ -4898,9 +4908,17 @@ function advanceApplierAction(units, applierId) {
   }
   for (const plan of plans) plan.unit.effects = plan.nextEffects;
 
-  expired.push(...advanceAegisProtectionAction(unitList, applierId).map(link => ({
-    targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
-  })));
+  // Only the Aegis-aware preview graph is privately branded. Ordinary
+  // detached previews with no Engine-owned Aegis participants keep the
+  // legacy no-Aegis path without having to masquerade as trusted participants.
+  // Once any branded participant is present, advanceAegisProtectionAction()
+  // requires the complete roster to be branded before touching a ledger.
+  if (unitList.some(unit => unit && typeof unit === 'object'
+      && ENGINE_OWNED_AEGIS_COMBATANTS.has(unit))) {
+    expired.push(...advanceAegisProtectionAction(unitList, applierId).map(link => ({
+      targetId: link.recipientId, source: link.source, key: 'aegis_protection', protectorId: link.protectorId
+    })));
+  }
   return expired;
 }
 
