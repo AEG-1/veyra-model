@@ -308,6 +308,71 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.ok(e1.unobservedPrivateDimensions.some(row => row.path === 'equipment.itemLevel'
     && row.knownness === 'not_exposed_in_current_source_contract'));
 
+  const reviveStateSource = payload();
+  const reviveEnemyOneRow = reviveStateSource.teams.enemy.players_by_num['1'];
+  const reviveEnemyTwoRow = reviveStateSource.teams.enemy.players_by_num['2'];
+  reviveEnemyOneRow.reviveShieldAmount = 0;
+  reviveEnemyOneRow.reviveShieldTurns = 2;
+  reviveEnemyTwoRow.reviveShieldAmount = 6.5;
+  reviveEnemyTwoRow.reviveShieldTurns = 0;
+  const reviveStateBelief = makeBelief(reviveStateSource);
+  const reviveEnemyOne = reviveStateBelief.opponents.find(row => row.ref === 'enemy:1');
+  const reviveEnemyTwo = reviveStateBelief.opponents.find(row => row.ref === 'enemy:2');
+  const reviveOneAmount = reviveEnemyOne.statusObservations.find(row => row.field === 'reviveShieldAmount');
+  const reviveOneTurns = reviveEnemyOne.statusObservations.find(row => row.field === 'reviveShieldTurns');
+  const reviveTwoAmount = reviveEnemyTwo.statusObservations.find(row => row.field === 'reviveShieldAmount');
+  const reviveTwoTurns = reviveEnemyTwo.statusObservations.find(row => row.field === 'reviveShieldTurns');
+  assert.deepEqual(
+    [reviveOneAmount.value, reviveOneAmount.knownness, reviveOneTurns.value, reviveOneTurns.knownness],
+    [0, 'observed_numeric_zero', 2, 'observed_numeric_positive']);
+  assert.deepEqual(
+    [reviveTwoAmount.value, reviveTwoAmount.knownness, reviveTwoTurns.value, reviveTwoTurns.knownness],
+    [6.5, 'observed_numeric_positive', 0, 'observed_numeric_zero']);
+  assert.equal(reviveOneAmount.sourcePath, 'teams.enemy.players_by_num.1.reviveShieldAmount');
+  assert.equal(reviveTwoAmount.sourcePath, 'teams.enemy.players_by_num.2.reviveShieldAmount');
+  assert.equal(reviveOneAmount.matchId, '7001');
+  assert.equal(reviveTwoAmount.turnNo, 7);
+  const reviveOneEngine = reviveEnemyOne.engineRosterProjection;
+  const reviveTwoEngine = reviveEnemyTwo.engineRosterProjection;
+  assert.equal(reviveOneEngine.engineStatusFields.reviveShieldAmount, 0);
+  assert.equal(reviveOneEngine.engineStatusFields.reviveShieldTurns, 2);
+  assert.equal(reviveTwoEngine.engineStatusFields.reviveShieldAmount, 6.5);
+  assert.equal(reviveTwoEngine.engineStatusFields.reviveShieldTurns, 0);
+  assert.equal(reviveOneEngine.statusCoverage.reviveShield.known, true);
+  assert.equal(reviveTwoEngine.statusCoverage.reviveShield.known, true);
+  assert.equal(reviveOneEngine.missingRequiredFields.includes('reviveShieldAmount'), false);
+  assert.equal(reviveOneEngine.missingRequiredFields.includes('reviveShieldTurns'), false);
+  assert.equal(reviveTwoEngine.missingRequiredFields.includes('reviveShieldAmount'), false);
+  assert.equal(reviveTwoEngine.missingRequiredFields.includes('reviveShieldTurns'), false);
+  assert.equal(reviveStateBelief.worlds[0].worldState.opponents
+    .find(row => row.unitRef === 'enemy:1').statusObservations
+    .find(row => row.field === 'reviveShieldAmount').value, 0,
+  'the selected world keeps the source actor zero rather than a teammate/opponent value');
+  const reviveChangedSource = structuredClone(reviveStateSource);
+  reviveChangedSource.teams.enemy.players_by_num['1'].reviveShieldAmount = 3;
+  const reviveChangedBelief = makeBelief(reviveChangedSource);
+  assert.notEqual(reviveStateBelief.worlds[0].worldStateSha256,
+    reviveChangedBelief.worlds[0].worldStateSha256,
+    'a same-actor current Revive value change invalidates the materialized world state');
+  assert.equal(reviveStateBelief.worlds[0].knownnessSha256,
+    reviveChangedBelief.worlds[0].knownnessSha256,
+    'numeric zero-to-positive Revive transitions preserve type knownness');
+
+  const malformedReviveSource = payload();
+  malformedReviveSource.teams.enemy.players_by_num['1'].reviveShieldAmount = null;
+  malformedReviveSource.teams.enemy.players_by_num['1'].reviveShieldTurns = 1.5;
+  const malformedReviveBelief = makeBelief(malformedReviveSource);
+  const malformedRevive = malformedReviveBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.equal(malformedRevive.statusObservations.find(row => row.field === 'reviveShieldAmount').knownness,
+    'malformed_explicit_null');
+  assert.equal(malformedRevive.statusObservations.find(row => row.field === 'reviveShieldTurns').knownness,
+    'malformed_nonnegative_safe_integer');
+  assert.equal(malformedRevive.engineRosterProjection.statusCoverage.reviveShield.known, false);
+  assert.equal(malformedRevive.engineRosterProjection.missingRequiredFields.includes('reviveShieldAmount'), true);
+  assert.equal(malformedRevive.engineRosterProjection.missingRequiredFields.includes('reviveShieldTurns'), true);
+  assert.equal(Object.hasOwn(malformedRevive.engineRosterProjection.engineStatusFields, 'reviveShieldAmount'), false);
+  assert.equal(Object.hasOwn(malformedRevive.engineRosterProjection.engineStatusFields, 'reviveShieldTurns'), false);
+
   const world = belief.worlds[0];
   assert.equal(world.worldState.controlledActorObservation.publicState.hp.value, 100);
   const enemyWorldState = world.worldState.opponents.find(row => row.unitRef === 'enemy:1');

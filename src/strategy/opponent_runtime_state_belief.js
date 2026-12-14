@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.18.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.18.0';
+const PROVIDER_VERSION = '1.19.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.19.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -19,7 +19,18 @@ const ENGINE_PROFILE_FIELDS = Object.freeze([
   'petDefenseRaw'
 ]);
 const AUXILIARY_PROFILE_FIELDS = Object.freeze(['petAttackRaw']);
-const CURRENT_STATUS_FIELDS = Object.freeze(['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
+const CURRENT_STATUS_FIELDS = Object.freeze([
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns'
+]);
+const CURRENT_STATUS_VALUE_TYPES = Object.freeze({
+  poisonTurns: 'nonnegative_safe_integer',
+  poisoned: 'boolean',
+  bleedStacks: 'nonnegative_safe_integer',
+  bleedTurns: 'nonnegative_safe_integer',
+  reviveShieldAmount: 'nonnegative_finite_number',
+  reviveShieldTurns: 'nonnegative_safe_integer'
+});
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v2';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
@@ -885,18 +896,22 @@ function normalizeCurrentStatusObservations(unit, identity, matchId, observation
         knownness = knownnessRead.value;
       } else {
         const candidate = valueRead.value;
-        const valid = name === 'poisoned' ? typeof candidate === 'boolean'
-          : typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0;
+        const valueType = CURRENT_STATUS_VALUE_TYPES[name];
+        const valid = valueType === 'boolean' ? typeof candidate === 'boolean'
+          : valueType === 'nonnegative_finite_number'
+            ? typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0
+            : typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0;
         if (valid) {
           value = candidate;
-          knownness = name === 'poisoned'
+          knownness = valueType === 'boolean'
             ? candidate ? 'observed_boolean_true' : 'observed_boolean_false'
             : candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
         } else if (candidate === null || candidate === undefined) {
           knownness = candidate === null ? 'malformed_explicit_null' : 'malformed_explicit_undefined';
         } else {
-          knownness = name === 'poisoned'
-            ? 'malformed_boolean_value' : 'malformed_nonnegative_safe_integer';
+          knownness = valueType === 'boolean' ? 'malformed_boolean_value'
+            : valueType === 'nonnegative_finite_number'
+              ? 'malformed_nonnegative_finite_number' : 'malformed_nonnegative_safe_integer';
         }
         if (value === null && (['absent', 'inherited', 'accessor', 'reflection_error',
           'prototype_cycle', 'prototype_depth_limit'].includes(knownnessRead.value)
@@ -928,6 +943,15 @@ function makeR173EngineRosterProjection(actor) {
   const profile = actor.currentPrivateProfile.profileValues || {};
   const publicState = actor.publicState || {};
   const statusByField = new Map((actor.statusObservations || []).map(row => [row.field, row]));
+  const reviveShieldAmountRow = statusByField.get('reviveShieldAmount');
+  const reviveShieldTurnsRow = statusByField.get('reviveShieldTurns');
+  const reviveShieldAmountKnown = Boolean(reviveShieldAmountRow
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(reviveShieldAmountRow.knownness)
+    && typeof reviveShieldAmountRow.value === 'number'
+    && Number.isFinite(reviveShieldAmountRow.value) && reviveShieldAmountRow.value >= 0);
+  const reviveShieldTurnsKnown = Boolean(reviveShieldTurnsRow
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(reviveShieldTurnsRow.knownness)
+    && Number.isSafeInteger(reviveShieldTurnsRow.value) && reviveShieldTurnsRow.value >= 0);
   const observed = {
     id: 'game-client:' + actor.side + ':' + encodeURIComponent(actor.slot),
     side: actor.side,
@@ -946,12 +970,13 @@ function makeR173EngineRosterProjection(actor) {
     shield: publicState.shield?.value
   };
   const absentLayers = [
-    'reviveShieldAmount', 'reviveShieldTurns', 'oathShieldLayer', 'manaShieldLayer',
-    'manaShieldTurns', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer',
-    'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer',
-    'radiantGuardSacredOathBundle'
+    'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+    'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
   ];
   for (const field of absentLayers) observed[field] = undefined;
+  if (reviveShieldAmountKnown) observed.reviveShieldAmount = reviveShieldAmountRow.value;
+  if (reviveShieldTurnsKnown) observed.reviveShieldTurns = reviveShieldTurnsRow.value;
   const missingNativeFields = R173_NATIVE_REQUIRED_FIELDS.filter(field => {
     const value = observed[field];
     if (field === 'id' || field === 'side' || field === 'class') {
@@ -993,6 +1018,7 @@ function makeR173EngineRosterProjection(actor) {
     && Number.isInteger(bleedStacksRow.value) && bleedStacksRow.value >= 0
     && bleedStacksRow.value <= 3);
   const bleedTurnsKnown = validNonnegativeClock(bleedTurnsRow);
+  const reviveShieldMissing = !reviveShieldAmountKnown || !reviveShieldTurnsKnown;
   const bleedPairConsistent = bleedStacksKnown && bleedTurnsKnown
     && ((bleedStacksRow.value === 0) === (bleedTurnsRow.value === 0));
   const bleedStatusMissing = !bleedPairConsistent;
@@ -1006,9 +1032,12 @@ function makeR173EngineRosterProjection(actor) {
     engineStatusFields.bleedStacks = bleedStacksRow.value;
     engineStatusFields.bleedTurns = bleedTurnsRow.value;
   }
+  if (reviveShieldAmountKnown) engineStatusFields.reviveShieldAmount = reviveShieldAmountRow.value;
+  if (reviveShieldTurnsKnown) engineStatusFields.reviveShieldTurns = reviveShieldTurnsRow.value;
   const missingStatusGroups = [
     ...(poisonStatusMissing ? ['poisonStatus'] : []),
-    ...(bleedStatusMissing ? ['bleedStatus'] : [])
+    ...(bleedStatusMissing ? ['bleedStatus'] : []),
+    ...(reviveShieldMissing ? ['reviveShield'] : [])
   ];
   const rawMissingStatusFields = CURRENT_STATUS_FIELDS.filter(field => {
     const row = statusByField.get(field);
@@ -1041,6 +1070,14 @@ function makeR173EngineRosterProjection(actor) {
           : !bleedPairConsistent ? 'contradictory_source_bleed_counters'
             : 'observed_consistent_stack_clock_pair',
       fields: ['bleedStacks', 'bleedTurns']
+    },
+    reviveShield: {
+      known: !reviveShieldMissing,
+      knownness: reviveShieldMissing
+        ? !reviveShieldAmountKnown ? (reviveShieldAmountRow?.knownness || 'revive_shield_amount_not_observed')
+          : (reviveShieldTurnsRow?.knownness || 'revive_shield_turns_not_observed')
+        : 'observed_amount_and_remaining_turn_clock',
+      fields: ['reviveShieldAmount', 'reviveShieldTurns']
     },
     fields: (actor.statusObservations || []).map(row => ({
       field: row.field, value: row.value, knownness: row.knownness,

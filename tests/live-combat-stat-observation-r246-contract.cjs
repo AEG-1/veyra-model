@@ -467,7 +467,9 @@ function makePayload(formula, kind = 'attack') {
     poisonTurns: { value: 0, enumerable: true },
     poisoned: { value: false, enumerable: true },
     bleedStacks: { value: 2, enumerable: true },
-    bleedTurns: { value: 3, enumerable: true }
+    bleedTurns: { value: 3, enumerable: true },
+    reviveShieldAmount: { value: 2.5, enumerable: true },
+    reviveShieldTurns: { value: 2, enumerable: true }
   });
 
   const enemy = statusPayload.teams.enemy.players_by_num['1'];
@@ -479,15 +481,20 @@ function makePayload(formula, kind = 'attack') {
   });
   Object.setPrototypeOf(enemy, prototype);
   Object.defineProperty(enemy, 'bleedStacks', { value: '4', enumerable: true });
+  Object.defineProperty(enemy, 'reviveShieldAmount', { value: '4', enumerable: true });
+  Object.defineProperty(enemy, 'reviveShieldTurns', { value: 1.5, enumerable: true });
 
   const batch = extractLiveCombatStatObservationsResearch246(statusPayload);
   const byKey = new Map(batch.rosterState.map(row => [row.unitKey, row]));
   const allyStatus = byKey.get('synthetic-actor').statusObservations;
-  assert.deepEqual(allyStatus.map(row => row.field),
-    ['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
-  assert.deepEqual(allyStatus.map(row => row.value), [0, false, 2, 3]);
+  assert.deepEqual(allyStatus.map(row => row.field), [
+    'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+    'reviveShieldAmount', 'reviveShieldTurns'
+  ]);
+  assert.deepEqual(allyStatus.map(row => row.value), [0, false, 2, 3, 2.5, 2]);
   assert.deepEqual(allyStatus.map(row => row.knownness), [
     'observed_numeric_zero', 'observed_boolean_false',
+    'observed_numeric_positive', 'observed_numeric_positive',
     'observed_numeric_positive', 'observed_numeric_positive'
   ]);
   assert.ok(allyStatus.every(row => row.matchId === 90210
@@ -497,13 +504,18 @@ function makePayload(formula, kind = 'attack') {
   const enemyStatus = byKey.get('synthetic-target').statusObservations;
   const statusByField = new Map(enemyStatus.map(row => [row.field, row]));
   assert.deepEqual(enemyStatus.map(row => row.sourceFieldState), [
-    'absent', 'inherited', 'nonempty_string', 'absent'
+    'absent', 'inherited', 'nonempty_string', 'absent',
+    'nonempty_string', 'number_positive'
   ]);
   assert.equal(statusByField.get('poisonTurns').knownness, 'absent');
   assert.equal(statusByField.get('poisoned').knownness, 'inherited');
   assert.equal(statusByField.get('poisoned').value, null);
   assert.equal(statusByField.get('bleedStacks').knownness, 'malformed_numeric_value');
   assert.equal(statusByField.get('bleedStacks').value, null);
+  assert.equal(statusByField.get('reviveShieldAmount').knownness, 'malformed_numeric_value');
+  assert.equal(statusByField.get('reviveShieldAmount').value, null);
+  assert.equal(statusByField.get('reviveShieldTurns').knownness, 'malformed_nonnegative_safe_integer');
+  assert.equal(statusByField.get('reviveShieldTurns').value, null);
   assert.equal(inheritedGetterCalls, 0,
     'R246 must not invoke inherited status accessors');
 }

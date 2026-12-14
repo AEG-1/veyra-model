@@ -237,7 +237,9 @@ const CURRENT_STATUS_FIELDS = Object.freeze([
   { field: 'poisonTurns', valueType: 'nonnegative_safe_integer' },
   { field: 'poisoned', valueType: 'boolean' },
   { field: 'bleedStacks', valueType: 'nonnegative_safe_integer' },
-  { field: 'bleedTurns', valueType: 'nonnegative_safe_integer' }
+  { field: 'bleedTurns', valueType: 'nonnegative_safe_integer' },
+  { field: 'reviveShieldAmount', valueType: 'nonnegative_finite_number' },
+  { field: 'reviveShieldTurns', valueType: 'nonnegative_safe_integer' }
 ]);
 
 const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
@@ -424,7 +426,9 @@ function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLog
   const rawValue = captured.value;
   const typeValid = spec.valueType === 'boolean'
     ? typeof rawValue === 'boolean'
-    : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
+    : spec.valueType === 'nonnegative_finite_number'
+      ? typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0
+      : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
   if (!typeValid) {
     return {
       ...base,
