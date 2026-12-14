@@ -866,6 +866,61 @@ for (const [label, configure, path] of [
   assert.equal(hasCalls, 0, 'skill target ancestry checks must not invoke Proxy has traps');
 }
 
+// The skill-target ancestry walk must fail closed when Proxy reflection
+// itself fails. Neither getPrototypeOf nor inherited descriptor traps may
+// turn an uninspectable target into the client default of enemy.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      throw new Error('target prototype reflection failure');
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'target reflection failure must not invoke Proxy has traps');
+}
+
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  const prototype = new Proxy(Object.getPrototypeOf(skill), {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'target') throw new Error('inherited target descriptor failure');
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  Object.setPrototypeOf(skill, prototype);
+  let hasCalls = 0;
+  payload.me.skills[0] = new Proxy(skill, {
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'reflection_error'
+  );
+  assert.equal(hasCalls, 0, 'descriptor reflection failure must not invoke Proxy has traps');
+}
+
 // Cost/readiness metadata share the same own-data reader. A false-negative
 // Proxy has trap cannot turn an inherited cost into an absent-field zero default.
 for (const [field, inheritedValue] of [
