@@ -5,7 +5,7 @@
 // combat kernel for attacks and insists on explicit token/resource ledgers.
 // It deliberately does not import the legacy 2.9.21 damage or turn simulator.
 
-const { resolveAttack } = __require("src/core/engine.js");
+const { resolveAttack, collectProcResolutionUncertainty } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { isDeepStrictEqual } = __require("src/core/deep_equal.js");
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
@@ -830,34 +830,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           uncertainty.push(`proc probability missing:${proc?.name || 'unnamed'}`);
         }
       }
-      // The core attack kernel reports unknown trigger probabilities, but a
-      // triggered proc can also resolve to an unsupported/underspecified amount
-      // or outcome. Those statuses must block search too; otherwise a sampled
-      // proc could appear to do nothing and be incorrectly undervalued.
-      const unresolvedProcStatuses = new Set([
-        'unknown_frostfire_rate_or_amount',
-        'unknown_shield_rate',
-        'unknown_shield_core_attack_used',
-        'unknown_shield_flat_bonus',
-        'varkhoryn_outcome_required',
-        'mana_shield_refresh_lower_grant_unresolved',
-        'mana_shield_generic_overlap_unresolved',
-        'unsupported_proc_effect',
-        'trigger_eligibility_unknown_no_sample'
-      ]);
-      for (const procResult of result.procs || []) {
-        const status = procResult?.applied?.status;
-        if (unresolvedProcStatuses.has(status)) {
-          uncertainty.push(`proc resolution unresolved:${procResult.name || procResult.effect || 'unnamed'}:${status}`);
-        } else if (status && status !== 'no_frostfire_damage') {
-          // Historical profile lookups can return statuses such as
-          // mixed_unmodelled. Do not assume an unfamiliar result is harmless.
-          const knownNonBlocking = new Set(['resolved', 'applied', 'activated', 'refreshed']);
-          if (!knownNonBlocking.has(status)) {
-            uncertainty.push(`proc resolution status unrecognized:${procResult.name || procResult.effect || 'unnamed'}:${status}`);
-          }
-        }
-      }
+      // The same Engine-owned contract is used by direct deterministic policy
+      // and Native stochastic search; unknown future proc outcomes cannot look
+      // like resolved zero effects in either consumer.
+      uncertainty.push(...collectProcResolutionUncertainty(result.procs));
     } else {
       // Explicit caller resolvers take precedence over built-in partial
       // capture-backed resolvers; callers may supply a more complete native
