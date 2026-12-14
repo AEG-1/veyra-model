@@ -1903,6 +1903,12 @@ function loadStrategicR824ReceiptIssuer() {
   }
 }
 
+function failStrategicR824ReceiptBinding(message) {
+  const error = new Error(message);
+  error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
+  throw error;
+}
+
 function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIdentity) {
   const label = 'multiWorldEvaluation.diagnostics';
   strategicExactKeys(diagnostics, [
@@ -1972,7 +1978,7 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
         || stableSerialize(strategicDecisionCursor(row.decisionCursor,
           label + '.worldProvenance.decisionCursor'))
           !== stableSerialize(decisionPointIdentity.decisionCursor)) {
-      throw new Error(label + ' source world provenance does not bind the active root decision/cursor');
+      failStrategicR824ReceiptBinding(label + ' source world provenance does not bind the active root decision/cursor');
     }
     strategicDigest(row.scenarioSha256, label + '.worldProvenance.scenarioSha256');
     if (row.source === 'synthetic_r173_test_scenario') {
@@ -1981,11 +1987,11 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
           || row.evidenceClass !== 'simulator_assumption'
           || !evidenceRef.startsWith('fixture://')
           || row.scenarioMaterializationIdentity !== null) {
-        throw new Error(label + ' synthetic world provenance must remain explicitly fixture-only without source knownness/materialization');
+        failStrategicR824ReceiptBinding(label + ' synthetic world provenance must remain explicitly fixture-only without source knownness/materialization');
       }
     } else if (row.source === 'opponent_runtime_state_belief_r823') {
       if (row.status !== 'source_world_materialized_for_r173' || knownnessSha256 === null) {
-        throw new Error(label + ' source-backed world provenance lacks an authenticated source-knownness/materialization status');
+        failStrategicR824ReceiptBinding(label + ' source-backed world provenance lacks an authenticated source-knownness/materialization status');
       }
       const materialization = row.scenarioMaterializationIdentity;
       strategicExactKeys(materialization, [
@@ -2001,7 +2007,7 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
           || strategicDigest(materialization.scenarioSha256,
             label + '.worldProvenance.scenarioMaterializationIdentity.scenarioSha256')
             !== row.scenarioSha256) {
-        throw new Error(label + ' scenario materialization identity is not bound to this source world');
+        failStrategicR824ReceiptBinding(label + ' scenario materialization identity is not bound to this source world');
       }
       strategicText(materialization.id, label + '.worldProvenance.scenarioMaterializationIdentity.id');
       strategicText(materialization.version, label + '.worldProvenance.scenarioMaterializationIdentity.version');
@@ -2011,7 +2017,7 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
       throw new TypeError(label + '.worldProvenance source kind is unsupported');
     }
     if (strategicIdentityKey(provider) !== strategicIdentityKey(beliefProviderIdentity)) {
-      throw new Error(label + ' world belief provider differs from the producer-level provider identity');
+      failStrategicR824ReceiptBinding(label + ' world belief provider differs from the producer-level provider identity');
     }
     worldProvenance.set(worldId, Object.freeze({
       source: row.source,
@@ -2207,12 +2213,12 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           || sourceWorldProvenance.evidenceSha256 !== evidenceSha256
           || strategicIdentityKey(sourceWorldProvenance.beliefProviderIdentity)
             !== strategicIdentityKey(belief)) {
-        throw new Error(`worldCells[${index}] evidence/materialization provenance differs from the same R824 producer evaluation`);
+        failStrategicR824ReceiptBinding(`worldCells[${index}] evidence/materialization provenance differs from the same R824 producer evaluation`);
       }
       if (strategicIdentityKey(receiptContext.simulatorIdentity) !== strategicIdentityKey(simulator)
           || strategicIdentityKey(receiptContext.utilityEvaluatorIdentity) !== strategicIdentityKey(evaluator)
           || strategicIdentityKey(receiptContext.beliefProviderIdentity) !== strategicIdentityKey(belief)) {
-        throw new Error(`worldCells[${index}] simulator/evaluator/belief identity differs from the producer evaluation diagnostics`);
+        failStrategicR824ReceiptBinding(`worldCells[${index}] simulator/evaluator/belief identity differs from the producer evaluation diagnostics`);
       }
     }
     if (!Number.isSafeInteger(cell.horizonPlies) || cell.horizonPlies < 2 || cell.horizonPlies > 32) {
@@ -2332,12 +2338,16 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               || receipt.transferability !== 'same_process_capability_only'
               || !Object.isFrozen(receipt)
               || !Object.isFrozen(receipt.rootCandidate)
-              || !Object.isFrozen(receipt.sourceWorldIdentity)
-              || receipt.rolloutConfigurationSha256 !== receiptContext.rolloutConfigurationSha256
+              || !Object.isFrozen(receipt.sourceWorldIdentity)) {
+            failStrategicR824ReceiptBinding(`candidate outcome ${handle} root action/event/source issuance does not bind the active v3 context`);
+          }
+          if (receipt.rolloutConfigurationSha256 !== receiptContext.rolloutConfigurationSha256
               || R173.hashJson(receipt.rolloutConfiguration) !== receiptContext.rolloutConfigurationSha256
               || stableSerialize(receipt.rolloutConfiguration)
-                !== stableSerialize(receiptContext.rolloutConfiguration)
-              || !continuation || typeof continuation !== 'object'
+                !== stableSerialize(receiptContext.rolloutConfiguration)) {
+            failStrategicR824ReceiptBinding(`candidate outcome ${handle} rollout configuration differs from the same R824 producer evaluation`);
+          }
+          if (!continuation || typeof continuation !== 'object'
               || continuation.featureCutoff !== 'pre_action_exclusive'
               || continuation.postDecisionOutcomeIncluded !== false
               || !continuation.observation || typeof continuation.observation !== 'object'
