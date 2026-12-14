@@ -572,7 +572,8 @@ function makeCurrentStatusObservations(unit, identity, matchId, observationBatch
     const valid = field === 'poisoned'
       ? knownness === 'observed_boolean_true' || knownness === 'observed_boolean_false'
       : knownness === 'observed_numeric_zero' || knownness === 'observed_numeric_positive';
-    return {
+    const evidenceRef = 'live-response:' + String(matchId) + ':roster:' + identity.slot + ':status:' + field;
+    const evidence = {
       field,
       value: valid ? value : null,
       knownness,
@@ -582,8 +583,10 @@ function makeCurrentStatusObservations(unit, identity, matchId, observationBatch
       sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
       matchId: String(matchId),
       turnNo: observationBatch.turnNo,
-      observedAtLogId: observationBatch.lastLogId
+      observedAtLogId: observationBatch.lastLogId,
+      evidenceRef
     };
+    return { ...evidence, evidenceSha256: sha256(evidence) };
   });
 }
 
@@ -890,6 +893,9 @@ function buildActorRuntimeState({
   const eligible = [];
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
+  for (const statusObservation of currentStatusObservations) {
+    evidenceRefs.push(statusObservation.evidenceRef);
+  }
   if (currentPrivateProfile.profileEvidenceRevision) evidenceRefs.push('current-roster:' + identity.ref);
   const profileEvidenceRevision = sha256({
     matchId,
@@ -1511,6 +1517,18 @@ function buildOpponentRuntimeStateBelief({
     rosterByKey
   });
   controlledActor.actorSkillInventory = actorSkillInventory;
+  const teammates = rosterUnits
+    .filter(row => row.identity.side === viewerSide && row.identity.ref !== viewer.identity.ref)
+    .sort((a, b) => a.identity.slot.localeCompare(b.identity.slot))
+    .map(({ unit, identity }) => buildActorRuntimeState({
+      unit,
+      identity,
+      actorRole: 'teammate',
+      matchId,
+      observationBatch,
+      batchCursor,
+      rosterByKey
+    }));
   const opponents = rosterUnits
     .filter(row => row.identity.side !== viewerSide)
     .sort((a, b) => a.identity.slot.localeCompare(b.identity.slot))
@@ -1542,6 +1560,7 @@ function buildOpponentRuntimeStateBelief({
       actorId: expectedNativeActorId,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
+      currentStatusObservations: controlledActor.currentStatusObservations,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
       actorSkillInventoryEvidenceRef: actorSkillInventory.evidenceRef || null,
@@ -1565,13 +1584,27 @@ function buildOpponentRuntimeStateBelief({
           evidenceClass: publicState[spec.name].evidenceClass,
           temporalScope: publicState[spec.name].temporalScope,
           sourcePath: publicState[spec.name].sourcePath
-        }))
+        })),
+        status: makeCurrentStatusObservations(unit, identity, matchId, observationBatch)
       };
     }),
+    teammates: teammates.map(unit => ({
+      ref: unit.ref,
+      profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
+      directCombatStatObservations: unit.directCombatStatObservations,
+      currentStatusObservations: unit.currentStatusObservations,
+      exchangeObservations: unit.exchangeObservations.map(row => ({
+        logId: row.logId,
+        role: row.role,
+        decisionEligibility: row.decisionEligibility,
+        evidenceSha256: row.evidenceSha256
+      }))
+    })),
     opponents: opponents.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
+      currentStatusObservations: unit.currentStatusObservations,
       exchangeObservations: unit.exchangeObservations.map(row => ({
         logId: row.logId,
         role: row.role,
@@ -1594,6 +1627,8 @@ function buildOpponentRuntimeStateBelief({
       + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
     controlledActorId: expectedNativeActorId,
+    controlledActorRuntimeState: controlledActor,
+    controlledActorTeammates: teammates,
     controlledActorSide: controlledActor.side,
     controlledActorSlot: controlledActor.slot,
     controlledActorPublicState: controlledActor.publicState,
