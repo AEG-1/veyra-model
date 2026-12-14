@@ -89,6 +89,33 @@ function assertRejectedWithoutOwnerStartMutation(owner, target, expectedReason, 
   assertRejectedWithoutOwnerStartMutation(owner, target, 'missing_own_data', getterCounter);
 }
 
+// Reflection failure from a Proxy must be translated to the same fail-closed
+// contract without falling back to ordinary [[Get]] for witchHuntEnabled.
+{
+  const owner = makeOwner('witch-owner-flag-proxy-reflection-failure');
+  const target = makeTarget('witch-owner-flag-proxy-reflection-failure-target');
+  const getCalls = { count: 0 };
+  const descriptorCalls = { count: 0 };
+  const proxyOwner = new Proxy(owner, {
+    get(targetObject, property, receiver) {
+      if (property === 'witchHuntEnabled') {
+        getCalls.count += 1;
+        throw new Error('Witch Hunt owner flag [[Get]] must not execute');
+      }
+      return Reflect.get(targetObject, property, receiver);
+    },
+    getOwnPropertyDescriptor(targetObject, property) {
+      if (property === 'witchHuntEnabled') {
+        descriptorCalls.count += 1;
+        throw new Error('Witch Hunt owner flag descriptor trap failed');
+      }
+      return Reflect.getOwnPropertyDescriptor(targetObject, property);
+    }
+  });
+  assertRejectedWithoutOwnerStartMutation(proxyOwner, target, 'reflection_failure', getCalls);
+  assert.equal(descriptorCalls.count, 1, 'the failed descriptor lookup must be observed exactly once');
+}
+
 // An own but malformed value remains distinct from missing/accessor state.
 {
   const owner = makeOwner('witch-owner-flag-malformed');
