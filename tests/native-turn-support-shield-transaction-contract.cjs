@@ -1,0 +1,126 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const effects = api.effects;
+
+function makeActor(id, className = 'Paladin') {
+  return effects.makeCombatant({
+    id,
+    side: 'ally',
+    class: className,
+    hp: 1000,
+    maxHP: 1000,
+    shield: 0
+  });
+}
+
+function prepare(actor) {
+  return api.nativeTurnPreparation.createNativeTurnLifecycle()
+    .prepareActorTurn([actor], actor.id);
+}
+
+function makeReadOnlyOwnData(target, field, value = target[field]) {
+  Object.defineProperty(target, field, {
+    configurable: true,
+    enumerable: true,
+    writable: false,
+    value
+  });
+}
+
+function assertPreflightFailureWithoutMutation(actor, field, label) {
+  const originalShield = actor.shield;
+  const originalHp = actor.hp;
+  const originalLayer = structuredClone(actor[field]);
+  const originalDotMarker = actor.dotOwnerStartTicksApplied;
+
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, label);
+    assert.equal(error.reason, 'not_writable');
+    return true;
+  });
+
+  assert.equal(actor.shield, originalShield, label + ': aggregate shield must not be partially expired');
+  assert.deepEqual(actor[field], originalLayer, label + ': source-owned layer must remain unchanged');
+  assert.equal(actor.hp, originalHp, label + ': rejected expiry must not apply owner-start damage');
+  assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker,
+    label + ': rejected expiry must not consume the owner-start phase');
+}
+
+{
+  const actor = makeActor('r526-rg-readonly-layer');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  makeReadOnlyOwnData(actor, 'radiantGuardShieldLayer');
+  assertPreflightFailureWithoutMutation(actor, 'radiantGuardShieldLayer', 'radiantGuardShieldLayer');
+}
+
+{
+  const actor = makeActor('r526-sacred-oath-readonly-layer');
+  effects.applySacredOathShield(actor, { connectedHit: true });
+  makeReadOnlyOwnData(actor, 'sacredOathShieldLayer');
+  assertPreflightFailureWithoutMutation(actor, 'sacredOathShieldLayer', 'sacredOathShieldLayer');
+}
+
+{
+  const actor = makeActor('r526-support-bundle-readonly-layer');
+  effects.applyRadiantGuardSacredOathBundle(actor, { connectedHit: true });
+  makeReadOnlyOwnData(actor, 'radiantGuardSacredOathBundle');
+  assertPreflightFailureWithoutMutation(
+    actor, 'radiantGuardSacredOathBundle', 'radiantGuardSacredOathBundle'
+  );
+}
+
+{
+  const actor = makeActor('r525-divine-barrier-readonly-layer', 'Saint');
+  effects.applyDivineBarrierShieldToRecipients([actor], 100, { applier: actor });
+  makeReadOnlyOwnData(actor, 'divineBarrierLayer');
+  assertPreflightFailureWithoutMutation(actor, 'divineBarrierLayer', 'divineBarrierLayer');
+}
+
+{
+  const applier = makeActor('r525-divine-barrier-teammate-applier', 'Saint');
+  const recipient = makeActor('r525-divine-barrier-teammate-recipient', 'Warrior');
+  effects.applyDivineBarrierShieldToRecipients([recipient], 100, { applier });
+  const layer = recipient.divineBarrierLayer;
+  const originalRemaining = layer.recipientOwnerTurnsRemaining;
+  makeReadOnlyOwnData(layer, 'recipientOwnerTurnsRemaining');
+  const originalShield = recipient.shield;
+  const originalHp = recipient.hp;
+  const originalDotMarker = recipient.dotOwnerStartTicksApplied;
+
+  assert.throws(() => prepare(recipient), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'divineBarrierLayer.recipientOwnerTurnsRemaining');
+    assert.equal(error.reason, 'not_writable');
+    return true;
+  });
+  assert.equal(recipient.shield, originalShield,
+    'a rejected teammate clock advance must preserve the aggregate shield');
+  assert.equal(recipient.divineBarrierLayer, layer,
+    'a rejected teammate clock advance must preserve the source-owned ledger object');
+  assert.equal(layer.recipientOwnerTurnsRemaining, originalRemaining,
+    'a non-writable recipient-relative clock must not be decremented');
+  assert.equal(recipient.hp, originalHp);
+  assert.equal(recipient.dotOwnerStartTicksApplied, originalDotMarker);
+}
+
+{
+  const actor = makeActor('r526-rg-readonly-shield');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  makeReadOnlyOwnData(actor, 'shield');
+  const originalLayer = structuredClone(actor.radiantGuardShieldLayer);
+  const originalShield = actor.shield;
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'shield');
+    assert.equal(error.reason, 'not_writable');
+    return true;
+  });
+  assert.equal(actor.shield, originalShield);
+  assert.deepEqual(actor.radiantGuardShieldLayer, originalLayer,
+    'aggregate destination failure must not clear the source-owned layer');
+}
+
+console.log('Native support-shield owner-start write preflight passed: Radiant Guard, Sacred Oath, composite and both Divine Barrier expiry clocks reject non-writable destinations without partial ledger or aggregate-shield mutation.');
