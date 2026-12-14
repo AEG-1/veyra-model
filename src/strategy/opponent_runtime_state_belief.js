@@ -1024,7 +1024,7 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
         sourcePath: 'R246 roster.slot'
       });
     } else {
-      knownness.position = 'unsupported_roster_slot';
+      markMissing('position', 'unsupported_roster_slot');
     }
 
     for (const [engineField, publicField] of Object.entries(R173_PUBLIC_FIELD_BINDINGS)) {
@@ -1094,7 +1094,13 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
     const poisoned = statusByField.get('poisoned');
     const poisonCounterKnown = Object.prototype.hasOwnProperty.call(partialState, 'poisonTurns');
     const poisonFlagKnown = Object.prototype.hasOwnProperty.call(partialState, 'poisoned');
-    if (poisonCounterKnown && poisonFlagKnown
+    const poisonCounterInvalid = Boolean(poisonTurns && poisonTurns.knownness !== 'absent'
+      && !poisonCounterKnown);
+    const poisonFlagInvalid = Boolean(poisoned && poisoned.knownness !== 'absent'
+      && !poisonFlagKnown);
+    if (poisonCounterInvalid || poisonFlagInvalid) {
+      markMissing('poisonStatus', 'malformed_or_unusable_source_poison_field');
+    } else if (poisonCounterKnown && poisonFlagKnown
         && (partialState.poisonTurns > 0) !== partialState.poisoned) {
       markMissing('poisonStatus', 'contradictory_source_poison_fields');
     } else if (poisonCounterKnown && poisonFlagKnown) {
@@ -1161,11 +1167,28 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
         invalidate('tokensMax', 'incomplete_or_invalid_engine_token_pair');
       }
     }
-    for (const field of ['poisonTurns', 'bleedStacks', 'bleedTurns']) {
-      if (Object.prototype.hasOwnProperty.call(partialState, field)
-          && (!Number.isSafeInteger(partialState[field]) || partialState[field] < 0 || partialState[field] > 20)) {
-        invalidate(field, 'malformed_engine_status_clock_out_of_range');
-      }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'poisonTurns')
+        && (!Number.isSafeInteger(partialState.poisonTurns) || partialState.poisonTurns < 0)) {
+      invalidate('poisonTurns', 'malformed_engine_poison_clock');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'bleedStacks')
+        && (!Number.isInteger(partialState.bleedStacks)
+          || partialState.bleedStacks < 0 || partialState.bleedStacks > 3)) {
+      invalidate('bleedStacks', 'malformed_engine_bleed_stack_count');
+    }
+    if (Object.prototype.hasOwnProperty.call(partialState, 'bleedTurns')
+        && (!Number.isSafeInteger(partialState.bleedTurns) || partialState.bleedTurns < 0)) {
+      invalidate('bleedTurns', 'malformed_engine_bleed_clock');
+    }
+    const bleedStacksKnown = Object.prototype.hasOwnProperty.call(partialState, 'bleedStacks');
+    const bleedTurnsKnown = Object.prototype.hasOwnProperty.call(partialState, 'bleedTurns');
+    if (bleedStacksKnown && bleedTurnsKnown
+        && (partialState.bleedStacks === 0) !== (partialState.bleedTurns === 0)) {
+      markMissing('bleedStatus', 'contradictory_source_bleed_counters');
+    } else if (bleedStacksKnown && bleedTurnsKnown) {
+      knownness.bleedStatus = 'observed_consistent_stack_clock_pair';
+    } else {
+      markMissing('bleedStatus', 'incomplete_or_unusable_source_bleed_pair');
     }
     const className = partialState.class;
     if (className === 'Saint' && !Object.prototype.hasOwnProperty.call(partialState, 'miracleThreadUsed')) {
@@ -1209,7 +1232,8 @@ function buildR173EngineRosterProjection(worldContext, opponents, selectedAltern
       missingFields: uniqueMissing,
       conditionalMissingFields: uniqueConditionalMissing,
       observedStatus: (actor.currentStatusObservations || []).map(item => ({ ...item })),
-      poisonStatusCompatible: !missingFields.includes('poisonStatus')
+      poisonStatusCompatible: !missingFields.includes('poisonStatus'),
+      bleedStatusCompatible: !missingFields.includes('bleedStatus')
     };
   }
 
