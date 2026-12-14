@@ -127,6 +127,31 @@ assert.throws(
   /baseline unit side must be canonical ally or enemy/
 );
 
+const missingActiveApplier = makeBaseline();
+missingActiveApplier[0].partyArmorPenApplierId = null;
+assert.throws(
+  () => buildPartyApHypotheses(missingActiveApplier),
+  /Active Party AP recipient requires a positive buff\/owner-turn clock and a known same-side applier/
+);
+const wrongSideActiveApplier = makeBaseline();
+wrongSideActiveApplier[0].partyArmorPenApplierId = 'enemy-1';
+assert.throws(
+  () => buildPartyApHypotheses(wrongSideActiveApplier),
+  /Active Party AP recipient requires a positive buff\/owner-turn clock and a known same-side applier/
+);
+const orphanedInactiveApplier = makeBaseline();
+orphanedInactiveApplier[2].partyArmorPenApplierId = 'ally-1';
+assert.throws(
+  () => buildPartyApHypotheses(orphanedInactiveApplier),
+  /Inactive Party AP recipient must have an empty applier ledger/
+);
+const inconsistentExpiryClock = makeBaseline();
+inconsistentExpiryClock[0].partyArmorPenTurns = 0;
+assert.throws(
+  () => buildPartyApHypotheses(inconsistentExpiryClock),
+  /Active Party AP recipient requires a positive buff\/owner-turn clock and a known same-side applier/
+);
+
 const accessorBaseline = makeBaseline();
 let baselineGetterCalls = 0;
 Object.defineProperty(accessorBaseline[1], 'side', {
