@@ -447,6 +447,61 @@ for (const [mode, expectedValueType, expectedPrototypeCalls] of [
   assert.equal(hasTrapCalls, 0, 'genuine sparse-hole handling must not invoke Proxy has');
 }
 
+// Array length and own-slot reflection are also captured descriptors. Neither
+// the loop bound nor slot contents may be influenced by Proxy [[Get]] traps.
+{
+  let lengthGetCalls = 0;
+  let slotGetCalls = 0;
+  const target = ['own-data-slot'];
+  const proxy = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'length') {
+        lengthGetCalls += 1;
+        throw new Error('array length [[Get]] must not execute');
+      }
+      if (key === '0') {
+        slotGetCalls += 1;
+        return 'substituted-slot';
+      }
+      return Reflect.get(inner, key, receiver);
+    }
+  });
+  const metadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
+    advanced_effect_json: proxy
+  }, 6);
+  assert.deepEqual(metadata.advancedEffectJson, ['own-data-slot']);
+  assert.equal(lengthGetCalls, 0, 'array loop bound must come from one own length descriptor');
+  assert.equal(slotGetCalls, 0, 'array slot value must come from its own data descriptor');
+}
+
+for (const trappedProperty of ['length', '0']) {
+  let descriptorTrapCalls = 0;
+  const target = ['own-data-slot'];
+  const proxy = new Proxy(target, {
+    getOwnPropertyDescriptor(inner, property) {
+      if (property === trappedProperty) {
+        descriptorTrapCalls += 1;
+        throw new Error('array descriptor reflection unavailable');
+      }
+      return Object.getOwnPropertyDescriptor(inner, property);
+    }
+  });
+  const field = trappedProperty === 'length'
+    ? 'me.skills[7].advanced_effect_json.length'
+    : 'me.skills[7].advanced_effect_json[0]';
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({
+      advanced_effect_json: proxy
+    }, 7),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === field && error.path === field
+      && error.valueType === 'reflection_error',
+    trappedProperty + ': own array descriptor exceptions use the fixed R420 field diagnostic'
+  );
+  assert.equal(descriptorTrapCalls, 1,
+    trappedProperty + ': each failing own descriptor is inspected exactly once');
+}
+
 // Existing primitive conversions remain intact for metadata observations.
 const primitiveMetadata = R420DescriptorMetadata.normalizeDescriptorMetadata({
   rate: '1.25',
