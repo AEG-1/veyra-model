@@ -7,6 +7,7 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Effects = require('../src/core/effects.js');
+const EngineAssumptions = require('../src/core/hypothesis_engine_assumptions.js');
 const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const PartyAp = require('../src/strategy/party_ap_reapplication_hypothesis_provider.js');
@@ -188,6 +189,8 @@ assert.equal(set.coverage.hypothesisGroupCount, 1);
 assert.equal(set.coverage.generatedScenarioCount, 4);
 assert.equal(set.coverage.truncated, false);
 assert.equal(set.coverage.probabilitiesAssigned, false);
+assert.equal(effects.includes('src/strategy/live_hypothesis_decision.js'), false,
+  'core effects must not import the strategy hypothesis scorer');
 assert.deepEqual(set.scenarios.map(row => row.hypothesisTrace[0].optionId), [
   'reject-reapplication',
   'refresh-preserve-source',
@@ -213,6 +216,17 @@ const analysis = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     const policy = LiveHypothesis.resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(scenario);
     assert.ok(PartyAp.PARTY_AP_REAPPLICATION_POLICIES.includes(policy));
     scenariosByPolicy.set(policy, scenario);
+    const issuedAssumptions = EngineAssumptions
+      .readTrustedHypothesisScenarioEngineAssumptions(scenario);
+    assert.equal(issuedAssumptions.partyApReapplicationPolicy, policy);
+    assert.equal(Object.isFrozen(issuedAssumptions), true);
+    assert.equal(
+      EngineAssumptions.readTrustedHypothesisScenarioEngineAssumptions({
+        hypothesisTrace: [{ engineAssumptions: { partyApReapplicationPolicy: policy } }]
+      }),
+      null,
+      'a copied caller-authored scenario cannot read or manufacture an Engine capability'
+    );
     return {
       rankedActions: legalActions.map(action => ({ action, decisionScore: 0.5 }))
     };
