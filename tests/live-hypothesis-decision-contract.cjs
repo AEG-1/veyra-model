@@ -587,4 +587,182 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 }
 
+// Aegis overkill allocation is a typed Engine assumption, never a roster
+// patch and never a probability. It survives into the scenario trace for the
+// hypothesis-only policy consumer.
+{
+  const policySet = LiveHypothesis.buildLiveHypothesisSet({
+    matchId: 7001,
+    turnNo: 4,
+    actorId: 'actor',
+    baselineState,
+    sourceCursor,
+    hypothesisGroups: [{
+      id: 'aegis-redirect-overkill-allocation',
+      rationale: 'The source does not select how excess redirected damage is allocated.',
+      evidenceRefs: ['live-response:7001:log:41'],
+      options: [
+        {
+          id: 'cap',
+          assumption: 'Cap each original share at available HP and discard excess.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+        },
+        {
+          id: 'redistribute',
+          assumption: 'Transfer only excess share to the other participant.',
+          evidenceClass: 'simulator_assumption',
+          patches: [],
+          engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+        }
+      ]
+    }]
+  });
+  assert.equal(policySet.coverage.generatedScenarioCount, 2);
+  assert.equal(policySet.coverage.probabilitiesAssigned, false);
+  assert.deepEqual(policySet.scenarios.map(row =>
+    row.hypothesisTrace[0].engineAssumptions.aegisOverkillPolicy
+  ), [
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ]);
+  assert.equal(policySet.scenarios.every(row => row.hypothesisOnly === true), true);
+  assert.equal(policySet.scenarios.every(row => row.initialState
+    .find(unit => unit.id === 'recipient').hp === 70), true,
+  'Engine assumptions do not patch the observed HP state');
+
+  const invalidPolicies = [
+    { evidenceClass: 'cross_source_inference', engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' } },
+    { evidenceClass: 'simulator_assumption', engineAssumptions: { aegisOverkillPolicy: 'choose_winner' } },
+    { evidenceClass: 'simulator_assumption', engineAssumptions: {
+      aegisOverkillPolicy: 'cap_at_each_participant_hp', recipientPriority: 'protector'
+    } }
+  ];
+  for (const invalid of invalidPolicies) {
+    assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
+      matchId: 7001,
+      turnNo: 4,
+      actorId: 'actor',
+      baselineState,
+      sourceCursor,
+      hypothesisGroups: [{
+        id: 'invalid-aegis-overkill-policy',
+        rationale: 'Invalid Engine assumptions must be rejected before scenario generation.',
+        evidenceRefs: ['live-response:7001:log:41'],
+        options: ['one', 'two'].map(id => ({
+          id,
+          assumption: 'Synthetic option.',
+          patches: [],
+          ...invalid
+        }))
+      }]
+    }), /Engine assumptions/);
+  }
+  // Only the exact scenario object issued by the maintained live scorer may
+  // carry a typed Engine policy into Strategic Move. The policy is extracted
+  // once from the scorer's private trace snapshot, not by rereading a caller
+  // supplied scenario/trace/row in strategic_policy.js.
+  const policyCandidates = [{
+    actionId: 'aegis-overkill-contract-slash',
+    actorId: 'actor',
+    skill: { name: 'Slash' },
+    kind: 'atk',
+    targetId: 'enemy'
+  }];
+  const issuedPolicies = [];
+  let firstIssuedScenario = null;
+  LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: policySet,
+    actorId: 'actor',
+    legalActions: policyCandidates,
+    scoreScenario({ scenario, legalActions: candidates }) {
+      if (firstIssuedScenario == null) firstIssuedScenario = scenario;
+      issuedPolicies.push(
+        LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario)
+      );
+      return { rankedActions: candidates.map(action => ({ action, decisionScore: 1 })) };
+    }
+  });
+  assert.deepEqual(issuedPolicies, [
+    'cap_at_each_participant_hp',
+    'redistribute_overflow_to_other_participant'
+  ], 'the scorer-issued scenario retains the exact typed, unweighted Engine alternative');
+
+  let untrustedReads = 0;
+  const accessorScenario = {};
+  Object.defineProperties(accessorScenario, {
+    hypothesisOnly: {
+      enumerable: true,
+      get() { untrustedReads += 1; throw new Error('scenario getter executed'); }
+    },
+    hypothesisTrace: {
+      enumerable: true,
+      get() { untrustedReads += 1; throw new Error('trace getter executed'); }
+    }
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(accessorScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const proxyScenario = new Proxy({}, {
+    get() { untrustedReads += 1; throw new Error('scenario get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('scenario ownKeys trap executed'); },
+    getOwnPropertyDescriptor() {
+      untrustedReads += 1;
+      throw new Error('scenario descriptor trap executed');
+    }
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(proxyScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const nestedPolicy = {};
+  Object.defineProperty(nestedPolicy, 'aegisOverkillPolicy', {
+    enumerable: true,
+    get() { untrustedReads += 1; throw new Error('Engine assumption getter executed'); }
+  });
+  const nestedRow = new Proxy({
+    engineAssumptions: nestedPolicy,
+    evidenceClass: 'simulator_assumption'
+  }, {
+    get() { untrustedReads += 1; throw new Error('trace row get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('trace row ownKeys trap executed'); }
+  });
+  const nestedTrace = new Proxy([nestedRow], {
+    get() { untrustedReads += 1; throw new Error('trace array get trap executed'); },
+    ownKeys() { untrustedReads += 1; throw new Error('trace array ownKeys trap executed'); }
+  });
+  const forgedNestedScenario = {
+    hypothesisOnly: true,
+    hypothesisTrace: nestedTrace
+  };
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(forgedNestedScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+
+  const inheritedScenario = Object.create({
+    hypothesisOnly: true,
+    hypothesisTrace: [{ evidenceClass: 'simulator_assumption',
+      engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' } }]
+  });
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy(inheritedScenario),
+    /exact scenario issued by the maintained live hypothesis scorer/
+  );
+  assert.throws(
+    () => LiveHypothesis.resolveTrustedHypothesisScenarioAegisOverkillPolicy({
+      ...firstIssuedScenario
+    }),
+    /exact scenario issued by the maintained live hypothesis scorer/,
+    'copying a real trace must not copy its private scenario capability'
+  );
+  assert.equal(untrustedReads, 0,
+    'untrusted scenario, trace, row and Engine-assumption getters/Proxy traps never execute');
+
+}
+
 console.log('Live hypothesis decision contract passed: same verified candidates scored across incomplete live worlds; robust conditional ranking and no authorization.');

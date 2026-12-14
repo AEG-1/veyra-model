@@ -22,7 +22,7 @@ const { readAdvancedResource, applyResourceTransition, snapshotResourceTransitio
 // transaction. Capture-backed Aegis cases split this burst independently of
 // the primary hit: floor(amount / 2) remains on the protected recipient and
 // the remainder is redirected to the live protector.
-function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
+function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverkillPolicy = null } = {}) {
   if (evaded || !target || target.alive !== true || !isPoisonActive(target)) {
     return finalWishBurst(target, { evaded });
   }
@@ -40,9 +40,18 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
     error.code = 'STRATEGY_FINAL_WISH_AEGIS_STATE_INVALID';
     throw error;
   }
+  if (aegisOverkillPolicy !== null
+      && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(aegisOverkillPolicy)) {
+    const error = new TypeError('Final Wish Aegis overkill policy is unsupported');
+    error.code = 'STRATEGY_FINAL_WISH_AEGIS_OVERKILL_POLICY_INVALID';
+    error.aegisOverkillPolicy = aegisOverkillPolicy;
+    throw error;
+  }
   const recipientShare = Math.floor(incomingDamage / 2);
   const protectorShare = incomingDamage - recipientShare;
-  if (recipientShare > target.hp || protectorShare > protector.hp) {
+  const recipientOverflow = Math.max(0, recipientShare - target.hp);
+  const protectorOverflow = Math.max(0, protectorShare - protector.hp);
+  if ((recipientOverflow > 0 || protectorOverflow > 0) && aegisOverkillPolicy === null) {
     const error = new Error('Final Wish Aegis burst would overkill a participant; simultaneous lethal allocation is unresolved');
     error.code = 'STRATEGY_FINAL_WISH_AEGIS_OVERKILL_UNRESOLVED';
     error.incomingDamage = incomingDamage;
@@ -52,17 +61,37 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
     error.protectorHP = protector.hp;
     throw error;
   }
-  // The captured effect carries ignore_shield=1. Preserve that flag on both
-  // shares after interception; it is not converted into a shield-absorbing hit.
-  const recipientResult = applyDamage(target, recipientShare, {
+  // Final Wish carries ignore_shield=1. The hypothesis policies change only
+  // how an over-cap share is allocated; they do not add shield absorption.
+  // Redistribute only to HP that remains after the recipient's initial share;
+  // if both participants are already over cap, neither has spare capacity.
+  const redistribute = aegisOverkillPolicy === 'redistribute_overflow_to_other_participant';
+  const recipientSpareCapacity = Math.max(0, target.hp - recipientShare);
+  const protectorSpareCapacity = Math.max(0, protector.hp - protectorShare);
+  const reallocatedToProtector = redistribute
+    ? Math.min(recipientOverflow, protectorSpareCapacity) : 0;
+  const reallocatedToRecipient = redistribute
+    ? Math.min(protectorOverflow, recipientSpareCapacity) : 0;
+  const recipientAppliedShare = recipientShare
+    - reallocatedToProtector + reallocatedToRecipient;
+  const protectorAppliedShare = protectorShare
+    - reallocatedToRecipient + reallocatedToProtector;
+  const recipientResult = applyDamage(target, recipientAppliedShare, {
     ignoreShield: true, source: 'Final Wish', tag: 'poison_burst'
   });
-  const protectorResult = applyDamage(protector, protectorShare, {
+  const protectorResult = applyDamage(protector, protectorAppliedShare, {
     ignoreShield: true, source: 'Final Wish', tag: 'poison_burst'
   });
+  const dealtTotal = recipientResult.dealt + protectorResult.dealt;
+  const wastedDamage = incomingDamage - dealtTotal;
+  if (wastedDamage < 0 || !Number.isFinite(wastedDamage)) {
+    const error = new Error('Final Wish Aegis burst allocation did not conserve its input');
+    error.code = 'STRATEGY_FINAL_WISH_AEGIS_CONSERVATION_FAILURE';
+    throw error;
+  }
   return {
     triggered: true, source: 'Final Wish', tag: 'poison_burst',
-    input: incomingDamage, blocked: 0, postShieldDamage: recipientShare,
+    input: incomingDamage, blocked: 0, postShieldDamage: recipientAppliedShare,
     dealt: recipientResult.dealt, hpBefore: recipientResult.hpBefore,
     hpAfter: recipientResult.hpAfter, hpDelta: recipientResult.hpDelta,
     killed: recipientResult.killed, revived: recipientResult.revived,
@@ -70,8 +99,12 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
     aegisPostHitDisposition: 'split_recipient_floor_protector_remainder',
     aegisRedirect: {
       incomingDamage, recipientId: String(target.id), protectorId: String(protector.id),
-      recipientShare, protectorShare, recipientResult, protectorResult,
-      blockedTotal: 0, dealtTotal: recipientResult.dealt + protectorResult.dealt,
+      recipientShare, protectorShare, overkillPolicy: aegisOverkillPolicy,
+      recipientOverflow, protectorOverflow,
+      reallocatedToRecipient,
+      reallocatedToProtector,
+      wastedDamage, recipientResult, protectorResult,
+      blockedTotal: 0, dealtTotal,
       ignoreShield: true, reconciled: true
     }
   };
@@ -535,8 +568,15 @@ function snapshotAttackModifiers(modifiers) {
 }
 
 function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new RandomStream(1),
-  eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
+  eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null,
+  resourceTransition = null, riderOutcomes = {}, aegisOverkillPolicy = null }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
+  if (aegisOverkillPolicy !== null
+      && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(aegisOverkillPolicy)) {
+    const error = new TypeError('aegisOverkillPolicy is not a supported hypothesis-only Aegis allocation policy');
+    error.code = 'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID';
+    throw error;
+  }
   procConfig = snapshotStatusProcConfig(procConfig);
   // Snapshot Stun/Oathshield proc inputs as own data properties before the
   // exchange. Accessors and inherited values are not event-time observations.
@@ -1329,7 +1369,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
           previewRecipient, previewProtector, targetDamageInputPreflight,
-          { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce });
+          { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
+            overkillPolicy: aegisOverkillPolicy });
       }
     }
   }
@@ -1591,7 +1632,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   if (riders.postHit === 'final_wish_burst') {
     if (incomingAegis && previewProtector) {
-      finalWishBurstWithAegis(previewDefender, previewProtector, { evaded });
+      finalWishBurstWithAegis(previewDefender, previewProtector, { evaded, aegisOverkillPolicy });
     } else {
       finalWishBurst(previewDefender, { evaded });
     }
@@ -1803,7 +1844,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   let targetEvent;
   if (incomingAegis && !evaded && targetCritDamage > 0) {
     aegisRedirect = applyAegisInterventionRedirect(defender, incomingAegis.protector, targetCritDamage,
-      { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce });
+      { source: attacker.id || 'attacker', ignoreRecipientShield: !!sk.pierce,
+        overkillPolicy: aegisOverkillPolicy });
     targetEvent = { ...aegisRedirect.recipientResult,
       input: aegisRedirect.incomingDamage, blocked: aegisRedirect.blockedTotal, dealt: aegisRedirect.dealtTotal,
       aegisRecipientDealt: aegisRedirect.recipientResult.dealt,
@@ -1929,7 +1971,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Deterministic post-hit skill effects. Each uses its own named ledger entry.
   if (riders.postHit === 'final_wish_burst') {
     riderEvents.push(incomingAegis
-      ? finalWishBurstWithAegis(defender, incomingAegis.protector, { evaded })
+      ? finalWishBurstWithAegis(defender, incomingAegis.protector, { evaded, aegisOverkillPolicy })
       : finalWishBurst(defender, { evaded }));
   }
   if (riders.shieldRate && sk.name !== 'Runebound Slash' && !runicSkillCoGrantCandidate && !evaded && targetEvent.dealt > 0 && attacker.alive) {

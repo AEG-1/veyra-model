@@ -5414,7 +5414,7 @@ async function main() {
     });
     assert.equal(liveResult.status, 'shadow_only');
     assert.equal(liveResult.decision.liveHypothesisAnalysisStatus.status, 'evaluated');
-    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 3);
+    assert.equal(liveResult.decision.liveHypothesisAnalysis.worldCount, 6);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.candidateSetUnchangedAcrossWorlds, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.scenarioCoverage.complete, true);
     assert.equal(liveResult.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.complete, false);

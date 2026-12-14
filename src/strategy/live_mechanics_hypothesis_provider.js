@@ -217,6 +217,36 @@ function buildLiveMechanicsHypothesisSet({
     })
     .filter(Boolean);
 
+  // Redirect/overkill allocation has no source-backed rule. Keep the two
+  // explicit allocation alternatives in the same live Engine hypothesis path
+  // as the observed recipient relation; they are simulator assumptions only.
+  const aegisOverkillEvidenceRefs = [...new Set(
+    [...latestAegisByRecipient.values()].map(row => liveRef(matchId, row.logId))
+  )].sort();
+  const aegisOverkillPolicyGroups = aegisHypothesisGroups.length === 0 ? [] : [{
+    id: 'aegis-redirect-overkill-allocation',
+    rationale: 'The maintained Engine preserves the incoming 50/50 floor/remainder split and rejects when either participant share exceeds available HP. No source evidence selects cap versus overflow redistribution; both are explicit simulator-only alternatives and carry no probability.',
+    evidenceRefs: aegisOverkillEvidenceRefs,
+    options: [
+      {
+        id: 'cap_each_participant_at_available_hp',
+        assumption: 'Simulator assumption: retain each initial half-share and cap that participant at available HP; damage in excess of both participants’ capacities is discarded.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: aegisOverkillEvidenceRefs,
+        patches: [],
+        engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+      },
+      {
+        id: 'redistribute_overflow_to_other_participant',
+        assumption: 'Simulator assumption: retain the initial half-share, then transfer only a participant’s excess share to the other participant; any amount beyond both participants’ remaining HP is discarded.',
+        evidenceClass: 'simulator_assumption',
+        evidenceRefs: aegisOverkillEvidenceRefs,
+        patches: [],
+        engineAssumptions: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+      }
+    ]
+  }];
+
   // R246 status observations describe an application or refresh. The maintained
   // Engine preserves the larger existing clock for both Poison and Bleed, so
   // event duration is not a bound on current remaining state. Keep such rows
@@ -481,7 +511,7 @@ function buildLiveMechanicsHypothesisSet({
       || a.recipientId.localeCompare(b.recipientId)
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups];
+  const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {

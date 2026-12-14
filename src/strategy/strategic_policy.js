@@ -15,6 +15,7 @@ const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCH
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
+const { resolveTrustedHypothesisScenarioAegisOverkillPolicy } = __require("src/strategy/live_hypothesis_decision.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -482,7 +483,7 @@ function settleDeterministicTokenTransition(afterState, ledger) {
   };
 }
 
-function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0) {
+function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, ply = 0, aegisOverkillPolicy = null) {
   const action = normalizeAction(actionInput);
   const tokenContext = prepareDeterministicTokenTransition(roster, action);
   const executionRoster = tokenContext ? tokenContext.executionRoster : roster;
@@ -503,7 +504,8 @@ function resolveDeterministicAction(roster, actionInput, actionResolvers = {}, p
       combatants: executionRoster,
       resourceTransition: action.resourceTransition,
       riderOutcomes: action.riderOutcomes || {},
-      eventKey: action.eventKey
+      eventKey: action.eventKey,
+      aegisOverkillPolicy
     });
     const afterState = preview.afterState.combatants;
     const tokenTransition = settleDeterministicTokenTransition(afterState, tokenContext?.ledger);
@@ -568,7 +570,7 @@ function knownLuckContract(action, roster) {
   };
 }
 
-function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples, seed }) {
+function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples, seed, aegisOverkillPolicy = null }) {
   if (samples <= 0) return { status: 'not_requested', samples: 0, rankingEligible: false };
   const contract = knownLuckContract(action, roster);
   const values = [];
@@ -596,7 +598,8 @@ function sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, 
       procConfig: action.procConfig,
       combatants: scenario,
       resourceTransition: action.resourceTransition,
-      riderOutcomes: action.riderOutcomes || {}
+      riderOutcomes: action.riderOutcomes || {},
+      aegisOverkillPolicy
     });
     settleDeterministicTokenTransition(scenario, tokenContext?.ledger);
     for (const label of result.uncertainty || []) unknown.add(label);
@@ -693,7 +696,7 @@ function branchHistoryTransition({ stage, beforeState, afterState, action, resol
   };
 }
 
-function buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, luckSamples, seed, rootLegalActions = [], rootValueContext = null, publicHistoryBranchProjector = null) {
+function buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, luckSamples, seed, rootLegalActions = [], rootValueContext = null, publicHistoryBranchProjector = null, aegisOverkillPolicy = null) {
   const beforeContext = rootValueContext ?? resolvePublicValueContext(valueContextProvider, roster, {
     stage: 'before_action', action: actionLineItem(action), ply: 0, activeActorId: action.actorId,
     legalActionCount: rootLegalActions.length, legalActions: rootLegalActions, perspectiveSide
@@ -718,7 +721,7 @@ function buildActionReport(roster, perspectiveSide, action, resolved, weights, s
   if (resolved.kind === 'attack') {
     const { preview } = resolved;
     const result = preview.result;
-    const luck = sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples: luckSamples, seed });
+    const luck = sampleLuck({ roster, action, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, valueContextProvider, rootValueContext, publicHistoryBranchProjector, samples: luckSamples, seed, aegisOverkillPolicy });
     const classMatchup = {
       actorClass: resolveCombatClass(actorBefore) || actorBefore.class,
       targetClass: resolveCombatClass(targetBefore) || targetBefore.class,
@@ -1688,7 +1691,7 @@ function searchScheduledContinuation({
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply);
+      const resolved = resolveDeterministicAction(workingRoster, action, actionResolvers, ply, aegisOverkillPolicy);
       const advanced = advance(resolved.afterState, action, resolved, ply, workingSchedulerState);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
         publicHistoryBranchProjector, branchHistoryTransition({
@@ -1771,7 +1774,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
         error.code = 'STRATEGY_NODE_BUDGET_EXCEEDED';
         throw error;
       }
-      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply);
+      const resolved = resolveDeterministicAction(currentRoster, reply, actionResolvers, ply, aegisOverkillPolicy);
       const nextHistoryState = advanceBranchPublicHistoryState(branchHistoryState,
         publicHistoryBranchProjector, branchHistoryTransition({
           stage: 'reply_branch_transition', beforeState: currentRoster,
@@ -1808,6 +1811,9 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
  * shared deterministic kernel. Heal/revive/support kinds require injected,
  * independently validated action resolvers keyed by skill name or action kind.
  */
+function resolveHypothesisAegisOverkillPolicy(hypothesisScenario) {
+  return resolveTrustedHypothesisScenarioAegisOverkillPolicy(hypothesisScenario);
+}
 function chooseStrategicMove({
   state,
   actorId,
@@ -1827,7 +1833,8 @@ function chooseStrategicMove({
   maxPlies = 4,
   nodeBudget = 2500,
   actionValueModel = null,
-  actionFeatureProvider = null
+  actionFeatureProvider = null,
+  hypothesisScenario = null
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
@@ -1855,6 +1862,7 @@ function chooseStrategicMove({
   if (!Number.isInteger(randomSeed)) throw new TypeError('randomSeed must be an integer');
   if (actionValueModel != null && typeof actionFeatureProvider !== 'function') throw new TypeError('actionFeatureProvider is required with actionValueModel');
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
+  const aegisOverkillPolicy = resolveHypothesisAegisOverkillPolicy(hypothesisScenario);
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
   const actorObservableInput = actionValueModel ? buildActorObservableSelectorInput({
@@ -1867,9 +1875,9 @@ function chooseStrategicMove({
   const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   const reports = normalizedActions.map((action, candidateIndex) => {
-    const resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
+    const resolved = resolveDeterministicAction(roster, action, actionResolvers, 0, aegisOverkillPolicy);
     const report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
-      valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector);
+      valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector, aegisOverkillPolicy);
     let search = null;
     let decisionScore = report.deterministic.utilityAfter;
     let decisionBasis = 'deterministic_state_utility';
