@@ -1192,7 +1192,8 @@ function createReviveRecipientStateCoverageR489(projection) {
         || !recipient.reviveShieldTurnsSourceState) {
       incomplete('R489 Revive coverage cannot promote absent, null, malformed or non-JSON-number recipient states');
     }
-    const defeated = ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
+    const defeated = recipient.sameSideAsActor === true
+      && ['boolean_false', 'number_zero'].includes(recipient.aliveSourceState)
       && recipient.hpSourceState === 'number_zero';
     if (defeated && (!['number_zero', 'number_positive'].includes(recipient.reviveShieldAmountSourceState)
         || !['number_zero', 'number_positive'].includes(recipient.reviveShieldTurnsSourceState))) {
@@ -1279,7 +1280,8 @@ function validateReviveRecipientStateCoverage(domain, expected) {
       invalid();
     }
     targetKeys.add(target.targetKey);
-    const defeated = ['boolean_false', 'number_zero'].includes(target.aliveSourceState)
+    const defeated = target.sameSideAsActor === true
+      && ['boolean_false', 'number_zero'].includes(target.aliveSourceState)
       && target.hpSourceState === 'number_zero';
     if (defeated && (!['number_zero', 'number_positive'].includes(target.reviveShieldAmountSourceState)
         || !['number_zero', 'number_positive'].includes(target.reviveShieldTurnsSourceState))) invalid();
