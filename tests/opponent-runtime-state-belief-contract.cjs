@@ -149,7 +149,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.6.0');
+  assert.equal(belief.provider.version, '1.7.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -476,8 +476,27 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
   assert.equal(enemyOne.currentPrivateProfile.loadoutRevision.knownness,
     'not_exposed_in_current_source_contract');
-  assert.equal(enemyOne.latentAlternatives[0].simulatable, true,
-    'the current same-response profile may be simulated without inventing missing channels');
+  assert.equal(enemyOne.latentAlternatives[0].profileComplete, true,
+    'seven current combat-profile operands are complete');
+  assert.equal(enemyOne.engineRosterProjection.schema,
+    'veyra.r173_engine_roster_projection.v1');
+  assert.equal(enemyOne.engineRosterProjection.profileCompleteness.complete, true);
+  assert.equal(enemyOne.engineRosterProjection.engineRosterReady, false,
+    'a complete profile is not a complete R173 combatant while required Engine state is absent');
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('chaosMarks'));
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('oathShieldLayer'));
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('poisonTurns'));
+  assert.equal(enemyOne.engineRosterProjection.valueDefaultsApplied, false);
+  assert.equal(enemyOne.engineRosterProjection.missingFieldsSynthesized, false);
+  assert.equal(enemyOne.latentAlternatives[0].engineRosterReady, false);
+  assert.equal(enemyOne.latentAlternatives[0].simulatable, false,
+    'profile completeness alone must not label the alternative Engine-simulatable');
+  assert.equal(belief.worlds[0].profileComplete, false,
+    'the controlled actor also needs a complete seven-channel profile');
+  assert.equal(belief.worlds[0].engineRosterReady, false);
+  assert.equal(belief.worlds[0].scenarioDecisionReady, false);
+  assert.equal(belief.worlds[0].simulatable, false);
+  assert.equal(belief.worlds[0].worldState.engineRosterProjection.scenarioDecisionReady, false);
 }
 
 {
@@ -657,6 +676,41 @@ function makeBelief(source, options = {}) {
   assert.equal(noLeakFeatures.wprReady, false);
   assert.equal(noLeakFeatures.worldObservations.length, 0,
     'a belief without an exact R558 decision-point identity is not WPR-ready');
+}
+
+{
+  const statusSource = payload();
+  Object.assign(statusSource.teams.ally.players_by_num['1'], {
+    poisonTurns: 0, poisoned: false, bleedStacks: 0, bleedTurns: 0
+  });
+  Object.assign(statusSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 0, poisoned: false, bleedStacks: 2, bleedTurns: 3
+  });
+  const baseline = makeBelief(statusSource);
+  const enemy = baseline.opponents.find(row => row.ref === 'enemy:1');
+  assert.deepEqual(enemy.statusObservations.map(row => row.value), [0, false, 2, 3]);
+  assert.deepEqual(enemy.statusObservations.map(row => row.knownness), [
+    'observed_numeric_zero', 'observed_boolean_false',
+    'observed_numeric_positive', 'observed_numeric_positive'
+  ]);
+  assert.ok(enemy.statusObservations.every(row => row.temporalScope === 'current_same_response_roster'
+    && row.matchId === '7001' && row.turnNo === 7 && row.observedAtLogId === 5));
+  assert.equal(enemy.engineRosterProjection.statusCoverage.complete, true);
+  assert.equal(enemy.engineRosterProjection.engineRosterReady, false,
+    'the remaining native combatant and scheduler fields are still missing');
+  const features = projectOpponentRuntimeStateFeatures(baseline);
+  assert.equal(features.features.some(row => /poison|bleed|statusObservations|engineRoster/.test(row.field)), false,
+    'R246 status provenance must not be added to the public WPR feature projection');
+
+  const changedSource = structuredClone(statusSource);
+  changedSource.teams.enemy.players_by_num['1'].poisonTurns = 2;
+  const changed = makeBelief(changedSource);
+  assert.notEqual(baseline.sourceEvidence.sha256, changed.sourceEvidence.sha256);
+  assert.notEqual(baseline.worlds[0].worldStateSha256, changed.worlds[0].worldStateSha256);
+  assert.equal(baseline.worlds[0].knownnessSha256, changed.worlds[0].knownnessSha256,
+    'a changed observed status value does not change field knownness');
+  assert.equal(changed.opponents.find(row => row.ref === 'enemy:1')
+    .statusObservations.find(row => row.field === 'poisonTurns').value, 2);
 }
 
 {
