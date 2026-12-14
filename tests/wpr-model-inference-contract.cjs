@@ -598,6 +598,55 @@ assert.equal(typeof v7PopulationPrediction.probability, 'number');
 assert.equal(populationV7Evaluator.simulatorTrainingBinding.modelVersion, 7);
 assert.equal(populationV7Evaluator.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
 assert.deepEqual(populationV7Evaluator.simulatorIdentity, simulatorIdentity);
+
+// The R419 evaluation report uses the same verified v7 identity binding as
+// the runtime evaluator. These small synthetic rows test the report contract
+// only; the evaluation remains below its independent-outcome qualification floor.
+const uncalibratedV7Binding = R419.bindWprModelToPopulation({
+  model: boundV7A.model,
+  trainingRollouts: boundV7A.trainingRollouts,
+  domainContract: boundV7A.domain,
+  calibration: null
+});
+const v7EvaluationRows = boundV7A.trainingRollouts.map((row, index) => {
+  const cluster = 'r558-v7-evaluation-cluster-' + String(Math.floor(index / 2)).padStart(2, '0');
+  const initialStateSnapshot = {
+    schema: 'r558.synthetic.training-root.v1',
+    cluster,
+    fixtureVersion: 2
+  };
+  const features = {
+    ...row.features,
+    self_hp_fraction: Math.max(0.05, Math.min(0.95,
+      row.features.self_hp_fraction + (index % 2 ? 0.01 : -0.01)))
+  };
+  return {
+    ...row,
+    initialStateCluster: cluster,
+    initialStateSha256: digest(initialStateSnapshot),
+    initialStateSnapshot,
+    stateFeaturesSha256: digest(features),
+    features
+  };
+});
+const v7PopulationReport = R419.evaluateWprPopulation({
+  boundModel: uncalibratedV7Binding,
+  rollouts: v7EvaluationRows,
+  domainContract: boundV7A.domain,
+  bootstrapReplicates: 200,
+  minimumEvaluationOutcomes: 100,
+  minimumIndependentClusters: 10,
+  minimumClusterBootstrapReplicates: 200
+});
+assert.deepEqual(v7PopulationReport.simulatorIdentity, simulatorIdentity);
+assert.deepEqual(v7PopulationReport.simulatorTrainingBinding, {
+  modelVersion: 7,
+  trainingBoundField: 'full_r173_semantic_identity_v1',
+  exactSimulatorSourceIdentityBoundToTraining: true
+});
+assert.equal(v7PopulationReport.calibration, null);
+assert.equal(v7PopulationReport.gates.populationWprQualified, false,
+  'small synthetic v7 evaluation rows cannot qualify WPR quality');
 assert.throws(() => populationV7Evaluator.evaluate({
   features: { self_hp_fraction: 0.82, opponent_pressure: 0.21 }
 }, {
