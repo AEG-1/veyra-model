@@ -383,7 +383,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
     assert.equal(spanSession(input).coverage.generatedScenarioCount, 6);
     assert.equal(spanSession({
       ...input, turnNo: 5, eventEvidence: otherActorBatch
-    }).coverage.generatedScenarioCount, 3,
+    }).coverage.generatedScenarioCount, 6,
     'another actor-owned action does not advance the protector clock');
     assert.equal(spanSession({
       ...input, turnNo: 6, eventEvidence: protectorActionBatch
