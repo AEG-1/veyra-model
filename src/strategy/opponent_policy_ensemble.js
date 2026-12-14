@@ -1436,8 +1436,6 @@ function runOpponentPolicyEnsemble({
   const continuationReceiptCoverage = {
     expectedReceiptCount: expectedCellCount * point.candidateCount,
     scheduledReceiptCount: selectedPairs.length * point.candidateCount,
-    attemptedReceiptCount: diagnostics.length * point.candidateCount,
-    branchBudgetDeferredReceiptCount: branchBudgetDeferredPairs.length * point.candidateCount,
     completedCellReceiptCount: worldCells.length * point.candidateCount,
     issuedReceiptCount: issuedContinuationReceiptCount,
     unavailableReceiptCount: unavailableContinuationReceiptCount,
