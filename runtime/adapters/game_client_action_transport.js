@@ -1455,14 +1455,14 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   // diagnostic-only, not a complete decision set. Match the stricter
   // forValueObservation() completeActionSet contract: partial materialization
   // remains unresolved at the one-turn boundary.
-  const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates']);
+  const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates', 'legal_candidates_outcome_unresolved']);
   const partialCandidateSkillNames = runtimeDispositions
     .filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
     .map(row => String(row.skillName ?? ''));
   const unresolvedDispositions = runtimeDispositions
     .filter(row => !row || !resolvedDispositionStatuses.has(row.status));
   const malformedTargetCoverage = runtimeDispositions.filter(row => {
-    if (!row || !['legal_candidates', 'partial_candidates'].includes(row.status)) return false;
+    if (!row || !['legal_candidates', 'legal_candidates_outcome_unresolved', 'partial_candidates'].includes(row.status)) return false;
     const coverage = row.targetCoverage;
     if (!coverage || !Array.isArray(coverage.evaluatedUnitIds)
         || !Array.isArray(coverage.eligibleUnitIds) || !Array.isArray(coverage.excludedUnits)) return true;
@@ -1538,7 +1538,7 @@ function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
   const dispositionByName = new Map(dispositions.map(row => [String(row?.skillName ?? ''), row]));
   const inventoryRows = skillNames.map(name => dispositionByName.get(String(name)));
   if (inventoryRows.some(row => !row)) return null;
-  const legalRows = inventoryRows.filter(row => row?.status === 'legal_candidates');
+  const legalRows = inventoryRows.filter(row => ['legal_candidates', 'legal_candidates_outcome_unresolved'].includes(row?.status));
   const excludedRows = inventoryRows.filter(row => row?.status === 'excluded');
   if (legalRows.length + excludedRows.length !== inventoryRows.length || legalRows.length === 0) return null;
 
@@ -1846,6 +1846,36 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
+  if (decision.chosenAction == null) {
+    if (decision.selectionStatus !== 'abstain_unresolved_action_outcomes'
+        || !Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0) {
+      fail('GAME_CLIENT_ENGINE_DECISION_CHOSEN_ACTION_MISSING',
+        'a null strategic choice is only valid for an explicit unresolved-outcome abstention');
+    }
+    // Candidate legality is complete, but at least one outcome could change
+    // the ranking. Preserve the full candidate receipt and abstain before any
+    // chosen-action fingerprint or submission path is considered.
+    return {
+      status: 'shadow_only',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
+      turnNo: turn.turnNo,
+      actorId,
+      actorBattleKey,
+      legalActionCount: legalActions.length,
+      candidateSetCoverage,
+      legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+      selectionStatus: decision.selectionStatus,
+      chosenAction: null,
+      submission: {
+        status: 'disabled',
+        code: PRODUCTION_SUBMISSION_RELEASE_LOCK.code,
+        requestSent: false,
+        releaseLock: PRODUCTION_SUBMISSION_RELEASE_LOCK
+      },
+      decision
+    };
+  }
   let chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
   if (hypothesisAnalysisProvider != null) {
