@@ -62,7 +62,7 @@ assert.equal(set.coverage.generatedScenarioCount, 6);
 assert.equal(set.scenarios.every(row => row.syntheticOnly === false && row.hypothesisOnly), true);
 assert.deepEqual(set.scenarios.map(row => row.initialState.find(unit => unit.id === 'warrior-2').aegisProtections
   .map(link => link.actionsRemaining)),
-[[], [1], [2]]);
+[[], [], [1], [1], [2], [2]]);
 assert.equal(set.scenarios.every(row => row.initialState.find(unit => unit.id === 'warrior-2')
   .aegisProtections.every(link => link.protectorId === 'paladin-1')), true);
 assert.equal(Object.hasOwn(roster[1], 'aegisProtections'), false,
