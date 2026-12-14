@@ -285,9 +285,9 @@ function makeBelief(source, options = {}) {
     .find(row => row.unitRef === 'enemy:1').directCombatStats;
   assert.equal(directKnownness.length, 16);
   assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
-    'number_zero');
+    'observed_numeric');
   assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').sourceFieldState,
-    'number_zero');
+    'observed_numeric');
   assert.equal(directStatEnemy.currentPrivateProfile.channels.petDefenseContribution.knownness,
     'observed_numeric_zero',
     'the detailed current-profile observation retains its precise zero classification');
