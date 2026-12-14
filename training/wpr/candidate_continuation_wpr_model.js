@@ -340,7 +340,7 @@ function selectCandidateContinuationTrainer({
   const fitIds = new Set();
   const candidateScores = candidateFits.map((fit, index) => {
     const label = 'candidateFits[' + index + ']';
-    exactKeys(fit, ['candidateId', 'trainerOptions', 'coefficients'], label);
+    exactKeys(fit, ['candidateId', 'modelFamily', 'featureTransform', 'trainerOptions', 'coefficients'], label);
     if (typeof fit.candidateId !== 'string' || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(fit.candidateId)
         || fitIds.has(fit.candidateId)) {
       fail(label + '.candidateId must be unique stable lowercase text',
