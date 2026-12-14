@@ -5422,8 +5422,8 @@ async function main() {
       .mechanicCoverage.unmodeledMechanics;
     assert.deepEqual(liveUnmodeledMechanics
       .map(row => [row.mechanic, row.recipientId, row.eventLogIds]), [
-      ['Party AP reapplication', 'game-client:ally:2', []],
-      ['Poison', 'game-client:ally:2', [14]]
+      ['Poison', 'game-client:ally:2', [14]],
+      ['Party AP reapplication', 'game-client:ally:1', []]
     ]);
     const partyApCoverageGap = liveUnmodeledMechanics.find(row =>
       row.mechanic === 'Party AP reapplication');
