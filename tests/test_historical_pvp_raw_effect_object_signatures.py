@@ -198,6 +198,97 @@ class RawEffectObjectSignatureTests(unittest.TestCase):
         for name in ("opaque_extra_a", "opaque_extra_b", "private-slot"):
             self.assertNotIn(name, serialized)
 
+    def test_exact_canonical_aegis_label_matches_are_aggregate_only(self):
+        exact_a = {
+            "key": "private-aegis-effect-a",
+            "kind": "private-aegis-kind",
+            "label": "Aegis Intervention",
+            "turns": 2,
+            "value": "private-aegis-value",
+        }
+        exact_b = {
+            "key": "private-aegis-effect-b",
+            "kind": "private-aegis-kind-b",
+            "label": "Aegis Intervention",
+            "turns": 0,
+            "value": 9,
+        }
+        exact_enemy = {
+            "key": "private-enemy-effect",
+            "kind": "private-enemy-kind",
+            "label": "Aegis Intervention",
+            "turns": "opaque",
+            "value": 4,
+        }
+        near_matches = [
+            {"label": "Aegis intervention", "turns": 1},
+            {"label": "Aegis Intervention (protected)", "turns": 1},
+        ]
+        records = [
+            raw_row(
+                ally=side_team({
+                    "private-ally-slot-a": unit([exact_a, exact_b]),
+                    "private-ally-slot-b": unit([exact_a, near_matches[0]]),
+                }),
+                enemy=side_team({
+                    "private-enemy-slot": unit([exact_enemy, near_matches[1]]),
+                }),
+            ),
+            raw_row(
+                ally=side_team({"private-ally-slot-c": unit([near_matches[0]])}),
+                enemy=side_team({}),
+            ),
+        ]
+
+        report = summarize_effect_member_signatures(records, expected_rows=2)
+        evidence = report["focused_exact_label_evidence"]
+        self.assertEqual(report["schema"], "veyra.historical_pvp_raw_effect_object_signatures.v2")
+        self.assertEqual(evidence["filter_field"], "effect.label")
+        self.assertEqual(evidence["match_mode"], "exact_string_equality")
+
+        aegis = evidence["by_skill_alias"]["aegis_intervention"]
+        ally = aegis["ally"]
+        self.assertEqual(ally["effect_object_occurrences"], 3)
+        self.assertEqual(ally["roster_unit_objects_with_match"], 2)
+        self.assertEqual(ally["snapshot_rows_with_match"], 1)
+        self.assertEqual(
+            ally["roster_unit_match_multiplicity"],
+            {"one": 1, "two": 1, "three_or_more": 0},
+        )
+        self.assertEqual(
+            ally["matched_object_turns_source_state_counts"],
+            {"number_positive": 2, "number_zero": 1},
+        )
+
+        enemy = aegis["enemy"]
+        self.assertEqual(enemy["effect_object_occurrences"], 1)
+        self.assertEqual(enemy["roster_unit_objects_with_match"], 1)
+        self.assertEqual(enemy["snapshot_rows_with_match"], 1)
+        self.assertEqual(
+            enemy["roster_unit_match_multiplicity"],
+            {"one": 1, "two": 0, "three_or_more": 0},
+        )
+        self.assertEqual(
+            enemy["matched_object_turns_source_state_counts"],
+            {"nonempty_string": 1},
+        )
+
+        serialized = json.dumps(report, sort_keys=True)
+        for private in (
+            "Aegis Intervention",
+            "private-aegis-effect-a",
+            "private-aegis-kind",
+            "private-aegis-value",
+            "private-enemy-slot",
+            "Aegis intervention",
+            "Aegis Intervention (protected)",
+        ):
+            self.assertNotIn(private, serialized)
+        self.assertTrue(report["scope"]["focused_effect_label_filter_uses_canonical_skill_book_names"])
+        self.assertTrue(report["scope"]["focused_effect_label_matches_are_exact_string_only"])
+        self.assertFalse(report["scope"]["focused_effect_label_values_emitted"])
+        self.assertFalse(report["scope"]["focused_effect_label_match_establishes_effect_identity"])
+
     def test_signature_limit_fails_closed(self):
         records = [
             raw_row(ally=side_team({"slot-a": unit([{"key": "a"}])})),
