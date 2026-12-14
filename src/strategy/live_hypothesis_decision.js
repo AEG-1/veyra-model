@@ -24,42 +24,57 @@ function freezeHypothesisGraph(value, seen = new WeakSet()) {
   return Object.freeze(value);
 }
 
- function aegisOverkillPolicyFromTrustedTrace(trace) {
-   if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
-   const assumptions = [];
-   for (let index = 0; index < trace.length; index += 1) {
-     if (!Object.hasOwn(trace, index)) {
-       throw new TypeError('trusted hypothesis trace must be dense');
-     }
-     const row = trace[index];
-     if (row && typeof row === 'object' && Object.hasOwn(row, 'engineAssumptions')) {
-       assumptions.push(row);
-     }
-   }
-   if (assumptions.length === 0) return null;
-   if (assumptions.length !== 1) {
-     throw new TypeError('a hypothesis scenario may carry at most one Engine assumption record');
-   }
-   const row = assumptions[0];
-   const engineAssumptions = row.engineAssumptions;
-   if (!engineAssumptions || typeof engineAssumptions !== 'object' || Array.isArray(engineAssumptions)
-       || Object.keys(engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
-       || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
-         .includes(engineAssumptions.aegisOverkillPolicy)
-       || row.evidenceClass !== 'simulator_assumption') {
-     throw new TypeError('Aegis overkill Engine assumptions require one supported policy marked simulator_assumption');
-   }
-   return engineAssumptions.aegisOverkillPolicy;
- }
+function engineAssumptionsFromTrustedTrace(trace) {
+  if (!Array.isArray(trace)) throw new TypeError('trusted hypothesis trace must be an array');
+  const result = Object.create(null);
+  for (let index = 0; index < trace.length; index += 1) {
+    if (!Object.hasOwn(trace, index)) throw new TypeError('trusted hypothesis trace must be dense');
+    const row = trace[index];
+    if (!row || typeof row !== 'object' || !Object.hasOwn(row, 'engineAssumptions')) continue;
+    const assumptions = row.engineAssumptions;
+    if (!assumptions || typeof assumptions !== 'object' || Array.isArray(assumptions)
+        || Object.keys(assumptions).length !== 1 || row.evidenceClass !== 'simulator_assumption') {
+      throw new TypeError('each Engine assumption requires one typed simulator_assumption policy');
+    }
+    const key = Object.keys(assumptions)[0];
+    if (Object.hasOwn(result, key)) {
+      throw new TypeError('a hypothesis scenario may carry each Engine policy at most once');
+    }
+    if (key === 'aegisOverkillPolicy') {
+      if (!['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
+        .includes(assumptions[key])) throw new TypeError('Aegis overkill Engine assumption is unsupported');
+    } else if (key === 'partyApReapplicationPolicy') {
+      if (!['refresh_latest', 'replace_latest', 'additive_refresh_latest'].includes(assumptions[key])) {
+        throw new TypeError('Party AP reapplication Engine assumption is unsupported');
+      }
+    } else {
+      throw new TypeError('hypothesis Engine assumption key is unsupported');
+    }
+    result[key] = assumptions[key];
+  }
+  return Object.freeze(result);
+}
 
- function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
-   if (scenario == null) return null;
-   if ((typeof scenario !== 'object' && typeof scenario !== 'function')
-       || !trustedScenarioAegisOverkillPolicy.has(scenario)) {
-     throw new TypeError('Aegis overkill policy requires an exact scenario issued by the maintained live hypothesis scorer');
-   }
-   return trustedScenarioAegisOverkillPolicy.get(scenario);
- }
+function resolveTrustedHypothesisScenarioEngineAssumptions(scenario, label) {
+  if (scenario == null) return Object.freeze(Object.create(null));
+  if ((typeof scenario !== 'object' && typeof scenario !== 'function')
+      || !trustedScenarioAegisOverkillPolicy.has(scenario)) {
+    throw new TypeError(label + ' requires an exact scenario issued by the maintained live hypothesis scorer');
+  }
+  return trustedScenarioAegisOverkillPolicy.get(scenario);
+}
+
+function resolveTrustedHypothesisScenarioAegisOverkillPolicy(scenario) {
+  return resolveTrustedHypothesisScenarioEngineAssumptions(
+    scenario, 'Aegis overkill policy'
+  ).aegisOverkillPolicy ?? null;
+}
+
+function resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(scenario) {
+  return resolveTrustedHypothesisScenarioEngineAssumptions(
+    scenario, 'Party AP reapplication policy'
+  ).partyApReapplicationPolicy ?? null;
+}
 
 function fail(code, message) {
   const error = new Error(message);
@@ -298,13 +313,20 @@ function buildLiveHypothesisSet({
       let engineAssumptions = null;
       if (Object.hasOwn(option, 'engineAssumptions')) {
         record(option.engineAssumptions, 'hypothesis engineAssumptions');
-        if (Object.keys(option.engineAssumptions).sort().join('|') !== 'aegisOverkillPolicy'
-            || option.evidenceClass !== 'simulator_assumption'
-            || !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant']
-              .includes(option.engineAssumptions.aegisOverkillPolicy)) {
-          throw new TypeError('hypothesis Engine assumptions permit only a supported Aegis overkill simulator policy');
+        const assumptionKeys = Object.keys(option.engineAssumptions);
+        if (assumptionKeys.length !== 1 || option.evidenceClass !== 'simulator_assumption') {
+          throw new TypeError('hypothesis Engine assumptions require one typed simulator_assumption policy');
         }
-        engineAssumptions = { aegisOverkillPolicy: option.engineAssumptions.aegisOverkillPolicy };
+        const assumptionKey = assumptionKeys[0];
+        const assumptionValue = option.engineAssumptions[assumptionKey];
+        if ((assumptionKey === 'aegisOverkillPolicy'
+             && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(assumptionValue))
+            || (assumptionKey === 'partyApReapplicationPolicy'
+             && !['refresh_latest', 'replace_latest', 'additive_refresh_latest'].includes(assumptionValue))
+            || !['aegisOverkillPolicy', 'partyApReapplicationPolicy'].includes(assumptionKey)) {
+          throw new TypeError('hypothesis Engine assumption key or policy is unsupported');
+        }
+        engineAssumptions = { [assumptionKey]: assumptionValue };
       }
       for (const patch of option.patches) {
         record(patch, 'hypothesis patch');
@@ -383,7 +405,7 @@ function buildLiveHypothesisSet({
     // before exposing it. The callback scorer must never reconstruct it from
     // caller-editable trace data.
     trustedBuiltScenarioAegisOverkillPolicy.set(
-      scenario, aegisOverkillPolicyFromTrustedTrace(trace)
+      scenario, engineAssumptionsFromTrustedTrace(trace)
     );
     scenarios.push(freezeHypothesisGraph(scenario));
   }
@@ -663,4 +685,4 @@ function scoreLiveCandidatesAcrossHypotheses({
   };
 }
 
-module.exports = { buildLiveHypothesisSet, scoreLiveCandidatesAcrossHypotheses, resolveTrustedHypothesisScenarioAegisOverkillPolicy };
+module.exports = { buildLiveHypothesisSet, scoreLiveCandidatesAcrossHypotheses, resolveTrustedHypothesisScenarioAegisOverkillPolicy, resolveTrustedHypothesisScenarioPartyApReapplicationPolicy };
