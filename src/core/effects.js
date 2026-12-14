@@ -1668,7 +1668,7 @@ function tickFrostfireWhenDue(unit) {
   for (const tick of pendingTicks) {
     const damageEvent = applyDamage(unit, tick.amount, { source: 'Frostfire Bite', tag: 'frostfire_tick' });
     events.push({ ...damageEvent,
-      totalDamage: tick.totalDamage, tickTurnsRemaining: tick.turnsRemaining - 1 });
+      totalDamage: tick.totalDamage, tickTurnsRemaining: tick.turnsRemaining });
   }
 
   // Build the retained list from descriptor-captured rows; avoid Array#filter
