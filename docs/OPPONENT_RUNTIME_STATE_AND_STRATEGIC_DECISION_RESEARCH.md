@@ -65,6 +65,67 @@ WPR is the forecast of match outcome from a declared decision point and informat
 
 Use the current strategic decision benchmark, policy baselines, move-Elo and WPR contracts where appropriate. Extend their scenario dimensions to include state and opponent-policy variation. Keep official Strategic Move Elo admission limited to its existing verified-source requirements; create a clearly separate exploratory/hypothesis benchmark for unverified latent worlds rather than mixing them into a rated/qualified cohort. Historical opponent actions can describe behavior, not optimality.
 
+## Target end-state: one integrated, uncertainty-aware decision model
+
+The finished capability is not two disconnected deliverables where WPR emits a probability and Strategic Move separately applies an unrelated hand-written score. It is one integrated decision system with distinct, independently validated predictive and action-selection components sharing a consistent decision-time state, evidence lineage, world model and uncertainty representation.
+
+The target architecture is a **hybrid model-based decision system**. The architecture below defines required responsibilities and information flow, not a mandate to use one neural network, search algorithm, framework or model family.
+
+### 1. Decision-time state and belief representation
+
+Build one canonical, actor-aware decision snapshot from the exact current observation and permitted history. It contains:
+- The controlled actor's verified current state, available resources, current inventory/loadout and legally available actions, all bound to the current match, side, turn, response cursor and loadout/profile revision.
+- Publicly observable teammate/opponent state and relevant team/match context.
+- Ordered decision-time event/state history sufficient to represent changes, sequences, cooldowns, effects, resources, targets and interaction context—not just a static roster summary.
+- For legitimately hidden opponent state, a structured **belief over alternative actor-specific states**, including equipment/level/affix, pet, skill/passive, resource/effect and other response-relevant dimensions as evidence permits. Preserve per-field knownness, ranges/distributions, source/assumption provenance and uncertainty. A latent opponent build is never written back as observed inventory.
+- Distinct observed, reconstructed, inferred, latent-hypothesis and simulator-assumption channels, plus a strict decision-time cutoff. No post-decision or future information enters the input for that same decision.
+
+The representation must be rich enough for actor-specific and cross-actor interaction effects while preserving the existing public/private boundaries. Where a new private or opponent-belief input is justified, add an independently versioned provider/schema; do not mutate the frozen public R557 contracts.
+
+### 2. Hybrid game/world model
+
+Use the maintained Engine as the authoritative executable mechanics path wherever mechanics are supported and corroborated. Extend it with same-actor runtime reconstruction, coherent hypothesis alternatives for genuinely unresolved inputs, and learned transition or residual models where the evidence demonstrates that deterministic rules alone are insufficient.
+
+The world model must describe consequences over time: action costs, damage/healing/shields, resources, status ownership/timing/expiry, targets, passive/proc interactions, turn scheduling, and later actions/replies. It must carry the provenance/evidence class of every material input and transition. Do not replace known mechanics with a black-box guess; do not pretend an unverified transition is deterministic truth.
+
+### 3. Opponent response and state uncertainty
+
+Maintain multiple versioned, stateful opponent-response policies and plausible opponent-state worlds. Simulate policy responses and multi-turn continuations from the same starting snapshot. Keep the controlled actor's independently verified own-action set fixed across all worlds. Snapshot/restore stateful policies, isolate branches, and record simulator/policy/randomization identities.
+
+Represent uncertainty at the right levels: hidden-state belief, response-policy variation, stochastic game behavior, unresolved mechanics and learned-model uncertainty. Calibrated scenario probabilities may be used for probabilistic aggregation; uncalibrated worlds must remain conditional scenarios and feed robust/range/regret analysis instead of fabricated mixture weights.
+
+### 4. WPR predictive model
+
+The WPR component estimates the declared outcome distribution—win/loss and draw or other supported outcomes—from a precise decision point and information set, at a declared prediction horizon. It uses the shared decision-time representation and relevant sequence/context features. Where supported, it must be capable of producing scenario-conditioned predictions across opponent-state and policy worlds, with uncertainty and provenance.
+
+Define and keep separate:
+- **State WPR:** the outcome forecast at the current decision point before choosing among the available actions.
+- **Action-/continuation-conditioned WPR, if used:** the outcome forecast after a specified candidate action and a declared continuation/world. Its conditioning and target must be explicit; it must not be confused with the state-WPR estimand.
+
+Train, calibrate and validate these targets according to their own data requirements. Calibrated likelihoods are required before marginalizing latent worlds into one unconditional probability. Otherwise expose conditional forecasts/ranges. WPR remains a predictive model, not an action labeler: historical choices and wins do not by themselves identify the optimal action.
+
+### 5. Strategic Move planner and integrated value
+
+Strategic Move must evaluate every verified own candidate over the common opponent-state/policy ensemble and relevant multi-turn continuations. Use the hybrid world model to generate consequences and the calibrated WPR/value estimate as an outcome-aware terminal or continuation signal. The final decision path must therefore actually consume modelled state, opponent responses, rollouts and WPR—not merely display them beside a separate fixed heuristic.
+
+Estimate candidate value from the declared product objective (normally probability/likelihood of winning, with explicit treatment of draws), plus any justified tactical/tempo/resource/survival terms. Those terms must be defined and shown to improve outcome quality rather than allowed to become arbitrary reward proxies that optimize damage while harming match results. Report per-world value/outcome, calibrated aggregate where justified, robust ranking, regret, tactical failure risk, uncertainty and the reasons a candidate wins or loses.
+
+Select among appropriate planning methods—such as bounded lookahead, beam search, Monte Carlo/tree search, dynamic programming, learned action-value models or combinations—through empirical comparisons. Do not lock the product to any one of these by documentation. The final method should allocate compute adaptively to close decisions, high-impact uncertainties and branches likely to change the selected move, while respecting the measured decision-time budget. Abstain or present a conditional/ranged recommendation when no action is robustly preferred.
+
+### 6. Integrated runtime, feedback and exact identity
+
+The live path is: fresh authorized observation → decision-time state/belief snapshot → fixed verified own candidate set → shared world/policy ensemble → candidate rollouts and WPR/value evaluation → uncertainty-aware Strategic Move ranking → independent own-account/own-turn/permission checks → action submission and reconciliation. Opponent actions remain simulation-only.
+
+Training and inference must use matching versioned state, sequence, belief, simulator, WPR, planner and configuration identities as applicable. Store enough sanitized provenance to reproduce why a decision was made. Update beliefs/features from newly received observations only for subsequent decisions. Actual outcomes can support learning under their correct provenance; simulated latent-world outcomes remain separately tagged and cannot silently become observed labels or qualification evidence.
+
+The integrated model is accepted only when the **combined deployed path** improves decision/match outcomes against strong reproducible baselines on leak-safe, untouched supported scenarios, while the state-WPR and Strategic Move components also meet their own independent quality requirements and the complete path meets its declared latency/resource envelope.
+
+### What "best" means—and what remains open to the workers
+
+There is no universally best model class independent of VEYRA's evidence, action space, data volume, game dynamics, latency budget and uncertainty. The team must discover and benchmark the best-performing practical architecture for this problem rather than choose a fashionable model or stop at the easiest one.
+
+Workers must compare credible alternatives for (a) state/sequence/belief representation, (b) predictive WPR/value estimation, (c) opponent and transition modelling, and (d) search/planning. Use leak-safe temporal/grouped splits, strong simple and current-system baselines, ablations, calibration and subgroup/stress tests. Measure prediction, ranking/regret, actual integrated outcomes, robustness to plausible hidden worlds, latency, throughput and resource use. Prefer the architecture on the resulting quality/reliability/coverage/compute Pareto frontier, and document why it is the best supported choice. Where evidence is insufficient to distinguish alternatives, say so and keep the result provisional instead of asserting "optimal" or "state of the art".
+
 ## Model fidelity, scale and optimization are required product work
 
 WPR, Strategic Move and the integrated decision path must be substantive, sufficiently expressive models of the game and the opponent-response process. This is a product requirement, not an optional research idea, polish task or future optimization. The work is not complete merely because a basic predictor, a small search wrapper, a benchmark, or a document exists.
