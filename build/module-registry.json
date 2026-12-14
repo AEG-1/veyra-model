@@ -470,8 +470,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 105414,
-      "sha256": "76b2e9e91e9eb167e01f05558526bd462b21ed159175a37eb079aa507a79d2ee"
+      "bytes": 200697,
+      "sha256": "dd8002a8180a65cc368d88d23e4b821a01fa16e1dd3311bfbfdefd7b55da36e7"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -498,8 +498,8 @@
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 77181,
-      "sha256": "c1af2cfb80f4d89b5dfa2a2ccceebddbea60af215491b470a7fae2ee9a089316",
+      "bytes": 92629,
+      "sha256": "f6010516439f3b18efb41742c985f0288836a763d803b06d085a8936f34f0669",
       "added": true
     },
     {
@@ -558,22 +558,22 @@
       "id": "training/pipeline/engine_learning_pipeline.js",
       "oldId": "src/engine_learning_pipeline.js",
       "type": "js",
-      "bytes": 197144,
-      "sha256": "4a12a9c75c06e764f83018723d8579c514f58344775be6f0dd30f5429e1965e5"
+      "bytes": 200275,
+      "sha256": "9e682fdc1e13d669153252fc10bdb809c2fa57806a52f963622b9618f6e20a9e"
     },
     {
       "id": "training/pipeline/engine_selfplay_learning.js",
       "oldId": "src/engine_selfplay_learning.js",
       "type": "js",
-      "bytes": 78604,
-      "sha256": "53fe9d89491e447e13c05e0511754d0c5c171e791608ef5a99e915322f69a817"
+      "bytes": 83362,
+      "sha256": "fafadfabfab69cc47f51e1410e45ba818c23efa9b162c974a67f9080ea5c52f0"
     },
     {
       "id": "training/pipeline/engine_selfplay_runner.js",
       "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 73979,
-      "sha256": "fdb71c7170f971863d97dfb47eabf7aaeb3fe98bb7dde631dac9ab8479c02059",
+      "bytes": 74749,
+      "sha256": "2af987bdcfe6c6b560fb75a4788a795b4cd049cb3301e1c4f1d50f43f3b9dd21",
       "added": true
     },
     {
@@ -596,8 +596,8 @@
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 123033,
-      "sha256": "2bfa717b5597065c58d13ad55809e932e4ac97f27161b6f49a4a1e13322c086a",
+      "bytes": 132715,
+      "sha256": "7f547a6893fb5800b4434882fab39bf58766712f7c11a5aee5013099c9089878",
       "added": true
     },
     {
