@@ -1,0 +1,494 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+
+const DIGEST = value => String(value).repeat(64);
+const actorId = 'ally-paladin-1';
+
+function fighter(id, side, position, attackEquipment, hp) {
+  const unit = api.effects.makeCombatant({
+    id,
+    side,
+    class: 'Paladin',
+    position,
+    hp,
+    maxHP: Math.max(100, hp),
+    shield: 0,
+    tokens: 100,
+    tokensMax: 100,
+    advancedResourceName: 'Oath',
+    resource: 100,
+    resourceMax: 100,
+    armorPenBuff: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    attackCore: 10000,
+    attackEquipment,
+    petAttackContribution: 0,
+    defenseCore: 5,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  unit.position = position;
+  return unit;
+}
+
+function makeScenario(scenarioId, enemyAttackEquipment, enemyHpOffset) {
+  const initialState = [];
+  const initiativeOrder = [];
+
+  for (let position = 1; position <= 5; position += 1) {
+    const allyId = 'ally-paladin-' + position;
+    const enemyId = 'enemy-paladin-' + position;
+    const allyHp = position <= 2 ? 80 + position * 10 : 0;
+    const enemyHp = position <= 3 ? 100 + position * 10 + enemyHpOffset : 0;
+
+    initialState.push(fighter(allyId, 'ally', position, 0, allyHp));
+    initialState.push(fighter(enemyId, 'enemy', position, enemyAttackEquipment, enemyHp));
+    initiativeOrder.push(allyId, enemyId);
+  }
+
+  return {
+    scenarioId,
+    sourceMatchId: 'r824-synthetic-match-' + scenarioId,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 3000,
+    scenarioStartedAtMs: 110,
+    randomSeed: 82401 + enemyAttackEquipment + enemyHpOffset,
+    initialActorId: actorId,
+    initiativeOrder,
+    initialStateCluster: 'r824-synthetic-cluster',
+    syntheticOnly: true,
+    initialState
+  };
+}
+
+const scenarios = [
+  makeScenario('r824-world-standard', 0, 0),
+  makeScenario('r824-world-heavy-gear', 350, 75)
+];
+const FIXTURE_EVIDENCE =
+  'TEST-ONLY synthetic legal-action envelope; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
+const rootSkill = 'Slash';
+
+function createTestLocalLegalActionsProvider() {
+  const declaredSkillNames = runner.listCatalogAttackSkills('Paladin');
+  const declaredNativeActionNames = runner.listCatalogNativeActionSkills('Paladin');
+  assert.ok(declaredSkillNames.includes(rootSkill));
+
+  const excludedSkills = declaredSkillNames
+    .filter(skillName => skillName !== rootSkill)
+    .map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'test_fixture_inventory_exclusion',
+      reason: 'This test fixture declares Slash as its only simulated attack skill.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+  const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
+    skillName,
+    status: 'excluded',
+    reasonCode: 'test_fixture_native_action_exclusion',
+    reason: 'This test fixture does not declare native support actions.',
+    evidence: FIXTURE_EVIDENCE
+  }));
+
+  return function testLocalLegalActionsProvider(roster, currentActorId, context = {}) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('test fixture received an unknown actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true
+        && unit.side !== actor.side
+        && unit.alive === true
+        && unit.hp > 0)
+      .map(unit => String(unit.id))
+      .sort();
+    const eligibleSet = new Set(eligibleTargetIds);
+    const excludedUnits = roster
+      .filter(unit => !eligibleSet.has(String(unit.id)))
+      .map(unit => ({
+        unitId: String(unit.id),
+        reason: unit.side === actor.side ? 'same_side_not_attackable' : 'defeated_target',
+        evidence: FIXTURE_EVIDENCE
+      }));
+    const actions = eligibleTargetIds.map(targetId => ({
+      actionId: 'r824-test-only:' + context.scenarioId + ':' + currentActorId + ':' + targetId,
+      actorId: String(currentActorId),
+      skill: rootSkill,
+      kind: 'atk',
+      targetId,
+      turnBonus: 1
+    }));
+
+    return {
+      complete: true,
+      evidence: FIXTURE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits,
+        declaredSkillNames,
+        skillNames: [rootSkill],
+        excludedSkills: structuredClone(excludedSkills),
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames: [],
+        excludedNativeActions: structuredClone(excludedNativeActions),
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage: [],
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  };
+}
+
+const legalActionsProvider = createTestLocalLegalActionsProvider();
+const rootProvided = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  actorId,
+  { scenarioId: scenarios[0].scenarioId, phase: 'test_fixture_root_preflight' }
+);
+assert.equal(rootProvided.complete, true);
+assert.equal(rootProvided.evidence, FIXTURE_EVIDENCE);
+assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
+assert.equal(rootProvided.actions.length, 3,
+  'the same exact Slash action is available against each living opposing target');
+const rootCandidates = runner.validateActionSet(
+  scenarios[0].initialState,
+  actorId,
+  rootProvided
+);
+assert.equal(rootCandidates.length, 3);
+assert.ok(rootCandidates.every(action => action.skill === rootSkill));
+assert.ok(rootCandidates.every(action => action.tokenTransition == null));
+const rootState = { combatants: scenarios[0].initialState };
+const decisionCursor = { turnNo: 1, actionIndex: 0, eventOrder: 0 };
+const decisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  decisionCursor
+});
+const beliefProviderIdentity = {
+  id: 'r824-synthetic-world-belief',
+  version: 'v1',
+  configSha256: DIGEST('c'),
+  sourceSha256: DIGEST('d')
+};
+const worlds = scenarios.map((scenario, index) => {
+  const worldId = index === 0
+    ? 'r824-opponent-state-standard' : 'r824-opponent-state-heavy-gear';
+  return {
+    worldId,
+    scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824-opponent-state-world-' + index,
+    evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+  };
+});
+const legalActionProviderIdentity = {
+  id: 'r824-test-local-synthetic-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
+};
+const lowestTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-lowest-health-target',
+  version: 'r376-synthetic-fixture',
+  seed: 82410,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+});
+const highestTargetPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-highest-health-target',
+  version: 'r376-synthetic-fixture',
+  seed: 82411,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_high' }
+});
+
+const result = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256
+});
+
+
+
+assert.equal(result.evaluation.schema,
+  'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+assert.equal(result.evaluation.coverage.gridComplete, true);
+assert.equal(result.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+  result.evaluation.worldCells.length * rootCandidates.length);
+assert.ok(result.evaluation.continuationReceiptCoverage.issuedReceiptCount > 0,
+  'the synthetic R173 scenario must issue at least one real same-process continuation capability');
+const issuedEntries = [];
+for (let cellIndex = 0; cellIndex < result.evaluation.worldCells.length; cellIndex += 1) {
+  const cell = result.evaluation.worldCells[cellIndex];
+  for (let outcomeIndex = 0; outcomeIndex < cell.candidateOutcomes.length; outcomeIndex += 1) {
+    const outcome = cell.candidateOutcomes[outcomeIndex];
+    if (outcome.continuationReceiptStatus === 'issued') {
+      issuedEntries.push({ cellIndex, outcomeIndex, cell, outcome });
+      assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt), true);
+      assert.equal(Object.isFrozen(outcome.continuationReceipt), true);
+    }
+  }
+}
+assert.equal(issuedEntries.length, result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+
+const consumerDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: result
+});
+assert.equal(consumerDecision.multiWorldPlanner.inputEvaluationSchema,
+  'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+assert.equal(consumerDecision.multiWorldPlanner.probabilitiesAssigned, false);
+assert.equal(consumerDecision.multiWorldPlanner.continuationReceiptCoverage.issuedReceiptCount,
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.ok(rootCandidates.some(action => action.actionId === consumerDecision.chosenAction.actionId),
+  'the maintained planner returns one of the exact original caller-supplied legal actions');
+assert.equal(consumerDecision.rankedActions.every(row =>
+  row.search.status === 'consumed_precomputed_multi_world_rollout_cells'), true);
+
+function copyEvaluationPreservingReceiptReferences() {
+  return {
+    ...result.evaluation,
+    worldCells: result.evaluation.worldCells.map(cell => ({
+      ...cell,
+      candidateOutcomes: cell.candidateOutcomes.map(row => ({ ...row }))
+    })),
+    continuationReceiptCoverage: {
+      ...result.evaluation.continuationReceiptCoverage,
+      missingReceiptKeys: result.evaluation.continuationReceiptCoverage.missingReceiptKeys.slice()
+    }
+  };
+}
+function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
+  rootActions = rootCandidates, expectedCodes = ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+    'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']) {
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation,
+    producerDiagnostics: diagnostics,
+    decisionPointIdentity,
+    verifiedRootActions: rootActions
+  }), error => expectedCodes.includes(error.code),
+  'v3 consumer must reject copied, mismatched or incomplete producer receipts');
+}
+
+const originalReceiptEntry = issuedEntries[0];
+const originalReceipt = originalReceiptEntry.outcome.continuationReceipt;
+
+const shallowCopyEvaluation = copyEvaluationPreservingReceiptReferences();
+shallowCopyEvaluation.worldCells[originalReceiptEntry.cellIndex]
+  .candidateOutcomes[originalReceiptEntry.outcomeIndex].continuationReceipt = { ...originalReceipt };
+expectConsumerRejects(shallowCopyEvaluation,
+  result.diagnostics, rootCandidates, ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED']);
+
+const jsonCopyEvaluation = copyEvaluationPreservingReceiptReferences();
+jsonCopyEvaluation.worldCells[originalReceiptEntry.cellIndex]
+  .candidateOutcomes[originalReceiptEntry.outcomeIndex].continuationReceipt =
+    JSON.parse(JSON.stringify(originalReceipt));
+expectConsumerRejects(jsonCopyEvaluation,
+  result.diagnostics, rootCandidates, ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED']);
+
+const tamperedCopyEvaluation = copyEvaluationPreservingReceiptReferences();
+const tamperedReceipt = structuredClone(originalReceipt);
+tamperedReceipt.receiptSha256 = 'f'.repeat(64);
+tamperedCopyEvaluation.worldCells[originalReceiptEntry.cellIndex]
+  .candidateOutcomes[originalReceiptEntry.outcomeIndex].continuationReceipt = tamperedReceipt;
+expectConsumerRejects(tamperedCopyEvaluation,
+  result.diagnostics, rootCandidates, ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED']);
+
+// Reuse an original, genuinely issued capability for a different ordered root
+// candidate. The receipt is still authentic, but its action/candidate binding
+// must not be transferable to another row.
+const actionSwapEvaluation = copyEvaluationPreservingReceiptReferences();
+const sourceCell = actionSwapEvaluation.worldCells[originalReceiptEntry.cellIndex];
+const sourceRow = sourceCell.candidateOutcomes[originalReceiptEntry.outcomeIndex];
+const targetIndex = sourceCell.candidateOutcomes.findIndex(row =>
+  row.candidateHandle !== sourceRow.candidateHandle);
+assert.notEqual(targetIndex, -1);
+const targetRow = sourceCell.candidateOutcomes[targetIndex];
+const targetWasIssued = targetRow.continuationReceiptStatus === 'issued';
+if (targetWasIssued) {
+  const targetReceipt = targetRow.continuationReceipt;
+  targetRow.continuationReceipt = sourceRow.continuationReceipt;
+  sourceRow.continuationReceipt = targetReceipt;
+} else {
+  targetRow.continuationReceipt = sourceRow.continuationReceipt;
+  targetRow.continuationReceiptStatus = 'issued';
+  targetRow.continuationReceiptUnavailableReason = null;
+  const key = JSON.stringify([
+    sourceCell.worldId, sourceCell.opponentPolicyIdentity.id,
+    sourceCell.opponentPolicyIdentity.version, sourceCell.opponentPolicyIdentity.configSha256,
+    targetRow.candidateHandle, targetRow.continuationReceiptUnavailableReason
+  ]);
+  // The original unavailable reason is retained in the producer key, so
+  // remove by candidate index rather than constructing a replacement digest.
+  const originalUnavailable = result.evaluation.worldCells[originalReceiptEntry.cellIndex]
+    .candidateOutcomes[targetIndex].continuationReceiptUnavailableReason;
+  const originalKey = JSON.stringify([
+    sourceCell.worldId, sourceCell.opponentPolicyIdentity.id,
+    sourceCell.opponentPolicyIdentity.version, sourceCell.opponentPolicyIdentity.configSha256,
+    targetRow.candidateHandle, originalUnavailable
+  ]);
+  actionSwapEvaluation.continuationReceiptCoverage.missingReceiptKeys =
+    actionSwapEvaluation.continuationReceiptCoverage.missingReceiptKeys.filter(value => value !== originalKey);
+  actionSwapEvaluation.continuationReceiptCoverage.issuedReceiptCount += 1;
+  actionSwapEvaluation.continuationReceiptCoverage.unavailableReceiptCount -= 1;
+  actionSwapEvaluation.continuationReceiptCoverage.complete =
+    actionSwapEvaluation.continuationReceiptCoverage.issuedReceiptCount
+      === actionSwapEvaluation.continuationReceiptCoverage.expectedReceiptCount;
+  void key;
+}
+expectConsumerRejects(actionSwapEvaluation,
+  result.diagnostics, rootCandidates, ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+
+// A valid receipt from one source world cannot be attached to another world's
+// otherwise identical candidate/policy row.
+const worldEntries = new Map();
+for (const entry of issuedEntries) {
+  const key = JSON.stringify([entry.outcome.candidateHandle,
+    entry.cell.opponentPolicyIdentity.id, entry.cell.opponentPolicyIdentity.version,
+    entry.cell.opponentPolicyIdentity.configSha256]);
+  if (!worldEntries.has(key)) worldEntries.set(key, entry);
+}
+let worldSwap = null;
+for (const entry of issuedEntries) {
+  const alternate = result.evaluation.worldCells.findIndex(cell =>
+    cell.worldId !== entry.cell.worldId
+      && JSON.stringify([cell.opponentPolicyIdentity.id, cell.opponentPolicyIdentity.version,
+        cell.opponentPolicyIdentity.configSha256])
+        === JSON.stringify([entry.cell.opponentPolicyIdentity.id, entry.cell.opponentPolicyIdentity.version,
+          entry.cell.opponentPolicyIdentity.configSha256]));
+  if (alternate < 0) continue;
+  const targetRow = result.evaluation.worldCells[alternate].candidateOutcomes
+    .find(row => row.candidateHandle === entry.outcome.candidateHandle);
+  if (targetRow) {
+    worldSwap = { source: entry, targetCellIndex: alternate, targetRow };
+    break;
+  }
+}
+if (worldSwap) {
+  const changed = copyEvaluationPreservingReceiptReferences();
+  const targetCell = changed.worldCells[worldSwap.targetCellIndex];
+  const target = targetCell.candidateOutcomes.find(row =>
+    row.candidateHandle === worldSwap.source.outcome.candidateHandle);
+  const targetIssued = target.continuationReceiptStatus === 'issued';
+  if (targetIssued) {
+    const sourceTarget = changed.worldCells[worldSwap.source.cellIndex]
+      .candidateOutcomes[worldSwap.source.outcomeIndex];
+    const next = target.continuationReceipt;
+    target.continuationReceipt = sourceTarget.continuationReceipt;
+    sourceTarget.continuationReceipt = next;
+  } else {
+    const previousReason = target.continuationReceiptUnavailableReason;
+    target.continuationReceipt = worldSwap.source.outcome.continuationReceipt;
+    target.continuationReceiptStatus = 'issued';
+    target.continuationReceiptUnavailableReason = null;
+    const previousKey = JSON.stringify([
+      targetCell.worldId, targetCell.opponentPolicyIdentity.id,
+      targetCell.opponentPolicyIdentity.version, targetCell.opponentPolicyIdentity.configSha256,
+      target.candidateHandle, previousReason
+    ]);
+    changed.continuationReceiptCoverage.missingReceiptKeys =
+      changed.continuationReceiptCoverage.missingReceiptKeys.filter(value => value !== previousKey);
+    changed.continuationReceiptCoverage.issuedReceiptCount += 1;
+    changed.continuationReceiptCoverage.unavailableReceiptCount -= 1;
+    changed.continuationReceiptCoverage.complete =
+      changed.continuationReceiptCoverage.issuedReceiptCount
+        === changed.continuationReceiptCoverage.expectedReceiptCount;
+  }
+  expectConsumerRejects(changed, result.diagnostics, rootCandidates,
+    ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+}
+
+// The expected configuration is taken from this producer result, not copied
+// back out of a receipt. A different, internally self-consistent run config
+// cannot be paired with the original capability.
+const alteredRollout = structuredClone(result.diagnostics.rolloutConfiguration);
+alteredRollout.integrationConsumerTestAlteration = true;
+const alteredDiagnostics = {
+  ...result.diagnostics,
+  rolloutConfiguration: alteredRollout,
+  rolloutConfigurationSha256: runner.hashJson(alteredRollout)
+};
+expectConsumerRejects(
+  result.evaluation,
+  alteredDiagnostics,
+  rootCandidates,
+  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']
+);
+
+// The world/evidence/materialization context is part of the producer result.
+// Mutating a cell without changing its corresponding provenance must fail
+// before the capability can be attached to that world.
+const changedEvidence = copyEvaluationPreservingReceiptReferences();
+const evidenceCellIndex = originalReceiptEntry.cellIndex;
+changedEvidence.worldCells[evidenceCellIndex].evidenceRef = 'fixture://other-source-world';
+expectConsumerRejects(changedEvidence, result.diagnostics, rootCandidates,
+  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+
+const changedMaterialization = {
+  ...result.diagnostics,
+  worldProvenance: result.diagnostics.worldProvenance.map((row, index) =>
+    index === 0 ? { ...row, scenarioMaterializationIdentity: {
+      schema: 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1',
+      id: 'caller-authored',
+      version: '1',
+      configSha256: '1'.repeat(64),
+      sourceSha256: '2'.repeat(64),
+      matchId: 'synthetic-match',
+      worldId: row.worldId,
+      inputWorldStateSha256: row.worldStateSha256,
+      scenarioSha256: row.scenarioSha256
+    } } : row)
+};
+expectConsumerRejects(result.evaluation, changedMaterialization, rootCandidates,
+  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+
+const incompleteCoverage = {
+  ...result.evaluation,
+  continuationReceiptCoverage: {
+    ...result.evaluation.continuationReceiptCoverage,
+    issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount + 1
+  }
+};
+assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation: incompleteCoverage,
+  producerDiagnostics: result.diagnostics,
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates
+}), /continuation receipt coverage does not reconcile/,
+'incomplete issued/unavailable coverage must fail before candidate ranking');
+
+console.log('R558 v3 receipt consumer integration passed: authentic R824-issued objects join the maintained planner; copies, swaps, source/rollout substitutions and incomplete coverage fail closed. Synthetic-only evidence; no WPR continuation score or live authorization.');
