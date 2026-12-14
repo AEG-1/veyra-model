@@ -5802,7 +5802,7 @@ async function main() {
           advanced_resource_max: 100,
           advanced_resource_name: 'Grace'
         } : {}),
-        ...(deadTarget && slot === 2 ? deadTargetOverrides : {})
+        ...(deadTarget ? deadTargetOverrides : {})
       };
     }
     const enemies = {};
@@ -5940,7 +5940,9 @@ async function main() {
       hp: 'number_zero',
       alive: 'boolean_false',
       hp_max: 'number_positive',
-      shield: 'number_zero'
+      shield: 'number_zero',
+      reviveShieldAmount: 'absent',
+      reviveShieldTurns: 'absent'
     });
     assert.equal(gameClientState.readNormalizedR244SourceFieldState(responseTarget, 'hp'), 'number_zero',
       'the trusted reader recognizes the exact R244 normalized row');
@@ -6140,17 +6142,45 @@ async function main() {
   assert.equal(currentGetReviveDisposition.legalActionCount, 0);
   assert.equal(currentGetReviveDisposition.targetCandidateCount, 0);
   assert.equal(currentGetReviveDisposition.targetCandidateCountKnown, false);
-  assert.equal(Object.hasOwn(currentGetReviveDisposition, 'reviveRecipientStateProjection'), false,
-    'a complete HP/shield-only projection must not be surfaced as complete Revive coverage');
+  assert.equal(Object.hasOwn(currentGetReviveDisposition, 'reviveRecipientStateProjection'), true,
+    'missing same-response Revive shield fields retain an explicit incomplete projection');
+  assert.equal(currentGetReviveDisposition.reviveRecipientStateProjection.completeness, 'incomplete');
   assert.equal(Object.hasOwn(currentGetReviveDisposition, 'reviveRecipientStateCoverage'), false,
-    'R489 v2 recipient coverage is withheld while the prior Revive clock is unobserved');
+    'R489 recipient coverage is withheld while prior Revive amount/clock state is unobserved');
+  assert.ok(currentGetReviveDisposition.unresolvedInputs.includes('sameSideRoster.reviveShieldAmount'));
+  assert.ok(currentGetReviveDisposition.unresolvedInputs.includes('sameSideRoster.reviveShieldTurns'));
   assert.match(currentGetReviveDisposition.evidence.targetSetEvidence,
-    /prior Revive recipient-owner-turn clock/);
+    /prior Revive shield amount and recipient-owner-turn clock/);
   assert.match(currentGetReviveDisposition.evidence.targetSetEvidence, /not zero/);
 
-  // Malformed source types still produce an incomplete same-response
+  const knownZeroRevive = currentGetReviveCase({
+    reviveShieldAmount: 0, reviveShieldTurns: 0
+  });
+  const knownZeroTarget = knownZero.bridge.roster.find(unit =>
+    knownZero.bridge.nativeIdToBattleKey[unit.id] === 'ally:2');
+  assert.equal(knownZeroTarget.reviveShieldAmount, 0);
+  assert.equal(knownZeroTarget.reviveShieldTurns, 0);
+  assert.equal(knownZeroTarget.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(knownZeroTarget.sourceFieldStates.reviveShieldTurns, 'number_zero');
+  const knownZeroDisposition = knownZero.legalActions._nativeDecisionMetadata.skillDispositionReport
+    .find(row => row.skillName === 'Revive');
+  assert.equal(knownZeroRevive.legalActions.filter(action => action.skill?.name === 'Revive').length, 1,
+    'a defeated same-side target with explicit zero amount and zero prior clock is a complete candidate');
+  assert.equal(knownZeroDisposition.status, 'legal_candidates');
+  assert.equal(knownZeroDisposition.legalActionCount, 1);
+  assert.equal(knownZeroDisposition.reviveRecipientStateProjection.schema,
+    'veyra.current_viewer_r244_revive_recipient_projection.r423.v2');
+  assert.equal(knownZeroDisposition.reviveRecipientStateProjection.completeness, 'complete');
+  assert.equal(knownZeroDisposition.reviveRecipientStateCoverage.schema,
+    'veyra.r489.revive_recipient_state_coverage.v3');
+  assert.equal(knownZeroDisposition.reviveRecipientStateCoverage.targets[0].reviveShieldAmountSourceState,
+    'number_zero');
+  assert.equal(knownZeroDisposition.reviveRecipientStateCoverage.targets[0].reviveShieldTurnsSourceState,
+    'number_zero');
+
+  // Malformed ordinary roster state still produces an incomplete same-response
   // projection, including on NativeActionCatalog's early unresolved path.
-  // They never become legal Revive candidates and cannot produce R489 v2.
+  // It never becomes a legal Revive candidate or R489 recipient receipt.
   const malformedReviveCases = [
     ['missing shield', currentGetReviveCase({}, [2], payload => {
       delete payload.teams.ally.players_by_num['2'].shield;
@@ -6180,19 +6210,31 @@ async function main() {
     assert.throws(() => StageDRunnerR489.createReviveRecipientStateCoverageR489(
       disposition.reviveRecipientStateProjection
     ), error => error && error.code === 'R489_REVIVE_RECIPIENT_PROJECTION_INCOMPLETE',
-    label + ': incomplete provenance must not generate an R489 v2 envelope');
+    label + ': incomplete provenance must not generate an R489 recipient envelope');
   }
 
-  // Even multiple well-typed defeated recipients do not establish that each
-  // recipient's prior Revive owner-turn clock has expired.
-  const multipleDeadRevive = currentGetReviveCase({}, [2, 3]);
-  assert.equal(multipleDeadRevive.legalActions.some(action => action.skill?.name === 'Revive'), false);
+  // Every defeated recipient must carry both same-response Revive fields.
+  // Explicit zero on one target cannot compensate for a missing clock/amount
+  // on another defeated ally.
+  const multipleDeadRevive = currentGetReviveCase({ reviveShieldAmount: 0, reviveShieldTurns: 0 }, [2, 3]);
+  assert.equal(multipleDeadRevive.legalActions.filter(action => action.skill?.name === 'Revive').length, 2,
+    'both defeated allies become candidates only when both prior Revive fields are explicitly observed as zero');
   const multipleDeadDisposition = multipleDeadRevive.legalActions._nativeDecisionMetadata
     .skillDispositionReport.find(row => row.skillName === 'Revive');
-  assert.equal(multipleDeadDisposition.status, 'unresolved');
-  assert.deepEqual(multipleDeadDisposition.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
-  assert.equal(multipleDeadDisposition.targetCandidateCountKnown, false);
-  assert.equal(Object.hasOwn(multipleDeadDisposition, 'reviveRecipientStateCoverage'), false);
+  assert.equal(multipleDeadDisposition.status, 'legal_candidates');
+  assert.equal(multipleDeadDisposition.targetCandidateCount, 2);
+  assert.equal(multipleDeadDisposition.reviveRecipientStateCoverage.schema,
+    'veyra.r489.revive_recipient_state_coverage.v3');
+  const oneMissingDeadRevive = currentGetReviveCase({ reviveShieldAmount: 0, reviveShieldTurns: 0 }, [2, 3], payload => {
+    delete payload.teams.ally.players_by_num['3'].reviveShieldTurns;
+  });
+  const oneMissingDeadDisposition = oneMissingDeadRevive.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(oneMissingDeadRevive.legalActions.some(action => action.skill?.name === 'Revive'), false);
+  assert.equal(oneMissingDeadDisposition.status, 'unresolved');
+  assert.deepEqual(oneMissingDeadDisposition.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  assert.equal(oneMissingDeadDisposition.targetCandidateCountKnown, false);
+  assert.equal(Object.hasOwn(oneMissingDeadDisposition, 'reviveRecipientStateCoverage'), false);
 
   const stringMaxRevive = currentGetReviveCase({ hp_max: '100' });
   const stringMaxReviveDisposition = stringMaxRevive.legalActions._nativeDecisionMetadata
@@ -6203,15 +6245,33 @@ async function main() {
   assert.equal(stringMaxReviveDisposition.reasonCode, 'revive_target_state_unknown');
   assert.ok(stringMaxReviveDisposition.unresolvedInputs.includes('sameSideRoster.maxHP'));
 
-  const shieldedRevive = currentGetReviveCase({ shield: 10 });
+  const shieldedRevive = currentGetReviveCase({
+    shield: 10, reviveShieldAmount: 0, reviveShieldTurns: 0
+  });
   const shieldedReviveDisposition = shieldedRevive.legalActions._nativeDecisionMetadata
     .skillDispositionReport.find(row => row.skillName === 'Revive');
   assert.equal(shieldedRevive.legalActions.some(action => action.skill?.name === 'Revive'), false,
     'a defeated target with an existing aggregate shield cannot be treated as a legal Revive recipient');
   assert.equal(shieldedReviveDisposition.status, 'unresolved');
-  assert.equal(shieldedReviveDisposition.reasonCode, 'target_set_input_unknown');
-  assert.deepEqual(shieldedReviveDisposition.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  assert.equal(shieldedReviveDisposition.reasonCode, 'revive_target_shield_state_unknown');
   assert.equal(shieldedReviveDisposition.legalActionCount, 0);
+
+  const activePriorReviveClock = currentGetReviveCase({
+    reviveShieldAmount: 0, reviveShieldTurns: 1
+  });
+  const activePriorReviveDisposition = activePriorReviveClock.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(activePriorReviveClock.legalActions.some(action => action.skill?.name === 'Revive'), false);
+  assert.equal(activePriorReviveDisposition.reasonCode, 'revive_target_shield_state_unknown');
+  assert.equal(activePriorReviveDisposition.shieldRejections[0].reviveShieldClockState, 'active');
+
+  const activePriorReviveAmount = currentGetReviveCase({
+    reviveShieldAmount: 5, reviveShieldTurns: 0
+  });
+  const activePriorReviveAmountDisposition = activePriorReviveAmount.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(activePriorReviveAmount.legalActions.some(action => action.skill?.name === 'Revive'), false);
+  assert.equal(activePriorReviveAmountDisposition.reasonCode, 'revive_target_shield_state_unknown');
 
   // The attack branch shares the same exact ledger source-type gate as Heal.
   // Use one independently established 5v5 skill/resource pair so the token
