@@ -977,6 +977,8 @@ function prepareWprBeliefProjectionModels({
   let commonOwnPolicy = null;
   let commonPopulation = null;
   let commonFeatureProvider = null;
+  let commonFeatureProviderImplementation = null;
+  let commonFeatureNames = null;
   for (let index = 0; index < modelBundles.length; index++) {
     const bundle = modelBundles[index];
     exactKeys(bundle, [
@@ -996,6 +998,22 @@ function prepareWprBeliefProjectionModels({
       fail('runtime simulator version differs from the R419-trained WPR model version',
         'WPR_RUNTIME_SIMULATOR_MISMATCH');
     }
+    if (typeof bundle.featureProvider !== 'function') {
+      fail('every model bundle must use a featureProvider function',
+        'WPR_RUNTIME_FEATURE_PROVIDER_MISSING');
+    }
+    if (commonFeatureProviderImplementation
+        && bundle.featureProvider !== commonFeatureProviderImplementation) {
+      fail('all opponent-policy WPR models must use one exact runtime feature-provider implementation',
+        'WPR_RUNTIME_FEATURE_PROVIDER_IMPLEMENTATION_MIXED');
+    }
+    commonFeatureProviderImplementation = bundle.featureProvider;
+    const modelFeatureNames = verified.modelIdentity.featureNames;
+    if (commonFeatureNames && !same(commonFeatureNames, modelFeatureNames)) {
+      fail('all opponent-policy WPR models must share one exact feature-name schema',
+        'WPR_RUNTIME_FEATURE_SCHEMA_MIXED');
+    }
+    commonFeatureNames = modelFeatureNames;
     const evaluator = createPopulationBoundWprEvaluator({
       boundModel: bundle.boundModel,
       featureProvider: bundle.featureProvider,
@@ -1049,17 +1067,31 @@ function prepareWprBeliefProjectionModels({
     });
   }
 
+  const featureContext = Object.freeze({
+    populationId: commonPopulation.populationId,
+    matchMode: commonPopulation.matchMode,
+    sourceKind: commonPopulation.sourceKind,
+    labelSource: commonPopulation.labelSource,
+    seedProtocol: commonPopulation.seedProtocol,
+    controllerCounts: commonPopulation.controllerCounts,
+    startingAliveCounts: commonPopulation.startingAliveCounts,
+    teammatePolicyIdentity: commonPopulation.teammatePolicyIdentity
+  });
   return Object.freeze({
     simulator,
     maxWorldPolicyCells,
     bundles: Object.freeze(bundles.map(bundle => Object.freeze(bundle))),
     commonOwnPolicy,
     commonPopulation: Object.freeze(commonPopulation),
-    commonFeatureProvider
+    commonFeatureProvider,
+    commonFeatureProviderImplementation,
+    commonFeatureNames,
+    featureContext
   });
 }
 
 function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
+  featureProjection = immutableSnapshot(featureProjection);
   if (!isRecord(featureProjection)
       || featureProjection.schema !== R558_BELIEF_FEATURE_PROJECTION_SCHEMA
       || featureProjection.decisionPointReady !== true
@@ -1158,9 +1190,9 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     const decisionEligibleFeatures = observation.features.filter(row =>
       !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only'));
     const excludedExchangeFeatureRowCount = observation.features.length - decisionEligibleFeatures.length;
-    const sanitizedObservation = Object.freeze({
+    const sanitizedObservation = immutableSnapshot({
       ...observation,
-      features: Object.freeze(decisionEligibleFeatures)
+      features: decisionEligibleFeatures
     });
     worldRows.push({ observation: sanitizedObservation, worldIdentity, excludedExchangeFeatureRowCount });
   }
@@ -1168,9 +1200,15 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
 
   const predictions = [];
   for (const { observation, worldIdentity } of worldRows) {
+    // The provider implementation and identity are identical for every model,
+    // so extract one immutable feature vector per state world and reuse it
+    // across opponent-policy-specific model weights/calibration.
+    const preparedFeatures = bundles[0].evaluator.extractFeatures(
+      observation, prepared.featureContext
+    );
     for (const bundle of bundles) {
       const contract = bundle.domain.contract;
-      const prediction = bundle.evaluator.evaluate(observation, {
+      const prediction = bundle.evaluator.evaluateWithPreparedFeatures(preparedFeatures, observation, {
         schema: WPR_DECISION_CONTEXT_SCHEMA,
         decisionPointIdentity: point,
         observationCursor: cursor,
