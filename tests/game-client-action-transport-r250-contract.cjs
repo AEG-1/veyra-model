@@ -646,6 +646,19 @@ async function main() {
       'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
       'Promise-returning reader');
   }
+  {
+    let getterCalls = 0;
+    const asyncReaderResult = {
+      complete: true, evidence: 'synthetic source label', skillNames: [],
+      then(resolve) { resolve({ complete: true }); }
+    };
+    assertInventoryReaderBoundaryRejects(
+      asyncReaderResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+      'own-data thenable reader');
+    assert.equal(getterCalls, 0,
+      'own-data thenable classification must not need to invoke its then method');
+  }
 
   // Source capture records me.skills[].id as a string. Missing or malformed
   // identities must fail before R244 can report a complete runtime inventory;

@@ -1264,6 +1264,10 @@ function snapshotRuntimeSkillInventoryDataGraph(value, path = 'runtimeSkillInven
           nodePath + '.' + key + ' must be an own data property; getters/setters are never invoked',
           { path: nodePath + '.' + key });
       }
+      if (key === 'then' && typeof descriptor.value === 'function') {
+        fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+          'runtimeSkillInventoryProvider must return a synchronous own-data result');
+      }
       if (!isArray && descriptor.enumerable !== true) {
         fail('STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_PROPERTY_INVALID',
           nodePath + '.' + key + ' must be enumerable normalized data', { path: nodePath + '.' + key });
