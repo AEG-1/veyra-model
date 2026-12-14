@@ -1955,8 +1955,7 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
     strategicExactKeys(row, [
       'source', 'worldId', 'worldStateSha256', 'knownnessSha256',
       'evidenceClass', 'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity',
-      'decisionPointIdentity', 'decisionCursor', 'scenarioMaterializationIdentity',
-      'scenarioSha256', 'status'
+      'decisionPointIdentity', 'scenarioMaterializationIdentity', 'scenarioSha256', 'status'
     ], label + '.worldProvenance[' + index + ']');
     const worldId = strategicText(row.worldId, label + '.worldProvenance.worldId');
     if (worldProvenance.has(worldId)) {
@@ -1981,8 +1980,8 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
       'rootStateSha256', 'candidateSetSha256', 'candidateCount'
     ], label + '.worldProvenance.decisionPointIdentity');
     if (stableSerialize(sourcePoint) !== stableSerialize(decisionPointIdentity)
-        || stableSerialize(strategicDecisionCursor(row.decisionCursor,
-          label + '.worldProvenance.decisionCursor'))
+        || stableSerialize(strategicDecisionCursor(sourcePoint.decisionCursor,
+          label + '.worldProvenance.decisionPointIdentity.decisionCursor'))
           !== stableSerialize(decisionPointIdentity.decisionCursor)) {
       failStrategicR824ReceiptBinding(label + ' source world provenance does not bind the active root decision/cursor');
     }
@@ -2035,7 +2034,7 @@ function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIden
       evidenceSha256,
       beliefProviderIdentity: Object.freeze(provider),
       decisionPointIdentity: sourcePoint,
-      decisionCursor: row.decisionCursor,
+      decisionCursor: sourcePoint.decisionCursor,
       scenarioMaterializationIdentity: row.scenarioMaterializationIdentity
     }));
   }
