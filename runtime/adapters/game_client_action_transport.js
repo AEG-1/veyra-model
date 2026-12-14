@@ -1821,7 +1821,7 @@ async function runGameClientEngineTurn({
     rootConstruction,
     currentViewerSkillDescriptorBinding,
     gameClientState: payload,
-    gameClientSourceResponseIdentity: descriptorSourceResponseIdentity
+    gameClientSourceResponseIdentity: descriptorSourceResponseIdentity,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
     gameClientLogCursorEvidence: cursorEvidence,
