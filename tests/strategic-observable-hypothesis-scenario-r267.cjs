@@ -1823,7 +1823,9 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     coverage: {
       expectedCellCount: 4,
       completedCellCount: 3,
-      missingCellKeys: ['declared-but-unreported-world-policy-cell'],
+      missingCellKeys: [JSON.stringify([
+        'r558-world-b', 'r558-defensive-policy', '1.0.0', '9'.repeat(64)
+      ])],
       gridComplete: false
     }
   });
