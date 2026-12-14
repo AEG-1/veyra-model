@@ -1189,6 +1189,47 @@ for (const [field, inheritedValue] of [
   assert.deepEqual(calls, { amount: 0, turns: 0 });
 }
 
+// A changing Proxy descriptor must not split R244's source-type proof from
+// the value copied into the Native Engine roster. The native bridge consumes
+// the exact first-read sidecar snapshot and never reflects these fields again.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const descriptorReads = { amount: 0, turns: 0 };
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'reviveShieldAmount') {
+        descriptorReads.amount += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads.amount === 1 ? 0 : 50
+        };
+      }
+      if (key === 'reviveShieldTurns') {
+        descriptorReads.turns += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads.turns === 1 ? 0 : 3
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual(descriptorReads, { amount: 1, turns: 1 },
+    'R244 captures each optional Revive descriptor exactly once');
+  assert.equal(nativeEnemy.reviveShieldAmount, 0,
+    'Native uses the first observed amount, not a later descriptor value');
+  assert.equal(nativeEnemy.reviveShieldTurns, 0,
+    'Native uses the first observed clock, not a later descriptor value');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_zero');
+}
+
 // Malformed own-data values are preserved without coercion so R423 and the
 // native Revive preflight can distinguish them from explicit numeric zero.
 {
