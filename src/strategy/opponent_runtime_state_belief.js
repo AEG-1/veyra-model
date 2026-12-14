@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.7.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.7.0';
+const PROVIDER_VERSION = '1.8.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.8.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -124,6 +124,9 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   engineRosterProjectionSchema: R173_ENGINE_ROSTER_SCHEMA,
   nativeRequiredFields: R173_NATIVE_REQUIRED_FIELDS,
   scenarioDecisionBlockers: R173_SCENARIO_BLOCKERS,
+  nativeRosterComposition: 'controlled_actor_plus_all_same_side_teammates_plus_all_opponents',
+  supportedNativeRosterShapes: Object.freeze(['1v1', '5v5']),
+  rosterReadiness: 'all_observed_roster_actors_must_satisfy_native_required_fields_without_defaults',
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
