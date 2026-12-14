@@ -6327,6 +6327,17 @@ async function main() {
   assert.equal(activePriorReviveAmount.legalActions.some(action => action.skill?.name === 'Revive'), false);
   assert.equal(activePriorReviveAmountDisposition.reasonCode, 'revive_target_shield_state_unknown');
 
+  const malformedPriorReviveAmount = currentGetReviveCase({
+    reviveShieldAmount: '0', reviveShieldTurns: 0
+  });
+  const malformedPriorReviveDisposition = malformedPriorReviveAmount.legalActions._nativeDecisionMetadata
+    .skillDispositionReport.find(row => row.skillName === 'Revive');
+  assert.equal(malformedPriorReviveAmount.legalActions.some(action => action.skill?.name === 'Revive'), false);
+  assert.equal(malformedPriorReviveDisposition.status, 'unresolved');
+  assert.deepEqual(malformedPriorReviveDisposition.unresolvedInputs,
+    ['sameSideRoster.reviveShieldAmount'],
+    'a numeric-looking string is not promoted to an observed zero for prior Revive shield amount');
+
   // The attack branch shares the same exact ledger source-type gate as Heal.
   // Use one independently established 5v5 skill/resource pair so the token
   // provenance result is not hidden behind an unrelated resource blocker.
