@@ -3125,11 +3125,13 @@ async function main() {
     targetTypeOverride: null
   });
   assert.notEqual(unsupportedSupport.result.complete, true,
-    'Support must not become a complete current-viewer target domain without native target semantics');
+    'Support must not become a complete current-viewer target domain without a same-response party target descriptor');
   assert.equal(unsupportedSupport.result.status, 'unresolved');
-  assert.deepEqual(unsupportedSupport.result.unresolvedInputs, ['nativeSkillTargetSemantics']);
+  assert.deepEqual(unsupportedSupport.result.unresolvedInputs, [
+    'me.skills.target=null', 'nativeSkillKindToRuntimeTargetMapping'
+  ]);
   assert.equal(Object.hasOwn(unsupportedSupport.result, 'targets'), false,
-    'unsupported Support must not be represented as an empty complete target list');
+    'a Support descriptor without the exact party target type must not be represented as a complete target list');
 
   const unsupportedAegis = makeTargetDomainFixture({
     skillKind: 'atk',
