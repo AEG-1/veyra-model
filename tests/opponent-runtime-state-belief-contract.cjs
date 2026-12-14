@@ -713,7 +713,7 @@ function makeBelief(source, options = {}) {
   assert.equal(baseline.worlds[0].knownnessSha256, changed.worlds[0].knownnessSha256,
     'a changed observed status value does not change field knownness');
   assert.equal(changed.opponents.find(row => row.ref === 'enemy:1')
-    .statusObservations.find(row => row.field === 'poisonTurns').value, 2);
+    .statusObservations.find(row => row.field === 'poisonTurns').value, 4);
 
   const legacyOnlySource = payload();
   const legacyOnlyEnemy = legacyOnlySource.teams.enemy.players_by_num['1'];
@@ -787,7 +787,51 @@ function makeBelief(source, options = {}) {
     .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
   assert.ok(malformedBleed.missingRequiredFields.includes('bleedStatus'));
   assert.equal(malformedBleed.statusCoverage.bleedStatus.knownness,
-    'malformed_numeric_string_or_text');
+    'malformed_numeric_value');
+
+  const inheritedPoisonSource = payload();
+  const inheritedPoisonEnemy = inheritedPoisonSource.teams.enemy.players_by_num['1'];
+  Object.assign(inheritedPoisonEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(inheritedPoisonEnemy));
+  Object.defineProperty(inheritedPrototype, 'poisonTurns', {
+    value: 9, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(inheritedPoisonEnemy, inheritedPrototype);
+  const inheritedPoison = makeBelief(inheritedPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.deepEqual(inheritedPoison.engineStatusFields, {
+    poisoned: true, bleedStacks: 1, bleedTurns: 2
+  }, 'inherited Poison counters are ignored as non-own Engine inputs');
+  assert.equal(inheritedPoison.statusCoverage.poisonStatus.knownness,
+    'observed_legacy_boolean');
+
+  let poisonGetterCalls = 0;
+  const accessorPoisonSource = payload();
+  const accessorPoisonEnemy = accessorPoisonSource.teams.enemy.players_by_num['1'];
+  Object.assign(accessorPoisonEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
+  Object.defineProperty(accessorPoisonEnemy, 'poisonTurns', {
+    enumerable: true, configurable: true,
+    get() { poisonGetterCalls += 1; return 9; }
+  });
+  const accessorPoison = makeBelief(accessorPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(poisonGetterCalls, 0, 'R246 descriptor inspection must never invoke status accessors');
+  assert.equal(accessorPoison.statusCoverage.poisonStatus.knownness,
+    'malformed_or_unusable_source_poison_field');
+  assert.equal(accessorPoison.missingRequiredFields.includes('poisonStatus'), true);
+
+  let bleedGetterCalls = 0;
+  const accessorBleedSource = payload();
+  const accessorBleedEnemy = accessorBleedSource.teams.enemy.players_by_num['1'];
+  Object.assign(accessorBleedEnemy, { poisonTurns: 1, poisoned: true, bleedStacks: 1 });
+  Object.defineProperty(accessorBleedEnemy, 'bleedTurns', {
+    enumerable: true, configurable: true,
+    get() { bleedGetterCalls += 1; return 2; }
+  });
+  const accessorBleed = makeBelief(accessorBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(bleedGetterCalls, 0, 'R246 descriptor inspection must never invoke status accessors');
+  assert.equal(accessorBleed.missingRequiredFields.includes('bleedStatus'), true);
 }
 
 {
