@@ -1009,8 +1009,9 @@ for (const configure of [
     assert.equal(builderCalls, 0, 'the session may not ask the decision builder to score an incomplete recipient subset');
   }
 
-// Poison/Bleed/Burn refresh and Judgment Seal source-death uncertainty must not
-// erase independent Aegis alternatives, but they must withhold a worst-case recommendation.
+// Poison/Bleed/Burn refresh and the Judgment Seal candidate-application
+// event must not erase independent Aegis alternatives, but they withhold a
+// worst-case recommendation until each missing lifecycle rule is sourced.
 {
   const combinedEvidence = {
     ...eventEvidence,
@@ -1020,13 +1021,15 @@ for (const configure of [
       { logId: 42, kind: 'status', hasDetails: true, hasFormula: true },
       { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
       { logId: 44, kind: 'status', hasDetails: true, hasFormula: true },
-      { logId: 45, kind: 'status', hasDetails: true, hasFormula: true }
+      { logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }
     ],
     effectObservations: [
       { ...poisonObservation, logId: 42 },
       { ...bleedObservation, logId: 43 },
-      { ...burnObservation, logId: 44 },
-      { ...judgmentSealObservation, logId: 45 }
+      { ...burnObservation, logId: 44 }
+    ],
+    attackObservations: [
+      { ...judgmentSealAttackObservation, logId: 45 }
     ]
   };
   const combined = buildLiveMechanicsHypothesisSet({
@@ -1042,7 +1045,7 @@ for (const configure of [
   ]), [
     ['Bleed', 'warrior-2', 'unbounded_application_or_refresh_clock', [43]],
     ['Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [44]],
-    ['Judgment Seal', 'warrior-2', 'source_owned_clock_and_applier_death_lifetime_unresolved', [45]],
+    ['Judgment Seal', 'warrior-2', 'application_and_source_owned_clock_unresolved', [45]],
     ['Poison', 'warrior-2', 'unbounded_application_or_refresh_clock', [42]]
   ]);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:42'), true);
