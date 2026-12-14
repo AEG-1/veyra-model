@@ -397,7 +397,11 @@ function scoreLiveCandidatesAcrossHypotheses({
   }]));
   const outcomeUnresolvedByKey = new Map();
   legalActions.forEach((action, index) => {
-    if (action?.outcomeStatus !== 'unresolved') return;
+    const outcomeStatus = action?.outcomeStatus;
+    if (outcomeStatus == null) return;
+    if (outcomeStatus !== 'unresolved') {
+      throw new TypeError('legal action has an unsupported outcome status');
+    }
     const inputs = action.outcomeUnresolvedInputs;
     if (typeof action.outcomeReasonCode !== 'string' || !action.outcomeReasonCode.trim()
         || !Array.isArray(inputs) || inputs.length === 0
@@ -410,6 +414,10 @@ function scoreLiveCandidatesAcrossHypotheses({
       unresolvedInputs: inputs.slice()
     });
   });
+  const scoreableCandidateKeys = candidateKeys.filter(key => !outcomeUnresolvedByKey.has(key));
+  const scoreableCandidateKeySet = new Set(scoreableCandidateKeys);
+  const scoreableActions = legalActions.filter((action, index) =>
+    !outcomeUnresolvedByKey.has(candidateKeys[index]));
   const baselineIdentity = rosterIdentity(hypothesisSet.scenarios[0].initialState);
   const baselineActor = baselineIdentity.find(unit => unit.id === actorId);
   if (!baselineActor) throw new TypeError('current actor is absent from the hypothesis baseline');
@@ -420,9 +428,16 @@ function scoreLiveCandidatesAcrossHypotheses({
     if (stableJson(identity) !== stableJson(baselineIdentity)) {
       fail('LIVE_HYPOTHESIS_ACTOR_IDENTITY_MISMATCH', 'live hypothesis worlds cannot change actor identity, side or roster position');
     }
+    if (scoreableCandidateKeys.length === 0) {
+      // Preserve the complete candidate identity set in the result, but do
+      // not invoke any generic scorer when every legal action lacks outcome
+      // mechanics. A no-op score call would still cross the safety boundary.
+      worldBestHandles.push(null);
+      continue;
+    }
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
-      legalActions: clone(legalActions),
+      legalActions: clone(scoreableActions),
       scenario: Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: clone(scenario.hypothesisTrace || []),
@@ -434,8 +449,8 @@ function scoreLiveCandidatesAcrossHypotheses({
       throw new TypeError('live hypothesis scoreScenario must be synchronous');
     }
     if (!result || !Array.isArray(result.rankedActions)
-        || result.rankedActions.length !== candidateKeys.length) {
-      throw new TypeError('live hypothesis world did not score the complete current candidate set');
+        || result.rankedActions.length !== scoreableCandidateKeys.length) {
+      throw new TypeError('live hypothesis world did not score the complete outcome-resolvable candidate set');
     }
     const seen = new Set();
     const rows = result.rankedActions.map(row => {
@@ -443,27 +458,19 @@ function scoreLiveCandidatesAcrossHypotheses({
         throw new TypeError('live hypothesis world returned a malformed candidate score row');
       }
       const key = candidateIdentity(row.action);
-      if (!candidateByKey.has(key) || seen.has(key)) {
-        throw new TypeError('live hypothesis world changed the current legal candidate set');
+      if (!scoreableCandidateKeySet.has(key) || seen.has(key)) {
+        throw new TypeError('live hypothesis world changed the outcome-resolvable candidate set');
       }
       seen.add(key);
-      if (outcomeUnresolvedByKey.has(key)) {
-        if (row.decisionScore !== null || row.decisionBasis !== 'unresolved_action_outcome'
-            || row.outcomeStatus !== 'unresolved') {
-          throw new TypeError('live hypothesis world attempted to score a candidate with unresolved outcome mechanics');
-        }
-        return { key, score: null, outcomeUnresolved: true };
-      }
       if (!Number.isFinite(row.decisionScore)) {
         throw new TypeError('live hypothesis world returned an invalid candidate score');
       }
-      return { key, score: row.decisionScore, outcomeUnresolved: false };
+      return { key, score: row.decisionScore };
     });
-    if (seen.size !== candidateKeys.length) {
-      throw new TypeError('live hypothesis world omitted a current legal candidate');
+    if (seen.size !== scoreableCandidateKeys.length) {
+      throw new TypeError('live hypothesis world did not score the complete outcome-resolvable candidate set');
     }
-    const scoredRows = rows.filter(row => !row.outcomeUnresolved)
-      .sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
+    const scoredRows = rows.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
     const bestScore = scoredRows[0]?.score ?? null;
     const bestRows = bestScore == null ? [] : scoredRows.filter(row => row.score === bestScore);
     worldBestHandles.push(bestRows.length === 1 ? candidateByKey.get(bestRows[0].key).handle : null);

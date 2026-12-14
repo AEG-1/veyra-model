@@ -217,7 +217,7 @@ assert.deepEqual(assessment, {
       return { rankedActions: worldActions.slice(0, scenario.hypothesisTrace[0].optionId === 'recipient-a' ? 2 : 1)
         .map((action, index) => ({ action, decisionScore: 1 - index })) };
     }
-  }), /complete current candidate set/,
+  }), /complete outcome-resolvable candidate set/,
   'a scenario may not silently remove candidates from the verified live set');
 
   assert.throws(() => scoreLiveCandidatesAcrossHypotheses({

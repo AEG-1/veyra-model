@@ -107,6 +107,98 @@ assert.equal(ranking.recommendation.candidateHandle, 'candidate:1',
 assert.equal(ranking.recommendation.liveSubmissionAuthorized, false);
 assert.equal(ranking.liveSubmissionAuthorized, false);
 
+// Direct-consumer boundary: unresolved legal candidates remain in the
+// published identity set, but never cross the policy scorer callback.
+{
+  const healAction = {
+    actionId: 'heal-unknown-outcome',
+    actorId: 'actor',
+    skill: { name: 'Heal' },
+    kind: 'heal',
+    targetId: 'recipient',
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'heal_multiplier_incomplete',
+    outcomeUnresolvedInputs: ['eventTimeHealMultiplier']
+  };
+  const mixedActions = [...legalActions, healAction];
+  let mixedWorldCalls = 0;
+  const mixedRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: mixedActions,
+    scoreScenario({ legalActions: candidates }) {
+      mixedWorldCalls += 1;
+      assert.deepEqual(candidates, legalActions,
+        'the direct scorer receives only outcome-resolvable actions, excluding Heal');
+      assert.equal(candidates.some(action => action.kind === 'heal'), false);
+      return {
+        rankedActions: candidates.map((action, index) => ({
+          action,
+          decisionScore: index === 0 ? 0.6 : 0.3
+        }))
+      };
+    }
+  });
+  assert.equal(mixedWorldCalls, set.scenarios.length);
+  assert.equal(mixedRanking.candidateSetUnchangedAcrossWorlds, true);
+  assert.equal(mixedRanking.rankedCandidates.length, mixedActions.length,
+    'the result retains every original candidate identity despite scoreable filtering');
+  const unresolvedHeal = mixedRanking.rankedCandidates.find(row => row.status === 'outcome_unresolved');
+  assert.equal(unresolvedHeal.candidateHandle, 'candidate:2');
+  assert.equal(unresolvedHeal.scoreRange, null);
+  assert.equal(unresolvedHeal.rankRange, null);
+  assert.equal(unresolvedHeal.worldCount, 0);
+  assert.equal(mixedRanking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(mixedRanking.recommendation.candidateHandle, null);
+  assert.equal(mixedRanking.recommendation.liveSubmissionAuthorized, false);
+}
+
+{
+  const allUnresolvedActions = legalActions.map((action, index) => ({
+    ...action,
+    outcomeStatus: 'unresolved',
+    outcomeReasonCode: 'fixture_outcome_unresolved',
+    outcomeUnresolvedInputs: ['fixtureUnknownInput' + String(index)]
+  }));
+  let allUnresolvedScorerCalls = 0;
+  const allUnresolvedRanking = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: allUnresolvedActions,
+    scoreScenario() {
+      allUnresolvedScorerCalls += 1;
+      throw new Error('the scorer must not run for an all-unresolved legal set');
+    }
+  });
+  assert.equal(allUnresolvedScorerCalls, 0,
+    'all-unresolved actions do not cross the generic score/simulation boundary');
+  assert.equal(allUnresolvedRanking.rankedCandidates.length, allUnresolvedActions.length);
+  assert.ok(allUnresolvedRanking.rankedCandidates.every(row =>
+    row.status === 'outcome_unresolved' && row.scoreRange === null
+      && row.rankRange === null && row.worldCount === 0));
+  assert.equal(allUnresolvedRanking.recommendation.status, 'withheld_unresolved_action_outcomes');
+  assert.equal(allUnresolvedRanking.recommendation.candidateHandle, null);
+  assert.equal(allUnresolvedRanking.liveSubmissionAuthorized, false);
+}
+
+{
+  let unsupportedStatusScorerCalls = 0;
+  assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+    hypothesisSet: set,
+    actorId: 'actor',
+    legalActions: [
+      { ...legalActions[0], outcomeStatus: 'partially_resolved' },
+      legalActions[1]
+    ],
+    scoreScenario() {
+      unsupportedStatusScorerCalls += 1;
+      throw new Error('unsupported outcome status must fail before scoring');
+    }
+  }), /unsupported legal action outcome status/);
+  assert.equal(unsupportedStatusScorerCalls, 0,
+    'unsupported non-null outcome states fail closed before entering the scorer');
+}
+
 // A complete Cartesian product of the currently modeled groups is not a
 // worst case when a known status mechanic remains unmodeled.
 {
@@ -275,7 +367,7 @@ assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
     return { rankedActions: candidates.slice(0, scenario.hypothesisTrace[0].optionId === 'inactive' ? 2 : 1)
       .map((action, index) => ({ action, decisionScore: 1 - index })) };
   }
-}), /complete current candidate set/);
+}), /complete outcome-resolvable candidate set/);
 
 assert.throws(() => LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
   hypothesisSet: {
