@@ -301,7 +301,7 @@ for (const cell of first.cells) {
 for (const cell of first.cells) {
   for (const [skillName, expectedDisposition, expectedReason] of [
     ['Aegis Intervention', 'excluded_unsupported', 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED'],
-    ['Heal', 'excluded_incomplete', 'R489_EXACT_R550_R511_R514_CANDIDATE_ROWS_MISSING'],
+    ['Heal', 'excluded_incomplete', 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'],
     ['Sanctified Breach', 'excluded_unsupported', 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED'],
     ['Revive', 'excluded_incomplete', 'R489_REVIVE_NOT_ADMITTED_FROM_TIER1_SYNTHETIC_ONLY'],
     ['Judgment Seal', 'excluded_incomplete', 'R489_JUDGMENT_SEAL_TARGET_AND_LIFECYCLE_UNCORROBORATED']
@@ -311,7 +311,13 @@ for (const cell of first.cells) {
     assert.equal(row.disposition, expectedDisposition, cell.cellKey + ' ' + skillName);
     assert.equal(row.reasonCode, expectedReason, cell.cellKey + ' ' + skillName);
     if (skillName === 'Heal') {
-      assert.equal(row.targetSemantics, 'descriptor_bound_self_or_ally_alive');
+      assert.equal(row.targetSemantics, 'heal_target_semantics_unverified',
+        'the Stage D candidate inventory retains the separate offline R550 target contract');
+      assert.deepEqual(row.currentViewerTargetDomain, {
+        status: 'conditional',
+        targetType: 'descriptor_bound_self_or_ally_alive',
+        evidenceClass: 'R423_current_viewer_only_not_offline_R550_candidate_proof'
+      });
       assert.equal(row.candidateCompleteness, 'unknown');
       assert.equal(row.candidateCount, null);
       assert.equal(row.candidateSet, null);
@@ -323,13 +329,19 @@ for (const cell of first.cells) {
       assert.equal(row.evidence.acceptedLiveLegality, false);
       assert.equal(row.evidence.completenessClaim, 'none');
       assert.ok(row.evidence.providerRefs.some(ref =>
+        ref.contractId === 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'
+          && ref.evidenceClass === 'offline_R550_candidate_target_partition_unresolved'));
+      assert.ok(row.evidence.providerRefs.some(ref =>
         ref.contractId === 'R423_HEAL_DESCRIPTOR_BOUND_TARGET_ENUMERATION'
-          && ref.evidenceClass === 'same_response_descriptor_bound_self_or_ally_alive_target_domain'));
+          && ref.evidenceClass === 'current_viewer_only_target_domain_not_R550_candidate_proof'));
       assert.ok(row.evidence.providerRefs.some(ref =>
         ref.contractId === 'R447_HEAL_EVENT_TIME_MULTIPLIER_ENVELOPE'
           && ref.evidenceClass === 'outcome_model_unresolved_not_candidate_legality'));
+      assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'));
       assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R423_HEAL_SOURCE_TYPED_TARGET_ENUMERATION'));
-      assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R422_R423_HEAL_CURRENT_RESPONSE_DESCRIPTOR_BINDING'));
+      assert.ok(row.evidence.testRefs.some(ref =>
+        ref.testId === 'R422_R423_HEAL_CURRENT_RESPONSE_DESCRIPTOR_BINDING'
+          && ref.evidenceClass === 'current_viewer_descriptor_and_roster_binding_not_R550'));
       assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R447_HEAL_MULTIPLIER_MISSING_NEGATIVE'));
     }
   }

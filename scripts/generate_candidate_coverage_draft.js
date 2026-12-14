@@ -119,10 +119,17 @@ function providerReferences(domain, mode, binding) {
   } else if (domain.descriptorKind === 'heal') {
     references.push({
       ...lockedReference(binding, 'provider',
+        'scripts/candidate_coverage_bridge.js', domain.domainId),
+      contractId: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN',
+      sourceRef: lineReference('scripts/candidate_coverage_bridge.js', "fail('active Heal requires the provider-emitted complete target partition');"),
+      evidenceClass: 'offline_R550_candidate_target_partition_unresolved'
+    });
+    references.push({
+      ...lockedReference(binding, 'provider',
         'src/actions/current_viewer_target_provider.js', domain.domainId),
       contractId: 'R423_HEAL_DESCRIPTOR_BOUND_TARGET_ENUMERATION',
       sourceRef: lineReference('src/actions/current_viewer_target_provider.js', "else if (skill.kind === 'heal') expectedTargetType = 'ally_alive';"),
-      evidenceClass: 'same_response_descriptor_bound_self_or_ally_alive_target_domain'
+      evidenceClass: 'current_viewer_only_target_domain_not_R550_candidate_proof'
     });
     references.push({
       ...lockedReference(binding, 'provider',
@@ -212,6 +219,13 @@ function testReferences(domain, cellKey, binding) {
   } else if (domain.descriptorKind === 'heal') {
     references.push({
       ...lockedReference(binding, 'test',
+        'tests/offline-candidate-bridge-r550.cjs', domain.domainId),
+      testId: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN',
+      testRef: lineReference('tests/offline-candidate-bridge-r550.cjs', "assert.equal(nativeExcludedHeal?.reasonCode, 'target_set_input_unknown');"),
+      evidenceClass: 'offline_R550_target_partition_unresolved'
+    });
+    references.push({
+      ...lockedReference(binding, 'test',
         'tests/game-client-action-transport-r250-contract.cjs', domain.domainId),
       testId: 'R423_HEAL_SOURCE_TYPED_TARGET_ENUMERATION',
       testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', 'const selfHealWithLivingAlly = makeTargetDomainFixture({'),
@@ -222,7 +236,7 @@ function testReferences(domain, cellKey, binding) {
         'tests/game-client-action-transport-r250-contract.cjs', domain.domainId),
       testId: 'R422_R423_HEAL_CURRENT_RESPONSE_DESCRIPTOR_BINDING',
       testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', 'const currentGetHealDescriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({'),
-      evidenceClass: 'same_response_descriptor_and_roster_binding'
+      evidenceClass: 'current_viewer_descriptor_and_roster_binding_not_R550'
     });
     references.push({
       ...lockedReference(binding, 'test',
@@ -321,8 +335,13 @@ function dispositionFor(domain, mode) {
   if (domain.skillName === 'Heal' || domain.descriptorKind === 'heal') {
     return {
       disposition: 'excluded_incomplete',
-      reasonCode: 'R489_EXACT_R550_R511_R514_CANDIDATE_ROWS_MISSING',
-      reason: 'R423 establishes the response-bound self or ally_alive target domain, but this draft has no exact source-bound R550 candidate rows with matching R511 decision-root and R514 independent-sibling receipts. Candidate completeness remains unknown; the separate R447 event-time pre-Poison multiplier gap affects outcome modeling, not target legality.',
+      reasonCode: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN',
+      reason: 'The offline R550 candidate bridge still reports target_set_input_unknown because it has no provider-emitted complete Heal target partition; exact source-bound R550 candidate rows with matching R511 decision-root and R514 independent-sibling receipts are also absent. R423 separately proves the current-viewer self or ally_alive target domain, but it is not evidence that the offline R550 provider enumerates the same candidate set. The R447 event-time pre-Poison multiplier gap remains a separate outcome-model blocker.',
+      currentViewerTargetDomain: {
+        status: 'conditional',
+        targetType: 'descriptor_bound_self_or_ally_alive',
+        evidenceClass: 'R423_current_viewer_only_not_offline_R550_candidate_proof'
+      },
       outcomeStatus: {
         status: 'unresolved',
         reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED',
@@ -447,6 +466,7 @@ function generateCandidateCoverageDraftR489(api = require(path.join(ROOT, 'dist'
         candidateSetSha256: null,
         reasonCode: decision.reasonCode,
         reason: decision.reason,
+        currentViewerTargetDomain: decision.currentViewerTargetDomain ?? null,
         outcomeStatus: decision.outcomeStatus ?? null,
         evidence: {
           sourceContract: {

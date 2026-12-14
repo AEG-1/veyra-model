@@ -663,21 +663,10 @@ function validateLockedCandidateWprBudget(trainingLock) {
 function candidateCoverageTargetSemantics(skillName, descriptor) {
   if (skillName === 'Aegis Intervention') return 'unsupported_aegis_target_rule';
   if (skillName === 'Sanctified Breach' || descriptor.kind === 'support') return 'support_party_recipient_set_unverified';
-  if (descriptor.kind === 'heal') return 'descriptor_bound_self_or_ally_alive';
+  if (descriptor.kind === 'heal') return 'heal_target_semantics_unverified';
   if (descriptor.kind === 'revive') return 'ally_dead';
   if (descriptor.kind === 'atk') return 'enemy';
   return 'unsupported_native_target_semantics';
-}
-
-function candidateCoverageOutcomeModelStatus(skillName, descriptor) {
-  if (descriptor.kind !== 'heal') return null;
-  return {
-    status: 'unresolved',
-    reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED',
-    sourcePath: 'src/actions/current_viewer_action_envelope_provider.js',
-    testPath: 'tests/game-client-action-transport-r250-contract.cjs',
-    evidenceClass: 'outcome_model_only_not_candidate_set_completeness'
-  };
 }
 
 function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
@@ -721,8 +710,7 @@ function createCandidateCoverageBinding(api = require(BUNDLE_PATH)) {
         skillName,
         skillDescriptorSha256: digest(descriptor),
         descriptorKind: typeof descriptor.kind === 'string' ? descriptor.kind : null,
-        targetSemantics: candidateCoverageTargetSemantics(skillName, descriptor),
-        outcomeModelStatus: candidateCoverageOutcomeModelStatus(skillName, descriptor)
+        targetSemantics: candidateCoverageTargetSemantics(skillName, descriptor)
       });
     }
   }
@@ -899,8 +887,7 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
           || domain.skillId !== expected.skillId
           || domain.skillDescriptorSha256 !== expected.skillDescriptorSha256
           || domain.descriptorKind !== expected.descriptorKind
-          || domain.targetSemantics !== expected.targetSemantics
-          || stable(domain.outcomeModelStatus) !== stable(expected.outcomeModelStatus)) {
+          || domain.targetSemantics !== expected.targetSemantics) {
         fail('candidate-coverage row does not match the exact canonical class-skill descriptor: '
           + String(domain.domainId), 'STAGE_D_CANDIDATE_COVERAGE_DOMAIN_IDENTITY_MISMATCH');
       }
@@ -942,9 +929,11 @@ function validateCandidateCoverageDomains(receipt, binding, skillBook) {
       const mandatoryExcluded =
         expected.skillName === 'Aegis Intervention'
           ? { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' }
-          : expected.skillName === 'Sanctified Breach' || expected.descriptorKind === 'support'
-            ? { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' }
-            : null;
+          : (expected.skillName === 'Heal' || expected.descriptorKind === 'heal')
+            ? { disposition: 'excluded_incomplete', reasonCode: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN' }
+            : expected.skillName === 'Sanctified Breach' || expected.descriptorKind === 'support'
+              ? { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' }
+              : null;
       if (mandatoryExcluded
           && (domain.disposition !== mandatoryExcluded.disposition
             || domain.reasonCode !== mandatoryExcluded.reasonCode)) {
@@ -2604,7 +2593,6 @@ module.exports = Object.freeze({
   validateTrainingRunLock,
   createCandidateCoverageBinding,
   candidateCoverageTargetSemantics,
-  candidateCoverageOutcomeModelStatus,
   candidateCoverageFieldValues,
   validateCandidateCoverageDomains,
   validateReviveRecipientStateCoverage,
