@@ -29,6 +29,7 @@ const SKIP_DURATION_OWN_ACTIONS = Object.freeze({
 });
 const SKIP_FLAG_PRIOR = 0.25;
 const MAX_ROTATION_SLOTS = 6;
+const TARGET_RANDOMIZATION_PROTOCOL = 'sha256_policy_seed_actor_ply_target_type_r376_v1';
 const TARGET_TYPES = Object.freeze([
   'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
 ]);
@@ -474,7 +475,7 @@ function selectRotationSkill(profile, candidates, actorPublic) {
   const fallback = candidates.find(row => row.skill === 'Slash') || null;
   return { candidate: fallback, slotIndex: -1, unresolved: false };
 }
-function applyTargetPreference(profile, input, selected, configuration = {}) {
+function applyTargetPreference(profile, input, selected, configuration = {}, policySeed = 37601) {
   if (!selected || !['attack', 'atk'].includes(String(selected.kind).toLowerCase()) || !selected.target) return selected;
   const candidates = makeTargetCandidates(input, selected.skill, configuration);
   if (candidates.length === 1) {
@@ -490,7 +491,8 @@ function applyTargetPreference(profile, input, selected, configuration = {}) {
   }
   if (candidates.length < 2) return selected;
   const actorRef = input.observation.perspective.actorRef;
-  const actorRng = makeRng(Number.parseInt(sha256(`${input.ply}|${actorRef}|${profile.targetType || 'prior'}`).slice(0, 8), 16));
+  const actorRngSeed = Number.parseInt(sha256(`${policySeed}|${input.ply}|${actorRef}|${profile.targetType || 'prior'}`).slice(0, 8), 16);
+  const actorRng = makeRng(actorRngSeed);
   if (!profile.targetType) profile.targetType = sampleTargetType(profile.targetPosterior, actorRng);
   const target = chooseTargetFromCandidates(candidates, {
     type: profile.targetType,
@@ -512,7 +514,7 @@ function advanceProfile(profile, selected, slotIndex) {
 }
 function createGameAiBehaviorPolicy({
   id = 'veyra-game-ai-user-rotation-proxy-r376',
-  version = 'r376-user-rotation-sticky-target-v1',
+  version = 'r376-user-rotation-sticky-target-v2',
   seed = 37601,
   profiles = {},
   defaultProfile = {},
@@ -527,7 +529,11 @@ function createGameAiBehaviorPolicy({
   const normalizedProfiles = {};
   for (const [key, value] of Object.entries(profiles)) normalizedProfiles[key] = makeActorProfile(value);
   const normalizedDefault = makeActorProfile(defaultProfile);
-  const configForHash = { seed, profiles, defaultProfile, configuration, modelVersion: version };
+  const normalizedSeed = Number(seed) >>> 0;
+  const configForHash = {
+    seed: normalizedSeed, profiles, defaultProfile, configuration, modelVersion: version,
+    targetRandomizationProtocol: TARGET_RANDOMIZATION_PROTOCOL
+  };
   const configSha256 = hashConfig(configForHash);
   const states = new Map();
   function profileFor(actorRef) {
@@ -549,7 +555,7 @@ function createGameAiBehaviorPolicy({
     const profile = profileFor(actorRef);
     const chosen = selectRotationSkill(profile, input.candidates, active.public);
     if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
-    const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration);
+    const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
     advanceProfile(profile, targeted, chosen.slotIndex);
     return targeted.handle;
   }
