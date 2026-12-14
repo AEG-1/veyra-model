@@ -24,7 +24,6 @@ const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
 const WPR_SNAPSHOT_ERRORS = new WeakSet();
-const VALIDATED_CANDIDATE_CONTINUATION_TRAINING_ROWS = new WeakSet();
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);

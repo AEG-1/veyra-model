@@ -298,7 +298,7 @@ const wprWorldProvenance = result.diagnostics.worldProvenance.find(row =>
 assert.ok(wprWorldProvenance, 'WPR expected bindings use the producer diagnostics for the exact source world');
 const wprExpectedBindings = {
   candidateHandle: wprContinuationEntry.outcome.candidateHandle,
-  rootActionSha256: runner.hashJson(wprRootAction),
+  rootActionSha256: runner.hashJson(structuredClone(wprRootAction)),
   rootActionExecutionKey: runner.counterfactualActionExecutionKey(wprRootAction),
   rootCandidateSetIdentity: {
     candidateSetSha256: decisionPointIdentity.candidateSetSha256,
