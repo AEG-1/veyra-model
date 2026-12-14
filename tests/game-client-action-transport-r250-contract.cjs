@@ -7860,6 +7860,9 @@ async function main() {
     const sealEvent = capturedSealEventEvidence?.attackObservations?.find(row => row.logId === 13);
     assert.ok(sealEvent,
       'the R246 Judgment Seal attack observation must survive the R245 sanitized projection');
+    assert.equal(capturedSealEventEvidence.effectObservations.some(row =>
+      row.effect === 'Judgment Seal'), false,
+    'Judgment Seal remains in the attack/skill evidence channel, not the status-effect allowlist');
     assert.equal(sealEvent.source, 'pvp_battle_state.php');
     assert.equal(sealEvent.matchId, 7001);
     assert.equal(sealEvent.observationKind, 'attack_exchange_formula_snapshot');
