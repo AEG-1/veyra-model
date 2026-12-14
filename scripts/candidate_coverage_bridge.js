@@ -87,9 +87,9 @@ function candidateTargetSignature(row, label) {
   }
   return {
     targetId,
-    targetIds: targetIds.sort(),
+    targetIds: targetIds.slice().sort(),
     targetCount,
-    aegisRecipientIds: aegisRecipientIds.sort()
+    aegisRecipientIds: aegisRecipientIds.slice().sort()
   };
 }
 function candidateTargetSignatureSet(rows, label) {
