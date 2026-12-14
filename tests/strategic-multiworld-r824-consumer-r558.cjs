@@ -307,6 +307,9 @@ assert.ok(wprWorldProvenance, 'WPR expected bindings use the producer diagnostic
 const wprExpectedBindings = {
   candidateHandle: wprContinuationEntry.outcome.candidateHandle,
   rootActionSha256: runner.hashJson(wprReceiptRootAction),
+  // Independent digest of the exact caller-supplied verified root candidate.
+  // This is deliberately not copied from receipt.rootCandidate.verifiedRootActionSha256.
+  verifiedRootActionSha256: runner.hashJson(wprRootAction),
   rootActionExecutionKey: runner.counterfactualActionExecutionKey(wprRootAction),
   rootCandidateSetIdentity: {
     candidateSetSha256: decisionPointIdentity.candidateSetSha256,
