@@ -484,6 +484,9 @@ function buildHealEnvelope(args, binding, canonical) {
 function buildAttackEnvelope(args, binding, canonical) {
   const { actor, skill, roster, targetSpec, context = {} } = args;
   const inputs = exactActorLedger(actor, context);
+  const outcomeInputs = [];
+  let outcomeReasonCode = null;
+  let outcomeEvidence = null;
   if (skill.kind !== 'atk' || canonical.kind !== 'atk') inputs.push('canonicalAttackKind');
   if (!actor || !classesForSkill(skill.name).includes(actor.class)) inputs.push('canonicalClassKitMembership');
   if (!skillCostIsCanonical(skill, canonical)) inputs.push('canonicalSkillTokenCost');
@@ -498,7 +501,9 @@ function buildAttackEnvelope(args, binding, canonical) {
     const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? Object.keys(outcome).sort() : [];
     if (keys.join('|') !== 'bonusApplied|evidence' || typeof outcome.bonusApplied !== 'boolean'
         || typeof outcome.evidence !== 'string' || !outcome.evidence.trim()) {
-      inputs.push('eventTimeSpellbreakerCutBonusAppliedOutcome');
+      outcomeInputs.push('eventTimeSpellbreakerCutBonusAppliedOutcome');
+      outcomeReasonCode = 'spellbreaker_cut_outcome_unresolved';
+      outcomeEvidence = 'R445 has no same-decision source-bound observation proving whether Spellbreaker Cut removed a buff; its conditional 0.5 bonus is not assumed.';
     } else {
       riderOutcomes = { spellbreakerCut: structuredClone(outcome) };
     }
@@ -520,7 +525,9 @@ function buildAttackEnvelope(args, binding, canonical) {
       && ['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName));
     if (keys.join('|') !== 'cleanse|evidence|recipientHeals' || !cleanseValid || !healRowsValid
         || typeof outcome.evidence !== 'string' || !outcome.evidence.trim()) {
-      inputs.push('eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome');
+      outcomeInputs.push('eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome');
+      outcomeReasonCode = 'blessed_recovery_outcome_unresolved';
+      outcomeEvidence = 'R445 has no same-decision source-bound cleanse identity and applied recipient-heal amounts for Blessed Recovery; no cleanse or heal amount is synthesized.';
     } else {
       riderOutcomes = { blessedRecovery: structuredClone(outcome) };
     }
@@ -531,7 +538,9 @@ function buildAttackEnvelope(args, binding, canonical) {
     if (keys.join('|') !== 'casterHealApplied|recipientHeals'
         || !Number.isFinite(outcome.casterHealApplied) || outcome.casterHealApplied <= 0
         || !Array.isArray(outcome.recipientHeals)) {
-      inputs.push('completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming');
+      outcomeInputs.push('completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming');
+      outcomeReasonCode = 'heaven_mercy_outcome_unresolved';
+      outcomeEvidence = 'R445 has no same-decision source-bound caster/recipient applied-heal amounts or Heal application timing for Heaven Mercy; no HP outcome is synthesized.';
     } else {
       riderOutcomes = { heavenMercy: structuredClone(outcome) };
     }
@@ -595,6 +604,12 @@ function buildAttackEnvelope(args, binding, canonical) {
       tokenTransition: `canonical skill_book.json: ${skill.name} costs ${canonical.cost} tokens; capture-cost cohorts are verification metadata only`
     }
   };
+  if (outcomeInputs.length) {
+    envelope.outcomeStatus = 'unresolved';
+    envelope.outcomeReasonCode = outcomeReasonCode;
+    envelope.outcomeUnresolvedInputs = [...new Set(outcomeInputs)].sort();
+    envelope.outcomeEvidence = outcomeEvidence;
+  }
   if (riderOutcomes) envelope.riderOutcomes = riderOutcomes;
   return envelope;
 }
