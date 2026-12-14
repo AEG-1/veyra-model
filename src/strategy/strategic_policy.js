@@ -2321,6 +2321,18 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             ? strategicR173HashJson(receiptRootAction) : null;
           const receiptRootActionExecutionKey = receiptRootAction
             ? strategicR173ActionExecutionKey(receiptRootAction) : null;
+          if (!receiptIssuer
+              || typeof receiptIssuer.isSimulatorCreatedContinuationReceipt !== 'function'
+              || typeof receiptIssuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
+            const error = new Error('the original loaded R824 producer module must be supplied in-process to validate issued receipts');
+            error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
+            throw error;
+          }
+          if (!receiptIssuer.isSimulatorCreatedContinuationReceipt(receipt)) {
+            const error = new Error('candidate continuation receipt is not the original object issued by this loaded R824 module instance');
+            error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
+            throw error;
+          }
           const expectedSourceWorldIdentity = {
             worldId,
             worldStateSha256,
@@ -2426,20 +2438,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           }
           strategicDecisionCursor(continuationPoint.cursor.rootDecisionCursor,
             `candidate outcome ${handle}.continuation.rootDecisionCursor`);
-          const issuer = receiptIssuer;
-          if (!issuer
-              || typeof issuer.isSimulatorCreatedContinuationReceipt !== 'function'
-              || typeof issuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
-            const error = new Error('the original loaded R824 producer module must be supplied in-process to validate issued receipts');
-            error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
-            throw error;
-          }
-          if (!issuer.isSimulatorCreatedContinuationReceipt(receipt)) {
-            const error = new Error('candidate continuation receipt is not the original object issued by the loaded R824 module');
-            error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
-            throw error;
-          }
-          issuer.validateSimulatorCreatedContinuationReceipt(receipt, {
+          receiptIssuer.validateSimulatorCreatedContinuationReceipt(receipt, {
             candidateHandle: handle,
             rootActionSha256: receiptRootActionSha256,
             rootActionExecutionKey,
