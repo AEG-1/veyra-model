@@ -1451,6 +1451,7 @@ module.exports = {
   resolveGameClientMatchIdentity,
   normalizeGameClientBattleState,
   buildGameClientNativeEngineInput,
-  createGameClientRuntimeSkillInventoryProvider
+  createGameClientRuntimeSkillInventoryProvider,
+  readNormalizedR244SourceFieldState
 };
 
