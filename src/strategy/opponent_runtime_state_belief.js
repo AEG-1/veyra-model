@@ -2212,10 +2212,17 @@ function buildActorRuntimeState({
   observationBatch,
   batchCursor,
   rosterByKey,
-  effectMemberObservationSnapshot
+  effectMemberObservationSnapshot,
+  actorSkillInventory = null
 }) {
   const effectMemberObservations = normalizeCurrentEffectMemberObservations(
     effectMemberObservationSnapshot, identity, matchId, observationBatch);
+  const skillInventoryObserved = actorRole === 'controlled_actor'
+    && isRecord(actorSkillInventory)
+    && ['observed_empty', 'observed_nonempty'].includes(actorSkillInventory.status)
+    && actorSkillInventory.evidenceClass === 'observed_context'
+    && actorSkillInventory.temporalScope === 'current_same_response_actor_inventory'
+    && actorSkillInventory.decisionEligible === false;
   const publicState = projectCurrentPublicState(unit, effectMemberObservations);
   const currentPrivateProfile = makeCurrentPrivateProfile(unit, identity.ref, matchId, observationBatch);
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
@@ -2326,14 +2333,16 @@ function buildActorRuntimeState({
         inventoryRevision: null,
         skills: []
       }
-      : {
-        status: 'not_supplied_to_belief_provider',
-        knownness: 'unknown',
-        evidenceClass: 'unknown',
-        sourcePath: null,
-        inventoryRevision: null,
-        skills: []
-      },
+      : actorRole === 'controlled_actor' && skillInventoryObserved
+        ? actorSkillInventory
+        : {
+          status: 'not_supplied_to_belief_provider',
+          knownness: 'unknown',
+          evidenceClass: 'unknown',
+          sourcePath: null,
+          inventoryRevision: null,
+          skills: []
+        },
     publicState,
     statusObservations,
     effectMemberObservations,
@@ -2351,12 +2360,14 @@ function buildActorRuntimeState({
     directCombatStatFieldsPresent,
     directCombatStatObservations,
     exchangeStatBreakdownObservations,
-    unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS.map(path => ({
-      path,
-      value: null,
-      knownness: 'not_exposed_in_current_source_contract',
-      evidenceClass: 'unknown'
-    })),
+    unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS
+      .filter(path => !(skillInventoryObserved && path === 'skills.inventory'))
+      .map(path => ({
+        path,
+        value: null,
+        knownness: 'not_exposed_in_current_source_contract',
+        evidenceClass: 'unknown'
+      })),
     exchangeObservations: observations,
     decisionTimeExchangeObservations: eligible,
     latentAlternatives,
@@ -2946,9 +2957,9 @@ function buildOpponentRuntimeStateBelief({
     observationBatch,
     batchCursor,
     rosterByKey,
-    effectMemberObservationSnapshot
+    effectMemberObservationSnapshot,
+    actorSkillInventory
   });
-  controlledActor.actorSkillInventory = actorSkillInventory;
   controlledActor.currentViewerBindingVerified = currentViewerBindingVerified;
   const teammates = rosterUnits
     .filter(row => row.identity.side === viewerSide && row.identity.ref !== viewer.identity.ref)
