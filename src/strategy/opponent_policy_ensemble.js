@@ -627,6 +627,35 @@ function continuationReceiptError(code, message) {
   return error;
 }
 
+function continuationReceiptUnavailableReasonCode(reason) {
+  if (typeof reason !== 'string' || !reason.trim()) return 'UNSPECIFIED';
+  const legalActionsPrefix = 'CONTINUATION_LEGAL_ACTIONS_UNAVAILABLE:';
+  if (reason.startsWith(legalActionsPrefix)) {
+    const code = reason.slice(legalActionsPrefix.length)
+      .match(/^[A-Z][A-Z0-9_]{0,95}/)?.[0];
+    return code
+      ? legalActionsPrefix + code
+      : 'CONTINUATION_LEGAL_ACTIONS_UNAVAILABLE:UNCLASSIFIED';
+  }
+  return /^[A-Z][A-Z0-9_]{0,95}$/.test(reason) ? reason : 'UNCLASSIFIED';
+}
+
+function continuationReceiptUnavailableReasonCounts(worldCells) {
+  const counts = new Map();
+  for (const cell of worldCells) {
+    for (const outcome of cell.candidateOutcomes) {
+      if (outcome.continuationReceiptStatus !== 'unavailable') continue;
+      const reasonCode = continuationReceiptUnavailableReasonCode(
+        outcome.continuationReceiptUnavailableReason
+      );
+      counts.set(reasonCode, (counts.get(reasonCode) || 0) + 1);
+    }
+  }
+  return Object.fromEntries([...counts.entries()].sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0
+  ));
+}
+
 function createCandidateContinuationReceipt({
   world,
   policy,
@@ -1414,6 +1443,7 @@ function runOpponentPolicyEnsemble({
       candidateOutcomeCount: totalCandidateOutcomes,
       continuationReceiptCount: issuedContinuationReceiptCount,
       continuationReceiptUnavailableCount: unavailableContinuationReceiptCount,
+      continuationReceiptUnavailableReasonCounts: continuationReceiptUnavailableReasonCounts(worldCells),
       horizonPlies
     },
     latencyMs: {
