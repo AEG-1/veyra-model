@@ -650,7 +650,7 @@ async function main() {
 
   let receivedStartOptions = null;
   const pollerErrorCodes = [];
-  const diagnosticEngineApi = Object.assign({},engineApi,{
+  const providerBoundaryEngineApi = Object.assign({},engineApi,{
     createGameClientAutoPlayer(options) {
       return engineApi.createGameClientAutoPlayer({
         ...options,
@@ -664,7 +664,7 @@ async function main() {
     }
   });
   const host = createVeyraBrowserShadowHost({
-    engineApi:diagnosticEngineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    engineApi:providerBoundaryEngineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
     fetchImpl:async(url,options)=>{
       runtimeRequests.push({url,options});
       return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
