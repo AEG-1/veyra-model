@@ -710,7 +710,7 @@ function recipientTargetable(world, actor) {
 }
 
 function cloneWorldFromSnapshot(snapshot, worldId) {
-  const units = structuredClone(snapshot.units);
+  const units = SourceEffects.cloneAegisEngineOwnedCombatants(snapshot.units);
   const byId = new Map(units.map(unit => [String(unit.id), unit]));
   return {
     worldId,
