@@ -198,7 +198,7 @@ assert.equal(ranking.liveSubmissionAuthorized, false);
       unsupportedStatusScorerCalls += 1;
       throw new Error('unsupported outcome status must fail before scoring');
     }
-  }), /unsupported legal action outcome status/);
+  }), /legal action has an unsupported outcome status/);
   assert.equal(unsupportedStatusScorerCalls, 0,
     'unsupported non-null outcome states fail closed before entering the scorer');
 }
