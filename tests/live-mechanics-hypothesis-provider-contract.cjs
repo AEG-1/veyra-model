@@ -260,28 +260,75 @@ assert.equal(buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: gapped
 }), null, 'gapped live log batches never update the hypothesis set');
 
-const unmappedTarget = structuredClone(eventEvidence);
-unmappedTarget.supportObservations[0].target.key = 'ally:5';
-const unmappedTargetSet = buildLiveMechanicsHypothesisSet({
-  ...input, eventEvidence: unmappedTarget
-});
-assert.ok(unmappedTargetSet,
-  'an unmapped Aegis target does not erase the independent Party AP baseline coverage gap');
-assert.equal(unmappedTargetSet.coverage.hypothesisGroupCount, 0);
-assert.equal(unmappedTargetSet.coverage.generatedScenarioCount, 1);
-assert.equal(unmappedTargetSet.coverage.mechanicCoverageComplete, false);
-assert.deepEqual(unmappedTargetSet.coverage.unmodeledMechanics.map(row => [
-  row.mechanic, row.disposition, row.evidenceRefs
-]), [[
-  'Party AP reapplication',
-  'current_roster_baseline_unresolved',
-  ['live-response:7001:turn:4:roster']
-]], 'unmapped Aegis target data is not substituted for the Party AP roster evidence');
-assert.equal(
-  Object.hasOwn(unmappedTargetSet.scenarios[0].initialState.find(unit => unit.id === 'warrior-2'), 'aegisProtections'),
-  false,
-  'an unmapped target key cannot be completed by a guessed native id or recipient ledger'
-);
+// Once a support row is recognized as Aegis Intervention, invalid identity
+// must invalidate the whole event set. A valid first event cannot hide a later
+// row with an unresolved participant while other hypotheses remain available.
+{
+  const invalidIdentityCases = [
+    { name: 'coerced string log id', mutate: row => { row.logId = '42'; } },
+    { name: 'missing actor key', mutate: row => { delete row.actor.key; } },
+    { name: 'missing target key', mutate: row => { delete row.target.key; } },
+    { name: 'unmapped actor key', mutate: row => { row.actor.key = 'ally:5'; } },
+    { name: 'unmapped target key', mutate: row => { row.target.key = 'ally:5'; } },
+    { name: 'same actor and recipient', mutate: row => { row.target.key = 'ally:1'; } },
+    { name: 'invalid actor side', mutate: row => { row.actor.side = 'neutral'; } },
+    { name: 'invalid target side', mutate: row => { row.target.side = 'neutral'; } },
+    { name: 'opposite-side target', mutate: row => { row.target.side = 'enemy'; } },
+    { name: 'missing source log row', removeLog: true },
+    { name: 'non-support source log row', sourceKind: 'status' },
+    { name: 'log outside current cursor', mutate: row => { row.logId = 43; } }
+  ];
+
+  for (const testCase of invalidIdentityCases) {
+    const evidence = structuredClone(eventEvidence);
+    evidence.cursor.lastLogId = 42;
+    evidence.logRows.push({
+      logId: 42,
+      kind: testCase.sourceKind || 'support',
+      hasDetails: true,
+      hasFormula: true
+    });
+    if (testCase.removeLog) evidence.logRows.pop();
+
+    const validRow = structuredClone(eventEvidence.supportObservations[0]);
+    const invalidRow = structuredClone(eventEvidence.supportObservations[0]);
+    invalidRow.logId = 42;
+    if (testCase.mutate) testCase.mutate(invalidRow);
+    evidence.supportObservations = [validRow, invalidRow];
+
+    let builderCalls = 0;
+    const decisionModule = {
+      buildLiveHypothesisSet(options) {
+        builderCalls += 1;
+        return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+      }
+    };
+    const result = buildLiveMechanicsHypothesisSet({
+      ...input, eventEvidence: evidence, decisionModule
+    });
+    assert.equal(result, null,
+      testCase.name + ': no partial Aegis/Party AP world set may escape');
+    assert.equal(builderCalls, 0,
+      testCase.name + ': the decision builder must not be called');
+
+    let sessionBuilderCalls = 0;
+    const session = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          sessionBuilderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.throws(() => session({
+      ...input, eventEvidence: evidence
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_event_identity_unresolved',
+    testCase.name + ': the stateful session must fail closed on the same invalid event');
+    assert.equal(sessionBuilderCalls, 0,
+      testCase.name + ': the stateful consumer must not score a partial row set');
+  }
+}
 
 // A foreign protector on a later poll cannot replace a retained unresolved
 // relation. The first protector remains in the session and no second builder
