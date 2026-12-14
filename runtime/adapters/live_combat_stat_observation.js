@@ -239,6 +239,12 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         if (Object.prototype.hasOwnProperty.call(rawUnit, field)) unit.fields[destination] = rawUnit[field];
       }
       unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field));
+      unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+        field, classifySourceFieldState(rawUnit, field)
+      ]));
+      unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
+        .filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field))
+        .map(field => [field, rawUnit[field]]));
       // Deliberately do not infer core attack/defense, equipment, or pet stats
       // from visible card values; only explicitly present server fields are listed.
       units.push(unit);
