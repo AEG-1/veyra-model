@@ -444,8 +444,9 @@ for (const row of nativeManaShieldCases) {
   const actual = runNativeManaShieldDisposition(row);
   assert.equal(actual.procResult.applied.status, row.expected,
     row.name + ' must retain its precise Engine disposition in Native public events');
-  assert.ok(actual.result.uncertainty.some(item => item.includes(row.expected)),
-    row.name + ' must remain in Native decision uncertainty rather than being priced as no shield');
+  assert.ok(actual.result.uncertainty.some(item =>
+    item.includes('proc resolution unresolved:') && item.includes(row.expected)),
+  row.name + ' must remain in the explicit Native unresolved-proc ledger rather than being priced as no shield');
   nativeManaShieldRuns.push(actual);
 }
 
