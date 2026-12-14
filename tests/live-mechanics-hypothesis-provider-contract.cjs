@@ -1000,11 +1000,18 @@ assert.equal(runicPlusAegisDecision.liveSubmissionAuthorized, false);
 assert.equal(runicPlusAegisDecision.recommendation.liveSubmissionAuthorized, false);
 const nonMagicKnightRoster = structuredClone(roster);
 nonMagicKnightRoster[0].advanced_class_name = 'Archer';
-assert.equal(buildLiveMechanicsHypothesisSet({
+const nonMagicKnightSet = buildLiveMechanicsHypothesisSet({
   ...input,
   currentRoster: nonMagicKnightRoster,
   eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
-}), null, 'a known non-Magic-Knight cannot be labeled as an eligible Runebound shield candidate');
+});
+assert.ok(nonMagicKnightSet);
+assert.equal(nonMagicKnightSet.coverage.hypothesisGroupCount, 0);
+assert.equal(nonMagicKnightSet.coverage.generatedScenarioCount, 1);
+assert.deepEqual(withoutPartyApCoverage(nonMagicKnightSet), [],
+  'a known non-Magic-Knight cannot be labeled as an eligible Runebound shield candidate');
+assert.equal(nonMagicKnightSet.scenarios[0].hypothesisTrace.length, 0,
+  'known non-Magic-Knight state produces no Runebound or Runic mechanic world');
 const conflictingAttackIdentity = {
   ...runeboundSlashObservation,
   actor: { unitKey: 'ally:1', key: 'enemy:1', side: 'ally' }
