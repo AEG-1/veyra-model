@@ -964,6 +964,22 @@ assertAegisOverkillFailsAtomically(
   assert.equal(redistributedPair.recipient.alive, false);
   assert.equal(redistributedPair.protector.hp, 93);
 
+  const shieldCapacityPair = makeRedirectPair({
+    recipientHp: 4, protectorHp: 2, recipientShield: 0, protectorShield: 8
+  });
+  const shieldCapacity = SourceEffects.applyAegisInterventionRedirect(
+    shieldCapacityPair.recipient, shieldCapacityPair.protector, 11,
+    { overkillPolicy: 'redistribute_overflow_to_other_participant' }
+  );
+  assert.equal(shieldCapacity.recipientOverflow, 1);
+  assert.equal(shieldCapacity.reallocatedToProtector, 1,
+    'overflow transfers into remaining protector shield capacity before HP');
+  assert.equal(shieldCapacity.protectorResult.blocked, 7);
+  assert.equal(shieldCapacity.protectorResult.dealt, 0);
+  assert.equal(shieldCapacityPair.protector.shield, 1);
+  assert.equal(shieldCapacity.wastedDamage, 0);
+  assert.equal(shieldCapacity.blockedTotal + shieldCapacity.dealtTotal, 11);
+
   const reciprocalPair = makeRedirectPair({
     recipientHp: 100, protectorHp: 5, recipientShield: 0, protectorShield: 0
   });
