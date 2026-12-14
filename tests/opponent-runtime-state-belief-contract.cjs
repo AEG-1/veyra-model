@@ -42,7 +42,7 @@ function resourceLog(id, actor, formula) {
   }};
 }
 
-function payload({ changed = false, descriptorChanged = false } = {}) {
+function payload({ changed = false, descriptorChanged = false, componentChanged = false } = {}) {
   const ally = { key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
     advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage', effects: [] };
@@ -114,10 +114,38 @@ function payload({ changed = false, descriptorChanged = false } = {}) {
         attacker_defense_core_effective: 50, attacker_equipment_defense: 10, attacker_pet_defense_raw_total: 5,
         defender_attack_core_effective: 80, defender_equipment_attack: changed ? 61 : 22,
         defender_pet_attack_raw_total: changed ? 27 : 9,
-        defense_core_effective: 70, equipment_defense: 25, pet_defense_contribution: 0, pet_defense_raw_total: 0, skill_exchange_multiplier: 1.25, critical_triggered: false, critical_chance: 0.2, exchange_attacker_score: 150
+        defense_core_base: componentChanged ? 63 : 62,
+        defense_core_before_live_buffs: 66,
+        defense_core_legacy_bonus: 4,
+        defense_slot_buff_pct: 0.1,
+        defense_live_bonus: -2,
+        equipment_defense_base: 20,
+        equipment_defense_legacy_bonus: 5,
+        pet_defense_raw_total: 0,
+        pet_defense_base: null,
+        pet_defense_legacy_bonus_raw: 0,
+        pet_defense_contribution_base: 0,
+        pet_defense_contribution_legacy_bonus: 0,
+        defense_core_effective: 70, equipment_defense: 25, pet_defense_contribution: 0,
+        skill_exchange_multiplier: 1.25, critical_triggered: false, critical_chance: 0.2, exchange_attacker_score: 150
       }),
       log(5, { ...enemy2, side: 'enemy' }, { ...ally, side: 'ally' }, {
-        attack_core_effective: 170, equipment_attack: 55, pet_attack_contribution: 25, pet_attack_raw_total: 29,
+        attack_core_base: 150,
+        attack_core_before_live_buffs: 160,
+        attack_core_legacy_bonus: 10,
+        attack_slot_buff_pct: 0.1,
+        attack_skill_buff_pct: 0.05,
+        attack_live_bonus: 3,
+        attack_core_effective: 170,
+        equipment_attack_base: 50,
+        equipment_attack_legacy_bonus: 5,
+        equipment_attack: 55,
+        pet_attack_raw_total: 29,
+        pet_attack_base: 25,
+        pet_attack_legacy_bonus_raw: 4,
+        pet_attack_contribution_base: 20,
+        pet_attack_contribution_legacy_bonus: 5,
+        pet_attack_contribution: 25,
         attacker_defense_core_effective: 44, attacker_equipment_defense: 18, attacker_pet_defense_raw_total: 8,
         defender_attack_core_effective: 100, defender_equipment_attack: 15, defender_pet_attack_raw_total: 4,
         defense_core_effective: 60, equipment_defense: 11, pet_defense_contribution: 3, pet_defense_raw_total: 4
@@ -260,7 +288,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.21.0');
+  assert.equal(belief.provider.version, '1.22.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -487,11 +515,21 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(world.worldState.controlledActorObservation.publicState.hp.value, 100);
   const enemyWorldState = world.worldState.opponents.find(row => row.unitRef === 'enemy:1');
   assert.equal(enemyWorldState.publicState.hp.value, 80);
+  const enemyWorldBreakdown = enemyWorldState.exchangeStatBreakdownObservations
+    .find(row => row.logId === 4 && row.role === 'target');
+  assert.ok(enemyWorldBreakdown);
+  assert.equal(enemyWorldBreakdown.fields.find(row =>
+    row.componentPath === 'defense.core.base').value, 62);
+  assert.equal(enemyWorldBreakdown.decisionEligible, false);
   assert.ok(enemyWorldState.unobservedPrivateDimensions.some(row =>
     row.path === 'equipment.itemLevel'
       && row.knownness === 'not_exposed_in_current_source_contract'
       && row.value === null));
   const enemyWorldKnownness = world.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1');
+  const enemyBreakdownKnownness = enemyWorldKnownness.exchangeStatBreakdown
+    .find(row => row.logId === 4 && row.role === 'target');
+  assert.equal(enemyBreakdownKnownness.fields.find(row =>
+    row.componentPath === 'defense.core.base').knownness, 'observed_numeric');
   assert.equal(enemyWorldKnownness.unobservedPrivateDimensions.length,
     e1.unobservedPrivateDimensions.length,
     'the knownness digest must include every unobserved private dimension, not just aggregate skill-inventory status');
@@ -638,6 +676,26 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(e1Exchange.channels.petAttackContribution.knownness, 'not_projected_for_exchange_role');
   assert.equal(e1Exchange.channels.petDefenseContribution.value, 0);
   assert.equal(e1Exchange.channels.petDefenseContribution.knownness, 'observed_numeric_zero');
+  assert.equal(e1Exchange.combatStatBreakdown.schema,
+    'veyra.exchange_combat_stat_breakdown.r246.v1');
+  assert.equal(e1Exchange.combatStatBreakdown.role, 'target');
+  assert.equal(e1Exchange.combatStatBreakdown.temporalScope, 'this_exchange_only');
+  assert.equal(e1Exchange.combatStatBreakdown.decisionEligible, false);
+  const e1Breakdown = new Map(e1Exchange.combatStatBreakdown.fields
+    .map(row => [row.componentPath, row]));
+  assert.equal(e1Breakdown.get('defense.core.base').value, 62);
+  assert.equal(e1Breakdown.get('defense.core.base').sourceField, 'defense_core_base');
+  assert.equal(e1Breakdown.get('defense.core.base').sourcePath,
+    'new_logs[id=4].details.formula.defense_core_base');
+  assert.equal(e1Breakdown.get('defense.core.liveBonus').value, -2);
+  assert.equal(e1Breakdown.get('defense.core.liveBonus').knownness, 'observed_numeric_negative');
+  assert.equal(e1Breakdown.get('defense.core.skillBuffPct').knownness, 'source_field_absent');
+  assert.equal(e1Breakdown.get('defense.pet.base').value, null);
+  assert.equal(e1Breakdown.get('defense.pet.base').knownness, 'explicit_null');
+  assert.equal(e1Breakdown.get('defense.pet.contribution').value, 0);
+  assert.equal(e1Breakdown.get('defense.pet.contribution').knownness, 'observed_numeric_zero');
+  assert.ok(e1Exchange.combatStatBreakdown.fields.every(row =>
+    row.decisionEligible === false && row.temporalScope === 'this_exchange_only'));
   assert.equal(e1Exchange.exchangeResolution.skillMultiplier.value, 1.25);
   assert.equal(e1Exchange.exchangeResolution.criticalTriggered.knownness, 'observed_boolean_false');
   assert.equal(e2Exchange.channels.attackCore.value, 170);
@@ -645,6 +703,14 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(e2Exchange.channels.petAttackContribution.value, 25);
   assert.equal(e2Exchange.channels.defenseCore.value, 44);
   assert.equal(e2Exchange.channels.petDefenseRaw.value, 8);
+  assert.equal(e2Exchange.combatStatBreakdown.role, 'actor');
+  const e2Breakdown = new Map(e2Exchange.combatStatBreakdown.fields
+    .map(row => [row.componentPath, row]));
+  assert.equal(e2Breakdown.get('attack.core.base').value, 150);
+  assert.equal(e2Breakdown.get('attack.equipment.base').value, 50);
+  assert.equal(e2Breakdown.get('attack.pet.contributionBase').value, 20);
+  assert.equal(e2Breakdown.get('attack.pet.contribution').value, 25);
+  assert.equal(e2Exchange.combatStatBreakdown.unitRef, 'enemy:2');
 
   assert.deepEqual(e1.latentAlternatives.map(row => row.kind), [
     'unknown_current_profile', 'conditional_latest_exchange_profile'
@@ -676,6 +742,17 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(e1Conditional.exchangeFieldEvidence.petDefenseContribution.logId, 4);
   assert.equal(e1Conditional.exchangeFieldEvidence.petDefenseContribution.role, 'target');
 
+  const componentChangedBelief = makeBelief(payload({ componentChanged: true }));
+  assert.notEqual(belief.worlds[0].worldStateSha256,
+    componentChangedBelief.worlds[0].worldStateSha256);
+  assert.equal(belief.worlds[0].knownnessSha256,
+    componentChangedBelief.worlds[0].knownnessSha256);
+  const changedWorldBreakdown = componentChangedBelief.worlds[0].worldState.opponents
+    .find(row => row.unitRef === 'enemy:1').exchangeStatBreakdownObservations
+    .find(row => row.logId === 4 && row.role === 'target');
+  assert.equal(changedWorldBreakdown.fields.find(row =>
+    row.componentPath === 'defense.core.base').value, 63);
+
   const features = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.7.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
@@ -687,7 +764,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
     && row.field === 'private_skill_inventory.status'
     && row.knownness === 'not_observed_private_opponent_inventory'));
   assert.equal(features.features.some(row => row.field.startsWith('exchange.')
-    || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')), false,
+    || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')
+    || row.field.startsWith('exchange_stat_breakdown.')), false,
   'formula outcomes without source-authenticated event chronology remain historical-only');
   const conditionalFeature = features.features.find(row => row.actorRef === 'enemy:1'
     && row.field === 'latent_profile.conditional-latest-exchange-profile');
