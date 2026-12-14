@@ -2330,14 +2330,19 @@ function bindStrategicStateWprEvaluation({
 
   strategicExactKeys(stateWprEvaluation.decisionEligibility, [
     'eventCursorBindingsAccepted', 'exchangeScopedFeatureRowsExcluded',
-    'exchangeScopedFeatureRowsIncludedInPredictions'
+    'exchangeScopedFeatureRowsIncludedInPredictions',
+    'decisionIneligibleFeatureRowsExcluded',
+    'decisionIneligibleFeatureRowsIncludedInPredictions'
   ], label + '.decisionEligibility');
   const eligibility = stateWprEvaluation.decisionEligibility;
   if (eligibility.eventCursorBindingsAccepted !== false
       || !Number.isSafeInteger(eligibility.exchangeScopedFeatureRowsExcluded)
       || eligibility.exchangeScopedFeatureRowsExcluded < 0
-      || eligibility.exchangeScopedFeatureRowsIncludedInPredictions !== false) {
-    throw new Error(label + ' contains unsupported decision eligibility or exchange-scoped features');
+      || eligibility.exchangeScopedFeatureRowsIncludedInPredictions !== false
+      || !Number.isSafeInteger(eligibility.decisionIneligibleFeatureRowsExcluded)
+      || eligibility.decisionIneligibleFeatureRowsExcluded < 0
+      || eligibility.decisionIneligibleFeatureRowsIncludedInPredictions !== false) {
+    throw new Error(label + ' contains unsupported decision eligibility, exchange-scoped features or decision-ineligible hypotheses');
   }
   strategicExactKeys(stateWprEvaluation.simulatorTrainingBinding, [
     'modelVersion', 'trainingBoundField', 'runtimeDescriptorFieldsCompared',
