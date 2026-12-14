@@ -37,3 +37,32 @@ This is the highest-priority product blocker. Every available contributor may wo
 A missing capture or incomplete target partition is not permission to close the workstream. Investigate the underlying source and implement every domain that can be supported. For any genuinely unavailable domain, preserve an explicit, reproducible unsupported disposition with its exact missing source requirement, and keep the overall workstream open while all independent supported domains and receipt work proceed.
 
 **Do not close this PR as “not planned”, “blocked”, or “complete” while the acceptance criteria are unmet.** If a subdomain needs a separate code PR, link it here and keep this parent open until the accepted whole-domain receipt exists.
+
+
+## Runtime-specific values: required resolution order
+
+Do **not** turn actor/build-specific values into universal constants. A rate, proc amount, shield amount, chance, duration or modifier may depend on the actual player/unit, class/skill rank, character level, equipment, gear affixes, pet, passive selection, party composition, mode and current buffs. The historical rate/profile tables are candidate evidence and sensitivity inputs; they are not automatically the value for the current actor.
+
+For every variable input, record its scope explicitly (global invariant, actor/build profile, recipient state, or event/turn value) and resolve in this order:
+
+1. **Observed event value:** inspect the exact runtime combat log / same-response event when the trigger or effect occurs. Bind an explicit trigger result, rate, amount, modifier, recipient and duration to the same match, cursor/log ID, action, actor and target/recipient. If the log directly records the applied amount or exact rate, preserve that as event evidence.
+2. **Runtime reconstruction:** when the log records the trigger or outcome but omits the numeric input, derive it from the same-match actor/profile snapshot: character/unit identity, skill/passive, equipment/gear, pet, current stats and other required source fields. Bind each operand to its source and compute the value for that actor and event. Refresh when the actor's equipment, pet, skill or other relevant state changes.
+3. **Validated profile fallback:** use a maintained profile only when its identity and current loadout match the exact actor/context and its provenance is complete. Historical or aggregate profiles may support candidate alternatives and sensitivity tests, not a silent runtime default.
+4. **Explicit unresolved case:** only when the required event/profile operand is genuinely absent or contradictory should that exact value remain unresolved. Name the missing field and the exact source needed to resolve it; keep supported cases running.
+
+Do not assume every log contains the underlying rate. Verify the actual log fields. Equally, do not label a value permanently unknown merely because there is no global constant: retrieve or derive the per-actor value when the runtime event and same-match profile make it identifiable. Never borrow another player's equipment, pet, profile, trigger or rate. No cross-actor/global cache; any cache key must bind match + actor + turn/event + profile/loadout revision.
+
+When a trigger is explicitly observed, model the triggered effect deterministically using the observed/derived operands; do not replace it with a generic proc probability. When the log explicitly records no trigger, preserve that result. When the event itself is absent, do not manufacture a trigger or a zero outcome. Keep trigger status, formula, operands, computed amount and lifecycle as separate fields.
+
+**Required regressions:** at least two actors with different equipment/pets must produce their own values; changing gear/pet/profile for the same actor must refresh the runtime value; exact event-log values must bind to the correct actor/recipient; missing or mismatched provenance must fail closed without contaminating other actors. Include at least one real Engine and real consumer path, not helper-only fixtures.
+
+The candidate inventory and action envelope must bind to the exact current controlled actor, skill/loadout, equipment/pet state, match, turn and response. Do not replace actor-specific evidence with class-kit reference data or a global skill list.
+
+## Delivery discipline and keeping the work moving
+
+- This Draft is a durable work handoff, not the implementation. Take it through source research, runtime extraction/reconstruction, maintained Engine/provider changes, strategy/native-consumer integration, registered tests and generated provenance. Do not stop after describing a formula, adding metadata or hardening one helper.
+- At each step, identify the next concrete implementation action and do it. Work independent mechanics in parallel; a missing field for one proc/target must not block other supported events or outcomes.
+- Before editing, compare the actual branch diff against current `main` and active PRs. Coordinate overlapping files, preserve upstream commits and choose a deliberate integration order. Avoid duplicate PRs and artificial one-file tickets.
+- Keep the accountable owner on this PR. Link child code PRs here, but do not consider a parent workstream finished merely because a child merged. Do not close it while any acceptance item is outstanding; once every acceptance item is actually verified and the work is integrated, record the exact evidence and close it normally.
+- Every implementation update must include the exact head SHA, applicable tests/workflows, pass/fail/skipped status, generated artifact/provenance identity, changed runtime assumptions and remaining source-bound questions. Re-run checks after the final rebase/refresh; stale-head success is not current validation.
+- If a genuine upstream input is missing, state the missing field, where it would be obtained, which domains it affects and which domains can proceed without it. Continue all independent work rather than waiting or closing the parent as blocked.
