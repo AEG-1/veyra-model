@@ -93,7 +93,10 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   worldLikelihoods: 'uncalibrated_not_assigned',
   engineProfileFields: ENGINE_PROFILE_FIELDS,
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
-  privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS
+  privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
+  currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
+  eventCursorBindingSource: 'r541_validated_event_cursor_binding',
+  decisionTimeCutoff: 'strictly_before_exclusive_turn_action_event_cursor'
 });
 
 function isRecord(value) {
@@ -444,7 +447,9 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
       knownness: 'not_exposed_in_current_source_contract'
     },
     profileEvidenceRevision: revision,
-    profileEvidenceRevisionMeaning: 'hash_of_same_response_profile_values_not_a_loadout_revision'
+    profileEvidenceRevisionMeaning: revision
+      ? 'hash_of_same_response_profile_values_not_a_loadout_revision'
+      : 'no_current_profile_revision_exchange_evidence_is_separate'
   };
 }
 
@@ -452,8 +457,10 @@ function makeUnknownAlternative(unitRef, currentProfile) {
   return {
     id: 'current-source-profile',
     unitRef,
-    kind: currentProfile.profileValues && Object.keys(currentProfile.profileValues).length
-      ? 'current_profile_with_unknown_channels' : 'unknown_current_profile',
+    kind: currentProfile.missingEngineFields && currentProfile.missingEngineFields.length === 0
+      ? 'observed_current_profile'
+      : currentProfile.profileValues && Object.keys(currentProfile.profileValues).length
+        ? 'current_profile_with_unknown_channels' : 'unknown_current_profile',
     evidenceClass: currentProfile.profileValues && Object.keys(currentProfile.profileValues).length
       ? 'observed_context' : 'unknown',
     assumption: null,
@@ -627,7 +634,7 @@ function buildActorRuntimeState({
   const eligible = observations.filter(row => row.decisionEligibility.eligibleAtDecision);
   const latestEligible = eligible.length ? eligible[eligible.length - 1] : null;
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile)];
-  if (latestEligible) {
+  if (latestEligible && currentPrivateProfile.missingEngineFields.length > 0) {
     latentAlternatives.push(makeCarryForwardAlternative(
       identity.ref, currentPrivateProfile, latestEligible, batchCursor.contiguous));
   }
@@ -653,8 +660,9 @@ function buildActorRuntimeState({
     currentPrivateProfile: {
       ...currentPrivateProfile,
       profileEvidenceRevision: currentPrivateProfile.profileEvidenceRevision || profileEvidenceRevision,
-      profileEvidenceRevisionMeaning: currentPrivateProfile.profileEvidenceRevisionMeaning
-        || 'hash_of_exchange_evidence_not_a_loadout_revision'
+      profileEvidenceRevisionMeaning: currentPrivateProfile.profileEvidenceRevision
+        ? currentPrivateProfile.profileEvidenceRevisionMeaning
+        : 'hash_of_exchange_evidence_not_a_loadout_revision'
     },
     directCombatStatFieldsPresent,
     unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS.map(path => ({
