@@ -162,8 +162,8 @@
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 43100,
-      "sha256": "f8ddd58380557e0ad5dc9e4fb7d3c774a022d38ea4128c1e95ed5ba1cf987d89",
+      "bytes": 41498,
+      "sha256": "b34c2776a0683d2fa517ee4b2470d0f86682f7ebab8aa7556f441324d4c80479",
       "added": true
     },
     {
