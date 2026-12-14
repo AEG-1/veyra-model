@@ -299,8 +299,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 49787,
-      "sha256": "afde4e529d23418b8bdb1f634aee35d64bdd5026aa929dea6be6d8fb46588150"
+      "bytes": 52383,
+      "sha256": "177d9230d453ac1af7b18b9d8a1cfb5715aa538fd48ef7d0585acdffc4f0f150"
     },
     {
       "id": "src/core/native_turn_preparation.js",
