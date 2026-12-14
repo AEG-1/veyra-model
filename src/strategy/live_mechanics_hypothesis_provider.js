@@ -189,13 +189,14 @@ function buildLiveMechanicsHypothesisSet({
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
   function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
-    disposition = 'unbounded_application_or_refresh_clock') {
-    const key = mechanic + ':' + recipientId + ':' + disposition;
+    sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock') {
+    const key = mechanic + ':' + recipientId + ':' + (sourceActorId ?? '') + ':' + disposition;
     let unmodeled = unmodeledByMechanicRecipient.get(key);
     if (!unmodeled) {
       unmodeled = {
         mechanic,
         recipientId,
+        ...(sourceActorId == null ? {} : { sourceActorId }),
         disposition,
         rationale,
         eventLogIds: [],
@@ -222,6 +223,7 @@ function buildLiveMechanicsHypothesisSet({
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
+        || row.effect === 'Judgment Seal'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -255,6 +257,27 @@ function buildLiveMechanicsHypothesisSet({
     // row could be either Poison or Bleed, fail closed rather than classifying
     // it as an unrelated status and scoring a partial response.
     if (effectSource?.status === 'ambiguous_multiple_fields') return null;
+    if (row.effect === 'Judgment Seal') {
+      if (effectSource?.status !== 'single_field'
+          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string'
+          || durationSource?.status !== 'single_field'
+          || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+          || durationSource.fieldState !== 'number_positive'
+          || !Number.isSafeInteger(row.durationFullTurns)
+          || row.durationFullTurns < 1) return null;
+      const sourceActorId = nativeByBattleKey.get(row.actor.key);
+      const recipientId = nativeByBattleKey.get(row.target.key);
+      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
+      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      if (!sourceActor || !recipient
+          || row.actor.side !== sourceActor.side
+          || row.target.side !== recipient.side) return null;
+      recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
+        'A same-response status event identifies a Judgment Seal candidate application and binds source actor, recipient, log cursor, and positive event-duration provenance. The event duration is not a remaining clock and does not prove the damage_taken modifier landed. The source-owned clock and applier-death expiry remain unresolved; no finite state patch or candidate is emitted.',
+        sourceActorId, 'application_and_source_owned_clock_unresolved');
+      continue;
+    }
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
     if (effectSource?.status !== 'single_field'
         || !['effect', 'curse', 'status'].includes(effectSource.field)
@@ -354,7 +377,7 @@ function buildLiveMechanicsHypothesisSet({
 
     recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
       'The current-client attack/skill row is only a candidate Judgment Seal application event. It does not prove that the modifier was applied, expose a recipient/source-owned remaining clock, or establish expiry when the applier is defeated before acting; no finite recipient-state patch or death-cleanup rule is inferred.',
-      'application_and_source_owned_clock_unresolved');
+      actorId, 'application_and_source_owned_clock_unresolved');
   }
   const unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
     .map(row => ({
@@ -363,7 +386,8 @@ function buildLiveMechanicsHypothesisSet({
       evidenceRefs: row.evidenceRefs.sort()
     }))
     .sort((a, b) => a.mechanic.localeCompare(b.mechanic)
-      || a.recipientId.localeCompare(b.recipientId));
+      || a.recipientId.localeCompare(b.recipientId)
+      || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   const hypothesisGroups = [...aegisHypothesisGroups];
 
