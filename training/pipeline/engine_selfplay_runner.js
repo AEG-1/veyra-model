@@ -22,6 +22,14 @@ const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
   })
 });
 
+const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER = Object.freeze({
+  moduleId: 'training/wpr/candidate_continuation_feature_provider.js',
+  exportName: 'buildCandidateContinuationFeatures',
+  id: 'veyra-candidate-continuation-public-sequence-features',
+  version: '5.0.0',
+  sourceSha256: '08911281674b5939afa5e5f2803f0fb6079fbc0ce8552cfcfb2d64568899148f'
+});
+
 const clone = value => structuredClone(value);
 const stable = value => Array.isArray(value) ? `[${value.map(stable).join(',')}]`
   : value && typeof value === 'object' ? `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}`
@@ -75,6 +83,34 @@ function resolveRegisteredRolloutFeatureProvider(providerId) {
     configSha256,
     sourceSha256: registered.sourceSha256,
     featureNames: Object.freeze(providerModule.PUBLIC_STATE_WIN_FEATURE_NAMES.slice())
+  });
+}
+
+function resolveRegisteredCandidateContinuationFeatureProvider() {
+  const registered = REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER;
+  const providerModule = __require(registered.moduleId);
+  const provider = providerModule[registered.exportName];
+  const configSha256 = Learning.digest(providerModule.FEATURE_CONFIG);
+  if (typeof provider !== 'function'
+      || providerModule.FEATURE_PROVIDER_ID !== registered.id
+      || providerModule.FEATURE_PROVIDER_VERSION !== registered.version
+      || providerModule.FEATURE_SCHEMA !== 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v5'
+      || !Array.isArray(providerModule.FEATURE_NAMES)
+      || !providerModule.FEATURE_NAMES.length
+      || typeof configSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/.test(configSha256)) {
+    throw new TypeError('registered candidate-continuation feature provider module/export/config differs from its static registry');
+  }
+  return Object.freeze({
+    id: registered.id,
+    moduleId: registered.moduleId,
+    exportName: registered.exportName,
+    provider,
+    schema: providerModule.FEATURE_SCHEMA,
+    version: registered.version,
+    configSha256,
+    sourceSha256: registered.sourceSha256,
+    featureNames: Object.freeze(providerModule.FEATURE_NAMES.slice())
   });
 }
 
@@ -1465,6 +1501,7 @@ module.exports = {
   scenarioIdentitySha256,
   buildRollouts,
   resolveRegisteredRolloutFeatureProvider,
+  resolveRegisteredCandidateContinuationFeatureProvider,
   createTrainedPolicyRuntime
 };
 
