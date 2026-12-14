@@ -25,6 +25,7 @@ const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
 // has already been recorded.
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
 const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
 
 function freezeNormalizedSnapshot(value) {
   if (Array.isArray(value)) {
@@ -48,6 +49,11 @@ function freezeNormalizedSnapshot(value) {
 function readNormalizedR244SkillInventoryObservation(normalizedState) {
   if (normalizedState === null || typeof normalizedState !== 'object') return null;
   return R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.get(normalizedState) || null;
+}
+
+function readNormalizedR244EffectMemberObservations(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.get(normalizedState) || null;
 }
 
 function readNormalizedR244StatusFieldSnapshot(unit, field) {
@@ -1278,6 +1284,28 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       && Number.isSafeInteger(normalizedState.match.turnNo)
       && Number.isSafeInteger(normalizedState.stream.lastLogId)) {
     SourceResponseIdentity.bindNormalizedR244State(normalizedState, payload);
+    const effectActors = ['ally', 'enemy'].flatMap(side =>
+      normalizedState.teams[side].map(unit => ({
+        actorSide: unit.side,
+        actorSlot: unit.slot,
+        actorUnitKey: unit.key,
+        effectsFieldPresent: unit.effectsFieldPresent,
+        effectsFieldState: unit.effectsFieldState,
+        effects: unit.effects,
+        effectMemberFieldObservations: unit.effectMemberFieldObservations
+      })));
+    R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.set(normalizedState,
+      freezeNormalizedSnapshot({
+        schemaVersion: '1.0.0',
+        source: 'r244_normalized_roster_effect_members',
+        sourceEndpoint: 'pvp_battle_state.php',
+        sourcePath: 'teams.*.players_by_num.*.effects',
+        temporalScope: 'current_same_response_roster_display_only',
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        actors: effectActors
+      }));
     R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedState, Object.freeze({
       schemaVersion: '1.0.0',
       source: 'r244_normalized_me_skills',
@@ -1559,6 +1587,7 @@ module.exports = {
   buildGameClientNativeEngineInput,
   createGameClientRuntimeSkillInventoryProvider,
   readNormalizedR244SourceFieldState,
-  readNormalizedR244SkillInventoryObservation
+  readNormalizedR244SkillInventoryObservation,
+  readNormalizedR244EffectMemberObservations
 };
 
