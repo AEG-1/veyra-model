@@ -368,6 +368,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'training/wpr/candidate_continuation_training_rows.js',
   'training/wpr/candidate_continuation_wpr_model.js',
   'tests/candidate-continuation-feature-provider-r419.cjs',
+  'tests/strategic-multiworld-r824-consumer-r558.cjs',
   'tests/candidate-continuation-model-selection-r419.cjs',
   'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
   'training/wpr/policy_win_features.js',
