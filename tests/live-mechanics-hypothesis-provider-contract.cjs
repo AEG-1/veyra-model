@@ -251,9 +251,26 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 
 const unmappedTarget = structuredClone(eventEvidence);
 unmappedTarget.supportObservations[0].target.key = 'ally:5';
-assert.equal(buildLiveMechanicsHypothesisSet({
+const unmappedTargetSet = buildLiveMechanicsHypothesisSet({
   ...input, eventEvidence: unmappedTarget
-}), null, 'unmapped target keys cannot be completed by a guessed native id');
+});
+assert.ok(unmappedTargetSet,
+  'an unmapped Aegis target does not erase the independent Party AP baseline coverage gap');
+assert.equal(unmappedTargetSet.coverage.hypothesisGroupCount, 0);
+assert.equal(unmappedTargetSet.coverage.generatedScenarioCount, 1);
+assert.equal(unmappedTargetSet.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(unmappedTargetSet.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.disposition, row.evidenceRefs
+]), [[
+  'Party AP reapplication',
+  'current_roster_baseline_unresolved',
+  ['live-response:7001:turn:4:roster']
+]], 'unmapped Aegis target data is not substituted for the Party AP roster evidence');
+assert.equal(
+  Object.hasOwn(unmappedTargetSet.scenarios[0].initialState.find(unit => unit.id === 'warrior-2'), 'aegisProtections'),
+  false,
+  'an unmapped target key cannot be completed by a guessed native id or recipient ledger'
+);
 
 // A foreign protector on a later poll cannot replace a retained unresolved
 // relation. The first protector remains in the session and no second builder
