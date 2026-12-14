@@ -7,6 +7,7 @@ global.nativeRequire = require;
 
 const assert = require('node:assert/strict');
 const ContinuationRows = global.__require('training/wpr/candidate_continuation_training_rows.js');
+const ContinuationFeatures = global.__require('training/wpr/candidate_continuation_feature_provider.js');
 const R419Population = global.__require('training/wpr/engine_selfplay_wpr_population.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
@@ -345,6 +346,110 @@ assert.equal(validatedWprContinuation.syntheticOnly, true,
   'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
 assert.equal(validatedWprContinuation.verifiedRootActionSha256, runner.hashJson(wprRootAction),
   'direct WPR validation retains the independently supplied original verified-root-action digest');
+
+
+// The training-row boundary must unwrap and validate the continuation
+// population's nested R419 v2 base contract, and it must prove that the
+// function used to create a row is the exact maintained v5 feature provider.
+const candidatePopulationBaseContract = {
+  schema: 'veyra.wpr.population_domain.r419.v2',
+  populationId: 'engine_vs_engine',
+  matchMode: '5v5',
+  sourceKind: 'engine_simulator',
+  labelSource: 'engine_terminal_outcome',
+  seedProtocol: 'deterministic_no_luck',
+  policyId: 'r419-test-candidate-policy',
+  policyVersion: 'v1',
+  policyConfigSha256: DIGEST('a'),
+  simulatorVersion: validatedWprContinuation.simulatorIdentity.version,
+  simulatorIdentity: validatedWprContinuation.simulatorIdentity,
+  simulatorIdentitySha256: runner.hashJson(validatedWprContinuation.simulatorIdentity),
+  opponentPolicyId: validatedWprContinuation.opponentPolicyIdentity.id,
+  opponentPolicyVersion: validatedWprContinuation.opponentPolicyIdentity.version,
+  opponentPolicyConfigSha256: validatedWprContinuation.opponentPolicyIdentity.configSha256,
+  teammatePolicyId: null,
+  teammatePolicyVersion: null,
+  teammatePolicyConfigSha256: null,
+  controllerCounts: {
+    ally: { engine: 5, gameAi: 0, player: 0 },
+    enemy: { engine: 5, gameAi: 0, player: 0 }
+  },
+  startingAliveCounts: { ally: 5, enemy: 5 }
+};
+const normalizedCandidatePopulationBase = WprInference.validatePopulationContract(
+  candidatePopulationBaseContract
+);
+const continuationFeatureBundle = ContinuationFeatures.createCandidateContinuationFeatureProvider({
+  sourceSha256: DIGEST('e')
+});
+const candidateContinuationPopulationContract =
+  R419Population.validateCandidateContinuationPopulationContract({
+    schema: R419Population.CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
+    target: R419Population.CANDIDATE_CONTINUATION_TARGET,
+    labelSource: 'r824_authenticated_terminal_state_outcome',
+    drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
+    receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v3',
+    basePopulationContract: normalizedCandidatePopulationBase.contract,
+    basePopulationContractSha256: normalizedCandidatePopulationBase.sha256,
+    featureProviderIdentity: continuationFeatureBundle.identity,
+    featureProviderIdentitySha256: continuationFeatureBundle.identitySha256,
+    featureNames: continuationFeatureBundle.featureNames,
+    utilityEvaluatorIdentity: validatedWprContinuation.utilityEvaluatorIdentity,
+    rolloutConfigurationSha256: validatedWprContinuation.rolloutConfigurationSha256,
+    branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
+    minimumIndependentMatchClusters: 5
+  });
+const continuationTrainingContractInput = {
+  populationContract: candidateContinuationPopulationContract.contract,
+  featureProvider: continuationFeatureBundle.featureProvider,
+  featureProviderIdentity: continuationFeatureBundle.identity,
+  featureProviderIdentitySha256: continuationFeatureBundle.identitySha256,
+  featureNames: continuationFeatureBundle.featureNames
+};
+const validatedTrainingContract = ContinuationRows.validateCandidateContinuationTrainingContract(
+  continuationTrainingContractInput
+);
+assert.equal(validatedTrainingContract.basePopulation.sha256,
+  normalizedCandidatePopulationBase.sha256,
+  'continuation row intake validates the nested, normalized R419 v2 base population');
+assert.equal(validatedTrainingContract.featureProviderIdentitySha256,
+  continuationFeatureBundle.identitySha256);
+assert.deepEqual(validatedTrainingContract.featureNames, ContinuationFeatures.FEATURE_NAMES);
+
+const substitutedFeatureProvider = (observation, context) =>
+  continuationFeatureBundle.featureProvider(observation, context);
+assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContract({
+  ...continuationTrainingContractInput,
+  featureProvider: substitutedFeatureProvider
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH',
+'wrapping the canonical provider in another function cannot inherit its registered identity');
+
+const staleFeatureIdentity = {
+  ...continuationFeatureBundle.identity,
+  version: '4.0.0'
+};
+assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContract({
+  ...continuationTrainingContractInput,
+  featureProviderIdentity: staleFeatureIdentity,
+  featureProviderIdentitySha256: runner.hashJson(staleFeatureIdentity)
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH',
+'a stale feature-provider version cannot claim the v5 population contract');
+
+assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContract({
+  ...continuationTrainingContractInput,
+  featureNames: continuationFeatureBundle.featureNames.slice(1)
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH',
+'truncated feature names cannot be paired with the full registered provider');
+
+assert.throws(() => ContinuationRows.validateCandidateContinuationTrainingContract({
+  ...continuationTrainingContractInput,
+  populationContract: {
+    ...candidateContinuationPopulationContract.contract,
+    basePopulationContractSha256: DIGEST('f')
+  }
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH',
+'a continuation contract cannot detach from the exact normalized base population digest');
+
 const substitutedCallerAction = {
   ...wprRootAction,
   actionId: String(wprRootAction.actionId) + ':substituted',
@@ -366,7 +471,8 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
 assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt,
+  ...continuationTrainingContractInput
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
 'an authentic v3 simulator capability with synthetic provenance still cannot cross the row-admission boundary');
 assert.equal(runner.hashJson(validatedWprContinuation.continuationObservation),
@@ -398,9 +504,10 @@ assert.equal(typeof R419Population.prepareCandidateContinuationWprTrainingCohort
 assert.throws(() => R419Population.createCandidateContinuationTrainingRows({
   receiptEntries: [{ receipt: wprContinuationEntry.outcome.continuationReceipt,
     expectedBindings: wprExpectedBindings }],
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt,
+  ...continuationTrainingContractInput
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
-'R419 training population intake routes original R824 v2 receipts through the private adapter and rejects synthetic fixtures before row creation');
+'R419 training population intake routes original R824 v3 receipts through the private adapter and rejects synthetic fixtures before row creation');
 assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
