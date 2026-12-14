@@ -146,7 +146,11 @@ function makeBelief(source, options = {}) {
     && world.decisionCursorSha256 === belief.decisionCursorSha256
     && world.controlledActorRef === belief.controlledActor.ref
     && world.provider.sourceSha256 === providerRow.sha256
-    && world.sourceEvidenceSha256 === belief.sourceEvidence.sha256),
+    && world.sourceEvidenceSha256 === belief.sourceEvidence.sha256
+    && world.controlledActorProfile.unitRef === belief.controlledActor.ref
+    && world.actorProfiles[belief.controlledActor.ref]
+    && JSON.stringify(world.controlledActorProfile.missingEngineFields)
+      === JSON.stringify(ENGINE_PROFILE_FIELDS)),
   'each world must bind provider, current actor, source evidence and exclusive decision cursor');
   assert.equal(belief.authority.opponentPrivateInventoryFetched, false);
   assert.equal(belief.authority.publicWprSchemaModified, false);

@@ -732,10 +732,23 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         kind: alternative.kind,
         evidenceClass: alternative.evidenceClass
       }));
-      const actorProfiles = {};
+      const controlledActorProfile = {
+        unitRef: worldContext.controlledActorProfile.unitRef,
+        status: worldContext.controlledActorProfile.status,
+        profileValues: { ...worldContext.controlledActorProfile.profileValues },
+        channels: Object.fromEntries(Object.entries(worldContext.controlledActorProfile.channels)
+          .map(([field, channel]) => [field, { ...channel }])),
+        missingEngineFields: worldContext.controlledActorProfile.missingEngineFields.slice(),
+        loadoutRevision: { ...worldContext.controlledActorProfile.loadoutRevision },
+        profileEvidenceRevision: worldContext.controlledActorProfile.profileEvidenceRevision,
+        profileEvidenceRevisionMeaning: worldContext.controlledActorProfile.profileEvidenceRevisionMeaning
+      };
+      const actorProfiles = {
+        [controlledActorProfile.unitRef]: { ...controlledActorProfile.profileValues }
+      };
       const assumptions = [];
       const evidenceRefs = [];
-      let simulatable = true;
+      let simulatable = controlledActorProfile.missingEngineFields.length === 0;
       for (let i = 0; i < selected.length; i += 1) {
         const alternative = selected[i];
         actorProfiles[opponents[i].ref] = { ...alternative.profileValues };
@@ -754,6 +767,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         decisionCursorSha256: worldContext.decisionCursorSha256,
         controlledActorRef: worldContext.controlledActorRef,
         controlledActorProfileEvidenceRevision: worldContext.controlledActorProfileEvidenceRevision,
+        controlledActorProfile,
         sourceEvidenceSha256: worldContext.sourceEvidenceSha256,
         alternatives,
         actorProfiles
@@ -766,6 +780,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         decisionCursorSha256: worldContext.decisionCursorSha256,
         controlledActorRef: worldContext.controlledActorRef,
         controlledActorProfileEvidenceRevision: worldContext.controlledActorProfileEvidenceRevision,
+        controlledActorProfile,
         sourceEvidenceSha256: worldContext.sourceEvidenceSha256,
         alternatives,
         actorProfiles,
@@ -928,6 +943,16 @@ function buildOpponentRuntimeStateBelief({
     decisionCursorSha256,
     controlledActorRef: controlledActor.ref,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
+    controlledActorProfile: {
+      unitRef: controlledActor.ref,
+      status: controlledActor.currentPrivateProfile.status,
+      profileValues: controlledActor.currentPrivateProfile.profileValues,
+      channels: controlledActor.currentPrivateProfile.channels,
+      missingEngineFields: controlledActor.currentPrivateProfile.missingEngineFields,
+      loadoutRevision: controlledActor.currentPrivateProfile.loadoutRevision,
+      profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
+      profileEvidenceRevisionMeaning: controlledActor.currentPrivateProfile.profileEvidenceRevisionMeaning
+    },
     sourceEvidenceSha256: evidenceSha256
   });
   const evidenceRefs = [...new Set([controlledActor, ...opponents]
