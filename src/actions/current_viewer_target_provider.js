@@ -322,19 +322,20 @@ function createCurrentViewerR244TargetProviderR423({
     });
     if (incompleteTargetDomain) return unresolved('targetSideLifeState');
 
-    // Revive regrant safety also depends on the prior recipient-owner-turn
-    // shield clock. The accepted R244 response projection does not expose it;
-    // aggregate shield === 0 cannot establish that the clock is zero.
-    if (skill.kind === 'revive') {
-      return unresolved('sameSideRoster.reviveShieldTurns');
-    }
-
     const targetIds = targetDomain
       .filter(target => skill.kind === 'atk' || skill.kind === 'heal'
         ? target.alive === true && Number(target.hp) > 0
         : skill.kind === 'revive' && target.alive === false && Number(target.hp) === 0)
       .map(target => nativeIdByBattleKey.get(String(target.key)));
     if (targetIds.some(id => !id)) return unresolved('responseTargetMissingNativeIdentity');
+
+    // Revive regrant safety depends on the recipient's prior owner-turn clock,
+    // which this response does not expose. That clock is relevant only when
+    // the exhaustive same-side partition contains a defeated candidate. An
+    // empty defeated-target set is complete without inventing a clock value.
+    if (skill.kind === 'revive' && targetIds.length > 0) {
+      return unresolved('sameSideRoster.reviveShieldTurns');
+    }
 
     for (const id of targetIds) {
       const target = liveByNativeId.get(id);
