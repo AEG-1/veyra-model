@@ -18,7 +18,33 @@ function resolveCombatClass(unit) {
   return unit && (unit.advanced_class_name || unit.advancedClassName || unit.class || unit.role) || null;
 }
 
+const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
+
+function assertEngineOwnedAegisParticipant(participant, label) {
+  // WeakSet membership is an identity-only check: a Proxy around a valid
+  // combatant is not admitted and no property/descriptor trap is invoked.
+  if (!participant || typeof participant !== 'object' || Array.isArray(participant)
+      || !ENGINE_OWNED_AEGIS_COMBATANTS.has(participant)) {
+    const error = new TypeError(label + ' must be an Engine-owned non-Proxy combatant');
+    error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+    throw error;
+  }
+}
+
+function cloneAegisEngineOwnedCombatants(value) {
+  // structuredClone rejects Proxy values and produces fresh ordinary objects.
+  // Brand only this privately-created snapshot graph for the detached Engine
+  // preview batch; callers cannot brand a Proxy by wrapping a valid combatant.
+  const cloned = structuredClone(value);
+  const participants = Array.isArray(cloned) ? cloned : [cloned];
+  if (!participants.length || participants.some(participant =>
+    !participant || typeof participant !== 'object' || Array.isArray(participant))) {
+    throw new TypeError('Aegis Engine snapshot must contain combatant records');
+  }
+  for (const participant of participants) ENGINE_OWNED_AEGIS_COMBATANTS.add(participant);
+  return cloned;
+}
 function validateTauntState(unit, label = 'combatant') {
   const turns = unit.tauntTurnsRemaining ?? 0;
   const skip = unit.tauntSkipNextOwnerEnd ?? false;
@@ -125,6 +151,7 @@ function makeCombatant(options = {}) {
   validateRadiantGuardSacredOathBundleState(unit);
   validateAegisProtectionState(unit);
   inspectShieldLedger(unit);
+  ENGINE_OWNED_AEGIS_COMBATANTS.add(unit);
   return unit;
 }
 
@@ -614,6 +641,10 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
     error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID';
     throw error;
   }
+  // Admit only identities produced by makeCombatant() or the Engine's
+  // private structuredClone preview helper. Reject Proxy wrappers before any
+  // caller-controlled property or descriptor reflection can execute.
+  assertEngineOwnedAegisParticipant(protector, 'Aegis protector');
   assertRealCombatantTarget(protector, 'Aegis protector');
   if (!protector || protector.id == null || protector.side == null) {
     const error = new TypeError('Aegis protection requires an explicit protector identity');
@@ -638,6 +669,7 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
       throw error;
     }
     const recipient = slot.value;
+    assertEngineOwnedAegisParticipant(recipient, 'Aegis recipient');
     assertRealCombatantTarget(recipient, 'Aegis recipient');
     if (!recipient || recipient.id == null || recipient.side == null) {
       const error = new TypeError('Aegis protection requires explicit recipient identities');
@@ -4975,7 +5007,7 @@ function tickBlackSkyRainWhenDue(owner, combatants) {
 
 function stochasticProc(stream, procChance, effectName) { return trigger(stream, procChance, effectName); }
 
-module.exports = { resolveCombatClass, makeCombatant, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
+module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedCombatants, applyDamage, applyAegisInterventionRedirect, validateAegisProtectionState, applyAegisProtection, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, advanceAegisProtectionAction, applyLoggedDamage, applyHeal, applyLoggedHeal, applySkillHeal,
   addPoison, addBleed, addBurn, cleanseBurnDamagePenalty, addStun, addFrostfire, applyBlessedRecoveryCleanseOutcome, tickFrostfireWhenDue, inspectDotOwnerStartTicksApplied, tickStartOfOwnerTurn, tickBurnWhenDue,
   validateWitchHuntMarkState, inspectWitchHuntCombatClass, inspectWitchHuntSlotVacant,
   inspectWitchHuntParticipantState,

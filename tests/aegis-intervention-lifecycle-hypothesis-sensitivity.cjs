@@ -293,6 +293,42 @@ function resolveAegisCast(world) {
 }
 
 {
+  // Aegis commit participants must be Engine-owned non-Proxy combatants.
+  // A later Proxy cannot enter the staged batch and execute a reflection
+  // callback after an earlier recipient has passed commit validation.
+  const world = cloneWorld('aegis-batch-commit-rejects-proxy-participant');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterTarget = world.byId.get('ally-5');
+  const beforeFirst = structuredClone(firstRecipient.aegisProtections);
+  const beforeLater = structuredClone(laterTarget.aegisProtections);
+  let laterDescriptorTrapCalls = 0;
+  const laterProxy = new Proxy(laterTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'aegisProtections') {
+        laterDescriptorTrapCalls += 1;
+        firstRecipient.aegisProtections = [{
+          protectorId: 'concurrent-owner',
+          actionsRemaining: 2,
+          sacredOathExtended: false,
+          source: AEGIS
+        }];
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => SourceEffects.prepareAegisProtectionBatch(
+    [firstRecipient, laterProxy], world.protector, { sacredOathExtended: false }
+  ), error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+  'a Proxy recipient cannot participate in an Aegis multi-recipient transaction');
+  assert.equal(laterDescriptorTrapCalls, 0,
+    'the untrusted later Proxy is rejected before its ledger descriptor callback can execute');
+  assert.deepEqual(firstRecipient.aegisProtections, beforeFirst,
+    'rejecting the later Proxy leaves the earlier recipient ledger untouched');
+  assert.deepEqual(laterTarget.aegisProtections, beforeLater,
+    'rejecting the later Proxy leaves its target ledger untouched');
+}
+
+{
   // A prepared batch may be held while other event work runs. If a later
   // recipient's destination changes before commit, revalidate every member
   // before writing the first recipient.
