@@ -596,8 +596,32 @@ function validateCalibrationArtifact(calibration, modelIdentity) {
     fail('WPR calibration out-of-fold provenance is invalid', 'WPR_RUNTIME_CALIBRATION_PROVENANCE_INVALID');
   }
   const binding = calibration.modelBinding;
-  if (!isRecord(binding) || binding.schema !== R369_CALIBRATION_MODEL_BINDING_SCHEMA) {
-    fail('WPR calibration model-binding artifact is missing', 'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  const simulatorIdentityBound = modelIdentity.modelVersion === 7;
+  const expectedModelBindingSchema = simulatorIdentityBound
+    ? R369_CALIBRATION_MODEL_BINDING_SCHEMA_V2
+    : R369_CALIBRATION_MODEL_BINDING_SCHEMA;
+  if (!isRecord(binding) || binding.schema !== expectedModelBindingSchema) {
+    fail('WPR calibration model-binding schema does not match the WPR v6/v7 simulator identity contract',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
+  }
+  if (simulatorIdentityBound) {
+    const bindingSimulatorIdentity = validateSimulatorIdentity(
+      binding.simulatorIdentity, 'calibration.modelBinding.simulatorIdentity'
+    );
+    const bindingSimulatorIdentitySha256 = sha(
+      binding.simulatorIdentitySha256, 'calibration.modelBinding.simulatorIdentitySha256'
+    );
+    if (!same(bindingSimulatorIdentity, modelIdentity.simulatorIdentity)
+        || bindingSimulatorIdentitySha256 !== modelIdentity.simulatorIdentitySha256
+        || bindingSimulatorIdentitySha256 !== sha256Hex(bindingSimulatorIdentity)
+        || binding.simulatorVersion !== bindingSimulatorIdentity.version) {
+      fail('WPR calibration model binding differs from the exact four-field R173 simulator identity',
+        'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH');
+    }
+  } else if (Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentity')
+      || Object.prototype.hasOwnProperty.call(binding, 'simulatorIdentitySha256')) {
+    fail('WPR v6 calibration cannot claim a full R173 semantic simulator identity',
+      'WPR_RUNTIME_CALIBRATION_MODEL_BINDING_INVALID');
   }
   const bindingBody = { ...binding };
   delete bindingBody.bindingSha256;
