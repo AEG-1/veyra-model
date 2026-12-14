@@ -72,6 +72,7 @@
     return String(value);
   }
   
+  const MAX_R420_JSON_ARRAY_LENGTH = 65536;
   const OMIT_JSON_VALUE = Symbol('omit-json-value');
 
   function ownArrayPropertyDescriptor(value, property, field) {
@@ -135,6 +136,13 @@
     return false;
   }
 
+  // Trust boundary: in the maintained current-viewer path, raw descriptors and
+  // nested arrays/records are values returned by the native Response.json() parser
+  // in game_client_action_transport.readBattleState(). This is not a generic
+  // serializer for arbitrary caller-supplied JavaScript graphs or Proxies. A Proxy
+  // can legally lie consistently from getPrototypeOf/getOwnPropertyDescriptor;
+  // such objects are outside this input contract. The descriptor checks below
+  // remain defense in depth for detectable accessors/reflection failures.
   function cloneOwnJsonValue(value, field, seen) {
     if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
     if (typeof value === 'number') return Number.isFinite(value) ? value : null;
@@ -165,6 +173,14 @@
           });
       }
       const length = lengthDescriptor.value;
+      if (length > MAX_R420_JSON_ARRAY_LENGTH) {
+        throw error('R420_SKILL_DESCRIPTOR_JSON_INVALID',
+          `${lengthField} exceeds the maximum supported array length`, {
+            field: lengthField, path: lengthField,
+            valueType: 'array_length_limit',
+            maximumLength: MAX_R420_JSON_ARRAY_LENGTH
+          });
+      }
       for (let index = 0; index < length; index += 1) {
         const itemField = `${field}[${index}]`;
         const descriptor = ownArrayPropertyDescriptor(value, String(index), itemField);
@@ -220,6 +236,9 @@
     return cloned;
   }
   
+  // `raw` is the skill object from the JSON-parser-produced current-viewer
+  // response graph. Callers must not substitute caller-built Proxy/custom-prototype
+  // graphs; JavaScript has no reliable general Proxy detector at this boundary.
   function normalizeDescriptorMetadata(raw, index = 0) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw error('R420_SKILL_DESCRIPTOR_INVALID', `me.skills[${index}] must be an object`);

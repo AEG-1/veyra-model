@@ -21,7 +21,7 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
     requires_full_resource: 0
   };
   if (!omitCost) descriptor.cost = descriptorCost;
-  return {
+  return JSON.parse(JSON.stringify({
     ok: true,
     season_match: { id: 7001 },
     match_id: 7001,
@@ -50,11 +50,13 @@ function battlePayload(skillName, descriptorCost, { omitCost = false } = {}) {
     },
     last_log_id: 12,
     new_logs: []
-  };
+  }));
 }
 
 function assess(skillName, descriptorCost, options = {}) {
   const payload = battlePayload(skillName, descriptorCost, options);
+  // The normal fixture models native Response.json() output. preparePayload is
+  // used only by negative tests to inject malformed/out-of-contract source shapes.
   if (typeof options.preparePayload === 'function') options.preparePayload(payload);
   const bridge = gameClientState.buildGameClientNativeEngineInput({
     payload, pageUserId: 'u-1', myBattleSide: 'ally'
@@ -500,6 +502,40 @@ for (const trappedProperty of ['length', '0']) {
   );
   assert.equal(descriptorTrapCalls, 1,
     trappedProperty + ': each failing own descriptor is inspected exactly once');
+}
+
+// JSON-parser arrays are finite, but the metadata boundary still caps work
+// before iterating a caller-supplied or forged length descriptor.
+{
+  let lengthDescriptorCalls = 0;
+  let slotDescriptorCalls = 0;
+  let lengthGetCalls = 0;
+  const target = new Array(65537);
+  const oversized = new Proxy(target, {
+    get(inner, key, receiver) {
+      if (key === 'length') {
+        lengthGetCalls += 1;
+        throw new Error('oversized array length [[Get]] must not execute');
+      }
+      return Reflect.get(inner, key, receiver);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'length') lengthDescriptorCalls += 1;
+      else if (typeof key === 'string' && /^\\d+$/.test(key)) slotDescriptorCalls += 1;
+      return Object.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  assert.throws(
+    () => R420.normalizeDescriptorMetadata({ advanced_effect_json: oversized }, 8),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_JSON_INVALID'
+      && error.field === 'me.skills[8].advanced_effect_json.length'
+      && error.valueType === 'array_length_limit'
+      && error.maximumLength === 65536,
+    'array lengths above the fixed R420 snapshot bound reject before slot iteration'
+  );
+  assert.equal(lengthDescriptorCalls, 1, 'length is inspected exactly once');
+  assert.equal(slotDescriptorCalls, 0, 'oversized arrays do not inspect any indexed slot');
+  assert.equal(lengthGetCalls, 0, 'bounded length validation does not invoke Proxy get');
 }
 
 // Existing primitive conversions remain intact for metadata observations.
