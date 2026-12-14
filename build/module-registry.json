@@ -389,6 +389,14 @@
       "sha256": "4699af08e80f6033b72b9b0b8d522fa05c65aa04290356955b214f0466eeda3b"
     },
     {
+      "id": "src/strategy/engine_simulator_identity.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 2812,
+      "sha256": "90988ca0d3b399a58d0e157271277ade625732f88ae1217bce1afaae3162068c",
+      "added": true
+    },
+    {
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
@@ -415,9 +423,9 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 41241,
-      "sha256": "dd93df97fbcb97e18a120d85012071047fdeb7b9073aaa39f4fff2925a04b3e1",
-      "added": true
+      "bytes": 40846,
+      "sha256": "249ccfeb064df7a67d74e7ecf74780eb3001d5ec965bea45caa3fde82dc89855",
+      "added": false
     },
     {
       "id": "src/strategy/policy_runtime.js",

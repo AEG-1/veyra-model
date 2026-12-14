@@ -1,5 +1,6 @@
 'use strict';
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
+const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
 const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
 const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
@@ -8,8 +9,6 @@ const EVIDENCE_CLASSES = new Set(['observed_context',
 'cross_source_inference',
 'historical_inference',
 'simulator_assumption']);
-const SIMULATOR_SOURCE_SHA256 = '53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b';
-const SIMULATOR_ID = 'veyra-strategic-counterfactual-runner';
 const UTILITY_ID = 'r824-known-terminal-outcome-utility';
 const UTILITY_VERSION = 'v1';
 const UTILITY_SCALE = Object.freeze({
@@ -685,17 +684,7 @@ function runOpponentPolicyEnsemble({
   // Simulator identity describes the shared R173 implementation, not
   // this producer's continuation/search budget. Training and every R173
   // consumer must bind the same four-field identity for the same runner.
-  const simulatorEngineConfiguration = {
-    schema: 'veyra.r173_simulator_engine_configuration.v1',
-    simulationVersion: R173.SIMULATION_VERSION,
-    scope: 'implementation_semantics_only'
-  };
-  const simulatorIdentity = {
-    id: SIMULATOR_ID,
-    version: R173.SIMULATION_VERSION,
-    configSha256: R173.hashJson(simulatorEngineConfiguration),
-    sourceSha256: SIMULATOR_SOURCE_SHA256
-  };
+  const simulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
   // Search/horizon/workload knobs are a separate per-run identity and must
   // never be compared with the training simulator's canonical configSha256.
   const rolloutConfiguration = {

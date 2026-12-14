@@ -6,6 +6,7 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const runner = require('../src/strategy/strategic_counterfactual_runner.js');
+const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
@@ -295,16 +296,19 @@ try {
     path.resolve(__dirname, '../build/module-registry.json'), 'utf8'));
   const r173RunnerModule = r173ModuleRegistry.modules.find(row =>
     row.id === 'src/strategy/strategic_counterfactual_runner.js');
-  assert.deepEqual(result.diagnostics.simulatorIdentity, {
-    id: 'veyra-strategic-counterfactual-runner',
-    version: runner.SIMULATION_VERSION,
-    configSha256: runner.hashJson({
-      schema: 'veyra.r173_simulator_engine_configuration.v1',
-      simulationVersion: runner.SIMULATION_VERSION,
-      scope: 'implementation_semantics_only'
-    }),
-    sourceSha256: '53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b'
-  }, 'the R173 simulator identity is canonical and independent of this ensemble rollout');
+  const expectedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+  assert.deepEqual(result.diagnostics.simulatorIdentity, expectedSimulatorIdentity,
+    'the R173 simulator identity is derived from the registered maintained source');
+  assert.equal(EngineSimulatorIdentity.sameSimulatorIdentity(
+    expectedSimulatorIdentity, { ...expectedSimulatorIdentity, sourceSha256: '0'.repeat(64) }
+  ), false, 'a same-version source change is a simulator identity change');
+  assert.equal(EngineSimulatorIdentity.sameSimulatorIdentity(
+    expectedSimulatorIdentity, { ...expectedSimulatorIdentity, configSha256: '0'.repeat(64) }
+  ), false, 'a same-version configuration change is a simulator identity change');
+  assert.throws(() => EngineSimulatorIdentity.validateSimulatorIdentity({
+    ...expectedSimulatorIdentity, rolloutConfigurationSha256: '0'.repeat(64)
+  }), error => error.code === 'ENGINE_SIMULATOR_IDENTITY_INVALID',
+  'per-run rollout configuration is excluded from simulator implementation identity');
   assert.equal(result.diagnostics.simulatorIdentity.sourceSha256, r173RunnerModule.sha256,
     'the R173 source identity must match the canonical source registry');
   assert.equal(result.diagnostics.rolloutConfigurationSha256,

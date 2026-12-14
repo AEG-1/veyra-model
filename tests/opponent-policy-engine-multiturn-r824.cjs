@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 
 const DIGEST = value => String(value).repeat(64);
 const actorId = 'ally-paladin-1';
@@ -261,6 +262,7 @@ assert.ok(result.diagnostics.performance.workload.candidateOutcomeCount >= 12);
 assert.equal(result.diagnostics.performance.workload.completedCellCount, 4);
 assert.equal(result.diagnostics.simulatorIdentity.id, 'veyra-strategic-counterfactual-runner');
 assert.equal(result.diagnostics.simulatorIdentity.version, runner.SIMULATION_VERSION);
+assert.deepEqual(result.diagnostics.simulatorIdentity, EngineSimulatorIdentity.getSimulatorIdentity());
 assert.equal(result.evaluation.worldCells[0].beliefProviderIdentity.id, beliefProviderIdentity.id);
 assert.equal(result.evaluation.worldCells[0].knownnessSha256, null);
 assert.ok(result.evaluation.worldCells.every(cell => cell.knownnessSha256 === null),
