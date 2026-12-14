@@ -246,7 +246,7 @@ The only lock being prepared for the first development run is a training-only lo
 
 - exact R557 v3 manifest digest, root generator ID/version/config, simulator version and the 12 training seed IDs; no model-selection/calibration/final-test IDs or derived receipts;
 - all six canonical R419 population/mode contracts, controller/starting-alive allocations, source-root and population-root receipt contracts;
-- exact Engine source/build identity, R173/R273/R369/R419 versions, and code/source digests for the root producer, R550 bridge, native provider, turn scheduler, trainer and evaluator;
+- exact Engine source/build identity, R173/R273/R274/R369/R419 versions, and code/source digests for the root producer, R550 bridge, native provider, turn scheduler, trainer, candidate-WPR tournament/budget validator and evaluator; the R274 source and `tests/candidate-wpr-budget-contract-r274.cjs` are explicit Gate 0 source identities;
 - policy A/B and any teammate/opponent IDs, versions and config digests for each cell;
 - native legal-action provider ID/config, R550 bridge contract, Tier-1 evidence tier and `known_subset_diagnostic` candidate-set mode; unresolved/unsupported domains remain visible and cannot become global-complete labels;
 - registered WPR feature provider ID/version/config/source/schema/feature names and the actor-observable boundary, plus the action-feature schema/names/digest;
