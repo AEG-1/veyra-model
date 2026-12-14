@@ -5812,8 +5812,32 @@ async function main() {
         currentRoster: sourcePresentRoster,
         decisionModule: LiveHypothesisDecision
       });
-      assert.equal(sourcePresentHypotheses, null,
-        'source-present Poison state and a fully observed inactive Party AP ledger must not generate event hypotheses');
+      assert.ok(sourcePresentHypotheses,
+        'malformed Poison state remains event-scoped evidence and does not suppress Party AP roster coverage');
+      assert.equal(sourcePresentHypotheses.coverage.hypothesisGroupCount, 0,
+        'source-present or malformed Poison values never create event-duration alternatives');
+      assert.equal(sourcePresentHypotheses.coverage.generatedScenarioCount, 1);
+      assert.equal(sourcePresentHypotheses.coverage.mechanicCoverageComplete, false);
+      const sourcePresentGaps = sourcePresentHypotheses.coverage.unmodeledMechanics;
+      const partyApGap = sourcePresentGaps.find(row => row.mechanic === 'Party AP reapplication');
+      assert.ok(partyApGap);
+      assert.equal(partyApGap.disposition, 'current_roster_baseline_unresolved');
+      assert.deepEqual(partyApGap.eventLogIds, []);
+      const poisonGap = sourcePresentGaps.find(row => row.mechanic === 'Poison');
+      if (sourceVariant.turns === 2 && sourceVariant.poisoned === true) {
+        assert.equal(poisonGap, undefined,
+          'a complete current Poison state suppresses event-time duration alternatives without creating an unknown-state gap');
+      } else {
+        assert.ok(poisonGap, 'malformed or accessor-backed Poison source remains explicit');
+        assert.equal(poisonGap.disposition, 'current_roster_status_state_invalid');
+        assert.ok(poisonGap.eventLogIds.includes(14));
+      }
+      const preservedPoisonRecipient = sourcePresentHypotheses.scenarios[0].initialState.find(unit =>
+        unit.id === sourceRecipient.id);
+      assert.equal(preservedPoisonRecipient.poisonTurns, sourceVariant.turns,
+        'the diagnostic baseline retains the source Poison turns field');
+      assert.equal(preservedPoisonRecipient.poisoned, sourceVariant.poisoned,
+        'the diagnostic baseline retains the source Poison flag');
     }
 
     // Conflicting alias fields remain visible as finite source-state enums,
