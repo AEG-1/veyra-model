@@ -3881,7 +3881,8 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     throw partyArmorPenStateError('unknown', 'partyArmorPenTurns', 'invalid_recipient');
   }
-  const idValue = readPartyArmorPenOwnerTurnField(unit, 'unknown', 'id', null).value;
+  const idSnapshot = readPartyArmorPenOwnerTurnField(unit, 'unknown', 'id', null);
+  const idValue = idSnapshot.value;
   if (idValue !== null
       && !((typeof idValue === 'string' && idValue.trim() !== '')
         || (typeof idValue === 'number' && Number.isFinite(idValue))
@@ -3896,6 +3897,32 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     unit, unitId, 'partyArmorPenSkipNextOwnerEnd', false
   );
   const armorPenBuff = readPartyArmorPenOwnerTurnField(unit, unitId, 'armorPenBuff', 0);
+  const sourceSnapshots = [
+    ['id', idSnapshot, null],
+    ['partyArmorPenTurns', turns, 0],
+    ['partyArmorPenBuff', partyBuff, 0],
+    ['partyArmorPenApplierId', applierId, null],
+    ['partyArmorPenSkipNextOwnerEnd', skipNextOwnerEnd, false],
+    ['armorPenBuff', armorPenBuff, 0]
+  ];
+  const validateSourceSnapshots = () => {
+    for (const [field, snapshot, fallback] of sourceSnapshots) {
+      const current = readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback);
+      const expected = snapshot.descriptor;
+      const actual = current.descriptor;
+      const unchanged = expected === null || actual === null
+        ? expected === actual
+        : Object.prototype.hasOwnProperty.call(expected, 'value')
+          && Object.prototype.hasOwnProperty.call(actual, 'value')
+          && Object.is(expected.value, actual.value)
+          && expected.enumerable === actual.enumerable
+          && expected.configurable === actual.configurable
+          && expected.writable === actual.writable;
+      if (!unchanged) {
+        throw partyArmorPenStateError(unitId, field, 'destination_changed_after_preflight');
+      }
+    }
+  };
 
   if (typeof turns.value !== 'number' || !Number.isSafeInteger(turns.value) || turns.value < 0) {
     throw partyArmorPenStateError(unitId, 'partyArmorPenTurns', 'invalid_value');
@@ -3959,8 +3986,16 @@ function preparePartyArmorPenOwnerTurnPlan(unit) {
     stage('partyArmorPenSkipNextOwnerEnd', false, nextSkip, true);
   }
 
+  // Staging the destinations uses another set of reflection calls. Recheck
+  // the original source snapshot after those calls so a later Proxy trap
+  // cannot silently change an earlier Party AP value between read and stage.
+  validateSourceSnapshots();
+
   return {
     commit() {
+      // Other owner-turn preflights run before this transition point. Preserve
+      // the original read snapshot across that interval as well.
+      validateSourceSnapshots();
       for (const write of writes) write.destination.validate();
       for (const write of writes) write.destination.write(write.value);
       return {
