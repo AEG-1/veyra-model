@@ -107,6 +107,32 @@ function assertPreflightFailureWithoutMutation(actor, field, label) {
 }
 
 {
+  const actor = makeActor('r526-rg-accessor-layer');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const originalLayer = actor.radiantGuardShieldLayer;
+  const originalShield = actor.shield;
+  const originalHp = actor.hp;
+  const originalDotMarker = actor.dotOwnerStartTicksApplied;
+  Object.defineProperty(actor, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get() { return originalLayer; }
+  });
+
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'radiantGuardShieldLayer');
+    assert.equal(error.reason, 'accessor');
+    return true;
+  });
+  assert.equal(actor.shield, originalShield,
+    'accessor-backed source layer must not cause partial aggregate expiry');
+  assert.equal(actor.radiantGuardShieldLayer, originalLayer);
+  assert.equal(actor.hp, originalHp);
+  assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker);
+}
+
+{
   const actor = makeActor('r526-rg-readonly-shield');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
   makeReadOnlyOwnData(actor, 'shield');
