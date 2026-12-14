@@ -6015,33 +6015,41 @@ async function main() {
       'R423 must not invoke an inherited sourceFieldStates accessor');
   }
 
-  // A field-state entry must itself be own data. An inherited accessor cannot
-  // certify hp's JSON type, even when a Proxy has trap claims it is absent.
-  {
+  // A field-state entry must itself be own data. Inherited data and
+  // accessors are equally invalid, even behind false-negative Proxy traps.
+  for (const inheritedKind of ['data', 'accessor']) {
     const fixture = currentGetReviveCase();
     const target = fixture.bridge.roster.find(unit => unit.id === fixture.deadTargetNativeId);
     const originalMap = target.sourceFieldStates;
     const mapPrototype = Object.create(Object.getPrototypeOf(originalMap));
     let getterCalls = 0;
+    let getCalls = 0;
     let hasCalls = 0;
-    Object.defineProperty(mapPrototype, 'hp', {
-      configurable: true,
-      get() {
-        getterCalls += 1;
-        return 'number_zero';
-      }
-    });
+    if (inheritedKind === 'data') {
+      Object.defineProperty(mapPrototype, 'hp', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: 'number_zero'
+      });
+    } else {
+      Object.defineProperty(mapPrototype, 'hp', {
+        configurable: true,
+        get() {
+          getterCalls += 1;
+          return 'number_zero';
+        }
+      });
+    }
     const map = Object.create(mapPrototype);
     for (const field of ['alive', 'hp_max', 'shield']) {
       Object.defineProperty(map, field, Object.getOwnPropertyDescriptor(originalMap, field));
     }
-    let getCalls = 0;
     target.sourceFieldStates = new Proxy(map, {
       get(target, key, receiver) {
         if (key === 'hp') {
           getCalls += 1;
-          // A normal property read would accept this fabricated valid type
-          // and miss the inherited accessor that actually backs the field.
+          // A normal property read would accept this fabricated valid type.
           return 'number_zero';
         }
         return Reflect.get(target, key, receiver);
@@ -6051,14 +6059,16 @@ async function main() {
         return false;
       }
     });
-    const projection = assertIncompleteR423ReviveProjection(fixture, 'inherited hp provenance entry');
+    const projection = assertIncompleteR423ReviveProjection(
+      fixture, inheritedKind + ' inherited hp provenance entry'
+    );
     assert.ok(projection.recipients.some(row => row.hpSourceState === 'uninspectable'));
     assert.equal(getterCalls, 0,
-      'R423 must not invoke an inherited field-state accessor');
+      inheritedKind + ': R423 must not invoke an inherited field-state accessor');
     assert.equal(getCalls, 0,
-      'R423 must inspect the hp field descriptor rather than trust a Proxy get value');
+      inheritedKind + ': R423 must inspect descriptors rather than trust a Proxy get value');
     assert.equal(hasCalls, 0,
-      'R423 source-field provenance must not depend on Proxy has traps');
+      inheritedKind + ': R423 source-field provenance must not depend on Proxy has traps');
   }
 
   // Reflection errors on the source-state map are localized to incomplete
