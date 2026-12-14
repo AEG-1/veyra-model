@@ -440,10 +440,11 @@ async function main() {
   // The R244 inventory receipt is scoped to the state GET and actor binding.
   // It must never claim that the later action POST was submitted or accepted.
   const runtimeSkillInventoryProvider = gameClientState.createGameClientRuntimeSkillInventoryProvider();
+  const inventoryPayload = battlePayload();
   const runtimeSkillInventory = runtimeSkillInventoryProvider({
     actorId: bridged.actorId,
     context: {
-      gameClientState: battlePayload(),
+      gameClientState: inventoryPayload,
       gameClientActorId: bridged.actorId,
       gameClientActorUserId: 'u-1',
       gameClientActorBattleKey: bridged.actorBattleKey,
@@ -461,6 +462,64 @@ async function main() {
   assert.doesNotMatch(runtimeSkillInventory.evidence,
     /response confirms request acceptance|accepted action/i,
     'a state/inventory read cannot claim a later action POST was accepted');
+
+  // The Native inventory now retains the exact R244-owned descriptor snapshot,
+  // including response watermark, actor/side, source-field knownness and a
+  // digest of the sanitized descriptor projection. It is evidence of the
+  // state GET only, not server action legality or request acceptance.
+  const inventoryObservation = runtimeSkillInventory.sourceObservation;
+  assert.ok(inventoryObservation, 'the current-viewer reader must return its normalizer-owned descriptor capability');
+  assert.equal(inventoryObservation.schemaVersion, '1.0.0');
+  assert.equal(inventoryObservation.source, 'r244_normalized_me_skills');
+  assert.equal(inventoryObservation.sourceEndpoint, 'pvp_battle_state.php');
+  assert.equal(inventoryObservation.sourcePath, 'me.skills');
+  assert.equal(inventoryObservation.temporalScope, 'current_same_response_actor_inventory');
+  assert.equal(inventoryObservation.bindingStatus, 'r244_current_page_account_living_turn_owner');
+  assert.equal(inventoryObservation.matchId, 7001);
+  assert.equal(inventoryObservation.turnNo, 7);
+  assert.equal(inventoryObservation.lastLogId, 5);
+  assert.equal(inventoryObservation.actorUnitKey, 'ally:1');
+  assert.equal(inventoryObservation.actorSide, 'ally');
+  assert.equal(inventoryObservation.sourceFieldState, 'nonempty_array');
+  assert.match(inventoryObservation.inventoryRevision, /^[0-9a-f]{64}$/);
+  assert.equal(Object.isFrozen(inventoryObservation), true);
+  assert.equal(Object.isFrozen(inventoryObservation.skills), true);
+  assert.equal(Object.isFrozen(inventoryObservation.skills[0]), true);
+  assert.deepEqual(inventoryObservation.skills.map(skill => skill.name), runtimeSkillInventory.skillNames);
+  assert.equal(inventoryObservation.skills[0].index, 0);
+  assert.equal(inventoryObservation.skills[0].id, 'live-skill-1');
+  assert.equal(inventoryObservation.skills[0].targetType, 'enemy');
+  assert.equal(inventoryObservation.skills[0].tokenCost, 0);
+  assert.equal(inventoryObservation.skills[0].tokenCostFallbackApplied, false);
+  assert.equal(inventoryObservation.skills[0].resourceCost, 0);
+  assert.equal(inventoryObservation.skills[0].resourceCostFallbackApplied, false);
+  assert.equal(inventoryObservation.skills[0].sourceFieldsPresent.id, true);
+  assert.equal(inventoryObservation.skills[0].sourceFieldsPresent.target, true);
+  const inventoryObservationSnapshot = structuredClone(inventoryObservation);
+  inventoryPayload.me.skills[0].target = 'self';
+  inventoryPayload.me.skills[0].cost = 99;
+  inventoryPayload.me.skills[0].name = 'Mutated After Normalization';
+  assert.deepEqual(inventoryObservation, inventoryObservationSnapshot,
+    'later raw payload mutation cannot rewrite the normalizer-owned Native inventory observation');
+
+  const emptyInventoryPayload = battlePayload();
+  emptyInventoryPayload.me.skills = [];
+  const emptyRuntimeInventory = runtimeSkillInventoryProvider({
+    actorId: bridged.actorId,
+    context: {
+      gameClientState: emptyInventoryPayload,
+      gameClientActorId: bridged.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientActorBattleKey: bridged.actorBattleKey,
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1'
+    }
+  });
+  assert.equal(emptyRuntimeInventory.complete, true,
+    'an explicitly empty me.skills array is a complete empty source observation');
+  assert.deepEqual(emptyRuntimeInventory.skillNames, []);
+  assert.equal(emptyRuntimeInventory.sourceObservation.sourceFieldState, 'empty_array');
+  assert.deepEqual(emptyRuntimeInventory.sourceObservation.skills, []);
 
   // Source capture records me.skills[].id as a string. Missing or malformed
   // identities must fail before R244 can report a complete runtime inventory;
@@ -5166,22 +5225,23 @@ async function main() {
     skills: currentGetHealState.me.skills
   });
   const currentViewerLegalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const currentGetHealProviderContext = {
+    ...currentGetHealBridge.context,
+    gameClientState: currentGetHealPayload,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
+    gameClientActorId: currentGetHealBridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1',
+    gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
+    gameClientIsSoloBattle: true,
+    rootConstruction: currentGetHealRoot,
+    currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
+  };
   const currentViewerLegalActions = currentViewerLegalProvider(
     currentGetHealBridge.roster,
     currentGetHealBridge.actorId,
-    {
-      ...currentGetHealBridge.context,
-      gameClientState: currentGetHealPayload,
-      gameClientBattleSide: 'ally',
-      gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
-      gameClientActorId: currentGetHealBridge.actorId,
-      gameClientActorUserId: 'u-1',
-      gameClientPageUserId: 'u-1',
-      gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
-      gameClientIsSoloBattle: true,
-      rootConstruction: currentGetHealRoot,
-      currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
-    }
+    currentGetHealProviderContext
   );
   assert.deepEqual(currentViewerLegalActions, [],
     'the full R553 current-viewer provider must not emit a Heal action without an event-time pre-Poison multiplier');
@@ -5201,6 +5261,45 @@ async function main() {
   assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.targetId,
     currentGetHealActor.id,
     'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
+ 
+  const currentNativeInventory = currentViewerLegalActions._nativeDecisionMetadata.runtimeInventory;
+  assert.equal(currentNativeInventory.mode, 'decision_bound_runtime_inventory');
+  assert.equal(currentNativeInventory.sourceObservation.matchId, currentGetHealRoot.matchId);
+  assert.equal(currentNativeInventory.sourceObservation.turnNo, currentGetHealRoot.turnNo);
+  assert.equal(currentNativeInventory.sourceObservation.lastLogId, currentGetHealRoot.lastLogId);
+  assert.equal(currentNativeInventory.sourceObservation.actorUnitKey, currentGetHealRoot.actorBattleKey);
+  assert.equal(currentNativeInventory.sourceObservation.actorSide, currentGetHealRoot.viewerSide);
+  assert.equal(currentNativeInventory.sourceObservation.inventoryRevision,
+    currentNativeInventory.evidence.sourceObservation.inventoryRevision,
+    'Native disposition metadata and source evidence must retain one exact inventory revision');
+
+  assert.throws(() => currentViewerLegalProvider(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    {
+      ...currentGetHealProviderContext,
+      rootConstruction: {
+        ...currentGetHealRoot,
+        lastLogId: currentGetHealRoot.lastLogId + 1
+      }
+    }
+  ), error => error?.code === 'STRATEGY_R244_SKILL_INVENTORY_RESPONSE_BINDING_MISMATCH'
+    && error.mismatchedFields.includes('lastLogId'),
+  'a stale source inventory watermark must not bind to a newer Native decision root');
+
+  const currentViewerHealValueObservation = currentViewerLegalProvider.forValueObservation(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    'ally',
+    currentGetHealProviderContext,
+    currentGetHealState.me.skills
+  );
+  assert.equal(currentViewerHealValueObservation.evidence.runtimeSkillInventoryObservation.inventoryRevision,
+    currentNativeInventory.sourceObservation.inventoryRevision,
+    'the public value-observation evidence must retain the exact Native R244 source inventory revision');
+  assert.equal(currentViewerHealValueObservation.complete, false,
+    'source descriptor provenance must not bypass the separate unresolved Heal action-envelope outcome');
+
 
   // Exercise the maintained one-turn runner through the complete current-viewer
   // stack on a synthetic 5v5 state. This proves implementation wiring and
