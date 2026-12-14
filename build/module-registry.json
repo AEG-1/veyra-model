@@ -601,11 +601,19 @@
       "added": true
     },
     {
+      "id": "training/wpr/candidate_continuation_wpr_model.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 20552,
+      "sha256": "71423237888f6fa57d6b26b086b0881eb2bb2d7e2412fc99e9a73166e79f315f",
+      "added": true
+    },
+    {
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 167449,
-      "sha256": "f767fe7371c7477d6643990ae8f7194deff088477e4eb08621ef700eff2d246e",
+      "bytes": 169408,
+      "sha256": "cbe8ebb4de3142256f5d218ffc90639a9e8c740968be684c694f13de6df9da60",
       "added": true
     },
     {
