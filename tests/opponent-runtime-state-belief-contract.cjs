@@ -112,6 +112,8 @@ function makeBelief(source, options = {}) {
     'exchange values must not become persistent current stats');
   assert.equal(e1.currentPrivateProfile.channels.attackCore.knownness, 'not_observed_as_current_profile');
   assert.equal(e1.currentPrivateProfile.loadoutRevision.knownness, 'not_exposed_in_current_source_contract');
+  assert.ok(e1.unobservedPrivateDimensions.some(row => row.path === 'equipment.itemLevel'
+    && row.knownness === 'not_exposed_in_current_source_contract'));
 
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
@@ -212,7 +214,7 @@ function makeBelief(source, options = {}) {
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 4 });
+  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 2 });
   const belief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: null, eventOrder: 8 },

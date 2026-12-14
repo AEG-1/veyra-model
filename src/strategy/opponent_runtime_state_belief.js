@@ -1,6 +1,6 @@
 'use strict';
 
-const crypto = __nativeRequire('crypto');
+const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
 const PROVIDER_VERSION = '1.0.0';
@@ -103,9 +103,7 @@ function stableJson(value) {
 }
 
 function sha256(value) {
-  return crypto.createHash('sha256').update(
-    typeof value === 'string' ? value : stableJson(value)
-  ).digest('hex');
+  return sha256Hex(typeof value === 'string' ? value : stableJson(value));
 }
 
 function ownField(record, key) {
@@ -187,9 +185,11 @@ function projectCurrentPublicState(unit) {
     ? fields.value : {};
   const projected = {};
   for (const spec of PUBLIC_FIELDS) {
-    let read = ownField(source, spec.wire);
+    let sourceField = spec.wire;
+    let read = ownField(source, sourceField);
     if (spec.name === 'class' && (!read.present || read.value == null || read.value === '')) {
-      read = ownField(source, 'role');
+      sourceField = 'role';
+      read = ownField(source, sourceField);
     }
     const knownness = !read.present ? read.status
       : read.status !== 'present' ? 'malformed_' + read.status
@@ -202,7 +202,7 @@ function projectCurrentPublicState(unit) {
         ? 'malformed_public_value' : knownness,
       evidenceClass: 'observed_context',
       temporalScope: 'current_same_response_roster',
-      sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + spec.wire
+      sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourceField
     };
   }
   return projected;
@@ -585,6 +585,12 @@ function buildOpponentRuntimeStateBelief({
           profileEvidenceRevisionMeaning: 'hash_of_latest_exchange_evidence_not_a_loadout_revision'
         },
         directCombatStatFieldsPresent,
+        unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS.map(path => ({
+          path,
+          value: null,
+          knownness: 'not_exposed_in_current_source_contract',
+          evidenceClass: 'unknown'
+        })),
         exchangeObservations: observations,
         latentAlternatives,
         evidenceRefs: [...new Set(evidenceRefs)].sort(),
