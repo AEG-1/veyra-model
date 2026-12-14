@@ -3,9 +3,9 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.3.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.3.0';
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.3.0';
+const PROVIDER_VERSION = '1.4.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.4.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -870,6 +870,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
       }
       const knownnessMap = {
+        decisionCursor: { ...worldContext.decisionCursorKnownness },
         controlledActorProfile: Object.fromEntries(Object.entries(controlledActorProfile.channels)
           .map(([field, channel]) => [field, channel.knownness])),
         controlledActorSkills: {
@@ -910,6 +911,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       const worldState = {
         matchId: worldContext.matchId,
         decisionCursor: worldContext.decisionCursor,
+        decisionCursorKnownness: worldContext.decisionCursorKnownness,
         controlledActorId: worldContext.controlledActorId,
         controlledActorProfile,
         controlledActorSkillInventory,
@@ -951,10 +953,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         worldStateSha256,
         knownnessMap,
         knownnessSha256,
-        decisionPointIdentity: worldContext.decisionPointIdentity,
+        decisionPointIdentity: null,
         provider: { ...worldContext.provider },
         matchId: worldContext.matchId,
         decisionCursor: { ...worldContext.decisionCursor },
+        decisionCursorKnownness: { ...worldContext.decisionCursorKnownness },
         decisionCursorSha256: worldContext.decisionCursorSha256,
         controlledActorRef: worldContext.controlledActorRef,
         controlledActorId: worldContext.controlledActorId,
@@ -1008,7 +1011,21 @@ function buildOpponentRuntimeStateBelief({
     throw new RangeError('maxWorlds must be an integer in [1,256]');
   }
   const batchCursor = validateObservationBatch(observationBatch, matchId);
-  const cursor = normalizeDecisionCursor(decisionCursor, observationBatch.turnNo);
+  const callerAssertedDecisionCursor = normalizeDecisionCursor(decisionCursor, observationBatch.turnNo);
+  const decisionCursor = {
+    turnNo: observationBatch.turnNo,
+    actionIndex: null,
+    eventOrder: null
+  };
+  const decisionCursorKnownness = {
+    turnNo: 'observed_same_response_turn',
+    actionIndex: 'not_exposed_by_current_source_contract',
+    eventOrder: 'not_exposed_by_current_source_contract'
+  };
+  const decisionCursorSha256 = sha256({
+    decisionCursor,
+    decisionCursorKnownness
+  });
   if (eventCursorBindings !== null) {
     throw new TypeError('caller-supplied per-event cursor bindings are not trusted; no source-authenticated event cursor producer exists');
   }
@@ -1024,12 +1041,8 @@ function buildOpponentRuntimeStateBelief({
       || !['ally', 'enemy'].includes(viewerSide)) {
     throw new TypeError('currentViewerBinding requires its same-response unitKey and side');
   }
-  if (decisionPointIdentity != null && (!Number.isSafeInteger(cursor.actionIndex)
-      || cursor.actionIndex < 0 || !Number.isSafeInteger(cursor.eventOrder) || cursor.eventOrder < 0)) {
-    throw new TypeError('R558 decision-point identity requires an exact non-null actionIndex and eventOrder');
-  }
-  const normalizedDecisionPointIdentity = validateDecisionPointIdentity(
-    decisionPointIdentity, currentViewerBinding, cursor);
+  const normalizedCallerDecisionPointIdentity = validateDecisionPointIdentity(
+    decisionPointIdentity, currentViewerBinding, callerAssertedDecisionCursor);
 
   const rosterByKey = new Map();
   const refs = new Set();
@@ -1099,9 +1112,9 @@ function buildOpponentRuntimeStateBelief({
     source: SOURCE,
     matchId: String(matchId),
     turnNo: observationBatch.turnNo,
-    decisionCursor: cursor,
+    decisionCursor,
+    decisionCursorKnownness,
     responseCursor: batchCursor,
-    decisionPointIdentity: normalizedDecisionPointIdentity,
     controlledActor: {
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
@@ -1142,18 +1155,19 @@ function buildOpponentRuntimeStateBelief({
     decisionTimeExchangeEligibility: 'disabled_without_source_authenticated_event_cursor_producer'
   };
   const evidenceSha256 = sha256(evidenceProjection);
-  const decisionCursorSha256 = sha256(cursor);
   const worldCoverage = productAlternatives(opponents, maxWorlds, {
     provider: providerIdentity,
     matchId: String(matchId),
-    decisionCursor: cursor,
+    decisionCursor,
+    decisionCursorKnownness,
     decisionCursorSha256,
-    decisionPointIdentity: normalizedDecisionPointIdentity,
+    decisionPointIdentity: null,
     evidenceRef: 'live-response:' + String(matchId) + ':logs:'
       + (batchCursor.sinceLogId == null ? 'unassessed' : batchCursor.sinceLogId)
       + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
     controlledActorId: expectedNativeActorId,
+    decisionCursorKnownness,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
       unitRef: controlledActor.ref,
@@ -1184,10 +1198,25 @@ function buildOpponentRuntimeStateBelief({
       binding: 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
     },
     controlledActor,
-    decisionCursor: cursor,
+    decisionCursor,
+    decisionCursorKnownness,
     decisionCursorSha256,
-    decisionPointIdentity: normalizedDecisionPointIdentity,
-    decisionPointReady: normalizedDecisionPointIdentity !== null,
+    decisionPointIdentity: null,
+    decisionPointReady: false,
+    decisionPointReadinessReason: 'source_authenticated_exclusive_decision_cursor_producer_unavailable',
+    callerAssertedDecisionContext: normalizedCallerDecisionPointIdentity === null
+      ? {
+        status: 'not_supplied',
+        knownness: 'unknown',
+        decisionCursor: callerAssertedDecisionCursor,
+        decisionPointIdentity: null
+      }
+      : {
+        status: 'unverified_caller_asserted',
+        knownness: 'caller_asserted_not_source_authenticated',
+        decisionCursor: callerAssertedDecisionCursor,
+        decisionPointIdentity: normalizedCallerDecisionPointIdentity
+      },
     sourceEvidence: {
       source: SOURCE,
       responseRef: 'live-response:' + String(matchId) + ':logs:'
@@ -1395,60 +1424,18 @@ function projectOpponentRuntimeStateFeatures(belief) {
       });
     }
   }
-  const baseWorldFeatures = features.filter(row =>
-    !row.field.startsWith('latent_profile.')
-      && !row.field.startsWith('exchange.')
-      && !row.field.startsWith('exchange_resolution.')
-      && !row.field.startsWith('exchange_context.'));
-  const worldObservations = belief.decisionPointReady === true
-    ? belief.worlds.map(world => {
-      const worldFeatures = baseWorldFeatures.slice();
-      for (const alternative of world.alternatives) {
-        const opponent = belief.opponents.find(row => row.ref === alternative.unitRef);
-        if (!opponent) continue;
-        const selectedAlternative = opponent.latentAlternatives
-          .find(row => row.id === alternative.alternativeId);
-        if (!selectedAlternative) continue;
-        worldFeatures.push({
-          actorRef: opponent.ref,
-          actorRole: 'opponent',
-          field: 'latent_profile.selected',
-          value: null,
-          knownness: selectedAlternative.kind === 'unknown_current_profile'
-            ? 'unknown'
-            : selectedAlternative.missingEngineFields?.length
-              ? 'partial_current_profile_with_unknowns' : 'observed_current_profile',
-          evidenceClass: selectedAlternative.evidenceClass,
-          temporalScope: 'current_decision_state',
-          evidenceRefs: selectedAlternative.evidenceRefs,
-          profileValues: selectedAlternative.profileValues,
-          missingEngineFields: selectedAlternative.missingEngineFields
-        });
-      }
-      return {
-        schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
-        worldIdentity: { ...world.worldIdentity },
-        decisionPointIdentity: { ...belief.decisionPointIdentity },
-        observationCursor: { ...belief.decisionCursor },
-        featureCutoff: 'pre_action_exclusive',
-        postDecisionOutcomeIncluded: false,
-        knownnessMap: world.knownnessMap,
-        knownnessSha256: world.knownnessSha256,
-        features: worldFeatures
-      };
-    })
-    : [];
   return {
     schema: FEATURE_SCHEMA,
     provider: { ...belief.provider },
-    decisionPointIdentity: belief.decisionPointIdentity,
-    decisionPointReady: belief.decisionPointReady === true,
-    wprReady: belief.decisionPointReady === true,
-    wprReadinessReason: belief.decisionPointReady === true
-      ? null : 'r558_verified_decision_point_identity_required',
-    worldObservations,
+    decisionPointIdentity: null,
+    decisionPointReady: false,
+    wprReady: false,
+    wprReadinessReason: 'source_authenticated_exclusive_decision_cursor_producer_unavailable',
+    callerAssertedDecisionContext: belief.callerAssertedDecisionContext,
+    worldObservations: [],
     matchId: belief.matchId,
     decisionCursor: { ...belief.decisionCursor },
+    decisionCursorKnownness: { ...belief.decisionCursorKnownness },
     decisionCursorSha256: belief.decisionCursorSha256,
     sourceEvidence: { ...belief.sourceEvidence },
     coverage: { ...belief.coverage },

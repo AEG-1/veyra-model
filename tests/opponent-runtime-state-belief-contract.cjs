@@ -149,11 +149,27 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.3.0');
+  assert.equal(belief.provider.version, '1.4.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
-  assert.deepEqual(belief.decisionCursor, { turnNo: 7, actionIndex: 2, eventOrder: 8 });
+  assert.deepEqual(belief.decisionCursor, { turnNo: 7, actionIndex: null, eventOrder: null });
+  assert.deepEqual(belief.decisionCursorKnownness, {
+    turnNo: 'observed_same_response_turn',
+    actionIndex: 'not_exposed_by_current_source_contract',
+    eventOrder: 'not_exposed_by_current_source_contract'
+  });
+  assert.equal(belief.decisionPointIdentity, null);
+  assert.equal(belief.decisionPointReady, false);
+  assert.equal(belief.decisionPointReadinessReason,
+    'source_authenticated_exclusive_decision_cursor_producer_unavailable');
+  assert.equal(belief.callerAssertedDecisionContext.status, 'unverified_caller_asserted');
+  assert.equal(belief.callerAssertedDecisionContext.knownness,
+    'caller_asserted_not_source_authenticated');
+  assert.deepEqual(belief.callerAssertedDecisionContext.decisionCursor,
+    { turnNo: 7, actionIndex: 2, eventOrder: 8 });
+  assert.equal(belief.callerAssertedDecisionContext.decisionPointIdentity.schema,
+    'veyra.strategic_move.decision_point_identity.r558.v1');
   assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.perspective.actorRef, 'ally:1');
   assert.equal(belief.perspective.actorId, 'game-client:ally:1');
@@ -192,7 +208,11 @@ function makeBelief(source, options = {}) {
     && world.worldIdentity.evidenceSha256 === belief.sourceEvidence.sha256
     && world.worldIdentity.beliefProviderIdentity.sourceSha256 === providerRow.sha256
     && world.worldIdentity.knownnessSha256 === world.knownnessSha256
-    && world.decisionPointIdentity.schema === 'veyra.strategic_move.decision_point_identity.r558.v1'),
+    && world.decisionPointIdentity === null
+    && world.decisionCursor.actionIndex === null
+    && world.decisionCursor.eventOrder === null
+    && world.knownnessMap.decisionCursor.actionIndex === 'not_exposed_by_current_source_contract'
+    && world.knownnessMap.decisionCursor.eventOrder === 'not_exposed_by_current_source_contract'),
   'each world binds exact R558 decision identity, state/evidence/provider identity and explicit knownness');
   assert.equal(belief.authority.opponentPrivateInventoryFetched, false);
   assert.equal(belief.authority.publicWprSchemaModified, false);
@@ -243,7 +263,7 @@ function makeBelief(source, options = {}) {
   assert.equal(e1.latentAlternatives[0].probabilityStatus, 'uncalibrated_not_assigned');
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.3.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.4.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -255,17 +275,14 @@ function makeBelief(source, options = {}) {
   assert.equal(features.features.some(row => row.field.startsWith('exchange.')
     || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')), false,
   'formula outcomes without source-authenticated event chronology remain historical-only');
-  assert.equal(features.wprReady, true);
-  assert.equal(features.worldObservations.length, belief.worlds.length);
-  assert.deepEqual(features.decisionPointIdentity, belief.decisionPointIdentity);
-  assert.deepEqual(features.worldObservations[0].decisionPointIdentity, belief.decisionPointIdentity);
-  assert.deepEqual(features.worldObservations[0].worldIdentity, belief.worlds[0].worldIdentity);
-  assert.deepEqual(features.worldObservations[0].observationCursor, belief.decisionCursor);
-  assert.equal(features.worldObservations[0].featureCutoff, 'pre_action_exclusive');
-  assert.equal(features.worldObservations[0].postDecisionOutcomeIncluded, false);
-  assert.equal(features.worldObservations[0].knownnessSha256, belief.worlds[0].knownnessSha256);
-  assert.equal(features.worldObservations[0].worldIdentity.knownnessSha256,
-    features.worldObservations[0].knownnessSha256);
+  assert.equal(features.wprReady, false);
+  assert.equal(features.decisionPointReady, false);
+  assert.equal(features.decisionPointIdentity, null);
+  assert.equal(features.wprReadinessReason,
+    'source_authenticated_exclusive_decision_cursor_producer_unavailable');
+  assert.equal(features.worldObservations.length, 0);
+  assert.equal(JSON.stringify(features).includes('pre_action_exclusive'), false,
+    'unverified caller cursors must not produce an exclusive pre-action cutoff');
   assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
     && row.field === 'private.attackCore' && row.value === null
     && row.knownness === 'not_observed_as_current_profile'));
@@ -536,6 +553,8 @@ function makeBelief(source, options = {}) {
   assert.equal(noLeakFeatures.features.some(row => row.field.startsWith('exchange.')
     || row.field.startsWith('exchange_resolution.')
     || row.field.startsWith('exchange_context.')), false);
+  assert.equal(noBinding.decisionPointReady, false);
+  assert.equal(noBinding.callerAssertedDecisionContext.status, 'not_supplied');
   assert.equal(noLeakFeatures.wprReady, false);
   assert.equal(noLeakFeatures.worldObservations.length, 0,
     'a belief without an exact R558 decision-point identity is not WPR-ready');
