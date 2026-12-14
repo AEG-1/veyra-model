@@ -120,12 +120,14 @@ assert.equal(authorFairness.deleteCandidates.length, 0);
 assert.match(workflow, /schedule:/);
 const triggerBlock = workflow.split(/^on:\s*$/m)[1]?.split(/^[A-Za-z][A-Za-z0-9_-]*:/m)[0] || '';
 const triggerNames = [...triggerBlock.matchAll(/^  ([A-Za-z][A-Za-z0-9_-]*):/gm)].map(match => match[1]);
-assert.deepEqual(triggerNames, ['schedule', 'workflow_dispatch'],
+assert.deepEqual(triggerNames, ['workflow_dispatch', 'schedule'],
   'comment retention permits scheduled and explicit operator cleanup only');
 assert.match(workflow, /cron:\s*'17 \* \* \* \*'/,
   'comment retention runs hourly at minute 17');
 assert.match(workflow, /issues: write/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION: apply/);
+assert.match(workflow, /github\.ref == 'refs\/heads\/main'/,
+  'destructive cleanup is restricted to the protected main ref even for manual dispatch');
 assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_LATEST:\s*'12'/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'3'/);
 assert.doesNotMatch(workflow, /VEYRA_COMMENT_RETENTION_RECENT_HOURS/,
