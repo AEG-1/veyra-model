@@ -232,14 +232,13 @@ function makeBelief(source, options = {}) {
   assert.equal(e2Exchange.channels.petDefenseRaw.value, 8);
 
   assert.deepEqual(e1.latentAlternatives.map(row => row.kind),
-    ['unknown_current_profile', 'conditional_latest_exchange_profile']);
-  const carry = e1.latentAlternatives[1];
-  assert.equal(carry.evidenceClass, 'simulator_assumption');
-  assert.equal(carry.profileValues.attackEquipment, 22);
-  assert.equal(carry.simulatable, false);
-  assert.ok(carry.missingEngineFields.includes('petAttackContribution'));
-  assert.equal(carry.probability, null);
-  assert.equal(carry.probabilityStatus, 'uncalibrated_not_assigned');
+    ['unknown_current_profile']);
+  assert.equal(e1.latentAlternatives[0].evidenceClass, 'unknown');
+  assert.equal(e1.latentAlternatives[0].profileValues.attackCore, undefined);
+  assert.ok(e1.latentAlternatives[0].missingEngineFields.includes('petAttackContribution'));
+  assert.equal(e1.latentAlternatives[0].simulatable, false);
+  assert.equal(e1.latentAlternatives[0].probability, null);
+  assert.equal(e1.latentAlternatives[0].probabilityStatus, 'uncalibrated_not_assigned');
 
   const features = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.3.0');
