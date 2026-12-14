@@ -1959,6 +1959,11 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     ], `multiWorldEvaluation.worldCells[${index}]`);
     const worldId = strategicText(cell.worldId, `worldCells[${index}].worldId`);
     const worldStateSha256 = strategicDigest(cell.worldStateSha256, `worldCells[${index}].worldStateSha256`);
+    if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(cell.evidenceClass)) {
+      throw new TypeError(`worldCells[${index}].evidenceClass is unsupported`);
+    }
+    const evidenceRef = strategicText(cell.evidenceRef, `worldCells[${index}].evidenceRef`);
+    const evidenceSha256 = strategicDigest(cell.evidenceSha256, `worldCells[${index}].evidenceSha256`);
     const syntheticFixture = cell.evidenceClass === 'simulator_assumption'
       && evidenceRef.startsWith('fixture://');
     let knownnessSha256;
@@ -1973,11 +1978,6 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
       }
       knownnessSha256 = strategicDigest(cell.knownnessSha256, `worldCells[${index}].knownnessSha256`);
     }
-    if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(cell.evidenceClass)) {
-      throw new TypeError(`worldCells[${index}].evidenceClass is unsupported`);
-    }
-    const evidenceRef = strategicText(cell.evidenceRef, `worldCells[${index}].evidenceRef`);
-    const evidenceSha256 = strategicDigest(cell.evidenceSha256, `worldCells[${index}].evidenceSha256`);
     const cellCursor = strategicDecisionCursor(cell.decisionCursor, `worldCells[${index}].decisionCursor`);
     if (stableSerialize(cellCursor) !== cursorKey) {
       throw new Error(`worldCells[${index}] uses a different decision-time cutoff`);
