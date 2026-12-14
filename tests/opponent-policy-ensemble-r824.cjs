@@ -265,6 +265,8 @@ runner.runCounterfactualActionComparison = args => {
       rankedActions: rootActions.map((action,
       index) => ({
         candidateIndex: index,
+        actionKey: runner.counterfactualActionExecutionKey(action),
+        executedRootActionId: action.actionId,
         traceIndex: index,
         actionCount: 4 + index,
         terminalUtility: index === 0 ? 0.75: 0.25,
