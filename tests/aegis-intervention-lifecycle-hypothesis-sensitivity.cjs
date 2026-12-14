@@ -263,6 +263,43 @@ function resolveAegisCast(world) {
   });
 }
 
+function resolveAegisCast(world) {
+  return resolveEngineAction(world, world.protector, world.enemyOne, AEGIS, {
+    turnBonus: aegisAction.turnBonus,
+    resourceTransition: structuredClone(aegisAction.resourceTransition),
+    riderOutcomes: structuredClone(aegisAction.riderOutcomes)
+  });
+}
+
+{
+  // structuredClone normalizes property descriptors. The old Engine preview
+  // therefore accepted this later read-only destination, wrote the first
+  // recipient, then failed while writing the second after the exchange.
+  const world = cloneWorld('aegis-readonly-later-recipient-preflight');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  Object.defineProperty(laterRecipient, 'aegisProtections', {
+    value: [], enumerable: true, configurable: false, writable: false
+  });
+  const before = structuredClone(world.units);
+  assert.throws(
+    () => resolveEngineAction(world, world.protector, world.enemyOne, AEGIS, {
+      turnBonus: aegisAction.turnBonus,
+      resourceTransition: structuredClone(aegisAction.resourceTransition),
+      riderOutcomes: { aegisProtection: { recipientIds: [firstRecipient.id, laterRecipient.id] } }
+    }),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.recipientId === String(laterRecipient.id),
+    'the original later recipient write destination must be preflighted before the exchange'
+  );
+  assert.deepEqual(world.units, before,
+    'a rejected later recipient must leave the first recipient, protector and target unchanged');
+  assert.deepEqual(firstRecipient.aegisProtections, [],
+    'the first recipient must not retain a partial protection grant');
+  assert.deepEqual(laterRecipient.aegisProtections, []);
+  assert.equal(Object.getOwnPropertyDescriptor(laterRecipient, 'aegisProtections').writable, false);
+}
+
 function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
 }
