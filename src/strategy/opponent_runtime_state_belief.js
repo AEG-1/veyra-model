@@ -245,16 +245,12 @@ function projectPublicEffectsFromR244Observation(observation) {
   const countRead = ownField(observation, 'effectCount');
   if (!knownnessRead.present || knownnessRead.status !== 'present'
       || typeof knownnessRead.value !== 'string'
-      || !effectsRead.present || effectsRead.status !== 'present'
-      || !Array.isArray(effectsRead.value)) {
+      || !effectsRead.present || effectsRead.status !== 'present') {
     return { value: null, knownness: 'effect_member_observation_malformed',
       memberCount: null, malformedMemberCount: null };
   }
   const containerKnownness = knownnessRead.value;
-  if (containerKnownness === 'empty_array') {
-    return { value: [], knownness: 'empty_array', memberCount: 0, malformedMemberCount: 0 };
-  }
-  if (containerKnownness !== 'nonempty_array') {
+  if (!['empty_array', 'nonempty_array'].includes(containerKnownness)) {
     return {
       value: null,
       knownness: containerKnownness,
@@ -262,7 +258,14 @@ function projectPublicEffectsFromR244Observation(observation) {
       malformedMemberCount: null
     };
   }
-
+  if (!Array.isArray(effectsRead.value)
+      || (containerKnownness === 'empty_array') !== (effectsRead.value.length === 0)) {
+    return { value: null, knownness: 'effect_member_observation_malformed',
+      memberCount: null, malformedMemberCount: null };
+  }
+  if (containerKnownness === 'empty_array') {
+    return { value: [], knownness: 'empty_array', memberCount: 0, malformedMemberCount: 0 };
+  }
   const rows = [];
   let malformedMemberCount = 0;
   for (const effect of effectsRead.value) {
