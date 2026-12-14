@@ -16,6 +16,7 @@ on:
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
+      - tests/opponent-runtime-state-belief-contract.cjs
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
       - scripts/build-headless-runtime.js
@@ -50,6 +51,7 @@ on:
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
+      - tests/opponent-runtime-state-belief-contract.cjs
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
