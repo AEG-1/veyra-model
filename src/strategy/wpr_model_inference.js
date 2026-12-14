@@ -987,6 +987,64 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
       'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
   }
 
+  const worldRows = [];
+  const worldIds = new Set();
+  for (let index = 0; index < featureProjection.worldObservations.length; index++) {
+    const observation = featureProjection.worldObservations[index];
+    exactKeys(observation, [
+      'schema', 'worldIdentity', 'decisionPointIdentity', 'observationCursor',
+      'featureCutoff', 'postDecisionOutcomeIncluded', 'knownnessMap',
+      'knownnessSha256', 'features'
+    ], 'beliefProjection.worldObservations[' + index + ']');
+    if (observation.schema !== R558_BELIEF_WORLD_OBSERVATION_SCHEMA
+        || observation.featureCutoff !== 'pre_action_exclusive'
+        || observation.postDecisionOutcomeIncluded !== false) {
+      fail('belief world observation is not an exclusive pre-action R558 observation',
+        'WPR_RUNTIME_DECISION_CUTOFF_INVALID');
+    }
+    const worldIdentity = validateWorldIdentity(
+      observation.worldIdentity, 'beliefProjection.worldObservations[' + index + '].worldIdentity'
+    );
+    if (worldIds.has(worldIdentity.worldId)) {
+      fail('belief projection contains duplicate world identities', 'WPR_RUNTIME_WORLD_GRID_INVALID');
+    }
+    worldIds.add(worldIdentity.worldId);
+    const observationPoint = validateDecisionPoint(observation.decisionPointIdentity);
+    const observationCursor = validateCursor(
+      observation.observationCursor, 'beliefProjection.worldObservations[' + index + '].observationCursor'
+    );
+    if (!same(observationPoint, point) || !same(observationCursor, cursor)) {
+      fail('belief world observation differs from the exact R558 decision point/cursor',
+        'WPR_RUNTIME_DECISION_POINT_MISMATCH');
+    }
+    if (!same(worldIdentity.beliefProviderIdentity, beliefProviderIdentity)) {
+      fail('world identity does not match the top-level #823 belief provider',
+        'WPR_RUNTIME_BELIEF_PROVIDER_MISMATCH');
+    }
+    if (!isRecord(observation.knownnessMap)
+        || sha(observation.knownnessSha256, 'worldObservation.knownnessSha256')
+          !== sha256Hex(observation.knownnessMap)
+        || worldIdentity.knownnessSha256 !== observation.knownnessSha256.toLowerCase()) {
+      fail('world knownness map digest does not match the R558 world identity',
+        'WPR_RUNTIME_KNOWNNESS_DIGEST_MISMATCH');
+    }
+    if (!Array.isArray(observation.features)
+        || observation.features.some(row => !isRecord(row)
+          || typeof row.field !== 'string' || !row.field.trim())) {
+      fail('world feature projection must contain typed feature rows',
+        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+    }
+    const decisionEligibleFeatures = observation.features.filter(row =>
+      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only'));
+    const excludedExchangeFeatureRowCount = observation.features.length - decisionEligibleFeatures.length;
+    const sanitizedObservation = Object.freeze({
+      ...observation,
+      features: Object.freeze(decisionEligibleFeatures)
+    });
+    worldRows.push({ observation: sanitizedObservation, worldIdentity, excludedExchangeFeatureRowCount });
+  }
+
+
   const predictions = [];
   for (const { observation, worldIdentity } of worldRows) {
     for (const bundle of bundles) {
