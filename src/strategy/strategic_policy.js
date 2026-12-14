@@ -1812,7 +1812,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
 const STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
 const STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v3';
 const STRATEGIC_R824_CONTINUATION_RECEIPT_SCHEMA =
-  'veyra.strategic_move.candidate_continuation_receipt.r824.v2';
+  'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
 const STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
 const STRATEGIC_WORLD_EVIDENCE_CLASSES = new Set([
   'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
@@ -2759,6 +2759,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           }
           const rootAction = verifiedRootActions[candidateIndex];
           const rootActionExecutionKey = strategicR173ActionExecutionKey(rootAction);
+          // This digest is computed from the caller-owned, ordered verified
+          // candidate array. Never source the expected value from the receipt.
+          const verifiedRootActionSha256 = strategicR173HashJson(rootAction);
           const receipt = outcome.continuationReceipt;
           const continuation = receipt.continuation;
           const rootCandidate = receipt.rootCandidate;
@@ -2800,6 +2803,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             executionKeyMatchesVerifiedCandidate: receiptRootActionExecutionKey !== null
               && receiptRootActionExecutionKey === rootActionExecutionKey
               && rootCandidate.executionKey === rootActionExecutionKey,
+            verifiedCandidateDigestMatches: Boolean(rootCandidate?.verifiedRootAction)
+              && rootCandidate.verifiedRootActionSha256 === verifiedRootActionSha256
+              && strategicR173HashJson(rootCandidate.verifiedRootAction) === verifiedRootActionSha256,
             eventActorMatches: Boolean(rootExecutionEvent)
               && rootExecutionEvent.actorId === point.actorId,
             eventActionIdMatchesReceiptAction: Boolean(rootExecutionEvent)
@@ -2888,6 +2894,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           const expectedContinuationBindings = {
             candidateHandle: handle,
             rootActionSha256: receiptRootActionSha256,
+            verifiedRootActionSha256,
             rootActionExecutionKey,
             rootCandidateSetIdentity: {
               candidateSetSha256: point.candidateSetSha256,

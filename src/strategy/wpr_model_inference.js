@@ -974,12 +974,25 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     fail('candidate-continuation WPR requires the exact loaded R824 producer receipt validator',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE');
   }
-  exactKeys(expectedBindings, [
-    'candidateHandle', 'rootActionSha256', 'rootActionExecutionKey',
-    'rootCandidateSetIdentity', 'rootDecisionPointIdentity', 'rootDecisionPointSha256',
+  if (!isRecord(receipt)) {
+    fail('candidate continuation must retain the original R824 receipt object',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_REQUIRED');
+  }
+  const receiptSchema = receipt.schema;
+  const isReceiptV3 = receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
+  const expectedBindingFields = [
+    'candidateHandle', 'rootActionSha256',
+    ...(isReceiptV3 ? ['verifiedRootActionSha256'] : []),
+    'rootActionExecutionKey', 'rootCandidateSetIdentity',
+    'rootDecisionPointIdentity', 'rootDecisionPointSha256',
     'sourceWorldIdentity', 'opponentPolicyIdentity', 'simulatorIdentity',
     'rolloutConfiguration', 'rolloutConfigurationSha256', 'utilityEvaluatorIdentity'
-  ], 'candidateContinuation.expectedBindings');
+  ];
+  exactKeys(expectedBindings, expectedBindingFields, 'candidateContinuation.expectedBindings');
+  const verifiedRootActionSha256 = isReceiptV3
+    ? sha(expectedBindings.verifiedRootActionSha256,
+      'candidateContinuation.expectedBindings.verifiedRootActionSha256')
+    : null;
 
   const point = validateDecisionPoint(expectedBindings.rootDecisionPointIdentity);
   const match = /^candidate:(\d+)$/.exec(text(
@@ -1086,10 +1099,6 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
   sha(expectedBindings.utilityEvaluatorIdentity.configSha256,
     'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.configSha256');
 
-  if (!isRecord(receipt)) {
-    fail('candidate continuation must retain the original R824 receipt object',
-      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_REQUIRED');
-  }
   const validatedReceipt = receiptValidator(receipt, expectedBindings);
   if (validatedReceipt !== receipt) {
     fail('R824 receipt validator did not preserve original same-process receipt identity',
@@ -1097,7 +1106,8 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
   }
   const receiptSchema = receipt.schema;
   if (!['veyra.strategic_move.candidate_continuation_receipt.r824.v1',
-    'veyra.strategic_move.candidate_continuation_receipt.r824.v2'].includes(receiptSchema)
+    'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
+    'veyra.strategic_move.candidate_continuation_receipt.r824.v3'].includes(receiptSchema)
       || receipt.transferability !== 'same_process_capability_only'
       || !isRecord(receipt.continuation)
       || receipt.continuation.featureCutoff !== 'pre_action_exclusive'
@@ -1134,7 +1144,8 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
   let terminalOutcome = null;
   let terminalOutcomeSide = null;
   let terminalOutcomeIdentity = null;
-  if (receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2') {
+  if (receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
+      || receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v3') {
     const outcome = receipt.terminalOutcome;
     exactKeys(outcome, ['outcome', 'rootActorSide', 'schema', 'terminalStateSha256', 'winnerSide'],
       'candidateContinuation.receipt.terminalOutcome');
@@ -1158,6 +1169,17 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     terminalOutcomeSide = outcome.rootActorSide;
     terminalOutcomeIdentity = immutableSnapshot(outcome);
   }
+  if (isReceiptV3) {
+    const originalVerifiedRootAction = receipt.rootCandidate?.verifiedRootAction;
+    const actualVerifiedRootActionSha256 = isRecord(originalVerifiedRootAction)
+      ? sha256Hex(stable(originalVerifiedRootAction)) : null;
+    if (!actualVerifiedRootActionSha256
+        || actualVerifiedRootActionSha256 !== verifiedRootActionSha256
+        || receipt.rootCandidate?.verifiedRootActionSha256 !== actualVerifiedRootActionSha256) {
+      fail('R824 v3 original verified root candidate does not match the independently supplied caller digest',
+        'WPR_RUNTIME_CANDIDATE_CONTINUATION_VERIFIED_ROOT_ACTION_MISMATCH');
+    }
+  }
   return Object.freeze({
     schema: 'veyra.wpr.candidate_continuation_receipt_validation.r558.v1',
     receiptSchema,
@@ -1169,6 +1191,7 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
     syntheticOnly: receipt.syntheticOnly === true,
     candidateHandle: expectedBindings.candidateHandle,
     rootActionSha256,
+    verifiedRootActionSha256,
     rootDecisionPointIdentity: point,
     sourceWorldIdentity: Object.freeze({ ...sourceWorld }),
     opponentPolicyIdentity,

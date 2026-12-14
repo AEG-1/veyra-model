@@ -641,11 +641,16 @@ assert.equal(pageTwo.diagnostics.performance.schedule.nextCursor, null);
 assert.equal(pageTwo.evaluation.coverage.gridComplete, false,
   'individual terminal page remains partial until all producer pages are assembled');
 let receiptValidationCalls = 0;
+const receiptVerifiedCandidateDigests = [];
 const countedReceiptIssuer = {
   isSimulatorCreatedContinuationReceipt: receipt =>
     Ensemble.isSimulatorCreatedContinuationReceipt(receipt),
   validateSimulatorCreatedContinuationReceipt: (receipt, expected) => {
     receiptValidationCalls += 1;
+    receiptVerifiedCandidateDigests.push({
+      candidateHandle: expected.candidateHandle,
+      digest: expected.verifiedRootActionSha256
+    });
     return Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, expected);
   }
 };
@@ -687,6 +692,12 @@ assert.equal(pagedDecision.multiWorldPlanner.probabilitiesAssigned, false);
 assert.equal(receiptValidationCalls,
   pagedResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
   'the maintained planner validates each original issued receipt exactly once after assembly');
+for (const received of receiptVerifiedCandidateDigests) {
+  const match = /^candidate:(\\d+)$/.exec(received.candidateHandle);
+  assert.ok(match, 'receipt validation carries the canonical candidate handle');
+  assert.equal(received.digest, runner.hashJson(rootCandidates[Number(match[1])]),
+    'R558 independently hashes the exact caller-supplied verified root candidate');
+}
 
 const alteredAssemblyActions = rootCandidates.map(action => ({ ...action }));
 alteredAssemblyActions[0].actionId += ':stale-decision-point';
@@ -756,6 +767,39 @@ alteredTerminalRow.terminalOutcome = {
     ? 'policy_side_win' : 'opponent_side_win'
 };
 expectConsumerRejects(alteredTerminalDiagnostic, result.diagnostics, rootCandidates,
+  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+
+// Force a same-execution-key metadata substitution only after the consumer has
+// checked the ordered candidate-set digest. The independent v3 candidate digest
+// must then reject the exact receipt join, even though the execution key agrees.
+const metadataSubstitutionReads = new Map();
+const metadataSubstitutionRootActions = new Proxy(rootCandidates, {
+  get(target, property, receiver) {
+    if (typeof property === 'string' && /^\\d+$/.test(property)) {
+      const index = Number(property);
+      if (index === receiptCandidateIndex) {
+        const reads = (metadataSubstitutionReads.get(index) || 0) + 1;
+        metadataSubstitutionReads.set(index, reads);
+        if (reads >= 2) {
+          const original = Reflect.get(target, property, receiver);
+          return {
+            ...original,
+            actionId: String(original.actionId) + ':metadata-substituted',
+            legalityEvidence: { schema: 'test.legality.v1', sourceRef: 'tampered://same-execution-key' },
+            tokenTransitionEvidence: { before: 100, after: 0 }
+          };
+        }
+      }
+    }
+    return Reflect.get(target, property, receiver);
+  }
+});
+assert.equal(
+  runner.counterfactualActionExecutionKey(metadataSubstitutionRootActions[receiptCandidateIndex]),
+  runner.counterfactualActionExecutionKey(rootCandidates[receiptCandidateIndex]),
+  'metadata substitution intentionally retains the execution key'
+);
+expectConsumerRejects(result.evaluation, result.diagnostics, metadataSubstitutionRootActions,
   ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
 
 // The execution fingerprint intentionally excludes actionId. The exported

@@ -27,7 +27,7 @@ function createCandidateContinuationTrainingRow({
   const validated = WprInference.validateCandidateContinuationReceipt({
     receipt, expectedBindings, receiptValidator
   });
-  if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
+  if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
       || !['policy_side_win', 'opponent_side_win', 'draw'].includes(validated.terminalOutcome)
       || validated.terminalOutcomeSide !== validated.rootDecisionPointIdentity.side) {
     fail('R824 receipt does not yet carry an authenticated terminal outcome label for continuation-WPR training',
@@ -123,6 +123,7 @@ function createCandidateContinuationTrainingRow({
     }),
     candidateHandle: validated.candidateHandle,
     rootActionSha256: validated.rootActionSha256,
+    verifiedRootActionSha256: validated.verifiedRootActionSha256,
     sourceWorldIdentity: validated.sourceWorldIdentity,
     opponentPolicyIdentity: validated.opponentPolicyIdentity,
     simulatorIdentity: validated.simulatorIdentity,
@@ -145,7 +146,7 @@ function createCandidateContinuationTrainingRow({
 function validateCandidateContinuationTrainingRowIdentity(row) {
   if (!row || typeof row !== 'object'
       || !VALIDATED_CANDIDATE_CONTINUATION_TRAINING_ROWS.has(row)) {
-    fail('candidate-continuation row was not created from an authenticated R824 v2 receipt by this loaded WPR module',
+    fail('candidate-continuation row was not created from an authenticated R824 v3 receipt by this loaded WPR module',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_ROW_NOT_AUTHENTICATED');
   }
   return row;
