@@ -4,7 +4,7 @@ const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 
-const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v1';
+const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
 const MODEL_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
 const DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
 const LABEL_SOURCE = 'r824_authenticated_terminal_state_outcome';
@@ -12,17 +12,19 @@ const MINIMUM_DECISIVE_ROWS = 20;
 const MINIMUM_DECISIVE_MATCH_CLUSTERS = 5;
 const MINIMUM_MODEL_SELECTION_ROWS = 20;
 const MINIMUM_MODEL_SELECTION_CLUSTERS = 5;
-const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v1';
-const MODEL_SELECTION_POLICY_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection_policy.r419.v1';
-const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-cluster-weighted-logloss-grid';
-const MODEL_SELECTION_POLICY_VERSION = '1.0.0';
+const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v2';
+const MODEL_SELECTION_POLICY_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection_policy.r419.v2';
+const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-model-family-and-sequence-ablation-grid';
+const MODEL_SELECTION_POLICY_VERSION = '2.0.0';
 const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_loss';
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
+const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
 const MODEL_SELECTION_CANDIDATES = Object.freeze([
-  Object.freeze({ id: 'logistic-l2-default', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
-  Object.freeze({ id: 'logistic-l2-light', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.001 }) }),
-  Object.freeze({ id: 'logistic-l2-slow', trainerOptions: Object.freeze({ epochs: 1800, learningRate: 0.025, lambda: 0.01 }) }),
-  Object.freeze({ id: 'logistic-l2-strong', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.1 }) })
+  Object.freeze({ id: 'state-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'state_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
+  Object.freeze({ id: 'sequence-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
+  Object.freeze({ id: 'sequence-logistic-l2-strong', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.1 }) }),
+  Object.freeze({ id: 'sequence-quadratic-logistic-l2-default', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.1 }) }),
+  Object.freeze({ id: 'sequence-quadratic-logistic-l2-strong', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.5 }) })
 ]);
 
 function fail(message, code) {
@@ -177,15 +179,70 @@ function fitWeightedBinaryLogistic({
 }
 
 
-function modelSelectionCandidateSet() {
-  return MODEL_SELECTION_CANDIDATES.map(candidate => ({
+function minimumModelFamilyRows(featureCount) {
+  if (!Number.isSafeInteger(featureCount) || featureCount < 1) {
+    fail('continuation feature count is invalid for model-family support',
+      'WPR_CONTINUATION_MODEL_SELECTION_FEATURES_INVALID');
+  }
+  // The quadratic family doubles the input basis. Require at least three
+  // decisive observations per fitted coefficient before comparing it.
+  return Math.max(MINIMUM_MODEL_SELECTION_ROWS, 3 * (featureCount * 2 + 1));
+}
+
+function isPublicSequenceFeature(name) {
+  return name.startsWith('recent_') || name.startsWith('last_action_')
+    || name === 'self_hp_x_incoming_damage_pressure'
+    || name === 'opponent_hp_x_outgoing_damage_pressure'
+    || name === 'self_stun_x_incoming_damage_pressure'
+    || name === 'self_resource_x_incoming_damage_pressure';
+}
+
+function projectCandidateContinuationVector(vector, featureNames, featureTransform) {
+  if (!Array.isArray(vector) || !Array.isArray(featureNames)
+      || vector.length !== featureNames.length || vector.length < 1
+      || vector.some(value => !Number.isFinite(value))
+      || featureNames.some(name => typeof name !== 'string' || !name.trim())) {
+    fail('continuation feature projection requires an exact finite vector and feature schema',
+      'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+  }
+  if (featureTransform === 'identity_v1') return vector.slice();
+  if (featureTransform === 'state_only_ablation_v1') {
+    return vector.map((value, index) => isPublicSequenceFeature(featureNames[index]) ? 0 : value);
+  }
+  if (featureTransform === 'identity_plus_elementwise_squares_v1') {
+    const expanded = vector.concat(vector.map(value => value * value));
+    if (expanded.some(value => !Number.isFinite(value))) {
+      fail('quadratic continuation feature projection overflowed',
+        'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
+    }
+    return expanded;
+  }
+  fail('continuation model feature transform is unsupported',
+    'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
+}
+
+function validateModelFamilyTransform(modelFamily, featureTransform, label) {
+  const valid = (modelFamily === 'linear_logistic'
+      && ['identity_v1', 'state_only_ablation_v1'].includes(featureTransform))
+    || (modelFamily === 'quadratic_logistic'
+      && featureTransform === 'identity_plus_elementwise_squares_v1');
+  if (!valid) {
+    fail(label + ' has an unsupported model-family/feature-transform pair',
+      'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
+  }
+  return { modelFamily, featureTransform };
+}
+
+function modelSelectionCandidateSet(candidates = MODEL_SELECTION_CANDIDATES) {
+  return candidates.map(candidate => ({
     id: candidate.id,
+    modelFamily: candidate.modelFamily,
+    featureTransform: candidate.featureTransform,
     trainerOptions: { ...candidate.trainerOptions }
   }));
 }
 
-function modelSelectionPolicyIdentity() {
-  const candidateSet = modelSelectionCandidateSet();
+function modelSelectionPolicyIdentity(candidateSet = modelSelectionCandidateSet()) {
   const policyCore = {
     schema: MODEL_SELECTION_POLICY_SCHEMA,
     id: MODEL_SELECTION_POLICY_ID,
@@ -196,7 +253,8 @@ function modelSelectionPolicyIdentity() {
     weighting: 'equal_total_weight_per_source_match_cluster',
     drawTreatment: DRAW_TREATMENT,
     minimumDecisiveRows: MINIMUM_MODEL_SELECTION_ROWS,
-    minimumDecisiveMatchClusters: MINIMUM_MODEL_SELECTION_CLUSTERS
+    minimumDecisiveMatchClusters: MINIMUM_MODEL_SELECTION_CLUSTERS,
+    minimumQuadraticRowsPerParameter: MINIMUM_FAMILY_ROWS_PER_PARAMETER
   };
   return Object.freeze({
     id: MODEL_SELECTION_POLICY_ID,
@@ -290,17 +348,30 @@ function selectCandidateContinuationTrainer({
     }
     fitIds.add(fit.candidateId);
     const options = validateTrainerOptions(fit.trainerOptions);
-    if (!Array.isArray(fit.coefficients) || fit.coefficients.length !== featureNames.length + 1
+    const family = validateModelFamilyTransform(fit.modelFamily, fit.featureTransform, label);
+    if (!Array.isArray(fit.coefficients) || fit.coefficients.length < 2
         || fit.coefficients.some(value => !Number.isFinite(value))) {
-      fail(label + '.coefficients do not match the declared feature width',
+      fail(label + '.coefficients are malformed for the declared model family',
         'WPR_CONTINUATION_MODEL_SELECTION_CANDIDATE_INVALID');
+    }
+    if (family.modelFamily === 'quadratic_logistic'
+        && decisiveRows.length < minimumModelFamilyRows(featureNames.length)) {
+      fail('quadratic model selection lacks the minimum decisive rows per fitted parameter',
+        'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT');
     }
     let totalLogLoss = 0;
     let totalWeight = 0;
     for (let rowIndex = 0; rowIndex < vectors.length; rowIndex += 1) {
+      const modelVector = projectCandidateContinuationVector(
+        vectors[rowIndex], featureNames, family.featureTransform
+      );
+      if (fit.coefficients.length !== modelVector.length + 1) {
+        fail(label + '.coefficients do not match the transformed feature width',
+          'WPR_CONTINUATION_MODEL_SELECTION_CANDIDATE_INVALID');
+      }
       let linear = fit.coefficients[0];
-      for (let column = 0; column < vectors[rowIndex].length; column += 1) {
-        linear += fit.coefficients[column + 1] * vectors[rowIndex][column];
+      for (let column = 0; column < modelVector.length; column += 1) {
+        linear += fit.coefficients[column + 1] * modelVector[column];
       }
       if (!Number.isFinite(linear)) {
         fail(label + ' produced a non-finite model-selection predictor',
@@ -319,6 +390,8 @@ function selectCandidateContinuationTrainer({
     }
     return Object.freeze({
       candidateId: fit.candidateId,
+      modelFamily: family.modelFamily,
+      featureTransform: family.featureTransform,
       trainerOptions: options,
       weightedLogLoss
     });
@@ -342,22 +415,34 @@ function selectCandidateContinuationTrainer({
     outcomeCounts: Object.freeze(outcomeCounts),
     candidateScores: Object.freeze(candidateScores),
     selectedCandidateId: selected.candidateId,
+    selectedModelFamily: selected.modelFamily,
+    selectedFeatureTransform: selected.featureTransform,
     selectedTrainerOptions: selected.trainerOptions,
     selectedLogLoss: selected.weightedLogLoss
   });
 }
 
-function validateCandidateContinuationModelSelection(selection, split, trainerOptions) {
+function validateCandidateContinuationModelSelection(
+  selection, split, trainerOptions, modelFamily, featureTransform,
+  trainingDecisiveRowCount, featureNames
+) {
   exactKeys(selection, [
     'schema', 'policyIdentity', 'metric', 'candidateSet', 'candidateSetSha256',
     'partition', 'rowsSha256', 'decisiveRowsSha256', 'rowCount', 'decisiveRowCount',
     'drawExcludedRowCount', 'sourceMatchClusterCount', 'sourceMatchClusterIds',
     'decisiveSourceMatchClusterCount', 'decisiveSourceMatchClusterIds',
-    'outcomeCounts', 'candidateScores', 'selectedCandidateId',
-    'selectedTrainerOptions', 'selectedLogLoss', 'selectedCoefficientsSha256', 'tieBreak'
+    'outcomeCounts', 'candidateScores', 'selectedCandidateId', 'selectedModelFamily',
+    'selectedFeatureTransform', 'selectedTrainerOptions', 'selectedLogLoss',
+    'selectedCoefficientsSha256', 'tieBreak'
   ], 'candidateContinuationModelSelection');
-  const expectedCandidateSet = modelSelectionCandidateSet();
-  const expectedPolicyIdentity = modelSelectionPolicyIdentity();
+  const quadraticEligible = trainingDecisiveRowCount >= minimumModelFamilyRows(featureNames.length)
+    && selection.decisiveRowCount >= minimumModelFamilyRows(featureNames.length)
+    && selection.decisiveSourceMatchClusterCount >= MINIMUM_MODEL_SELECTION_CLUSTERS;
+  const expectedCandidates = MODEL_SELECTION_CANDIDATES.filter(candidate =>
+    candidate.modelFamily !== 'quadratic_logistic' || quadraticEligible
+  );
+  const expectedCandidateSet = modelSelectionCandidateSet(expectedCandidates);
+  const expectedPolicyIdentity = modelSelectionPolicyIdentity(expectedCandidateSet);
   exactKeys(selection.policyIdentity, ['id', 'version', 'configSha256'],
     'modelSelection.policyIdentity');
   if (selection.schema !== MODEL_SELECTION_SCHEMA
@@ -409,12 +494,20 @@ function validateCandidateContinuationModelSelection(selection, split, trainerOp
     fail('candidate-continuation model-selection scores do not cover the frozen candidate set',
       'WPR_CONTINUATION_MODEL_SELECTION_CANDIDATE_INVALID');
   }
+  const expectedById = new Map(expectedCandidateSet.map(candidate => [candidate.id, candidate]));
   const expectedIds = expectedCandidateSet.map(candidate => candidate.id).sort();
   const scoredIds = selection.candidateScores.map(score => {
-    exactKeys(score, ['candidateId', 'weightedLogLoss'], 'modelSelection.candidateScore');
+    exactKeys(score, ['candidateId', 'modelFamily', 'featureTransform', 'weightedLogLoss'],
+      'modelSelection.candidateScore');
     if (!Number.isFinite(score.weightedLogLoss) || score.weightedLogLoss < 0) {
       fail('candidate-continuation model-selection score is invalid',
         'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID');
+    }
+    const candidate = expectedById.get(score.candidateId);
+    if (!candidate || score.modelFamily !== candidate.modelFamily
+        || score.featureTransform !== candidate.featureTransform) {
+      fail('candidate-continuation score family/transform differs from the frozen candidate set',
+        'WPR_CONTINUATION_MODEL_SELECTION_CANDIDATE_INVALID');
     }
     return score.candidateId;
   });
@@ -429,6 +522,10 @@ function validateCandidateContinuationModelSelection(selection, split, trainerOp
   const selectedCandidate = expectedCandidateSet.find(candidate => candidate.id === winner.candidateId);
   const selectedOptions = validateTrainerOptions(selection.selectedTrainerOptions);
   if (selection.selectedCandidateId !== winner.candidateId
+      || selection.selectedModelFamily !== selectedCandidate.modelFamily
+      || selection.selectedFeatureTransform !== selectedCandidate.featureTransform
+      || modelFamily !== selectedCandidate.modelFamily
+      || featureTransform !== selectedCandidate.featureTransform
       || selection.selectedLogLoss !== winner.weightedLogLoss
       || sha(selectedOptions) !== sha(selectedCandidate.trainerOptions)
       || sha(validateTrainerOptions(trainerOptions)) !== sha(selectedOptions)) {
@@ -464,7 +561,7 @@ const MODEL_FIELDS = Object.freeze([
   'policyIdentity', 'opponentPolicyIdentity', 'simulatorIdentity',
   'simulatorIdentitySha256', 'rolloutConfigurationSha256',
   'utilityEvaluatorIdentity', 'featureProviderIdentity',
-  'featureProviderIdentitySha256', 'featureNames',
+  'featureProviderIdentitySha256', 'featureNames', 'modelFamily', 'featureTransform',
   'trainingRowsSha256', 'trainingRowCount', 'trainingDecisiveRowCount',
   'trainingDrawExcludedRowCount', 'trainingSourceMatchClusterCount',
   'trainingSourceMatchClusterIds', 'trainingDecisiveSourceMatchClusterIds',
@@ -474,7 +571,7 @@ const MODEL_FIELDS = Object.freeze([
 
 function validateCandidateContinuationWprModel(model) {
   exactKeys(model, MODEL_FIELDS, 'candidateContinuationWprModel');
-  if (model.schema !== MODEL_SCHEMA || model.version !== 1
+  if (model.schema !== MODEL_SCHEMA || model.version !== 2
       || model.target !== MODEL_TARGET || model.labelSource !== LABEL_SOURCE
       || model.drawTreatment !== DRAW_TREATMENT
       || model.status !== 'trained_development_only_uncalibrated'
@@ -567,13 +664,25 @@ function validateCandidateContinuationWprModel(model) {
   }
   if (!Array.isArray(model.featureNames) || !model.featureNames.length
       || new Set(model.featureNames).size !== model.featureNames.length
-      || !Array.isArray(model.coefficients) || model.coefficients.length !== model.featureNames.length + 1
+      || model.featureNames.some(name => typeof name !== 'string' || !name.trim())) {
+    fail('candidate-continuation model feature names are invalid',
+      'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+  }
+  validateModelFamilyTransform(model.modelFamily, model.featureTransform,
+    'candidateContinuationWprModel');
+  const expectedCoefficientWidth = projectCandidateContinuationVector(
+    Array(model.featureNames.length).fill(0), model.featureNames, model.featureTransform
+  ).length + 1;
+  if (!Array.isArray(model.coefficients) || model.coefficients.length !== expectedCoefficientWidth
       || model.coefficients.some(value => !Number.isFinite(value))) {
-    fail('candidate-continuation model feature/coefficients are invalid',
+    fail('candidate-continuation model coefficients do not match the selected feature transform',
       'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
   }
   validateTrainerOptions(model.trainerOptions);
-  validateCandidateContinuationModelSelection(model.modelSelection, split, model.trainerOptions);
+  validateCandidateContinuationModelSelection(
+    model.modelSelection, split, model.trainerOptions, model.modelFamily,
+    model.featureTransform, model.trainingDecisiveRowCount, model.featureNames
+  );
   validateSelectedCandidateCoefficients(model.modelSelection, model.coefficients);
   const modelCore = { ...model };
   delete modelCore.modelSha256;
@@ -649,22 +758,39 @@ function fitCandidateContinuationWprModel({
   const sampleWeights = decisiveRows.map(row => 1 / clusterRowCounts.get(row.sourceMatchClusterId));
   const featureVectors = decisiveRows.map(row => featureNames.map(name => row.features[name]));
   const labels = decisiveRows.map(row => row.terminalOutcome === 'policy_side_win' ? 1 : 0);
-  const candidateFits = MODEL_SELECTION_CANDIDATES.map(candidate => {
+  const selectionRows = partition.splits.modelSelection.rows;
+  const selectionDecisiveRows = selectionRows.filter(row => row.terminalOutcome !== 'draw');
+  const trainingDecisiveClusterCount = decisiveClusters.length;
+  const selectionDecisiveClusterCount = new Set(selectionDecisiveRows
+    .map(row => row.sourceMatchClusterId)).size;
+  const quadraticEligible = decisiveRows.length >= minimumModelFamilyRows(featureNames.length)
+    && selectionDecisiveRows.length >= minimumModelFamilyRows(featureNames.length)
+    && trainingDecisiveClusterCount >= MINIMUM_DECISIVE_MATCH_CLUSTERS
+    && selectionDecisiveClusterCount >= MINIMUM_MODEL_SELECTION_CLUSTERS;
+  const activeCandidates = MODEL_SELECTION_CANDIDATES.filter(candidate =>
+    candidate.modelFamily !== 'quadratic_logistic' || quadraticEligible
+  );
+  const candidateFits = activeCandidates.map(candidate => {
     const options = validateTrainerOptions(candidate.trainerOptions);
+    const transformedVectors = featureVectors.map(vector =>
+      projectCandidateContinuationVector(vector, featureNames, candidate.featureTransform)
+    );
     const fit = fitWeightedBinaryLogistic({
-      featureVectors, labels, sampleWeights,
+      featureVectors: transformedVectors, labels, sampleWeights,
       epochs: options.epochs, learningRate: options.learningRate, lambda: options.lambda
     });
     return Object.freeze({
       candidateId: candidate.id,
+      modelFamily: candidate.modelFamily,
+      featureTransform: candidate.featureTransform,
       trainerOptions: options,
       coefficients: fit.coefficients,
       trainingObjective: fit.objective
     });
   });
   const selection = selectCandidateContinuationTrainer({
-    candidateFits: candidateFits.map(({ candidateId, trainerOptions: options, coefficients }) => ({
-      candidateId, trainerOptions: options, coefficients
+    candidateFits: candidateFits.map(({ candidateId, modelFamily, featureTransform, trainerOptions: options, coefficients }) => ({
+      candidateId, modelFamily, featureTransform, trainerOptions: options, coefficients
     })),
     selectionRows: partition.splits.modelSelection.rows,
     featureNames
@@ -674,10 +800,10 @@ function fitCandidateContinuationWprModel({
     fail('candidate-continuation model-selection winner has no matching training fit',
       'WPR_CONTINUATION_MODEL_SELECTION_WINNER_INVALID');
   }
-  const candidateSet = modelSelectionCandidateSet();
+  const candidateSet = modelSelectionCandidateSet(activeCandidates);
   const modelSelection = {
     schema: MODEL_SELECTION_SCHEMA,
-    policyIdentity: modelSelectionPolicyIdentity(),
+    policyIdentity: modelSelectionPolicyIdentity(candidateSet),
     metric: MODEL_SELECTION_METRIC,
     candidateSet,
     candidateSetSha256: sha(candidateSet),
@@ -694,9 +820,13 @@ function fitCandidateContinuationWprModel({
     outcomeCounts: selection.outcomeCounts,
     candidateScores: selection.candidateScores.map(score => ({
       candidateId: score.candidateId,
+      modelFamily: score.modelFamily,
+      featureTransform: score.featureTransform,
       weightedLogLoss: score.weightedLogLoss
     })),
     selectedCandidateId: selection.selectedCandidateId,
+    selectedModelFamily: selection.selectedModelFamily,
+    selectedFeatureTransform: selection.selectedFeatureTransform,
     selectedTrainerOptions: selection.selectedTrainerOptions,
     selectedLogLoss: selection.selectedLogLoss,
     selectedCoefficientsSha256: sha(selectedFit.coefficients),
@@ -716,7 +846,7 @@ function fitCandidateContinuationWprModel({
   const splitManifestCore = { ...splitCore, sha256: partition.splitManifestSha256 };
   const modelCore = {
     schema: MODEL_SCHEMA,
-    version: 1,
+    version: 2,
     target: MODEL_TARGET,
     labelSource: LABEL_SOURCE,
     drawTreatment: DRAW_TREATMENT,
@@ -742,6 +872,8 @@ function fitCandidateContinuationWprModel({
     featureProviderIdentity: domain.contract.featureProviderIdentity,
     featureProviderIdentitySha256: domain.contract.featureProviderIdentitySha256,
     featureNames,
+    modelFamily: selectedFit.modelFamily,
+    featureTransform: selectedFit.featureTransform,
     trainingRowsSha256: Learning.digest(trainingRows),
     trainingRowCount: trainingRows.length,
     trainingDecisiveRowCount: decisiveRows.length,
@@ -769,6 +901,7 @@ module.exports = Object.freeze({
   MODEL_SCHEMA,
   MODEL_TARGET,
   fitWeightedBinaryLogistic,
+  projectCandidateContinuationVector,
   selectCandidateContinuationTrainer,
   validateSelectedCandidateCoefficients,
   fitCandidateContinuationWprModel,
