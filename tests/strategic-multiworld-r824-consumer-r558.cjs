@@ -6,6 +6,7 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 
 const assert = require('node:assert/strict');
+const ContinuationRows = global.__require('training/wpr/candidate_continuation_training_rows.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
@@ -333,13 +334,13 @@ assert.equal(validatedWprContinuation.syntheticOnly, true,
   'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
 assert.deepEqual(validatedWprContinuation.continuationObservation,
   wprContinuationEntry.outcome.continuationReceipt.continuation.observation);
-assert.throws(() => WprInference.createCandidateContinuationTrainingRow({
+assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
   receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
 'authentic R824 v2 receipts carry a digest-bound terminal label, but synthetic fixtures still cannot create supervised WPR rows');
-assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
   receiptValidator: receipt => receipt
