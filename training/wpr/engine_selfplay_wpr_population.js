@@ -2112,6 +2112,336 @@
       });
     }
   
+
+    const CANDIDATE_CONTINUATION_POPULATION_SCHEMA = 'veyra.wpr.candidate_continuation_population.r419.v1';
+    const CANDIDATE_CONTINUATION_ROW_SCHEMA = 'veyra.wpr.candidate_continuation_training_row.r419.v1';
+    const CANDIDATE_CONTINUATION_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
+    const CANDIDATE_CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation_receipt.r824.v2';
+
+    function continuationExactFields(value, fields, label) {
+      if (!isRecord(value) || Object.keys(value).sort().join('|') !== fields.slice().sort().join('|')) {
+        fail(label + ' must contain exactly: ' + fields.join(', '), 'WPR_CONTINUATION_CONTRACT_INVALID');
+      }
+    }
+
+    function validateCandidateContinuationPopulationContract(contract) {
+      continuationExactFields(contract, [
+        'schema', 'target', 'labelSource', 'drawTreatment', 'receiptSchema',
+        'basePopulationContract', 'basePopulationContractSha256',
+        'featureProviderIdentity', 'featureProviderIdentitySha256', 'featureNames',
+        'utilityEvaluatorIdentity', 'rolloutConfigurationSha256',
+        'branchGrouping', 'minimumIndependentMatchClusters'
+      ], 'candidateContinuationPopulationContract');
+      if (contract.schema !== CANDIDATE_CONTINUATION_POPULATION_SCHEMA
+          || contract.target !== CANDIDATE_CONTINUATION_TARGET
+          || contract.labelSource !== 'r824_authenticated_terminal_state_outcome'
+          || contract.drawTreatment !== 'excluded_from_binary_fit_and_binary_metrics'
+          || contract.receiptSchema !== CANDIDATE_CONTINUATION_RECEIPT_SCHEMA
+          || contract.branchGrouping !== 'source_match_cluster_shared_across_candidate_branches_and_roots') {
+        fail('candidate-continuation target/population semantics are unsupported',
+          'WPR_CONTINUATION_TARGET_CONTRACT_INVALID');
+      }
+      const base = validatePopulationDomain(contract.basePopulationContract);
+      if (!base.identityBound || base.contract.schema !== SCHEMA_V2
+          || sha(contract.basePopulationContractSha256, 'basePopulationContractSha256') !== base.sha256) {
+        fail('candidate-continuation WPR requires an exact full-simulator-identity R419 v2 base population',
+          'WPR_CONTINUATION_BASE_POPULATION_INVALID');
+      }
+      const provider = contract.featureProviderIdentity;
+      continuationExactFields(provider, ['schema', 'id', 'version', 'configSha256', 'sourceSha256'],
+        'featureProviderIdentity');
+      if (provider.schema !== 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1'
+          || !nonempty(provider.id, 'featureProviderIdentity.id')
+          || !nonempty(provider.version, 'featureProviderIdentity.version')) {
+        fail('candidate-continuation feature provider identity is unsupported',
+          'WPR_CONTINUATION_FEATURE_PROVIDER_INVALID');
+      }
+      sha(provider.configSha256, 'featureProviderIdentity.configSha256');
+      sha(provider.sourceSha256, 'featureProviderIdentity.sourceSha256');
+      if (sha(contract.featureProviderIdentitySha256, 'featureProviderIdentitySha256') !== canonicalSha(provider)) {
+        fail('candidate-continuation feature-provider digest mismatch',
+          'WPR_CONTINUATION_FEATURE_PROVIDER_MISMATCH');
+      }
+      if (!Array.isArray(contract.featureNames) || !contract.featureNames.length
+          || contract.featureNames.some(name => typeof name !== 'string' || !name.trim())
+          || new Set(contract.featureNames).size !== contract.featureNames.length) {
+        fail('candidate-continuation featureNames must be unique nonempty names',
+          'WPR_CONTINUATION_FEATURE_SCHEMA_INVALID');
+      }
+      continuationExactFields(contract.utilityEvaluatorIdentity, ['id', 'version', 'configSha256'],
+        'utilityEvaluatorIdentity');
+      nonempty(contract.utilityEvaluatorIdentity.id, 'utilityEvaluatorIdentity.id');
+      nonempty(contract.utilityEvaluatorIdentity.version, 'utilityEvaluatorIdentity.version');
+      sha(contract.utilityEvaluatorIdentity.configSha256, 'utilityEvaluatorIdentity.configSha256');
+      sha(contract.rolloutConfigurationSha256, 'rolloutConfigurationSha256');
+      if (!Number.isSafeInteger(contract.minimumIndependentMatchClusters)
+          || contract.minimumIndependentMatchClusters < 5) {
+        fail('minimumIndependentMatchClusters must be an integer >= 5',
+          'WPR_CONTINUATION_CLUSTER_FLOOR_INVALID');
+      }
+      const normalized = Object.freeze({
+        schema: CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
+        target: CANDIDATE_CONTINUATION_TARGET,
+        labelSource: 'r824_authenticated_terminal_state_outcome',
+        drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
+        receiptSchema: CANDIDATE_CONTINUATION_RECEIPT_SCHEMA,
+        basePopulationContract: base.contract,
+        basePopulationContractSha256: base.sha256,
+        featureProviderIdentity: Object.freeze({ ...provider }),
+        featureProviderIdentitySha256: canonicalSha(provider),
+        featureNames: Object.freeze(contract.featureNames.slice()),
+        utilityEvaluatorIdentity: Object.freeze({ ...contract.utilityEvaluatorIdentity }),
+        rolloutConfigurationSha256: contract.rolloutConfigurationSha256.toLowerCase(),
+        branchGrouping: 'source_match_cluster_shared_across_candidate_branches_and_roots',
+        minimumIndependentMatchClusters: contract.minimumIndependentMatchClusters
+      });
+      return Object.freeze({ contract: normalized, sha256: canonicalSha(normalized), basePopulation: base });
+    }
+
+    function validateCandidateContinuationTrainingRows(rows, populationContract, {
+      allowSyntheticFixtures = false
+    } = {}) {
+      const domain = validateCandidateContinuationPopulationContract(populationContract);
+      if (!Array.isArray(rows) || !rows.length) fail('candidate-continuation rows are required',
+        'WPR_CONTINUATION_ROWS_REQUIRED');
+      const contract = domain.contract, base = domain.basePopulation;
+      const fields = [
+        'schema', 'target', 'receiptSchema', 'receiptSha256', 'syntheticOnly',
+        'terminalOutcome', 'terminalOutcomeSide', 'terminalStateSha256',
+        'sourceMatchIdSha256', 'sourceMatchClusterId', 'populationContractSha256',
+        'populationId', 'matchMode', 'policyIdentity', 'rootDecisionPointIdentity',
+        'rootDecisionPointSha256', 'rootCandidateSetIdentity', 'candidateHandle',
+        'rootActionSha256', 'sourceWorldIdentity', 'opponentPolicyIdentity',
+        'simulatorIdentity', 'rolloutConfigurationSha256', 'utilityEvaluatorIdentity',
+        'continuationDecisionPointIdentity', 'continuationCursor',
+        'continuationObservationSha256', 'continuationObservation', 'featureCutoff',
+        'postDecisionOutcomeIncluded', 'featureProviderIdentity',
+        'featureProviderIdentitySha256', 'featureNames', 'features'
+      ];
+      const matchClusters = new Map(), rootMatches = new Map(), rootCandidates = new Map();
+      const receipts = new Set(), cells = new Map();
+      const outcomes = { policySideWin: 0, opponentSideWin: 0, draw: 0 };
+      const decisiveClusters = new Set();
+      let syntheticFixtureCount = 0;
+      const identity = (value, label) => {
+        continuationExactFields(value, ['id', 'version', 'configSha256'], label);
+        return { id: nonempty(value.id, label + '.id'),
+          version: nonempty(value.version, label + '.version'),
+          configSha256: sha(value.configSha256, label + '.configSha256') };
+      };
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i], label = 'candidateContinuationRows[' + i + ']';
+        continuationExactFields(row, fields, label);
+        if (row.schema !== CANDIDATE_CONTINUATION_ROW_SCHEMA
+            || row.target !== CANDIDATE_CONTINUATION_TARGET
+            || row.receiptSchema !== CANDIDATE_CONTINUATION_RECEIPT_SCHEMA
+            || typeof row.syntheticOnly !== 'boolean') {
+          fail(label + ' schema/target/receipt contract is invalid', 'WPR_CONTINUATION_ROW_INVALID');
+        }
+        if (row.syntheticOnly) {
+          syntheticFixtureCount++;
+          if (!allowSyntheticFixtures) fail(label + ' is synthetic-only and cannot enter training/calibration',
+            'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+        }
+        sha(row.receiptSha256, label + '.receiptSha256');
+        if (receipts.has(row.receiptSha256)) fail(label + ' duplicates a receipt',
+          'WPR_CONTINUATION_RECEIPT_DUPLICATE');
+        receipts.add(row.receiptSha256);
+        if (!['policy_side_win', 'opponent_side_win', 'draw'].includes(row.terminalOutcome)
+            || row.terminalOutcomeSide !== row.rootDecisionPointIdentity?.side) {
+          fail(label + ' has no root-side-bound terminal outcome', 'WPR_CONTINUATION_TERMINAL_OUTCOME_INVALID');
+        }
+        sha(row.terminalStateSha256, label + '.terminalStateSha256');
+        const matchSha = sha(row.sourceMatchIdSha256, label + '.sourceMatchIdSha256');
+        const matchCluster = canonicalSha({
+          schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
+          sourceMatchIdSha256: matchSha
+        });
+        if (row.sourceMatchClusterId !== matchCluster || (matchClusters.has(matchSha)
+            && matchClusters.get(matchSha) !== matchCluster)) {
+          fail(label + ' splits one source match across training clusters',
+            'WPR_CONTINUATION_SPLIT_CLUSTER_MISMATCH');
+        }
+        matchClusters.set(matchSha, matchCluster);
+        if (row.populationContractSha256 !== base.sha256
+            || row.populationId !== base.contract.populationId || row.matchMode !== base.contract.matchMode) {
+          fail(label + ' differs from the bound R419 v2 population', 'WPR_CONTINUATION_BASE_POPULATION_MISMATCH');
+        }
+        const policy = identity(row.policyIdentity, label + '.policyIdentity');
+        const opponent = identity(row.opponentPolicyIdentity, label + '.opponentPolicyIdentity');
+        if (policy.id !== base.contract.policyId || policy.version !== base.contract.policyVersion
+            || policy.configSha256 !== base.contract.policyConfigSha256
+            || opponent.id !== base.contract.opponentPolicyId
+            || opponent.version !== base.contract.opponentPolicyVersion
+            || opponent.configSha256 !== base.contract.opponentPolicyConfigSha256) {
+          fail(label + ' changes the controlled or opponent policy identity', 'WPR_CONTINUATION_POLICY_MISMATCH');
+        }
+        let simulator;
+        try { simulator = EngineSimulatorIdentity.validateSimulatorIdentity(row.simulatorIdentity, label + '.simulatorIdentity'); }
+        catch (_) { fail(label + ' has an invalid full R173 identity', 'WPR_CONTINUATION_SIMULATOR_IDENTITY_INVALID'); }
+        if (!EngineSimulatorIdentity.sameSimulatorIdentity(simulator, base.contract.simulatorIdentity)
+            || sha(row.rolloutConfigurationSha256, label + '.rolloutConfigurationSha256') !== contract.rolloutConfigurationSha256
+            || canonicalSha(identity(row.utilityEvaluatorIdentity, label + '.utilityEvaluatorIdentity'))
+              !== canonicalSha(contract.utilityEvaluatorIdentity)) {
+          fail(label + ' changes simulator, rollout or utility identity', 'WPR_CONTINUATION_ROLLOUT_IDENTITY_MISMATCH');
+        }
+
+        const point = row.rootDecisionPointIdentity;
+        continuationExactFields(point, ['schema', 'actorId', 'side', 'decisionCursor',
+          'rootStateSha256', 'candidateSetSha256', 'candidateCount'], label + '.rootDecisionPointIdentity');
+        if (point.schema !== 'veyra.strategic_move.decision_point_identity.r558.v1'
+            || !['ally', 'enemy'].includes(point.side) || !Number.isSafeInteger(point.candidateCount)
+            || point.candidateCount < 1) fail(label + ' has an invalid root decision point',
+          'WPR_CONTINUATION_ROOT_DECISION_POINT_INVALID');
+        nonempty(point.actorId, label + '.rootDecisionPointIdentity.actorId');
+        for (const key of ['turnNo', 'actionIndex', 'eventOrder']) {
+          if (!Number.isSafeInteger(point.decisionCursor?.[key]) || point.decisionCursor[key] < 0) {
+            fail(label + ' has an invalid root decision cursor', 'WPR_CONTINUATION_ROOT_DECISION_POINT_INVALID');
+          }
+        }
+        sha(point.rootStateSha256, label + '.rootStateSha256');
+        sha(point.candidateSetSha256, label + '.candidateSetSha256');
+        if (sha(row.rootDecisionPointSha256, label + '.rootDecisionPointSha256') !== canonicalSha(point)) {
+          fail(label + ' root decision-point digest mismatch', 'WPR_CONTINUATION_ROOT_DECISION_POINT_INVALID');
+        }
+        continuationExactFields(row.rootCandidateSetIdentity, ['candidateSetSha256', 'candidateCount'],
+          label + '.rootCandidateSetIdentity');
+        if (row.rootCandidateSetIdentity.candidateSetSha256 !== point.candidateSetSha256
+            || row.rootCandidateSetIdentity.candidateCount !== point.candidateCount) {
+          fail(label + ' candidate set differs from the exact root', 'WPR_CONTINUATION_ROOT_CANDIDATE_SET_MISMATCH');
+        }
+        const candidate = /^candidate:(\d+)$/.exec(String(row.candidateHandle));
+        if (!candidate || Number(candidate[1]) >= point.candidateCount) {
+          fail(label + ' handle is outside the root candidate set', 'WPR_CONTINUATION_CANDIDATE_HANDLE_INVALID');
+        }
+        sha(row.rootActionSha256, label + '.rootActionSha256');
+
+        const world = row.sourceWorldIdentity;
+        continuationExactFields(world, ['worldId', 'worldStateSha256', 'knownnessSha256', 'evidenceClass',
+          'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity', 'scenarioMaterializationIdentity'],
+          label + '.sourceWorldIdentity');
+        nonempty(world.worldId, label + '.sourceWorldIdentity.worldId');
+        sha(world.worldStateSha256, label + '.sourceWorldIdentity.worldStateSha256');
+        if (world.knownnessSha256 !== null) sha(world.knownnessSha256, label + '.sourceWorldIdentity.knownnessSha256');
+        if (!['observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'].includes(world.evidenceClass)) {
+          fail(label + ' has an unsupported source-world evidence class', 'WPR_CONTINUATION_SOURCE_WORLD_INVALID');
+        }
+        nonempty(world.evidenceRef, label + '.sourceWorldIdentity.evidenceRef');
+        sha(world.evidenceSha256, label + '.sourceWorldIdentity.evidenceSha256');
+        continuationExactFields(world.beliefProviderIdentity, ['id', 'version', 'configSha256', 'sourceSha256'],
+          label + '.beliefProviderIdentity');
+        const material = world.scenarioMaterializationIdentity;
+        continuationExactFields(material, ['schema', 'id', 'version', 'configSha256', 'sourceSha256',
+          'matchId', 'worldId', 'inputWorldStateSha256', 'scenarioSha256'], label + '.scenarioMaterializationIdentity');
+        if (material.schema !== 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1'
+            || material.worldId !== world.worldId || material.inputWorldStateSha256 !== world.worldStateSha256
+            || canonicalSha({ schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1',
+              matchId: material.matchId }) !== matchSha) {
+          fail(label + ' match/world materialization is not receipt-bound', 'WPR_CONTINUATION_SOURCE_MATCH_MISMATCH');
+        }
+        for (const field of ['id', 'version', 'matchId']) nonempty(material[field], label + '.scenarioMaterializationIdentity.' + field);
+        for (const field of ['configSha256', 'sourceSha256', 'scenarioSha256']) sha(material[field], label + '.scenarioMaterializationIdentity.' + field);
+        const priorMatch = rootMatches.get(row.rootDecisionPointSha256);
+        if (priorMatch && priorMatch !== matchSha) fail(label + ' splits one root across source matches',
+          'WPR_CONTINUATION_ROOT_MATCH_MISMATCH');
+        rootMatches.set(row.rootDecisionPointSha256, matchSha);
+        const priorSet = rootCandidates.get(row.rootDecisionPointSha256);
+        if (priorSet && priorSet !== point.candidateSetSha256) fail(label + ' changes a shared-root candidate set',
+          'WPR_CONTINUATION_ROOT_CANDIDATE_SET_MISMATCH');
+        rootCandidates.set(row.rootDecisionPointSha256, point.candidateSetSha256);
+
+        const continuation = row.continuationDecisionPointIdentity;
+        continuationExactFields(continuation, ['schema', 'rootDecisionPointSha256', 'actorId', 'side',
+          'cursor', 'stateSha256', 'observationSha256', 'candidateSetSha256', 'candidateCount'],
+          label + '.continuationDecisionPointIdentity');
+        if (continuation.schema !== 'veyra.r824.simulated_continuation_decision_point.v1'
+            || continuation.rootDecisionPointSha256 !== row.rootDecisionPointSha256
+            || continuation.actorId !== point.actorId || continuation.side !== point.side
+            || !Number.isSafeInteger(continuation.candidateCount) || continuation.candidateCount < 1) {
+          fail(label + ' continuation point is not bound to the exact later same-actor root',
+            'WPR_CONTINUATION_POINT_INVALID');
+        }
+        sha(continuation.stateSha256, label + '.continuationStateSha256');
+        sha(continuation.observationSha256, label + '.continuationObservationSha256');
+        sha(continuation.candidateSetSha256, label + '.continuationCandidateSetSha256');
+        continuationExactFields(row.continuationCursor, ['schema', 'rootDecisionCursor', 'simulatedActionIndex',
+          'exclusiveEventOrder', 'sameActorDecisionIndex', 'actorId', 'side'], label + '.continuationCursor');
+        if (row.continuationCursor.schema !== continuation.schema
+            || canonicalSha(row.continuationCursor.rootDecisionCursor) !== canonicalSha(point.decisionCursor)
+            || row.continuationCursor.actorId !== point.actorId || row.continuationCursor.side !== point.side
+            || !Number.isSafeInteger(row.continuationCursor.simulatedActionIndex) || row.continuationCursor.simulatedActionIndex < 1
+            || !Number.isSafeInteger(row.continuationCursor.exclusiveEventOrder) || row.continuationCursor.exclusiveEventOrder < 0
+            || !Number.isSafeInteger(row.continuationCursor.sameActorDecisionIndex) || row.continuationCursor.sameActorDecisionIndex < 1) {
+          fail(label + ' continuation cursor is not a later exclusive same-actor decision',
+            'WPR_CONTINUATION_CURSOR_INVALID');
+        }
+        if (row.featureCutoff !== 'pre_action_exclusive' || row.postDecisionOutcomeIncluded !== false
+            || !isRecord(row.continuationObservation)
+            || canonicalSha(row.continuationObservation) !== sha(row.continuationObservationSha256, label + '.continuationObservationSha256')
+            || row.continuationObservationSha256 !== continuation.observationSha256) {
+          fail(label + ' continuation features cross the exclusive pre-action boundary',
+            'WPR_CONTINUATION_FEATURE_CUTOFF_INVALID');
+        }
+        if (canonicalSha(row.featureProviderIdentity) !== contract.featureProviderIdentitySha256
+            || row.featureProviderIdentitySha256 !== contract.featureProviderIdentitySha256
+            || !sameArray(row.featureNames, contract.featureNames)
+            || !isRecord(row.features)
+            || Object.keys(row.features).sort().join('|') !== contract.featureNames.slice().sort().join('|')
+            || contract.featureNames.some(name => !Number.isFinite(row.features[name]))) {
+          fail(label + ' feature vector/provider differs from the frozen continuation schema',
+            'WPR_CONTINUATION_FEATURE_SCHEMA_MISMATCH');
+        }
+        if (row.terminalOutcome === 'policy_side_win') outcomes.policySideWin++;
+        else if (row.terminalOutcome === 'opponent_side_win') outcomes.opponentSideWin++;
+        else outcomes.draw++;
+        if (row.terminalOutcome !== 'draw') decisiveClusters.add(row.sourceMatchClusterId);
+
+        const cellKey = canonicalSha({
+          sourceMatchClusterId: row.sourceMatchClusterId,
+          rootDecisionPointSha256: row.rootDecisionPointSha256,
+          worldId: world.worldId,
+          opponentPolicyIdentity: opponent
+        });
+        let group = cells.get(cellKey);
+        if (!group) { group = { count: point.candidateCount, handles: new Set() }; cells.set(cellKey, group); }
+        const candidateIndex = Number(candidate[1]);
+        if (group.count !== point.candidateCount || group.handles.has(candidateIndex)) {
+          fail(label + ' duplicates a candidate in its source-world/policy cell',
+            'WPR_CONTINUATION_CANDIDATE_BRANCH_DUPLICATE');
+        }
+        group.handles.add(candidateIndex);
+      }
+      for (const [key, group] of cells) {
+        if (group.handles.size !== group.count) fail('candidate-continuation cell ' + key + ' omits candidate branches',
+          'WPR_CONTINUATION_CANDIDATE_BRANCH_COVERAGE_INCOMPLETE');
+      }
+      const clusterIds = sortedUnique(rows.map(row => row.sourceMatchClusterId));
+      const decisiveCount = outcomes.policySideWin + outcomes.opponentSideWin;
+      if (clusterIds.length < contract.minimumIndependentMatchClusters || decisiveClusters.size < 5
+          || decisiveCount < 20 || outcomes.policySideWin < 1 || outcomes.opponentSideWin < 1) {
+        fail('candidate-continuation cohort lacks the minimum independent-match or binary-outcome support',
+          'WPR_CONTINUATION_TRAINING_SUPPORT_INSUFFICIENT');
+      }
+      return Object.freeze({
+        schema: 'veyra.wpr.candidate_continuation_cohort_validation.r419.v1',
+        status: 'continuation_cohort_structurally_valid',
+        target: CANDIDATE_CONTINUATION_TARGET,
+        populationContractSha256: domain.sha256,
+        basePopulationContractSha256: base.sha256,
+        trainingRowsSha256: canonicalSha(rows),
+        rowCount: rows.length,
+        sourceMatchClusterCount: clusterIds.length,
+        rootDecisionPointCount: rootMatches.size,
+        completeWorldPolicyCellCount: cells.size,
+        candidateBranchCoverage: 'complete_per_source_match_root_world_policy_cell',
+        branchSplitGrouping: 'source_match_cluster_no_candidate_branch_or_root_split',
+        outcomeCounts: Object.freeze({ ...outcomes }),
+        syntheticFixtureCount,
+        trainingEligible: syntheticFixtureCount === 0,
+        sourceMatchClusterIds: Object.freeze(clusterIds)
+      });
+    }
+
     return Object.freeze({
       SCHEMA,
       SCHEMA_V2,
@@ -2141,7 +2471,12 @@
       evaluateWprSubgroupsV2,
       evaluateWprCellV2,
       holmAdjustedPValuesV2,
-      qualifyWprMatrixV2
+      qualifyWprMatrixV2,
+      CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
+      CANDIDATE_CONTINUATION_ROW_SCHEMA,
+      CANDIDATE_CONTINUATION_TARGET,
+      validateCandidateContinuationPopulationContract,
+      validateCandidateContinuationTrainingRows
     });
   };
     module.exports = createWprPopulationGate(
