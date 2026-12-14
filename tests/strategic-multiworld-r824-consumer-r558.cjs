@@ -285,6 +285,103 @@ assert.ok(rootCandidates.some(action => action.actionId === consumerDecision.cho
 assert.equal(consumerDecision.rankedActions.every(row =>
   row.search.status === 'consumed_precomputed_multi_world_rollout_cells'), true);
 
+// The current R824 producer pages its world × policy inventory. A partial
+// page must not be interpreted as a complete matrix; the consumer assembler
+// retains original WeakMap-branded receipt objects while reconciling pages.
+const pageOne = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 2,
+  maxTotalBranches: 256
+});
+assert.equal(pageOne.evaluation.coverage.gridComplete, false);
+assert.ok(pageOne.diagnostics.performance.schedule.nextCursor);
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [pageOne],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: Ensemble
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
+'one incomplete producer page cannot be promoted into a complete planner matrix');
+
+const pageTwo = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 2,
+  maxTotalBranches: 256,
+  resumeCursor: pageOne.diagnostics.performance.schedule.nextCursor
+});
+assert.equal(pageTwo.diagnostics.performance.schedule.exhausted, true);
+assert.equal(pageTwo.diagnostics.performance.schedule.nextCursor, null);
+assert.equal(pageTwo.evaluation.coverage.gridComplete, false,
+  'individual terminal page remains partial until all producer pages are assembled');
+const pagedResult = StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [pageOne, pageTwo],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: Ensemble
+});
+assert.equal(pagedResult.evaluation.coverage.gridComplete, true);
+assert.equal(pagedResult.evaluation.worldCells.length, 4);
+assert.equal(pagedResult.evaluation.continuationReceiptCoverage.expectedReceiptCount,
+  4 * rootCandidates.length);
+assert.equal(pagedResult.diagnostics.performance.pageCount, 2);
+assert.equal(pagedResult.diagnostics.performance.schedule.exhausted, true);
+const pageReceipt = pageOne.evaluation.worldCells
+  .flatMap(cell => cell.candidateOutcomes)
+  .find(row => row.continuationReceiptStatus === 'issued')?.continuationReceipt;
+assert.ok(pageReceipt, 'first page should retain at least one original simulator-issued receipt');
+assert.ok(pagedResult.evaluation.worldCells.some(cell =>
+  cell.candidateOutcomes.some(row => row.continuationReceipt === pageReceipt)),
+'page assembly must preserve the original receipt object identity rather than clone/serialize it');
+const pagedDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: pagedResult
+});
+assert.ok(rootCandidates.some(action => action.actionId === pagedDecision.chosenAction.actionId));
+assert.equal(pagedDecision.multiWorldPlanner.inputEvaluationSchema,
+  'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+assert.equal(pagedDecision.multiWorldPlanner.completedCellCount, 4);
+assert.equal(pagedDecision.multiWorldPlanner.probabilitiesAssigned, false);
+
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [pageTwo, pageOne],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: Ensemble
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
+'out-of-order R824 pages cannot be assembled');
+assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
+  pages: [pageOne, pageOne, pageTwo],
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: Ensemble
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
+'duplicate R824 pages cannot duplicate world-policy candidate evidence');
+
 function copyEvaluationPreservingReceiptReferences() {
   return {
     ...result.evaluation,
