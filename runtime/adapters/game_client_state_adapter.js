@@ -3,6 +3,7 @@
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
+const { sha256Hex } = __require("src/core/sha256.js");
 
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
@@ -1363,6 +1364,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
  */
 function createGameClientRuntimeSkillInventoryProvider({
   stateContextKey = 'gameClientState',
+  sourceResponseIdentityContextKey = 'gameClientSourceResponseIdentity',
   actorIdContextKey = 'gameClientActorId',
   actorUserIdContextKey = 'gameClientActorUserId',
   actorBattleKeyContextKey = 'gameClientActorBattleKey',
@@ -1372,11 +1374,12 @@ function createGameClientRuntimeSkillInventoryProvider({
   enemyLayoutContextKey = 'gameClientEnemyLayout',
   isSoloBattleContextKey = 'gameClientIsSoloBattle'
 } = {}) {
-  for (const [name, key] of Object.entries({ stateContextKey, actorIdContextKey, actorUserIdContextKey, actorBattleKeyContextKey, sideContextKey, pageUserIdContextKey, allyLayoutContextKey, enemyLayoutContextKey, isSoloBattleContextKey })) {
+  for (const [name, key] of Object.entries({ stateContextKey, sourceResponseIdentityContextKey, actorIdContextKey, actorUserIdContextKey, actorBattleKeyContextKey, sideContextKey, pageUserIdContextKey, allyLayoutContextKey, enemyLayoutContextKey, isSoloBattleContextKey })) {
     if (typeof key !== 'string' || !key.trim()) throw new TypeError(`${name} must be a nonempty context key`);
   }
   return function gameClientRuntimeSkillInventoryProvider({ actorId, context = {} }) {
     const payload = context[stateContextKey];
+    const suppliedSourceResponseIdentity = context[sourceResponseIdentityContextKey];
     const side = context[sideContextKey];
     const pageUserId = context[pageUserIdContextKey];
     const allyLayout = context[allyLayoutContextKey];
@@ -1391,14 +1394,17 @@ function createGameClientRuntimeSkillInventoryProvider({
       });
     }
     const normalized = normalizeGameClientBattleState(payload, { myBattleSide: side, pageUserId, allyLayout, enemyLayout, isSoloBattle });
+    const normalizedSourceResponseIdentity =
+      SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(normalized);
+    if (!normalizedSourceResponseIdentity
+        || suppliedSourceResponseIdentity !== normalizedSourceResponseIdentity) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_RESPONSE_IDENTITY_MISMATCH',
+        'Native roster and current-viewer me.skills inventory must originate from the identical raw state response object');
+    }
     if (String(pageUserId) !== normalized.me.userId) {
       fail('GAME_CLIENT_PAGE_USER_ID_MISMATCH', 'page-injected USER_ID and me.user_id must identify the same account even though turn.user_id comparison preserves strict JavaScript types', {
         pageUserId: String(pageUserId), meUserId: normalized.me.userId
       });
-    }
-    const skillNames = normalized.me.skills.map(skill => skill.name);
-    if (new Set(skillNames).size !== skillNames.length) {
-      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS', 'duplicate display names cannot be projected into the native name-only inventory contract', { skillNames });
     }
     if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true) {
       fail('GAME_CLIENT_VIEWER_NOT_CURRENT_ALIVE_ACTOR', 'server-returned me.skills can only be bound to the living current account turn owner', {
@@ -1415,10 +1421,62 @@ function createGameClientRuntimeSkillInventoryProvider({
         mappedBattleKey: mappedBattleKey == null ? null : String(mappedBattleKey), turnKey: normalized.turn.key
       });
     }
+
+    // Native inventory provenance comes only from the normalizer-owned
+    // WeakMap capability for this exact normalized response object. Rebuilding
+    // a names-only list here would discard the response cursor and the
+    // descriptor/source-knownness distinctions needed by downstream audits.
+    const inventoryObservation = readNormalizedR244SkillInventoryObservation(normalized);
+    if (!inventoryObservation
+        || inventoryObservation.schemaVersion !== '1.0.0'
+        || inventoryObservation.source !== 'r244_normalized_me_skills'
+        || inventoryObservation.sourceEndpoint !== 'pvp_battle_state.php'
+        || inventoryObservation.sourcePath !== 'me.skills'
+        || inventoryObservation.temporalScope !== 'current_same_response_actor_inventory'
+        || String(inventoryObservation.matchId) !== String(normalized.match.matchId)
+        || inventoryObservation.turnNo !== normalized.match.turnNo
+        || inventoryObservation.lastLogId !== normalized.stream.lastLogId
+        || inventoryObservation.actorUnitKey !== normalized.turn.key
+        || inventoryObservation.actorSide !== normalized.turn.side
+        || !Array.isArray(inventoryObservation.skills)) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_CAPABILITY_INVALID',
+        'R244 current-viewer inventory must be the normalizer-owned same-response capability');
+    }
+    const skillNames = inventoryObservation.skills.map(skill => skill.name);
+    const normalizedSkillNames = normalized.me.skills.map(skill => skill.name);
+    if (new Set(skillNames).size !== skillNames.length) {
+      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS',
+        'duplicate display names cannot be projected into the native name-only inventory contract', { skillNames });
+    }
+    if (skillNames.length !== normalizedSkillNames.length
+        || skillNames.some((name, index) => name !== normalizedSkillNames[index])) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_SNAPSHOT_MISMATCH',
+        'R244 normalizer-owned skill descriptors must exactly match the same normalized response inventory');
+    }
+    const sourceObservationCore = {
+      schemaVersion: inventoryObservation.schemaVersion,
+      source: inventoryObservation.source,
+      sourceEndpoint: inventoryObservation.sourceEndpoint,
+      sourcePath: inventoryObservation.sourcePath,
+      temporalScope: inventoryObservation.temporalScope,
+      bindingStatus: 'r244_current_page_account_living_turn_owner',
+      matchId: inventoryObservation.matchId,
+      turnNo: inventoryObservation.turnNo,
+      lastLogId: inventoryObservation.lastLogId,
+      actorUnitKey: inventoryObservation.actorUnitKey,
+      actorSide: inventoryObservation.actorSide,
+      sourceFieldState: inventoryObservation.sourceFieldState,
+      skills: inventoryObservation.skills.map((skill, index) => ({ index, ...skill }))
+    };
+    const sourceObservation = freezeNormalizedSnapshot({
+      ...sourceObservationCore,
+      inventoryRevision: sha256Hex(JSON.stringify(sourceObservationCore))
+    });
     return {
       complete: true,
-      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors are same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
-      skillNames
+      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors and source-field states are normalizer-owned same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
+      skillNames,
+      sourceObservation
     };
   };
 }
@@ -1602,7 +1660,16 @@ function buildGameClientNativeEngineInput({
   }
   const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
     : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
-  const context = mode ? { mode } : {};
+  const sourceResponseIdentity =
+    SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(normalized);
+  if (sourceResponseIdentity === null) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISSING',
+      'Native roster input requires the exact R244 source-response identity capability');
+  }
+  const context = {
+    ...(mode ? { mode } : {}),
+    gameClientSourceResponseIdentity: sourceResponseIdentity
+  };
 
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
 }
@@ -1617,6 +1684,7 @@ module.exports = {
   readNormalizedR244SourceFieldState,
   readNormalizedR244SkillInventoryObservation,
   readNormalizedR244EffectMemberObservations,
-  readNormalizedR244CurrentViewerBinding
+  readNormalizedR244CurrentViewerBinding,
+  readNormalizedR244SourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity
 };
 
