@@ -53,7 +53,7 @@ const set = LiveHypothesis.buildLiveHypothesisSet({
   sourceCursor,
   hypothesisGroups: groups
 });
-assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
+assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1.1.0');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.hiddenStateSet.probabilitiesAssigned, false);
 assert.equal(set.coverage.generatedScenarioCount, 3);
@@ -78,6 +78,40 @@ for (const explicitLedger of [[], null]) {
   }), error => error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
   'even an explicit empty or null source ledger must never be overwritten by a hypothesis');
 }
+
+
+// A current-roster-only uncertainty is valid unmodeled evidence even without
+// an event log id. It must not be normalized into complete mechanic coverage.
+const baselineOnlySet = LiveHypothesis.buildLiveHypothesisSet({
+  matchId: 7001,
+  turnNo: 4,
+  actorId: 'actor',
+  baselineState,
+  sourceCursor,
+  hypothesisGroups: [],
+  unmodeledMechanics: [{
+    mechanic: 'Party AP reapplication',
+    recipientId: 'actor',
+    sourceActorId: 'actor',
+    disposition: 'current_roster_baseline_unresolved',
+    rationale: 'The current five-recipient Party AP baseline is incomplete.',
+    eventLogIds: [],
+    baselineSourcePaths: [
+      'currentRoster.sameSideLivingRecipients[*].partyArmorPenTurns'
+    ],
+    evidenceRefs: ['live-response:7001:turn:4:roster']
+  }]
+});
+assert.equal(baselineOnlySet.schema, 'veyra.live_mechanics_hypothesis_set.v1.1.0');
+assert.equal(baselineOnlySet.coverage.mechanicCoverageComplete, false);
+assert.equal(baselineOnlySet.coverage.unmodeledMechanics[0].eventLogIds.length, 0);
+assert.deepEqual(baselineOnlySet.coverage.unmodeledMechanics[0].baselineSourcePaths, [
+  'currentRoster.sameSideLivingRecipients[*].partyArmorPenTurns'
+]);
+assert.equal(baselineOnlySet.coverage.unmodeledMechanics[0].evidenceRefs[0],
+  'live-response:7001:turn:4:roster');
+assert.equal(baselineOnlySet.scenarios.length, 1,
+  'an unmodeled baseline produces only the diagnostic baseline world');
 
 const legalActions = [
   { actionId: 'slash', actorId: 'actor', skill: { name: 'Slash' }, kind: 'atk', targetId: 'enemy' },
