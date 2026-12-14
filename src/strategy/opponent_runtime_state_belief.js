@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.6.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.6.0';
+const PROVIDER_VERSION = '1.7.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.7.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -17,6 +17,24 @@ const ENGINE_PROFILE_FIELDS = Object.freeze([
   'petDefenseRaw'
 ]);
 const AUXILIARY_PROFILE_FIELDS = Object.freeze(['petAttackRaw']);
+const CURRENT_STATUS_FIELDS = Object.freeze(['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
+const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v1';
+const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
+  'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
+  'hp', 'maxHP', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
+  'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
+]);
+const R173_SCENARIO_BLOCKERS = Object.freeze([
+  'source_authenticated_action_index_unavailable',
+  'source_authenticated_event_order_unavailable',
+  'complete_turn_queue_not_supplied',
+  'actor_owner_turn_clock_not_supplied',
+  'recipient_owner_turn_clock_not_supplied',
+  'per_action_resource_transition_ledger_not_supplied',
+  'scenario_root_receipt_not_supplied'
+]);
 const DIRECT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective',
   'equipment_attack', 'equipment_attack_base',
@@ -102,6 +120,10 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   engineProfileFields: ENGINE_PROFILE_FIELDS,
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
   directCombatStatFields: DIRECT_COMBAT_STAT_FIELDS,
+  currentStatusFields: CURRENT_STATUS_FIELDS,
+  engineRosterProjectionSchema: R173_ENGINE_ROSTER_SCHEMA,
+  nativeRequiredFields: R173_NATIVE_REQUIRED_FIELDS,
+  scenarioDecisionBlockers: R173_SCENARIO_BLOCKERS,
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
@@ -573,7 +595,171 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
   };
 }
 
-function makeUnknownAlternative(unitRef, currentProfile) {
+function normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch) {
+  const expectedPaths = Object.fromEntries(CURRENT_STATUS_FIELDS.map(field => [
+    field, 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field
+  ]));
+  const read = ownField(unit, 'statusObservations');
+  const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
+  const byField = new Map();
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const field = ownField(row, 'field');
+    if (!field.present || field.status !== 'present' || !CURRENT_STATUS_FIELDS.includes(field.value)
+        || byField.has(field.value)) continue;
+    const name = field.value;
+    const match = ownField(row, 'matchId');
+    const turn = ownField(row, 'turnNo');
+    const log = ownField(row, 'observedAtLogId');
+    const path = ownField(row, 'sourcePath');
+    const temporal = ownField(row, 'temporalScope');
+    const valueRead = ownField(row, 'value');
+    const knownnessRead = ownField(row, 'knownness');
+    const sourceStateRead = ownField(row, 'sourceFieldState');
+    const identityBound = match.present && match.status === 'present'
+      && String(match.value) === String(matchId)
+      && turn.present && turn.status === 'present' && turn.value === observationBatch.turnNo
+      && log.present && log.status === 'present' && log.value === observationBatch.lastLogId
+      && path.present && path.status === 'present' && path.value === expectedPaths[name]
+      && temporal.present && temporal.status === 'present'
+      && temporal.value === 'current_same_response_roster';
+    let value = null;
+    let knownness = 'malformed_or_unbound_status_observation';
+    if (identityBound && valueRead.present && valueRead.status === 'present'
+        && knownnessRead.present && knownnessRead.status === 'present'
+        && sourceStateRead.present && sourceStateRead.status === 'present') {
+      const candidate = valueRead.value;
+      const valid = name === 'poisoned' ? typeof candidate === 'boolean'
+        : typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0;
+      if (valid) {
+        value = candidate;
+        knownness = name === 'poisoned'
+          ? candidate ? 'observed_boolean_true' : 'observed_boolean_false'
+          : candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+      } else if (candidate === null || candidate === undefined) {
+        knownness = candidate === null ? 'malformed_explicit_null' : 'malformed_explicit_undefined';
+      } else {
+        knownness = name === 'poisoned'
+          ? 'malformed_boolean_value' : 'malformed_nonnegative_safe_integer';
+      }
+      if (value === null && typeof knownnessRead.value === 'string'
+          && (['absent', 'inherited', 'accessor', 'reflection_error', 'prototype_cycle',
+            'prototype_depth_limit'].includes(knownnessRead.value)
+            || knownnessRead.value.startsWith('malformed_'))) knownness = knownnessRead.value;
+    }
+    byField.set(name, {
+      field: name, value, knownness,
+      sourceFieldState: sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof sourceStateRead.value === 'string' ? sourceStateRead.value : 'unverified',
+      evidenceClass: value === null ? 'unknown' : 'observed_context',
+      temporalScope: 'current_same_response_roster',
+      sourcePath: expectedPaths[name], matchId: String(matchId),
+      turnNo: observationBatch.turnNo, observedAtLogId: observationBatch.lastLogId
+    });
+  }
+  return CURRENT_STATUS_FIELDS.map(field => byField.get(field) || ({
+    field, value: null,
+    knownness: read.present && read.status === 'present'
+      ? 'missing_adapter_status_observation_row' : 'status_observations_not_available',
+    sourceFieldState: 'not_observed', evidenceClass: 'unknown',
+    temporalScope: 'current_same_response_roster', sourcePath: expectedPaths[field],
+    matchId: String(matchId), turnNo: observationBatch.turnNo,
+    observedAtLogId: observationBatch.lastLogId
+  }));
+}
+
+function makeR173EngineRosterProjection(actor) {
+  const profile = actor.currentPrivateProfile.profileValues || {};
+  const publicState = actor.publicState || {};
+  const statusByField = new Map((actor.statusObservations || []).map(row => [row.field, row]));
+  const observed = {
+    id: 'game-client:' + actor.side + ':' + encodeURIComponent(actor.slot),
+    side: actor.side,
+    position: /^[1-5]$/.test(String(actor.slot)) ? Number(actor.slot) : null,
+    class: publicState.class?.value,
+    chaosMarks: null,
+    attackCore: profile.attackCore,
+    attackEquipment: profile.attackEquipment,
+    petAttackContribution: profile.petAttackContribution,
+    defenseCore: profile.defenseCore,
+    defenseEquipment: profile.defenseEquipment,
+    petDefenseContribution: profile.petDefenseContribution,
+    petDefenseRaw: profile.petDefenseRaw,
+    hp: publicState.hp?.value,
+    maxHP: publicState.maxHP?.value,
+    shield: publicState.shield?.value
+  };
+  const absentLayers = [
+    'reviveShieldAmount', 'reviveShieldTurns', 'oathShieldLayer', 'manaShieldLayer',
+    'manaShieldTurns', 'divineBarrierLayer', 'runicMomentumLayer', 'runeboundSlashLayer',
+    'coGrantShieldBundle', 'radiantGuardShieldLayer', 'sacredOathShieldLayer',
+    'radiantGuardSacredOathBundle'
+  ];
+  for (const field of absentLayers) observed[field] = undefined;
+  const missingNativeFields = R173_NATIVE_REQUIRED_FIELDS.filter(field => {
+    const value = observed[field];
+    if (field === 'id' || field === 'side' || field === 'class') {
+      return typeof value !== 'string' || value.trim() === '';
+    }
+    if (field === 'position') return !Number.isSafeInteger(value) || value < 1 || value > 5;
+    if (field === 'chaosMarks' || field === 'reviveShieldTurns') {
+      return !Number.isSafeInteger(value) || value < 0;
+    }
+    return typeof value !== 'number' || !Number.isFinite(value) || value < 0;
+  });
+  const missingStatusFields = CURRENT_STATUS_FIELDS.filter(field => {
+    const row = statusByField.get(field);
+    return !row || row.value === null;
+  });
+  const profileMissing = actor.currentPrivateProfile.missingEngineFields.slice();
+  const statusCoverage = {
+    schema: 'veyra.r246_current_status_projection.v1',
+    observedFieldCount: CURRENT_STATUS_FIELDS.length - missingStatusFields.length,
+    requiredFieldCount: CURRENT_STATUS_FIELDS.length,
+    complete: missingStatusFields.length === 0,
+    missingFields: missingStatusFields,
+    fields: (actor.statusObservations || []).map(row => ({
+      field: row.field, knownness: row.knownness,
+      sourceFieldState: row.sourceFieldState, sourcePath: row.sourcePath
+    }))
+  };
+  const missingRequiredFields = [...new Set([...missingNativeFields, ...missingStatusFields])];
+  const engineRosterReady = missingRequiredFields.length === 0;
+  return {
+    schema: R173_ENGINE_ROSTER_SCHEMA,
+    actorRef: actor.ref,
+    engineActorId: observed.id,
+    profileCompleteness: {
+      status: profileMissing.length === 0 ? 'complete' : 'partial_or_unknown',
+      complete: profileMissing.length === 0,
+      presentFields: ENGINE_PROFILE_FIELDS.length - profileMissing.length,
+      requiredFields: ENGINE_PROFILE_FIELDS.length,
+      missingFields: profileMissing
+    },
+    statusCoverage,
+    nativeCombatant: {
+      schema: 'veyra.native_transition.combatant_contract.v1',
+      requiredFields: R173_NATIVE_REQUIRED_FIELDS.slice(),
+      missingFields: missingNativeFields
+    },
+    missingRequiredFields,
+    engineRosterReady,
+    engineRosterReadiness: engineRosterReady ? 'ready' : 'not_ready_missing_required_fields',
+    scenarioDecisionReady: false,
+    scenarioDecisionReadiness: 'not_ready_source_or_lifecycle_evidence_incomplete',
+    scenarioBlockers: R173_SCENARIO_BLOCKERS.slice(),
+    conditionalModifierKnownness: {
+      critChance: 'not_exposed_in_current_source_contract',
+      critMultiplier: 'not_exposed_in_current_source_contract',
+      retaliationCritChance: 'not_exposed_in_current_source_contract',
+      retaliationCritMultiplier: 'not_exposed_in_current_source_contract'
+    },
+    valueDefaultsApplied: false,
+    missingFieldsSynthesized: false
+  };
+}
+
+function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection) {
   return {
     id: 'current-source-profile',
     unitRef,
@@ -587,7 +773,9 @@ function makeUnknownAlternative(unitRef, currentProfile) {
     profileValues: { ...(currentProfile.profileValues || {}) },
     missingEngineFields: currentProfile.missingEngineFields
       ? currentProfile.missingEngineFields.slice() : ENGINE_PROFILE_FIELDS.slice(),
-    simulatable: Boolean(currentProfile.missingEngineFields && currentProfile.missingEngineFields.length === 0),
+    profileComplete: Boolean(currentProfile.missingEngineFields && currentProfile.missingEngineFields.length === 0),
+    engineRosterReady: engineRosterProjection.engineRosterReady,
+    simulatable: engineRosterProjection.engineRosterReady,
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned',
     evidenceRefs: currentProfile.profileEvidenceRevision ? ['current-roster:' + unitRef] : []
@@ -756,6 +944,7 @@ function buildActorRuntimeState({
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
+  const statusObservations = normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch);
   const observations = [];
   const unmatchedObservationRefs = [];
   for (const observation of observationBatch.attackObservations) {
@@ -790,16 +979,24 @@ function buildActorRuntimeState({
     }
   }
   observations.sort((a, b) => a.logId - b.logId || a.role.localeCompare(b.role));
+  const statusEvidenceRevision = sha256(statusObservations);
   // R246 log IDs and response watermarks do not authenticate the exclusive
   // action/event cursor. Keep formula snapshots historical-only.
   const eligible = [];
-  const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile)];
+  const engineRosterProjection = makeR173EngineRosterProjection({
+    ref: identity.ref, side: identity.side, slot: identity.slot,
+    publicState, currentPrivateProfile, statusObservations
+  });
+  const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
   if (currentPrivateProfile.profileEvidenceRevision) evidenceRefs.push('current-roster:' + identity.ref);
   const profileEvidenceRevision = sha256({
     matchId,
     unitRef: identity.ref,
     currentPrivateProfile: currentPrivateProfile.channels,
+    statusObservations,
+    statusEvidenceRevision,
+    engineRosterProjection,
     exchangeObservations: observations.map(row => ({
       logId: row.logId,
       role: row.role,
@@ -830,6 +1027,9 @@ function buildActorRuntimeState({
         skills: []
       },
     publicState,
+    statusObservations,
+    statusEvidenceRevision,
+    engineRosterProjection,
     currentPrivateProfile: {
       ...currentPrivateProfile,
       profileEvidenceRevision: currentPrivateProfile.profileEvidenceRevision || profileEvidenceRevision,
@@ -909,7 +1109,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       };
       const assumptions = [];
       const evidenceRefs = [];
-      let simulatable = controlledActorProfile.missingEngineFields.length === 0;
+      let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       for (let i = 0; i < selected.length; i += 1) {
         const alternative = selected[i];
         actorProfiles[opponents[i].ref] = { ...alternative.profileValues };
@@ -919,7 +1119,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           text: alternative.assumption
         });
         evidenceRefs.push(...alternative.evidenceRefs);
-        if (!alternative.simulatable) simulatable = false;
+        if (!alternative.engineRosterReady) simulatable = false;
       }
       if (controlledActorSkillInventory.evidenceRef) {
         evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
@@ -935,6 +1135,12 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       const knownnessMap = {
         decisionCursor: { ...worldContext.decisionCursorKnownness },
         controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
+        controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
+          .map(row => [row.field, row.knownness])),
+        controlledActorEngineRoster: {
+          readiness: worldContext.controlledActorEngineRosterProjection.engineRosterReadiness,
+          missingRequiredFields: worldContext.controlledActorEngineRosterProjection.missingRequiredFields
+        },
         controlledActorProfile: Object.fromEntries(Object.entries(controlledActorProfile.channels)
           .map(([field, channel]) => [field, channel.knownness])),
         controlledActorLoadoutRevision: controlledActorProfile.loadoutRevision.knownness,
@@ -980,6 +1186,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               presenceKnownness: item.presenceKnownness,
               sourceFieldState: item.sourceFieldState
             })),
+            status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, row.knownness])),
+            engineRoster: {
+              readiness: opponent.engineRosterProjection.engineRosterReadiness,
+              missingRequiredFields: opponent.engineRosterProjection.missingRequiredFields
+            },
             selectedAlternative: {
               id: selectedAlternative.id,
               evidenceClass: selectedAlternative.evidenceClass,
@@ -1003,6 +1214,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         ].sort(),
         directCombatStatObservations: stableValue(
           worldContext.controlledActorDirectCombatStatObservations),
+        statusObservations: stableValue(worldContext.controlledActorStatusObservations),
+        engineRosterProjection: stableValue(worldContext.controlledActorEngineRosterProjection),
         unobservedPrivateDimensions: stableValue(
           worldContext.controlledActorUnobservedPrivateDimensions)
       };
@@ -1016,6 +1229,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           currentPrivateProfile: stableValue(opponent.currentPrivateProfile),
           directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
+          statusObservations: stableValue(opponent.statusObservations),
+          engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
           selectedAlternative: stableValue({
@@ -1025,6 +1240,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             assumption: alternative.assumption,
             profileValues: alternative.profileValues,
             missingEngineFields: alternative.missingEngineFields,
+            profileComplete: alternative.profileComplete,
+            engineRosterReady: alternative.engineRosterReady,
             simulatable: alternative.simulatable,
             evidenceRefs: alternative.evidenceRefs
           })
@@ -1038,6 +1255,13 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorObservation,
         controlledActorProfile,
         controlledActorSkillInventory,
+        engineRosterProjection: {
+          schema: R173_ENGINE_ROSTER_SCHEMA,
+          actors: [controlledActor.engineRosterProjection, ...opponents.map(row => row.engineRosterProjection)],
+          allActorsReady: [controlledActor, ...opponents].every(row => row.engineRosterProjection.engineRosterReady),
+          scenarioDecisionReady: false,
+          scenarioBlockers: R173_SCENARIO_BLOCKERS.slice()
+        },
         opponents: opponentObservations,
         alternatives,
         actorProfiles,
@@ -1094,6 +1318,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         actorProfiles,
         assumptions,
         evidenceRefs: [...new Set(evidenceRefs)].sort(),
+        profileComplete: controlledActorProfile.missingEngineFields.length === 0
+          && selected.every((alternative, index) =>
+            alternative.profileComplete && opponents[index].currentPrivateProfile.missingEngineFields.length === 0),
+        engineRosterReady: [controlledActor, ...opponents].every(row => row.engineRosterProjection.engineRosterReady),
+        scenarioDecisionReady: false,
         simulatable,
         probability: null,
         probabilityStatus: 'uncalibrated_not_assigned'
@@ -1244,6 +1473,8 @@ function buildOpponentRuntimeStateBelief({
       actorId: expectedNativeActorId,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
+      statusObservations: controlledActor.statusObservations,
+      engineRosterProjection: controlledActor.engineRosterProjection,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
       actorSkillInventoryEvidenceRef: actorSkillInventory.evidenceRef || null,
@@ -1267,13 +1498,16 @@ function buildOpponentRuntimeStateBelief({
           evidenceClass: publicState[spec.name].evidenceClass,
           temporalScope: publicState[spec.name].temporalScope,
           sourcePath: publicState[spec.name].sourcePath
-        }))
+        })),
+        statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch)
       };
     }),
     opponents: opponents.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
+      statusObservations: unit.statusObservations,
+      engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
         logId: row.logId,
         role: row.role,
@@ -1301,6 +1535,8 @@ function buildOpponentRuntimeStateBelief({
     controlledActorPublicState: controlledActor.publicState,
     controlledActorDirectCombatStatFieldsPresent: controlledActor.directCombatStatFieldsPresent,
     controlledActorDirectCombatStatObservations: controlledActor.directCombatStatObservations,
+    controlledActorStatusObservations: controlledActor.statusObservations,
+    controlledActorEngineRosterProjection: controlledActor.engineRosterProjection,
     controlledActorUnobservedPrivateDimensions: controlledActor.unobservedPrivateDimensions,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
