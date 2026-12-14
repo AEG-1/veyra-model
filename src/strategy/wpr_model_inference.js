@@ -982,7 +982,7 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
   ], 'candidateContinuation.expectedBindings');
 
   const point = validateDecisionPoint(expectedBindings.rootDecisionPointIdentity);
-  const match = /^candidate:(\\d+)$/.exec(text(
+  const match = /^candidate:(\d+)$/.exec(text(
     expectedBindings.candidateHandle, 'candidateContinuation.expectedBindings.candidateHandle'
   ));
   if (!match || Number(match[1]) >= point.candidateCount) {
