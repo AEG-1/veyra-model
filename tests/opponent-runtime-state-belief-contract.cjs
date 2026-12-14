@@ -222,7 +222,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.17.0');
+  assert.equal(belief.provider.version, '1.18.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -675,9 +675,31 @@ function makeBeliefWithoutR244SkillInventory(source) {
     providerSourceSha256: providerRow.sha256
   };
   const { r244NormalizedState: _unboundState, ...callerOnlyBinding } = currentViewerBinding;
-  assert.throws(() => buildOpponentRuntimeStateBelief({
-    ...base, currentViewerBinding: callerOnlyBinding
-  }), /normalizer-owned R244 current-viewer capability/);
+  const unboundBelief = buildOpponentRuntimeStateBelief({
+    ...base,
+    decisionPointIdentity: makeDecisionPointIdentity(),
+    currentViewerBinding: callerOnlyBinding
+  });
+  assert.equal(unboundBelief.perspective.binding, 'unverified_caller_asserted_context_only');
+  assert.equal(unboundBelief.perspective.bindingVerified, false);
+  assert.equal(unboundBelief.perspective.decisionEligible, false);
+  assert.equal(unboundBelief.perspective.actorId, null,
+    'caller labels without a normalizer-owned capability cannot mint a Native actor ID');
+  assert.equal(unboundBelief.controlledActor.currentViewerBindingVerified, false);
+  assert.equal(unboundBelief.controlledActor.actorSkillInventory.status,
+    'not_supplied_to_belief_provider');
+  assert.equal(unboundBelief.opponents.find(row => row.ref === 'enemy:1')
+    .effectMemberObservations.status, 'unavailable_without_exact_r244_binding');
+  assert.equal(unboundBelief.opponents.find(row => row.ref === 'enemy:1')
+    .effectMemberObservations.knownness, 'not_bound_to_exact_r244_source_response');
+  assert.equal(unboundBelief.opponents.find(row => row.ref === 'enemy:1')
+    .effectMemberObservations.decisionEligible, false);
+  assert.equal(unboundBelief.decisionPointIdentity, null);
+  assert.equal(unboundBelief.decisionPointReady, false);
+  assert.equal(unboundBelief.callerAssertedDecisionContext.status,
+    'unbound_current_viewer_context');
+  assert.equal(unboundBelief.authority.currentViewerTurnIdentityAuthenticated, false,
+    'the caller-provided turn-verified label is not upgraded to a source capability');
 
   assert.throws(() => buildOpponentRuntimeStateBelief({
     ...base,
