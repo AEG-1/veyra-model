@@ -1587,10 +1587,25 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   // The real strategic planner consumes the same exact root state, actor and
   // ordered legal candidate list and returns its actual candidate only when
   // the cross-world ranking has a unique robust leader.
+  let rootStateWprCalls = 0;
+  const rootStateWpr = {
+    type: 'observable_win_probability',
+    id: 'r558-root-state-wpr-fixture',
+    version: '1.0.0',
+    calibrationStatus: 'uncalibrated',
+    evaluate(observation, context) {
+      rootStateWprCalls += 1;
+      assert.equal(context.target, 'probability_of_eventual_match_win');
+      assert.equal(context.perspectiveSide, 'self');
+      assert.ok(observation && typeof observation.schema === 'string');
+      return 0.61;
+    }
+  };
   const planned = StrategicPolicy.chooseStrategicMove({
     state: rootState,
     actorId: 'r558-actor',
     legalActions,
+    outcomeEvaluator: rootStateWpr,
     luckSamples: 0,
     multiWorldEvaluation: makeEvaluation()
   });
@@ -1599,6 +1614,13 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(planned.chosenDecisionBasis, 'robust_maximin_across_state_policy_worlds');
   assert.equal(planned.multiWorldPlanner.completedCellCount, 4);
   assert.equal(planned.rankedActions.every(row => row.multiWorld), true);
+  assert.equal(planned.rankedActions[0].localDecisionScoreBeforeMultiWorld, null);
+  assert.equal(planned.rankedActions[0].search.status, 'consumed_precomputed_multi_world_rollout_cells');
+  assert.equal(rootStateWprCalls, 1);
+  assert.equal(planned.stateWpr.status, 'decision_point_state_probability_candidate');
+  assert.equal(planned.stateWpr.probability, 0.61);
+  assert.equal(planned.stateWpr.calibrationStatus, 'uncalibrated');
+  assert.equal(planned.stateWpr.scope, 'root_decision_point_before_candidate_action');
 
   const tieCells = worldCells.map(item => ({
     ...item,

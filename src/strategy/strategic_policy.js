@@ -2194,6 +2194,12 @@ function chooseStrategicMove({
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
+  if (multiWorldEvaluation != null && actionValueModel != null) {
+    throw new TypeError('multiWorldEvaluation supplies candidate-conditioned rollout utility; do not silently combine a second local action-value model');
+  }
+  if (multiWorldEvaluation != null && stateEvaluator != null) {
+    throw new TypeError('multiWorldEvaluation requires the public outcomeEvaluator or material reference; legacy full-state evaluation is not actor-safe');
+  }
   let multiWorldResult = null;
   let multiWorldDecisionPointIdentity = null;
   if (multiWorldEvaluation != null) {
@@ -2224,7 +2230,33 @@ function chooseStrategicMove({
   });
   const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
-  const reports = normalizedActions.map((action, candidateIndex) => {
+  // Supplied world cells already contain candidate-conditioned continuation
+  // utilities. Do not resolve the root action again against a single local
+  // Engine baseline: incomplete proc/lifecycle previews must not become a
+  // hidden second objective or gate on the multi-turn rollout result.
+  const reports = multiWorldResult
+    ? normalizedActions.map((action, candidateIndex) => {
+      const aggregate = multiWorldResult.rankedCandidates.find(row => row.candidateIndex === candidateIndex);
+      if (!aggregate) throw new Error(`multi-world result omitted root candidate index ${candidateIndex}`);
+      const report = {
+        action: { ...actionLineItem(action), actionId: action.actionId ?? action.id ?? null },
+        deterministic: null,
+        luck: null,
+        search: { status: 'consumed_precomputed_multi_world_rollout_cells' },
+        learnedActionValue: null,
+        multiWorld: aggregate,
+        localDecisionScoreBeforeMultiWorld: null,
+        decisionScore: aggregate.worstCaseUtility,
+        decisionBasis: multiWorldResult.chosenCandidateHandle
+          ? 'robust_maximin_across_state_policy_worlds' : 'multi_world_recommendation_withheld'
+      };
+      Object.defineProperty(report, '_sourceCandidateIndex', {
+        value: candidateIndex, enumerable: false, configurable: false, writable: false
+      });
+      return report;
+    })
+    : (() => {
+    return normalizedActions.map((action, candidateIndex) => {
     const resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
     const report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
       valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector);
@@ -2300,17 +2332,13 @@ function chooseStrategicMove({
     });
     return ranked;
   });
-  if (multiWorldResult) {
-    const aggregateByIndex = new Map(multiWorldResult.rankedCandidates.map(row => [row.candidateIndex, row]));
-    for (const report of reports) {
-      const aggregate = aggregateByIndex.get(report._sourceCandidateIndex);
-      report.multiWorld = aggregate;
-      report.localDecisionScoreBeforeMultiWorld = report.decisionScore;
-      report.decisionScore = aggregate.worstCaseUtility;
-      report.decisionBasis = 'robust_maximin_across_state_policy_worlds';
-    }
-  }
-  reports.sort((a, b) => b.decisionScore - a.decisionScore);
+
+    })();
+  reports.sort((a, b) => {
+    const left = Number.isFinite(a.decisionScore) ? a.decisionScore : -Infinity;
+    const right = Number.isFinite(b.decisionScore) ? b.decisionScore : -Infinity;
+    return right - left || a._sourceCandidateIndex - b._sourceCandidateIndex;
+  });
   const multiWorldChosen = multiWorldResult?.chosenCandidateHandle
     ? reports.find(report => report._sourceCandidateIndex === Number(
       multiWorldResult.chosenCandidateHandle.slice('candidate:'.length)))
@@ -2345,7 +2373,10 @@ function chooseStrategicMove({
       'Future status/effect value is not priced by default because universal scheduler and effect-tick order are not certified.',
       'Luck is reported separately and influences ranking only when critical, retaliation-critical, evasion and proc inputs are complete.',
       ...(scheduledSearchRequested ? ['Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.'] : []),
-      ...(multiWorldResult ? ['Multi-world Strategic Move consumes exact actor-state × opponent-policy rollout cells for the same ordered legal candidate set; maximin and regret are conditional on enumerated cells, with no uncalibrated world probabilities or weights.'] : [])
+      ...(multiWorldResult ? [
+        'Multi-world Strategic Move consumes precomputed actor-state × opponent-policy continuation cells for the exact ordered legal candidate set; it does not run a second one-ply Engine preview.',
+        'The root decision-point WPR candidate, when supplied, is reported separately and is never used to weight uncalibrated state/policy worlds.'
+      ] : [])
     ],
     search: scheduledSearchRequested ? {
       status: 'enabled', mode: 'deterministic_minimax_with_caller_scheduler', maxPlies, nodeBudget,
@@ -2356,6 +2387,18 @@ function chooseStrategicMove({
       interpretation: 'Caller-supplied actor order and legal-action provider; no hidden turn scheduler is assumed.'
     } : { status: 'not_requested' }),
     rankedActions: reports,
+    stateWpr: outcomeEvaluator == null ? {
+      status: 'not_supplied', probability: null,
+      qualification: 'no_public_state_outcome_evaluator_supplied'
+    } : {
+      status: initial.breakdown?.terminal === true
+        ? 'terminal_state_outcome' : 'decision_point_state_probability_candidate',
+      probability: initial.score,
+      evaluator: { id: evaluatorDescriptor.id, version: evaluatorDescriptor.version },
+      calibrationStatus: initial.breakdown?.calibrationStatus ?? evaluatorDescriptor.calibrationStatus ?? 'uncalibrated',
+      qualification: initial.qualification,
+      scope: 'root_decision_point_before_candidate_action'
+    },
     multiWorldPlanner: multiWorldResult?.summary ?? null,
     chosenAction: multiWorldResult ? (multiWorldChosen?.action ?? null) : reports[0].action,
     chosenScore: multiWorldResult ? (multiWorldChosen?.decisionScore ?? null) : reports[0].decisionScore,
