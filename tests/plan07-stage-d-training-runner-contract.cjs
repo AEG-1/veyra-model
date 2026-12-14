@@ -247,8 +247,8 @@ function coverageEvidence(domain) {
     sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/independent-sibling-audit-aegis-intervention-r524.cjs';
   } else if (domain.descriptorKind === 'heal') {
-    sourcePath = 'src/actions/current_viewer_action_envelope_provider.js';
-    testPath = 'tests/game-client-action-transport-r250-contract.cjs';
+    sourcePath = 'scripts/candidate_coverage_bridge.js';
+    testPath = 'tests/offline-candidate-bridge-r550.cjs';
   } else if (domain.descriptorKind === 'support') {
     sourcePath = 'src/actions/current_viewer_target_provider.js';
     testPath = 'tests/game-client-action-transport-r250-contract.cjs';
@@ -361,7 +361,7 @@ function mandatoryExclusion(domain) {
     return { disposition: 'excluded_unsupported', reasonCode: 'R423_AEGIS_TARGET_SEMANTICS_UNRESOLVED' };
   }
   if (domain.descriptorKind === 'heal') {
-    return { disposition: 'excluded_incomplete', reasonCode: 'R445_HEAL_EVENT_TIME_PRE_POISON_MULTIPLIER_UNVERIFIED' };
+    return { disposition: 'excluded_incomplete', reasonCode: 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN' };
   }
   if (domain.descriptorKind === 'support') {
     return { disposition: 'excluded_unsupported', reasonCode: 'R423_SUPPORT_PARTY_TARGET_SET_UNVERIFIED' };
