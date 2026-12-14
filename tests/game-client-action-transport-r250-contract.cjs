@@ -5161,6 +5161,7 @@ async function main() {
     const legalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const legalActions = legalProvider(bridge.roster, bridge.actorId, {
       ...bridge.context,
+      mode: 'team',
       gameClientState: payload,
       gameClientBattleSide: 'ally',
       gameClientActorBattleKey: bridge.actorBattleKey,
