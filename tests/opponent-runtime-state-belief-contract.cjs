@@ -706,14 +706,15 @@ function makeBelief(source, options = {}) {
     'R246 status provenance must not be added to the public WPR feature projection');
 
   const changedSource = structuredClone(statusSource);
-  changedSource.teams.enemy.players_by_num['1'].poisonTurns = 4;
+  changedSource.teams.enemy.players_by_num['1'].poisonTurns = 2;
+  changedSource.teams.enemy.players_by_num['1'].poisoned = true;
   const changed = makeBelief(changedSource);
   assert.notEqual(baseline.sourceEvidence.sha256, changed.sourceEvidence.sha256);
   assert.notEqual(baseline.worlds[0].worldStateSha256, changed.worlds[0].worldStateSha256);
   assert.equal(baseline.worlds[0].knownnessSha256, changed.worlds[0].knownnessSha256,
     'a changed observed status value does not change field knownness');
   assert.equal(changed.opponents.find(row => row.ref === 'enemy:1')
-    .statusObservations.find(row => row.field === 'poisonTurns').value, 4);
+    .statusObservations.find(row => row.field === 'poisonTurns').value, 2);
 
   const legacyOnlySource = payload();
   const legacyOnlyEnemy = legacyOnlySource.teams.enemy.players_by_num['1'];
