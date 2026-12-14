@@ -3018,6 +3018,7 @@ async function main() {
   function makeTargetDomainFixture({
     enemyHpState = 'number_positive', enemyHp = 100, enemyAlive = true, enemyAliveSourceState = null,
     allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true, allyExtraAliveSourceState = null,
+    allyExtraReviveAmountState = 'absent', allyExtraReviveTurnsState = 'absent',
     actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
     skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride
   } = {}) {
@@ -3042,7 +3043,11 @@ async function main() {
         hp: hpState,
         alive: effectiveAliveSourceState,
         hp_max: 'number_positive',
-        shield: 'number_zero'
+        shield: 'number_zero',
+        reviveShieldAmount: allyExtraHpState === null || id === 'native-ally-two'
+          ? allyExtraReviveAmountState : 'absent',
+        reviveShieldTurns: allyExtraHpState === null || id === 'native-ally-two'
+          ? allyExtraReviveTurnsState : 'absent'
       }));
       const live = { key, side, alive, hp: liveHp };
       normalizedSourceStates.set(live, trustedStates);
@@ -3185,6 +3190,19 @@ async function main() {
   });
   assert.equal(numericOneAliveTarget.result.complete, true,
     'an exact JSON-number one alive flag remains a supported positive representation');
+  const reviveWithObservedZeroPriorState = makeTargetDomainFixture({
+    allyExtraHpState: 'number_zero',
+    allyExtraHp: 0,
+    allyExtraAlive: false,
+    allyExtraAliveSourceState: 'boolean_false',
+    allyExtraReviveAmountState: 'number_zero',
+    allyExtraReviveTurnsState: 'number_zero',
+    skillKind: 'revive'
+  });
+  assert.equal(reviveWithObservedZeroPriorState.result.complete, true,
+    'a defeated ally with explicit same-response zero Revive shield amount and clock completes the Revive target set');
+  assert.deepEqual(reviveWithObservedZeroPriorState.result.targets, [{ targetId: 'native-ally-two' }]);
+
   const numericZeroAliveRevive = makeTargetDomainFixture({
     allyExtraHpState: 'number_zero',
     allyExtraHp: 0,
@@ -3195,7 +3213,9 @@ async function main() {
   assert.equal(numericZeroAliveRevive.result.status, 'unresolved',
     'an exact JSON-number defeated target still needs prior Revive clock evidence');
   assert.equal(numericZeroAliveRevive.result.reasonCode, 'target_set_input_unknown');
-  assert.deepEqual(numericZeroAliveRevive.result.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  assert.deepEqual(numericZeroAliveRevive.result.unresolvedInputs, [
+    'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
+  ]);
   const attackWithUnobservedReviveClock = makeTargetDomainFixture({
     enemyHpState: 'number_positive', enemyHp: 100, skillKind: 'atk'
   });
@@ -3231,7 +3251,9 @@ async function main() {
   assert.equal(reviveWithNumericZeroHp.result.status, 'unresolved',
     'a JSON-number zero HP observation cannot establish the prior Revive clock');
   assert.equal(reviveWithNumericZeroHp.result.reasonCode, 'target_set_input_unknown');
-  assert.deepEqual(reviveWithNumericZeroHp.result.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  assert.deepEqual(reviveWithNumericZeroHp.result.unresolvedInputs, [
+    'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
+  ]);
   const reviveWithBooleanZeroHp = makeTargetDomainFixture({
     allyExtraHpState: 'boolean_false', allyExtraHp: 0, allyExtraAlive: false, skillKind: 'revive'
   });
@@ -6138,7 +6160,9 @@ async function main() {
     .skillDispositionReport.find(row => row.skillName === 'Revive');
   assert.equal(currentGetReviveDisposition.status, 'unresolved');
   assert.equal(currentGetReviveDisposition.reasonCode, 'target_set_input_unknown');
-  assert.deepEqual(currentGetReviveDisposition.unresolvedInputs, ['sameSideRoster.reviveShieldTurns']);
+  assert.deepEqual(currentGetReviveDisposition.unresolvedInputs, [
+    'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
+  ]);
   assert.equal(currentGetReviveDisposition.legalActionCount, 0);
   assert.equal(currentGetReviveDisposition.targetCandidateCount, 0);
   assert.equal(currentGetReviveDisposition.targetCandidateCountKnown, false);
@@ -6202,7 +6226,7 @@ async function main() {
     assert.ok(disposition.reviveRecipientStateProjection,
       label + ': early unresolved disposition retains the R423 diagnostic projection');
     assert.equal(Object.hasOwn(disposition, 'reviveRecipientStateCoverage'), false,
-      label + ': incomplete source provenance must not emit an R489 v2 coverage envelope');
+      label + ': incomplete source provenance must not emit an R489 v3 coverage envelope');
     assert.equal(disposition.reviveRecipientStateProjection.completeness, 'incomplete',
       label + ': malformed source type cannot be promoted to complete coverage');
     assert.ok(disposition.reviveRecipientStateProjection.recipients.some(sourceStateMatch),
