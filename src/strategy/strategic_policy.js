@@ -1809,7 +1809,7 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
  * shared deterministic kernel. Heal/revive/support kinds require injected,
  * independently validated action resolvers keyed by skill name or action kind.
  */
-const STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v1';
+const STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
 const STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
 const STRATEGIC_WORLD_EVIDENCE_CLASSES = new Set([
   'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
@@ -1959,7 +1959,20 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     ], `multiWorldEvaluation.worldCells[${index}]`);
     const worldId = strategicText(cell.worldId, `worldCells[${index}].worldId`);
     const worldStateSha256 = strategicDigest(cell.worldStateSha256, `worldCells[${index}].worldStateSha256`);
-    const knownnessSha256 = strategicDigest(cell.knownnessSha256, `worldCells[${index}].knownnessSha256`);
+    const syntheticFixture = cell.evidenceClass === 'simulator_assumption'
+      && evidenceRef.startsWith('fixture://');
+    let knownnessSha256;
+    if (cell.knownnessSha256 === null) {
+      if (!syntheticFixture) {
+        throw new TypeError(`worldCells[${index}].knownnessSha256 may be null only for an explicitly synthetic fixture cell`);
+      }
+      knownnessSha256 = null;
+    } else {
+      if (syntheticFixture) {
+        throw new TypeError(`worldCells[${index}] synthetic fixture must not claim an upstream knownnessSha256`);
+      }
+      knownnessSha256 = strategicDigest(cell.knownnessSha256, `worldCells[${index}].knownnessSha256`);
+    }
     if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(cell.evidenceClass)) {
       throw new TypeError(`worldCells[${index}].evidenceClass is unsupported`);
     }
