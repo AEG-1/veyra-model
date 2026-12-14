@@ -186,6 +186,24 @@ function buildLiveMechanicsHypothesisSet({
   // visible as unmodeled mechanics instead of inventing a finite clock range.
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
+  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale) {
+    const key = mechanic + ':' + recipientId;
+    let unmodeled = unmodeledByMechanicRecipient.get(key);
+    if (!unmodeled) {
+      unmodeled = {
+        mechanic,
+        recipientId,
+        disposition: 'unbounded_application_or_refresh_clock',
+        rationale,
+        eventLogIds: [],
+        evidenceRefs: []
+      };
+      unmodeledByMechanicRecipient.set(key, unmodeled);
+    }
+    if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
+    const evidenceRef = liveRef(matchId, logId);
+    if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
+  }
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
     const durationSource = row?.durationFullTurnsSource;
@@ -199,7 +217,7 @@ function buildLiveMechanicsHypothesisSet({
       && Number.isSafeInteger(row.logId)
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
-      && (row.effect === 'Poison' || row.effect === 'Bleed'
+      && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -233,7 +251,7 @@ function buildLiveMechanicsHypothesisSet({
     // row could be either Poison or Bleed, fail closed rather than classifying
     // it as an unrelated status and scoring a partial response.
     if (effectSource?.status === 'ambiguous_multiple_fields') return null;
-    if (row.effect !== 'Poison' && row.effect !== 'Bleed') continue;
+    if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
     if (effectSource?.status !== 'single_field'
         || !['effect', 'curse', 'status'].includes(effectSource.field)
         || effectSource.fieldState !== 'nonempty_string'
@@ -250,6 +268,18 @@ function buildLiveMechanicsHypothesisSet({
     const recipient = recipientId ? unitsById.get(recipientId) : null;
     if (!actor || !recipient || row.actor.side !== actor.side || row.target.side !== recipient.side) {
       return null;
+    }
+
+    if (row.effect === 'Burn') {
+      // The maintained R244 browser roster bridge does not bind Burn's full
+      // clock/latch tuple (burnTurns, burnDamagePenaltyActive,
+      // burnActionPending). Burn refresh preserves max(existing, applied)
+      // duration, so this event cannot bound the prior clock or latch state.
+      // Preserve the actor/recipient/cursor-bound event as unmodeled evidence;
+      // do not manufacture a finite Burn world from its application duration.
+      recordUnmodeledMechanic('Burn', recipientId, row.logId,
+        'The Engine applies Burn with max(existing burnTurns, applied duration) and updates burnDamagePenaltyActive/burnActionPending together. The current R244 response projection does not bind all three Burn state fields, so this application/refresh cannot bound the prior clock or latch state; no finite counterfactual range is emitted.');
+      continue;
     }
 
     let currentStatusStateKnown = false;
@@ -280,24 +310,10 @@ function buildLiveMechanicsHypothesisSet({
     }
     if (currentStatusStateKnown) continue;
 
-    const key = row.effect + ':' + recipientId;
-    let unmodeled = unmodeledByMechanicRecipient.get(key);
-    if (!unmodeled) {
-      unmodeled = {
-        mechanic: row.effect,
-        recipientId,
-        disposition: 'unbounded_application_or_refresh_clock',
-        rationale: row.effect === 'Poison'
-          ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite counterfactual range is emitted.'
-          : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite paired state is emitted.',
-        eventLogIds: [],
-        evidenceRefs: []
-      };
-      unmodeledByMechanicRecipient.set(key, unmodeled);
-    }
-    if (!unmodeled.eventLogIds.includes(row.logId)) unmodeled.eventLogIds.push(row.logId);
-    const evidenceRef = liveRef(matchId, row.logId);
-    if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
+    recordUnmodeledMechanic(row.effect, recipientId, row.logId,
+      row.effect === 'Poison'
+        ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite counterfactual range is emitted.'
+        : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite paired state is emitted.');
   }
   const unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
     .map(row => ({

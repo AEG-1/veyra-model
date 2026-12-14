@@ -615,7 +615,7 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 }
 
 
-// The current event projection only proves that Poison/Bleed was applied or
+// The current event projection only proves that Poison/Bleed/Burn was applied or
 // refreshed. The Engine preserves a prior longer clock, so event duration is
 // not a finite bound on the recipient's current state.
 const poisonObservation = {
@@ -642,6 +642,11 @@ const bleedObservation = {
   logId: 42,
   effect: 'Bleed'
 };
+const burnObservation = {
+  ...poisonObservation,
+  logId: 43,
+  effect: 'Burn'
+};
 const poisonEvidence = {
   ...eventEvidence,
   logRows: [{ logId: 41, kind: 'status', hasDetails: true, hasFormula: true }],
@@ -655,6 +660,13 @@ const bleedEvidence = {
   supportObservations: [],
   effectObservations: [bleedObservation]
 };
+const burnEvidence = {
+  ...eventEvidence,
+  cursor: { ...eventEvidence.cursor, lastLogId: 43 },
+  logRows: [{ logId: 43, kind: 'status', hasDetails: true, hasFormula: true }],
+  supportObservations: [],
+  effectObservations: [burnObservation]
+};
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
 assert.equal(poisonOnly.coverage.hypothesisGroupCount, 0);
 assert.equal(poisonOnly.coverage.generatedScenarioCount, 1);
@@ -667,11 +679,22 @@ assert.equal(bleedOnly.coverage.generatedScenarioCount, 1);
 assert.equal(bleedOnly.coverage.mechanicCoverageComplete, false);
 assert.deepEqual(bleedOnly.coverage.unmodeledMechanics.map(row => row.mechanic), ['Bleed'],
   'an observed Bleed application/refresh is explicitly carried as unmodeled coverage');
+const burnOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: burnEvidence });
+assert.equal(burnOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(burnOnly.coverage.generatedScenarioCount, 1);
+assert.equal(burnOnly.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(burnOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
+]), [[
+  'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43],
+  ['live-response:7001:log:43']
+]], 'a verified Burn application/refresh is retained as unmodeled evidence, not a finite duration world');
 assert.equal(poisonOnly.scenarios[0].hypothesisTrace.length, 0);
 assert.equal(bleedOnly.scenarios[0].hypothesisTrace.length, 0);
+assert.equal(burnOnly.scenarios[0].hypothesisTrace.length, 0);
 
 // Regression against the maintained Engine transition: a shorter refresh
-// preserves the pre-existing eight-turn counter for both mechanics.
+// preserves the pre-existing eight-turn counter for all three mechanics.
 {
   const poisonTarget = effects.makeCombatant({
     id: 'poison-refresh-target', side: 'enemy', maxHP: 1000, hp: 1000, poisonTurns: 8
@@ -689,6 +712,18 @@ assert.equal(bleedOnly.scenarios[0].hypothesisTrace.length, 0);
     'the Bleed refresh still advances the Engine stack count');
   assert.equal(bleedTarget.bleedTurns, 8,
     'a two-turn Bleed refresh preserves an existing eight-turn counter');
+
+  const burnTarget = effects.makeCombatant({
+    id: 'burn-refresh-target', side: 'enemy', maxHP: 1000, hp: 1000,
+    burnTurns: 8, burnDamagePenaltyActive: false, burnActionPending: true
+  });
+  effects.addBurn(burnTarget, 2);
+  assert.equal(burnTarget.burnTurns, 8,
+    'a two-turn Burn refresh preserves an existing eight-turn counter');
+  assert.equal(burnTarget.burnDamagePenaltyActive, true,
+    'a Burn application reactivates its outgoing-damage penalty latch');
+  assert.equal(burnTarget.burnActionPending, false,
+    'a Burn application clears the pending one-action penalty latch');
 }
 
 // Malformed or ambiguous status rows remain fail-closed; no duration value is
@@ -923,20 +958,22 @@ for (const configure of [
     assert.equal(builderCalls, 0, 'the session may not ask the decision builder to score an incomplete recipient subset');
   }
 
-// Poison and Bleed refresh uncertainty must not erase independent Aegis
-// alternatives, but it must withhold any purported worst-case recommendation.
+// Poison, Bleed and Burn refresh uncertainty must not erase independent
+// Aegis alternatives, but they must withhold any purported worst-case recommendation.
 {
   const combinedEvidence = {
     ...eventEvidence,
-    cursor: { sinceLogId: 40, lastLogId: 43, status: 'contiguous_response_batch_only' },
+    cursor: { sinceLogId: 40, lastLogId: 44, status: 'contiguous_response_batch_only' },
     logRows: [
       { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
       { logId: 42, kind: 'status', hasDetails: true, hasFormula: true },
-      { logId: 43, kind: 'status', hasDetails: true, hasFormula: true }
+      { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
+      { logId: 44, kind: 'status', hasDetails: true, hasFormula: true }
     ],
     effectObservations: [
       { ...poisonObservation, logId: 42 },
-      { ...bleedObservation, logId: 43 }
+      { ...bleedObservation, logId: 43 },
+      { ...burnObservation, logId: 44 }
     ]
   };
   const combined = buildLiveMechanicsHypothesisSet({
@@ -951,10 +988,12 @@ for (const configure of [
     row.mechanic, row.recipientId, row.disposition, row.eventLogIds
   ]), [
     ['Bleed', 'warrior-2', 'unbounded_application_or_refresh_clock', [43]],
+    ['Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [44]],
     ['Poison', 'warrior-2', 'unbounded_application_or_refresh_clock', [42]]
   ]);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:42'), true);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:43'), true);
+  assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:44'), true);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'poisonTurns'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedStacks'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedTurns'), false);
@@ -1015,4 +1054,33 @@ for (const configure of [
   assert.deepEqual(repeated.coverage.unmodeledMechanics[0].eventLogIds, [42, 43]);
 }
 
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed refresh clocks fail closed.');
+// Repeated Burn observations are all retained. The later, shorter duration is
+// not treated as a current clock or as an upper bound on the existing Burn.
+{
+  const repeatedBurnEvidence = {
+    ...burnEvidence,
+    cursor: { sinceLogId: 40, lastLogId: 44, status: 'contiguous_response_batch_only' },
+    logRows: [43, 44].map(logId => ({
+      logId, kind: 'status', hasDetails: true, hasFormula: true
+    })),
+    effectObservations: [
+      { ...burnObservation, logId: 43, durationFullTurns: 2 },
+      { ...burnObservation, logId: 44, durationFullTurns: 1 }
+    ]
+  };
+  const repeatedBurn = buildLiveMechanicsHypothesisSet({
+    ...input,
+    eventEvidence: repeatedBurnEvidence
+  });
+  assert.equal(repeatedBurn.coverage.hypothesisGroupCount, 0);
+  assert.equal(repeatedBurn.coverage.generatedScenarioCount, 1);
+  assert.equal(repeatedBurn.coverage.mechanicCoverageComplete, false);
+  assert.deepEqual(repeatedBurn.coverage.unmodeledMechanics.map(row => [
+    row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
+  ]), [[
+    'Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [43, 44],
+    ['live-response:7001:log:43', 'live-response:7001:log:44']
+  ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
+}
+
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed/Burn refresh clocks fail closed.');
