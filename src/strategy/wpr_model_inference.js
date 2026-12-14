@@ -981,8 +981,12 @@ function createPopulationBoundWprEvaluator({
   const evaluatorId = text(id || ('r419-' + verified.domain.contract.populationId + '-' + verified.modelIdentity.policyIdentity.version),
     'evaluatorId');
 
-  function validateObservationContext(observation, context) {
-    const safeObservation = immutableSnapshot(observation);
+  function validateObservationContext(observation, context, prepared = null) {
+    // A prepared vector owns an immutable snapshot. The multi-policy session
+    // passes that exact snapshot back so sibling evaluators do not deep-clone
+    // the same world observation for every policy cell.
+    const safeObservation = prepared && observation === prepared.observation
+      ? prepared.observation : immutableSnapshot(observation);
     const safeContext = immutableSnapshot(context);
     const normalizedContext = validateRuntimeContext(safeContext, verified);
     if (!isRecord(safeObservation)
@@ -1024,10 +1028,12 @@ function createPopulationBoundWprEvaluator({
       fail('WPR inference requires a feature vector prepared by this exact bound provider implementation',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
-    const input = validateObservationContext(observation, context);
-    if (!same(prepared.observation.worldIdentity, input.normalizedContext.worldIdentity)
+    const input = validateObservationContext(observation, context, prepared);
+    if ((input.safeObservation !== prepared.observation
+          && !same(prepared.observation, input.safeObservation))
+        || !same(prepared.observation.worldIdentity, input.normalizedContext.worldIdentity)
         || !same(prepared.observation.decisionPointIdentity, input.normalizedContext.decisionPoint)) {
-      fail('prepared WPR features are bound to a different world or decision point',
+      fail('prepared WPR features are bound to a different exact observation, world or decision point',
         'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
     }
     const raw = predictWprRaw(immutableBoundModel.model, prepared.features, verified.modelIdentity);
@@ -1405,7 +1411,8 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     );
     for (const bundle of bundles) {
       const contract = bundle.domain.contract;
-      const prediction = bundle.evaluator.evaluateWithPreparedFeatures(preparedFeatures, observation, {
+      const prediction = bundle.evaluator.evaluateWithPreparedFeatures(
+        preparedFeatures, preparedFeatures.observation, {
         schema: WPR_DECISION_CONTEXT_SCHEMA,
         decisionPointIdentity: point,
         observationCursor: cursor,
