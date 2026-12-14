@@ -343,6 +343,32 @@ assert.equal(validatedWprContinuation.featureCutoff, 'pre_action_exclusive');
 assert.equal(validatedWprContinuation.postDecisionOutcomeIncluded, false);
 assert.equal(validatedWprContinuation.syntheticOnly, true,
   'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
+assert.equal(validatedWprContinuation.verifiedRootActionSha256, runner.hashJson(wprRootAction),
+  'direct WPR validation retains the independently supplied original verified-root-action digest');
+const substitutedCallerAction = {
+  ...wprRootAction,
+  actionId: String(wprRootAction.actionId) + ':substituted',
+  legalityEvidence: { schema: 'test.legality.v1', sourceRef: 'tampered://same-execution-key' },
+  tokenTransitionEvidence: { before: 100, after: 0 }
+};
+assert.equal(runner.counterfactualActionExecutionKey(substitutedCallerAction),
+  runner.counterfactualActionExecutionKey(wprRootAction),
+  'the tampered caller candidate retains the reduced execution key');
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: {
+    ...wprExpectedBindings,
+    verifiedRootActionSha256: runner.hashJson(substitutedCallerAction)
+  },
+  receiptValidator: receipt => receipt
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VERIFIED_ROOT_ACTION_MISMATCH',
+'WPR receipt validation independently rejects a caller digest for a same-execution-key metadata substitution');
+assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
+'an authentic v3 simulator capability with synthetic provenance still cannot cross the row-admission boundary');
 assert.equal(runner.hashJson(validatedWprContinuation.continuationObservation),
   runner.hashJson(wprContinuationEntry.outcome.continuationReceipt.continuation.observation),
   'the validated immutable null-prototype snapshot preserves the exact receipt observation content');
