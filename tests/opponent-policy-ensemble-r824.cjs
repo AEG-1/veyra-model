@@ -1,0 +1,500 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+global.__nativeRequire = require;
+global.nativeRequire = require;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+const runner = require('../src/strategy/strategic_counterfactual_runner.js');
+const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+const realValidateScenario = runner.validateScenario;
+const realRunComparison = runner.runCounterfactualActionComparison;
+runner.validateScenario = scenario => scenario;
+const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const DIGEST = value => String(value).repeat(64);
+const decisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId: 'controlled-actor',
+  side: 'ally',
+  decisionCursor: {
+    turnNo: 7,
+    actionIndex: 2,
+    eventOrder: 19
+  },
+  rootStateSha256: DIGEST('a'),
+  candidateSetSha256: DIGEST('b'),
+  candidateCount: 2
+};
+function makeScenario(scenarioId, marker) {
+  return {
+    scenarioId,
+    sourceMatchId: `synthetic-${scenarioId}`,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 300,
+    scenarioStartedAtMs: 110,
+    randomSeed: 821 + marker,
+    initialActorId: 'controlled-actor',
+    initiativeOrder: ['controlled-actor',
+    'enemy-actor'],
+    syntheticOnly: true,
+    initialState: [{
+      id: 'controlled-actor',
+      side: 'ally',
+      class: 'Warrior',
+      hp: 100,
+      maxHP: 100,
+      marker: 0
+    },
+    {
+      id: 'enemy-actor',
+      side: 'enemy',
+      class: 'Warrior',
+      hp: 100 - marker,
+      maxHP: 100,
+      marker
+    }]
+  };
+}
+const worlds = [{
+  worldId: 'world-a',
+  scenario: makeScenario('scenario-a',
+  0),
+  evidenceClass: 'observed_context',
+  evidenceRef: 'fixture://world-a',
+  evidenceSha256: DIGEST('c')
+},
+{
+  worldId: 'world-b',
+  scenario: makeScenario('scenario-b',
+  10),
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'fixture://world-b',
+  evidenceSha256: DIGEST('d')
+}];
+const beliefProviderIdentity = {
+  id: 'r824-test-belief-provider',
+  version: '1',
+  configSha256: DIGEST('e'),
+  sourceSha256: DIGEST('f')
+};
+const legalActionProviderIdentity = {
+  id: 'r824-test-own-candidates',
+  version: '1',
+  configSha256: DIGEST('1')
+};
+const rootActions = [{
+  actionId: 'controlled:slash',
+  actorId: 'controlled-actor',
+  skill: 'Slash',
+  kind: 'atk',
+  targetId: 'enemy-actor'
+},
+{
+  actionId: 'controlled:power-slash',
+  actorId: 'controlled-actor',
+  skill: 'Power Slash',
+  kind: 'atk',
+  targetId: 'enemy-actor'
+}];
+const opponentActions = [{
+  actionId: 'enemy:slash',
+  actorId: 'enemy-actor',
+  skill: 'Slash',
+  kind: 'atk',
+  targetId: 'controlled-actor'
+},
+{
+  actionId: 'enemy:guard',
+  actorId: 'enemy-actor',
+  skill: 'Shield Bash',
+  kind: 'atk',
+  targetId: 'controlled-actor'
+}];
+const actorObservableInput = {
+  observation: {
+    perspective: {
+      actorRef: 'self:1'
+    },
+    units: [{
+      ref: 'self:1',
+      side: 'self',
+      public: {
+      }
+    }]
+  },
+  candidates: [{
+    handle: 'candidate:0'
+  },
+  {
+    handle: 'candidate:1'
+  }]
+};
+let policyFactoryCalls = 0;
+function makePolicy(id, version, configSha256, selection) {
+  let callsSinceSnapshot = 0;
+  return {
+    id,
+    version,
+    configSha256,
+    selectAction(input) {
+      assert.equal(input,
+      actorObservableInput);
+      assert.equal(callsSinceSnapshot,
+      0,
+      'each forced-root candidate must begin from the same underlying opponent-policy snapshot');
+      callsSinceSnapshot += 1;
+      return selection;
+    },
+    snapshotState() {
+      return {
+        callsSinceSnapshot
+      };
+    },
+    restoreState(snapshot) {
+      assert.ok(Number.isSafeInteger(snapshot.callsSinceSnapshot));
+      callsSinceSnapshot = snapshot.callsSinceSnapshot;
+    }
+  };
+}
+function descriptor(id, configSha256, selection) {
+  return {
+    id,
+    version: '1',
+    configSha256,
+    createPolicy() {
+      policyFactoryCalls += 1;
+      return makePolicy(id,
+      '1',
+      configSha256,
+      selection);
+    }
+  };
+}
+const policies = [descriptor('policy-aggressive',
+DIGEST('2'),
+'candidate:0'),
+descriptor('policy-conservative',
+DIGEST('3'),
+'candidate:1')];
+let invocation = 0;
+runner.runCounterfactualActionComparison = args => {
+  invocation += 1;
+  assert.equal(args.informationMode,
+  'full_information_diagnostic');
+  assert.equal(args.maxPlies,
+  8);
+  assert.equal(typeof args.opponentPolicy.snapshotState,
+  'function',
+  'the R173 selector must forward the underlying stateful policy snapshot hook');
+  assert.equal(typeof args.opponentPolicy.restoreState,
+  'function',
+  'the R173 selector must forward the underlying stateful policy restore hook');
+  const policyBaseline = args.opponentPolicy.snapshotState();
+  const selectedOpponentActions = [];
+  for (let candidateIndex = 0; candidateIndex < rootActions.length; candidateIndex += 1) {
+    args.opponentPolicy.restoreState(policyBaseline);
+    const selected = args.opponentPolicy(opponentActions,
+    {
+      actorObservableInput
+    });
+    assert.ok(opponentActions.includes(selected),
+    'an opponent policy can only select from its scenario-local legal actions');
+    assert.deepEqual(args.opponentPolicy.snapshotState(),
+    {
+      callsSinceSnapshot: 1
+    });
+    selectedOpponentActions.push(selected);
+  }
+  args.opponentPolicy.restoreState(policyBaseline);
+  const scenario = args.scenarios[0];
+  if (scenario.scenarioId === 'scenario-b' && args.opponentPolicyId === 'policy-aggressive') {
+    const error = new Error('deliberately omitted fixture cell');
+    error.code = 'R824_TEST_CELL_OMITTED';
+    throw error;
+  }
+  const traces = rootActions.map((action,
+  index) => ({
+    finalState: scenario.initialState.map(unit => ({
+      ...unit,
+      hp: Math.max(0,
+      unit.hp - index)
+    })),
+    events: [{
+      type: 'attack_action',
+      actionId: action.actionId,
+      policyId: args.opponentPolicyId,
+      selectedOpponentActionId: selectedOpponentActions[index].actionId
+    }]
+  }));
+  return {
+    decisions: [{
+      rootLegalActions: rootActions,
+      rankedActions: rootActions.map((action,
+      index) => ({
+        candidateIndex: index,
+        traceIndex: index,
+        actionCount: 4 + index,
+        terminalUtility: index === 0 ? 0.75: 0.25,
+        outcomeKnown: true,
+        winnerSide: index === 0 ? 'ally': 'enemy'
+      }))
+    }],
+    traces
+  };
+};
+try {
+  const result = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 4
+  });
+  assert.equal(invocation,
+  4);
+  assert.equal(policyFactoryCalls,
+  4,
+  'each world-policy cell receives a fresh stateful policy instance');
+  assert.equal(result.evaluation.schema,
+  'veyra.strategic_move.multi_world_policy_evaluation.r558.v2');
+  assert.equal(result.evaluation.worldCells.length,
+  3);
+  assert.deepEqual(result.evaluation.coverage,
+  {
+    expectedCellCount: 4,
+    completedCellCount: 3,
+    missingCellKeys: [JSON.stringify(['world-b',
+    'policy-aggressive',
+    '1',
+    DIGEST('2')])],
+    gridComplete: false
+  });
+  assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === 2));
+  assert.ok(result.evaluation.worldCells.every(cell => cell.knownnessSha256 === null),
+    'synthetic scenarios must not claim the upstream #823 knownness identity');
+  assert.ok(result.diagnostics.worldProvenance.every(world => world.knownnessSha256 === null),
+    'synthetic scenario provenance must keep upstream knownness absent');
+  assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true && row.completedPlies <= 8)));
+  assert.equal(result.evaluation.worldCells[0].candidateOutcomes[0].candidateHandle,
+  'candidate:0');
+  assert.equal(result.evaluation.worldCells[0].candidateOutcomes[1].candidateHandle,
+  'candidate:1');
+  assert.equal(result.diagnostics.performance.workload.candidateOutcomeCount,
+  6);
+  assert.equal(result.diagnostics.performance.workload.omittedCellCount,
+  1);
+  assert.equal(result.diagnostics.performance.workload.horizonPlies,
+  8);
+  const r173ModuleRegistry = JSON.parse(fs.readFileSync(
+    path.resolve(__dirname, '../build/module-registry.json'), 'utf8'));
+  const r173RunnerModule = r173ModuleRegistry.modules.find(row =>
+    row.id === 'src/strategy/strategic_counterfactual_runner.js');
+  const expectedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+  assert.deepEqual(result.diagnostics.simulatorIdentity, expectedSimulatorIdentity,
+    'the R173 simulator identity is derived from the registered maintained source');
+  assert.equal(EngineSimulatorIdentity.sameSimulatorIdentity(
+    expectedSimulatorIdentity, { ...expectedSimulatorIdentity, sourceSha256: '0'.repeat(64) }
+  ), false, 'a same-version source change is a simulator identity change');
+  assert.equal(EngineSimulatorIdentity.sameSimulatorIdentity(
+    expectedSimulatorIdentity, { ...expectedSimulatorIdentity, configSha256: '0'.repeat(64) }
+  ), false, 'a same-version configuration change is a simulator identity change');
+  assert.throws(() => EngineSimulatorIdentity.validateSimulatorIdentity({
+    ...expectedSimulatorIdentity, rolloutConfigurationSha256: '0'.repeat(64)
+  }), error => error.code === 'ENGINE_SIMULATOR_IDENTITY_INVALID',
+  'per-run rollout configuration is excluded from simulator implementation identity');
+  assert.equal(result.diagnostics.simulatorIdentity.sourceSha256, r173RunnerModule.sha256,
+    'the R173 source identity must match the canonical source registry');
+  assert.equal(result.diagnostics.rolloutConfigurationSha256,
+    runner.hashJson(result.diagnostics.rolloutConfiguration));
+  assert.equal(result.diagnostics.rolloutConfiguration.schema,
+    'veyra.r824_opponent_policy_ensemble_rollout_configuration.v1');
+  assert.equal(result.diagnostics.rolloutConfiguration.searchPlies, 4);
+  assert.equal(result.diagnostics.rolloutConfiguration.horizonPlies, 8);
+
+  const alternateRollout = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    searchPlies: 2,
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 4
+  });
+  assert.deepEqual(alternateRollout.diagnostics.simulatorIdentity,
+    result.diagnostics.simulatorIdentity,
+    'changing search depth must not change the shared R173 implementation identity');
+  assert.notEqual(alternateRollout.diagnostics.rolloutConfigurationSha256,
+    result.diagnostics.rolloutConfigurationSha256,
+    'changing search depth must change the per-run rollout configuration digest');
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 1
+  }), /maxCells/);
+  const wrongIdentity = descriptor('policy-wrong',
+  DIGEST('4'),
+  'candidate:0');
+  wrongIdentity.createPolicy = () => makePolicy('different-id',
+  '1',
+  DIGEST('4'),
+  'candidate:0');
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: DIGEST('9'),
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error && error.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH');
+  const changedOwnSide = worlds.map((world,
+  index) => index === 0 ? world: ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      initialState: world.scenario.initialState.map(unit => unit.side === 'ally' ? {
+        ...unit,
+        hp: 99
+      }
+      : unit)
+    }
+  }));
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: changedOwnSide,
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error && error.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH');
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: [wrongIdentity,
+    policies[1]],
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error && error.code === 'R824_POLICY_IDENTITY_MISMATCH');
+  const r376 = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-test',
+    version: 'r376-fixture',
+    seed: 824,
+    defaultProfile: {
+      rotationSlots: ['Slash']
+    }
+  });
+  const r376a = r376.createPolicy();
+  const r376b = r376.createPolicy();
+  assert.equal(r376a.id,
+  r376.id);
+  assert.equal(r376b.configSha256,
+  r376.configSha256);
+  assert.notEqual(r376a,
+  r376b);
+  const component = (id,
+  digest) => () => ({
+    id,
+    version: '1',
+    configSha256: digest,
+    selectAction: () => 'candidate:0',
+    snapshotState: () => ({
+      cursor: 0
+    }),
+    restoreState: state => assert.equal(state.cursor,
+    0)
+  });
+  const r377 = Ensemble.createR377OpponentPolicyDescriptor({
+    id: 'r824-r377-test',
+    version: 'r377-fixture',
+    engineActorRef: 'self:1',
+    rosterSize: 1,
+    enginePolicyFactory: component('engine-component',
+    DIGEST('5')),
+    gameManagedPolicyFactory: component('game-managed-component',
+    DIGEST('6'))
+  });
+  const r377Instance = r377.createPolicy();
+  assert.equal(r377Instance.id,
+  r377.id);
+  assert.equal(r377Instance.configSha256,
+  r377.configSha256);
+  // The current #823 v1.6 shape is deliberately not simulatable: actor
+  // Engine fields are missing, and the source exposes no exclusive action/event
+  // cursor. Reject it before a scenario or policy branch is constructed.
+  const current823NotReadyWorld = {
+    id: 'opponent-world:test-not-ready',
+    matchId: '7001',
+    decisionCursor: { turnNo: 7, actionIndex: null, eventOrder: null },
+    decisionPointIdentity: null,
+    simulatable: false,
+    controlledActorProfile: {
+      missingEngineFields: ['attackCore', 'attackEquipment', 'petAttackContribution',
+        'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw']
+    }
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: [current823NotReadyWorld, current823NotReadyWorld],
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }), error => error.code === 'R824_WORLD_NOT_SIMULATABLE'
+    && error.missingEngineFields.includes('attackCore')
+    && error.missingEngineFields.includes('defenseCore'));
+
+  const syntheticWorldWithRealIdentity = {
+    ...worlds[0],
+    worldIdentity: { worldId: worlds[0].worldId }
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: [syntheticWorldWithRealIdentity, worlds[1]],
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }), error => error.code === 'R824_SYNTHETIC_WORLD_IDENTITY_FORBIDDEN');
+
+  process.stdout.write('R824 opponent policy ensemble contract passed (synthetic orchestration fixtures and fail-closed #823 readiness boundary; no source legality, WPR, or production qualification).\n');
+} finally {
+  runner.validateScenario = realValidateScenario;
+  runner.runCounterfactualActionComparison = realRunComparison;
+}

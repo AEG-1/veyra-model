@@ -1,0 +1,958 @@
+'use strict';
+const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
+const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
+const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
+const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
+const EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
+const DECISION_POINT_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
+const EVIDENCE_CLASSES = new Set(['observed_context',
+'cross_source_inference',
+'historical_inference',
+'simulator_assumption']);
+const UTILITY_ID = 'r824-known-terminal-outcome-utility';
+const UTILITY_VERSION = 'v1';
+const UTILITY_SCALE = Object.freeze({
+  loss: 0,
+  confirmedDraw: 0.5,
+  win: 1
+});
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && ! Array.isArray(value);
+}
+function requiredText(value, label) {
+  if (typeof value !== 'string' || ! value.trim())throw new TypeError(`${label} must be a nonempty string`);
+  return value.trim();
+}
+function requiredDigest(value, label) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
+    throw new TypeError(`${label} must be a SHA-256 digest`);
+  }
+  return value.toLowerCase();
+}
+function clone(value) {
+  return structuredClone(value);
+}
+function exactKeys(value, keys, label) {
+  if (! isRecord(value) || Object.keys(value).sort().join('|') !== keys.slice().sort().join('|')) {
+    throw new TypeError(`${label} must contain exactly: ${keys.join(', ')}`);
+  }
+}
+function validateIdentity(value, fields, label) {
+  exactKeys(value,
+  fields,
+  label);
+  const result = {
+    id: requiredText(value.id,
+    `${label}.id`),
+    version: requiredText(value.version,
+    `${label}.version`)
+  };
+  for (const field of fields) {
+    if (field === 'configSha256' || field === 'sourceSha256') {
+      result[field] = requiredDigest(value[field],
+      `${label}.${field}`);
+    }
+  }
+  return result;
+}
+function validateDecisionPoint(value) {
+  exactKeys(value,
+  ['schema',
+  'actorId',
+  'side',
+  'decisionCursor',
+  'rootStateSha256',
+  'candidateSetSha256',
+  'candidateCount'],
+  'decisionPointIdentity');
+  if (value.schema !== DECISION_POINT_SCHEMA)throw new TypeError('decisionPointIdentity schema is unsupported');
+  const actorId = requiredText(value.actorId,
+  'decisionPointIdentity.actorId');
+  if (!['ally',
+  'enemy'].includes(value.side))throw new TypeError('decisionPointIdentity.side must be ally or enemy');
+  exactKeys(value.decisionCursor,
+  ['turnNo',
+  'actionIndex',
+  'eventOrder'],
+  'decisionPointIdentity.decisionCursor');
+  for (const field of ['turnNo',
+  'actionIndex',
+  'eventOrder']) {
+    if (! Number.isSafeInteger(value.decisionCursor[field]) || value.decisionCursor[field] < 0) {
+      throw new TypeError(`decisionPointIdentity.decisionCursor.${field} must be a nonnegative safe integer`);
+    }
+  }
+  if (! Number.isSafeInteger(value.candidateCount) || value.candidateCount < 1 || value.candidateCount > 256) {
+    throw new RangeError('decisionPointIdentity.candidateCount must be an integer in [1,256] for the maintained R173 runner');
+  }
+  return {
+    schema: DECISION_POINT_SCHEMA,
+    actorId,
+    side: value.side,
+    decisionCursor: clone(value.decisionCursor),
+    rootStateSha256: requiredDigest(value.rootStateSha256,
+    'decisionPointIdentity.rootStateSha256'),
+    candidateSetSha256: requiredDigest(value.candidateSetSha256,
+    'decisionPointIdentity.candidateSetSha256'),
+    candidateCount: value.candidateCount
+  };
+}
+function policyDescriptor(value, index) {
+  if (! isRecord(value) || typeof value.createPolicy !== 'function') {
+    throw new TypeError(`opponentPolicies[${index}] requires createPolicy()`);
+  }
+  return {
+    id: requiredText(value.id,
+    `opponentPolicies[${index}].id`),
+    version: requiredText(value.version,
+    `opponentPolicies[${index}].version`),
+    configSha256: requiredDigest(value.configSha256,
+    `opponentPolicies[${index}].configSha256`),
+    createPolicy: value.createPolicy
+  };
+}
+function policyInstance(descriptor, label) {
+  const policy = descriptor.createPolicy();
+  if (! isRecord(policy) || typeof policy.selectAction !== 'function') {
+    throw new TypeError(`${label}.createPolicy() must return a synchronous actor-observable policy`);
+  }
+  const actual = {
+    id: requiredText(policy.id,
+    `${label}.instance.id`),
+    version: requiredText(policy.version,
+    `${label}.instance.version`),
+    configSha256: requiredDigest(policy.configSha256,
+    `${label}.instance.configSha256`)
+  };
+  if (actual.id !== descriptor.id || actual.version !== descriptor.version || actual.configSha256 !== descriptor.configSha256) {
+    const error = new Error(`${label} factory returned a different immutable policy identity`);
+    error.code = 'R824_POLICY_IDENTITY_MISMATCH';
+    error.expected = {
+      id: descriptor.id,
+      version: descriptor.version,
+      configSha256: descriptor.configSha256
+    };
+    error.actual = actual;
+    throw error;
+  }
+  const hasSnapshot = typeof policy.snapshotState === 'function';
+  const hasRestore = typeof policy.restoreState === 'function';
+  if (hasSnapshot !== hasRestore) {
+    throw new TypeError(`${label} must provide both snapshotState and restoreState, or neither`);
+  }
+  return policy;
+}
+function attachPolicyStateHooks(selector, policy, label) {
+  const hasSnapshot = typeof policy.snapshotState === 'function';
+  const hasRestore = typeof policy.restoreState === 'function';
+  if (hasSnapshot !== hasRestore) {
+    throw new TypeError(`${label} must provide both snapshotState and restoreState, or neither`);
+  }
+  if (hasSnapshot) {
+    Object.defineProperties(selector,
+    {
+      snapshotState: {
+        value: () => clone(policy.snapshotState())
+      },
+      restoreState: {
+        value: snapshot => policy.restoreState(clone(snapshot))
+      }
+    });
+  }
+  return selector;
+}
+function createActorObservableOpponentSelector(policy, label) {
+  const selector = (actions,
+  context) => {
+    const input = context?.actorObservableInput;
+    if (! isRecord(input) || ! Array.isArray(input.candidates) || input.candidates.length !== actions.length) {
+      throw new TypeError(`${label} requires the R173 actor-observable projection for the current legal set`);
+    }
+    const selected = policy.selectAction(input);
+    if (selected && typeof selected.then === 'function') {
+      const error = new TypeError(`${label} must select synchronously`);
+      error.code = 'R824_ASYNC_POLICY_NOT_SUPPORTED';
+      throw error;
+    }
+    if (typeof selected !== 'string')throw new TypeError(`${label} must return a candidate handle`);
+    const match = /^candidate:(0|[1-9][0-9]*)$/.exec(selected);
+    if (! match)throw new TypeError(`${label} returned a malformed candidate handle`);
+    const index = Number(match[1]);
+    if (! Number.isSafeInteger(index) || index >= actions.length || input.candidates[index]?.handle !== selected) {
+      const error = new RangeError(`${label} selected outside the current actor-observable legal set`);
+      error.code = 'R824_POLICY_SELECTED_OUTSIDE_CANDIDATES';
+      throw error;
+    }
+    return actions[index];
+  };
+  return attachPolicyStateHooks(selector,
+  policy,
+  label);
+}
+function createActorObservableContinuationSelector(policy, label) {
+  return attachPolicyStateHooks(input => policy.selectAction(input),
+  policy,
+  label);
+}
+function createR376OpponentPolicyDescriptor(options = {
+}) {
+  const frozenOptions = clone(options);
+  const first = GameAI.createGameAiBehaviorPolicy(frozenOptions);
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy: () => GameAI.createGameAiBehaviorPolicy(clone(frozenOptions))
+  });
+}
+function createR377OpponentPolicyDescriptor({
+  id,
+  version,
+  engineActorRef,
+  rosterSize,
+  enginePolicyFactory,
+  gameManagedPolicyFactory
+}
+= {
+}) {
+  requiredText(id,
+  'R377 descriptor id');
+  requiredText(version,
+  'R377 descriptor version');
+  if (typeof enginePolicyFactory !== 'function' || typeof gameManagedPolicyFactory !== 'function') {
+    throw new TypeError('R377 descriptor requires enginePolicyFactory and gameManagedPolicyFactory');
+  }
+  const createPolicy = () => Hybrid.createEnginePlusGameManagedSidePolicy({
+    id,
+    version,
+    engineActorRef,
+    rosterSize,
+    enginePolicy: enginePolicyFactory(),
+    gameManagedPolicy: gameManagedPolicyFactory()
+  });
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
+  });
+}
+const R824_SCENARIO_MATERIALIZATION_SCHEMA = 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1';
+
+function worldDescriptor(value, index, beliefProvider, decisionPoint) {
+  if (!isRecord(value)) {
+    throw new TypeError(`worlds[${index}] must be an opponent runtime-state world`);
+  }
+
+  // A real #823 world is usable only after its source-authenticated exclusive
+  // decision point and complete controlled-actor Engine profile are available.
+  // Reject the current v1.6 worlds before requiring a materialized scenario:
+  // they intentionally have a null cursor/action index/event order and missing
+  // actor combat operands, so no caller may fill these gaps with assumptions.
+  const syntheticScenario = isRecord(value.scenario)
+    && value.scenario.syntheticOnly === true;
+  if (syntheticScenario && isRecord(value.worldIdentity)) {
+    const error = new Error(`worlds[${index}] synthetic R173 fixtures cannot claim an upstream #823 worldIdentity`);
+    error.code = 'R824_SYNTHETIC_WORLD_IDENTITY_FORBIDDEN';
+    throw error;
+  }
+  if (syntheticScenario && value.knownnessSha256 != null) {
+    const error = new Error(`worlds[${index}] synthetic R173 fixtures cannot claim an upstream knownness digest`);
+    error.code = 'R824_SYNTHETIC_KNOWNNESS_FORBIDDEN';
+    throw error;
+  }
+  const missingEngineFields = Array.isArray(value.controlledActorProfile?.missingEngineFields)
+    ? value.controlledActorProfile.missingEngineFields.slice()
+    : null;
+  if (!syntheticScenario
+      && (value.simulatable !== true || missingEngineFields === null || missingEngineFields.length !== 0)) {
+    const error = new Error(`worlds[${index}] is not simulator-ready; controlled actor Engine inputs remain incomplete`);
+    error.code = 'R824_WORLD_NOT_SIMULATABLE';
+    error.missingEngineFields = missingEngineFields ?? [];
+    throw error;
+  }
+  if (!syntheticScenario && value.decisionPointIdentity == null) {
+    const error = new Error(`worlds[${index}] has no source-authenticated exclusive decision-point identity`);
+    error.code = 'R824_WORLD_DECISION_POINT_NOT_READY';
+    throw error;
+  }
+  if (!isRecord(value.scenario)) {
+    throw new TypeError(`worlds[${index}] requires an Engine scenario materialized from its exact belief world`);
+  }
+
+  let worldId;
+  let worldStateSha256;
+  let evidenceClass;
+  let evidenceRef;
+  let evidenceSha256;
+  let provenance;
+
+  if (isRecord(value.worldIdentity) && !syntheticScenario) {
+    exactKeys(value.worldIdentity, [
+      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef',
+      'evidenceSha256', 'beliefProviderIdentity', 'knownnessSha256'
+    ], `worlds[${index}].worldIdentity`);
+    const identity = value.worldIdentity;
+    worldId = requiredText(identity.worldId, `worlds[${index}].worldIdentity.worldId`);
+    worldStateSha256 = requiredDigest(identity.worldStateSha256,
+      `worlds[${index}].worldIdentity.worldStateSha256`);
+    if (!EVIDENCE_CLASSES.has(identity.evidenceClass)) {
+      throw new TypeError(`worlds[${index}].worldIdentity.evidenceClass is unsupported`);
+    }
+    evidenceClass = identity.evidenceClass;
+    evidenceRef = requiredText(identity.evidenceRef, `worlds[${index}].worldIdentity.evidenceRef`);
+    evidenceSha256 = requiredDigest(identity.evidenceSha256,
+      `worlds[${index}].worldIdentity.evidenceSha256`);
+    const worldBeliefProvider = validateIdentity(identity.beliefProviderIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      `worlds[${index}].worldIdentity.beliefProviderIdentity`);
+    const exposedProvider = validateIdentity(value.provider,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      `worlds[${index}].provider`);
+    if (R173.hashJson(exposedProvider) !== R173.hashJson(worldBeliefProvider)) {
+      const error = new Error(`worlds[${index}] provider and worldIdentity provider disagree`);
+      error.code = 'R824_WORLD_BELIEF_PROVIDER_MISMATCH';
+      throw error;
+    }
+    if (R173.hashJson(worldBeliefProvider) !== R173.hashJson(beliefProvider)) {
+      const error = new Error(`worlds[${index}] belief provider identity differs from the ensemble provider identity`);
+      error.code = 'R824_WORLD_BELIEF_PROVIDER_MISMATCH';
+      throw error;
+    }
+    if (!isRecord(value.worldState) || !isRecord(value.knownnessMap)) {
+      throw new TypeError(`worlds[${index}] must supply the exact #823 worldState and knownnessMap`);
+    }
+    if (R173.hashJson(value.worldState) !== worldStateSha256
+        || value.worldStateSha256 !== worldStateSha256) {
+      const error = new Error(`worlds[${index}] worldState does not match its #823 world identity digest`);
+      error.code = 'R824_WORLD_STATE_DIGEST_MISMATCH';
+      throw error;
+    }
+    const knownnessSha256 = requiredDigest(identity.knownnessSha256,
+      `worlds[${index}].worldIdentity.knownnessSha256`);
+    if (value.knownnessSha256 !== knownnessSha256
+        || R173.hashJson(value.knownnessMap) !== knownnessSha256) {
+      const error = new Error(`worlds[${index}] knownnessMap does not match its #823 knownness digest`);
+      error.code = 'R824_KNOWNNESS_DIGEST_MISMATCH';
+      throw error;
+    }
+    if (value.id != null && String(value.id) !== worldId) {
+      throw new Error(`worlds[${index}] id does not match worldIdentity.worldId`);
+    }
+    if (value.matchId == null || String(value.matchId).trim() === ''
+        || String(value.worldState.matchId) !== String(value.matchId)) {
+      throw new Error(`worlds[${index}] match identity is not consistent with its worldState`);
+    }
+    if (String(value.worldState.controlledActorId) !== decisionPoint.actorId) {
+      const error = new Error(`worlds[${index}] worldState controlled actor does not match the shared decision point`);
+      error.code = 'R824_ROOT_ACTOR_MISMATCH';
+      throw error;
+    }
+    const worldPoint = validateDecisionPoint(value.decisionPointIdentity);
+    if (R173.hashJson(worldPoint) !== R173.hashJson(decisionPoint)) {
+      const error = new Error(`worlds[${index}] decision point does not match the shared source-authenticated decision point`);
+      error.code = 'R824_WORLD_DECISION_POINT_MISMATCH';
+      throw error;
+    }
+    const cursor = value.decisionCursor;
+    const stateCursor = value.worldState.decisionCursor;
+    if (!isRecord(cursor) || !isRecord(stateCursor)
+        || R173.hashJson(cursor) !== R173.hashJson(decisionPoint.decisionCursor)
+        || R173.hashJson(stateCursor) !== R173.hashJson(decisionPoint.decisionCursor)) {
+      const error = new Error(`worlds[${index}] exclusive decision cursor is incomplete or inconsistent`);
+      error.code = 'R824_WORLD_DECISION_CURSOR_MISMATCH';
+      throw error;
+    }
+    exactKeys(value.scenarioMaterializationIdentity, [
+      'schema', 'id', 'version', 'configSha256', 'sourceSha256',
+      'matchId', 'worldId', 'inputWorldStateSha256', 'scenarioSha256'
+    ], `worlds[${index}].scenarioMaterializationIdentity`);
+    const materialization = value.scenarioMaterializationIdentity;
+    if (materialization.schema !== R824_SCENARIO_MATERIALIZATION_SCHEMA
+        || String(materialization.matchId) !== String(value.matchId)
+        || materialization.worldId !== worldId) {
+      const error = new Error(`worlds[${index}] scenario materialization identity does not bind its match/world`);
+      error.code = 'R824_SCENARIO_MATERIALIZATION_IDENTITY_MISMATCH';
+      throw error;
+    }
+    const scenarioMaterializationIdentity = {
+      schema: R824_SCENARIO_MATERIALIZATION_SCHEMA,
+      id: requiredText(materialization.id, `worlds[${index}].scenarioMaterializationIdentity.id`),
+      version: requiredText(materialization.version, `worlds[${index}].scenarioMaterializationIdentity.version`),
+      configSha256: requiredDigest(materialization.configSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.configSha256`),
+      sourceSha256: requiredDigest(materialization.sourceSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.sourceSha256`),
+      matchId: String(materialization.matchId),
+      worldId,
+      inputWorldStateSha256: requiredDigest(materialization.inputWorldStateSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.inputWorldStateSha256`),
+      scenarioSha256: requiredDigest(materialization.scenarioSha256,
+        `worlds[${index}].scenarioMaterializationIdentity.scenarioSha256`)
+    };
+    if (scenarioMaterializationIdentity.inputWorldStateSha256 !== worldStateSha256) {
+      const error = new Error(`worlds[${index}] scenario was not materialized from this exact #823 worldState`);
+      error.code = 'R824_SCENARIO_INPUT_WORLD_MISMATCH';
+      throw error;
+    }
+    if (scenarioMaterializationIdentity.scenarioSha256 !== R173.hashJson(value.scenario)) {
+      const error = new Error(`worlds[${index}] scenario differs from its declared materialization digest`);
+      error.code = 'R824_SCENARIO_MATERIALIZATION_SHA_MISMATCH';
+      throw error;
+    }
+    if (String(value.scenario.sourceMatchId) !== String(value.matchId)
+        || String(value.scenario.initialActorId) !== decisionPoint.actorId) {
+      const error = new Error(`worlds[${index}] materialized scenario does not bind its source match and controlled actor`);
+      error.code = 'R824_SCENARIO_ROOT_BINDING_MISMATCH';
+      throw error;
+    }
+    provenance = {
+      source: 'opponent_runtime_state_belief_r823',
+      worldId,
+      worldStateSha256,
+      knownnessSha256,
+      evidenceClass,
+      evidenceRef,
+      evidenceSha256,
+      beliefProviderIdentity: worldBeliefProvider,
+      decisionPointIdentity: worldPoint,
+      decisionCursor: clone(decisionPoint.decisionCursor),
+      scenarioMaterializationIdentity,
+      scenarioSha256: scenarioMaterializationIdentity.scenarioSha256,
+      status: 'source_world_materialized_for_r173'
+    };
+  } else {
+    // Synthetic R173 fixtures remain available for deterministic simulator
+    // contract tests. A non-synthetic scenario must carry the #823 identity
+    // and explicit materialization receipt above.
+    if (value.scenario.syntheticOnly !== true) {
+      const error = new Error(`worlds[${index}] lacks the required #823 world identity/materialization receipt`);
+      error.code = 'R824_WORLD_IDENTITY_REQUIRED';
+      throw error;
+    }
+    worldId = requiredText(value.worldId, `worlds[${index}].worldId`);
+    if (!EVIDENCE_CLASSES.has(value.evidenceClass)) {
+      throw new TypeError(`worlds[${index}].evidenceClass is unsupported`);
+    }
+    evidenceClass = value.evidenceClass;
+    evidenceRef = requiredText(value.evidenceRef, `worlds[${index}].evidenceRef`);
+    evidenceSha256 = requiredDigest(value.evidenceSha256, `worlds[${index}].evidenceSha256`);
+    worldStateSha256 = R173.hashJson(value.scenario.initialState);
+    provenance = {
+      source: 'synthetic_r173_test_scenario',
+      worldId,
+      worldStateSha256,
+      knownnessSha256: null,
+      evidenceClass,
+      evidenceRef,
+      evidenceSha256,
+      beliefProviderIdentity: clone(beliefProvider),
+      decisionPointIdentity: clone(decisionPoint),
+      scenarioMaterializationIdentity: null,
+      scenarioSha256: R173.hashJson(value.scenario),
+      status: 'synthetic_test_only'
+    };
+  }
+
+  R173.validateScenario(value.scenario, index);
+  return {
+    worldId,
+    scenario: value.scenario,
+    worldStateSha256,
+    evidenceClass,
+    evidenceRef,
+    evidenceSha256,
+    beliefProviderIdentity: beliefProvider,
+    provenance
+  };
+}
+function cellKey(worldId, policy) {
+  return JSON.stringify([worldId,
+  policy.id,
+  policy.version,
+  policy.configSha256]);
+}
+function scheduleCells(worlds, policies, maxCells) {
+  const pairs = [];
+  const seen = new Set();
+  const add = (worldIndex,
+  policyIndex) => {
+    const key = `${worldIndex}:${policyIndex}`;
+    if (! seen.has(key)) {
+      seen.add(key);
+      pairs.push({
+        worldIndex,
+        policyIndex
+      });
+    }
+  };
+  for (let index = 0; index < Math.max(worlds.length,
+  policies.length); index += 1) {
+    add(index % worlds.length,
+    index % policies.length);
+  }
+  const remainder = [];
+  for (let worldIndex = 0; worldIndex < worlds.length; worldIndex += 1) {
+    for (let policyIndex = 0; policyIndex < policies.length; policyIndex += 1) {
+      if (seen.has(`${worldIndex}:${policyIndex}`))continue;
+      remainder.push({
+        worldIndex,
+        policyIndex,
+        round: (worldIndex + policyIndex) % Math.max(worlds.length,
+        policies.length)
+      });
+    }
+  }
+  remainder.sort((a,
+  b) => a.round - b.round || a.worldIndex - b.worldIndex || a.policyIndex - b.policyIndex);
+  for (const item of remainder)add(item.worldIndex,
+  item.policyIndex);
+  return pairs.slice(0,
+  maxCells);
+}
+function percentile(sorted, p) {
+  if (! sorted.length)return null;
+  const index = Math.min(sorted.length - 1,
+  Math.max(0,
+  Math.ceil(p * sorted.length) - 1));
+  return sorted[index];
+}
+function safeRuntimeSnapshot() {
+  if (typeof process !== 'object' || ! process || typeof process.memoryUsage !== 'function' || typeof process.cpuUsage !== 'function')return null;
+  return {
+    rss: process.memoryUsage().rss,
+    cpu: process.cpuUsage()
+  };
+}
+function runtimeDelta(before, after) {
+  if (! before || ! after)return {
+    rssDeltaBytes: null,
+    cpuUserMs: null,
+    cpuSystemMs: null
+  };
+  return {
+    rssDeltaBytes: after.rss - before.rss,
+    cpuUserMs: (after.cpu.user - before.cpu.user) / 1000,
+    cpuSystemMs: (after.cpu.system - before.cpu.system) / 1000
+  };
+}
+function runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions,
+  verifiedRootCandidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory = {
+    complete: false
+  },
+  continuationPolicy = 'material_baseline',
+  actorObservableContinuationPolicy = null,
+  perspectiveSide = null,
+  searchPlies = 4,
+  nodeBudget = 1500,
+  horizonPlies = 16,
+  maxCandidates = 128,
+  maxCells = 256,
+  maxTotalBranches = 10000,
+  weights = {
+  }
+}
+= {
+}) {
+  const point = validateDecisionPoint(decisionPointIdentity);
+  if (! Array.isArray(worlds) || worlds.length < 2)throw new TypeError('worlds must contain at least two state worlds');
+  if (! Array.isArray(opponentPolicies) || opponentPolicies.length < 2) {
+    throw new TypeError('opponentPolicies must contain at least two independently identified policies');
+  }
+  if (typeof legalActionsProvider !== 'function')throw new TypeError('legalActionsProvider is required');
+  if (! Array.isArray(verifiedRootLegalActions) || verifiedRootLegalActions.length !== point.candidateCount) {
+    throw new TypeError('verifiedRootLegalActions must be the exact nonempty independently verified current-viewer candidate set');
+  }
+  const verifiedCandidateSetSha256 = requiredDigest(verifiedRootCandidateSetSha256,
+  'verifiedRootCandidateSetSha256');
+  if (verifiedCandidateSetSha256 !== point.candidateSetSha256) {
+    const error = new Error('verified root candidate digest does not match the supplied decision-point identity');
+    error.code = 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH';
+    throw error;
+  }
+  const verifiedCandidateKeys = verifiedRootLegalActions.map(action => R173.counterfactualActionExecutionKey(action));
+  if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
+    throw new TypeError('verifiedRootLegalActions contains duplicate execution-equivalent candidates');
+  }
+  const legalProvider = validateIdentity(legalActionProviderIdentity,
+  ['id',
+  'version',
+  'configSha256'],
+  'legalActionProviderIdentity');
+  const belief = validateIdentity(beliefProviderIdentity,
+  ['id',
+  'version',
+  'configSha256',
+  'sourceSha256'],
+  'beliefProviderIdentity');
+  exactKeys(worldInventory,
+  worldInventory?.complete === true ? ['complete',
+  'completenessEvidenceRef',
+  'completenessEvidenceSha256']: ['complete'],
+  'worldInventory');
+  if (typeof worldInventory.complete !== 'boolean')throw new TypeError('worldInventory.complete must be explicit');
+  const inventory = worldInventory.complete === true ? {
+    complete: true,
+    completenessEvidenceRef: requiredText(worldInventory.completenessEvidenceRef,
+    'worldInventory.completenessEvidenceRef'),
+    completenessEvidenceSha256: requiredDigest(worldInventory.completenessEvidenceSha256,
+    'worldInventory.completenessEvidenceSha256')
+  }
+  : {
+    complete: false
+  };
+  if (![2,
+  3,
+  4,
+  5,
+  6,
+  7,
+  8].includes(searchPlies))throw new RangeError('searchPlies must be an integer in [2,8]');
+  if (! Number.isSafeInteger(nodeBudget) || nodeBudget < 1 || nodeBudget > 100000)throw new RangeError('nodeBudget must be in [1,100000]');
+  if (! Number.isSafeInteger(horizonPlies) || horizonPlies < 2 || horizonPlies > 32) {
+    throw new RangeError('horizonPlies must be an integer in [2,32]');
+  }
+  if (! Number.isSafeInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > 256) {
+    throw new RangeError('maxCandidates must be in [1,256] for the maintained runner');
+  }
+  if (! Number.isSafeInteger(maxCells) || maxCells < Math.max(2,
+  worlds.length,
+  opponentPolicies.length) || maxCells > 256) {
+    throw new RangeError('maxCells must cover every world and policy and be in [max(worlds, policies, 2),256]');
+  }
+  if (! Number.isSafeInteger(maxTotalBranches) || maxTotalBranches < 1 || maxTotalBranches > 10000) {
+    throw new RangeError('maxTotalBranches must be in [1,10000]');
+  }
+  if (!['material_baseline',
+  'search_policy',
+  'actor_observable_policy'].includes(continuationPolicy)) {
+    throw new TypeError('continuationPolicy is not supported');
+  }
+  let continuationDescriptor = null;
+  if (continuationPolicy === 'actor_observable_policy') {
+    continuationDescriptor = policyDescriptor(actorObservableContinuationPolicy,
+    'actorObservableContinuationPolicy');
+  } else if (actorObservableContinuationPolicy != null) {
+    throw new TypeError('actorObservableContinuationPolicy is only valid for actor_observable_policy continuation');
+  }
+  const normalizedWorlds = worlds.map((world,
+  index) => worldDescriptor(world,
+  index,
+  belief,
+  point));
+  const normalizedPolicies = opponentPolicies.map(policyDescriptor);
+  const worldIds = normalizedWorlds.map(world => world.worldId);
+  if (new Set(worldIds).size !== worldIds.length)throw new TypeError('worldIds must be unique');
+  const policyKeys = normalizedPolicies.map(policy => JSON.stringify([policy.id,
+  policy.version,
+  policy.configSha256]));
+  if (new Set(policyKeys).size !== policyKeys.length)throw new TypeError('opponent policy identities must be unique');
+  const rootActorIds = normalizedWorlds.map(world => String(world.scenario.initialActorId));
+  if (rootActorIds.some(id => id !== point.actorId)) {
+    const error = new Error('opponent state worlds changed the controlled root actor identity');
+    error.code = 'R824_ROOT_ACTOR_MISMATCH';
+    throw error;
+  }
+  const rootSides = normalizedWorlds.map(world => world.scenario.initialState.find(unit => String(unit.id) === point.actorId)?.side);
+  if (rootSides.some(side => side !== point.side)) {
+    const error = new Error('opponent state worlds changed the controlled root actor side');
+    error.code = 'R824_ROOT_ACTOR_SIDE_MISMATCH';
+    throw error;
+  }
+  const ownSideRosterDigest = R173.hashJson(normalizedWorlds[0].scenario.initialState.filter(unit => unit.side === point.side));
+  const initiativeOrderDigest = R173.hashJson(normalizedWorlds[0].scenario.initiativeOrder);
+  for (const world of normalizedWorlds.slice(1)) {
+    if (R173.hashJson(world.scenario.initialState.filter(unit => unit.side === point.side)) !== ownSideRosterDigest || R173.hashJson(world.scenario.initiativeOrder) !== initiativeOrderDigest) {
+      const error = new Error('opponent-state worlds changed the controlled-side roster or initiative order');
+      error.code = 'R824_CONTROLLED_SIDE_STATE_MISMATCH';
+      throw error;
+    }
+  }
+  const selectedPairs = scheduleCells(normalizedWorlds,
+  normalizedPolicies,
+  maxCells);
+  const expectedCellCount = normalizedWorlds.length * normalizedPolicies.length;
+  // Simulator identity describes the shared R173 implementation, not
+  // this producer's continuation/search budget. Training and every R173
+  // consumer must bind the same four-field identity for the same runner.
+  const simulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+  // Search/horizon/workload knobs are a separate per-run identity and must
+  // never be compared with the training simulator's canonical configSha256.
+  const rolloutConfiguration = {
+    schema: 'veyra.r824_opponent_policy_ensemble_rollout_configuration.v1',
+    continuationPolicy,
+    continuationPolicyIdentity: continuationDescriptor ? {
+      id: continuationDescriptor.id,
+      version: continuationDescriptor.version,
+      configSha256: continuationDescriptor.configSha256
+    } : null,
+    searchPlies,
+    nodeBudget,
+    horizonPlies,
+    maxCandidates,
+    maxCells,
+    maxTotalBranches,
+    weights
+  };
+  const rolloutConfigurationSha256 = R173.hashJson(rolloutConfiguration);
+  const utilityEvaluatorIdentity = {
+    id: UTILITY_ID,
+    version: UTILITY_VERSION,
+    configSha256: R173.hashJson(UTILITY_SCALE)
+  };
+  const worldCells = [];
+  const diagnostics = [];
+  const candidateActionKeysByIndex = new Map();
+  const cellLatenciesMs = [];
+  let totalCandidateOutcomes = 0;
+  const startedAt = Date.now();
+  const runtimeBefore = safeRuntimeSnapshot();
+  for (const pair of selectedPairs) {
+    const world = normalizedWorlds[pair.worldIndex];
+    const descriptor = normalizedPolicies[pair.policyIndex];
+    const key = cellKey(world.worldId,
+    descriptor);
+    const cellStartedAt = Date.now();
+    try {
+      const opponentInstance = policyInstance(descriptor,
+      `policy ${descriptor.id}`);
+      const opponentSelector = createActorObservableOpponentSelector(opponentInstance,
+      `policy ${descriptor.id}`);
+      let continuationInstance = null;
+      if (continuationDescriptor) {
+        continuationInstance = policyInstance(continuationDescriptor,
+        'actorObservableContinuationPolicy');
+      }
+      const result = R173.runCounterfactualActionComparison({
+        scenarios: [world.scenario],
+        legalActionsProvider,
+        opponentPolicy: opponentSelector,
+        opponentPolicyId: descriptor.id,
+        opponentPolicyVersion: descriptor.version,
+        opponentPolicyConfigHash: descriptor.configSha256,
+        legalActionProviderId: legalProvider.id,
+        legalActionProviderConfigHash: legalProvider.configSha256,
+        continuationPolicy,
+        informationMode: 'full_information_diagnostic',
+        actorObservablePolicy: continuationInstance ? createActorObservableContinuationSelector(continuationInstance,
+        'actorObservableContinuationPolicy'): null,
+        actorObservablePolicyId: continuationDescriptor?.id ?? null,
+        actorObservablePolicyVersion: continuationDescriptor?.version ?? null,
+        actorObservablePolicyConfigHash: continuationDescriptor?.configSha256 ?? null,
+        perspectiveSide: point.side,
+        searchPlies,
+        nodeBudget,
+        maxPlies: horizonPlies,
+        maxCandidates,
+        maxTotalBranches,
+        weights
+      });
+      if (! Array.isArray(result.decisions) || result.decisions.length !== 1) {
+        throw new TypeError('R173 runner did not return exactly one decision for the cell');
+      }
+      const decision = result.decisions[0];
+      const rootActions = decision.rootLegalActions;
+      if (! Array.isArray(rootActions) || rootActions.length !== point.candidateCount) {
+        const error = new Error('world/policy cell root candidate count differs from the decision-point identity');
+        error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+        throw error;
+      }
+      const orderedActionKeys = rootActions.map(action => R173.counterfactualActionExecutionKey(action));
+      const orderedKeyDigest = R173.hashJson(orderedActionKeys);
+      if (JSON.stringify(orderedActionKeys) !== JSON.stringify(verifiedCandidateKeys)) {
+        const error = new Error('world-policy root candidates do not match the independently verified current-viewer candidate set');
+        error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+        error.expectedCandidateKeySha256 = R173.hashJson(verifiedCandidateKeys);
+        error.actualCandidateKeySha256 = orderedKeyDigest;
+        throw error;
+      }
+      if (candidateActionKeysByIndex.size === 0) {
+        orderedActionKeys.forEach((actionKey,
+        index) => candidateActionKeysByIndex.set(index,
+        actionKey));
+      } else {
+        const expected = Array.from({
+          length: candidateActionKeysByIndex.size
+        },
+        (_,
+        index) => candidateActionKeysByIndex.get(index));
+        if (JSON.stringify(orderedActionKeys) !== JSON.stringify(expected)) {
+          const error = new Error('state-world/policy changed the ordered controlled-actor candidate set');
+          error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+          error.expectedCandidateKeySha256 = R173.hashJson(expected);
+          error.actualCandidateKeySha256 = orderedKeyDigest;
+          throw error;
+        }
+      }
+      const rowsByIndex = new Map();
+      for (const row of decision.rankedActions || []) {
+        if (! Number.isSafeInteger(row.candidateIndex) || row.candidateIndex < 0 || row.candidateIndex >= rootActions.length || rowsByIndex.has(row.candidateIndex)) {
+          throw new TypeError('R173 decision has an invalid or duplicate root candidate index');
+        }
+        rowsByIndex.set(row.candidateIndex,
+        row);
+      }
+      if (rowsByIndex.size !== rootActions.length || ! Array.isArray(result.traces)) {
+        throw new TypeError('R173 decision did not produce one complete branch for every root candidate');
+      }
+      const candidateOutcomes = [];
+      for (let index = 0; index < rootActions.length; index += 1) {
+        const row = rowsByIndex.get(index);
+        const trace = result.traces[row.traceIndex];
+        if (! trace || ! Array.isArray(trace.events) || ! Array.isArray(trace.finalState) || row.outcomeKnown !== true || !['ally',
+        'enemy',
+        'draw'].includes(row.winnerSide) || ! Number.isSafeInteger(row.actionCount) || row.actionCount < 1 || row.actionCount > horizonPlies || ! Number.isFinite(row.terminalUtility) || row.terminalUtility < 0 || row.terminalUtility > 1) {
+          const error = new Error('R173 candidate branch did not reach a known terminal outcome within the declared horizon');
+          error.code = 'R824_CANDIDATE_OUTCOME_INCOMPLETE';
+          throw error;
+        }
+        candidateOutcomes.push({
+          candidateHandle: `candidate:${index}`,
+          utility: row.terminalUtility,
+          complete: true,
+          completedPlies: row.actionCount,
+          terminal: true,
+          finalStateSha256: R173.hashJson(trace.finalState),
+          trajectorySha256: R173.hashJson(trace.events)
+        });
+      }
+      const cell = {
+        worldId: world.worldId,
+        worldStateSha256: world.worldStateSha256,
+        knownnessSha256: world.provenance.knownnessSha256,
+        evidenceClass: world.evidenceClass,
+        evidenceRef: world.evidenceRef,
+        evidenceSha256: world.evidenceSha256,
+        beliefProviderIdentity: clone(belief),
+        decisionCursor: clone(point.decisionCursor),
+        opponentPolicyIdentity: {
+          id: descriptor.id,
+          version: descriptor.version,
+          configSha256: descriptor.configSha256
+        },
+        simulatorIdentity: clone(simulatorIdentity),
+        utilityEvaluatorIdentity: clone(utilityEvaluatorIdentity),
+        horizonPlies,
+        candidateOutcomes
+      };
+      worldCells.push(cell);
+      totalCandidateOutcomes += candidateOutcomes.length;
+      const durationMs = Date.now() - cellStartedAt;
+      cellLatenciesMs.push(durationMs);
+      diagnostics.push({
+        cellKey: key,
+        status: 'complete',
+        candidateCount: candidateOutcomes.length,
+        durationMs
+      });
+    } catch (error) {
+      if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH' || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH' || error?.code === 'R824_POLICY_IDENTITY_MISMATCH')throw error;
+      diagnostics.push({
+        cellKey: key,
+        status: 'omitted',
+        errorCode: error?.code || 'R824_CELL_FAILED',
+        errorMessage: typeof error?.message === 'string' ? error.message.slice(0, 200) : 'unknown cell failure'
+      });
+    }
+  }
+  const representedWorldIds = new Set(worldCells.map(cell => cell.worldId));
+  const representedPolicyKeys = new Set(worldCells.map(cell => JSON.stringify([cell.opponentPolicyIdentity.id,
+  cell.opponentPolicyIdentity.version,
+  cell.opponentPolicyIdentity.configSha256])));
+  if (representedWorldIds.size !== normalizedWorlds.length || representedPolicyKeys.size !== normalizedPolicies.length) {
+    const failures = diagnostics.filter(row => row.status === 'omitted')
+      .map(row => `${row.cellKey}: ${row.errorCode}: ${row.errorMessage}`).join(' | ');
+    const error = new Error(`the completed partial grid does not represent every declared world and opponent policy; cell failures: ${failures}`);
+    error.code = 'R824_WORLD_POLICY_GRID_UNEVALUABLE';
+    error.cellFailures = diagnostics.filter(row => row.status === 'omitted');
+    error.worldCount = representedWorldIds.size;
+    error.policyCount = representedPolicyKeys.size;
+    error.omittedCellCount = diagnostics.filter(row => row.status === 'omitted').length;
+    throw error;
+  }
+  if (worldCells.length < 2)throw new Error('at least two complete world-policy cells are required');
+  const completedKeys = new Set(worldCells.map(cell => cellKey(cell.worldId,
+  cell.opponentPolicyIdentity)));
+  const missingCellKeys = [];
+  for (const world of normalizedWorlds) {
+    for (const policy of normalizedPolicies) {
+      const key = cellKey(world.worldId,
+      policy);
+      if (! completedKeys.has(key))missingCellKeys.push(key);
+    }
+  }
+  missingCellKeys.sort();
+  const elapsedMs = Date.now() - startedAt;
+  const sortedLatencies = cellLatenciesMs.slice().sort((a,
+  b) => a - b);
+  const runtimeAfter = safeRuntimeSnapshot();
+  const performance = {
+    workload: {
+      stateWorldCount: normalizedWorlds.length,
+      opponentPolicyCount: normalizedPolicies.length,
+      expectedCellCount,
+      scheduledCellCount: selectedPairs.length,
+      completedCellCount: worldCells.length,
+      omittedCellCount: diagnostics.filter(row => row.status === 'omitted').length,
+      candidateCount: candidateActionKeysByIndex.size || null,
+      candidateOutcomeCount: totalCandidateOutcomes,
+      horizonPlies
+    },
+    latencyMs: {
+      total: elapsedMs,
+      p50: percentile(sortedLatencies,
+      0.50),
+      p95: percentile(sortedLatencies,
+      0.95),
+      p99: percentile(sortedLatencies,
+      0.99)
+    },
+    throughput: {
+      cellsPerSecond: elapsedMs > 0 ? worldCells.length * 1000 / elapsedMs: null,
+      candidateOutcomesPerSecond: elapsedMs > 0 ? totalCandidateOutcomes * 1000 / elapsedMs: null
+    },
+    resources: runtimeDelta(runtimeBefore,
+    runtimeAfter)
+  };
+  return {
+    evaluation: {
+      schema: EVALUATION_SCHEMA,
+      decisionPoint: point,
+      worldInventory: inventory,
+      coverage: {
+        expectedCellCount,
+        completedCellCount: worldCells.length,
+        missingCellKeys,
+        gridComplete: missingCellKeys.length === 0
+      },
+      worldCells
+    },
+    diagnostics: {
+      simulatorIdentity,
+      rolloutConfiguration,
+      rolloutConfigurationSha256,
+      utilityEvaluatorIdentity,
+      legalActionProviderIdentity: legalProvider,
+      beliefProviderIdentity: belief,
+      worldProvenance: normalizedWorlds.map(world => clone(world.provenance)),
+      performance,
+      cells: diagnostics
+    }
+  };
+}
+module.exports = Object.freeze({
+  EVALUATION_SCHEMA,
+  DECISION_POINT_SCHEMA,
+  createR376OpponentPolicyDescriptor,
+  createR377OpponentPolicyDescriptor,
+  runOpponentPolicyEnsemble
+});
