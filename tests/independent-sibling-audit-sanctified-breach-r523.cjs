@@ -490,6 +490,50 @@ assert.equal(proxyIdGetCalls, 0,
 assert.equal(proxyIdTarget.partyArmorPenBuff, 0.10);
 assert.equal(proxyIdTarget.partyArmorPenTurns, 1);
 
+// Reflection of a later Party AP field can re-enter and change a field
+// that was already read. The expiry plan must reject the stale source snapshot
+// rather than capture the changed value as a new write baseline.
+const reentrantApExpiry = api.effects.makeCombatant({
+  id: 'breach-expiry-reentrant',
+  side: 'ally',
+  maxHP: 100,
+  hp: 100,
+  poisonTurns: 2,
+  burnTurns: 2
+});
+reentrantApExpiry.dotOwnerStartTicksApplied = true;
+reentrantApExpiry.burnDamagePenaltyActive = true;
+reentrantApExpiry.burnActionPending = true;
+reentrantApExpiry.oathShieldCooldown = 2;
+reentrantApExpiry.armorPenBuff = 0.13;
+reentrantApExpiry.partyArmorPenBuff = 0.10;
+reentrantApExpiry.partyArmorPenTurns = 1;
+reentrantApExpiry.partyArmorPenApplierId = 'breach-expiry-applier';
+const reentrantApExpiryBefore = structuredClone(reentrantApExpiry);
+let reentrantApExpiryMutation = false;
+const reentrantApExpiryProxy = new Proxy(reentrantApExpiry, {
+  getOwnPropertyDescriptor(target, property) {
+    if (property === 'armorPenBuff' && !reentrantApExpiryMutation) {
+      reentrantApExpiryMutation = true;
+      target.partyArmorPenTurns = 2;
+    }
+    return Reflect.getOwnPropertyDescriptor(target, property);
+  }
+});
+assert.throws(
+  () => SourceEffects.advanceOwnerTurn(reentrantApExpiryProxy),
+  error => error?.code === 'STRATEGY_PARTY_AP_STATE_INVALID'
+    && error.unitId === 'breach-expiry-reentrant'
+    && error.field === 'partyArmorPenTurns'
+    && error.reason === 'destination_changed_after_preflight',
+  'a later field reflection trap must not replace an earlier Party AP source snapshot'
+);
+assert.equal(reentrantApExpiryMutation, true);
+const reentrantApExpiryExpected = structuredClone(reentrantApExpiryBefore);
+reentrantApExpiryExpected.partyArmorPenTurns = 2;
+assert.deepEqual(reentrantApExpiry, reentrantApExpiryExpected,
+  'a changed Party AP clock is preserved and no other owner-turn state is partially advanced');
+
 // Party AP expiry also owns a coupled set of recipient fields. Reject a
 // read-only later write before Poison, cooldown, DoT or any other owner-turn
 // state has advanced.
