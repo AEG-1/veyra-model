@@ -507,12 +507,9 @@ assert.throws(
 // Root-state WPR remains available and unchanged; only the unsupported
 // candidate-conditioned continuation API is fail-closed.
 assert.equal(evaluatorA.evaluate(
-  unavailableContinuationObservation,
-  unavailableContinuationContext
-).probability, evaluatorA.evaluate(
-  observations.get(worldA.worldId),
-  makeContext(boundA.domain, opponentA, worldA)
-).probability);
+  preparedWorldA,
+  preparedContextA
+).probability, ordinaryPredictionA.probability);
 
 const evaluatorV7A = inference.createPopulationBoundWprEvaluator({
   boundModel: boundV7A.boundModel,
