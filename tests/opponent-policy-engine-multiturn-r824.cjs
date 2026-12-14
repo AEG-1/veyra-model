@@ -286,7 +286,17 @@ assert.ok(integrationReceipts.every(receipt =>
 assert.ok(integrationReceipts.every(receipt =>
   Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
     rootDecisionPointSha256: runner.hashJson(receipt.rootDecisionPointIdentity),
-    trajectorySha256: receipt.trajectorySha256
+    sourceWorldIdentity: receipt.sourceWorldIdentity,
+    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
+    simulatorIdentity: receipt.simulatorIdentity,
+    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
+    trajectorySha256: receipt.trajectorySha256,
+    terminalStateSha256: receipt.terminalStateSha256,
+    continuationStateSha256: receipt.continuation.stateSha256,
+    continuationObservationSha256: receipt.continuation.observationSha256,
+    continuationCursor: receipt.continuation.cursor,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false
   }) === receipt));
 assert.equal(result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
   integrationReceipts.length);
