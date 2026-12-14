@@ -188,6 +188,8 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   currentActorSkillInventorySource: 'r244_normalized_me_skills_same_response_actor_bound',
   currentActorSkillDescriptorSource: 'r422_same_response_rich_skill_descriptor_projection',
   currentActorSkillDescriptorSemantics: 'typed_observation_only_no_server_action_acceptance_or_decision_eligibility',
+  currentActorSkillDescriptorSource: 'r422_same_response_rich_skill_descriptor_projection',
+  currentActorSkillDescriptorSemantics: 'typed_observation_only_no_server_action_acceptance_or_decision_eligibility',
   currentRosterEffectMemberSource: 'r244_normalized_roster_effect_members_exact_response_bound_display_only',
   opponentSkillInventory: 'private_not_observed'
 });
