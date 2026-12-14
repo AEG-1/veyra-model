@@ -469,6 +469,27 @@ const observations = new Map([
   }]
 ]);
 
+// Prepared WPR features are bound to the complete immutable source observation,
+// not only its world/cursor labels. A prepared vector cannot be relabelled onto
+// a different payload that happens to reuse the same declared world identity.
+const preparedWorldA = observations.get(worldA.worldId);
+const preparedContextA = makeContext(boundA.domain, opponentA, worldA);
+const preparedFeaturesA = evaluatorA.extractFeatures(preparedWorldA, preparedContextA);
+const preparedPredictionA = evaluatorA.evaluateWithPreparedFeatures(
+  preparedFeaturesA, preparedFeaturesA.observation, preparedContextA
+);
+const ordinaryPredictionA = evaluatorA.evaluate(preparedWorldA, preparedContextA);
+assert.equal(preparedPredictionA.probability, ordinaryPredictionA.probability,
+  'exact immutable prepared-observation reuse preserves WPR prediction parity');
+const sameWorldDifferentPayload = {
+  ...preparedWorldA,
+  features: { ...preparedWorldA.features, self_hp_fraction: 0.01 }
+};
+assert.throws(() => evaluatorA.evaluateWithPreparedFeatures(
+  preparedFeaturesA, sameWorldDifferentPayload, preparedContextA
+), error => error.code === 'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH',
+'prepared features reject another payload with the same world and decision-point identities');
+
 // Candidate continuat// The current #824 producer emits only terminal final-state/trajectory digests.
 // It does not emit an immutable candidate-action continuation receipt or a
 // distinct post-candidate/pre-response checkpoint. A caller-authored digest,
