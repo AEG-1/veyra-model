@@ -1164,13 +1164,22 @@ function createNativeTurnLifecycle({
     return descriptor.value;
   }
 
-  const activeExpiries = Boolean(
+  const aggregateShieldWillChange = Boolean(
     radiantGuard?.remaining > 0 || supportBundle?.remaining > 0
-      || sacredOath?.remaining > 0 || divineBarrier?.remaining > 0
+      || sacredOath?.remaining > 0
+      || (divineBarrier?.remaining > 0 && divineBarrier.recipientOwnerTurnsRemaining <= 1)
+  );
+  const activeExpiries = Boolean(
+    aggregateShieldWillChange || divineBarrier?.remaining > 0
   );
   if (!activeExpiries) return;
 
-  inspectOwnData(actor, 'shield', 'shield', { requireWritable: true });
+  // A teammate's Divine Barrier clock can advance without touching the
+  // aggregate shield. Require shield writability only for branches that
+  // actually clear or recompute that aggregate value.
+  if (aggregateShieldWillChange) {
+    inspectOwnData(actor, 'shield', 'shield', { requireWritable: true });
+  }
 
   if (radiantGuard?.remaining > 0) {
     inspectOwnData(actor, 'radiantGuardShieldLayer', 'radiantGuardShieldLayer', {
