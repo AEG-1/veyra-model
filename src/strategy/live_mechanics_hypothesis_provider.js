@@ -122,7 +122,12 @@ function cloneOwnDataGraph(value, seen = new WeakMap()) {
   seen.set(value, copy);
   for (const [key, descriptor] of Object.entries(descriptors)) {
     if (!descriptor.enumerable || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
-    copy[key] = cloneOwnDataGraph(descriptor.value, seen);
+    Object.defineProperty(copy, key, {
+      value: cloneOwnDataGraph(descriptor.value, seen),
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
   }
   return copy;
 }
