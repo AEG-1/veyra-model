@@ -1468,9 +1468,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     && !evaded && defender.alive === true
     && (predictedPrimaryDamageDealt > 0 || predictedPrimaryDamageBlocked > 0);
 
+  // Aegis expiry advances every recipient ledger on each protector action,
+  // not only the ledger on the directly hit target. Validate the complete
+  // source graph and retain Engine ownership across every replacement in the
+  // preview graph whenever any Aegis ledger is present.
+  const hasAegisLifecycle = (Array.isArray(aegisRecipients) && aegisRecipients.length > 0)
+    || allCombatants.some(unit => validateAegisProtectionState(unit).length > 0);
   // Preview the proc target through the complete pre-proc HP timeline. Aegis
   // uses the retained recipient/protector clones from the primary split.
-  const previewDefender = incomingAegisPreviewTarget || structuredClone(targetBeforeHitPreview);
+  const previewDefender = incomingAegisPreviewTarget
+    || (hasAegisLifecycle
+      ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
+      : structuredClone(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
   if (!incomingAegisPreviewTarget) {
     applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
@@ -1479,11 +1488,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       tag: sk.name || 'attack_preflight'
     });
   }
-  const previewAttackerAfterExchange = aegisRecipients
+  const previewAttackerAfterExchange = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(attacker)
     : structuredClone(attacker);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
-  const previewCombatants = aegisRecipients
+  const previewCombatants = hasAegisLifecycle
     ? cloneAegisEngineOwnedCombatants(allCombatants)
     : structuredClone(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
