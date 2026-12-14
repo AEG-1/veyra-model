@@ -273,6 +273,9 @@ function buildAttackObservation(log, matchId) {
     temporalScope: 'this_exchange_only',
     currentStatsPromotion: 'forbidden_without_newer_observation_or_explicit_state_rule',
     actor: {
+      // `key` matches the R246 event-observation actor/target contract used
+      // by the sanitized transport; retain `unitKey` for existing consumers.
+      key: actorKey,
       unitKey: actorKey,
       side: actorSide,
       name: actor.name == null ? null : String(actor.name),
@@ -282,6 +285,7 @@ function buildAttackObservation(log, matchId) {
       shieldAfter: Object.prototype.hasOwnProperty.call(actor, 'shield_after') ? actor.shield_after : undefined
     },
     target: {
+      key: targetKey,
       unitKey: targetKey,
       side: targetSide,
       name: target.name == null ? null : String(target.name),
