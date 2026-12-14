@@ -693,10 +693,12 @@ assert.equal(receiptValidationCalls,
   pagedResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
   'the maintained planner validates each original issued receipt exactly once after assembly');
 for (const received of receiptVerifiedCandidateDigests) {
-  const match = /^candidate:(\\d+)$/.exec(received.candidateHandle);
-  assert.ok(match, 'receipt validation carries the canonical candidate handle');
-  assert.equal(received.digest, runner.hashJson(rootCandidates[Number(match[1])]),
-    'R558 independently hashes the exact caller-supplied verified root candidate');
+  assert.ok(received.candidateHandle.startsWith('candidate:'),
+    'receipt validation carries the canonical candidate handle');
+  const candidateIndex = Number(received.candidateHandle.slice('candidate:'.length));
+  assert.ok(Number.isSafeInteger(candidateIndex)
+    && candidateIndex >= 0 && candidateIndex < rootCandidates.length);
+  assert.equal(received.digest, runner.hashJson(rootCandidates[candidateIndex]),
 }
 
 const alteredAssemblyActions = rootCandidates.map(action => ({ ...action }));
