@@ -447,7 +447,7 @@ for (const row of nativeManaShieldCases) {
   assert.ok(actual.result.uncertainty.some(item =>
     item.includes('proc resolution unresolved:') && item.includes(row.expected)),
   row.name + ' must remain in the explicit Native unresolved-proc ledger rather than being priced as no shield');
-  nativeManaShieldRuns.push(actual);
+  nativeManaShieldRuns.push({ ...actual, name: row.name, expected: row.expected });
 }
 
 // Positive control: fully specified same-event operands still produce the
