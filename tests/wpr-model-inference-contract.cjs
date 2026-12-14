@@ -455,6 +455,32 @@ assert.equal(v7Prediction.simulatorTrainingBinding.trainingBoundField,
 assert.equal(v7Prediction.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
 assert.deepEqual(v7Prediction.simulatorIdentity, simulatorIdentity);
 
+const populationV7Evaluator = R419.createWprPopulationEvaluator({
+  boundModel: boundV7A.boundModel,
+  featureProvider: observation => observation.features
+});
+const v7PopulationContext = {
+  populationContractSha256: boundV7A.boundModel.populationContractSha256,
+  matchMode: boundV7A.domain.matchMode,
+  controllerCounts,
+  startingAliveCounts,
+  simulatorIdentity
+};
+const v7PopulationPrediction = populationV7Evaluator.evaluate({
+  features: { self_hp_fraction: 0.82, opponent_pressure: 0.21 }
+}, v7PopulationContext);
+assert.equal(typeof v7PopulationPrediction.probability, 'number');
+assert.equal(populationV7Evaluator.simulatorTrainingBinding.modelVersion, 7);
+assert.equal(populationV7Evaluator.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
+assert.deepEqual(populationV7Evaluator.simulatorIdentity, simulatorIdentity);
+assert.throws(() => populationV7Evaluator.evaluate({
+  features: { self_hp_fraction: 0.82, opponent_pressure: 0.21 }
+}, {
+  ...v7PopulationContext,
+  simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'R419 v2 runtime evaluator rejects a simulator source digest that differs from training');
+
 assert.throws(() => evaluatorV7A.evaluate(
   observations.get(worldA.worldId),
   {
