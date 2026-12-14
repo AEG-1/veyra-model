@@ -335,6 +335,10 @@ for (const cell of first.cells) {
         /R423 separately proves the current-viewer self or ally_alive target domain/);
       assert.match(row.reason,
         /R447 event-time pre-Poison multiplier gap remains a separate outcome-model blocker/);
+      assert.equal(row.evidence.candidateInputState, 'not_supplied');
+      assert.match(row.evidence.candidateInputGap,
+        /No persisted exact R550\/R511\/R514 candidate receipt rows were supplied/);
+      assert.equal(row.candidateSetSha256, null);
       assert.equal(row.evidence.acceptedLiveLegality, false);
       assert.equal(row.evidence.completenessClaim, 'none');
       assert.ok(row.evidence.providerRefs.some(ref =>
