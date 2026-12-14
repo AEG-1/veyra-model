@@ -5,8 +5,9 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.21.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.21.0';
+const PROVIDER_VERSION = '1.22.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.22.0';
+const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
 const SKILL_DESCRIPTOR_SOURCE_FIELDS = Object.freeze([
@@ -168,6 +169,8 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   rowSnapshotScope: 'single_own_descriptor_map_per_roster_row',
   rosterEffectsSource: 'exact_response_r244_sanitized_effect_member_sidecar_only',
   exchangeScope: 'exact_actor_or_target_formula_snapshot_this_exchange_only',
+  exchangeCombatStatBreakdownSchema: EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA,
+  exchangeCombatStatBreakdownScope: 'allow_listed_r246_components_typed_actor_target_bound_exchange_only_no_current_profile_promotion',
   resourceTransitionScope: 'same_response_actor_bound_event_transition_not_current_resource_or_decision_time',
   persistentProfilePromotion: 'forbidden_without_same_actor_current_profile_or_explicit_state_rule',
   worldLikelihoods: 'uncalibrated_not_assigned',
@@ -711,8 +714,83 @@ function projectTypedExchangeFields(source) {
   return projected;
 }
 
+function projectExchangeCombatStatBreakdown(observation, role, unitRef) {
+  const sectionName = role === 'actor' ? 'actorCombatStats' : 'targetCombatStats';
+  const sectionRead = ownField(observation, sectionName);
+  const section = sectionRead.present && sectionRead.status === 'present'
+      && isRecord(sectionRead.value) ? sectionRead.value : {};
+  const schemaFields = LiveCombatStatObservationR246.EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS[role] || [];
+  const fields = schemaFields.map(spec => {
+    const read = readPath(section, spec.componentPath.split('.'));
+    let value = null;
+    let knownness;
+    let sourceValueType = 'absent';
+    if (!read.present) {
+      knownness = 'source_field_absent';
+    } else if (read.status !== 'present') {
+      knownness = 'malformed_' + read.status;
+      sourceValueType = 'unavailable';
+    } else {
+      const raw = read.value;
+      sourceValueType = raw === null ? 'null' : raw === undefined ? 'undefined'
+        : Array.isArray(raw) ? 'array' : typeof raw;
+      if (raw === null) knownness = 'explicit_null';
+      else if (raw === undefined) knownness = 'explicit_undefined';
+      else if (typeof raw !== 'number') knownness = 'malformed_non_numeric_type';
+      else if (!Number.isFinite(raw)) knownness = 'malformed_non_finite_number';
+      else {
+        value = raw;
+        knownness = raw === 0 ? 'observed_numeric_zero'
+          : raw > 0 ? 'observed_numeric_positive' : 'observed_numeric_negative';
+      }
+    }
+    return {
+      componentPath: spec.componentPath,
+      sourceField: spec.sourceField,
+      sourcePath: 'new_logs[id=' + observation.logId + '].details.formula.' + spec.sourceField,
+      value,
+      knownness,
+      sourceFieldState: knownness,
+      sourceValueType,
+      evidenceClass: value !== null ? 'observed_context' : 'unknown',
+      temporalScope: 'this_exchange_only',
+      decisionEligible: false,
+      currentStatsPromotion: 'forbidden_without_newer_observation_or_explicit_state_rule'
+    };
+  });
+  return {
+    schema: EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA,
+    unitRef,
+    matchId: String(observation.matchId),
+    logId: observation.logId,
+    role,
+    sourcePath: 'new_logs[id=' + observation.logId + '].details.formula',
+    temporalScope: 'this_exchange_only',
+    decisionEligible: false,
+    currentStatsPromotion: 'forbidden_without_newer_observation_or_explicit_state_rule',
+    observedNumericFieldCount: fields.filter(row => row.evidenceClass === 'observed_context').length,
+    fields
+  };
+}
+
+function exchangeStatBreakdownKnownnessForDigest(observations) {
+  return (observations || []).map(observation => ({
+    unitRef: observation.unitRef,
+    logId: observation.logId,
+    role: observation.role,
+    schema: observation.schema,
+    fields: observation.fields.map(row => ({
+      componentPath: row.componentPath,
+      sourceField: row.sourceField,
+      knownness: fieldKnownnessForDigest(row.knownness),
+      sourceValueType: row.sourceValueType
+    }))
+  }));
+}
+
 function makeExchangeObservation(observation, role, unitRef) {
   const profile = profileChannelsForObservation(observation, role);
+  const combatStatBreakdown = projectExchangeCombatStatBreakdown(observation, role, unitRef);
   const skill = ownField(observation, 'skill');
   const skillRecord = skill.present && skill.status === 'present' && isRecord(skill.value)
     ? skill.value : {};
@@ -727,6 +805,7 @@ function makeExchangeObservation(observation, role, unitRef) {
     source: SOURCE,
     sourcePath: 'new_logs[id=' + logId + '].details.formula',
     channels: profile.channels,
+    combatStatBreakdown,
     resolution: projectTypedExchangeFields(observation.resolution),
     exchange: projectTypedExchangeFields(observation.exchange),
     skillName: skillName.present && skillName.status === 'present'
@@ -746,6 +825,7 @@ function makeExchangeObservation(observation, role, unitRef) {
     skillName: safeEvidence.skillName,
     channels: profile.channels,
     profileValues: profile.profileValues,
+    combatStatBreakdown: safeEvidence.combatStatBreakdown,
     exchangeResolution: safeEvidence.resolution,
     exchangeContext: safeEvidence.exchange,
     decisionEligibility: {
@@ -2181,6 +2261,13 @@ function buildActorRuntimeState({
   }
   observations.sort((a, b) => a.logId - b.logId || a.role.localeCompare(b.role));
   const statusEvidenceRevision = sha256(statusObservations);
+  const exchangeStatBreakdownObservations = observations
+    .filter(row => isRecord(row.combatStatBreakdown))
+    .map(row => ({
+      ...row.combatStatBreakdown,
+      evidenceRef: row.evidenceRef,
+      evidenceSha256: row.evidenceSha256
+    }));
   // R246 log IDs and response watermarks do not authenticate the exclusive
   // action/event cursor. Keep formula snapshots historical-only.
   const eligible = [];
@@ -2263,6 +2350,7 @@ function buildActorRuntimeState({
     },
     directCombatStatFieldsPresent,
     directCombatStatObservations,
+    exchangeStatBreakdownObservations,
     unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS.map(path => ({
       path,
       value: null,
@@ -2394,7 +2482,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           knownness: fieldKnownnessForDigest(item.knownness),
           presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
           sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
-        }))
+        })),
+        exchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
+          teammate.exchangeStatBreakdownObservations)
       }));
       const knownnessMap = {
         decisionCursor: { ...worldContext.decisionCursorKnownness },
@@ -2426,6 +2516,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
             sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
           })),
+        controlledActorExchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.exchangeStatBreakdownObservations),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
           skills: controlledActorSkillInventory.skills.map(skill => ({
@@ -2463,6 +2555,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
               sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
             })),
+            exchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
+              opponent.exchangeStatBreakdownObservations),
             status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
             resourceTransitions: resourceTransitionKnownnessForDigest(opponent.resourceTransitionObservations),
             engineRoster: {
@@ -2499,6 +2593,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         statusObservations: stableValue(worldContext.controlledActorStatusObservations),
         resourceTransitionObservations: stableValue(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
+        exchangeStatBreakdownObservations: stableValue(
+          worldContext.controlledActorRuntimeState.exchangeStatBreakdownObservations),
         effectMemberObservations: stableValue(
           worldContext.controlledActorRuntimeState.effectMemberObservations),
         engineRosterProjection: stableValue(worldContext.controlledActorEngineRosterProjection),
@@ -2513,6 +2609,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         currentPrivateProfile: stableValue(teammate.currentPrivateProfile),
         directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
         directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
+        exchangeStatBreakdownObservations: stableValue(teammate.exchangeStatBreakdownObservations),
         statusObservations: stableValue(teammate.statusObservations),
         resourceTransitionObservations: stableValue(teammate.resourceTransitionObservations),
         effectMemberObservations: stableValue(teammate.effectMemberObservations),
@@ -2530,6 +2627,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           currentPrivateProfile: stableValue(opponent.currentPrivateProfile),
           directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
+          exchangeStatBreakdownObservations: stableValue(opponent.exchangeStatBreakdownObservations),
           statusObservations: stableValue(opponent.statusObservations),
           resourceTransitionObservations: stableValue(opponent.resourceTransitionObservations),
           effectMemberObservations: stableValue(opponent.effectMemberObservations),
