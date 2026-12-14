@@ -405,6 +405,23 @@ assert.throws(
 assert.equal(JSON.stringify(defaultState), defaultBefore,
   'the ordinary effect helper remains fail-closed and atomic without a hypothesis policy');
 
+// The actual Native captured resolver must not inherit a strategy scenario's
+// simulator-only reapplication policy. Its regular call shape has no scenario
+// capability and must reject the active recipient atomically.
+const nativeState = structuredClone(baseline.slice(0, 5));
+const nativeBefore = JSON.stringify(nativeState);
+const nativeResolver = NativeTransition.createCaptureBackedActionResolvers()['Sanctified Breach'];
+assert.throws(
+  () => nativeResolver({
+    state: nativeState,
+    actor: nativeState.find(unit => unit.id === 'ally-2'),
+    action: makeLegalAction()
+  }),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED'
+);
+assert.equal(JSON.stringify(nativeState), nativeBefore,
+  'Native Sanctified Breach must stay fail-closed and must not partially reapply Party AP');
+
 const invalidState = structuredClone(baseline.slice(0, 5));
 const invalidBefore = JSON.stringify(invalidState);
 assert.throws(
