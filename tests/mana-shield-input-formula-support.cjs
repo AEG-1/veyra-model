@@ -4,12 +4,53 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Engine = global.__require('src/core/engine.js');
 const { createNativeActionTransition } = global.__require('src/core/native_transition.js');
 const { createNativeTurnLifecycle } = global.__require('src/core/native_turn_preparation.js');
 const { RandomStream: NativeRandomStream } = global.__require('src/core/random_triggers.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation.js');
 
 const FIELDS = ['attack_core_used', 'rate', 'flat_bonus'];
+
+// The shared Engine contract accepts only an explicit resolved status or an
+// explicit non-triggered boolean. Missing, null, numeric and accessor-backed
+// status evidence cannot silently turn an unmodeled proc into a zero effect.
+{
+  const collect = Engine.collectProcResolutionUncertainty;
+  assert.deepEqual(collect([
+    { name: 'known-no-trigger', triggered: false },
+    { name: 'known-applied', triggered: true, applied: { status: 'applied' } },
+    { name: 'known-activated', triggered: true, applied: { status: 'activated' } },
+    { name: 'known-refreshed', triggered: true, applied: { status: 'refreshed' } },
+    { name: 'known-resolved', triggered: true, applied: { status: 'resolved' } },
+    { name: 'known-no-frostfire-damage', triggered: true, applied: { status: 'no_frostfire_damage' } }
+  ]), [], 'explicit non-triggered and enumerated resolved outcomes remain scoreable');
+
+  const malformed = [
+    { name: 'absent-applied', triggered: true },
+    { name: 'absent-status', triggered: true, applied: {} },
+    { name: 'null-status', triggered: true, applied: { status: null } },
+    { name: 'numeric-status', triggered: true, applied: { status: 17 } }
+  ];
+  assert.deepEqual(collect(malformed), [
+    'proc resolution status missing:absent-applied:applied',
+    'proc resolution status missing:absent-status:status',
+    'proc resolution status invalid:null-status:status',
+    'proc resolution status invalid:numeric-status:status'
+  ], 'incomplete applied outcome evidence must receive explicit typed uncertainty');
+
+  let getterCalls = 0;
+  const accessorStatus = { name: 'accessor-status', triggered: true, applied: {} };
+  Object.defineProperty(accessorStatus.applied, 'status', {
+    enumerable: true,
+    get() { getterCalls += 1; return 'applied'; }
+  });
+  assert.deepEqual(collect([accessorStatus]), [
+    'proc resolution status invalid:accessor-status:status'
+  ]);
+  assert.equal(getterCalls, 0, 'malformed status inspection must not execute caller getters');
+}
+
 
 function makePayload(formula, kind = 'attack') {
   return {
