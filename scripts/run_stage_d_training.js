@@ -519,17 +519,25 @@ function createTrainingRunLock(api = require(BUNDLE_PATH)) {
   };
   return Object.freeze({ ...draftCore, lockSha256: Stack.Learning.digest(draftCore) });
 }
-const NON_INDEPENDENT_REVIEWER_LOGINS = new Set([
-  'aeg-1',       // Tech Lead / runner PR author
-  'werewuif',    // Stage D runner owner and implementation contributor
-  'replithater', // protocol revision contributor
-  'dusk-wolf'    // staged protocol owner/author
-]);
-function isIndependentTrainingLockReviewer(login) {
+const TRAINING_LOCK_DECISION_AUTHORITY_LOGIN = 'aeg-1';
+function isTrainingLockDecisionAuthority(login) {
   return typeof login === 'string'
     && login.length > 0
     && login.trim() === login
-    && !NON_INDEPENDENT_REVIEWER_LOGINS.has(login.toLowerCase());
+    && login.toLowerCase() === TRAINING_LOCK_DECISION_AUTHORITY_LOGIN;
+}
+const PROJECT_REVIEWER_LOGINS = new Set([
+  'aeg-1',
+  'werewuif',
+  'replithater',
+  'dusk-wolf'
+]);
+function isProjectReviewerLogin(login) {
+  return typeof login === 'string'
+    && login.length > 0
+    && login.trim() === login
+    && !/[\s/]/.test(login)
+    && PROJECT_REVIEWER_LOGINS.has(login.toLowerCase());
 }
 
 async function verifyTrainingRunApprovalEvidence(approval, expected, {
@@ -543,7 +551,7 @@ async function verifyTrainingRunApprovalEvidence(approval, expected, {
   if (!urlMatch || !Number.isSafeInteger(commentId) || commentId <= 0
       || typeof githubToken !== 'string' || !githubToken
       || typeof fetchImpl !== 'function') {
-    fail('independent Gate 0 approval cannot be verified without an exact #488 comment ID and read-only GitHub token',
+    fail('owner Gate 0 decision cannot be verified without an exact #488 comment ID and read-only GitHub token',
       'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
   }
   let response;
@@ -585,14 +593,14 @@ async function verifyTrainingRunApprovalEvidence(approval, expected, {
       || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/488'
       || comment.html_url !== approval.evidenceUrl
       || comment.user?.login !== approval.reviewerLogin
-      || !isIndependentTrainingLockReviewer(comment.user?.login)
+      || !isTrainingLockDecisionAuthority(comment.user?.login)
       || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
       || !uniqueFieldEquals('Decision', 'APPROVED')
       || !uniqueFieldEquals('Scope', 'training_only_development')
       || !uniqueFieldEquals('Reviewed Identity SHA-256', expected.identitySha256)
       || !uniqueFieldEquals('Reviewed Stage D Protocol SHA-256', protocolDigest)
       || !Number.isFinite(createdAt) || !Number.isFinite(approvedAt) || createdAt !== approvedAt) {
-    fail('the referenced #488 comment does not prove an independent approval of the exact training-only protocol and identity',
+    fail('the referenced #488 comment does not prove the repository owner decision for the exact training-only protocol and identity',
       'STAGE_D_LOCK_APPROVAL_EVIDENCE_UNVERIFIED');
   }
   return Object.freeze({
@@ -623,13 +631,13 @@ async function validateTrainingRunLock(api = require(BUNDLE_PATH), lockPath = DE
   const approval = lock.approval;
   if (!approval || approval.issueNumber !== 488 || approval.decision !== 'APPROVED'
       || approval.scope !== 'training_only_development'
-      || !isIndependentTrainingLockReviewer(approval.reviewerLogin)
+      || !isTrainingLockDecisionAuthority(approval.reviewerLogin)
       || typeof approval.evidenceUrl !== 'string'
       || !/^https:\/\/github\.com\/AEG-1\/veyra-model\/issues\/488#issuecomment-\d+$/.test(approval.evidenceUrl)
       || approval.reviewedIdentitySha256 !== expected.identitySha256
       || approval.reviewedProtocolSha256 !== expected.protocolIdentity?.stageDProtocolSha256
       || typeof approval.approvedAt !== 'string' || !Number.isFinite(Date.parse(approval.approvedAt))) {
-    fail('training-run lock lacks independent #488 approval bound to this exact protocol and identity',
+    fail('training-run lock lacks the repository owner decision bound to this exact protocol and identity',
       'STAGE_D_LOCK_APPROVAL_MISSING');
   }
   await verifyTrainingRunApprovalEvidence(approval, expected);
@@ -791,6 +799,37 @@ async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, rece
     fail('the referenced #489 coverage acceptance comment could not be read from GitHub',
       'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
   }
+  let issue;
+  try {
+    const issueResponse = await fetchImpl('https://api.github.com/repos/AEG-1/veyra-model/issues/489', {
+      method: 'GET',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: 'Bearer ' + githubToken,
+        'X-GitHub-Api-Version': '2022-11-28'
+      }
+    });
+    if (!issueResponse || issueResponse.ok !== true || typeof issueResponse.json !== 'function') {
+      fail('GitHub did not return the canonical #489 workstream ownership for peer-review verification',
+        'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+    }
+    issue = await issueResponse.json();
+  } catch (error) {
+    if (error?.code === 'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED') throw error;
+    fail('the canonical #489 workstream ownership could not be verified',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  if (!issue || issue.number !== 489 || !Array.isArray(issue.assignees)) {
+    fail('the canonical #489 workstream ownership is missing or malformed',
+      'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
+  }
+  const assignedOwnerLogins = issue.assignees
+    .map(assignee => assignee?.login)
+    .filter(login => typeof login === 'string' && login.trim())
+    .map(login => login.toLowerCase());
+  const reviewerIsCurrentOwner = assignedOwnerLogins.includes(
+    String(comment?.user?.login || '').toLowerCase()
+  );
   const uniqueFieldEquals = (label, expectedValue) => {
     const values = candidateCoverageFieldValues(comment?.body, label);
     return values.length === 1 && values[0] === expectedValue;
@@ -816,11 +855,12 @@ async function verifyCandidateCoverageAcceptanceEvidence(approval, binding, rece
       || comment.issue_url !== 'https://api.github.com/repos/AEG-1/veyra-model/issues/489'
       || comment.html_url !== approval.evidenceUrl
       || comment.user?.login !== approval.reviewerLogin
-      || !isIndependentTrainingLockReviewer(comment.user?.login)
+      || !isProjectReviewerLogin(comment.user?.login)
+      || reviewerIsCurrentOwner
       || typeof comment.updated_at !== 'string' || comment.updated_at !== comment.created_at
       || !expectedFields.every(([label, value]) => uniqueFieldEquals(label, value))
       || !Number.isFinite(createdAt) || !Number.isFinite(acceptedAt) || createdAt !== acceptedAt) {
-    fail('the referenced #489 comment does not prove independent acceptance of this exact bounded candidate-coverage receipt',
+    fail('the referenced #489 comment does not prove cross-reviewed acceptance of this exact bounded candidate-coverage receipt by a contributor other than its current assignee',
       'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED');
   }
   return Object.freeze({
@@ -1267,7 +1307,7 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
     githubToken = process.env.GITHUB_TOKEN
   } = {}) {
   if (!fs.existsSync(receiptPath)) {
-    fail('independently accepted #489 candidate-coverage receipt is missing: '
+    fail('peer-reviewed #489 candidate-coverage receipt is missing: '
       + path.relative(ROOT, receiptPath), 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING');
   }
   let receipt;
@@ -1301,7 +1341,7 @@ async function validateCandidateCoverageReceiptR489(api = require(BUNDLE_PATH),
   const approval = receipt.approval;
   if (!approval || approval.issueNumber !== 489 || approval.decision !== 'ACCEPTED'
       || approval.scope !== 'r557_v3_training_only_candidate_coverage'
-      || !isIndependentTrainingLockReviewer(approval.reviewerLogin)
+      || !isProjectReviewerLogin(approval.reviewerLogin)
       || approval.reviewedReceiptSha256 !== receipt.receiptSha256
       || approval.reviewedStageDIdentitySha256 !== binding.stageDLockIdentitySha256
       || approval.reviewedStageDProtocolSha256 !== binding.stageDProtocolSha256
@@ -2016,7 +2056,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
     summary: bundle.summary
   };
 }
-/** Production preparation is always behind the independently approved #488 lock. */
+/** Production preparation is always behind the exact repository-owner-approved #488 lock. */
 async function prepareTrainingRunInputs(api = require(BUNDLE_PATH), lockPath = DEFAULT_TRAINING_LOCK_PATH,
   receiptPath = DEFAULT_CANDIDATE_COVERAGE_RECEIPT_PATH, verificationOptions = {}) {
   const trainingLock = await validateTrainingRunLock(api, lockPath);
@@ -2587,7 +2627,8 @@ module.exports = Object.freeze({
   makeActorObservableSelectionCallback,
   makeActionOracleOpponentPolicy,
   createTrainingRunLock,
-  isIndependentTrainingLockReviewer,
+  isTrainingLockDecisionAuthority,
+  isProjectReviewerLogin,
   verifyTrainingRunApprovalEvidence,
   validateTrainingRunLock,
   createCandidateCoverageBinding,

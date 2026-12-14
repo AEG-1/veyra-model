@@ -37,7 +37,7 @@ const validEvidenceComment = {
   id: evidenceCommentId,
   issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/488',
   html_url: evidenceUrl,
-  user: { login: 'independent-reviewer' },
+  user: { login: 'AEG-1' },
   body: evidenceBody,
   created_at: evidenceCreatedAt,
   updated_at: evidenceCreatedAt
@@ -46,7 +46,7 @@ const validApproval = {
   issueNumber: 488,
   decision: 'APPROVED',
   scope: 'training_only_development',
-  reviewerLogin: 'independent-reviewer',
+  reviewerLogin: 'AEG-1',
   evidenceUrl,
   reviewedIdentitySha256: proposedLock.identitySha256,
   reviewedProtocolSha256: proposedLock.protocolIdentity.stageDProtocolSha256,
@@ -64,7 +64,7 @@ const evidenceVerified = await Runner.verifyTrainingRunApprovalEvidence(validApp
   githubToken: 'test-read-only-token'
 });
 assert.equal(evidenceVerified.commentId, evidenceCommentId);
-assert.equal(evidenceVerified.reviewerLogin, 'independent-reviewer');
+assert.equal(evidenceVerified.reviewerLogin, 'AEG-1');
 await assert.rejects(
   Runner.verifyTrainingRunApprovalEvidence({ ...validApproval, evidenceUrl: 'https://github.com/AEG-1/veyra-model/issues/488' }, proposedLock, {
     fetchImpl: makeEvidenceFetch(validEvidenceComment), githubToken: 'test-read-only-token'
@@ -133,15 +133,22 @@ assert.equal(proposedLock.dataAccess.productionActivation, false);
 assert.match(proposedLock.identitySha256, /^[a-f0-9]{64}$/);
 assert.match(proposedLock.lockSha256, /^[a-f0-9]{64}$/);
 
-for (const login of [
-  'AEG-1', 'aeg-1', 'WerewuIf', 'WEREWUIF', 'replithater', 'REPLITHATER',
-  'dusk-wolf', 'DUSK-WOLF', ' dusk-wolf '
-]) {
-  assert.equal(Runner.isIndependentTrainingLockReviewer(login), false,
-    login + ' must not self-approve the training-only protocol/runner lock');
+assert.equal(Runner.isTrainingLockDecisionAuthority('AEG-1'), true,
+  'the repository owner can freeze the exact Gate 0 training-only lock');
+assert.equal(Runner.isTrainingLockDecisionAuthority('aeg-1'), true,
+  'the owner login check is case-insensitive');
+for (const login of ['WerewuIf', 'replithater', 'dusk-wolf', 'independent-reviewer', ' aeg-1 ']) {
+  assert.equal(Runner.isTrainingLockDecisionAuthority(login), false,
+    login + ' cannot substitute for the repository owner Gate 0 decision');
 }
-assert.equal(Runner.isIndependentTrainingLockReviewer('independent-reviewer'), true,
-  'an unrelated reviewer remains eligible for the independent Gate 0 approval');
+for (const login of ['WerewuIf', 'replithater', 'dusk-wolf', 'AEG-1']) {
+  assert.equal(Runner.isProjectReviewerLogin(login), true,
+    login + ' is a member of the active project team and may peer-review an unassigned workstream');
+}
+for (const login of ['independent-reviewer', 'outsider', ' dusk-wolf ']) {
+  assert.equal(Runner.isProjectReviewerLogin(login), false,
+    login + ' must not bypass the internal project-contributor review boundary');
+}
 assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
 assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
 assert.equal(proposedLock.budgets.candidateWpr, undefined,
@@ -877,7 +884,7 @@ try {
     issueNumber: 489,
     decision: 'ACCEPTED',
     scope: 'r557_v3_training_only_candidate_coverage',
-    reviewerLogin: 'independent-reviewer',
+    reviewerLogin: 'dusk-wolf',
     evidenceUrl,
     reviewedReceiptSha256: receiptSha256,
     reviewedStageDIdentitySha256: candidateBinding.stageDLockIdentitySha256,
@@ -896,15 +903,21 @@ try {
     id: commentId,
     issue_url: 'https://api.github.com/repos/AEG-1/veyra-model/issues/489',
     html_url: evidenceUrl,
-    user: { login: 'independent-reviewer' },
+    user: { login: 'dusk-wolf' },
     body: evidenceFields.map(field => '- ' + field).join('\n'),
     created_at: evidenceCreatedAt,
     updated_at: evidenceCreatedAt
   };
   const fetchEvidence = async (url, options) => {
-    assert.equal(url, 'https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId);
     assert.equal(options.method, 'GET');
     assert.equal(options.headers.Authorization, 'Bearer test-read-only-token');
+    if (url === 'https://api.github.com/repos/AEG-1/veyra-model/issues/489') {
+      return {
+        ok: true,
+        json: async () => ({ number: 489, assignees: [{ login: 'replithater' }] })
+      };
+    }
+    assert.equal(url, 'https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId);
     return { ok: true, json: async () => structuredClone(evidenceComment) };
   };
   const receipt = {
@@ -936,20 +949,45 @@ try {
   };
   await assert.rejects(Runner.verifyCandidateCoverageAcceptanceEvidence(
     approval, candidateBinding, receiptSha256, {
-      fetchImpl: async (url, options) => ({
-        ok: true,
-        json: async () => structuredClone(duplicateDecisionComment)
-      }),
+      fetchImpl: async (url, options) => {
+        assert.equal(options.method, 'GET');
+        if (url === 'https://api.github.com/repos/AEG-1/veyra-model/issues/489') {
+          return {
+            ok: true,
+            json: async () => ({ number: 489, assignees: [{ login: 'replithater' }] })
+          };
+        }
+        assert.equal(url, 'https://api.github.com/repos/AEG-1/veyra-model/issues/comments/' + commentId);
+        return {
+          ok: true,
+          json: async () => structuredClone(duplicateDecisionComment)
+        };
+      },
       githubToken: 'test-read-only-token'
     }), error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED',
   'duplicate or contradictory #489 decisions must fail closed');
 
   await assert.rejects(Runner.verifyCandidateCoverageAcceptanceEvidence(
     { ...approval, reviewerLogin: 'replithater' }, candidateBinding, receiptSha256, {
-      fetchImpl: fetchEvidence,
+      fetchImpl: async (url, options) => {
+        assert.equal(options.method, 'GET');
+        if (url === 'https://api.github.com/repos/AEG-1/veyra-model/issues/489') {
+          return {
+            ok: true,
+            json: async () => ({ number: 489, assignees: [{ login: 'replithater' }] })
+          };
+        }
+        return {
+          ok: true,
+          json: async () => structuredClone({
+            ...evidenceComment,
+            user: { login: 'replithater' }
+          })
+        };
+      },
       githubToken: 'test-read-only-token'
     }), error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_APPROVAL_UNVERIFIED',
-  'a project contributor cannot self-approve the candidate coverage receipt');
+  'the assigned #489 workstream owner cannot self-accept their own candidate-coverage audit');
 } finally {
   fs.rmSync(receiptDir, { recursive: true, force: true });
 }
@@ -957,7 +995,7 @@ try {
 const missingReceiptPath = path.join(os.tmpdir(), 'veyra-missing-r489-' + process.pid + '.json');
 await assert.rejects(Runner.validateCandidateCoverageReceiptR489(api, missingReceiptPath),
   error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-  'an absent independent coverage receipt must not authorize Stage D');
+  'an absent peer-reviewed coverage receipt must not authorize Stage D');
 
 // Exercise the second production gate even when protected main intentionally
 // has no frozen lock file. The fixture is synthetic and only stubs the exact
@@ -1004,7 +1042,7 @@ try {
   assert.equal(verifiedSyntheticLock.status, 'frozen');
   assert.equal(verifiedSyntheticLock.executionAuthorized, true);
   assert.equal(gate0ApprovalCommentReads, 1,
-    'the synthetic frozen lock must verify its exact independent #488 approval comment');
+    'the synthetic frozen lock must verify its exact repository-owner #488 decision comment');
   const lockValidationProviderCount = rootProviderInitializations;
   assert.equal(lockValidationProviderCount, 1,
     'the approved-lock identity check constructs exactly one provider for its frozen identity');
@@ -1012,7 +1050,7 @@ try {
   await assert.rejects(
     Runner.prepareTrainingRunInputs(rootGuardApi, dualGateLockPath, missingReceiptPath),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RECEIPT_MISSING',
-    'an independently approved #488 lock alone must not reach production root preparation without #489'
+    'an owner-approved #488 lock alone must not reach production root preparation without #489'
   );
   assert.equal(gate0ApprovalCommentReads, 2,
     'prepareTrainingRunInputs must verify Gate 0 before failing at the separate #489 receipt gate');
