@@ -7,7 +7,8 @@ const {
   extractLiveCombatStatObservationsResearch246,
   ACTOR_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
-  EXCHANGE_FIELDS
+  EXCHANGE_FIELDS,
+  CURRENT_STATUS_FIELDS
 } = require('../runtime/adapters/live_combat_stat_observation.js');
 
 // These are the exact 43 named historical formula leaves that overlap the
@@ -113,7 +114,7 @@ function makePayload(formula, kind = 'attack') {
   tokenPayload.teams.enemy.players_by_num['1'].tokens_max = '40';
 
   const tokenBatch = extractLiveCombatStatObservationsResearch246(tokenPayload);
-  assert.equal(tokenBatch.schemaVersion, '1.2.0');
+  assert.equal(tokenBatch.schemaVersion, '1.3.0');
   const byKey = new Map(tokenBatch.rosterState.map(unit => [unit.unitKey, unit]));
   const positive = byKey.get('synthetic-actor');
   assert.deepEqual({
@@ -709,5 +710,74 @@ const auxiliaryNonAttack = extractLiveCombatStatObservationsResearch246(
 assert.equal(auxiliaryNonAttack.attackObservations.length, 0);
 assert.deepEqual(auxiliaryNonAttack.effectObservations[0].formula, auxiliaryFormula,
   'the same unclassified leaves survive on non-attack events without attack semantics');
+
+// Current same-response Poison/Bleed status values are copied only from own
+// data descriptors. Accessors and inherited values remain explicit states and
+// their getters are never invoked.
+{
+  assert.deepEqual(CURRENT_STATUS_FIELDS, ['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
+  const statusPayload = makePayload({});
+  const ally = statusPayload.teams.ally.players_by_num['1'];
+  Object.assign(ally, {
+    poisonTurns: 0,
+    poisoned: false,
+    bleedStacks: 3,
+    bleedTurns: 0
+  });
+  const enemy = statusPayload.teams.enemy.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(enemy, 'poisonTurns', {
+    enumerable: true,
+    get() { getterCalls += 1; return 4; }
+  });
+  const inherited = Object.create(Object.getPrototypeOf(enemy));
+  Object.defineProperty(inherited, 'poisoned', {
+    enumerable: true,
+    get() { getterCalls += 1; return true; }
+  });
+  Object.setPrototypeOf(enemy, inherited);
+  enemy.bleedStacks = '2';
+  enemy.bleedTurns = null;
+  statusPayload.teams.enemy.players_by_num['2'] = { key: 'synthetic-no-status' };
+
+  const statusBatch = extractLiveCombatStatObservationsResearch246(statusPayload);
+  const byKey = new Map(statusBatch.rosterState.map(unit => [unit.unitKey, unit]));
+  const allyStatus = byKey.get('synthetic-actor');
+  assert.deepEqual(allyStatus.statusFieldStates, {
+    poisonTurns: 'number_zero',
+    poisoned: 'boolean_false',
+    bleedStacks: 'number_positive',
+    bleedTurns: 'number_zero'
+  });
+  assert.deepEqual(allyStatus.statusFieldsPresent, CURRENT_STATUS_FIELDS);
+  assert.deepEqual(allyStatus.statusFieldValues, {
+    poisonTurns: 0,
+    poisoned: false,
+    bleedStacks: 3,
+    bleedTurns: 0
+  });
+  const enemyStatus = byKey.get('synthetic-target');
+  assert.deepEqual(enemyStatus.statusFieldStates, {
+    poisonTurns: 'accessor',
+    poisoned: 'inherited',
+    bleedStacks: 'nonempty_string',
+    bleedTurns: 'null'
+  });
+  assert.deepEqual(enemyStatus.statusFieldsPresent, ['bleedStacks', 'bleedTurns']);
+  assert.deepEqual(enemyStatus.statusFieldValues, {
+    bleedStacks: '2',
+    bleedTurns: null
+  });
+  const noStatus = byKey.get('synthetic-no-status');
+  assert.deepEqual(noStatus.statusFieldStates, {
+    poisonTurns: 'absent',
+    poisoned: 'absent',
+    bleedStacks: 'absent',
+    bleedTurns: 'absent'
+  });
+  assert.deepEqual(noStatus.statusFieldsPresent, []);
+  assert.deepEqual(noStatus.statusFieldValues, {});
+  assert.equal(getterCalls, 0, 'R246 status projection must never execute own or inherited getters');
+}
 
 console.log('R246 projection and canonical combat-math contracts passed; historical field observation remains distinct from model arithmetic');
