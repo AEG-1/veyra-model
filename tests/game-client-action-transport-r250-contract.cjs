@@ -6194,10 +6194,16 @@ async function main() {
   assert.equal(knownZeroDisposition.reviveRecipientStateProjection.completeness, 'complete');
   assert.equal(knownZeroDisposition.reviveRecipientStateCoverage.schema,
     'veyra.r489.revive_recipient_state_coverage.v3');
-  assert.equal(knownZeroDisposition.reviveRecipientStateCoverage.targets[0].reviveShieldAmountSourceState,
-    'number_zero');
-  assert.equal(knownZeroDisposition.reviveRecipientStateCoverage.targets[0].reviveShieldTurnsSourceState,
-    'number_zero');
+  const knownZeroCoverageTarget = knownZeroDisposition.reviveRecipientStateCoverage.targets
+    .find(row => row.hpSourceState === 'number_zero');
+  assert.ok(knownZeroCoverageTarget,
+    'the recipient coverage contains the exact defeated row independent of its privacy-safe hash order');
+  assert.equal(knownZeroCoverageTarget.reviveShieldAmountSourceState, 'number_zero');
+  assert.equal(knownZeroCoverageTarget.reviveShieldTurnsSourceState, 'number_zero');
+  const livingCoverageTarget = knownZeroDisposition.reviveRecipientStateCoverage.targets
+    .find(row => row.hpSourceState === 'number_positive');
+  assert.equal(livingCoverageTarget.reviveShieldAmountSourceState, 'absent');
+  assert.equal(livingCoverageTarget.reviveShieldTurnsSourceState, 'absent');
 
   // Malformed ordinary roster state still produces an incomplete same-response
   // projection, including on NativeActionCatalog's early unresolved path.
