@@ -971,6 +971,73 @@ for (const [label, configure, path] of [
   assert.equal(hasCalls, 0, 'own skill descriptor failure must not invoke Proxy has traps');
 }
 
+// Skill-target ancestry cycles fail closed with a stable symbolic reason.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let prototypeCalls = 0;
+  let hasCalls = 0;
+  const cyclicPrototype = new Proxy({}, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return cyclicPrototype;
+    }
+  });
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return cyclicPrototype;
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'prototype_cycle'
+  );
+  assert.equal(prototypeCalls, 2, 'prototype-cycle detection must stop at the repeated object');
+  assert.equal(hasCalls, 0, 'prototype-cycle detection must not invoke Proxy has traps');
+}
+
+// The inherited-field walk stops at its 128-link inspection cap instead of
+// following an adversarially long but otherwise ordinary prototype chain.
+{
+  const payload = battlePayload();
+  const skill = payload.me.skills[0];
+  delete skill.target;
+  let prototypeCalls = 0;
+  let hasCalls = 0;
+  let prototype = Object.create(null);
+  for (let index = 0; index < 129; index += 1) {
+    prototype = Object.create(prototype);
+  }
+  payload.me.skills[0] = new Proxy(skill, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      return prototype;
+    },
+    has() {
+      hasCalls += 1;
+      return false;
+    }
+  });
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_TARGET_INVALID'
+      && error.path === 'me.skills[0].target'
+      && error.present === false
+      && error.valueType === 'prototype_depth_limit'
+  );
+  assert.equal(prototypeCalls, 1, 'depth-limit detection must not reread the source prototype');
+  assert.equal(hasCalls, 0, 'depth-limit detection must not invoke Proxy has traps');
+}
+
 // Cost/readiness metadata share the same own-data reader. A false-negative
 // Proxy has trap cannot turn an inherited cost into an absent-field zero default.
 for (const [field, inheritedValue] of [
