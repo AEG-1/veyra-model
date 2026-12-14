@@ -452,6 +452,285 @@ assert.equal(clericLoadout[0].skillNames.includes('Heal'), false,
   'Heal cannot leak through a broad kind/class allowlist');
 assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
   'Aegis cannot leak through its atk-kind alias');
+
+// The production runtime guard must enforce the exact actor-class allowlist
+// after R550 candidate construction, not merely rely on loadout preparation.
+{
+  const runtimeCoverageCell = {
+    supportedSkillNamesByClass: {
+      Cleric: ['Revive', 'Slash'],
+      Paladin: ['Slash']
+    }
+  };
+  const roster = [
+    { id: 'cleric-1', class: 'Cleric' },
+    { id: 'paladin-1', class: 'Paladin' }
+  ];
+  const acceptedResult = {
+    complete: true,
+    actions: [{ skill: { name: 'Revive' } }, { skill: 'Slash' }]
+  };
+  let providerCalls = 0;
+  let providerContext = null;
+  const guardedProvider = Runner.createCoverageBoundLegalActionsProvider(
+    (inputRoster, actorId, context) => {
+      providerCalls += 1;
+      providerContext = { inputRoster, actorId, context };
+      return acceptedResult;
+    },
+    runtimeCoverageCell
+  );
+  const context = { scenarioId: 'r489-runtime-allowlist' };
+  assert.strictEqual(guardedProvider(roster, 'cleric-1', context), acceptedResult,
+    'a complete candidate set wholly inside the exact Cleric allowlist is preserved');
+  assert.equal(providerCalls, 1);
+  assert.deepEqual(providerContext, { inputRoster: roster, actorId: 'cleric-1', context },
+    'the guarded provider preserves the exact roster, actor and scenario context');
+  assert.throws(() => guardedProvider(roster, 'paladin-1', context),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_SKILL_LEAK',
+    'a Cleric-only supported skill must not enter the Paladin candidate set');
+
+  let excludedProviderCalls = 0;
+  const excludedSkillProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => {
+      excludedProviderCalls += 1;
+      return { complete: true, actions: [{ skill: 'Heal' }] };
+    },
+    runtimeCoverageCell
+  );
+  assert.throws(() => excludedSkillProvider(roster, 'cleric-1', context),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_SKILL_LEAK',
+    'a skill still present in the global book but excluded from this accepted cell cannot reach run rows');
+  assert.equal(excludedProviderCalls, 1);
+
+  let missingClassProviderCalls = 0;
+  const missingClassProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => {
+      missingClassProviderCalls += 1;
+      return { complete: true, actions: [] };
+    },
+    runtimeCoverageCell
+  );
+  assert.throws(() => missingClassProvider(roster, 'missing-actor', context),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST',
+    'missing actor/class identity cannot fall back to a global skill set');
+  assert.equal(missingClassProviderCalls, 0,
+    'the raw R550 provider is not called when actor-class scope is unknown');
+
+  const incompleteProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => ({ complete: false, actions: [] }),
+    runtimeCoverageCell
+  );
+  assert.throws(() => incompleteProvider(roster, 'cleric-1', context),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
+    'an incomplete R550 action set cannot be represented as accepted coverage');
+
+  let inheritedGetterCalls = 0;
+  const inheritedScopes = Object.create({
+    get Cleric() {
+      inheritedGetterCalls += 1;
+      return ['Slash'];
+    }
+  });
+  const inheritedScopeProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => ({ complete: true, actions: [] }),
+    { supportedSkillNamesByClass: inheritedScopes }
+  );
+  assert.throws(() => inheritedScopeProvider(roster, 'cleric-1', context),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST',
+    'an inherited class allowlist must not be accepted');
+  assert.equal(inheritedGetterCalls, 0,
+    'class allowlist lookup must not invoke inherited accessors');
+
+  let ownGetterCalls = 0;
+  const accessorScopes = {};
+  Object.defineProperty(accessorScopes, 'Cleric', {
+    get() {
+      ownGetterCalls += 1;
+      return ['Slash'];
+    }
+  });
+  const accessorScopeProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => ({ complete: true, actions: [] }),
+    { supportedSkillNamesByClass: accessorScopes }
+  );
+  assert.throws(() => accessorScopeProvider(roster, 'cleric-1', context),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST',
+    'an accessor-backed class allowlist must fail closed');
+  assert.equal(ownGetterCalls, 0,
+    'own class allowlist accessors must not execute');
+
+  const sparseAllowlist = ['Slash'];
+  sparseAllowlist.length = 2;
+  const sparseScopeProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => ({ complete: true, actions: [] }),
+    { supportedSkillNamesByClass: { Cleric: sparseAllowlist } }
+  );
+  assert.throws(() => sparseScopeProvider(roster, 'cleric-1', context),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST',
+    'sparse allowlist entries cannot silently become skill names');
+}
+
+// The allowlist and R550 output boundary is descriptor-only: neither array
+// length/index nor result/action skill metadata may execute caller getters.
+{
+  const proxyRoster = [
+    { id: 'cleric-1', class: 'Cleric' },
+    { id: 'paladin-1', class: 'Paladin' }
+  ];
+  const proxyContext = { scenarioId: 'r489-proxy-runtime-allowlist' };
+  const proxyCoverageCell = {
+    supportedSkillNamesByClass: { Cleric: ['Revive', 'Slash'], Paladin: ['Slash'] }
+  };
+  const getTrapCalls = { allowlist: 0, result: 0, actions: 0, action: 0 };
+  const allowlistWithGetTrap = new Proxy(['Revive', 'Slash'], {
+    get(target, key, receiver) {
+      getTrapCalls.allowlist += 1;
+      if (key === 'length') return 0;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const actionWithGetTrap = new Proxy({ skill: 'Revive' }, {
+    get(target, key, receiver) {
+      getTrapCalls.action += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const actionsWithGetTrap = new Proxy([actionWithGetTrap, { skill: 'Slash' }], {
+    get(target, key, receiver) {
+      getTrapCalls.actions += 1;
+      if (key === 'length') return 0;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const resultWithGetTrap = new Proxy({ complete: true, actions: actionsWithGetTrap }, {
+    get(target, key, receiver) {
+      getTrapCalls.result += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const descriptorOnlyProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => resultWithGetTrap,
+    { supportedSkillNamesByClass: { Cleric: allowlistWithGetTrap } }
+  );
+  assert.strictEqual(descriptorOnlyProvider(proxyRoster, 'cleric-1', proxyContext), resultWithGetTrap,
+    'own descriptors preserve a valid proxied allowlist and provider result without ordinary reads');
+  assert.deepEqual(getTrapCalls, { allowlist: 0, result: 0, actions: 0, action: 0 },
+    'array length and provider fields are never read through Proxy get traps');
+
+  let allowlistLengthDescriptorCalls = 0;
+  const throwingAllowlistLength = new Proxy(['Slash'], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') {
+        allowlistLengthDescriptorCalls += 1;
+        throw new Error('synthetic allowlist length descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const throwingAllowlistProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => ({ complete: true, actions: [] }),
+    { supportedSkillNamesByClass: { Cleric: throwingAllowlistLength } }
+  );
+  assert.throws(() => throwingAllowlistProvider(proxyRoster, 'cleric-1', proxyContext),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST',
+    'a throwing allowlist length descriptor fails closed with the fixed coverage code');
+  assert.equal(allowlistLengthDescriptorCalls, 1,
+    'allowlist length descriptor reflection is attempted exactly once');
+
+  let actionsLengthDescriptorCalls = 0;
+  const throwingActionsLength = new Proxy([{ skill: 'Slash' }], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') {
+        actionsLengthDescriptorCalls += 1;
+        throw new Error('synthetic action length descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const throwingActionsLengthProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => ({ complete: true, actions: throwingActionsLength }),
+    proxyCoverageCell
+  );
+  assert.throws(() => throwingActionsLengthProvider(proxyRoster, 'cleric-1', proxyContext),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
+    'a throwing R550 action length descriptor fails closed with the fixed provider code');
+  assert.equal(actionsLengthDescriptorCalls, 1,
+    'R550 action length descriptor reflection is attempted exactly once');
+
+  let actionIndexDescriptorCalls = 0;
+  const throwingActionIndex = new Proxy([{ skill: 'Slash' }], {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === '0') {
+        actionIndexDescriptorCalls += 1;
+        throw new Error('synthetic action index descriptor trap');
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  const throwingActionIndexProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => ({ complete: true, actions: throwingActionIndex }),
+    proxyCoverageCell
+  );
+  assert.throws(() => throwingActionIndexProvider(proxyRoster, 'cleric-1', proxyContext),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
+    'a throwing R550 action slot descriptor fails closed with the fixed provider code');
+  assert.equal(actionIndexDescriptorCalls, 1,
+    'R550 action slot descriptor reflection is attempted exactly once');
+
+  const accessorFailures = [];
+  const accessorSkill = {};
+  Object.defineProperty(accessorSkill, 'name', {
+    enumerable: true,
+    get() { accessorFailures.push('skill.name'); return 'Slash'; }
+  });
+  const accessorActionSkill = {};
+  Object.defineProperty(accessorActionSkill, 'skill', {
+    enumerable: true,
+    get() { accessorFailures.push('action.skill'); return 'Slash'; }
+  });
+  const accessorActionSkillName = {};
+  Object.defineProperty(accessorActionSkillName, 'skillName', {
+    enumerable: true,
+    get() { accessorFailures.push('action.skillName'); return 'Slash'; }
+  });
+  for (const [label, action] of [
+    ['skill name accessor', { skill: accessorSkill }],
+    ['skill accessor', accessorActionSkill],
+    ['skillName accessor', accessorActionSkillName]
+  ]) {
+    const accessorActionProvider = Runner.createCoverageBoundLegalActionsProvider(
+      () => ({ complete: true, actions: [action] }),
+      proxyCoverageCell
+    );
+    assert.throws(() => accessorActionProvider(proxyRoster, 'cleric-1', proxyContext),
+      error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
+      label + ' is rejected before candidate membership can read it');
+  }
+  assert.deepEqual(accessorFailures, [],
+    'action.skill, action.skill.name and action.skillName accessors are never invoked');
+
+  const accessorResult = {};
+  Object.defineProperties(accessorResult, {
+    complete: {
+      enumerable: true,
+      get() { accessorFailures.push('result.complete'); return true; }
+    },
+    actions: {
+      enumerable: true,
+      get() { accessorFailures.push('result.actions'); return []; }
+    }
+  });
+  const accessorResultProvider = Runner.createCoverageBoundLegalActionsProvider(
+    () => accessorResult,
+    proxyCoverageCell
+  );
+  assert.throws(() => accessorResultProvider(proxyRoster, 'cleric-1', proxyContext),
+    error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
+    'accessor-backed R550 completeness/action fields are rejected');
+  assert.deepEqual(accessorFailures, [],
+    'R550 result accessors are never invoked');
+}
 assert.throws(() => Runner.buildLoadoutManifests(api, {
   actorLoadoutManifestFactory: input => input
 }, {

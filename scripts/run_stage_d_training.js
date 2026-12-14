@@ -1652,6 +1652,196 @@ function createCellLegalProvider(api, provider, mode, manifestsByScenarioId) {
     });
   };
 }
+function createCoverageBoundLegalActionsProvider(rawLegalActionsProvider, coverageCell) {
+  const COVERAGE_ERROR = 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST';
+  const PROVIDER_ERROR = 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE';
+  const MAX_ROSTER_SLOTS = 64;
+  const MAX_CLASS_SKILLS = 256;
+  const MAX_LEGAL_ACTIONS = 4096;
+
+  const failCoverage = message => fail(message, COVERAGE_ERROR);
+  const failProvider = message => fail(message, PROVIDER_ERROR);
+  const readOwnDataDescriptor = (target, key, failure, message, optional = false) => {
+    if (!target || (typeof target !== 'object' && typeof target !== 'function')) {
+      if (optional) return null;
+      failure(message);
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(target, key);
+    } catch (_reflectionError) {
+      failure(message);
+    }
+    if (!descriptor) {
+      if (optional) return null;
+      failure(message);
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) failure(message);
+    return descriptor;
+  };
+  const readBoundedArrayLength = (value, maximum, minimum, failure, label) => {
+    let isArray;
+    try {
+      isArray = Array.isArray(value);
+    } catch (_reflectionError) {
+      failure(label + ' array identity could not be inspected');
+    }
+    if (!isArray) failure(label + ' must be an array');
+    const lengthDescriptor = readOwnDataDescriptor(
+      value, 'length', failure, label + ' length must be an inspectable own data property'
+    );
+    const length = lengthDescriptor.value;
+    if (!Number.isSafeInteger(length) || length < minimum || length > maximum) {
+      failure(label + ' length is outside its safe bounded range');
+    }
+    return length;
+  };
+
+  if (typeof rawLegalActionsProvider !== 'function'
+      || !coverageCell || typeof coverageCell !== 'object') {
+    failCoverage('accepted R489 coverage scope is not bound to a legal-action provider');
+  }
+  const scopesDescriptor = readOwnDataDescriptor(
+    coverageCell, 'supportedSkillNamesByClass', failCoverage,
+    'accepted R489 cell has no inspectable own class-skill allowlist'
+  );
+  const supportedSkillNamesByClass = scopesDescriptor.value;
+  let scopesAreArray;
+  try {
+    scopesAreArray = Array.isArray(supportedSkillNamesByClass);
+  } catch (_reflectionError) {
+    scopesAreArray = true;
+  }
+  if (!supportedSkillNamesByClass || typeof supportedSkillNamesByClass !== 'object'
+      || scopesAreArray) {
+    failCoverage('accepted R489 cell has no inspectable own class-skill allowlist');
+  }
+
+  return (roster, actorId, context = {}) => {
+    if (typeof actorId !== 'string' && !(typeof actorId === 'number' && Number.isSafeInteger(actorId))) {
+      failCoverage('current R173 actor ID must be a primitive string or safe integer');
+    }
+    const actorIdKey = String(actorId);
+    const rosterLength = readBoundedArrayLength(
+      roster, MAX_ROSTER_SLOTS, 0, failProvider, 'current R173 roster'
+    );
+    let actor = null;
+    for (let index = 0; index < rosterLength; index += 1) {
+      const unitDescriptor = readOwnDataDescriptor(
+        roster, String(index), failProvider,
+        'current R173 roster contains an uninspectable or sparse unit slot'
+      );
+      const unit = unitDescriptor.value;
+      const idDescriptor = readOwnDataDescriptor(
+        unit, 'id', failProvider, 'current R173 roster unit has no inspectable own ID', true
+      );
+      if (!idDescriptor) continue;
+      const unitId = idDescriptor.value;
+      if (typeof unitId !== 'string'
+          && !(typeof unitId === 'number' && Number.isSafeInteger(unitId))) continue;
+      if (String(unitId) === actorIdKey) {
+        if (actor !== null) failCoverage('current R173 actor ID is ambiguous in the roster');
+        actor = unit;
+      }
+    }
+    const classDescriptor = readOwnDataDescriptor(
+      actor, 'class', failCoverage,
+      'current R173 actor has no own, inspectable class identity for its accepted skill allowlist'
+    );
+    if (typeof classDescriptor.value !== 'string' || classDescriptor.value.length === 0) {
+      failCoverage('current R173 actor has no own, inspectable class identity for its accepted skill allowlist');
+    }
+    const allowedDescriptor = readOwnDataDescriptor(
+      supportedSkillNamesByClass, classDescriptor.value, failCoverage,
+      'current R173 actor has no own accepted class-skill allowlist: ' + classDescriptor.value
+    );
+    const allowed = allowedDescriptor.value;
+    const allowedLength = readBoundedArrayLength(
+      allowed, MAX_CLASS_SKILLS, 1, failCoverage, 'accepted R489 class-skill allowlist'
+    );
+    const allowedSet = new Set();
+    for (let index = 0; index < allowedLength; index += 1) {
+      const skillDescriptor = readOwnDataDescriptor(
+        allowed, String(index), failCoverage,
+        'accepted R489 class-skill allowlist must be dense own data slots'
+      );
+      const skillName = skillDescriptor.value;
+      if (typeof skillName !== 'string' || skillName.length === 0 || allowedSet.has(skillName)) {
+        failCoverage('accepted R489 class-skill allowlist must be a dense, unique set of nonempty skill names');
+      }
+      allowedSet.add(skillName);
+    }
+
+    const result = rawLegalActionsProvider(roster, actorId, context);
+    if (!result || typeof result !== 'object') {
+      failProvider('R550 candidate provider did not return a complete structured action set');
+    }
+    const completeDescriptor = readOwnDataDescriptor(
+      result, 'complete', failProvider,
+      'R550 candidate provider completeness must be an own data property'
+    );
+    if (completeDescriptor.value !== true) {
+      failProvider('R550 candidate provider did not return a complete structured action set');
+    }
+    const actionsDescriptor = readOwnDataDescriptor(
+      result, 'actions', failProvider,
+      'R550 candidate action array must be an own data property'
+    );
+    const actions = actionsDescriptor.value;
+    const actionCount = readBoundedArrayLength(
+      actions, MAX_LEGAL_ACTIONS, 0, failProvider, 'R550 candidate action set'
+    );
+
+    const readActionSkillName = action => {
+      const actionSkillDescriptor = readOwnDataDescriptor(
+        action, 'skill', failProvider,
+        'R550 candidate action skill metadata must be own data properties', true
+      );
+      let actionSkillName;
+      let actionSkillNameResolved = false;
+      if (actionSkillDescriptor) {
+        const skillValue = actionSkillDescriptor.value;
+        if (typeof skillValue === 'string') {
+          actionSkillName = skillValue;
+          actionSkillNameResolved = true;
+        } else if (skillValue && (typeof skillValue === 'object' || typeof skillValue === 'function')) {
+          const skillNameDescriptor = readOwnDataDescriptor(
+            skillValue, 'name', failProvider,
+            'R550 candidate skill name must be an own data property', true
+          );
+          if (skillNameDescriptor && typeof skillNameDescriptor.value === 'string') {
+            actionSkillName = skillNameDescriptor.value;
+            actionSkillNameResolved = true;
+          }
+        }
+      }
+      if (!actionSkillNameResolved) {
+        const fallbackDescriptor = readOwnDataDescriptor(
+          action, 'skillName', failProvider,
+          'R550 candidate skillName must be an own data property', true
+        );
+        if (fallbackDescriptor && typeof fallbackDescriptor.value === 'string') {
+          actionSkillName = fallbackDescriptor.value;
+          actionSkillNameResolved = true;
+        }
+      }
+      return actionSkillNameResolved ? actionSkillName : null;
+    };
+
+    for (let index = 0; index < actionCount; index += 1) {
+      const actionDescriptor = readOwnDataDescriptor(
+        actions, String(index), failProvider,
+        'R550 candidate result contains an uninspectable or sparse action slot'
+      );
+      const actionSkillName = readActionSkillName(actionDescriptor.value);
+      if (!actionSkillName || !allowedSet.has(actionSkillName)) {
+        fail('R550 emitted an action outside the exact accepted class-skill allowlist: '
+          + String(actionSkillName), 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_SKILL_LEAK');
+      }
+    }
+    return result;
+  };
+}
 function makeScenarioBinding(Stack, scenario, mode, manifests) {
   const initialActor = scenario.initialState.find(unit =>
     String(unit.id) === String(scenario.initialActorId));
@@ -1789,31 +1979,7 @@ function prepareTrainingRunInputsInternal(api = require(BUNDLE_PATH), candidateC
       });
       const legalActionsProvider = allowKnownSubsetDiagnostic
         ? rawLegalActionsProvider
-        : (roster, actorId, context = {}) => {
-          const actor = Array.isArray(roster)
-            ? roster.find(unit => String(unit?.id ?? '') === String(actorId)) : null;
-          const allowed = actor && coverageCell.supportedSkillNamesByClass[String(actor.class)];
-          if (!Array.isArray(allowed) || allowed.length === 0) {
-            fail('current R173 actor has no accepted class-skill allowlist: ' + String(actor?.class),
-              'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST');
-          }
-          const result = rawLegalActionsProvider(roster, actorId, context);
-          if (!result || result.complete !== true || !Array.isArray(result.actions)) {
-            fail('R550 candidate provider did not return a complete structured action set',
-              'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE');
-          }
-          const allowedSet = new Set(allowed);
-          for (const action of result.actions) {
-            const actionSkillName = typeof action?.skill === 'string' ? action.skill
-              : typeof action?.skill?.name === 'string' ? action.skill.name
-                : typeof action?.skillName === 'string' ? action.skillName : null;
-            if (!actionSkillName || !allowedSet.has(actionSkillName)) {
-              fail('R550 emitted an action outside the exact accepted class-skill allowlist: '
-                + String(actionSkillName), 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_SKILL_LEAK');
-            }
-          }
-          return result;
-        };
+        : createCoverageBoundLegalActionsProvider(rawLegalActionsProvider, coverageCell);
       preparedCells.push({
         key,
         populationId,
@@ -2431,6 +2597,7 @@ module.exports = Object.freeze({
   validateReviveRecipientStateCoverage,
   createReviveRecipientStateCoverageR489,
   buildLoadoutManifests,
+  createCoverageBoundLegalActionsProvider,
   verifyCandidateCoverageAcceptanceEvidence,
   validateCandidateCoverageReceiptR489,
   digest,
