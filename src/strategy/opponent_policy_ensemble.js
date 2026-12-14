@@ -832,6 +832,7 @@ function createR378ObservedGameAiPolicyDescriptors({
       configSha256: row.policyDescriptor.configSha256
     }))
   });
+}
 
 function createR377OpponentPolicyDescriptor({
   id,
