@@ -1390,6 +1390,7 @@ function runOpponentPolicyEnsemble({
     exhausted: nextCursor === null
   };
   const performance = {
+    schedule: scheduleDiagnostics,
     workload: {
       stateWorldCount: normalizedWorlds.length,
       opponentPolicyCount: normalizedPolicies.length,
@@ -1435,7 +1436,6 @@ function runOpponentPolicyEnsemble({
       worldCells
     },
     diagnostics: {
-      schedule: scheduleDiagnostics,
       simulatorIdentity,
       rolloutConfiguration,
       rolloutConfigurationSha256,

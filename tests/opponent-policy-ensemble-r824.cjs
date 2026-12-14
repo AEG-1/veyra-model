@@ -602,25 +602,25 @@ try {
     maxCells: 2
   });
   assert.equal(pageOne.evaluation.worldCells.length, 2);
-  assert.equal(pageOne.diagnostics.schedule.startIndex, 0);
-  assert.equal(pageOne.diagnostics.schedule.nextIndex, 2);
-  assert.equal(pageOne.diagnostics.schedule.scheduledCellCount, 2);
-  assert.equal(pageOne.diagnostics.schedule.retryCellCount, 0);
-  assert.ok(pageOne.diagnostics.schedule.nextCursor);
+  assert.equal(pageOne.diagnostics.performance.schedule.startIndex, 0);
+  assert.equal(pageOne.diagnostics.performance.schedule.nextIndex, 2);
+  assert.equal(pageOne.diagnostics.performance.schedule.scheduledCellCount, 2);
+  assert.equal(pageOne.diagnostics.performance.schedule.retryCellCount, 0);
+  assert.ok(pageOne.diagnostics.performance.schedule.nextCursor);
   assert.deepEqual(pageOne.evaluation.worldCells.map(cell => cell.worldId),
     ['world-a', 'world-b'],
     'the first page must cover both state worlds rather than a Cartesian prefix');
   assert.equal(new Set(pageOne.evaluation.worldCells.map(cell =>
     cell.opponentPolicyIdentity.id)).size, 2,
     'the first page must cover distinct response policies');
-  assert.equal(pageOne.diagnostics.schedule.schema, Ensemble.SCHEDULE_CURSOR_SCHEMA);
-  assert.ok(Object.isFrozen(pageOne.diagnostics.schedule.nextCursor));
+  assert.equal(pageOne.diagnostics.performance.schedule.schema, Ensemble.SCHEDULE_CURSOR_SCHEMA);
+  assert.ok(Object.isFrozen(pageOne.diagnostics.performance.schedule.nextCursor));
   const serializedResumeCursor = JSON.parse(JSON.stringify(
-    pageOne.diagnostics.schedule.nextCursor
+    pageOne.diagnostics.performance.schedule.nextCursor
   ));
 
   const cursorTamper = {
-    ...pageOne.diagnostics.schedule.nextCursor,
+    ...pageOne.diagnostics.performance.schedule.nextCursor,
     nextIndex: 3
   };
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
@@ -655,7 +655,7 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: pageOne.diagnostics.schedule.nextCursor
+    resumeCursor: pageOne.diagnostics.performance.schedule.nextCursor
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume against a changed policy identity');
 
@@ -693,12 +693,12 @@ try {
     resumeCursor: serializedResumeCursor
   });
   assert.equal(pageTwo.evaluation.worldCells.length, 1);
-  assert.equal(pageTwo.diagnostics.schedule.startIndex, 2);
-  assert.equal(pageTwo.diagnostics.schedule.nextIndex, 4);
-  assert.equal(pageTwo.diagnostics.schedule.retryCellCount, 0);
-  assert.equal(pageTwo.diagnostics.schedule.pendingCellKeys.length, 1);
-  assert.ok(pageTwo.diagnostics.schedule.pendingCellKeys[0].includes('policy-aggressive'));
-  assert.ok(pageTwo.diagnostics.schedule.nextCursor);
+  assert.equal(pageTwo.diagnostics.performance.schedule.startIndex, 2);
+  assert.equal(pageTwo.diagnostics.performance.schedule.nextIndex, 4);
+  assert.equal(pageTwo.diagnostics.performance.schedule.retryCellCount, 0);
+  assert.equal(pageTwo.diagnostics.performance.schedule.pendingCellKeys.length, 1);
+  assert.ok(pageTwo.diagnostics.performance.schedule.pendingCellKeys[0].includes('policy-aggressive'));
+  assert.ok(pageTwo.diagnostics.performance.schedule.nextCursor);
 
   omitFixtureCell = false;
   const pageThree = Ensemble.runOpponentPolicyEnsemble({
@@ -714,13 +714,13 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: pageTwo.diagnostics.schedule.nextCursor
+    resumeCursor: pageTwo.diagnostics.performance.schedule.nextCursor
   });
   assert.equal(pageThree.evaluation.worldCells.length, 1);
-  assert.equal(pageThree.diagnostics.schedule.retryCellCount, 1);
-  assert.equal(pageThree.diagnostics.schedule.newCellCount, 0);
-  assert.equal(pageThree.diagnostics.schedule.nextCursor, null);
-  assert.equal(pageThree.diagnostics.schedule.exhausted, true);
+  assert.equal(pageThree.diagnostics.performance.schedule.retryCellCount, 1);
+  assert.equal(pageThree.diagnostics.performance.schedule.newCellCount, 0);
+  assert.equal(pageThree.diagnostics.performance.schedule.nextCursor, null);
+  assert.equal(pageThree.diagnostics.performance.schedule.exhausted, true);
 
   const pagedCells = [...pageOne.evaluation.worldCells,
     ...pageTwo.evaluation.worldCells, ...pageThree.evaluation.worldCells];
