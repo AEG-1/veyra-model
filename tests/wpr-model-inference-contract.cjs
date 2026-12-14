@@ -338,7 +338,31 @@ assert.throws(() => R419.validatePopulationDomain({
 const foreignSimulatorModel = structuredClone(boundV7A.model);
 foreignSimulatorModel.simulatorIdentity.configSha256 = 'e'.repeat(64);
 foreignSimulatorModel.simulatorIdentitySha256 = digest(foreignSimulatorModel.simulatorIdentity);
-const { modelSha256: ignoredForeignModelSha256, ...foreignSimulatorModelCore } = foreignSimulatorModel;
+const foreignSimulatorModelCore = {
+  policyId: foreignSimulatorModel.policyId,
+  policyVersion: foreignSimulatorModel.policyVersion,
+  policyConfigSha256: foreignSimulatorModel.policyConfigSha256,
+  simulatorVersion: foreignSimulatorModel.simulatorVersion,
+  simulatorIdentity: foreignSimulatorModel.simulatorIdentity,
+  simulatorIdentitySha256: foreignSimulatorModel.simulatorIdentitySha256,
+  rolloutFeatureProviderIdentity: foreignSimulatorModel.rolloutFeatureProviderIdentity,
+  rolloutFeatureProviderIdentitySha256: foreignSimulatorModel.rolloutFeatureProviderIdentitySha256,
+  featureNames: foreignSimulatorModel.featureNames,
+  coefficients: foreignSimulatorModel.coefficients,
+  outcomeTarget: foreignSimulatorModel.outcomeTarget,
+  drawTreatment: foreignSimulatorModel.drawTreatment,
+  trainingOutcomeCounts: foreignSimulatorModel.trainingOutcomeCounts,
+  trainingDecisiveInitialStateClusterCount: foreignSimulatorModel.trainingDecisiveInitialStateClusterCount,
+  trainingDecisiveInitialStateClustersSha256: foreignSimulatorModel.trainingDecisiveInitialStateClustersSha256,
+  trainingDrawOnlyInitialStateClusterCount: foreignSimulatorModel.trainingDrawOnlyInitialStateClusterCount,
+  trainingRowsSha256: foreignSimulatorModel.trainingRowsSha256,
+  trainingInitialStateClusters: foreignSimulatorModel.trainingInitialStateClusters,
+  trainingInitialStateHashes: foreignSimulatorModel.trainingInitialStateHashes,
+  ...(foreignSimulatorModel.trainingRootIdentities
+    ? { trainingRootIdentities: foreignSimulatorModel.trainingRootIdentities } : {}),
+  ...(foreignSimulatorModel.trainerOptions
+    ? { trainerOptions: foreignSimulatorModel.trainerOptions } : {})
+};
 foreignSimulatorModel.modelSha256 = digest(foreignSimulatorModelCore);
 assert.equal(inference.validateWprModel(foreignSimulatorModel).modelVersion, 7);
 assert.throws(() => R419.bindWprModelToPopulation({
