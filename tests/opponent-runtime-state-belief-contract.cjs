@@ -1578,7 +1578,6 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
 {
   const source = payload();
   source.last_log_id = 8;
-  const payloadWithResourceLogsBaseline = structuredClone(source);
   source.new_logs.push(
     resourceLog(6, { key: 'enemy-key-1', side: 'enemy' }, {
       resource: 'Mana', before: 12, after: 0, max: 100, consumed_before_gain: false
@@ -1590,6 +1589,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       resource: 'Ghost Energy', before: 1, after: 2, max: 10, consumed_before_gain: false
     })
   );
+  const payloadWithResourceLogsBaseline = structuredClone(source);
   const belief = makeBelief(source);
   const enemy = belief.opponents.find(row => row.ref === 'enemy:1');
   const transitions = enemy.resourceTransitionObservations;
