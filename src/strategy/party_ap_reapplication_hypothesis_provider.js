@@ -197,14 +197,16 @@ function createPartyApReapplicationActionResolver(scenario) {
       throw new TypeError('Sanctified Breach hypothesis candidate must retain its source-bound three-token cost');
     }
     const tokenTransition = action.tokenTransition;
+    const actorTokensMax = ownDataValue(actor, 'tokensMax', 'Sanctified Breach actor');
     if (!tokenTransition || typeof tokenTransition !== 'object'
         || ownDataValue(tokenTransition, 'cost', 'token transition') !== 3
         || ownDataValue(tokenTransition, 'gain', 'token transition') !== 0
-        || ownDataValue(tokenTransition, 'max', 'token transition') !== 100
+        || !Number.isFinite(actorTokensMax) || actorTokensMax <= 0
+        || ownDataValue(tokenTransition, 'max', 'token transition') !== actorTokensMax
         || ownDataValue(tokenTransition, 'costPhase', 'token transition') !== 'before_action'
         || ownDataValue(tokenTransition, 'gainPhase', 'token transition') !== 'after_action'
         || ownDataValue(tokenTransition, 'gainOnlyIfActorAlive', 'token transition') !== true) {
-      throw new TypeError('Sanctified Breach hypothesis requires the R187 three-token before-action transition');
+      throw new TypeError('Sanctified Breach hypothesis requires the R187 three-token before-action transition and actor ledger maximum');
     }
     const transition = action.resourceTransition;
     if (!transition || typeof transition !== 'object'
