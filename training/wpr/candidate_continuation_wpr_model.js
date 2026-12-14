@@ -1,430 +1,139 @@
 'use strict';
 
-const Learning = __require('training/pipeline/engine_selfplay_learning.js');
-const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
-const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
-
-const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v1';
-const MODEL_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
-const DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
-const LABEL_SOURCE = 'r824_authenticated_terminal_state_outcome';
-const MINIMUM_DECISIVE_ROWS = 20;
-const MINIMUM_DECISIVE_MATCH_CLUSTERS = 5;
-
-function fail(message, code) {
-  const error = new Error(message);
-  error.code = code;
-  throw error;
-}
-function isRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (!isRecord(value)) return value;
-  const result = {};
-  for (const key of Object.keys(value).sort()) result[key] = canonical(value[key]);
-  return result;
-}
-function sha(value) {
-  return Learning.digest(canonical(value));
-}
-function exactKeys(value, keys, label) {
-  if (!isRecord(value) || Object.keys(value).sort().join('|') !== keys.slice().sort().join('|')) {
-    fail(label + ' has an invalid exact-field contract', 'WPR_CONTINUATION_MODEL_INVALID');
-  }
-}
-function digest(value, label) {
-  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
-    fail(label + ' must be a SHA-256 digest', 'WPR_CONTINUATION_MODEL_INVALID');
-  }
-  return value.toLowerCase();
-}
-function identity(value, label) {
-  exactKeys(value, ['id', 'version', 'configSha256'], label);
-  if (typeof value.id !== 'string' || !value.id.trim()
-      || typeof value.version !== 'string' || !value.version.trim()) {
-    fail(label + ' id/version are required', 'WPR_CONTINUATION_MODEL_INVALID');
-  }
-  return Object.freeze({
-    id: value.id,
-    version: value.version,
-    configSha256: digest(value.configSha256, label + '.configSha256')
-  });
-}
-function sigmoid(value) {
-  if (value >= 0) {
-    const exp = Math.exp(-value);
-    return 1 / (1 + exp);
-  }
-  const exp = Math.exp(value);
-  return exp / (1 + exp);
-}
-function validateTrainerOptions(value) {
-  exactKeys(value, ['epochs', 'learningRate', 'lambda'], 'trainerOptions');
-  if (!Number.isSafeInteger(value.epochs) || value.epochs < 1
-      || !Number.isFinite(value.learningRate) || value.learningRate <= 0
-      || !Number.isFinite(value.lambda) || value.lambda < 0) {
-    fail('trainer options must contain positive epochs/rate and nonnegative regularization',
-      'WPR_CONTINUATION_MODEL_TRAINER_OPTIONS_INVALID');
-  }
-  return Object.freeze({
-    epochs: value.epochs,
-    learningRate: value.learningRate,
-    lambda: value.lambda
-  });
-}
-
-/**
- * Pure weighted logistic optimizer used only by the dedicated continuation
- * trainer. Rows are binary-label feature vectors; this function does not admit
- * data, create a model identity or authorize inference.
- */
-function fitWeightedBinaryLogistic({
-  featureVectors,
-  labels,
-  sampleWeights,
-  epochs = 1200,
-  learningRate = 0.05,
-  lambda = 0.01
-} = {}) {
-  if (!Array.isArray(featureVectors) || !featureVectors.length
-      || !Array.isArray(labels) || labels.length !== featureVectors.length
-      || !Array.isArray(sampleWeights) || sampleWeights.length !== featureVectors.length) {
-    fail('feature vectors, labels and sample weights must be nonempty aligned arrays',
-      'WPR_CONTINUATION_MODEL_TRAINING_DATA_INVALID');
-  }
-  const width = Array.isArray(featureVectors[0]) ? featureVectors[0].length : -1;
-  if (width < 1 || featureVectors.some(vector => !Array.isArray(vector)
-      || vector.length !== width || vector.some(value => !Number.isFinite(value)))
-      || labels.some(value => value !== 0 && value !== 1)
-      || sampleWeights.some(value => !Number.isFinite(value) || value <= 0)) {
-    fail('binary logistic inputs must have aligned finite vectors, labels and positive weights',
-      'WPR_CONTINUATION_MODEL_TRAINING_DATA_INVALID');
-  }
-  if (!Number.isSafeInteger(epochs) || epochs < 1
-      || !Number.isFinite(learningRate) || learningRate <= 0
-      || !Number.isFinite(lambda) || lambda < 0) {
-    fail('binary logistic optimizer options are invalid', 'WPR_CONTINUATION_MODEL_TRAINER_OPTIONS_INVALID');
-  }
-  const totalWeight = sampleWeights.reduce((sum, value) => sum + value, 0);
-  if (!Number.isFinite(totalWeight) || totalWeight <= 0) {
-    fail('binary logistic total sample weight is invalid', 'WPR_CONTINUATION_MODEL_TRAINING_DATA_INVALID');
-  }
-  const coefficients = Array(width + 1).fill(0);
-  for (let epoch = 0; epoch < epochs; epoch++) {
-    const gradient = Array(width + 1).fill(0);
-    for (let rowIndex = 0; rowIndex < featureVectors.length; rowIndex++) {
-      const vector = featureVectors[rowIndex];
-      let linear = coefficients[0];
-      for (let column = 0; column < width; column++) {
-        linear += coefficients[column + 1] * vector[column];
-      }
-      if (!Number.isFinite(linear)) {
-        fail('binary logistic linear predictor overflowed', 'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
-      }
-      const error = (sigmoid(linear) - labels[rowIndex]) * sampleWeights[rowIndex];
-      gradient[0] += error;
-      for (let column = 0; column < width; column++) {
-        gradient[column + 1] += error * vector[column];
-      }
-    }
-    for (let column = 0; column < coefficients.length; column++) {
-      const regularization = column === 0 ? 0 : lambda * coefficients[column];
-      const next = coefficients[column] - learningRate * (gradient[column] / totalWeight + regularization);
-      if (!Number.isFinite(next)) {
-        fail('binary logistic coefficient update overflowed', 'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
-      }
-      coefficients[column] = next;
-    }
-  }
-  let objective = 0;
-  for (let rowIndex = 0; rowIndex < featureVectors.length; rowIndex++) {
-    let linear = coefficients[0];
-    for (let column = 0; column < width; column++) {
-      linear += coefficients[column + 1] * featureVectors[rowIndex][column];
-    }
-    const probability = Math.min(1 - 1e-15, Math.max(1e-15, sigmoid(linear)));
-    const label = labels[rowIndex];
-    objective -= sampleWeights[rowIndex]
-      * (label * Math.log(probability) + (1 - label) * Math.log(1 - probability));
-  }
-  objective = objective / totalWeight
-    + 0.5 * lambda * coefficients.slice(1).reduce((sum, value) => sum + value * value, 0);
-  if (!Number.isFinite(objective)) {
-    fail('binary logistic objective is not finite', 'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
-  }
-  return Object.freeze({
-    coefficients: Object.freeze(coefficients.slice()),
-    objective,
-    epochs,
-    totalSampleWeight: totalWeight
-  });
-}
-
-const MODEL_FIELDS = Object.freeze([
-  'schema', 'version', 'target', 'labelSource', 'drawTreatment',
-  'status', 'scoringAvailable', 'calibrationStatus',
-  'candidateContinuationPopulationContract', 'populationContractSha256',
-  'basePopulationContractSha256', 'splitManifest', 'splitManifestSha256',
-  'policyIdentity', 'opponentPolicyIdentity', 'simulatorIdentity',
-  'simulatorIdentitySha256', 'rolloutConfigurationSha256',
-  'utilityEvaluatorIdentity', 'featureProviderIdentity',
-  'featureProviderIdentitySha256', 'featureNames',
-  'trainingRowsSha256', 'trainingRowCount', 'trainingDecisiveRowCount',
-  'trainingDrawExcludedRowCount', 'trainingSourceMatchClusterCount',
-  'trainingSourceMatchClusterIds', 'trainingDecisiveSourceMatchClusterIds',
-  'trainingOutcomeCounts', 'trainingWeighting', 'coefficients',
-  'trainerOptions', 'trainingObjective', 'modelSha256'
-]);
-
-function validateCandidateContinuationWprModel(model) {
-  exactKeys(model, MODEL_FIELDS, 'candidateContinuationWprModel');
-  if (model.schema !== MODEL_SCHEMA || model.version !== 1
-      || model.target !== MODEL_TARGET || model.labelSource !== LABEL_SOURCE
-      || model.drawTreatment !== DRAW_TREATMENT
-      || model.status !== 'trained_development_only_uncalibrated'
-      || model.scoringAvailable !== false || model.calibrationStatus !== 'unavailable') {
-    fail('candidate-continuation model target/version/calibration disposition is invalid',
-      'WPR_CONTINUATION_MODEL_INVALID');
-  }
-  const domain = R419.validateCandidateContinuationPopulationContract(
-    model.candidateContinuationPopulationContract
-  );
-  if (digest(model.populationContractSha256, 'populationContractSha256') !== domain.sha256
-      || digest(model.basePopulationContractSha256, 'basePopulationContractSha256') !== domain.basePopulation.sha256) {
-    fail('candidate-continuation model population identities do not match their contracts',
-      'WPR_CONTINUATION_MODEL_POPULATION_MISMATCH');
-  }
-  const base = domain.basePopulation.contract;
-  const simulatorIdentity = EngineSimulatorIdentity.validateSimulatorIdentity(
-    model.simulatorIdentity, 'candidateContinuationWprModel.simulatorIdentity'
-  );
-  if (!EngineSimulatorIdentity.sameSimulatorIdentity(simulatorIdentity, base.simulatorIdentity)
-      || digest(model.simulatorIdentitySha256, 'simulatorIdentitySha256') !== sha(simulatorIdentity)
-      || !sameIdentity(model.policyIdentity, {
-        id: base.policyId, version: base.policyVersion, configSha256: base.policyConfigSha256
-      })
-      || !sameIdentity(model.opponentPolicyIdentity, {
-        id: base.opponentPolicyId, version: base.opponentPolicyVersion,
-        configSha256: base.opponentPolicyConfigSha256
-      })
-      || digest(model.rolloutConfigurationSha256, 'rolloutConfigurationSha256')
-        !== domain.contract.rolloutConfigurationSha256
-      || !sameIdentity(model.utilityEvaluatorIdentity, domain.contract.utilityEvaluatorIdentity)
-      || sha(model.featureProviderIdentity) !== sha(domain.contract.featureProviderIdentity)
-      || digest(model.featureProviderIdentitySha256, 'featureProviderIdentitySha256')
-        !== domain.contract.featureProviderIdentitySha256
-      || !Array.isArray(model.featureNames)
-      || JSON.stringify(model.featureNames) !== JSON.stringify(domain.contract.featureNames)) {
-    fail('candidate-continuation model source/policy/feature identities mismatch',
-      'WPR_CONTINUATION_MODEL_IDENTITY_MISMATCH');
-  }
-  const split = R419.validateCandidateContinuationSplitManifest(
-    model.splitManifest,
-    [
-      ...model.splitManifest.trainingClusters,
-      ...model.splitManifest.modelSelectionClusters,
-      ...model.splitManifest.calibrationClusters,
-      ...model.splitManifest.finalTestClusters
-    ].sort(),
-    domain.contract
-  );
-  if (digest(model.splitManifestSha256, 'splitManifestSha256') !== split.sha256
-      || !sameIdentity(model.policyIdentity, {
-        id: base.policyId, version: base.policyVersion, configSha256: base.policyConfigSha256
-      })) {
-    fail('candidate-continuation model split/policy binding mismatch', 'WPR_CONTINUATION_MODEL_SPLIT_MISMATCH');
-  }
-  const trainClusters = model.trainingSourceMatchClusterIds;
-  const decisiveClusters = model.trainingDecisiveSourceMatchClusterIds;
-  if (!Array.isArray(trainClusters) || !sameArray(trainClusters, split.trainingClusters)
-      || !Array.isArray(decisiveClusters) || decisiveClusters.length < MINIMUM_DECISIVE_MATCH_CLUSTERS
-      || decisiveClusters.some(value => !trainClusters.includes(value))
-      || new Set(decisiveClusters).size !== decisiveClusters.length
-      || trainClusters.some(value => !/^[a-f0-9]{64}$/.test(value))) {
-    fail('candidate-continuation model training cluster identities are invalid',
-      'WPR_CONTINUATION_MODEL_TRAINING_PROVENANCE_INVALID');
-  }
-  const outcomeCounts = model.trainingOutcomeCounts;
-  exactKeys(outcomeCounts, [
-    'totalRows', 'decisiveRows', 'drawRows', 'policySideWins', 'opponentSideWins'
-  ], 'trainingOutcomeCounts');
-  if (Object.values(outcomeCounts).some(value => !Number.isSafeInteger(value) || value < 0)
-      || outcomeCounts.totalRows !== model.trainingRowCount
-      || outcomeCounts.decisiveRows !== model.trainingDecisiveRowCount
-      || outcomeCounts.drawRows !== model.trainingDrawExcludedRowCount
-      || outcomeCounts.totalRows !== outcomeCounts.decisiveRows + outcomeCounts.drawRows
-      || outcomeCounts.decisiveRows !== outcomeCounts.policySideWins + outcomeCounts.opponentSideWins
-      || outcomeCounts.decisiveRows < MINIMUM_DECISIVE_ROWS
-      || outcomeCounts.policySideWins < 1 || outcomeCounts.opponentSideWins < 1
-      || model.trainingSourceMatchClusterCount !== trainClusters.length
-      || !Number.isFinite(model.trainingObjective) || model.trainingObjective < 0
-      || digest(model.trainingRowsSha256, 'trainingRowsSha256').length !== 64) {
-    fail('candidate-continuation model training outcome/row counts are invalid',
-      'WPR_CONTINUATION_MODEL_TRAINING_PROVENANCE_INVALID');
-  }
-  if (!isRecord(model.trainingWeighting)
-      || model.trainingWeighting.method !== 'equal_total_weight_per_source_match_cluster'
-      || model.trainingWeighting.sourceMatchClusterCount !== decisiveClusters.length
-      || !sameArray(Object.keys(model.trainingWeighting).sort(), ['method', 'sourceMatchClusterCount'])) {
-    fail('candidate-continuation model weighting policy is invalid',
-      'WPR_CONTINUATION_MODEL_WEIGHTING_INVALID');
-  }
-  if (!Array.isArray(model.featureNames) || !model.featureNames.length
-      || new Set(model.featureNames).size !== model.featureNames.length
-      || !Array.isArray(model.coefficients) || model.coefficients.length !== model.featureNames.length + 1
-      || model.coefficients.some(value => !Number.isFinite(value))) {
-    fail('candidate-continuation model feature/coefficients are invalid',
-      'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
-  }
-  validateTrainerOptions(model.trainerOptions);
-  const modelCore = { ...model };
-  delete modelCore.modelSha256;
-  if (digest(model.modelSha256, 'modelSha256') !== sha(modelCore)) {
-    fail('candidate-continuation model digest mismatch', 'WPR_CONTINUATION_MODEL_DIGEST_MISMATCH');
-  }
-  return Object.freeze(model);
-}
-function sameIdentity(left, right) {
-  return isRecord(left) && isRecord(right)
-    && left.id === right.id && left.version === right.version
-    && left.configSha256 === right.configSha256;
-}
-function sameArray(left, right) {
-  return Array.isArray(left) && Array.isArray(right)
-    && left.length === right.length && left.every((value, index) => value === right[index]);
-}
-function deepFreeze(value) {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    Object.values(value).forEach(deepFreeze);
-    Object.freeze(value);
-  }
-  return value;
-}
-
-/**
- * Fit a dedicated candidate-continuation WPR model from the exact R419
- * training partition. The R824 rows must retain same-process receipt identity;
- * synthetic fixtures are rejected by the population partitioner. Draws are
- * counted but excluded from this binary target. Each source match receives
- * equal total fit weight so matches with more candidate/world branches do not
- * dominate simply by row count.
- *
- * The result is a fitted development model only. It cannot score until a
- * separately versioned calibration artifact is implemented and bound.
- */
-function fitCandidateContinuationWprModel({
-  rows,
-  populationContract,
-  splitManifest,
-  trainerOptions = { epochs: 1200, learningRate: 0.05, lambda: 0.01 }
-} = {}) {
-  const options = validateTrainerOptions(trainerOptions);
-  const partition = R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract, splitManifest
-  });
-  if (!partition.trainingEligible) {
-    fail('candidate-continuation source-match training partition is not eligible',
-      'WPR_CONTINUATION_TRAINING_SPLIT_INELIGIBLE');
-  }
-  const trainingRows = partition.splits.training.rows.slice()
-    .sort((left, right) => left.receiptSha256.localeCompare(right.receiptSha256));
-  const decisiveRows = trainingRows.filter(row => row.terminalOutcome !== 'draw');
-  const decisiveClusters = [...new Set(decisiveRows.map(row => row.sourceMatchClusterId))].sort();
-  const outcomeCounts = {
-    totalRows: trainingRows.length,
-    decisiveRows: decisiveRows.length,
-    drawRows: trainingRows.length - decisiveRows.length,
-    policySideWins: decisiveRows.filter(row => row.terminalOutcome === 'policy_side_win').length,
-    opponentSideWins: decisiveRows.filter(row => row.terminalOutcome === 'opponent_side_win').length
-  };
-  if (decisiveRows.length < MINIMUM_DECISIVE_ROWS
-      || decisiveClusters.length < MINIMUM_DECISIVE_MATCH_CLUSTERS
-      || outcomeCounts.policySideWins < 1 || outcomeCounts.opponentSideWins < 1) {
-    fail('candidate-continuation training partition lacks at least 20 decisive rows, five decisive match clusters and both outcomes',
-      'WPR_CONTINUATION_TRAINING_PARTITION_SUPPORT_INSUFFICIENT');
-  }
-  const domain = R419.validateCandidateContinuationPopulationContract(populationContract);
-  const featureNames = domain.contract.featureNames.slice();
-  const clusterRowCounts = new Map();
-  for (const row of decisiveRows) {
-    clusterRowCounts.set(row.sourceMatchClusterId,
-      (clusterRowCounts.get(row.sourceMatchClusterId) || 0) + 1);
-  }
-  const sampleWeights = decisiveRows.map(row => 1 / clusterRowCounts.get(row.sourceMatchClusterId));
-  const featureVectors = decisiveRows.map(row => featureNames.map(name => row.features[name]));
-  const labels = decisiveRows.map(row => row.terminalOutcome === 'policy_side_win' ? 1 : 0);
-  const fit = fitWeightedBinaryLogistic({
-    featureVectors, labels, sampleWeights,
-    epochs: options.epochs, learningRate: options.learningRate, lambda: options.lambda
-  });
-  const base = domain.basePopulation.contract;
-  const splitCore = {
-    schema: R419.CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA,
-    target: MODEL_TARGET,
-    populationContractSha256: domain.sha256,
-    splitPolicyIdentity: partition.splitManifest.splitPolicyIdentity,
-    trainingClusters: partition.splitManifest.trainingClusters,
-    modelSelectionClusters: partition.splitManifest.modelSelectionClusters,
-    calibrationClusters: partition.splitManifest.calibrationClusters,
-    finalTestClusters: partition.splitManifest.finalTestClusters
-  };
-  const splitManifestCore = { ...splitCore, sha256: partition.splitManifestSha256 };
-  const modelCore = {
-    schema: MODEL_SCHEMA,
-    version: 1,
-    target: MODEL_TARGET,
-    labelSource: LABEL_SOURCE,
-    drawTreatment: DRAW_TREATMENT,
-    status: 'trained_development_only_uncalibrated',
-    scoringAvailable: false,
-    calibrationStatus: 'unavailable',
-    candidateContinuationPopulationContract: domain.contract,
-    populationContractSha256: domain.sha256,
-    basePopulationContractSha256: domain.basePopulation.sha256,
-    splitManifest: splitManifestCore,
-    splitManifestSha256: partition.splitManifestSha256,
-    policyIdentity: {
-      id: base.policyId, version: base.policyVersion, configSha256: base.policyConfigSha256
-    },
-    opponentPolicyIdentity: {
-      id: base.opponentPolicyId, version: base.opponentPolicyVersion,
-      configSha256: base.opponentPolicyConfigSha256
-    },
-    simulatorIdentity: base.simulatorIdentity,
-    simulatorIdentitySha256: Learning.digest(base.simulatorIdentity),
-    rolloutConfigurationSha256: domain.contract.rolloutConfigurationSha256,
-    utilityEvaluatorIdentity: domain.contract.utilityEvaluatorIdentity,
-    featureProviderIdentity: domain.contract.featureProviderIdentity,
-    featureProviderIdentitySha256: domain.contract.featureProviderIdentitySha256,
-    featureNames,
-    trainingRowsSha256: Learning.digest(trainingRows),
-    trainingRowCount: trainingRows.length,
-    trainingDecisiveRowCount: decisiveRows.length,
-    trainingDrawExcludedRowCount: outcomeCounts.drawRows,
-    trainingSourceMatchClusterCount: partition.splits.training.sourceMatchClusterCount,
-    trainingSourceMatchClusterIds: partition.splits.training.sourceMatchClusterIds,
-    trainingDecisiveSourceMatchClusterIds: decisiveClusters,
-    trainingOutcomeCounts: outcomeCounts,
-    trainingWeighting: {
-      method: 'equal_total_weight_per_source_match_cluster',
-      sourceMatchClusterCount: decisiveClusters.length
-    },
-    coefficients: fit.coefficients,
-    trainerOptions: options,
-    trainingObjective: fit.objective
-  };
-  return validateCandidateContinuationWprModel(deepFreeze({
-    ...modelCore,
-    modelSha256: sha(modelCore)
-  }));
-}
-
-module.exports = Object.freeze({
-  MODEL_SCHEMA,
-  MODEL_TARGET,
-  fitWeightedBinaryLogistic,
-  fitCandidateContinuationWprModel,
-  validateCandidateContinuationWprModel
+// Keep the fast, deterministic Node smoke contract grouped by the behavior it
+// protects. Python historical-corpus suites remain attached to their scoped
+// privacy, lineage and release workflow definitions.
+const TEST_GROUPS = Object.freeze({
+  mechanics: Object.freeze([
+    'tests/shield-damage-formula-support.cjs',
+    'tests/retaliation-formula-support.cjs',
+    'tests/cost-resource-formula-support.cjs',
+    'tests/engine-resource-transition-own-data-contract.cjs',
+    'tests/native-turn-counter-own-data-contract.cjs',
+    'tests/bleed-counter-own-data-contract.cjs',
+    'tests/burn-counter-own-data-contract.cjs',
+    'tests/miracle-thread-owner-turn-counter-contract.cjs',
+    'tests/engine-skill-riders-own-data-contract.cjs',
+    'tests/mana-shield-input-formula-support.cjs',
+    'tests/engine-rider-outcome-own-data-contract.cjs',
+    'tests/exchange-participant-snapshot-formula-support.cjs',
+    'tests/true-critical-observation-formula-support.cjs',
+    'tests/advanced-retaliation-score-formula-support.cjs',
+    'tests/healing-revive-formula-support.cjs',
+    'tests/armor-penetration-formula-support.cjs',
+    'tests/advanced-resource-alias-consistency.cjs',
+    'tests/auxiliary-formula-observation-support.cjs',
+    'tests/frostfire-state-boundary-r548.cjs',
+    'tests/status-proc-duration-preflight.cjs',
+    'tests/unknown-trigger-proc-no-sampling.cjs',
+    'tests/witch-hunt-mark-own-data-contract.cjs',
+    'tests/timed-curse-safe-integer-duration.cjs',
+    'tests/timed-modifier-safe-integer-consumption.cjs',
+    'tests/frostfire-profile-current-loadout-gate-r549.cjs',
+    'tests/stun-duration-boundary.cjs',
+    'tests/chaos-eruption-recipient-contract.cjs',
+    'tests/cleric-passive-explicit-context.cjs',
+    'tests/independent-sibling-audit-r514.cjs',
+    'tests/independent-sibling-audit-5v5-r515.cjs',
+    'tests/independent-sibling-audit-revive-r517.cjs',
+    'tests/independent-sibling-audit-r182-pairs-r519.cjs',
+    'tests/independent-sibling-audit-r182-classes-r520.cjs',
+    'tests/independent-sibling-audit-r182-classes-r521.cjs',
+    'tests/independent-sibling-audit-sanctified-breach-r523.cjs',
+    'tests/independent-sibling-audit-aegis-intervention-r524.cjs',
+    'tests/aegis-intervention-lifecycle-hypothesis-sensitivity.cjs',
+    'tests/independent-sibling-audit-divine-barrier-r525.cjs',
+    'tests/independent-sibling-audit-radiant-guard-r526.cjs',
+    'tests/independent-sibling-audit-taunt-r182-r527.cjs',
+    'tests/independent-sibling-audit-rampage-howl-r182-r528.cjs',
+    'tests/independent-sibling-audit-elemental-dominion-r182-r529.cjs',
+    'tests/independent-sibling-audit-spellbreaker-cut-r182-r531.cjs',
+    'tests/independent-sibling-audit-mana-collapse-r182-r532.cjs',
+    'tests/independent-sibling-audit-arcane-sacrifice-r182-r533.cjs',
+    'tests/independent-sibling-audit-purifying-flame-r182-r534.cjs',
+    'tests/independent-sibling-audit-meteor-sigil-r182-r535.cjs',
+    'tests/independent-sibling-audit-black-sky-volley-r182-r536.cjs',
+    'tests/independent-sibling-audit-poison-bloom-r182-r537.cjs',
+    'tests/independent-sibling-audit-deadeye-release-r182-r538.cjs',
+    'tests/independent-sibling-audit-skullsplitter-r182-r539.cjs',
+    'tests/independent-sibling-audit-blessed-recovery-r182-r540.cjs',
+    'tests/independent-sibling-audit-fireball-r182-r541.cjs',
+    'tests/independent-sibling-audit-mirror-aegis-r182-r542.cjs',
+    'tests/mirror-aegis-trigger-hypothesis-sensitivity.cjs',
+    'tests/independent-sibling-audit-killer-instinct-r182-r543.cjs',
+    'tests/independent-sibling-audit-venom-rend-r182-r544.cjs',
+    'tests/independent-sibling-audit-judgment-seal-r182-r545.cjs',
+    'tests/independent-sibling-audit-astral-cataclysm-r182-r546.cjs',
+    'tests/judgment-seal-source-action-clock-r551.cjs',
+  ]),
+  'action-runtime': Object.freeze([
+    'tests/terminal-state-contract.cjs',
+    'tests/game-client-action-transport-r250-contract.cjs',
+    'tests/current-viewer-token-cost-evidence.cjs',
+    'tests/live-combat-stat-observation-r246-contract.cjs',
+    'tests/game-client-log-observation-r246-contract.cjs',
+    'tests/plan07-turn-cycle-observer-r439-contract.cjs',
+    'tests/live-combat-resolution-r246-contract.cjs',
+    'tests/live-hypothesis-decision-contract.cjs',
+    'tests/live-mechanics-hypothesis-provider-contract.cjs',
+    'tests/strategic-observable-hypothesis-scenario-r267.cjs',
+    'tests/strategic-multiworld-r824-consumer-r558.cjs',
+    'tests/phase1-client-action-lifecycle-behavior.cjs',
+    'tests/game-client-effects-field-state.cjs',
+    'tests/game-client-state-roster-own-data-contract.cjs',
+    'tests/live-decision-observation-r248-contract.cjs',
+    'tests/headless-runtime-smoke.cjs'
+  ]),
+  'browser-userscript': Object.freeze([
+    'tests/browser-decision-kernel-smoke.cjs',
+    'tests/ui-panel-smoke.cjs',
+    'tests/browser-shadow-host-smoke.cjs',
+    'tests/browser-r249-turn-cycle-observation-contract.cjs',
+    'tests/userscript-shadow-build-smoke.cjs',
+    'tests/userscript-page-context-boundary-smoke.cjs'
+  ]),
+  'training-evaluation': Object.freeze([
+    'tests/model-inference-equivalence.cjs',
+    'tests/wpr-model-inference-contract.cjs',
+    'tests/offline-provider-inventory-provenance.cjs',
+    'tests/offline-action-domain-matrix-r509.cjs',
+    'tests/offline-actor-loadout-manifest-r510.cjs',
+    'tests/offline-scheduler-bound-root-r511.cjs',
+    'tests/offline-synthetic-root-cluster-r512.cjs',
+    'tests/offline-candidate-bridge-r550.cjs',
+    'tests/feature-boundary-canaries-r513.cjs',
+    'tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs',
+    'tests/plan07-action-policy-evaluation.cjs',
+    'tests/strategic-multiworld-quality-r558.cjs',
+    'tests/opponent-policy-ensemble-r824.cjs',
+    'tests/opponent-policy-engine-multiturn-r824.cjs',
+    'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
+    'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
+    'tests/candidate-continuation-feature-provider-r419.cjs',
+    'tests/candidate-continuation-model-selection-r419.cjs',
+    'tests/plan07-simulator-root-provenance-r557.cjs',
+    'tests/plan07-stage-d-r557-split-feasibility.cjs',
+    'tests/plan07-named-action-policy-baselines.cjs',
+    'tests/plan07-stage-d-one-cell-integration.cjs',
+    'tests/plan07-stage-d-training-runner-contract.cjs',
+    'tests/candidate-wpr-budget-contract-r274.cjs',
+    'tests/plan07-candidate-coverage-draft-r489.cjs',
+    'tests/plan07-model-selection-readiness-r494.cjs'
+  ]),
+  'historical-data': Object.freeze([
+    'tests/raw-event-actor-target-skill-crosswalk.cjs'
+  ]),
+  'repository-build-integrity': Object.freeze([
+    'tests/repository-structure-audit.cjs',
+    'tests/build-release-plan07-contract.cjs',
+    'tests/engine-validation-path-routing.cjs',
+    'tests/test-group-runner-contract.cjs',
+    'tests/source-manifest-refresh-contract.cjs',
+    'tests/build-artifact-refresh-contract.cjs',
+    'tests/dispatch-comment-retention-contract.cjs'
+  ])
 });
+
+const TEST_GROUP_ORDER = Object.freeze(Object.keys(TEST_GROUPS));
+
+module.exports = { TEST_GROUPS, TEST_GROUP_ORDER };
