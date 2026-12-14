@@ -215,7 +215,7 @@ runner.runCounterfactualActionComparison = args => {
   const traces = rootActions.map((action, index) => {
     const rootState = structuredClone(scenario.initialState);
     const afterResponse = rootState.map(unit => String(unit.id) === 'controlled-actor'
-      ? { ...unit, hp: Math.max(1, unit.hp - 1) }
+      ? { ...unit, alive: true, hp: Math.max(1, unit.hp - 1) }
       : structuredClone(unit));
     const selectedOpponentAction = selectedOpponentActions[index];
     return {
