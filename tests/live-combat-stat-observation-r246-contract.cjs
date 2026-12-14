@@ -162,6 +162,7 @@ function makePayload(formula, kind = 'attack') {
 {
   const source = makePayload({});
   const rawLog = source.new_logs[0];
+  delete rawLog.id;
   const inherited = Object.create(Object.getPrototypeOf(rawLog));
   Object.defineProperty(inherited, 'id', {
     configurable: true, enumerable: true, value: 1
