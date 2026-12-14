@@ -62,6 +62,40 @@ function actionFor(candidateIndex) {
   };
 }
 
+function referenceNdcgAtKOracle(predictedValues, referenceValues, requestedK) {
+  function rank(values) {
+    const ordered = Array.from({ length: values.length }, (_, index) => index)
+      .sort((left, right) => values[right] - values[left] || left - right);
+    const ranks = new Array(values.length);
+    let aheadCount = 0;
+    let previous = null;
+    let competitionRank = 1;
+    for (const index of ordered) {
+      if (previous === null || values[index] !== previous) competitionRank = aheadCount + 1;
+      ranks[index] = competitionRank;
+      aheadCount += 1;
+      previous = values[index];
+    }
+    return { ordered, ranks };
+  }
+
+  const predicted = rank(predictedValues);
+  const reference = rank(referenceValues);
+  const candidateCount = predictedValues.length;
+  const relevance = reference.ranks.map(value => candidateCount === 1
+    ? 1 : (candidateCount - value) / (candidateCount - 1));
+  const gain = index => Math.pow(2, relevance[index]) - 1;
+  const discount = position => Math.log2(position + 2);
+  const effectiveK = Math.min(requestedK, candidateCount);
+  let dcg = 0;
+  let idcg = 0;
+  for (let position = 0; position < effectiveK; position += 1) {
+    dcg += gain(predicted.ordered[position]) / discount(position);
+    idcg += gain(reference.ordered[position]) / discount(position);
+  }
+  return { ndcg: idcg === 0 ? 1 : dcg / idcg, effectiveK };
+}
+
 function makeFixtures(values = plannerUtilities) {
   const plannerCells = [];
   const referenceCells = [];
@@ -293,6 +327,27 @@ function makeFixtures(values = plannerUtilities) {
 
 const fixtures = makeFixtures();
 const result = Quality.evaluateStrategicMultiWorldQuality({ ...fixtures, k: 2 });
+
+// Compare every planner, baseline and ablation NDCG value to a deliberately
+// independent full-sort oracle. The fixture includes tied reference utilities.
+for (let cellIndex = 0; cellIndex < fixtures.multiWorldEvaluation.worldCells.length; cellIndex += 1) {
+  const plannerValues = fixtures.multiWorldEvaluation.worldCells[cellIndex].candidateOutcomes
+    .map(row => row.utility);
+  const referenceValues = fixtures.referenceEvaluation.worldCells[cellIndex].candidateReferences
+    .map(row => row.utility);
+  const expectedPlannerNdcg = referenceNdcgAtKOracle(plannerValues, referenceValues, 2);
+  assert.deepEqual({
+    ndcg: result.ranking.perCell[cellIndex].ndcgAtK,
+    effectiveK: result.ranking.perCell[cellIndex].effectiveK
+  }, expectedPlannerNdcg);
+  for (let comparisonIndex = 0; comparisonIndex < fixtures.comparisonEvaluations.length; comparisonIndex += 1) {
+    const scores = fixtures.comparisonEvaluations[comparisonIndex].worldCells[cellIndex].candidateScores
+      .map(row => row.score);
+    const expected = referenceNdcgAtKOracle(scores, referenceValues, 2);
+    const actual = result.comparisonEvaluations.evaluators[comparisonIndex].ranking.perCell[cellIndex];
+    assert.deepEqual({ ndcg: actual.ndcgAtK, effectiveK: 2 }, expected);
+  }
+}
 assert.equal(result.schema, Quality.RESULT_SCHEMA);
 assert.equal(result.status, 'complete_conditional_quality_evaluation');
 assert.equal(result.evidenceClass, 'synthetic_contract_fixture');
