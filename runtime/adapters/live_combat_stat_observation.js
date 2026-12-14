@@ -121,6 +121,26 @@ const TARGET_DEFENSE_FIELDS = Object.freeze({
   }
 });
 
+function flattenExchangeComponentFields(mapping, prefix = []) {
+  return Object.entries(mapping).flatMap(([component, source]) => {
+    const path = [...prefix, component];
+    return typeof source === 'string'
+      ? [{ componentPath: path.join('.'), sourceField: source }]
+      : flattenExchangeComponentFields(source, path);
+  });
+}
+
+const EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS = Object.freeze({
+  actor: Object.freeze([
+    ...flattenExchangeComponentFields(ACTOR_ATTACK_FIELDS, ['attack']),
+    ...flattenExchangeComponentFields(ACTOR_DEFENSE_FIELDS, ['defense'])
+  ].map(row => Object.freeze(row))),
+  target: Object.freeze([
+    ...flattenExchangeComponentFields(TARGET_ATTACK_FIELDS, ['attack']),
+    ...flattenExchangeComponentFields(TARGET_DEFENSE_FIELDS, ['defense'])
+  ].map(row => Object.freeze(row)))
+});
+
 const EXCHANGE_FIELDS = Object.freeze({
   attackerScore: 'exchange_attacker_score',
   defenderScore: 'exchange_defender_score',
@@ -1077,6 +1097,7 @@ module.exports = {
   ACTOR_DEFENSE_FIELDS,
   TARGET_ATTACK_FIELDS,
   TARGET_DEFENSE_FIELDS,
+  EXCHANGE_COMBAT_STAT_COMPONENT_FIELDS,
   EXCHANGE_FIELDS,
   RESOLUTION_FIELDS
 };
