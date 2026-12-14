@@ -128,6 +128,16 @@ function makePayload(formula, kind = 'attack') {
     Object.keys(before.teams.ally.players_by_num['1']).sort());
 }
 
+// Captured object-valued public fields preserve empty/nonempty knownness.
+{
+  const source = makePayload({});
+  source.teams.ally.players_by_num['1'].advanced_resource = {};
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
+  assert.equal(actor.fieldStates.advancedResource, 'empty_object');
+  assert.deepEqual(actor.fields.advancedResource, {});
+}
+
 // Public roster fields are also descriptor snapshots. Own and inherited getters
 // are never called, and the state/value pair comes from one descriptor read.
 {
