@@ -2,6 +2,7 @@
 'use strict';
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 /**
  * Read-only ingestion of the live PvP state endpoint's action-formula snapshots.
@@ -16,6 +17,41 @@ const { classifySourceFieldState } = __require("runtime/adapters/source_field_st
 
 const SOURCE = 'pvp_battle_state.php';
 const SIDES = Object.freeze(['ally', 'enemy']);
+const issuedObservationBatches = new WeakMap();
+
+function freezeObservationSnapshot(value, seen = new WeakSet()) {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return value;
+  seen.add(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) {
+    fail('R246_OBSERVATION_SNAPSHOT_VALUE_UNSUPPORTED',
+      'R246 issued observation snapshots may contain only plain objects and arrays');
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== 'string') {
+      fail('R246_OBSERVATION_SNAPSHOT_SYMBOL_KEY',
+        'R246 issued observation snapshots may not contain symbol-keyed data');
+    }
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('R246_OBSERVATION_SNAPSHOT_ACCESSOR',
+        'R246 issued observation snapshots may contain only own data properties');
+    }
+    freezeObservationSnapshot(descriptor.value, seen);
+  }
+  return Object.freeze(value);
+}
+
+function readIssuedObservationR246Batch(observationBatch, normalizedR244State = null) {
+  if (observationBatch === null || typeof observationBatch !== 'object') return null;
+  const issued = issuedObservationBatches.get(observationBatch);
+  if (!issued || issued.snapshot !== observationBatch) return null;
+  if (normalizedR244State !== null
+      && !SourceResponseIdentity.areSameSourceResponse(normalizedR244State, issued.sourcePayload)) {
+    return null;
+  }
+  return issued.snapshot;
+}
 const CURRENT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective', 'equipment_attack', 'equipment_attack_base',
   'defense_core', 'defense_core_base', 'defense_core_effective', 'equipment_defense', 'equipment_defense_base',
@@ -192,6 +228,264 @@ function copyNestedMappedFields(source, mapping) {
   return output;
 }
 
+function classifyCapturedRosterFieldValue(field, value) {
+  if (value !== null && typeof value === 'object') {
+    let isArray;
+    try {
+      isArray = Array.isArray(value);
+    } catch (_) {
+      return 'reflection_error';
+    }
+    if (isArray) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      } catch (_) {
+        return 'reflection_error';
+      }
+      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0) {
+        return 'reflection_error';
+      }
+      return lengthDescriptor.value === 0 ? 'empty_array' : 'nonempty_array';
+    }
+    let keys;
+    try {
+      keys = Object.keys(value);
+    } catch (_) {
+      return 'reflection_error';
+    }
+    return keys.length === 0 ? 'empty_object' : 'nonempty_object';
+  }
+  const capturedSource = Object.create(null);
+  Object.defineProperty(capturedSource, field, {
+    value, enumerable: true, configurable: true
+  });
+  try {
+    return classifySourceFieldState(capturedSource, field);
+  } catch (_) {
+    return 'reflection_error';
+  }
+}
+
+const CURRENT_STATUS_FIELDS = Object.freeze([
+  { field: 'poisonTurns', valueType: 'nonnegative_safe_integer' },
+  { field: 'poisoned', valueType: 'boolean' },
+  { field: 'bleedStacks', valueType: 'nonnegative_safe_integer' },
+  { field: 'bleedTurns', valueType: 'nonnegative_safe_integer' },
+  { field: 'reviveShieldAmount', valueType: 'nonnegative_finite_number' },
+  { field: 'reviveShieldTurns', valueType: 'nonnegative_safe_integer' }
+]);
+
+const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
+  username: 'username',
+  role: 'role',
+  hp: 'hp',
+  hpMax: 'hp_max',
+  alive: 'alive',
+  shield: 'shield',
+  tokens: 'tokens',
+  tokensMax: 'tokens_max',
+  advancedClassName: 'advanced_class_name',
+  advancedClassSlug: 'advanced_class_slug',
+  advancedResourceName: 'advanced_resource_name',
+  advancedResource: 'advanced_resource',
+  advancedResourceMax: 'advanced_resource_max',
+  effects: 'effects'
+});
+
+const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
+  ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
+  ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
+  ...CURRENT_COMBAT_STAT_FIELDS,
+  // Actor identity is intentionally captured last. A hostile key descriptor
+  // trap cannot mutate any public/status/combat field that remains to be read.
+  'key'
+])]);
+
+// Capture the row's own descriptors once, before deriving any actor, public,
+// status, token or combat-stat projection. Proxy descriptor/prototype traps may
+// re-enter and mutate the source row; every output below comes only from this
+// one captured own-descriptor map, never a later rawUnit read.
+// Capture the complete own-data descriptor graph before building a roster row.
+// This rejects accessors without invoking them and records the root's descriptors
+// exactly once. The subsequent native structured-clone check is a trust-boundary
+// guard: native structured clone rejects Proxy objects before calling their traps.
+// A Proxy trap can mutate a later field while descriptors are being enumerated;
+// the clone guard rejects that row rather than publishing a mixed-version snapshot.
+function captureOwnRosterDescriptorGraph(value, path, root, descriptorGraph, seen, depth = 0) {
+  if (value === null || typeof value !== 'object') return;
+  if (seen.has(value)) return;
+  if (depth >= 128) {
+    fail('R246_ROSTER_ROW_DESCRIPTOR_DEPTH_LIMIT',
+      path + ' exceeds the bounded JSON data depth', { path });
+  }
+  seen.add(value);
+
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail('R246_ROSTER_ROW_REFLECTION_INVALID',
+      path + ' could not be captured through own data descriptors', { path });
+  }
+  descriptorGraph.set(value, descriptors);
+
+  for (const key of Reflect.ownKeys(descriptors)) {
+    const descriptor = descriptors[key];
+    const property = typeof key === 'symbol' ? key.toString() : key;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      const code = value === root && key === 'key'
+        ? 'R246_ROSTER_UNIT_KEY_INVALID' : 'R246_ROSTER_ROW_ACCESSOR_INVALID';
+      fail(code,
+        path + '.' + property + ' must be a data property; accessors are never invoked',
+        { path: path + '.' + property, valueType: 'accessor' });
+    }
+    if (typeof descriptor.value === 'function' || typeof descriptor.value === 'symbol') {
+      fail('R246_ROSTER_ROW_SOURCE_DATA_INVALID',
+        path + '.' + property + ' is not JSON-compatible source data',
+        { path: path + '.' + property });
+    }
+    if (descriptor.value !== null && typeof descriptor.value === 'object') {
+      captureOwnRosterDescriptorGraph(
+        descriptor.value, path + '.' + property, root, descriptorGraph, seen, depth + 1);
+    }
+  }
+}
+
+function snapshotOwnRosterFields(rawUnit, rowPath) {
+  const descriptorGraph = new WeakMap();
+  captureOwnRosterDescriptorGraph(
+    rawUnit, rowPath, rawUnit, descriptorGraph, new WeakSet());
+
+  // Descriptor traps have already had their one opportunity to run. For a
+  // genuine JSON.parse/Response.json object this succeeds without getters. For
+  // a Proxy anywhere in the row graph, native structuredClone throws a
+  // DataCloneError; fail closed before any actor or field state can escape.
+  if (typeof structuredClone !== 'function') {
+    fail('R246_ROSTER_ROW_SNAPSHOT_UNSUPPORTED',
+      rowPath + ' cannot be verified as ordinary JSON data in this runtime', { path: rowPath });
+  }
+  try {
+    structuredClone(rawUnit);
+  } catch (_) {
+    fail('R246_ROSTER_ROW_PROXY_UNSUPPORTED',
+      rowPath + ' is Proxy-backed or not safely cloneable; no roster state was emitted', {
+        path: rowPath
+      });
+  }
+
+  const ownDescriptors = descriptorGraph.get(rawUnit) || Object.create(null);
+  const inheritedFields = new Set();
+  let prototypeFailure = false;
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(rawUnit);
+  } catch (_) {
+    prototypeFailure = true;
+    prototype = null;
+  }
+
+  const seen = new Set([rawUnit]);
+  let depth = 0;
+  while (!prototypeFailure && prototype !== null) {
+    if (seen.has(prototype) || depth >= 128) {
+      prototypeFailure = true;
+      break;
+    }
+    seen.add(prototype);
+    depth += 1;
+    let prototypeDescriptors;
+    try {
+      prototypeDescriptors = Object.getOwnPropertyDescriptors(prototype);
+    } catch (_) {
+      prototypeFailure = true;
+      break;
+    }
+    for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+      if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)
+          && !inheritedFields.has(field)
+          && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
+        inheritedFields.add(field);
+      }
+    }
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_) {
+      prototypeFailure = true;
+    }
+  }
+
+  const snapshots = {};
+  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+    const descriptor = ownDescriptors[field];
+    if (!descriptor) {
+      snapshots[field] = {
+        present: false,
+        state: inheritedFields.has(field) ? 'inherited'
+          : prototypeFailure ? 'reflection_error' : 'absent',
+        value: undefined
+      };
+      continue;
+    }
+    // Accessors are rejected during the graph capture above.
+    snapshots[field] = {
+      present: true,
+      state: classifyCapturedRosterFieldValue(field, descriptor.value),
+      value: descriptor.value
+    };
+  }
+  return snapshots;
+}
+
+function observeCurrentStatusField(rowSnapshot, spec, identity, matchId, lastLogId, turnNo) {
+  const field = spec.field;
+  const captured = rowSnapshot[field] || {
+    present: false, state: 'reflection_error', value: undefined
+  };
+  const base = {
+    field,
+    value: null,
+    knownness: captured.state,
+    sourceFieldState: captured.state,
+    evidenceClass: 'unknown',
+    temporalScope: 'current_same_response_roster',
+    sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
+    matchId, turnNo, observedAtLogId: lastLogId
+  };
+  if (!captured.present || captured.state === 'accessor'
+      || captured.state === 'reflection_error' || captured.state === 'inherited') {
+    return base;
+  }
+
+  const rawValue = captured.value;
+  const typeValid = spec.valueType === 'boolean'
+    ? typeof rawValue === 'boolean'
+    : spec.valueType === 'nonnegative_finite_number'
+      ? typeof rawValue === 'number' && Number.isFinite(rawValue) && rawValue >= 0
+      : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
+  if (!typeValid) {
+    return {
+      ...base,
+      knownness: rawValue === null ? 'malformed_explicit_null'
+        : rawValue === undefined ? 'malformed_explicit_undefined'
+          : captured.state === 'non_finite_number' ? 'malformed_non_finite_number'
+            : spec.valueType === 'boolean' ? 'malformed_boolean_value'
+              : typeof rawValue === 'number' ? 'malformed_nonnegative_safe_integer'
+                : 'malformed_numeric_value'
+    };
+  }
+
+  return {
+    ...base,
+    value: rawValue,
+    knownness: spec.valueType === 'boolean'
+      ? rawValue ? 'observed_boolean_true' : 'observed_boolean_false'
+      : rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive',
+    evidenceClass: 'observed_context'
+  };
+}
+
 function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
   const teams = recordAt(payload.teams, 'teams');
   const units = [];
@@ -200,7 +494,17 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
     const players = recordAt(sidePayload.players_by_num, `teams.${side}.players_by_num`);
     for (const [slot, rawUnitValue] of Object.entries(players)) {
       const rawUnit = recordAt(rawUnitValue, `teams.${side}.players_by_num.${slot}`);
-      const unitKey = requiredText(rawUnit.key, `teams.${side}.players_by_num.${slot}.key`);
+      const rowPath = `teams.${side}.players_by_num.${slot}`;
+      const rowSnapshot = snapshotOwnRosterFields(rawUnit, rowPath);
+      const unitKeySnapshot = rowSnapshot.key;
+      if (!unitKeySnapshot.present || unitKeySnapshot.state === 'accessor'
+          || unitKeySnapshot.state === 'reflection_error') {
+        fail('R246_ROSTER_UNIT_KEY_INVALID',
+          rowPath + '.key must be an own data property so actor identity can be bound without invoking accessors', {
+            path: rowPath + '.key', valueType: unitKeySnapshot.state
+          });
+      }
+      const unitKey = requiredText(unitKeySnapshot.value, rowPath + '.key');
       const unit = {
         matchId,
         observedAtLogId: lastLogId,
@@ -208,43 +512,44 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         source: SOURCE,
         observationKind: 'current_roster_display_snapshot',
         unitKey,
+        unitKeyFieldState: unitKeySnapshot.state,
         side,
         slot: String(slot),
-        // Token values and their wire-field states are one same-response,
-        // match/turn/side-scoped observation. These remain diagnostic and do
-        // not establish the lifecycle between roster polls.
-        tokenFieldStates: {
-          tokens: classifySourceFieldState(rawUnit, 'tokens'),
-          tokensMax: classifySourceFieldState(rawUnit, 'tokens_max')
-        },
-        fields: {}
+        statusObservations: CURRENT_STATUS_FIELDS.map(spec =>
+          observeCurrentStatusField(rowSnapshot, spec, { side, slot: String(slot) },
+            matchId, lastLogId, turnNo)),
+        // Every public field is captured from one own descriptor. Accessors are
+        // represented in fieldStates and are never evaluated.
+        tokenFieldStates: { tokens: 'not_captured', tokensMax: 'not_captured' },
+        fields: {},
+        fieldStates: {}
       };
-      const fields = {
-        username: 'username',
-        role: 'role',
-        hp: 'hp',
-        hpMax: 'hp_max',
-        alive: 'alive',
-        shield: 'shield',
-        tokens: 'tokens',
-        tokensMax: 'tokens_max',
-        advancedClassName: 'advanced_class_name',
-        advancedClassSlug: 'advanced_class_slug',
-        advancedResourceName: 'advanced_resource_name',
-        advancedResource: 'advanced_resource',
-        advancedResourceMax: 'advanced_resource_max',
-        effects: 'effects'
-      };
-      for (const [destination, field] of Object.entries(fields)) {
-        if (Object.prototype.hasOwnProperty.call(rawUnit, field)) unit.fields[destination] = rawUnit[field];
+      const fieldSnapshots = Object.fromEntries(Object.entries(PUBLIC_ROSTER_FIELD_MAP)
+        .map(([destination, field]) => [destination, rowSnapshot[field]]));
+      for (const [destination, snapshot] of Object.entries(fieldSnapshots)) {
+        unit.fieldStates[destination] = snapshot.state;
+        // The raw effects array is intentionally not projected here. Its
+        // nested members are owned by the exact-response R244 sanitized sidecar.
+        if (destination !== 'effects' && snapshot.present
+            && snapshot.state !== 'accessor' && snapshot.state !== 'reflection_error') {
+          unit.fields[destination] = snapshot.value;
+        }
       }
-      unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field));
+      unit.tokenFieldStates = {
+        tokens: fieldSnapshots.tokens.state,
+        tokensMax: fieldSnapshots.tokensMax.state
+      };
+      const combatStatSnapshots = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+        field, rowSnapshot[field]
+      ]));
+      unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field =>
+        combatStatSnapshots[field].present);
       unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
-        field, classifySourceFieldState(rawUnit, field)
+        field, combatStatSnapshots[field].state
       ]));
       unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
-        .filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field))
-        .map(field => [field, rawUnit[field]]));
+        .filter(field => combatStatSnapshots[field].present)
+        .map(field => [field, combatStatSnapshots[field].value]));
       // Deliberately do not infer core attack/defense, equipment, or pet stats
       // from visible card values; only explicitly present server fields are listed.
       units.push(unit);
@@ -358,8 +663,8 @@ function buildDetailedEventObservations(logRows, matchId) {
   const resourceObservations = [];
   const supportObservations = [];
   for (const row of logRows) {
-    if (!row.rawDetails) continue;
-    const details = row.rawDetails;
+    if (!row.rawDetailsSnapshot) continue;
+    const details = row.rawDetailsSnapshot;
     const formula = isRecord(details.formula) ? details.formula : {};
     const actor = isRecord(details.actor) ? details.actor : null;
     const target = isRecord(details.target) ? details.target : null;
@@ -374,7 +679,7 @@ function buildDetailedEventObservations(logRows, matchId) {
       target: target ? { key: target.key ?? null, name: target.name ?? null, side: target.side ?? null } : null,
       skill: skill ? { id: skill.id ?? null, name: skill.name ?? null, cost: skill.cost ?? null } : null,
       formula: { ...formula },
-      rawDetails: details
+      rawDetailsSnapshot: details
     };
     if (['passive', 'status'].includes(row.kind)) {
       const effectSource = projectSingleSourceField(formula, ['effect', 'curse', 'status']);
@@ -501,7 +806,7 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       hasFormula: Boolean(details && isRecord(details.formula)),
       // Retain the exact cached modal payload so non-attack records are not reduced
       // to a text-only placeholder and conflicting replays cannot pass unnoticed.
-      rawDetails: details
+      rawDetailsSnapshot: details
     });
     if (kind === 'attack' && details && isRecord(details.formula)) {
       attackObservations.push(buildAttackObservation(entry.raw, matchId));
@@ -511,8 +816,8 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const eventObservations = buildDetailedEventObservations(logRows, matchId);
   const rosterState = includeRosterState
     ? normalizeRosterState(payload, matchId, lastLogId, turnNo) : []; 
-  return {
-    schemaVersion: '1.2.0',
+  const observationBatch = {
+    schemaVersion: '1.3.0',
     source: SOURCE,
     matchId,
     turnNo,
@@ -534,6 +839,22 @@ function extractLiveCombatStatObservationsResearch246(payload, {
       rosterDisplayStateIsNotCombatStatProfile: true
     }
   };
+  let detachedSnapshot;
+  try {
+    // Detach every nested roster, formula, event and log value from the raw
+    // caller-owned response graph before issuing this immutable batch.
+    detachedSnapshot = structuredClone(observationBatch);
+  } catch (cause) {
+    fail('R246_OBSERVATION_SNAPSHOT_DETACH_FAILED',
+      'R246 observation batch could not be detached from the source response',
+      { causeName: cause && cause.name ? String(cause.name) : 'unknown' });
+  }
+  freezeObservationSnapshot(detachedSnapshot);
+  issuedObservationBatches.set(detachedSnapshot, {
+    sourcePayload: payload,
+    snapshot: detachedSnapshot
+  });
+  return detachedSnapshot;
 }
 
 function createLiveCombatStatObservationLedgerResearch246() {
@@ -750,6 +1071,7 @@ function createLiveCombatStatObservationLedgerResearch246() {
 
 module.exports = {
   extractLiveCombatStatObservationsResearch246,
+  readIssuedObservationR246Batch,
   createLiveCombatStatObservationLedgerResearch246,
   ACTOR_ATTACK_FIELDS,
   ACTOR_DEFENSE_FIELDS,

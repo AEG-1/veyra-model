@@ -1,11 +1,13 @@
 'use strict';
 
 const { sha256Hex } = __require('src/core/sha256.js');
+const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.6.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.6.0';
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
+const PROVIDER_VERSION = '1.20.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.20.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.7.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -17,6 +19,37 @@ const ENGINE_PROFILE_FIELDS = Object.freeze([
   'petDefenseRaw'
 ]);
 const AUXILIARY_PROFILE_FIELDS = Object.freeze(['petAttackRaw']);
+const CURRENT_STATUS_FIELDS = Object.freeze([
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns'
+]);
+const CURRENT_STATUS_VALUE_TYPES = Object.freeze({
+  poisonTurns: 'nonnegative_safe_integer',
+  poisoned: 'boolean',
+  bleedStacks: 'nonnegative_safe_integer',
+  bleedTurns: 'nonnegative_safe_integer',
+  reviveShieldAmount: 'nonnegative_finite_number',
+  reviveShieldTurns: 'nonnegative_safe_integer'
+});
+const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
+const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v3';
+const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
+  'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
+  'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'advancedResourceName',
+  'tokens', 'tokensMax', 'reviveShieldAmount', 'reviveShieldTurns',
+  'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+  'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+  'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
+]);
+const R173_SCENARIO_BLOCKERS = Object.freeze([
+  'source_authenticated_action_index_unavailable',
+  'source_authenticated_event_order_unavailable',
+  'complete_turn_queue_not_supplied',
+  'actor_owner_turn_clock_not_supplied',
+  'recipient_owner_turn_clock_not_supplied',
+  'per_action_resource_transition_ledger_not_supplied',
+  'scenario_root_receipt_not_supplied'
+]);
 const DIRECT_COMBAT_STAT_FIELDS = Object.freeze([
   'attack_core', 'attack_core_base', 'attack_core_effective',
   'equipment_attack', 'equipment_attack_base',
@@ -37,19 +70,19 @@ const CURRENT_PROFILE_SOURCE_FIELDS = Object.freeze({
 });
 
 const PUBLIC_FIELDS = Object.freeze([
-  { name: 'role', wire: 'role' },
-  { name: 'hp', wire: 'hp' },
-  { name: 'maxHP', wire: 'hpMax' },
-  { name: 'alive', wire: 'alive' },
-  { name: 'shield', wire: 'shield' },
-  { name: 'tokens', wire: 'tokens' },
-  { name: 'tokensMax', wire: 'tokensMax' },
-  { name: 'class', wire: 'advancedClassName' },
-  { name: 'classSlug', wire: 'advancedClassSlug' },
-  { name: 'resourceName', wire: 'advancedResourceName' },
-  { name: 'resource', wire: 'advancedResource' },
-  { name: 'resourceMax', wire: 'advancedResourceMax' },
-  { name: 'effects', wire: 'effects' }
+  { name: 'role', wire: 'role', sourceField: 'role', valueType: 'string' },
+  { name: 'hp', wire: 'hp', sourceField: 'hp', valueType: 'nonnegative_number' },
+  { name: 'maxHP', wire: 'hpMax', sourceField: 'hp_max', valueType: 'positive_number' },
+  { name: 'alive', wire: 'alive', sourceField: 'alive', valueType: 'boolean' },
+  { name: 'shield', wire: 'shield', sourceField: 'shield', valueType: 'nonnegative_number' },
+  { name: 'tokens', wire: 'tokens', sourceField: 'tokens', valueType: 'nonnegative_safe_integer' },
+  { name: 'tokensMax', wire: 'tokensMax', sourceField: 'tokens_max', valueType: 'positive_safe_integer' },
+  { name: 'class', wire: 'advancedClassName', sourceField: 'advanced_class_name', valueType: 'string' },
+  { name: 'classSlug', wire: 'advancedClassSlug', sourceField: 'advanced_class_slug', valueType: 'string' },
+  { name: 'resourceName', wire: 'advancedResourceName', sourceField: 'advanced_resource_name', valueType: 'string' },
+  { name: 'resource', wire: 'advancedResource', sourceField: 'advanced_resource', valueType: 'nonnegative_number' },
+  { name: 'resourceMax', wire: 'advancedResourceMax', sourceField: 'advanced_resource_max', valueType: 'positive_number' },
+  { name: 'effects', wire: 'effects', sourceField: 'effects', valueType: 'effects' }
 ]);
 
 const PRIVATE_UNOBSERVED_DIMENSIONS = Object.freeze([
@@ -96,17 +129,28 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   providerVersion: PROVIDER_VERSION,
   source: SOURCE,
   currentRosterScope: 'same_response_public_roster_fields_only',
+  rowSnapshotScope: 'single_own_descriptor_map_per_roster_row',
+  rosterEffectsSource: 'exact_response_r244_sanitized_effect_member_sidecar_only',
   exchangeScope: 'exact_actor_or_target_formula_snapshot_this_exchange_only',
+  resourceTransitionScope: 'same_response_actor_bound_event_transition_not_current_resource_or_decision_time',
   persistentProfilePromotion: 'forbidden_without_same_actor_current_profile_or_explicit_state_rule',
   worldLikelihoods: 'uncalibrated_not_assigned',
   engineProfileFields: ENGINE_PROFILE_FIELDS,
   auxiliaryProfileFields: AUXILIARY_PROFILE_FIELDS,
   directCombatStatFields: DIRECT_COMBAT_STAT_FIELDS,
+  currentStatusFields: CURRENT_STATUS_FIELDS,
+  engineRosterProjectionSchema: R173_ENGINE_ROSTER_SCHEMA,
+  nativeRequiredFields: R173_NATIVE_REQUIRED_FIELDS,
+  scenarioDecisionBlockers: R173_SCENARIO_BLOCKERS,
+  nativeRosterComposition: 'controlled_actor_plus_all_same_side_teammates_plus_all_opponents',
+  supportedNativeRosterShapes: Object.freeze(['1v1', '5v5']),
+  rosterReadiness: 'all_observed_roster_actors_must_satisfy_native_required_fields_without_defaults',
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
   decisionTimeCutoff: 'same_response_roster_and_authorized_viewer_skills_only_until_event_cursor_producer_exists',
   currentActorSkillInventorySource: 'r244_normalized_me_skills_same_response_actor_bound',
+  currentRosterEffectMemberSource: 'r244_normalized_roster_effect_members_exact_response_bound_display_only',
   opponentSkillInventory: 'private_not_observed'
 });
 
@@ -203,30 +247,182 @@ function safePublicValue(fieldName, value) {
   return rows;
 }
 
-function projectCurrentPublicState(unit) {
+function projectPublicEffectsFromR244Observation(observation) {
+  if (!isRecord(observation)) {
+    return { value: null, knownness: 'effect_member_observation_unavailable',
+      memberCount: null, malformedMemberCount: null };
+  }
+  const knownnessRead = ownField(observation, 'knownness');
+  const effectsRead = ownField(observation, 'effects');
+  const countRead = ownField(observation, 'effectCount');
+  if (!knownnessRead.present || knownnessRead.status !== 'present'
+      || typeof knownnessRead.value !== 'string'
+      || !effectsRead.present || effectsRead.status !== 'present') {
+    return { value: null, knownness: 'effect_member_observation_malformed',
+      memberCount: null, malformedMemberCount: null };
+  }
+  const containerKnownness = knownnessRead.value;
+  if (!['empty_array', 'nonempty_array'].includes(containerKnownness)) {
+    return {
+      value: null,
+      knownness: containerKnownness === 'source_field_absent' ? 'absent' : containerKnownness,
+      memberCount: countRead.present && countRead.status === 'present' ? countRead.value : null,
+      malformedMemberCount: null
+    };
+  }
+  if (!Array.isArray(effectsRead.value)
+      || (containerKnownness === 'empty_array') !== (effectsRead.value.length === 0)) {
+    return { value: null, knownness: 'effect_member_observation_malformed',
+      memberCount: null, malformedMemberCount: null };
+  }
+  if (containerKnownness === 'empty_array') {
+    return { value: [], knownness: 'empty_array', memberCount: 0, malformedMemberCount: 0 };
+  }
+  const rows = [];
+  let malformedMemberCount = 0;
+  for (const effect of effectsRead.value) {
+    if (!isRecord(effect)) {
+      rows.push({});
+      malformedMemberCount += 1;
+      continue;
+    }
+    const fieldsRead = ownField(effect, 'fields');
+    const unmodeledRead = ownField(effect, 'unmodeledMemberCount');
+    if (!fieldsRead.present || fieldsRead.status !== 'present' || !isRecord(fieldsRead.value)
+        || !unmodeledRead.present || unmodeledRead.status !== 'present'
+        || !Number.isSafeInteger(unmodeledRead.value) || unmodeledRead.value < 0) {
+      rows.push({});
+      malformedMemberCount += 1;
+      continue;
+    }
+    const projected = {};
+    let malformedMember = unmodeledRead.value > 0;
+    for (const field of EFFECT_SOURCE_FIELDS) {
+      const fieldRead = ownField(fieldsRead.value, field);
+      if (!fieldRead.present || fieldRead.status !== 'present' || !isRecord(fieldRead.value)) {
+        malformedMember = true;
+        continue;
+      }
+      const valueTypeRead = ownField(fieldRead.value, 'valueType');
+      const valueRead = ownField(fieldRead.value, 'value');
+      const sourceStateRead = ownField(fieldRead.value, 'sourceFieldState');
+      if (!valueTypeRead.present || valueTypeRead.status !== 'present'
+          || !valueRead.present || valueRead.status !== 'present'
+          || !sourceStateRead.present || sourceStateRead.status !== 'present') {
+        malformedMember = true;
+        continue;
+      }
+      if (valueTypeRead.value === 'unavailable') {
+        if (!['absent', 'inherited'].includes(sourceStateRead.value)) malformedMember = true;
+        continue;
+      }
+      if (valueTypeRead.value === 'null' && valueRead.value === null) {
+        projected[field] = null;
+      } else if (['string', 'number', 'boolean'].includes(valueTypeRead.value)
+          && typeof valueRead.value === valueTypeRead.value) {
+        projected[field] = valueRead.value;
+      } else {
+        malformedMember = true;
+      }
+    }
+    rows.push(projected);
+    if (malformedMember) malformedMemberCount += 1;
+  }
+  return {
+    value: rows,
+    knownness: malformedMemberCount > 0 ? 'nonempty_array_with_malformed_members' : 'nonempty_array',
+    memberCount: rows.length,
+    malformedMemberCount
+  };
+}
+
+function classifyPublicFieldRead(spec, read) {
+  if (!read.present) return { value: null, knownness: read.status };
+  if (read.status !== 'present') return { value: null, knownness: 'malformed_' + read.status };
+  const raw = read.value;
+  if (raw === undefined) return { value: null, knownness: 'explicit_undefined' };
+  if (raw === null) return { value: null, knownness: 'explicit_null' };
+
+  if (spec.valueType === 'string') {
+    if (typeof raw !== 'string') return { value: null, knownness: 'malformed_string_type' };
+    return raw.trim()
+      ? { value: raw, knownness: 'observed_nonempty_string' }
+      : { value: null, knownness: 'malformed_empty_string' };
+  }
+  if (spec.valueType === 'boolean') {
+    return typeof raw === 'boolean'
+      ? { value: raw, knownness: raw ? 'observed_boolean_true' : 'observed_boolean_false' }
+      : { value: null, knownness: 'malformed_boolean_type' };
+  }
+  if (['nonnegative_number', 'positive_number'].includes(spec.valueType)) {
+    if (typeof raw !== 'number') return { value: null, knownness: 'malformed_numeric_type' };
+    if (!Number.isFinite(raw)) return { value: null, knownness: 'malformed_non_finite_number' };
+    if (raw < 0) return { value: null, knownness: 'malformed_negative_number' };
+    if (spec.valueType === 'positive_number' && raw === 0) {
+      return { value: null, knownness: 'malformed_non_positive_number' };
+    }
+    return { value: raw, knownness: raw === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive' };
+  }
+  if (['nonnegative_safe_integer', 'positive_safe_integer'].includes(spec.valueType)) {
+    if (typeof raw !== 'number') return { value: null, knownness: 'malformed_numeric_type' };
+    if (!Number.isFinite(raw)) return { value: null, knownness: 'malformed_non_finite_number' };
+    if (!Number.isSafeInteger(raw)) return { value: null, knownness: 'malformed_unsafe_integer' };
+    if (raw < 0) return { value: null, knownness: 'malformed_negative_number' };
+    if (spec.valueType === 'positive_safe_integer' && raw === 0) {
+      return { value: null, knownness: 'malformed_non_positive_integer' };
+    }
+    return { value: raw, knownness: raw === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive' };
+  }
+  const value = safePublicValue(spec.name, raw);
+  return value === undefined
+    ? { value: null, knownness: 'malformed_public_value' }
+    : { value, knownness: classifyValue(raw) };
+}
+
+function projectCurrentPublicState(unit, effectMemberObservations) {
   const fields = ownField(unit, 'fields');
   const source = fields.present && fields.status === 'present' && isRecord(fields.value)
     ? fields.value : {};
   const projected = {};
   for (const spec of PUBLIC_FIELDS) {
     let sourceField = spec.wire;
+    let sourcePathField = spec.sourceField;
     let read = ownField(source, sourceField);
-    if (spec.name === 'class' && (!read.present || read.value == null || read.value === '')) {
+    // Only an absent or explicitly blank class label falls back to role. An
+    // accessor/reflection failure is retained as malformed, never hidden by a
+    // second source field.
+    if (spec.name === 'class' && (!read.present
+        || (read.status === 'present' && (read.value === null || read.value === '')))) {
       sourceField = 'role';
+      sourcePathField = 'role';
       read = ownField(source, sourceField);
     }
-    const knownness = !read.present ? read.status
-      : read.status !== 'present' ? 'malformed_' + read.status
-        : classifyValue(read.value);
-    const value = read.present && read.status === 'present'
-      ? safePublicValue(spec.name, read.value) : undefined;
+
+    if (spec.name === 'effects') {
+      // R246 deliberately does not expose the raw response-owned effects array.
+      // Public display values come only from the exact-response R244 sidecar,
+      // whose array members and own scalar fields were already sanitized.
+      const effects = projectPublicEffectsFromR244Observation(effectMemberObservations);
+      projected[spec.name] = {
+        value: effects.value,
+        knownness: effects.knownness,
+        evidenceClass: isRecord(effectMemberObservations)
+          ? effectMemberObservations.evidenceClass || 'unknown' : 'unknown',
+        temporalScope: 'current_same_response_roster',
+        sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourcePathField,
+        memberCount: effects.memberCount,
+        malformedMemberCount: effects.malformedMemberCount
+      };
+      continue;
+    }
+
+    const observation = classifyPublicFieldRead(spec, read);
     projected[spec.name] = {
-      value: value === undefined ? null : value,
-      knownness: value === undefined && knownness.startsWith('observed_')
-        ? 'malformed_public_value' : knownness,
+      value: observation.value,
+      knownness: observation.knownness,
       evidenceClass: 'observed_context',
       temporalScope: 'current_same_response_roster',
-      sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourceField
+      sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourcePathField
     };
   }
   return projected;
@@ -299,13 +495,119 @@ function validateDecisionPointIdentity(identity, currentViewerBinding, decisionC
   };
 }
 
+function classifyResourceTransitionField(formula, field, valueType) {
+  const read = ownField(formula, field);
+  if (!read.present) return { value: null, knownness: read.status === 'absent' ? 'source_field_absent' : 'malformed_parent' };
+  if (read.status !== 'present') return { value: null, knownness: 'malformed_' + read.status };
+  if (read.value === null) return { value: null, knownness: 'explicit_null' };
+  if (valueType === 'string') {
+    return typeof read.value === 'string' && read.value.trim()
+      ? { value: read.value, knownness: 'nonempty_string' }
+      : { value: null, knownness: typeof read.value === 'string' ? 'malformed_empty_string' : 'malformed_string_type' };
+  }
+  if (valueType === 'boolean') {
+    return typeof read.value === 'boolean'
+      ? { value: read.value, knownness: read.value ? 'observed_boolean_true' : 'observed_boolean_false' }
+      : { value: null, knownness: 'malformed_boolean_type' };
+  }
+  return typeof read.value === 'number' && Number.isFinite(read.value) && read.value >= 0
+    ? { value: read.value, knownness: read.value === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive' }
+    : { value: null, knownness: typeof read.value === 'number' ? 'malformed_nonnegative_number' : 'malformed_numeric_type' };
+}
+
+function normalizeActorResourceTransitionObservations({
+  identity, matchId, observationBatch, batchCursor, rosterByKey
+} = {}) {
+  const logRows = new Map();
+  for (const row of observationBatch.logRows) {
+    if (!isRecord(row)) continue;
+    const logIdRead = ownField(row, 'logId');
+    if (logIdRead.present && logIdRead.status === 'present' && Number.isSafeInteger(logIdRead.value)) {
+      logRows.set(logIdRead.value, row);
+    }
+  }
+  const projected = [];
+  for (const row of observationBatch.resourceObservations) {
+    if (!isRecord(row)) continue;
+    const rowMatchId = ownField(row, 'matchId');
+    const logId = ownField(row, 'logId');
+    const kind = ownField(row, 'kind');
+    const source = ownField(row, 'source');
+    const temporalScope = ownField(row, 'temporalScope');
+    const actorRead = ownField(row, 'actor');
+    if (!rowMatchId.present || rowMatchId.status !== 'present'
+        || String(rowMatchId.value) !== String(matchId)
+        || !logId.present || logId.status !== 'present'
+        || !Number.isSafeInteger(logId.value) || logId.value < 1
+        || logId.value > batchCursor.lastLogId
+        || logId.value <= (batchCursor.sinceLogId ?? -1)
+        || !kind.present || kind.status !== 'present' || kind.value !== 'advanced_resource'
+        || !source.present || source.status !== 'present' || source.value !== SOURCE
+        || !temporalScope.present || temporalScope.status !== 'present'
+        || temporalScope.value !== 'event_transition_not_inferred_current_resource'
+        || !actorRead.present || actorRead.status !== 'present' || !isRecord(actorRead.value)) continue;
+    const actorKey = ownField(actorRead.value, 'key');
+    const actorSide = ownField(actorRead.value, 'side');
+    if (!actorKey.present || actorKey.status !== 'present'
+        || typeof actorKey.value !== 'string' || !actorKey.value.trim()
+        || !actorSide.present || actorSide.status !== 'present'
+        || !['ally', 'enemy'].includes(actorSide.value)) continue;
+    const mapped = rosterByKey.get(actorSide.value + '|' + actorKey.value);
+    if (!mapped || mapped.identity.ref !== identity.ref) continue;
+    const sourceLog = logRows.get(logId.value);
+    const sourceLogKind = sourceLog ? ownField(sourceLog, 'kind') : { present: false };
+    const hasDetails = sourceLog ? ownField(sourceLog, 'hasDetails') : { present: false };
+    const hasFormula = sourceLog ? ownField(sourceLog, 'hasFormula') : { present: false };
+    if (!sourceLogKind.present || sourceLogKind.status !== 'present'
+        || sourceLogKind.value !== 'advanced_resource'
+        || !hasDetails.present || hasDetails.status !== 'present' || hasDetails.value !== true
+        || !hasFormula.present || hasFormula.status !== 'present' || hasFormula.value !== true) continue;
+    const formulaRead = ownField(row, 'formula');
+    if (!formulaRead.present || formulaRead.status !== 'present' || !isRecord(formulaRead.value)) continue;
+    projected.push({
+      matchId: String(matchId),
+      logId: logId.value,
+      actorRef: identity.ref,
+      actorSide: identity.side,
+      source: SOURCE,
+      sourcePath: 'new_logs[id=' + logId.value + '].details.formula',
+      evidenceRef: 'live-response:' + String(matchId) + ':log:' + logId.value,
+      temporalScope: 'event_transition_not_inferred_current_resource',
+      ordering: 'response_log_id_order_not_authenticated_action_order',
+      decisionEligible: false,
+      decisionEligibilityReason: 'source_authenticated_per_event_cursor_producer_unavailable',
+      fields: {
+        resource: classifyResourceTransitionField(formulaRead.value, 'resource', 'string'),
+        before: classifyResourceTransitionField(formulaRead.value, 'before', 'number'),
+        after: classifyResourceTransitionField(formulaRead.value, 'after', 'number'),
+        max: classifyResourceTransitionField(formulaRead.value, 'max', 'number'),
+        consumedBeforeGain: classifyResourceTransitionField(formulaRead.value, 'consumed_before_gain', 'boolean')
+      }
+    });
+  }
+  projected.sort((a, b) => a.logId - b.logId);
+  return projected;
+}
+
+function resourceTransitionKnownnessForDigest(observations) {
+  return (Array.isArray(observations) ? observations : []).map(row => ({
+    logId: row.logId,
+    actorRef: row.actorRef,
+    temporalScope: row.temporalScope,
+    decisionEligible: row.decisionEligible,
+    fields: Object.fromEntries(Object.entries(row.fields || {})
+      .map(([field, value]) => [field, fieldKnownnessForDigest(value && value.knownness)]))
+  }));
+}
+
 function validateObservationBatch(batch, matchId) {
-  if (!isRecord(batch) || batch.schemaVersion !== '1.2.0'
+  if (!isRecord(batch) || batch.schemaVersion !== '1.3.0'
       || batch.source !== SOURCE
       || String(batch.matchId) !== String(matchId)
       || !Number.isSafeInteger(batch.turnNo) || batch.turnNo < 0
       || !Number.isSafeInteger(batch.lastLogId) || batch.lastLogId < 0
       || !Array.isArray(batch.rosterState) || !Array.isArray(batch.attackObservations)
+      || !Array.isArray(batch.resourceObservations) || !Array.isArray(batch.logRows)
       || !isRecord(batch.cursor)) {
     throw new TypeError('observationBatch must be an exact R246 state-response observation');
   }
@@ -573,7 +875,377 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
   };
 }
 
-function makeUnknownAlternative(unitRef, currentProfile) {
+function fieldKnownnessForDigest(knownness) {
+  if (typeof knownness !== 'string') return 'field_knownness_not_observed';
+  if ([
+    'observed_numeric_zero', 'observed_numeric_positive', 'observed_numeric_negative',
+    'number_zero', 'number_positive', 'number_negative'
+  ].includes(knownness)) return 'observed_numeric';
+  if ([
+    'observed_boolean_true', 'observed_boolean_false', 'boolean_true', 'boolean_false'
+  ].includes(knownness)) return 'observed_boolean';
+  if (knownness === 'empty_string' || knownness === 'nonempty_string') {
+    return 'observed_string';
+  }
+  if (knownness === 'empty_array' || knownness === 'nonempty_array') {
+    return 'observed_array';
+  }
+  if (knownness === 'empty_object' || knownness === 'nonempty_object') {
+    return 'observed_object';
+  }
+  // Preserve malformed/absent/inherited/accessor/reflection categories. Exact
+  // values remain in world/evidence state, not in the knownness digest.
+  return knownness;
+}
+
+function rowKnownnessForDigest(row) {
+  return fieldKnownnessForDigest(row && row.knownness);
+}
+
+function normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch) {
+  const expectedPaths = Object.fromEntries(CURRENT_STATUS_FIELDS.map(field => [
+    field, 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field
+  ]));
+  const read = ownField(unit, 'statusObservations');
+  const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
+  const byField = new Map();
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const field = ownField(row, 'field');
+    if (!field.present || field.status !== 'present' || !CURRENT_STATUS_FIELDS.includes(field.value)
+        || byField.has(field.value)) continue;
+    const name = field.value;
+    const match = ownField(row, 'matchId');
+    const turn = ownField(row, 'turnNo');
+    const log = ownField(row, 'observedAtLogId');
+    const path = ownField(row, 'sourcePath');
+    const temporal = ownField(row, 'temporalScope');
+    const valueRead = ownField(row, 'value');
+    const knownnessRead = ownField(row, 'knownness');
+    const sourceStateRead = ownField(row, 'sourceFieldState');
+    const identityBound = match.present && match.status === 'present'
+      && String(match.value) === String(matchId)
+      && turn.present && turn.status === 'present' && turn.value === observationBatch.turnNo
+      && log.present && log.status === 'present' && log.value === observationBatch.lastLogId
+      && path.present && path.status === 'present' && path.value === expectedPaths[name]
+      && temporal.present && temporal.status === 'present'
+      && temporal.value === 'current_same_response_roster';
+    let value = null;
+    let knownness = 'malformed_or_unbound_status_observation';
+    if (identityBound && knownnessRead.present && knownnessRead.status === 'present'
+        && sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof knownnessRead.value === 'string') {
+      if (!valueRead.present || valueRead.status !== 'present') {
+        // Preserve the adapter's descriptor-derived state even when an absent,
+        // inherited or accessor field has no transferable value.
+        knownness = knownnessRead.value;
+      } else {
+        const candidate = valueRead.value;
+        const valueType = CURRENT_STATUS_VALUE_TYPES[name];
+        const valid = valueType === 'boolean' ? typeof candidate === 'boolean'
+          : valueType === 'nonnegative_finite_number'
+            ? typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0
+            : typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0;
+        if (valid) {
+          value = candidate;
+          knownness = valueType === 'boolean'
+            ? candidate ? 'observed_boolean_true' : 'observed_boolean_false'
+            : candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+        } else if (candidate === null || candidate === undefined) {
+          knownness = candidate === null ? 'malformed_explicit_null' : 'malformed_explicit_undefined';
+        } else {
+          knownness = valueType === 'boolean' ? 'malformed_boolean_value'
+            : valueType === 'nonnegative_finite_number'
+              ? 'malformed_nonnegative_finite_number' : 'malformed_nonnegative_safe_integer';
+        }
+        if (value === null && (['absent', 'inherited', 'accessor', 'reflection_error',
+          'prototype_cycle', 'prototype_depth_limit'].includes(knownnessRead.value)
+          || knownnessRead.value.startsWith('malformed_'))) knownness = knownnessRead.value;
+      }
+    }
+    byField.set(name, {
+      field: name, value, knownness,
+      sourceFieldState: sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof sourceStateRead.value === 'string' ? sourceStateRead.value : 'unverified',
+      evidenceClass: value === null ? 'unknown' : 'observed_context',
+      temporalScope: 'current_same_response_roster',
+      sourcePath: expectedPaths[name], matchId: String(matchId),
+      turnNo: observationBatch.turnNo, observedAtLogId: observationBatch.lastLogId
+    });
+  }
+  return CURRENT_STATUS_FIELDS.map(field => byField.get(field) || ({
+    field, value: null,
+    knownness: read.present && read.status === 'present'
+      ? 'missing_adapter_status_observation_row' : 'status_observations_not_available',
+    sourceFieldState: 'not_observed', evidenceClass: 'unknown',
+    temporalScope: 'current_same_response_roster', sourcePath: expectedPaths[field],
+    matchId: String(matchId), turnNo: observationBatch.turnNo,
+    observedAtLogId: observationBatch.lastLogId
+  }));
+}
+
+function makeR173EngineRosterProjection(actor) {
+  const profile = actor.currentPrivateProfile.profileValues || {};
+  const publicState = actor.publicState || {};
+  const statusByField = new Map((actor.statusObservations || []).map(row => [row.field, row]));
+  const reviveShieldAmountRow = statusByField.get('reviveShieldAmount');
+  const reviveShieldTurnsRow = statusByField.get('reviveShieldTurns');
+  const reviveShieldAmountKnown = Boolean(reviveShieldAmountRow
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(reviveShieldAmountRow.knownness)
+    && typeof reviveShieldAmountRow.value === 'number'
+    && Number.isFinite(reviveShieldAmountRow.value) && reviveShieldAmountRow.value >= 0);
+  const reviveShieldTurnsKnown = Boolean(reviveShieldTurnsRow
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(reviveShieldTurnsRow.knownness)
+    && Number.isSafeInteger(reviveShieldTurnsRow.value) && reviveShieldTurnsRow.value >= 0);
+  const currentFieldEvidence = Object.fromEntries(
+    ['resource', 'resourceMax', 'resourceName', 'tokens', 'tokensMax'].map(field => {
+      const row = publicState[field] || {};
+      const value = row.value === undefined ? null : row.value;
+      const knownness = field === 'resourceName'
+        ? (typeof value === 'string' && value.trim() ? 'observed_nonempty_string'
+          : row.knownness || 'resource_name_not_observed')
+        : row.knownness || 'not_observed';
+      return [field, {
+        value, knownness, sourcePath: row.sourcePath || null,
+        temporalScope: row.temporalScope || 'current_same_response_roster'
+      }];
+    })
+  );
+  const resourceRow = currentFieldEvidence.resource;
+  const resourceMaxRow = currentFieldEvidence.resourceMax;
+  const tokensRow = currentFieldEvidence.tokens;
+  const tokensMaxRow = currentFieldEvidence.tokensMax;
+  const validCurrentNumber = row => Boolean(row
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(row.knownness)
+    && typeof row.value === 'number' && Number.isFinite(row.value) && row.value >= 0);
+  const validPositiveNumber = row => validCurrentNumber(row) && row.value > 0;
+  const validCurrentInteger = row => validCurrentNumber(row) && Number.isSafeInteger(row.value);
+  const validPositiveInteger = row => validCurrentInteger(row) && row.value > 0;
+  const resourcePairWithinMaximum = validCurrentNumber(resourceRow)
+    && validPositiveNumber(resourceMaxRow) && resourceRow.value <= resourceMaxRow.value;
+  const tokenPairWithinMaximum = validCurrentInteger(tokensRow)
+    && validPositiveInteger(tokensMaxRow) && tokensRow.value <= tokensMaxRow.value;
+  const observed = {
+    id: 'game-client:' + actor.side + ':' + encodeURIComponent(actor.slot),
+    side: actor.side,
+    position: /^[1-5]$/.test(String(actor.slot)) ? Number(actor.slot) : null,
+    class: publicState.class?.value,
+    chaosMarks: null,
+    attackCore: profile.attackCore,
+    attackEquipment: profile.attackEquipment,
+    petAttackContribution: profile.petAttackContribution,
+    defenseCore: profile.defenseCore,
+    defenseEquipment: profile.defenseEquipment,
+    petDefenseContribution: profile.petDefenseContribution,
+    petDefenseRaw: profile.petDefenseRaw,
+    hp: publicState.hp?.value,
+    maxHP: publicState.maxHP?.value,
+    shield: publicState.shield?.value,
+    resource: resourcePairWithinMaximum ? resourceRow.value : undefined,
+    resourceMax: resourcePairWithinMaximum ? resourceMaxRow.value : undefined,
+    advancedResourceName: typeof currentFieldEvidence.resourceName.value === 'string'
+      && currentFieldEvidence.resourceName.value.trim() ? currentFieldEvidence.resourceName.value : undefined,
+    tokens: tokenPairWithinMaximum ? tokensRow.value : undefined,
+    tokensMax: tokenPairWithinMaximum ? tokensMaxRow.value : undefined
+  };
+  const absentLayers = [
+    'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'coGrantShieldBundle',
+    'radiantGuardShieldLayer', 'sacredOathShieldLayer', 'radiantGuardSacredOathBundle'
+  ];
+  for (const field of absentLayers) observed[field] = undefined;
+  if (reviveShieldAmountKnown) observed.reviveShieldAmount = reviveShieldAmountRow.value;
+  if (reviveShieldTurnsKnown) observed.reviveShieldTurns = reviveShieldTurnsRow.value;
+  const missingNativeFields = R173_NATIVE_REQUIRED_FIELDS.filter(field => {
+    const value = observed[field];
+    if (field === 'id' || field === 'side' || field === 'class' || field === 'advancedResourceName') {
+      return typeof value !== 'string' || value.trim() === '';
+    }
+    if (field === 'position') return !Number.isSafeInteger(value) || value < 1 || value > 5;
+    if (field === 'chaosMarks' || field === 'reviveShieldTurns' || field === 'tokens') {
+      return !Number.isSafeInteger(value) || value < 0;
+    }
+    if (field === 'tokensMax') return !Number.isSafeInteger(value) || value <= 0;
+    if (field === 'resourceMax') return typeof value !== 'number' || !Number.isFinite(value) || value <= 0;
+    return typeof value !== 'number' || !Number.isFinite(value) || value < 0;
+  });
+  const profileMissing = actor.currentPrivateProfile.missingEngineFields.slice();
+  const poisonTurnsRow = statusByField.get('poisonTurns');
+  const poisonedRow = statusByField.get('poisoned');
+  const bleedStacksRow = statusByField.get('bleedStacks');
+  const bleedTurnsRow = statusByField.get('bleedTurns');
+  const validNonnegativeClock = row => Boolean(row
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(row.knownness)
+    && Number.isSafeInteger(row.value) && row.value >= 0);
+  const validPoisonFlag = row => Boolean(row
+    && ['observed_boolean_true', 'observed_boolean_false'].includes(row.knownness)
+    && typeof row.value === 'boolean');
+  // Inherited members are not own Engine inputs. Poison may therefore use its
+  // other valid representation; own accessors and malformed members fail closed.
+  const poisonFieldAbsent = row => Boolean(row && ['absent', 'inherited'].includes(row.knownness));
+  const poisonTurnsKnown = validNonnegativeClock(poisonTurnsRow);
+  const poisonedKnown = validPoisonFlag(poisonedRow);
+  const poisonTurnsUnusable = Boolean(poisonTurnsRow && !poisonTurnsKnown
+    && !poisonFieldAbsent(poisonTurnsRow));
+  const poisonedUnusable = Boolean(poisonedRow && !poisonedKnown
+    && !poisonFieldAbsent(poisonedRow));
+  const poisonContradictory = poisonTurnsKnown && poisonedKnown
+    && ((poisonTurnsRow.value > 0) !== poisonedRow.value);
+  const poisonStatusMissing = poisonTurnsUnusable || poisonedUnusable
+    || poisonContradictory || (!poisonTurnsKnown && !poisonedKnown);
+
+  const bleedStacksKnown = Boolean(bleedStacksRow
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(bleedStacksRow.knownness)
+    && Number.isInteger(bleedStacksRow.value) && bleedStacksRow.value >= 0
+    && bleedStacksRow.value <= 3);
+  const bleedTurnsKnown = validNonnegativeClock(bleedTurnsRow);
+  const reviveShieldMissing = !reviveShieldAmountKnown || !reviveShieldTurnsKnown;
+  const bleedPairConsistent = bleedStacksKnown && bleedTurnsKnown
+    && ((bleedStacksRow.value === 0) === (bleedTurnsRow.value === 0));
+  const bleedStatusMissing = !bleedPairConsistent;
+
+  const engineStatusFields = {};
+  if (!poisonStatusMissing) {
+    if (poisonTurnsKnown) engineStatusFields.poisonTurns = poisonTurnsRow.value;
+    if (poisonedKnown) engineStatusFields.poisoned = poisonedRow.value;
+  }
+  if (!bleedStatusMissing) {
+    engineStatusFields.bleedStacks = bleedStacksRow.value;
+    engineStatusFields.bleedTurns = bleedTurnsRow.value;
+  }
+  if (reviveShieldAmountKnown) engineStatusFields.reviveShieldAmount = reviveShieldAmountRow.value;
+  if (reviveShieldTurnsKnown) engineStatusFields.reviveShieldTurns = reviveShieldTurnsRow.value;
+  const missingStatusGroups = [
+    ...(poisonStatusMissing ? ['poisonStatus'] : []),
+    ...(bleedStatusMissing ? ['bleedStatus'] : []),
+    ...(reviveShieldMissing ? ['reviveShield'] : [])
+  ];
+  const rawMissingStatusFields = CURRENT_STATUS_FIELDS.filter(field => {
+    const row = statusByField.get(field);
+    return !row || row.value === null;
+  });
+  const statusCoverage = {
+    schema: 'veyra.r246_current_status_projection.v2',
+    observedFieldCount: CURRENT_STATUS_FIELDS.length - rawMissingStatusFields.length,
+    requiredFieldCount: CURRENT_STATUS_FIELDS.length,
+    complete: missingStatusGroups.length === 0,
+    missingFields: rawMissingStatusFields,
+    missingGroups: missingStatusGroups,
+    poisonStatus: {
+      known: !poisonStatusMissing,
+      knownness: poisonContradictory ? 'contradictory_source_poison_fields'
+        : poisonTurnsUnusable || poisonedUnusable ? 'malformed_or_unusable_source_poison_field'
+          : poisonTurnsKnown && poisonedKnown ? 'observed_counter_and_legacy_boolean_consistent'
+            : poisonTurnsKnown ? 'observed_numeric_counter'
+              : poisonedKnown ? 'observed_legacy_boolean'
+                : 'poison_status_not_observed_in_current_source_contract',
+      fields: ['poisonTurns', 'poisoned']
+    },
+    bleedStatus: {
+      known: !bleedStatusMissing,
+      knownness: !bleedStacksKnown
+        ? (bleedStacksRow?.knownness === 'observed_numeric_positive'
+          && bleedStacksRow.value > 3 ? 'malformed_engine_bleed_stack_count'
+          : bleedStacksRow?.knownness || 'bleed_stacks_not_observed')
+        : !bleedTurnsKnown ? (bleedTurnsRow?.knownness || 'bleed_turns_not_observed')
+          : !bleedPairConsistent ? 'contradictory_source_bleed_counters'
+            : 'observed_consistent_stack_clock_pair',
+      fields: ['bleedStacks', 'bleedTurns']
+    },
+    reviveShield: {
+      known: !reviveShieldMissing,
+      knownness: reviveShieldMissing
+        ? !reviveShieldAmountKnown ? (reviveShieldAmountRow?.knownness || 'revive_shield_amount_not_observed')
+          : (reviveShieldTurnsRow?.knownness || 'revive_shield_turns_not_observed')
+        : 'observed_amount_and_remaining_turn_clock',
+      fields: ['reviveShieldAmount', 'reviveShieldTurns']
+    },
+    fields: (actor.statusObservations || []).map(row => ({
+      field: row.field, value: row.value, knownness: row.knownness,
+      sourceFieldState: row.sourceFieldState, sourcePath: row.sourcePath
+    }))
+  };
+  const missingRequiredFields = [...new Set([...missingNativeFields, ...missingStatusGroups])];
+  const engineRosterReady = missingRequiredFields.length === 0;
+  return {
+    schema: R173_ENGINE_ROSTER_SCHEMA,
+    actorRef: actor.ref,
+    engineActorId: observed.id,
+    profileCompleteness: {
+      status: profileMissing.length === 0 ? 'complete' : 'partial_or_unknown',
+      complete: profileMissing.length === 0,
+      presentFields: ENGINE_PROFILE_FIELDS.length - profileMissing.length,
+      requiredFields: ENGINE_PROFILE_FIELDS.length,
+      missingFields: profileMissing
+    },
+    statusCoverage,
+    engineStatusFields,
+    nativeCombatant: {
+      schema: 'veyra.native_transition.combatant_contract.v2',
+      requiredFields: R173_NATIVE_REQUIRED_FIELDS.slice(),
+      missingFields: missingNativeFields,
+      observedValues: Object.fromEntries(Object.entries(observed)
+        .filter(([, value]) => value !== undefined && value !== null)),
+      fieldEvidence: currentFieldEvidence,
+      sourceFieldStates: {
+        advanced_resource: resourcePairWithinMaximum
+          ? (resourceRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
+          : (resourceRow.knownness === 'observed_numeric_zero'
+            || resourceRow.knownness === 'observed_numeric_positive')
+            && (resourceMaxRow.knownness === 'observed_numeric_zero'
+              || resourceMaxRow.knownness === 'observed_numeric_positive')
+            ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
+        advanced_resource_max: resourcePairWithinMaximum
+          ? 'number_positive'
+          : (resourceRow.knownness === 'observed_numeric_zero'
+            || resourceRow.knownness === 'observed_numeric_positive')
+            && (resourceMaxRow.knownness === 'observed_numeric_zero'
+              || resourceMaxRow.knownness === 'observed_numeric_positive')
+            ? 'malformed_resource_above_or_invalid_maximum' : 'incomplete_resource_pair',
+        tokens: tokenPairWithinMaximum
+          ? (tokensRow.knownness === 'observed_numeric_zero' ? 'number_zero' : 'number_positive')
+          : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
+            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair',
+        tokens_max: tokenPairWithinMaximum
+          ? 'number_positive'
+          : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
+            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair'
+      },
+      resourceStateCoverage: {
+        resource: {
+          known: resourcePairWithinMaximum,
+          knownness: resourcePairWithinMaximum ? 'observed_current_value_with_positive_maximum'
+            : validCurrentNumber(resourceRow) && validPositiveNumber(resourceMaxRow)
+              ? 'contradictory_current_resource_exceeds_maximum' : 'incomplete_or_malformed_current_resource_pair',
+          fields: ['resource', 'resourceMax']
+        },
+        tokens: {
+          known: tokenPairWithinMaximum,
+          knownness: tokenPairWithinMaximum ? 'observed_current_tokens_with_positive_maximum'
+            : validCurrentInteger(tokensRow) && validPositiveInteger(tokensMaxRow)
+              ? 'contradictory_current_tokens_exceed_maximum' : 'incomplete_or_malformed_current_token_pair',
+          fields: ['tokens', 'tokensMax']
+        }
+      }
+    },
+    missingRequiredFields,
+    engineRosterReady,
+    engineRosterReadiness: engineRosterReady ? 'ready' : 'not_ready_missing_required_fields',
+    scenarioDecisionReady: false,
+    scenarioDecisionReadiness: 'not_ready_source_or_lifecycle_evidence_incomplete',
+    scenarioBlockers: R173_SCENARIO_BLOCKERS.slice(),
+    conditionalModifierKnownness: {
+      critChance: 'not_exposed_in_current_source_contract',
+      critMultiplier: 'not_exposed_in_current_source_contract',
+      retaliationCritChance: 'not_exposed_in_current_source_contract',
+      retaliationCritMultiplier: 'not_exposed_in_current_source_contract'
+    },
+    valueDefaultsApplied: false,
+    missingFieldsSynthesized: false
+  };
+}
+
+function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection) {
   return {
     id: 'current-source-profile',
     unitRef,
@@ -587,11 +1259,327 @@ function makeUnknownAlternative(unitRef, currentProfile) {
     profileValues: { ...(currentProfile.profileValues || {}) },
     missingEngineFields: currentProfile.missingEngineFields
       ? currentProfile.missingEngineFields.slice() : ENGINE_PROFILE_FIELDS.slice(),
-    simulatable: Boolean(currentProfile.missingEngineFields && currentProfile.missingEngineFields.length === 0),
+    profileComplete: Boolean(currentProfile.missingEngineFields && currentProfile.missingEngineFields.length === 0),
+    engineRosterReady: engineRosterProjection.engineRosterReady,
+    simulatable: engineRosterProjection.engineRosterReady,
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned',
     evidenceRefs: currentProfile.profileEvidenceRevision ? ['current-roster:' + unitRef] : []
   };
+}
+
+function makeConditionalLatestExchangeProfileAlternative({
+  unitRef, side, slot, matchId, batchCursor, publicState,
+  currentPrivateProfile, statusObservations, exchangeObservations
+}) {
+  if (!isRecord(currentPrivateProfile) || !isRecord(currentPrivateProfile.channels)
+      || !Array.isArray(currentPrivateProfile.missingEngineFields)
+      || currentPrivateProfile.missingEngineFields.length === 0
+      || !Array.isArray(exchangeObservations)) return null;
+
+  const exchangeFieldEvidence = {};
+  for (const field of ENGINE_PROFILE_FIELDS) {
+    const currentChannel = currentPrivateProfile.channels[field];
+    // Only a truly absent current-profile channel may be conditionally filled.
+    // Malformed or otherwise source-present fields remain untouched.
+    if (!isRecord(currentChannel)
+        || currentChannel.knownness !== 'not_observed_as_current_profile') continue;
+    let selected = null;
+    for (const exchange of exchangeObservations) {
+      if (!isRecord(exchange) || exchange.unitRef !== unitRef
+          || String(exchange.matchId) !== String(matchId)
+          || !Number.isSafeInteger(exchange.logId) || exchange.logId < 1
+          || exchange.logId > batchCursor.lastLogId
+          || exchange.logId <= (batchCursor.sinceLogId ?? -1)
+          || !['actor', 'target'].includes(exchange.role)
+          || exchange.temporalScope !== 'this_exchange_only'
+          || exchange.currentStatsPromotion
+            !== 'forbidden_without_newer_observation_or_explicit_state_rule') continue;
+      const roleSpec = CHANNEL_SPECS[exchange.role];
+      const spec = roleSpec && roleSpec[field];
+      if (!spec) continue;
+      const channelsRead = ownField(exchange, 'channels');
+      if (!channelsRead.present || channelsRead.status !== 'present' || !isRecord(channelsRead.value)) continue;
+      const channelRead = ownField(channelsRead.value, field);
+      if (!channelRead.present || channelRead.status !== 'present' || !isRecord(channelRead.value)) continue;
+      const channel = channelRead.value;
+      const valueRead = ownField(channel, 'value');
+      const knownnessRead = ownField(channel, 'knownness');
+      const temporalScopeRead = ownField(channel, 'temporalScope');
+      const sourcePathRead = ownField(channel, 'sourcePath');
+      if (!valueRead.present || valueRead.status !== 'present'
+          || typeof valueRead.value !== 'number' || !Number.isFinite(valueRead.value) || valueRead.value < 0
+          || !knownnessRead.present || knownnessRead.status !== 'present'
+          || !['observed_numeric_zero', 'observed_numeric_positive'].includes(knownnessRead.value)
+          || !temporalScopeRead.present || temporalScopeRead.status !== 'present'
+          || temporalScopeRead.value !== 'this_exchange_only'
+          || !sourcePathRead.present || sourcePathRead.status !== 'present'
+          || sourcePathRead.value !== 'new_logs[id=' + exchange.logId + '].details.formula.' + spec.field) continue;
+      const expectedRef = 'live-response:' + String(matchId) + ':log:' + exchange.logId;
+      const evidenceRefRead = ownField(exchange, 'evidenceRef');
+      const evidenceShaRead = ownField(exchange, 'evidenceSha256');
+      if (!evidenceRefRead.present || evidenceRefRead.status !== 'present'
+          || evidenceRefRead.value !== expectedRef
+          || !evidenceShaRead.present || evidenceShaRead.status !== 'present'
+          || typeof evidenceShaRead.value !== 'string'
+          || !/^[0-9a-f]{64}$/i.test(evidenceShaRead.value)) continue;
+      const candidate = {
+        value: valueRead.value, knownness: knownnessRead.value,
+        logId: exchange.logId, role: exchange.role,
+        sourcePath: sourcePathRead.value, temporalScope: 'this_exchange_only',
+        evidenceRef: evidenceRefRead.value, evidenceSha256: evidenceShaRead.value.toLowerCase()
+      };
+      // A maximum log ID plus role tie-break is deterministic, not an
+      // authenticated event order or exclusive decision-time cutoff.
+      if (!selected || candidate.logId > selected.logId
+          || (candidate.logId === selected.logId
+            && candidate.role.localeCompare(selected.role) > 0)
+          || (candidate.logId === selected.logId && candidate.role === selected.role
+            && candidate.evidenceSha256 > selected.evidenceSha256)) selected = candidate;
+    }
+    if (selected) exchangeFieldEvidence[field] = selected;
+  }
+
+  const conditionalFields = Object.keys(exchangeFieldEvidence).sort();
+  if (conditionalFields.length === 0) return null;
+  const profileValues = { ...(currentPrivateProfile.profileValues || {}) };
+  const profileChannels = { ...currentPrivateProfile.channels };
+  for (const field of conditionalFields) {
+    const evidence = exchangeFieldEvidence[field];
+    profileValues[field] = evidence.value;
+    profileChannels[field] = {
+      value: evidence.value,
+      knownness: 'conditional_exchange_hypothesis',
+      evidenceClass: 'simulator_assumption',
+      temporalScope: 'conditional_composite_exchange_profile',
+      sourcePath: evidence.sourcePath,
+      matchId: String(matchId),
+      observedAtLogId: evidence.logId,
+      sourceRole: evidence.role,
+      sourceEvidenceRef: evidence.evidenceRef,
+      sourceEvidenceSha256: evidence.evidenceSha256
+    };
+  }
+  const missingEngineFields = ENGINE_PROFILE_FIELDS.filter(field =>
+    !Object.prototype.hasOwnProperty.call(profileValues, field));
+  const conditionalProfile = {
+    ...currentPrivateProfile,
+    status: 'conditional_exchange_composite_profile',
+    channels: profileChannels,
+    profileValues,
+    missingEngineFields
+  };
+  const engineRosterProjection = makeR173EngineRosterProjection({
+    ref: unitRef, side, slot, publicState,
+    currentPrivateProfile: conditionalProfile, statusObservations
+  });
+  const selectedLogIds = [...new Set(conditionalFields.map(field =>
+    exchangeFieldEvidence[field].logId))].sort((a, b) => a - b);
+  return {
+    id: 'conditional-latest-exchange-profile',
+    unitRef,
+    kind: 'conditional_latest_exchange_profile',
+    evidenceClass: 'simulator_assumption',
+    temporalScope: 'conditional_composite_exchange_profile',
+    assumption: 'This alternative combines per-field formula operands from this same response batch, filling only channels absent from the current roster. Selection uses the greatest source log ID per field with a deterministic role tie-break; log IDs do not authenticate event chronology, action order or decision-time eligibility.',
+    selectionBasis: 'highest_log_id_per_missing_field_with_role_lexicographic_tiebreak_not_authenticated_event_order',
+    sourceEventChronologyAuthenticated: false,
+    decisionEligible: false,
+    compositeAcrossExchanges: selectedLogIds.length > 1,
+    selectedLogIds,
+    exchangeFieldEvidence,
+    profileValues,
+    profileChannels,
+    missingEngineFields,
+    profileComplete: missingEngineFields.length === 0,
+    engineRosterProjection,
+    engineRosterReady: engineRosterProjection.engineRosterReady,
+    simulatable: engineRosterProjection.engineRosterReady,
+    probability: null,
+    probabilityStatus: 'uncalibrated_not_assigned',
+    evidenceRefs: [...new Set(conditionalFields.map(field =>
+      exchangeFieldEvidence[field].evidenceRef))].sort()
+  };
+}
+
+function makeExchangeScopedProfileAlternatives({
+  unitRef, side, slot, matchId, batchCursor, publicState,
+  currentPrivateProfile, statusObservations, exchangeObservations
+}) {
+  if (!isRecord(currentPrivateProfile) || !isRecord(currentPrivateProfile.channels)
+      || !Array.isArray(currentPrivateProfile.missingEngineFields)
+      || currentPrivateProfile.missingEngineFields.length === 0
+      || !Array.isArray(exchangeObservations)) return [];
+
+  const candidates = [];
+  for (const exchange of exchangeObservations) {
+    if (!isRecord(exchange) || exchange.unitRef !== unitRef
+        || String(exchange.matchId) !== String(matchId)
+        || !Number.isSafeInteger(exchange.logId) || exchange.logId < 1
+        || exchange.logId > batchCursor.lastLogId
+        || exchange.logId <= (batchCursor.sinceLogId ?? -1)
+        || !['actor', 'target'].includes(exchange.role)
+        || exchange.temporalScope !== 'this_exchange_only'
+        || exchange.evidenceClass !== 'observed_context'
+        || exchange.currentStatsPromotion
+          !== 'forbidden_without_newer_observation_or_explicit_state_rule') continue;
+
+    const roleSpec = CHANNEL_SPECS[exchange.role];
+    const channelsRead = ownField(exchange, 'channels');
+    if (!roleSpec || !channelsRead.present || channelsRead.status !== 'present'
+        || !isRecord(channelsRead.value)) continue;
+    const evidenceRefRead = ownField(exchange, 'evidenceRef');
+    const evidenceShaRead = ownField(exchange, 'evidenceSha256');
+    const expectedRef = 'live-response:' + String(matchId) + ':log:' + exchange.logId;
+    if (!evidenceRefRead.present || evidenceRefRead.status !== 'present'
+        || evidenceRefRead.value !== expectedRef
+        || !evidenceShaRead.present || evidenceShaRead.status !== 'present'
+        || typeof evidenceShaRead.value !== 'string'
+        || !/^[0-9a-f]{64}$/i.test(evidenceShaRead.value)) continue;
+
+    const exchangeFieldEvidence = {};
+    for (const field of ENGINE_PROFILE_FIELDS) {
+      const currentChannel = currentPrivateProfile.channels[field];
+      // Keep every source-present current value (including malformed values)
+      // in the observed baseline. Exchange values only fill truly absent fields.
+      if (!isRecord(currentChannel)
+          || currentChannel.knownness !== 'not_observed_as_current_profile') continue;
+      const spec = roleSpec[field];
+      if (!spec) continue;
+      const channelRead = ownField(channelsRead.value, field);
+      if (!channelRead.present || channelRead.status !== 'present'
+          || !isRecord(channelRead.value)) continue;
+      const channel = channelRead.value;
+      const valueRead = ownField(channel, 'value');
+      const knownnessRead = ownField(channel, 'knownness');
+      const evidenceClassRead = ownField(channel, 'evidenceClass');
+      const temporalScopeRead = ownField(channel, 'temporalScope');
+      const sourcePathRead = ownField(channel, 'sourcePath');
+      if (!valueRead.present || valueRead.status !== 'present'
+          || typeof valueRead.value !== 'number' || !Number.isFinite(valueRead.value)
+          || valueRead.value < 0
+          || !knownnessRead.present || knownnessRead.status !== 'present'
+          || !['observed_numeric_zero', 'observed_numeric_positive'].includes(knownnessRead.value)
+          || !evidenceClassRead.present || evidenceClassRead.status !== 'present'
+          || evidenceClassRead.value !== 'observed_context'
+          || !temporalScopeRead.present || temporalScopeRead.status !== 'present'
+          || temporalScopeRead.value !== 'this_exchange_only'
+          || !sourcePathRead.present || sourcePathRead.status !== 'present'
+          || sourcePathRead.value !== 'new_logs[id=' + exchange.logId + '].details.formula.' + spec.field) continue;
+
+      exchangeFieldEvidence[field] = {
+        value: valueRead.value,
+        knownness: knownnessRead.value,
+        logId: exchange.logId,
+        role: exchange.role,
+        sourcePath: sourcePathRead.value,
+        temporalScope: 'this_exchange_only',
+        evidenceRef: expectedRef,
+        evidenceSha256: evidenceShaRead.value.toLowerCase()
+      };
+    }
+    if (Object.keys(exchangeFieldEvidence).length > 0) {
+      candidates.push({
+        logId: exchange.logId,
+        role: exchange.role,
+        evidenceRef: expectedRef,
+        evidenceSha256: evidenceShaRead.value.toLowerCase(),
+        exchangeFieldEvidence
+      });
+    }
+  }
+
+  // A single exchange is already represented by the existing latest-exchange
+  // alternative. Add these worlds only when multiple source events exist, where
+  // preserving co-occurrence differs materially from a cross-event composite.
+  if (new Set(candidates.map(row => row.logId)).size < 2) return [];
+
+  candidates.sort((a, b) => a.logId - b.logId || a.role.localeCompare(b.role)
+    || a.evidenceSha256.localeCompare(b.evidenceSha256));
+  return candidates.map(candidate => {
+    const profileValues = { ...(currentPrivateProfile.profileValues || {}) };
+    const profileChannels = { ...currentPrivateProfile.channels };
+    for (const [field, evidence] of Object.entries(candidate.exchangeFieldEvidence)) {
+      profileValues[field] = evidence.value;
+      profileChannels[field] = {
+        value: evidence.value,
+        knownness: 'conditional_exchange_hypothesis',
+        evidenceClass: 'simulator_assumption',
+        temporalScope: 'conditional_single_exchange_profile',
+        sourcePath: evidence.sourcePath,
+        matchId: String(matchId),
+        observedAtLogId: candidate.logId,
+        sourceRole: candidate.role,
+        sourceEvidenceRef: evidence.evidenceRef,
+        sourceEvidenceSha256: evidence.evidenceSha256
+      };
+    }
+    const missingEngineFields = ENGINE_PROFILE_FIELDS.filter(field =>
+      !Object.prototype.hasOwnProperty.call(profileValues, field));
+    const conditionalProfile = {
+      ...currentPrivateProfile,
+      status: 'conditional_single_exchange_profile',
+      channels: profileChannels,
+      profileValues,
+      missingEngineFields
+    };
+    const projectedProfile = makeR173EngineRosterProjection({
+      ref: unitRef, side, slot, publicState,
+      currentPrivateProfile: conditionalProfile, statusObservations
+    });
+    // A formula snapshot is not proof of the actor's current build or decision-
+    // time state. Keep its profile values available for labelled scenario
+    // hypotheses, but never mark the resulting roster as simulation-ready.
+    const readinessMarker = 'exchangeSnapshotNotCurrentProfile';
+    const engineRosterProjection = {
+      ...projectedProfile,
+      engineRosterReady: false,
+      engineRosterReadiness: 'not_ready_exchange_snapshot_not_current_roster_profile',
+      missingRequiredFields: [...new Set([
+        ...(projectedProfile.missingRequiredFields || []), readinessMarker
+      ])],
+      nativeCombatant: projectedProfile.nativeCombatant
+        ? {
+          ...projectedProfile.nativeCombatant,
+          missingFields: [...new Set([
+            ...(projectedProfile.nativeCombatant.missingFields || []), readinessMarker
+          ])]
+        } : projectedProfile.nativeCombatant,
+      scenarioDecisionReady: false,
+      scenarioDecisionReadiness: 'not_ready_exchange_snapshot_not_decision_time_state',
+      scenarioBlockers: [...new Set([
+        ...(projectedProfile.scenarioBlockers || []),
+        'exchange_snapshot_not_current_roster_profile'
+      ])]
+    };
+    const exchangeFieldEvidence = candidate.exchangeFieldEvidence;
+    const selectedLogIds = [candidate.logId];
+    return {
+      id: 'conditional-exchange-profile-log-' + candidate.logId + '-' + candidate.role,
+      unitRef,
+      kind: 'conditional_exchange_snapshot_profile',
+      evidenceClass: 'simulator_assumption',
+      temporalScope: 'conditional_single_exchange_profile',
+      assumption: 'This alternative fills only absent current-profile channels from one exact same-actor attack exchange. It preserves the channels observed together in that exchange and does not combine values from other events. The values may include transient modifiers and do not establish the current loadout, persistent stats, event chronology or decision-time state.',
+      selectionBasis: 'single_same_actor_exchange_preserves_within_exchange_channel_cooccurrence',
+      sourceEventChronologyAuthenticated: false,
+      decisionEligible: false,
+      compositeAcrossExchanges: false,
+      selectedLogIds,
+      selectedExchangeRole: candidate.role,
+      exchangeFieldEvidence,
+      profileValues,
+      profileChannels,
+      missingEngineFields,
+      profileComplete: missingEngineFields.length === 0,
+      engineRosterProjection,
+      engineRosterReady: false,
+      simulatable: false,
+      probability: null,
+      probabilityStatus: 'uncalibrated_not_assigned',
+      evidenceRefs: [candidate.evidenceRef]
+    };
+  });
 }
 
 function normalizeCurrentActorSkillInventory(observation, {
@@ -613,13 +1601,19 @@ function normalizeCurrentActorSkillInventory(observation, {
     };
   }
   if (!isRecord(observation)
+      || observation.schemaVersion !== '1.0.0'
       || observation.source !== 'r244_normalized_me_skills'
+      || observation.sourceEndpoint !== 'pvp_battle_state.php'
+      || observation.sourcePath !== 'me.skills'
+      || observation.temporalScope !== 'current_same_response_actor_inventory'
+      || !Array.isArray(observation.skills)
+      || !['empty_array', 'nonempty_array'].includes(observation.sourceFieldState)
+      || ((observation.sourceFieldState === 'empty_array') !== (observation.skills.length === 0))
       || String(observation.matchId) !== String(matchId)
       || observation.turnNo !== turnNo
       || observation.lastLogId !== lastLogId
       || observation.actorUnitKey !== actorUnitKey
-      || observation.actorSide !== actorSide
-      || !Array.isArray(observation.skills)) {
+      || observation.actorSide !== actorSide) {
     throw new TypeError('controlled actor skill inventory must bind the same R244 response, match, turn, log watermark, actor and side');
   }
   const skills = observation.skills.map((skill, index) => {
@@ -717,7 +1711,12 @@ function normalizeCurrentActorSkillInventory(observation, {
     };
   });
   const safeEnvelope = {
+    schemaVersion: observation.schemaVersion,
     source: observation.source,
+    sourceEndpoint: observation.sourceEndpoint,
+    sourcePath: observation.sourcePath,
+    temporalScope: observation.temporalScope,
+    sourceFieldState: observation.sourceFieldState,
     matchId: String(matchId),
     turnNo,
     lastLogId,
@@ -732,6 +1731,7 @@ function normalizeCurrentActorSkillInventory(observation, {
     source: 'pvp_battle_state.php',
     sourcePath: 'me.skills',
     temporalScope: 'current_same_response_actor_inventory',
+    sourceFieldState: observation.sourceFieldState,
     matchId: String(matchId),
     turnNo,
     observedAtLogId: lastLogId,
@@ -742,6 +1742,182 @@ function normalizeCurrentActorSkillInventory(observation, {
   };
 }
 
+function effectFieldKnownnessFromSourceState(sourceFieldState) {
+  switch (sourceFieldState) {
+    case 'absent': return 'source_field_absent';
+    case 'null': return 'explicit_null';
+    case 'undefined': return 'malformed_explicit_undefined';
+    case 'empty_string': return 'empty_string';
+    case 'nonempty_string': return 'nonempty_string';
+    case 'number_zero': return 'observed_numeric_zero';
+    case 'number_positive': return 'observed_numeric_positive';
+    case 'number_negative': return 'observed_numeric_negative';
+    case 'boolean_true': return 'observed_boolean_true';
+    case 'boolean_false': return 'observed_boolean_false';
+    case 'empty_array': return 'empty_array';
+    case 'nonempty_array': return 'nonempty_array';
+    case 'empty_object': return 'empty_object';
+    case 'nonempty_object': return 'nonempty_object';
+    case 'non_finite_number': return 'malformed_non_finite_number';
+    case 'malformed_type': return 'malformed_type';
+    default: return 'source_state_unavailable';
+  }
+}
+
+function normalizeCurrentEffectMemberObservations(snapshot, identity, matchId, observationBatch) {
+  const sourcePath = 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.effects';
+  if (snapshot == null) {
+    return {
+      status: 'unavailable_without_exact_r244_binding',
+      knownness: 'not_bound_to_exact_r244_source_response',
+      evidenceClass: 'unknown',
+      source: SOURCE,
+      sourcePath,
+      temporalScope: 'current_same_response_roster_display_only',
+      matchId: String(matchId),
+      turnNo: observationBatch.turnNo,
+      observedAtLogId: observationBatch.lastLogId,
+      effectsFieldPresent: null,
+      effectsFieldState: 'unavailable',
+      effectCount: null,
+      effects: [],
+      mechanicsInterpretation: 'display_only_not_engine_effect_semantics',
+      decisionEligible: false,
+      evidenceRef: null
+    };
+  }
+  if (!isRecord(snapshot)
+      || snapshot.schemaVersion !== '1.0.0'
+      || snapshot.source !== 'r244_normalized_roster_effect_members'
+      || snapshot.sourceEndpoint !== SOURCE
+      || snapshot.sourcePath !== 'teams.*.players_by_num.*.effects'
+      || snapshot.temporalScope !== 'current_same_response_roster_display_only'
+      || String(snapshot.matchId) !== String(matchId)
+      || snapshot.turnNo !== observationBatch.turnNo
+      || snapshot.lastLogId !== observationBatch.lastLogId
+      || !Array.isArray(snapshot.actors)) {
+    throw new TypeError('R244 effect-member observations must bind the exact same-response match, turn, log watermark and source contract');
+  }
+
+  const matches = snapshot.actors.filter(row => isRecord(row)
+    && row.actorSide === identity.side
+    && row.actorSlot === identity.slot
+    && row.actorUnitKey === identity.unitKey);
+  if (matches.length !== 1) {
+    throw new TypeError('R244 effect-member observations must resolve exactly one same-response actor/side/slot row');
+  }
+  const actor = matches[0];
+  const effectsFieldPresent = ownField(actor, 'effectsFieldPresent');
+  const effectsFieldState = ownField(actor, 'effectsFieldState');
+  const effectsRead = ownField(actor, 'effects');
+  const memberStatesRead = ownField(actor, 'effectMemberFieldObservations');
+  if (!effectsFieldPresent.present || effectsFieldPresent.status !== 'present'
+      || typeof effectsFieldPresent.value !== 'boolean'
+      || !effectsFieldState.present || effectsFieldState.status !== 'present'
+      || !['missing', 'null', 'malformed_type', 'empty_array', 'nonempty_array']
+        .includes(effectsFieldState.value)
+      || !effectsRead.present || effectsRead.status !== 'present'
+      || !memberStatesRead.present || memberStatesRead.status !== 'present') {
+    throw new TypeError('R244 effect-member observations have malformed own-field state');
+  }
+  const containerState = effectsFieldState.value;
+  if (effectsFieldPresent.value !== (containerState !== 'missing')) {
+    throw new TypeError('R244 effects field-presence flag contradicts its source container state');
+  }
+
+  let effects = [];
+  if (containerState === 'empty_array' || containerState === 'nonempty_array') {
+    if (!Array.isArray(effectsRead.value) || !Array.isArray(memberStatesRead.value)
+        || effectsRead.value.length !== memberStatesRead.value.length
+        || (containerState === 'empty_array') !== (effectsRead.value.length === 0)) {
+      throw new TypeError('R244 effect values and per-member source-state rows must have one exact aligned array shape');
+    }
+    effects = effectsRead.value.map((effect, index) => {
+      if (!isRecord(effect) || !isRecord(memberStatesRead.value[index])) {
+        throw new TypeError('R244 effect rows and member-state rows must be plain normalized records');
+      }
+      const sourceStatesRead = ownField(memberStatesRead.value[index], 'sourceFieldStates');
+      const unmodeledRead = ownField(memberStatesRead.value[index], 'unmodeledMemberCount');
+      if (!sourceStatesRead.present || sourceStatesRead.status !== 'present'
+          || !isRecord(sourceStatesRead.value)
+          || !unmodeledRead.present || unmodeledRead.status !== 'present'
+          || !Number.isSafeInteger(unmodeledRead.value) || unmodeledRead.value < 0) {
+        throw new TypeError('R244 effect member source-state ledger is incomplete');
+      }
+      const fields = {};
+      for (const field of EFFECT_SOURCE_FIELDS) {
+        const sourceStateRead = ownField(sourceStatesRead.value, field);
+        const valueRead = ownField(effect, field);
+        const sourceFieldState = sourceStateRead.present && sourceStateRead.status === 'present'
+          && typeof sourceStateRead.value === 'string'
+          ? sourceStateRead.value : 'source_state_unavailable';
+        const value = valueRead.present && valueRead.status === 'present'
+          && (valueRead.value === null || ['string', 'number', 'boolean'].includes(typeof valueRead.value))
+          ? valueRead.value : null;
+        fields[field] = {
+          value,
+          knownness: effectFieldKnownnessFromSourceState(sourceFieldState),
+          sourceFieldState,
+          valueType: valueRead.present && valueRead.status === 'present'
+            ? (valueRead.value === null ? 'null' : typeof valueRead.value) : 'unavailable',
+          sourcePath: sourcePath + '[' + index + '].' + field,
+          temporalScope: 'current_same_response_roster_display_only'
+        };
+      }
+      return {
+        index,
+        sourcePath: sourcePath + '[' + index + ']',
+        fields,
+        unmodeledMemberCount: unmodeledRead.value,
+        knownness: 'observed_effect_member',
+        evidenceClass: 'observed_context',
+        temporalScope: 'current_same_response_roster_display_only'
+      };
+    });
+  } else if (effectsRead.value !== null || memberStatesRead.value !== null) {
+    throw new TypeError('R244 non-array effects container must not carry normalized member rows');
+  }
+
+  const evidenceRef = 'live-response:' + String(matchId) + ':roster-effects:'
+    + identity.side + ':' + identity.slot + '@last_log_id:' + observationBatch.lastLogId;
+  const knownness = containerState === 'missing' ? 'source_field_absent'
+    : containerState === 'null' ? 'explicit_null'
+      : containerState === 'malformed_type' ? 'malformed_array_type'
+        : containerState;
+  return {
+    status: 'observed_' + containerState,
+    knownness,
+    evidenceClass: 'observed_context',
+    source: SOURCE,
+    sourcePath,
+    temporalScope: 'current_same_response_roster_display_only',
+    matchId: String(matchId),
+    turnNo: observationBatch.turnNo,
+    observedAtLogId: observationBatch.lastLogId,
+    effectsFieldPresent: effectsFieldPresent.value,
+    effectsFieldState: containerState,
+    effectCount: containerState === 'empty_array' || containerState === 'nonempty_array'
+      ? effects.length : null,
+    effects,
+    mechanicsInterpretation: 'display_only_not_engine_effect_semantics',
+    decisionEligible: false,
+    evidenceRef
+  };
+}
+
+function effectMemberKnownnessForDigest(observation) {
+  if (!isRecord(observation)) return 'effect_member_observation_unavailable';
+  return {
+    container: fieldKnownnessForDigest(observation.knownness),
+    effects: (Array.isArray(observation.effects) ? observation.effects : []).map(effect => ({
+      member: fieldKnownnessForDigest(effect && effect.knownness),
+      fields: Object.fromEntries(Object.entries(effect && effect.fields || {})
+        .map(([field, value]) => [field, fieldKnownnessForDigest(value && value.knownness)])),
+      unmodeledMemberCount: effect && effect.unmodeledMemberCount
+    }))
+  };
+}
+
 function buildActorRuntimeState({
   unit,
   identity,
@@ -749,13 +1925,21 @@ function buildActorRuntimeState({
   matchId,
   observationBatch,
   batchCursor,
-  rosterByKey
+  rosterByKey,
+  effectMemberObservationSnapshot
 }) {
-  const publicState = projectCurrentPublicState(unit);
+  const effectMemberObservations = normalizeCurrentEffectMemberObservations(
+    effectMemberObservationSnapshot, identity, matchId, observationBatch);
+  const publicState = projectCurrentPublicState(unit, effectMemberObservations);
   const currentPrivateProfile = makeCurrentPrivateProfile(unit, identity.ref, matchId, observationBatch);
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
+  const statusObservations = normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch);
+  const resourceTransitionObservations = normalizeActorResourceTransitionObservations({
+    identity, matchId, observationBatch, batchCursor, rosterByKey
+  });
+  const resourceTransitionEvidenceRevision = sha256(resourceTransitionObservations);
   const observations = [];
   const unmatchedObservationRefs = [];
   for (const observation of observationBatch.attackObservations) {
@@ -790,16 +1974,44 @@ function buildActorRuntimeState({
     }
   }
   observations.sort((a, b) => a.logId - b.logId || a.role.localeCompare(b.role));
+  const statusEvidenceRevision = sha256(statusObservations);
   // R246 log IDs and response watermarks do not authenticate the exclusive
   // action/event cursor. Keep formula snapshots historical-only.
   const eligible = [];
-  const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile)];
+  const engineRosterProjection = makeR173EngineRosterProjection({
+    ref: identity.ref, side: identity.side, slot: identity.slot,
+    publicState, currentPrivateProfile, statusObservations
+  });
+  const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
+  evidenceRefs.push(...resourceTransitionObservations.map(row => row.evidenceRef));
+  if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
+  if (actorRole === 'opponent') {
+    const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
+      unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
+      publicState, currentPrivateProfile, statusObservations, exchangeObservations: observations
+    });
+    if (conditionalAlternative) {
+      latentAlternatives.push(conditionalAlternative);
+      evidenceRefs.push(...conditionalAlternative.evidenceRefs);
+    }
+    const exchangeScopedAlternatives = makeExchangeScopedProfileAlternatives({
+      unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
+      publicState, currentPrivateProfile, statusObservations, exchangeObservations: observations
+    });
+    latentAlternatives.push(...exchangeScopedAlternatives);
+    for (const alternative of exchangeScopedAlternatives) {
+      evidenceRefs.push(...alternative.evidenceRefs);
+    }
+  }
   if (currentPrivateProfile.profileEvidenceRevision) evidenceRefs.push('current-roster:' + identity.ref);
   const profileEvidenceRevision = sha256({
     matchId,
     unitRef: identity.ref,
     currentPrivateProfile: currentPrivateProfile.channels,
+    statusObservations,
+    statusEvidenceRevision,
+    engineRosterProjection,
     exchangeObservations: observations.map(row => ({
       logId: row.logId,
       role: row.role,
@@ -830,6 +2042,12 @@ function buildActorRuntimeState({
         skills: []
       },
     publicState,
+    statusObservations,
+    effectMemberObservations,
+    resourceTransitionObservations,
+    resourceTransitionEvidenceRevision,
+    statusEvidenceRevision,
+    engineRosterProjection,
     currentPrivateProfile: {
       ...currentPrivateProfile,
       profileEvidenceRevision: currentPrivateProfile.profileEvidenceRevision || profileEvidenceRevision,
@@ -907,9 +2125,22 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       const actorProfiles = {
         [controlledActorProfile.unitRef]: { ...controlledActorProfile.profileValues }
       };
+      const teammates = worldContext.controlledActorTeammates || [];
+      for (const teammate of teammates) {
+        actorProfiles[teammate.ref] = { ...teammate.currentPrivateProfile.profileValues };
+      }
       const assumptions = [];
-      const evidenceRefs = [];
-      let simulatable = controlledActorProfile.missingEngineFields.length === 0;
+      const actorStates = [worldContext.controlledActorRuntimeState, ...teammates, ...opponents];
+      const effectEvidenceRefs = actorStates
+        .map(actor => actor.effectMemberObservations?.evidenceRef)
+        .filter(ref => typeof ref === 'string' && ref.length > 0);
+      const resourceEvidenceRefs = actorStates.flatMap(actor =>
+        (actor.resourceTransitionObservations || []).map(row => row.evidenceRef));
+      const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
+        ...effectEvidenceRefs, ...resourceEvidenceRefs];
+      let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
+      if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
+          || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
       for (let i = 0; i < selected.length; i += 1) {
         const alternative = selected[i];
         actorProfiles[opponents[i].ref] = { ...alternative.profileValues };
@@ -919,24 +2150,57 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           text: alternative.assumption
         });
         evidenceRefs.push(...alternative.evidenceRefs);
-        if (!alternative.simulatable) simulatable = false;
+        if (!alternative.engineRosterReady) simulatable = false;
       }
       if (controlledActorSkillInventory.evidenceRef) {
         evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
       }
       const knownnessOf = state => Object.fromEntries(Object.entries(state || {})
-        .map(([field, item]) => [field, item.knownness]));
+        .map(([field, item]) => [field, fieldKnownnessForDigest(item && item.knownness)]));
       const privateDimensionKnownness = dimensions => (dimensions || []).map(row => ({
         path: row.path,
-        knownness: row.knownness,
+        knownness: fieldKnownnessForDigest(row.knownness),
         evidenceClass: row.evidenceClass,
         valueKnownness: row.value === null ? 'explicit_unknown_null' : 'unexpected_value'
       }));
+      const teammateKnownness = teammates.map(teammate => ({
+        unitRef: teammate.ref,
+        public: knownnessOf(teammate.publicState),
+        effectMembers: effectMemberKnownnessForDigest(teammate.effectMemberObservations),
+        currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
+          .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
+        currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
+        status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
+        resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
+        engineRoster: {
+          readiness: teammate.engineRosterProjection.engineRosterReadiness,
+          missingRequiredFields: teammate.engineRosterProjection.missingRequiredFields
+        },
+        directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
+        directCombatStats: teammate.directCombatStatObservations.map(item => ({
+          field: item.field,
+          knownness: fieldKnownnessForDigest(item.knownness),
+          presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
+          sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
+        }))
+      }));
       const knownnessMap = {
         decisionCursor: { ...worldContext.decisionCursorKnownness },
+        rosterShape: { ...worldContext.rosterShape },
+        teammates: teammateKnownness,
         controlledActorPublic: knownnessOf(worldContext.controlledActorPublicState),
+        controlledActorEffectMembers: effectMemberKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.effectMemberObservations),
+        controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
+          .map(row => [row.field, rowKnownnessForDigest(row)])),
+        controlledActorResourceTransitions: resourceTransitionKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.resourceTransitionObservations),
+        controlledActorEngineRoster: {
+          readiness: worldContext.controlledActorEngineRosterProjection.engineRosterReadiness,
+          missingRequiredFields: worldContext.controlledActorEngineRosterProjection.missingRequiredFields
+        },
         controlledActorProfile: Object.fromEntries(Object.entries(controlledActorProfile.channels)
-          .map(([field, channel]) => [field, channel.knownness])),
+          .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
         controlledActorLoadoutRevision: controlledActorProfile.loadoutRevision.knownness,
         controlledActorPrivateDimensions: privateDimensionKnownness(
           worldContext.controlledActorUnobservedPrivateDimensions),
@@ -946,9 +2210,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorDirectCombatStats: (worldContext.controlledActorDirectCombatStatObservations || [])
           .map(item => ({
             field: item.field,
-            knownness: item.knownness,
-            presenceKnownness: item.presenceKnownness,
-            sourceFieldState: item.sourceFieldState
+            knownness: fieldKnownnessForDigest(item.knownness),
+            presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
+            sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
           })),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
@@ -957,11 +2221,11 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             name: 'observed_text',
             targetType: 'observed_text',
             panel: 'observed_text',
-            tokenCost: skill.tokenCost.knownness,
-            resourceCost: skill.resourceCost.knownness,
-            requiresFullResource: skill.requiresFullResource.knownness,
-            advancedSkillId: skill.advancedSkillId.knownness,
-            isAdvanced: skill.isAdvanced.knownness
+            tokenCost: fieldKnownnessForDigest(skill.tokenCost.knownness),
+            resourceCost: fieldKnownnessForDigest(skill.resourceCost.knownness),
+            requiresFullResource: fieldKnownnessForDigest(skill.requiresFullResource.knownness),
+            advancedSkillId: fieldKnownnessForDigest(skill.advancedSkillId.knownness),
+            isAdvanced: fieldKnownnessForDigest(skill.isAdvanced.knownness)
           }))
         },
         opponents: opponents.map((opponent, opponentIndex) => {
@@ -969,25 +2233,36 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           return {
             unitRef: opponent.ref,
             public: knownnessOf(opponent.publicState),
+            effectMembers: effectMemberKnownnessForDigest(opponent.effectMemberObservations),
             currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
-              .map(([field, channel]) => [field, channel.knownness])),
+              .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
             directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
             directCombatStats: opponent.directCombatStatObservations.map(item => ({
               field: item.field,
-              knownness: item.knownness,
-              presenceKnownness: item.presenceKnownness,
-              sourceFieldState: item.sourceFieldState
+              knownness: fieldKnownnessForDigest(item.knownness),
+              presenceKnownness: fieldKnownnessForDigest(item.presenceKnownness),
+              sourceFieldState: fieldKnownnessForDigest(item.sourceFieldState)
             })),
+            status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
+            resourceTransitions: resourceTransitionKnownnessForDigest(opponent.resourceTransitionObservations),
+            engineRoster: {
+              readiness: opponent.engineRosterProjection.engineRosterReadiness,
+              missingRequiredFields: opponent.engineRosterProjection.missingRequiredFields
+            },
             selectedAlternative: {
               id: selectedAlternative.id,
+              kind: selectedAlternative.kind,
               evidenceClass: selectedAlternative.evidenceClass,
               knownness: Object.fromEntries(ENGINE_PROFILE_FIELDS.map(field => [
                 field,
-                Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
-                  ? 'known_value' : 'unknown'
-              ]))
+                Object.prototype.hasOwnProperty.call(selectedAlternative.exchangeFieldEvidence || {}, field)
+                  ? 'conditional_exchange_hypothesis'
+                  : Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
+                    ? 'known_current_profile_value' : 'unknown'
+              ])),
+              conditionalExchangeFields: Object.keys(selectedAlternative.exchangeFieldEvidence || {}).sort()
             },
             skillInventory: 'not_observed_private_opponent_inventory'
           };
@@ -1003,9 +2278,30 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         ].sort(),
         directCombatStatObservations: stableValue(
           worldContext.controlledActorDirectCombatStatObservations),
+        statusObservations: stableValue(worldContext.controlledActorStatusObservations),
+        resourceTransitionObservations: stableValue(
+          worldContext.controlledActorRuntimeState.resourceTransitionObservations),
+        effectMemberObservations: stableValue(
+          worldContext.controlledActorRuntimeState.effectMemberObservations),
+        engineRosterProjection: stableValue(worldContext.controlledActorEngineRosterProjection),
         unobservedPrivateDimensions: stableValue(
           worldContext.controlledActorUnobservedPrivateDimensions)
       };
+      const teammateObservations = teammates.map(teammate => ({
+        unitRef: teammate.ref,
+        side: teammate.side,
+        slot: teammate.slot,
+        publicState: stableValue(teammate.publicState),
+        currentPrivateProfile: stableValue(teammate.currentPrivateProfile),
+        directCombatStatFieldsPresent: [...teammate.directCombatStatFieldsPresent].sort(),
+        directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
+        statusObservations: stableValue(teammate.statusObservations),
+        resourceTransitionObservations: stableValue(teammate.resourceTransitionObservations),
+        effectMemberObservations: stableValue(teammate.effectMemberObservations),
+        engineRosterProjection: stableValue(teammate.engineRosterProjection),
+        unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions),
+        actorSkillInventory: stableValue(teammate.actorSkillInventory)
+      }));
       const opponentObservations = opponents.map((opponent, opponentIndex) => {
         const alternative = selected[opponentIndex];
         return {
@@ -1016,6 +2312,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           currentPrivateProfile: stableValue(opponent.currentPrivateProfile),
           directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
+          statusObservations: stableValue(opponent.statusObservations),
+          resourceTransitionObservations: stableValue(opponent.resourceTransitionObservations),
+          effectMemberObservations: stableValue(opponent.effectMemberObservations),
+          engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
           selectedAlternative: stableValue({
@@ -1025,7 +2325,16 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             assumption: alternative.assumption,
             profileValues: alternative.profileValues,
             missingEngineFields: alternative.missingEngineFields,
+            profileComplete: alternative.profileComplete,
+            engineRosterReady: alternative.engineRosterReady,
+            engineRosterProjection: alternative.engineRosterProjection || null,
             simulatable: alternative.simulatable,
+            selectionBasis: alternative.selectionBasis || null,
+            sourceEventChronologyAuthenticated: alternative.sourceEventChronologyAuthenticated === true,
+            decisionEligible: alternative.decisionEligible === true,
+            compositeAcrossExchanges: alternative.compositeAcrossExchanges === true,
+            selectedLogIds: alternative.selectedLogIds || [],
+            exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
             evidenceRefs: alternative.evidenceRefs
           })
         };
@@ -1038,6 +2347,25 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorObservation,
         controlledActorProfile,
         controlledActorSkillInventory,
+        rosterShape: { ...worldContext.rosterShape },
+        engineRosterProjection: {
+          schema: R173_ENGINE_ROSTER_SCHEMA,
+          rosterShape: { ...worldContext.rosterShape },
+          actors: [
+            worldContext.controlledActorRuntimeState.engineRosterProjection,
+            ...teammates.map(row => row.engineRosterProjection),
+            ...opponents.map(row => row.engineRosterProjection)
+          ],
+          allActorsReady: [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
+            .every(row => row.engineRosterProjection.engineRosterReady),
+          supportedNativeShape: worldContext.rosterShape.supportedNativeShape,
+          engineRosterReady: worldContext.rosterShape.supportedNativeShape
+            && [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
+              .every(row => row.engineRosterProjection.engineRosterReady),
+          scenarioDecisionReady: false,
+          scenarioBlockers: R173_SCENARIO_BLOCKERS.slice()
+        },
+        teammates: teammateObservations,
         opponents: opponentObservations,
         alternatives,
         actorProfiles,
@@ -1094,6 +2422,15 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         actorProfiles,
         assumptions,
         evidenceRefs: [...new Set(evidenceRefs)].sort(),
+        rosterShape: { ...worldContext.rosterShape },
+        profileComplete: controlledActorProfile.missingEngineFields.length === 0
+          && teammates.every(teammate => teammate.currentPrivateProfile.missingEngineFields.length === 0)
+          && selected.every((alternative, index) =>
+            alternative.profileComplete && opponents[index].currentPrivateProfile.missingEngineFields.length === 0),
+        engineRosterReady: worldContext.rosterShape.supportedNativeShape
+          && [worldContext.controlledActorRuntimeState, ...teammates, ...opponents]
+            .every(row => row.engineRosterProjection.engineRosterReady),
+        scenarioDecisionReady: false,
         simulatable,
         probability: null,
         probabilityStatus: 'uncalibrated_not_assigned'
@@ -1134,6 +2471,12 @@ function buildOpponentRuntimeStateBelief({
   if (!Number.isSafeInteger(maxWorlds) || maxWorlds < 1 || maxWorlds > 256) {
     throw new RangeError('maxWorlds must be an integer in [1,256]');
   }
+  const issuedObservationBatch =
+    LiveCombatStatObservationR246.readIssuedObservationR246Batch(observationBatch);
+  if (!issuedObservationBatch) {
+    throw new TypeError('observationBatch must be an immutable producer-issued R246 snapshot');
+  }
+  observationBatch = issuedObservationBatch;
   const batchCursor = validateObservationBatch(observationBatch, matchId);
   const callerAssertedDecisionCursor = normalizeDecisionCursor(decisionCursor, observationBatch.turnNo);
   const observedDecisionCursor = {
@@ -1154,19 +2497,94 @@ function buildOpponentRuntimeStateBelief({
     throw new TypeError('caller-supplied per-event cursor bindings are not trusted; no source-authenticated event cursor producer exists');
   }
 
-  if (!isRecord(currentViewerBinding)
-      || currentViewerBinding.currentViewerTurnVerified !== true
-      || currentViewerBinding.source !== 'r244_same_response_turn_binding') {
-    throw new TypeError('currentViewerBinding must carry the R244 same-response turn-owner binding');
+  if (!isRecord(currentViewerBinding)) {
+    throw new TypeError('currentViewerBinding must be an object carrying the R244 normalized-state capability');
   }
-  const viewerKey = currentViewerBinding.unitKey;
-  const viewerSide = currentViewerBinding.side;
-  if (typeof viewerKey !== 'string' || !viewerKey.trim()
-      || !['ally', 'enemy'].includes(viewerSide)) {
-    throw new TypeError('currentViewerBinding requires its same-response unitKey and side');
+  const normalizedStateRead = ownField(currentViewerBinding, 'r244NormalizedState');
+  if (normalizedStateRead.present && normalizedStateRead.status !== 'present') {
+    throw new TypeError('currentViewerBinding.r244NormalizedState must be an own data value when supplied');
   }
-  const normalizedCallerDecisionPointIdentity = validateDecisionPointIdentity(
-    decisionPointIdentity, currentViewerBinding, callerAssertedDecisionCursor);
+  const r244NormalizedState = normalizedStateRead.present ? normalizedStateRead.value : null;
+  const trustedCurrentViewerBinding =
+    gameClientState.readNormalizedR244CurrentViewerBinding(r244NormalizedState);
+  const currentViewerBindingVerified = isRecord(trustedCurrentViewerBinding);
+  let viewerKey;
+  let viewerSide;
+  let expectedNativeActorId = null;
+  let normalizedCallerDecisionPointIdentity = null;
+  let normalizedViewerBinding;
+  if (currentViewerBindingVerified) {
+    // The current-viewer capability and R246 observation batch must share the
+    // exact raw response identity even when optional me.skills/effect sidecars
+    // were deliberately not supplied. Watermark equality alone is insufficient.
+    if (!LiveCombatStatObservationR246.readIssuedObservationR246Batch(
+      observationBatch, r244NormalizedState)) {
+      throw new TypeError('R244 current-viewer binding and producer-issued R246 snapshot must originate from the exact same source response object');
+    }
+    if (String(matchId) !== String(trustedCurrentViewerBinding.matchId)
+        || trustedCurrentViewerBinding.turnNo !== observationBatch.turnNo
+        || trustedCurrentViewerBinding.lastLogId !== batchCursor.lastLogId
+        || typeof trustedCurrentViewerBinding.unitKey !== 'string'
+        || !trustedCurrentViewerBinding.unitKey.trim()
+        || !['ally', 'enemy'].includes(trustedCurrentViewerBinding.side)
+        || typeof trustedCurrentViewerBinding.actorId !== 'string'
+        || !trustedCurrentViewerBinding.actorId.trim()) {
+      throw new TypeError('normalizer-owned R244 current-viewer capability must match the R246 match, turn, cursor and actor');
+    }
+    const callerBindingFields = ['source', 'currentViewerTurnVerified', 'unitKey', 'side'];
+    for (const field of callerBindingFields) {
+      const read = ownField(currentViewerBinding, field);
+      if (!read.present || read.status !== 'present'
+          || read.value !== trustedCurrentViewerBinding[field]) {
+        throw new TypeError('caller currentViewerBinding.' + field + ' must match its normalizer-owned R244 value');
+      }
+    }
+    const callerActorId = ownField(currentViewerBinding, 'actorId');
+    if (callerActorId.present
+        && (callerActorId.status !== 'present'
+          || callerActorId.value !== trustedCurrentViewerBinding.actorId)) {
+      throw new TypeError('caller currentViewerBinding.actorId must match its normalizer-owned R244 value');
+    }
+    viewerKey = trustedCurrentViewerBinding.unitKey;
+    viewerSide = trustedCurrentViewerBinding.side;
+    expectedNativeActorId = trustedCurrentViewerBinding.actorId;
+    normalizedViewerBinding = {
+      source: trustedCurrentViewerBinding.source,
+      currentViewerTurnVerified: true,
+      unitKey: viewerKey,
+      side: viewerSide,
+      actorId: expectedNativeActorId
+    };
+    normalizedCallerDecisionPointIdentity = validateDecisionPointIdentity(
+      decisionPointIdentity, normalizedViewerBinding, callerAssertedDecisionCursor);
+  } else {
+    // A caller may provide a perspective hint for diagnostic roster display,
+    // but without the normalizer-owned R244 capability it is not an
+    // authenticated current-viewer identity. Do not consume any private
+    // inventory/effect sidecars, mint an Engine actor ID or admit a decision
+    // point. This preserves the explicit unavailable state for unbound input.
+    if (normalizedStateRead.present) {
+      throw new TypeError('supplied r244NormalizedState is not a normalizer-owned current-viewer capability');
+    }
+    const callerUnitKey = ownField(currentViewerBinding, 'unitKey');
+    const callerSide = ownField(currentViewerBinding, 'side');
+    if (!callerUnitKey.present || callerUnitKey.status !== 'present'
+        || typeof callerUnitKey.value !== 'string' || !callerUnitKey.value.trim()
+        || !callerSide.present || callerSide.status !== 'present'
+        || !['ally', 'enemy'].includes(callerSide.value)) {
+      throw new TypeError('unbound currentViewerBinding requires a caller-asserted unitKey and side for diagnostic perspective only');
+    }
+    viewerKey = callerUnitKey.value;
+    viewerSide = callerSide.value;
+    normalizedViewerBinding = {
+      source: 'caller_asserted_context_only',
+      currentViewerTurnVerified: false,
+      unitKey: viewerKey,
+      side: viewerSide,
+      actorId: null
+    };
+    normalizedCallerDecisionPointIdentity = null;
+  }
 
   const rosterByKey = new Map();
   const refs = new Set();
@@ -1184,16 +2602,17 @@ function buildOpponentRuntimeStateBelief({
     throw new TypeError('currentViewerBinding must resolve to an actor in the same-response roster');
   }
   const perspectiveRef = viewer.identity.ref;
-  const expectedNativeActorId = 'game-client:' + viewerSide + ':'
-    + encodeURIComponent(viewer.identity.slot);
-  if (currentViewerBinding.actorId != null
-      && currentViewerBinding.actorId !== expectedNativeActorId) {
-    throw new TypeError('currentViewerBinding.actorId must equal the R244 native Engine ID derived from the same-response turn key and roster slot');
+  if (currentViewerBindingVerified) {
+    const expectedActorId = 'game-client:' + viewerSide + ':'
+      + encodeURIComponent(viewer.identity.slot);
+    if (trustedCurrentViewerBinding.actorId !== expectedActorId) {
+      throw new TypeError('normalizer-owned R244 actorId must match the R246 roster slot');
+    }
   }
-  if (decisionPointIdentity != null && currentViewerBinding.actorId !== expectedNativeActorId) {
-    throw new TypeError('R558 decision-point actorId must bind the R244 native Engine actor ID');
-  }
-  const actorSkillInventoryObservation = currentViewerBinding.skillInventoryObservation;
+  const actorSkillInventoryObservation = currentViewerBindingVerified
+    ? gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState) : null;
+  const effectMemberObservationSnapshot = currentViewerBindingVerified
+    ? gameClientState.readNormalizedR244EffectMemberObservations(r244NormalizedState) : null;
   const actorSkillInventory = normalizeCurrentActorSkillInventory(
     actorSkillInventoryObservation,
     {
@@ -1210,9 +2629,24 @@ function buildOpponentRuntimeStateBelief({
     matchId,
     observationBatch,
     batchCursor,
-    rosterByKey
+    rosterByKey,
+    effectMemberObservationSnapshot
   });
   controlledActor.actorSkillInventory = actorSkillInventory;
+  controlledActor.currentViewerBindingVerified = currentViewerBindingVerified;
+  const teammates = rosterUnits
+    .filter(row => row.identity.side === viewerSide && row.identity.ref !== viewer.identity.ref)
+    .sort((a, b) => a.identity.slot.localeCompare(b.identity.slot))
+    .map(({ unit, identity }) => buildActorRuntimeState({
+      unit,
+      identity,
+      actorRole: 'teammate',
+      matchId,
+      observationBatch,
+      batchCursor,
+      rosterByKey,
+      effectMemberObservationSnapshot
+    }));
   const opponents = rosterUnits
     .filter(row => row.identity.side !== viewerSide)
     .sort((a, b) => a.identity.slot.localeCompare(b.identity.slot))
@@ -1223,7 +2657,8 @@ function buildOpponentRuntimeStateBelief({
       matchId,
       observationBatch,
       batchCursor,
-      rosterByKey
+      rosterByKey,
+      effectMemberObservationSnapshot
     }));
 
   const providerIdentity = {
@@ -1232,6 +2667,8 @@ function buildOpponentRuntimeStateBelief({
     configSha256: sha256(CONFIG_DESCRIPTOR),
     sourceSha256: requireDigest(providerSourceSha256, 'providerSourceSha256')
   };
+  const runtimeStateByRef = new Map([controlledActor, ...teammates, ...opponents]
+    .map(actor => [actor.ref, actor]));
   const evidenceProjection = {
     source: SOURCE,
     matchId: String(matchId),
@@ -1242,8 +2679,14 @@ function buildOpponentRuntimeStateBelief({
     controlledActor: {
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
+      currentViewerBindingVerified,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
+      statusObservations: controlledActor.statusObservations,
+      effectMemberObservations: controlledActor.effectMemberObservations,
+      resourceTransitionEvidenceRevision: controlledActor.resourceTransitionEvidenceRevision,
+      resourceTransitionObservations: controlledActor.resourceTransitionObservations,
+      engineRosterProjection: controlledActor.engineRosterProjection,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
       actorSkillInventoryEvidenceRef: actorSkillInventory.evidenceRef || null,
@@ -1267,13 +2710,39 @@ function buildOpponentRuntimeStateBelief({
           evidenceClass: publicState[spec.name].evidenceClass,
           temporalScope: publicState[spec.name].temporalScope,
           sourcePath: publicState[spec.name].sourcePath
-        }))
+        })),
+        statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch),
+        effectMemberObservations: normalizeCurrentEffectMemberObservations(
+          effectMemberObservationSnapshot, identity, matchId, observationBatch),
+        resourceTransitionEvidenceRevision: runtimeStateByRef.get(identity.ref)?.resourceTransitionEvidenceRevision || null,
+        resourceTransitionObservations: runtimeStateByRef.get(identity.ref)?.resourceTransitionObservations || []
       };
     }),
+    teammates: teammates.map(unit => ({
+      ref: unit.ref,
+      profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
+      directCombatStatObservations: unit.directCombatStatObservations,
+      statusObservations: unit.statusObservations,
+      resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
+      resourceTransitionObservations: unit.resourceTransitionObservations,
+      effectMemberObservations: unit.effectMemberObservations,
+      engineRosterProjection: unit.engineRosterProjection,
+      exchangeObservations: unit.exchangeObservations.map(row => ({
+        logId: row.logId,
+        role: row.role,
+        decisionEligibility: row.decisionEligibility,
+        evidenceSha256: row.evidenceSha256
+      }))
+    })),
     opponents: opponents.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
+      statusObservations: unit.statusObservations,
+      resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
+      resourceTransitionObservations: unit.resourceTransitionObservations,
+      effectMemberObservations: unit.effectMemberObservations,
+      engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
         logId: row.logId,
         role: row.role,
@@ -1284,7 +2753,17 @@ function buildOpponentRuntimeStateBelief({
     decisionTimeExchangeEligibility: 'disabled_without_source_authenticated_event_cursor_producer'
   };
   const evidenceSha256 = sha256(evidenceProjection);
-  const worldCoverage = productAlternatives(opponents, maxWorlds, {
+  const rosterShape = {
+    actorCount: rosterUnits.length,
+    allyCount: rosterUnits.filter(row => row.identity.side === 'ally').length,
+    enemyCount: rosterUnits.filter(row => row.identity.side === 'enemy').length
+  };
+  rosterShape.supportedNativeShape = (rosterShape.actorCount === 2
+    && rosterShape.allyCount === 1 && rosterShape.enemyCount === 1)
+    || (rosterShape.actorCount === 10
+      && rosterShape.allyCount === 5 && rosterShape.enemyCount === 5);
+  const worldCoverage = currentViewerBindingVerified
+    ? productAlternatives(opponents, maxWorlds, {
     provider: providerIdentity,
     matchId: String(matchId),
     decisionCursor: observedDecisionCursor,
@@ -1296,11 +2775,16 @@ function buildOpponentRuntimeStateBelief({
       + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
     controlledActorId: expectedNativeActorId,
+    controlledActorRuntimeState: controlledActor,
+    controlledActorTeammates: teammates,
+    rosterShape,
     controlledActorSide: controlledActor.side,
     controlledActorSlot: controlledActor.slot,
     controlledActorPublicState: controlledActor.publicState,
     controlledActorDirectCombatStatFieldsPresent: controlledActor.directCombatStatFieldsPresent,
     controlledActorDirectCombatStatObservations: controlledActor.directCombatStatObservations,
+    controlledActorStatusObservations: controlledActor.statusObservations,
+    controlledActorEngineRosterProjection: controlledActor.engineRosterProjection,
     controlledActorUnobservedPrivateDimensions: controlledActor.unobservedPrivateDimensions,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
@@ -1315,9 +2799,16 @@ function buildOpponentRuntimeStateBelief({
     },
     controlledActorSkillInventory: actorSkillInventory,
     sourceEvidenceSha256: evidenceSha256
-  });
+  })
+    : {
+      worlds: [],
+      complete: false,
+      theoreticalCount: 0,
+      omittedCount: 0,
+      status: 'unbound_current_viewer_context'
+    };
   const evidenceRefs = [...new Set([
-    ...[controlledActor, ...opponents].flatMap(unit => unit.evidenceRefs),
+    ...[controlledActor, ...teammates, ...opponents].flatMap(unit => unit.evidenceRefs),
     ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
   ])].sort();
 
@@ -1329,7 +2820,11 @@ function buildOpponentRuntimeStateBelief({
       actorRef: perspectiveRef,
       actorId: expectedNativeActorId,
       side: viewerSide,
-      binding: 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
+      binding: currentViewerBindingVerified
+        ? 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
+        : 'unverified_caller_asserted_context_only',
+      bindingVerified: currentViewerBindingVerified,
+      decisionEligible: currentViewerBindingVerified
     },
     controlledActor,
     decisionCursor: observedDecisionCursor,
@@ -1338,19 +2833,26 @@ function buildOpponentRuntimeStateBelief({
     decisionPointIdentity: null,
     decisionPointReady: false,
     decisionPointReadinessReason: 'source_authenticated_exclusive_decision_cursor_producer_unavailable',
-    callerAssertedDecisionContext: normalizedCallerDecisionPointIdentity === null
+    callerAssertedDecisionContext: !currentViewerBindingVerified
       ? {
-        status: 'not_supplied',
-        knownness: 'unknown',
+        status: 'unbound_current_viewer_context',
+        knownness: 'current_viewer_identity_not_source_authenticated',
         decisionCursor: callerAssertedDecisionCursor,
         decisionPointIdentity: null
       }
-      : {
-        status: 'unverified_caller_asserted',
-        knownness: 'caller_asserted_not_source_authenticated',
-        decisionCursor: callerAssertedDecisionCursor,
-        decisionPointIdentity: normalizedCallerDecisionPointIdentity
-      },
+      : normalizedCallerDecisionPointIdentity === null
+        ? {
+          status: 'not_supplied',
+          knownness: 'unknown',
+          decisionCursor: callerAssertedDecisionCursor,
+          decisionPointIdentity: null
+        }
+        : {
+          status: 'unverified_caller_asserted',
+          knownness: 'caller_asserted_not_source_authenticated',
+          decisionCursor: callerAssertedDecisionCursor,
+          decisionPointIdentity: normalizedCallerDecisionPointIdentity
+        },
     sourceEvidence: {
       source: SOURCE,
       responseRef: 'live-response:' + String(matchId) + ':logs:'
@@ -1362,20 +2864,25 @@ function buildOpponentRuntimeStateBelief({
       evidenceRefs
     },
     coverage: {
+      currentViewerBindingVerified,
+      teammateCount: teammates.length,
       opponentCount: opponents.length,
+      supportedNativeRosterShape: rosterShape.supportedNativeShape,
       responseBatchContiguous: batchCursor.contiguous,
       responseBatchStatus: batchCursor.status,
-      observedExchangeCount: [controlledActor, ...opponents]
+      observedExchangeCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.exchangeObservations.length, 0),
-      decisionEligibleExchangeCount: [controlledActor, ...opponents]
+      decisionEligibleExchangeCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.decisionTimeExchangeObservations.length, 0),
       opponentsWithExchangeStats: opponents.filter(unit => unit.exchangeObservations.length > 0).length,
       opponentsWithDecisionTimeExchangeStats: opponents
         .filter(unit => unit.decisionTimeExchangeObservations.length > 0).length,
-      currentPrivateProfilesEstablished: [controlledActor, ...opponents]
+      currentPrivateProfilesEstablished: [controlledActor, ...teammates, ...opponents]
         .filter(unit => Object.values(unit.currentPrivateProfile.channels)
           .some(channel => channel.value !== null)).length,
       privateProfileRevisionKnown: false,
+      observedResourceTransitionCount: [controlledActor, ...teammates, ...opponents]
+        .reduce((sum, unit) => sum + unit.resourceTransitionObservations.length, 0),
       unobservedPrivateDimensionsPerOpponent: PRIVATE_UNOBSERVED_DIMENSIONS.length,
       worldCount: worldCoverage.worlds.length,
       theoreticalWorldCount: worldCoverage.theoreticalCount,
@@ -1383,6 +2890,7 @@ function buildOpponentRuntimeStateBelief({
       worldEnumerationStatus: worldCoverage.status,
       worldsOmitted: worldCoverage.omittedCount
     },
+    teammates,
     opponents,
     worlds: worldCoverage.worlds,
     worldCoverage: {
@@ -1394,6 +2902,7 @@ function buildOpponentRuntimeStateBelief({
       likelihoodsAssigned: false
     },
     authority: {
+      currentViewerTurnIdentityAuthenticated: currentViewerBindingVerified,
       opponentPrivateInventoryFetched: false,
       teammatePrivateInventoryFetched: false,
       publicWprSchemaModified: false,
@@ -1407,6 +2916,9 @@ function projectOpponentRuntimeStateFeatures(belief) {
       || !isRecord(belief.provider) || !isRecord(belief.decisionCursor)
       || !isRecord(belief.controlledActor) || !Array.isArray(belief.opponents)) {
     throw new TypeError('a versioned opponent runtime-state belief is required');
+  }
+  if (!isRecord(belief.perspective) || belief.perspective.bindingVerified !== true) {
+    throw new TypeError('public opponent features require a normalizer-bound current-viewer perspective');
   }
   const features = [];
   const actorRows = [
@@ -1545,7 +3057,8 @@ function projectOpponentRuntimeStateFeatures(belief) {
         actorRole,
         field: 'latent_profile.' + alternative.id,
         value: null,
-        knownness: alternative.kind === 'conditional_latest_exchange_profile'
+        knownness: ['conditional_latest_exchange_profile', 'conditional_exchange_snapshot_profile']
+          .includes(alternative.kind)
           ? 'conditional_hypothesis'
           : alternative.missingEngineFields?.length ? 'partial_current_profile_with_unknowns' : 'unknown',
         evidenceClass: alternative.evidenceClass,
@@ -1553,6 +3066,14 @@ function projectOpponentRuntimeStateFeatures(belief) {
         evidenceRefs: alternative.evidenceRefs,
         profileValues: alternative.profileValues,
         missingEngineFields: alternative.missingEngineFields,
+        alternativeKind: alternative.kind,
+        selectionBasis: alternative.selectionBasis || null,
+        compositeAcrossExchanges: alternative.compositeAcrossExchanges === true,
+        sourceEventChronologyAuthenticated: alternative.sourceEventChronologyAuthenticated === true,
+        decisionEligible: alternative.decisionEligible === true,
+        profileComplete: alternative.profileComplete,
+        engineRosterReady: alternative.engineRosterReady,
+        exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
         probability: null,
         probabilityStatus: 'uncalibrated_not_assigned'
       });

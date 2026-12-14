@@ -19,6 +19,7 @@ on:
       - 'tests/browser-shadow-host-smoke.cjs'
       - 'tests/ui-panel-smoke.cjs'
       - 'tests/userscript-shadow-build-smoke.cjs'
+      - 'tests/live-combat-stat-observation-r246-contract.cjs'
       - 'ui/**'
       - 'runtime/**'
   push:

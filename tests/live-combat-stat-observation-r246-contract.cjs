@@ -100,6 +100,290 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
+// Structural unit identity is also a descriptor-atomic source read. An own
+// getter is rejected without execution, so no untrusted value becomes an actor key.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  const getter = () => { getterCalls += 1; return 'forged-actor'; };
+  Object.defineProperty(raw, 'key', {
+    configurable: true, enumerable: true, get: getter
+  });
+  const before = Object.getOwnPropertyDescriptor(raw, 'key');
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_UNIT_KEY_INVALID');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(raw, 'key'), before);
+}
+
+// An inherited structural key is not actor identity. Prototype getters remain
+// inert and the roster row fails closed before any actor can be constructed.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  delete raw.key;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(raw));
+  Object.defineProperty(prototype, 'key', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 'inherited-forged-actor'; }
+  });
+  Object.setPrototypeOf(raw, prototype);
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_UNIT_KEY_INVALID');
+  assert.equal(getterCalls, 0);
+  assert.equal(Object.hasOwn(raw, 'key'), false);
+}
+
+// Proxy-backed roster rows are not trustworthy source objects. Descriptor
+// traps may be re-entrant, so the adapter rejects the row before emitting
+// identity or any field projection. No ordinary property getter is consulted.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let descriptorReads = 0;
+  let getterCalls = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (property === 'key') {
+        getterCalls += 1;
+        throw new Error('raw roster key getter path must not be used');
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'key') descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
+  assert.equal(getterCalls, 0);
+  assert.equal(raw.key, 'synthetic-actor');
+}
+
+// Own accessors are rejected before projection and are never invoked.
+{
+  const source = makePayload({});
+  const unit = source.teams.ally.players_by_num['1'];
+  const before = Object.getOwnPropertyDescriptor(unit, 'key');
+  let getterCalls = 0;
+  function capturedGetter() { getterCalls += 1; return 0; }
+  Object.defineProperty(unit, 'attack_core_effective', {
+    configurable: true, enumerable: true, get: capturedGetter
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID');
+  assert.equal(getterCalls, 0, 'the direct-stat getter must never execute');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(unit, 'key'), before);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(unit, 'attack_core_effective'),
+    { configurable: true, enumerable: true, get: capturedGetter, set: undefined });
+}
+
+// Captured object-valued public fields preserve empty/nonempty knownness.
+{
+  const source = makePayload({});
+  source.teams.ally.players_by_num['1'].advanced_resource = {};
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
+  assert.equal(actor.fieldStates.advancedResource, 'empty_object');
+  assert.deepEqual(actor.fields.advancedResource, {});
+}
+
+// Inherited public values remain unknown without invoking prototype getters.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(raw));
+  Object.defineProperty(prototype, 'role', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 'inherited-role'; }
+  });
+  Object.setPrototypeOf(raw, prototype);
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
+  assert.equal(getterCalls, 0);
+  assert.equal(actor.fieldStates.role, 'inherited');
+  assert.equal(Object.hasOwn(actor.fields, 'role'), false);
+}
+
+// An own public-field accessor fails the row closed, without invoking its getter.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(raw, 'hp', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 77; }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID');
+  assert.equal(getterCalls, 0);
+}
+
+// Proxy descriptors for public fields are rejected instead of being combined
+// with identity or other row fields from a different source revision.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  raw.hp = 77;
+  let descriptorReads = 0;
+  let getterCalls = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (property === 'hp' || property === 'tokens') {
+        getterCalls += 1;
+        throw new Error('public field getter path must not be used');
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'hp') descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
+  assert.equal(getterCalls, 0);
+}
+
+// Token value/knownness contracts remain covered by ordinary JSON data, while
+// a Proxy row containing the token field is rejected at the trust boundary.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  raw.tokens = 0;
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'tokens') descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
+}
+
+// Combat-stat values supplied by ordinary JSON remain exact data values. A
+// Proxy-backed version of the row is rejected before any partial projection.
+{
+  const source = makePayload({});
+  const row = source.teams.ally.players_by_num['1'];
+  row.attack_core_effective = 0;
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'attack_core_effective') descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
+}
+
+// A successful key descriptor trap may mutate HP before its descriptor is
+// requested. A Proxy row must be rejected, not emitted with a split-version map.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  Object.assign(raw, {
+    hp: 88, tokens: 0, tokens_max: 40, attack_core_effective: 135,
+    effects: [{ key: 'poison', kind: 'debuff', turns: 2 }]
+  });
+  let keyTrapRan = false;
+  let hpDescriptorValue;
+  let getterCalls = 0;
+  const tracked = ['key', 'hp', 'tokens', 'tokens_max', 'attack_core_effective', 'effects'];
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (tracked.includes(property)) {
+        getterCalls += 1;
+        throw new Error('roster getters must never be used');
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'key' && !keyTrapRan) {
+        keyTrapRan = true;
+        target.hp = 777;
+        target.tokens = 11;
+        target.tokens_max = 90;
+        target.attack_core_effective = 777;
+        target.effects[0].turns = 8;
+      }
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, property);
+      if (property === 'hp') hpDescriptorValue = descriptor.value;
+      return descriptor;
+    }
+  });
+
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(keyTrapRan, true, 'the key trap must execute during descriptor capture');
+  assert.equal(hpDescriptorValue, 777,
+    'the later HP descriptor must expose the key trap mutation');
+  assert.equal(getterCalls, 0);
+  assert.equal(raw.hp, 777);
+  assert.equal(raw.tokens, 11);
+  assert.equal(raw.tokens_max, 90);
+  assert.equal(raw.attack_core_effective, 777);
+  assert.equal(raw.effects[0].turns, 8);
+}
+
+// Descriptor reflection that throws while capturing actor identity fails
+// closed before any partial actor row can escape.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'key') throw new Error('hostile key descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_REFLECTION_INVALID');
+}
+
+// A descriptor trap that throws for a guaranteed own field is a reflection
+// failure (distinct from the later structured-clone Proxy rejection path).
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  raw.hp = 80;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'hp') throw new Error('hostile own HP descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_REFLECTION_INVALID');
+}
+
+// Missing, null, zero and malformed direct-stat values remain distinct.
+{
+  const source = makePayload({});
+  const ally = source.teams.ally.players_by_num['1'];
+  const enemy = source.teams.enemy.players_by_num['1'];
+  ally.attack_core_effective = 0;
+  enemy.attack_core_effective = null;
+  enemy.equipment_attack = '0';
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const rows = new Map(batch.rosterState.map(unit => [unit.unitKey, unit]));
+  assert.equal(rows.get('synthetic-actor').combatStatFieldStates.attack_core_effective, 'number_zero');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.attack_core_effective, 'null');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.equipment_attack, 'nonempty_string');
+  assert.equal(rows.get('synthetic-target').combatStatFieldStates.pet_defense_contribution, 'absent');
+}
+
 // Current roster token values retain match/cursor/turn/side context and
 // distinguish absent, null, explicit zero and positive values without
 // inferring token debits or gains between observations.
@@ -113,7 +397,7 @@ function makePayload(formula, kind = 'attack') {
   tokenPayload.teams.enemy.players_by_num['1'].tokens_max = '40';
 
   const tokenBatch = extractLiveCombatStatObservationsResearch246(tokenPayload);
-  assert.equal(tokenBatch.schemaVersion, '1.2.0');
+  assert.equal(tokenBatch.schemaVersion, '1.3.0');
   const byKey = new Map(tokenBatch.rosterState.map(unit => [unit.unitKey, unit]));
   const positive = byKey.get('synthetic-actor');
   assert.deepEqual({
@@ -174,6 +458,97 @@ function makePayload(formula, kind = 'attack') {
   ), true, 'every roster row retains same-response token field provenance');
 }
 
+// Current poison/bleed state is a same-response observation, not an inferred
+// default. Inherited values remain unknown and own data fields retain precision.
+{
+  const statusPayload = makePayload({});
+  const ally = statusPayload.teams.ally.players_by_num['1'];
+  Object.defineProperties(ally, {
+    poisonTurns: { value: 0, enumerable: true },
+    poisoned: { value: false, enumerable: true },
+    bleedStacks: { value: 2, enumerable: true },
+    bleedTurns: { value: 3, enumerable: true },
+    reviveShieldAmount: { value: 2.5, enumerable: true },
+    reviveShieldTurns: { value: 2, enumerable: true }
+  });
+
+  const enemy = statusPayload.teams.enemy.players_by_num['1'];
+  const prototype = Object.create(Object.getPrototypeOf(enemy));
+  let inheritedGetterCalls = 0;
+  Object.defineProperty(prototype, 'poisoned', {
+    configurable: true, enumerable: true,
+    get() { inheritedGetterCalls += 1; return true; }
+  });
+  Object.setPrototypeOf(enemy, prototype);
+  Object.defineProperty(enemy, 'bleedStacks', { value: '4', enumerable: true });
+  Object.defineProperty(enemy, 'reviveShieldAmount', { value: '4', enumerable: true });
+  Object.defineProperty(enemy, 'reviveShieldTurns', { value: 1.5, enumerable: true });
+
+  const batch = extractLiveCombatStatObservationsResearch246(statusPayload);
+  const byKey = new Map(batch.rosterState.map(row => [row.unitKey, row]));
+  const allyStatus = byKey.get('synthetic-actor').statusObservations;
+  assert.deepEqual(allyStatus.map(row => row.field), [
+    'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+    'reviveShieldAmount', 'reviveShieldTurns'
+  ]);
+  assert.deepEqual(allyStatus.map(row => row.value), [0, false, 2, 3, 2.5, 2]);
+  assert.deepEqual(allyStatus.map(row => row.knownness), [
+    'observed_numeric_zero', 'observed_boolean_false',
+    'observed_numeric_positive', 'observed_numeric_positive',
+    'observed_numeric_positive', 'observed_numeric_positive'
+  ]);
+  assert.ok(allyStatus.every(row => row.matchId === 90210
+    && row.turnNo === 17 && row.observedAtLogId === 1
+    && row.temporalScope === 'current_same_response_roster'
+    && row.evidenceClass === 'observed_context'));
+  const enemyStatus = byKey.get('synthetic-target').statusObservations;
+  const statusByField = new Map(enemyStatus.map(row => [row.field, row]));
+  assert.deepEqual(enemyStatus.map(row => row.sourceFieldState), [
+    'absent', 'inherited', 'nonempty_string', 'absent',
+    'nonempty_string', 'number_positive'
+  ]);
+  assert.equal(statusByField.get('poisonTurns').knownness, 'absent');
+  assert.equal(statusByField.get('poisoned').knownness, 'inherited');
+  assert.equal(statusByField.get('poisoned').value, null);
+  assert.equal(statusByField.get('bleedStacks').knownness, 'malformed_numeric_value');
+  assert.equal(statusByField.get('bleedStacks').value, null);
+  assert.equal(statusByField.get('reviveShieldAmount').knownness, 'malformed_numeric_value');
+  assert.equal(statusByField.get('reviveShieldAmount').value, null);
+  assert.equal(statusByField.get('reviveShieldTurns').knownness, 'malformed_nonnegative_safe_integer');
+  assert.equal(statusByField.get('reviveShieldTurns').value, null);
+  assert.equal(inheritedGetterCalls, 0,
+    'R246 must not invoke inherited status accessors');
+}
+
+// Own status accessors fail closed; their getters are never invoked.
+{
+  const source = makePayload({});
+  const enemy = source.teams.enemy.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(enemy, 'poisonTurns', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 8; }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID');
+  assert.equal(getterCalls, 0);
+}
+
+// A descriptor-denying Proxy cannot degrade a status field to an apparently
+// valid partial row; the entire row is rejected before any observation escapes.
+{
+  const reflectionPayload = makePayload({});
+  const raw = reflectionPayload.teams.enemy.players_by_num['1'];
+  reflectionPayload.teams.enemy.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'bleedTurns') throw new Error('synthetic descriptor denial');
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(reflectionPayload),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+}
+
 // Turn source evidence must remain an actual JSON number. Coercible
 // booleans/null/blank strings/arrays/objects are malformed turn state and
 // cannot become reconciliation authority.
@@ -202,6 +577,20 @@ formula.unmapped_synthetic_marker = 'retained-without-projection';
 const payload = makePayload(formula);
 const before = structuredClone(payload);
 const batch = extractLiveCombatStatObservationsResearch246(payload);
+assert.equal(Object.isFrozen(batch), true, 'the issued R246 batch is immutable');
+assert.equal(Object.isFrozen(batch.attackObservations), true, 'attack observation arrays are immutable');
+assert.equal(Object.isFrozen(batch.attackObservations[0].rawFormula), true,
+  'nested formula maps are immutable');
+assert.notStrictEqual(batch.logRows[0].rawDetailsSnapshot, payload.new_logs[0].details,
+  'raw event details are a detached snapshot, never a source-response alias');
+assert.equal(Object.isFrozen(batch.logRows[0].rawDetailsSnapshot), true,
+  'detached event details are immutable');
+assert.throws(() => { batch.rosterState[0].fields.hp.value = 999; },
+  TypeError, 'caller edits cannot rewrite an issued actor roster observation');
+assert.throws(() => { batch.attackObservations[0].rawFormula.attack_core_effective = 999; },
+  TypeError, 'caller edits cannot rewrite an issued attack formula');
+assert.throws(() => { batch.logRows[0].rawDetailsSnapshot.formula.attack_core_effective = 999; },
+  TypeError, 'caller edits cannot rewrite detached event/log details');
 assert.equal(batch.attackObservations.length, 1);
 const [observation] = batch.attackObservations;
 assert.equal(observation.observationKind, 'attack_exchange_formula_snapshot');
@@ -288,7 +677,7 @@ for (const entry of supportFollowupCases) {
     entry.present ? typeof entry.value : 'undefined',
     entry.label + ' projected JavaScript type');
 
-  const rawSkill = result.logRows[0].rawDetails.skill;
+  const rawSkill = result.logRows[0].rawDetailsSnapshot.skill;
   assert.equal(Object.prototype.hasOwnProperty.call(rawSkill, 'is_support_followup'), entry.present,
     entry.label + ' raw-details own-property presence');
   if (entry.present) {
@@ -347,7 +736,7 @@ const nonAttackStageBatch = extractLiveCombatStatObservationsResearch246(
   makePayload(stageSnapshotFormula, 'status')
 );
 assert.equal(nonAttackStageBatch.attackObservations.length, 0);
-assert.deepEqual(nonAttackStageBatch.logRows[0].rawDetails.formula, stageSnapshotFormula,
+assert.deepEqual(nonAttackStageBatch.logRows[0].rawDetailsSnapshot.formula, stageSnapshotFormula,
   'non-attack stage formulas remain generic event observations');
 
 const nonAttackBatch = extractLiveCombatStatObservationsResearch246(makePayload(formula, 'status'));
