@@ -8006,6 +8006,192 @@ async function main() {
     assert.equal(submitCalls, 0);
   }
 
+  // Judgment Seal has two separate same-response evidence shapes:
+  // a typed status-event row with event duration, and an attack/skill row
+  // that is only candidate application evidence. Neither is a remaining clock.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-judgment-seal-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    payload.last_log_id = 14;
+    payload.new_logs = [
+      {
+        id: 13,
+        datetime: 'private-judgment-seal-status-datetime',
+        content: 'private-judgment-seal-status-content',
+        details: {
+          kind: 'status',
+          actor: { key: 'ally:1', side: 'ally', name: 'PRIVATE_SEAL_APPLIER' },
+          target: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_SEAL_STATUS_RECIPIENT' },
+          formula: {
+            effect: 'Judgment Seal',
+            duration_full_turns: 1,
+            privateStatusFormulaField: 'PRIVATE_SEAL_STATUS_FORMULA'
+          }
+        }
+      },
+      {
+        id: 14,
+        datetime: 'private-judgment-seal-attack-datetime',
+        content: 'private-judgment-seal-attack-content',
+        details: {
+          kind: 'attack',
+          actor: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_SEAL_ATTACKER' },
+          target: { key: 'ally:1', side: 'ally', name: 'PRIVATE_SEAL_ATTACK_TARGET' },
+          skill: { name: 'Judgment Seal', id: 'private-skill-id' },
+          formula: {
+            damage: 7,
+            duration_full_turns: 1,
+            privateAttackFormulaField: 'PRIVATE_SEAL_ATTACK_FORMULA'
+          }
+        }
+      }
+    ];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    let capturedSealEventEvidence = null;
+    let capturedSealHypothesisSet = null;
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 14,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      hypothesisAnalysisProvider(options) {
+        hypothesisCalls += 1;
+        capturedSealEventEvidence = options.eventEvidence;
+        capturedSealHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
+        return capturedSealHypothesisSet;
+      },
+      hypothesisChooseMove({ legalActions }) {
+        return {
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: 1 - index
+          }))
+        };
+      },
+      hypothesisScoreBasis: 'test_judgment_seal_source_death_unresolved',
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1);
+    const statusEvent = capturedSealEventEvidence?.effectObservations?.find(row => row.logId === 13);
+    assert.ok(statusEvent,
+      'the R246 Judgment Seal status event must survive the R245 sanitized projection');
+    assert.equal(statusEvent.effect, 'Judgment Seal');
+    assert.equal(statusEvent.source, 'pvp_battle_state.php');
+    assert.equal(statusEvent.kind, 'status');
+    assert.equal(statusEvent.matchId, 7001);
+    assert.equal(statusEvent.logId, 13);
+    assert.deepEqual(statusEvent.actor, { key: 'ally:1', side: 'ally' });
+    assert.deepEqual(statusEvent.target, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(statusEvent.effectSource, {
+      status: 'single_field',
+      field: 'effect',
+      fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    });
+    assert.equal(statusEvent.durationFullTurns, 1,
+      'positive event duration is preserved as an observation, not a remaining-turn clock');
+    assert.deepEqual(statusEvent.durationFullTurnsSource, {
+      status: 'single_field',
+      field: 'duration_full_turns',
+      fieldState: 'number_positive',
+      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'absent' }
+    });
+    assert.equal(statusEvent.temporalScope,
+      'event_application_or_refresh_requires_lifecycle_reducer');
+    const attackEvent = capturedSealEventEvidence?.attackObservations?.find(row => row.logId === 14);
+    assert.ok(attackEvent,
+      'the R246 Judgment Seal attack observation must survive the R245 sanitized projection');
+    assert.equal(attackEvent.source, 'pvp_battle_state.php');
+    assert.equal(attackEvent.matchId, 7001);
+    assert.equal(attackEvent.observationKind, 'attack_exchange_formula_snapshot');
+    assert.deepEqual(attackEvent.actor, { key: 'enemy:1', side: 'enemy' });
+    assert.deepEqual(attackEvent.target, { key: 'ally:1', side: 'ally' });
+    assert.deepEqual(attackEvent.skill, { name: 'Judgment Seal' });
+    assert.equal(attackEvent.logId, 14);
+    assert.equal(attackEvent.temporalScope, 'this_exchange_only');
+    assert.equal(attackEvent.durationFullTurns, 1);
+    assert.deepEqual(attackEvent.durationFullTurnsSource, {
+      status: 'single_field',
+      field: 'duration_full_turns',
+      fieldState: 'number_positive',
+      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'unavailable' }
+    });
+    assert.equal(capturedSealEventEvidence.effectObservations.some(row =>
+      row.effect === 'Judgment Seal'), true,
+    'the status-event identity remains distinct from the attack/skill identity');
+    for (const secret of [
+      'PRIVATE_SEAL_APPLIER', 'PRIVATE_SEAL_STATUS_RECIPIENT',
+      'PRIVATE_SEAL_STATUS_FORMULA', 'PRIVATE_SEAL_ATTACKER',
+      'PRIVATE_SEAL_ATTACK_TARGET', 'PRIVATE_SEAL_ATTACK_FORMULA',
+      'private-skill-id', 'private-judgment-seal-status-content',
+      'private-judgment-seal-status-datetime', 'private-judgment-seal-attack-content',
+      'private-judgment-seal-attack-datetime'
+    ]) {
+      assert.equal(JSON.stringify({ statusEvent, attackEvent }).includes(secret), false,
+        'Judgment Seal evidence must not retain private value ' + secret);
+    }
+    const unmodeled = capturedSealHypothesisSet.coverage.unmodeledMechanics;
+    const statusDisposition = unmodeled.find(row => row.recipientId === 'game-client:enemy:1');
+    assert.ok(statusDisposition);
+    assert.deepEqual([
+      statusDisposition.mechanic, statusDisposition.sourceActorId, statusDisposition.disposition,
+      statusDisposition.eventLogIds, statusDisposition.evidenceRefs
+    ], [
+      'Judgment Seal', 'game-client:ally:1', 'application_and_source_owned_clock_unresolved',
+      [13], ['live-response:7001:log:13']
+    ]);
+    const attackDisposition = unmodeled.find(row => row.recipientId === 'game-client:ally:1');
+    assert.ok(attackDisposition);
+    assert.deepEqual([
+      attackDisposition.mechanic, attackDisposition.sourceActorId, attackDisposition.disposition,
+      attackDisposition.eventLogIds, attackDisposition.evidenceRefs
+    ], [
+      'Judgment Seal', 'game-client:enemy:1', 'application_and_source_owned_clock_unresolved',
+      [14], ['live-response:7001:log:14']
+    ], 'an attack/skill row remains candidate application evidence, not proof the modifier landed');
+    assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 0);
+    assert.equal(capturedSealHypothesisSet.coverage.generatedScenarioCount, 1);
+    assert.equal(capturedSealHypothesisSet.coverage.mechanicCoverageComplete, false);
+    assert.equal(capturedSealHypothesisSet.scenarios[0].hypothesisTrace.length, 0);
+    assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
+      capturedSealHypothesisSet.coverage.unmodeledMechanics);
+    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.status,
+      'baseline_diagnostic_only_unmodeled_mechanics');
+    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(result.submission.status, 'disabled');
+    assert.equal(submitCalls, 0);
+  }
+
 
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }

@@ -34,6 +34,12 @@ Treat this as a source-contract record to be rechecked against the supplied clie
 - Public roster observations, aggregate shield display and effect labels may be useful inputs, but they do not automatically supply owner/layer/scheduler/expiry state.
 - Preserve exact field presence and type. In particular, client fallbacks such as `value || 0` must retain a fallback-applied marker and must not be reclassified as an observed zero.
 
+## Actor-specific runtime values and model features
+
+Numeric formulas, modifiers, equipment and pet values can be actor/loadout/event-specific; they are not global defaults. Resolve a directly exposed value from the exact same-response runtime field when present. A `new_logs[].details.formula` value is scoped to its exact exchange and must not be promoted into persistent actor stats without a newer source or explicit state rule. Otherwise reconstruct only from that same actor's current, same-match equipment/pet/level/skill/passive state and a supported formula; preserve exact operand provenance and recompute on state revisions. Never borrow another actor's value or collapse unresolved into zero. The full source-order, identity, chronology, privacy and testing contract is in [Actor-specific runtime value and model-feature contract](ACTOR_RUNTIME_VALUE_AND_MODEL_FEATURE_CONTRACT.md).
+
+The existing public WPR and strategic-value feature schemas remain public-only. Do not inject actor-private stats, equipment or pet inventories into those frozen schemas. Any supported actor-specific values needed by a model require a separate versioned feature/provider contract, decision-time alignment, explicit knownness/provenance and matching training/inference identities; post-decision formula outputs must not leak into that decision's inputs.
+
 ## Turn, leadership, autoplay and timeout behavior
 
 The owner reports that the current game client supports role-aware controls:
