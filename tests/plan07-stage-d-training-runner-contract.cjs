@@ -603,7 +603,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
   });
   const descriptorOnlyProvider = Runner.createCoverageBoundLegalActionsProvider(
     () => resultWithGetTrap,
-    { supportedSkillNamesByClass: allowlistWithGetTrap }
+    { supportedSkillNamesByClass: { Cleric: allowlistWithGetTrap } }
   );
   assert.strictEqual(descriptorOnlyProvider(roster, 'cleric-1', context), resultWithGetTrap,
     'own descriptors preserve a valid proxied allowlist and provider result without ordinary reads');
