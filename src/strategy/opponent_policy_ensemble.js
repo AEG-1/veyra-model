@@ -326,6 +326,67 @@ function r378RequiredSafeInteger(value, label, minimum = 0) {
   return value;
 }
 
+function normalizeR378TargetObservation(value, row, index) {
+  if (value == null) return null;
+  const label = 'traceRows[' + index + '].targetObservation';
+  const snapshot = snapshotR378PlainData(value, label);
+  const requiredKeys = ['candidateSetSha256', 'candidates', 'schema', 'targetKey'];
+  if (!isRecord(snapshot) || Object.keys(snapshot).sort().join('|')
+      !== requiredKeys.sort().join('|')
+      || snapshot.schema !== 'veyra.r378.observed_target_decision.v1') {
+    throw r378Error('R378_OBSERVED_TARGET_OBSERVATION_INVALID',
+      label + ' must match the exact versioned target-decision shape');
+  }
+  if (!['atk', 'attack'].includes(String(row.kind).toLowerCase())) {
+    throw r378Error('R378_OBSERVED_TARGET_OBSERVATION_INVALID',
+      label + ' is permitted only on an observed attack action');
+  }
+  if (!Array.isArray(snapshot.candidates)
+      || snapshot.candidates.length < 2 || snapshot.candidates.length > 32) {
+    throw r378Error('R378_OBSERVED_TARGET_CANDIDATES_INVALID',
+      label + '.candidates must contain between two and 32 decision-time target alternatives');
+  }
+  const candidates = snapshot.candidates.map((candidate, candidateIndex) => {
+    const candidateLabel = label + '.candidates[' + candidateIndex + ']';
+    if (!isRecord(candidate)
+        || Object.keys(candidate).sort().join('|') !== ['hp', 'key', 'role', 'slot'].sort().join('|')) {
+      throw r378Error('R378_OBSERVED_TARGET_CANDIDATES_INVALID',
+        candidateLabel + ' must contain exactly key, hp, slot and role');
+    }
+    const key = r378RequiredText(candidate.key, candidateLabel + '.key');
+    if (key.length > 256 || typeof candidate.hp !== 'number'
+        || !Number.isFinite(candidate.hp) || candidate.hp < 0
+        || !Number.isSafeInteger(candidate.slot) || candidate.slot < 1 || candidate.slot > 5
+        || typeof candidate.role !== 'string') {
+      throw r378Error('R378_OBSERVED_TARGET_CANDIDATES_INVALID',
+        candidateLabel + ' contains an invalid key, HP, slot or role');
+    }
+    return { key, hp: candidate.hp, slot: candidate.slot, role: candidate.role };
+  });
+  if (new Set(candidates.map(candidate => candidate.key)).size !== candidates.length) {
+    throw r378Error('R378_OBSERVED_TARGET_CANDIDATES_INVALID',
+      label + '.candidates contains duplicate target keys');
+  }
+  const targetKey = r378RequiredText(snapshot.targetKey, label + '.targetKey');
+  const targetId = r378RequiredText(row.targetId, 'traceRows[' + index + '].targetId');
+  if (targetId !== targetKey || !candidates.some(candidate => candidate.key === targetKey)) {
+    throw r378Error('R378_OBSERVED_TARGET_ACTION_BINDING_MISMATCH',
+      label + ' must identify the target selected by the same observed action');
+  }
+  const candidateSetSha256 = requiredDigest(snapshot.candidateSetSha256,
+    label + '.candidateSetSha256');
+  if (candidateSetSha256 !== R173.hashJson(candidates)) {
+    throw r378Error('R378_OBSERVED_TARGET_CANDIDATE_SET_DIGEST_MISMATCH',
+      label + ' candidate-set digest does not match the normalized decision-time target alternatives');
+  }
+  return {
+    schema: snapshot.schema,
+    candidateSetSha256,
+    candidates,
+    targetKey
+  };
+}
+
 function normalizeR378ObservedTraceRows(value) {
   const rows = snapshotR378PlainData(value, 'traceRows');
   if (!Array.isArray(rows) || rows.length < 2 || rows.length > 10000) {
@@ -336,7 +397,8 @@ function normalizeR378ObservedTraceRows(value) {
     'actionAutoFlag', 'explicitTimeoutMessage', 'controllerEvidence',
     'matchId', 'actorId', 'timeoutActorId', 'turnNo', 'timeoutTurnNo',
     'timeoutLogId', 'logId', 'timestamp', 'actorClass', 'mode',
-    'skillName', 'tokensBefore', 'resourceBefore', 'resourceMax', 'kind'
+    'skillName', 'tokensBefore', 'resourceBefore', 'resourceMax', 'kind',
+    'targetId', 'targetObservation'
   ]);
   const normalized = rows.map((row, index) => {
     if (!isRecord(row) || Object.keys(row).some(key => !allowedKeys.has(key))) {
@@ -408,7 +470,12 @@ function normalizeR378ObservedTraceRows(value) {
       tokensBefore: row.tokensBefore,
       resourceBefore: row.resourceBefore,
       resourceMax: row.resourceMax,
-      kind
+      kind,
+      ...(row.targetId !== undefined ? { targetId: r378RequiredText(row.targetId,
+        'traceRows[' + index + '].targetId') } : {}),
+      ...(row.targetObservation !== undefined
+        ? { targetObservation: normalizeR378TargetObservation(row.targetObservation, row, index) }
+        : {})
     };
   });
   return normalized;
