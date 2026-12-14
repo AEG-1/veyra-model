@@ -184,7 +184,7 @@ const initialRoot = Object.freeze({
   rawRoster: structuredClone(rawRoster),
   receipt: rootReceipt,
   rootClusterReceipt: rootCluster,
-  units: rawRoster.map(unit => api.effects.makeCombatant(structuredClone(unit)))
+  units: rawRoster.map(unit => SourceEffects.makeCombatant(structuredClone(unit)))
 });
 const initialRootSnapshot = structuredClone({
   rawRoster: initialRoot.rawRoster,
@@ -224,6 +224,26 @@ const unknownBaseline = Object.freeze({
 assert.equal(unknownBaseline.sourceOwnedLifecycleObservation, null);
 assert.equal(unknownBaseline.actionScores, null);
 assert.equal(unknownBaseline.ranking, null);
+
+function rebrandHypothesisWorld(world, detachedUnits) {
+  world.units = SourceEffects.cloneAegisEngineOwnedCombatants(detachedUnits);
+  world.byId = new Map(world.units.map(unit => [String(unit.id), unit]));
+  world.protector = world.byId.get(PROTECTOR);
+  world.recipient = world.byId.get(RECIPIENT);
+  world.foreignProtector = world.byId.get(FOREIGN_PROTECTOR);
+  world.enemyOne = world.byId.get(ENEMY_ONE);
+  world.enemyTwo = world.byId.get(ENEMY_TWO);
+  world.incomingEnemy = world.byId.get(INCOMING_ENEMY);
+  return world;
+}
+
+function replaceWorldLedgerHypothesis(world, recipientId, links) {
+  const detached = world.units.map(unit => structuredClone(unit));
+  const recipient = detached.find(unit => String(unit.id) === String(recipientId));
+  if (!recipient) throw new Error('Ledger hypothesis requires a named recipient');
+  recipient.aegisProtections = links.map(link => ({ ...link }));
+  return rebrandHypothesisWorld(world, detached);
+}
 
 function cloneWorld(worldId) {
   const units = SourceEffects.cloneAegisEngineOwnedCombatants(initialRoot.units);
@@ -479,15 +499,9 @@ for (const overlap of ['missing_poison', 'malformed_poison', 'conflicting_poison
 }
 
 function advanceRecipientOwnedActionHypothesis(world, recipientId) {
-  const expired = [];
-  // This is an offline alternative clock, not an Engine state mutation.
-  // Stage a detached hypothesis roster, apply its recipient-owned counter,
-  // then re-admit the complete roster through the private Engine snapshot
-  // constructor so the following Engine transition receives branded,
-  // immutable ledger snapshots.
-  const detached = world.units.map(unit => structuredClone(unit));
-  const recipient = detached.find(unit => String(unit.id) === String(recipientId));
+  const recipient = world.byId.get(String(recipientId));
   if (!recipient) throw new Error('Recipient-owned clock hypothesis requires a named recipient');
+  const expired = [];
   const nextLinks = [];
   for (const link of recipient.aegisProtections) {
     const next = { ...link };
@@ -502,15 +516,7 @@ function advanceRecipientOwnedActionHypothesis(world, recipientId) {
     }
     if (next.actionsRemaining > 0) nextLinks.push(next);
   }
-  recipient.aegisProtections = nextLinks;
-  world.units = SourceEffects.cloneAegisEngineOwnedCombatants(detached);
-  world.byId = new Map(world.units.map(unit => [String(unit.id), unit]));
-  world.protector = world.byId.get(PROTECTOR);
-  world.recipient = world.byId.get(RECIPIENT);
-  world.foreignProtector = world.byId.get(FOREIGN_PROTECTOR);
-  world.enemyOne = world.byId.get(ENEMY_ONE);
-  world.enemyTwo = world.byId.get(ENEMY_TWO);
-  world.incomingEnemy = world.byId.get(INCOMING_ENEMY);
+  replaceWorldLedgerHypothesis(world, recipientId, nextLinks);
   return expired;
 }
 
@@ -776,8 +782,8 @@ function runForeignPolicy(policy) {
   } else if (policy === 'replace') {
     // Local policy alternative: replace B's active link with the one owned by
     // A before computing post-policy targetability or comparing candidate actions.
-    policyWorld.recipient.aegisProtections = [];
-    api.effects.validateAegisProtectionState(policyWorld.recipient);
+    replaceWorldLedgerHypothesis(policyWorld, policyWorld.recipient.id, []);
+    SourceEffects.validateAegisProtectionState(policyWorld.recipient);
     SourceEffects.applyAegisProtection(policyWorld.recipient, policyWorld.protector, {
       sacredOathExtended: false
     });
@@ -785,13 +791,16 @@ function runForeignPolicy(policy) {
   } else if (policy === 'coexist') {
     // Local alternative ledger is structurally valid, but both R448 target
     // selection and the Engine incoming-damage path remain unresolved.
-    policyWorld.recipient.aegisProtections.push({
-      protectorId: String(policyWorld.protector.id),
-      actionsRemaining: 1,
-      sacredOathExtended: false,
-      source: AEGIS
-    });
-    api.effects.validateAegisProtectionState(policyWorld.recipient);
+    replaceWorldLedgerHypothesis(policyWorld, policyWorld.recipient.id, [
+      ...policyWorld.recipient.aegisProtections.map(link => ({ ...link })),
+      {
+        protectorId: String(policyWorld.protector.id),
+        actionsRemaining: 1,
+        sacredOathExtended: false,
+        source: AEGIS
+      }
+    ]);
+    SourceEffects.validateAegisProtectionState(policyWorld.recipient);
     sourceDisposition = 'local_hypothesis_appends_distinct_active_protector_link';
   } else {
     throw new TypeError('Unknown foreign-protector policy');
@@ -875,11 +884,11 @@ assert.equal(foreignByPolicy.coexist.scoreStatus, 'not_scored_ambiguous_redirect
 // client's hidden shield/pierce or overkill policy.
 function makeRedirectPair({ recipientHp = 40, protectorHp = 40, recipientShield = 2, protectorShield = 3 } = {}) {
   return {
-    recipient: api.effects.makeCombatant({
+    recipient: SourceEffects.makeCombatant({
       id: 'redirect-recipient', side: 'ally', maxHP: 100,
       hp: recipientHp, shield: recipientShield, resource: 0, resourceMax: 100
     }),
-    protector: api.effects.makeCombatant({
+    protector: SourceEffects.makeCombatant({
       id: 'redirect-protector', side: 'ally', maxHP: 100,
       hp: protectorHp, shield: protectorShield, resource: 0, resourceMax: 100
     })
@@ -887,7 +896,7 @@ function makeRedirectPair({ recipientHp = 40, protectorHp = 40, recipientShield 
 }
 
 const nonPiercingPair = makeRedirectPair();
-const nonPiercingRedirect = api.effects.applyAegisInterventionRedirect(
+const nonPiercingRedirect = SourceEffects.applyAegisInterventionRedirect(
   nonPiercingPair.recipient, nonPiercingPair.protector, 11
 );
 assert.equal(nonPiercingRedirect.splitPolicy, 'recipient_floor_protector_remainder');
@@ -905,7 +914,7 @@ assert.equal(nonPiercingPair.protector.hp, 37);
 assert.equal(nonPiercingRedirect.reconciled, true);
 
 const piercingPair = makeRedirectPair();
-const piercingRedirect = api.effects.applyAegisInterventionRedirect(
+const piercingRedirect = SourceEffects.applyAegisInterventionRedirect(
   piercingPair.recipient, piercingPair.protector, 11,
   { ignoreRecipientShield: true }
 );
@@ -925,7 +934,7 @@ assert.equal(piercingRedirect.blockedTotal + piercingRedirect.dealtTotal, 11);
 function assertAegisOverkillFailsAtomically(pair, label) {
   const before = structuredClone(pair);
   assert.throws(
-    () => api.effects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 11),
+    () => SourceEffects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 11),
     error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
     label + ': the current helper refuses an overkill share'
   );
@@ -952,7 +961,7 @@ Object.defineProperty(malformedPierceOptions, 'ignoreRecipientShield', {
 const malformedPiercePair = makeRedirectPair();
 const malformedPierceBefore = structuredClone(malformedPiercePair);
 assert.throws(
-  () => api.effects.applyAegisInterventionRedirect(
+  () => SourceEffects.applyAegisInterventionRedirect(
     malformedPiercePair.recipient, malformedPiercePair.protector, 11, malformedPierceOptions
   ),
   error => error?.code === 'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
@@ -1003,7 +1012,7 @@ function evaluateDeadProtectorReviveWorld(policy) {
     sacredOathExtended: false
   });
   assert.equal(applied.actionsRemaining, 1);
-  api.effects.applyDamage(world.protector, world.protector.hp, {
+  SourceEffects.applyDamage(world.protector, world.protector.hp, {
     source: 'R639 synthetic defeat', tag: 'protector_defeat'
   });
   assert.equal(world.protector.alive, false);
@@ -1013,7 +1022,7 @@ function evaluateDeadProtectorReviveWorld(policy) {
   if (policy === 'cleanup_on_defeat') {
     // Local alternative only: a hypothetical source-owned death cleanup removes
     // the link before the next incoming action.
-    world.recipient.aegisProtections = [];
+    replaceWorldLedgerHypothesis(world, world.recipient.id, []);
   } else if (policy !== 'retain_through_defeat') {
     throw new TypeError('Unknown dead-protector policy');
   }
@@ -1033,7 +1042,7 @@ function evaluateDeadProtectorReviveWorld(policy) {
       'the local cleanup alternative has no remaining link for the Engine to classify');
   }
 
-  const reviveResult = api.effects.reviveUnit(world.protector, {
+  const reviveResult = SourceEffects.reviveUnit(world.protector, {
     hpRate: 0.50,
     shieldRate: 0
   });
