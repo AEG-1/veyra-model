@@ -272,6 +272,6 @@ assert.notEqual(
 
 process.stdout.write(
   'R824 maintained Engine integration passed: two opponent-state worlds × two stateful R376 response policies, '
-  + 'three independently verified root candidates retained, and multi-turn terminal continuations recorded. '
+  + 'three provider-emitted synthetic root target candidates retained, and multi-turn terminal continuations recorded. '
   + 'Synthetic mechanics/inventory only; no WPR qualification or live action authority.\n'
 );
