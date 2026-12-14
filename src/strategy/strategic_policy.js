@@ -2003,8 +2003,8 @@ function chooseStrategicMove({
     if (!a.rankingEligible) return a._sourceCandidateIndex - b._sourceCandidateIndex;
     return b.decisionScore - a.decisionScore;
   });
-  const chosen = reports.find(report => report.rankingEligible) || null;
   const hasExcluded = reports.some(report => !report.rankingEligible);
+  const chosen = hasExcluded ? null : (reports.find(report => report.rankingEligible) || null);
   return {
     task: 'strategic_move_selection',
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
@@ -2043,9 +2043,8 @@ function chooseStrategicMove({
       interpretation: 'Caller-supplied actor order and legal-action provider; no hidden turn scheduler is assumed.'
     } : { status: 'not_requested' }),
     rankedActions: reports,
-    selectionStatus: chosen
-      ? (hasExcluded ? 'ranked_with_unresolved_candidate_exclusions' : 'ranked')
-      : 'abstained_unresolved_proc_outcomes',
+    selectionStatus: hasExcluded || !chosen
+      ? 'abstained_unresolved_proc_outcomes' : 'ranked',
     chosenAction: chosen?.action ?? null,
     chosenScore: chosen?.decisionScore ?? null,
     chosenDecisionBasis: chosen?.decisionBasis ?? 'unresolved_proc_outcome_abstention'
