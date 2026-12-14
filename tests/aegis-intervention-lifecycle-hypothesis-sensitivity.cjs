@@ -7,7 +7,9 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 // The R501 receipt and Engine use the maintained modular source resolver.
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Engine = require('../src/core/engine.js');
-const SourceEffects = require('../src/core/effects.js');
+const SourceEffects = global.__require('src/core/effects.js');
+const NativeTransition = global.__require('src/core/native_transition.js');
+const { RandomStream } = global.__require('src/core/random_triggers.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
 
@@ -67,6 +69,7 @@ function makeRawRoster(variation = 0) {
       defenseEquipment: 0,
       petAttackContribution: 0,
       petDefenseContribution: 0,
+      petDefenseRaw: 0, // Explicit synthetic no-pet-defense input for strict Native combat validation.
       critChance: null,
       retaliationCritChance: null,
       evadeChance: 0,
@@ -99,6 +102,7 @@ function makeRawRoster(variation = 0) {
       defenseEquipment: 0,
       petAttackContribution: 0,
       petDefenseContribution: 0,
+      petDefenseRaw: 0, // Explicit synthetic no-pet-defense input for strict Native combat validation.
       critChance: null,
       retaliationCritChance: null,
       evadeChance: 0,
@@ -184,7 +188,7 @@ const initialRoot = Object.freeze({
   rawRoster: structuredClone(rawRoster),
   receipt: rootReceipt,
   rootClusterReceipt: rootCluster,
-  units: rawRoster.map(unit => api.effects.makeCombatant(structuredClone(unit)))
+  units: rawRoster.map(unit => SourceEffects.makeCombatant(structuredClone(unit)))
 });
 const initialRootSnapshot = structuredClone({
   rawRoster: initialRoot.rawRoster,
@@ -225,8 +229,28 @@ assert.equal(unknownBaseline.sourceOwnedLifecycleObservation, null);
 assert.equal(unknownBaseline.actionScores, null);
 assert.equal(unknownBaseline.ranking, null);
 
+function rebrandHypothesisWorld(world, detachedUnits) {
+  world.units = SourceEffects.cloneAegisEngineOwnedCombatants(detachedUnits);
+  world.byId = new Map(world.units.map(unit => [String(unit.id), unit]));
+  world.protector = world.byId.get(PROTECTOR);
+  world.recipient = world.byId.get(RECIPIENT);
+  world.foreignProtector = world.byId.get(FOREIGN_PROTECTOR);
+  world.enemyOne = world.byId.get(ENEMY_ONE);
+  world.enemyTwo = world.byId.get(ENEMY_TWO);
+  world.incomingEnemy = world.byId.get(INCOMING_ENEMY);
+  return world;
+}
+
+function replaceWorldLedgerHypothesis(world, recipientId, links) {
+  const detached = world.units.map(unit => structuredClone(unit));
+  const recipient = detached.find(unit => String(unit.id) === String(recipientId));
+  if (!recipient) throw new Error('Ledger hypothesis requires a named recipient');
+  recipient.aegisProtections = links.map(link => ({ ...link }));
+  return rebrandHypothesisWorld(world, detached);
+}
+
 function cloneWorld(worldId) {
-  const units = structuredClone(initialRoot.units);
+  const units = SourceEffects.cloneAegisEngineOwnedCombatants(initialRoot.units);
   const byId = new Map(units.map(unit => [String(unit.id), unit]));
   return {
     worldId,
@@ -263,8 +287,188 @@ function resolveAegisCast(world) {
   });
 }
 
+{
+  // structuredClone normalizes property descriptors. The old Engine preview
+  // therefore accepted this later read-only destination, wrote the first
+  // recipient, then failed while writing the second after the exchange.
+  const world = cloneWorld('aegis-readonly-later-recipient-preflight');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  const originalLaterLedger = laterRecipient.aegisProtections;
+  Object.defineProperty(laterRecipient, 'aegisProtections', {
+    value: originalLaterLedger, enumerable: true, configurable: false, writable: false
+  });
+  const before = structuredClone(world.units);
+  assert.throws(
+    () => resolveEngineAction(world, world.protector, world.enemyOne, AEGIS, {
+      turnBonus: aegisAction.turnBonus,
+      resourceTransition: structuredClone(aegisAction.resourceTransition),
+      riderOutcomes: { aegisProtection: { recipientIds: [firstRecipient.id, laterRecipient.id] } }
+    }),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.recipientId === String(laterRecipient.id),
+    'the original later recipient write destination must be preflighted before the exchange'
+  );
+  assert.deepEqual(world.units, before,
+    'a rejected later recipient must leave the first recipient, protector and target unchanged');
+  assert.deepEqual(firstRecipient.aegisProtections, [],
+    'the first recipient must not retain a partial protection grant');
+  assert.deepEqual(laterRecipient.aegisProtections, []);
+  assert.equal(Object.getOwnPropertyDescriptor(laterRecipient, 'aegisProtections').writable, false);
+}
+
+{
+  // Aegis commit participants must be Engine-owned non-Proxy combatants.
+  // A later Proxy cannot enter the staged batch and execute a reflection
+  // callback after an earlier recipient has passed commit validation.
+  const world = cloneWorld('aegis-batch-commit-rejects-proxy-participant');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterTarget = world.byId.get('ally-5');
+  const beforeFirst = structuredClone(firstRecipient.aegisProtections);
+  const beforeLater = structuredClone(laterTarget.aegisProtections);
+  let laterDescriptorTrapCalls = 0;
+  const laterProxy = new Proxy(laterTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'aegisProtections') {
+        laterDescriptorTrapCalls += 1;
+        firstRecipient.aegisProtections = [{
+          protectorId: 'concurrent-owner',
+          actionsRemaining: 2,
+          sacredOathExtended: false,
+          source: AEGIS
+        }];
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => SourceEffects.prepareAegisProtectionBatch(
+    [firstRecipient, laterProxy], world.protector, { sacredOathExtended: false }
+  ), error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+  'a Proxy recipient cannot participate in an Aegis multi-recipient transaction');
+  assert.equal(laterDescriptorTrapCalls, 0,
+    'the untrusted later Proxy is rejected before its ledger descriptor callback can execute');
+  assert.deepEqual(firstRecipient.aegisProtections, beforeFirst,
+    'rejecting the later Proxy leaves the earlier recipient ledger untouched');
+  assert.deepEqual(laterTarget.aegisProtections, beforeLater,
+    'rejecting the later Proxy leaves its target ledger untouched');
+
+  const getterWorld = cloneWorld('aegis-batch-commit-rejects-accessor-participant');
+  const accessorRecipient = getterWorld.byId.get('ally-5');
+  let identityGetterCalls = 0;
+  Object.defineProperty(accessorRecipient, 'id', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      identityGetterCalls += 1;
+      return 'aegis-accessor-recipient';
+    }
+  });
+  assert.throws(() => SourceEffects.prepareAegisProtectionBatch(
+    [getterWorld.byId.get('ally-4'), accessorRecipient],
+    getterWorld.protector,
+    { sacredOathExtended: false }
+  ), error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+  'a later accessor-bearing object must not enter the Aegis transaction');
+  assert.equal(identityGetterCalls, 0,
+    'participant admission uses own descriptors and never invokes identity accessors');
+}
+
+{
+  // A prepared batch may be held while other event work runs. If a later
+  // recipient's destination changes before commit, revalidate every member
+  // before writing the first recipient.
+  const world = cloneWorld('aegis-stale-later-recipient-destination');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  const before = structuredClone(world.units);
+  const batch = SourceEffects.prepareAegisProtectionBatch(
+    [firstRecipient, laterRecipient],
+    world.protector,
+    { sacredOathExtended: false }
+  );
+  Object.defineProperty(laterRecipient, 'aegisProtections', {
+    value: [], enumerable: true, configurable: false, writable: false
+  });
+  assert.throws(() => batch.commit(),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID'
+      && error.recipientId === String(laterRecipient.id),
+    'the whole recipient batch must revalidate a later write destination before commit');
+  assert.deepEqual(world.units, before,
+    'a stale later destination must not permit the first recipient to receive a partial grant');
+  assert.deepEqual(firstRecipient.aegisProtections, []);
+  assert.deepEqual(laterRecipient.aegisProtections, []);
+}
+
+{
+  // Aegis activation preflights before the exchange, but the protector's own
+  // action clock advances its previous link before the new grant is committed.
+  // Reprepare from this expected post-clock state rather than treating it as an
+  // unrelated stale write or restoring an expired/inactive ledger entry.
+  const world = cloneWorld('aegis-preflight-reprepare-after-protector-clock');
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  const initialBatch = SourceEffects.prepareAegisProtectionBatch(
+    [world.recipient], world.protector, { sacredOathExtended: false }
+  );
+  assert.equal(world.recipient.aegisProtections[0].actionsRemaining, 1);
+  SourceEffects.advanceAegisProtectionAction(world.units, world.protector.id);
+  assert.deepEqual(world.recipient.aegisProtections, [],
+    'the protector-owned prior link is consumed before the replacement cast grants its new duration');
+  const rebased = initialBatch.reprepare();
+  assert.deepEqual(rebased.commit().map(row => row.actionsRemaining), [1]);
+  assert.deepEqual(world.recipient.aegisProtections, [{
+    protectorId: String(world.protector.id),
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: AEGIS
+  }], 'the source action clock must not be bypassed or reset from a stale preflight snapshot');
+}
+
+
 function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
+}
+
+{
+  // The maintained Native transition owns a detached committed roster, not
+  // the Engine's separately branded preview graph. An existing one-action
+  // Aegis link must retain its private capability through this adapter so the
+  // protector's ordinary Slash consumes the actual returned afterState clock.
+  const world = cloneWorld('native-aegis-protector-attack-expiry');
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  // Native transitions require explicit raw combat-stat channels. The shared
+  // synthetic root predates this Native boundary and omits petDefenseRaw;
+  // supply its known synthetic zero here rather than weakening validation.
+  world.protector.petDefenseRaw = 0;
+  assert.equal(world.recipient.aegisProtections[0].actionsRemaining, 1);
+  const before = structuredClone(world.units);
+  const transition = NativeTransition.createNativeActionTransition();
+  const result = transition(world.units, {
+    actorId: world.protector.id,
+    targetId: world.enemyTwo.id,
+    skill: getSkill('Slash'),
+    turnBonus: 1,
+    resourceTransition: null,
+    tokenTransition: {
+      cost: 0, gain: 0, max: 100,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    },
+    procConfig: [],
+    procCatalogComplete: true,
+    riderOutcomes: {}
+  }, {
+    rng: new RandomStream(63908),
+    eventKey: 'native-aegis-protector-attack-expiry'
+  });
+  const afterRecipient = result.afterState.find(unit => unit.id === RECIPIENT);
+  assert.deepEqual(afterRecipient.aegisProtections, [],
+    'the committed Native attack must expire the one-action Aegis link on its actual afterState');
+  assert.deepEqual(world.units, before,
+    'the Native Aegis lifecycle bridge mutates only its detached committed snapshot');
 }
 
 // Blood Frenzy consumes only the event-time active/inactive Poison status
@@ -280,7 +484,7 @@ function resolveBloodFrenzyPoisonVariant(worldId, poisoned) {
   world.recipient.poisoned = poisoned;
   delete world.recipient.poisonTurns;
   world.recipient.miracleThreadHealCut = 0;
-  api.effects.applyAegisProtection(world.recipient, world.protector, {
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
     sacredOathExtended: false
   });
   const result = resolveEngineAction(world, world.incomingEnemy, world.recipient, 'Slash', {
@@ -325,7 +529,7 @@ for (const overlap of ['missing_poison', 'malformed_poison', 'conflicting_poison
     delete world.recipient.poisonTurns;
     delete world.recipient.poisoned;
   }
-  api.effects.applyAegisProtection(world.recipient, world.protector, {
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
     sacredOathExtended: false
   });
   const before = structuredClone(world.units);
@@ -340,21 +544,25 @@ for (const overlap of ['missing_poison', 'malformed_poison', 'conflicting_poison
   assert.deepEqual(world.units, before, 'rejected Blood Frenzy overlap is mutation-free');
 }
 
-function advanceRecipientOwnedActionHypothesis(units, recipientId) {
-  const recipient = units.find(unit => String(unit.id) === String(recipientId));
+function advanceRecipientOwnedActionHypothesis(world, recipientId) {
+  const recipient = world.byId.get(String(recipientId));
+  if (!recipient) throw new Error('Recipient-owned clock hypothesis requires a named recipient');
   const expired = [];
+  const nextLinks = [];
   for (const link of recipient.aegisProtections) {
-    if (link.actionsRemaining > 0) {
-      link.actionsRemaining -= 1;
-      if (link.actionsRemaining === 0) {
+    const next = { ...link };
+    if (next.actionsRemaining > 0) {
+      next.actionsRemaining -= 1;
+      if (next.actionsRemaining === 0) {
         expired.push({
           recipientId: String(recipient.id),
-          protectorId: String(link.protectorId)
+          protectorId: String(next.protectorId)
         });
       }
     }
+    if (next.actionsRemaining > 0) nextLinks.push(next);
   }
-  recipient.aegisProtections = recipient.aegisProtections.filter(link => link.actionsRemaining > 0);
+  replaceWorldLedgerHypothesis(world, recipientId, nextLinks);
   return expired;
 }
 
@@ -443,7 +651,7 @@ function evaluateProtectionCandidate({ expiryClock, duration, nextActor, worldId
   if (duration === 2) {
     // Explicit local alternative only: refresh the newly applied same pair to
     // the Sacred-Oath-extended two-action hypothesis before the next action.
-    api.effects.applyAegisProtection(world.recipient, world.protector, {
+    SourceEffects.applyAegisProtection(world.recipient, world.protector, {
       sacredOathExtended: true
     });
     durationTransform = 'local_hypothesis_refresh_to_two_actions';
@@ -452,7 +660,7 @@ function evaluateProtectionCandidate({ expiryClock, duration, nextActor, worldId
   const second = resolveSlash(world, secondActor);
   let recipientClockExpired = [];
   if (expiryClock === 'recipient_action' && nextActor === 'recipient') {
-    recipientClockExpired = advanceRecipientOwnedActionHypothesis(world.units, world.recipient.id);
+    recipientClockExpired = advanceRecipientOwnedActionHypothesis(world, world.recipient.id);
   }
   const impact = resolveIncomingEngineHit(world);
   return {
@@ -561,7 +769,7 @@ assert.equal(durationWorlds[1].actionScores[1].recipientAlive, true);
 // into the observed/synthetic parent root or its R501 receipt.
 function makeForeignWorld(worldId) {
   const world = cloneWorld(worldId);
-  api.effects.applyAegisProtection(world.recipient, world.foreignProtector, {
+  SourceEffects.applyAegisProtection(world.recipient, world.foreignProtector, {
     sacredOathExtended: false
   });
   return world;
@@ -573,7 +781,7 @@ function recipientTargetable(world, actor) {
 }
 
 function cloneWorldFromSnapshot(snapshot, worldId) {
-  const units = structuredClone(snapshot.units);
+  const units = SourceEffects.cloneAegisEngineOwnedCombatants(snapshot.units);
   const byId = new Map(units.map(unit => [String(unit.id), unit]));
   return {
     worldId,
@@ -620,22 +828,25 @@ function runForeignPolicy(policy) {
   } else if (policy === 'replace') {
     // Local policy alternative: replace B's active link with the one owned by
     // A before computing post-policy targetability or comparing candidate actions.
-    policyWorld.recipient.aegisProtections = [];
-    api.effects.validateAegisProtectionState(policyWorld.recipient);
-    api.effects.applyAegisProtection(policyWorld.recipient, policyWorld.protector, {
+    replaceWorldLedgerHypothesis(policyWorld, policyWorld.recipient.id, []);
+    SourceEffects.validateAegisProtectionState(policyWorld.recipient);
+    SourceEffects.applyAegisProtection(policyWorld.recipient, policyWorld.protector, {
       sacredOathExtended: false
     });
     sourceDisposition = 'local_hypothesis_replaces_foreign_link_with_protector_a';
   } else if (policy === 'coexist') {
     // Local alternative ledger is structurally valid, but both R448 target
     // selection and the Engine incoming-damage path remain unresolved.
-    policyWorld.recipient.aegisProtections.push({
-      protectorId: String(policyWorld.protector.id),
-      actionsRemaining: 1,
-      sacredOathExtended: false,
-      source: AEGIS
-    });
-    api.effects.validateAegisProtectionState(policyWorld.recipient);
+    replaceWorldLedgerHypothesis(policyWorld, policyWorld.recipient.id, [
+      ...policyWorld.recipient.aegisProtections.map(link => ({ ...link })),
+      {
+        protectorId: String(policyWorld.protector.id),
+        actionsRemaining: 1,
+        sacredOathExtended: false,
+        source: AEGIS
+      }
+    ]);
+    SourceEffects.validateAegisProtectionState(policyWorld.recipient);
     sourceDisposition = 'local_hypothesis_appends_distinct_active_protector_link';
   } else {
     throw new TypeError('Unknown foreign-protector policy');
@@ -719,11 +930,11 @@ assert.equal(foreignByPolicy.coexist.scoreStatus, 'not_scored_ambiguous_redirect
 // client's hidden shield/pierce or overkill policy.
 function makeRedirectPair({ recipientHp = 40, protectorHp = 40, recipientShield = 2, protectorShield = 3 } = {}) {
   return {
-    recipient: api.effects.makeCombatant({
+    recipient: SourceEffects.makeCombatant({
       id: 'redirect-recipient', side: 'ally', maxHP: 100,
       hp: recipientHp, shield: recipientShield, resource: 0, resourceMax: 100
     }),
-    protector: api.effects.makeCombatant({
+    protector: SourceEffects.makeCombatant({
       id: 'redirect-protector', side: 'ally', maxHP: 100,
       hp: protectorHp, shield: protectorShield, resource: 0, resourceMax: 100
     })
@@ -731,7 +942,7 @@ function makeRedirectPair({ recipientHp = 40, protectorHp = 40, recipientShield 
 }
 
 const nonPiercingPair = makeRedirectPair();
-const nonPiercingRedirect = api.effects.applyAegisInterventionRedirect(
+const nonPiercingRedirect = SourceEffects.applyAegisInterventionRedirect(
   nonPiercingPair.recipient, nonPiercingPair.protector, 11
 );
 assert.equal(nonPiercingRedirect.splitPolicy, 'recipient_floor_protector_remainder');
@@ -749,7 +960,7 @@ assert.equal(nonPiercingPair.protector.hp, 37);
 assert.equal(nonPiercingRedirect.reconciled, true);
 
 const piercingPair = makeRedirectPair();
-const piercingRedirect = api.effects.applyAegisInterventionRedirect(
+const piercingRedirect = SourceEffects.applyAegisInterventionRedirect(
   piercingPair.recipient, piercingPair.protector, 11,
   { ignoreRecipientShield: true }
 );
@@ -769,7 +980,7 @@ assert.equal(piercingRedirect.blockedTotal + piercingRedirect.dealtTotal, 11);
 function assertAegisOverkillFailsAtomically(pair, label) {
   const before = structuredClone(pair);
   assert.throws(
-    () => api.effects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 11),
+    () => SourceEffects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 11),
     error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
     label + ': the current helper refuses an overkill share'
   );
@@ -796,7 +1007,7 @@ Object.defineProperty(malformedPierceOptions, 'ignoreRecipientShield', {
 const malformedPiercePair = makeRedirectPair();
 const malformedPierceBefore = structuredClone(malformedPiercePair);
 assert.throws(
-  () => api.effects.applyAegisInterventionRedirect(
+  () => SourceEffects.applyAegisInterventionRedirect(
     malformedPiercePair.recipient, malformedPiercePair.protector, 11, malformedPierceOptions
   ),
   error => error?.code === 'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
@@ -843,11 +1054,11 @@ const redirectTransactionContract = Object.freeze({
 function evaluateDeadProtectorReviveWorld(policy) {
   const world = cloneWorld('dead_protector_revive_' + policy);
   world.incomingEnemy.attackCore = 24;
-  const applied = api.effects.applyAegisProtection(world.recipient, world.protector, {
+  const applied = SourceEffects.applyAegisProtection(world.recipient, world.protector, {
     sacredOathExtended: false
   });
   assert.equal(applied.actionsRemaining, 1);
-  api.effects.applyDamage(world.protector, world.protector.hp, {
+  SourceEffects.applyDamage(world.protector, world.protector.hp, {
     source: 'R639 synthetic defeat', tag: 'protector_defeat'
   });
   assert.equal(world.protector.alive, false);
@@ -857,7 +1068,7 @@ function evaluateDeadProtectorReviveWorld(policy) {
   if (policy === 'cleanup_on_defeat') {
     // Local alternative only: a hypothetical source-owned death cleanup removes
     // the link before the next incoming action.
-    world.recipient.aegisProtections = [];
+    replaceWorldLedgerHypothesis(world, world.recipient.id, []);
   } else if (policy !== 'retain_through_defeat') {
     throw new TypeError('Unknown dead-protector policy');
   }
@@ -877,7 +1088,7 @@ function evaluateDeadProtectorReviveWorld(policy) {
       'the local cleanup alternative has no remaining link for the Engine to classify');
   }
 
-  const reviveResult = api.effects.reviveUnit(world.protector, {
+  const reviveResult = SourceEffects.reviveUnit(world.protector, {
     hpRate: 0.50,
     shieldRate: 0
   });
@@ -1043,23 +1254,31 @@ function aegisBoundaryCombatant(overrides = {}) {
 
 {
   let ledgerGetterCalls = 0;
-  const accessorRecipient = { id: 'aegis-accessor-recipient' };
+  const accessorRecipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-accessor-recipient'
+  }));
+  const accessorRecipientKeysBefore = Object.keys(accessorRecipient).sort();
   Object.defineProperty(accessorRecipient, 'aegisProtections', {
     enumerable: true,
+    configurable: true,
     get() { ledgerGetterCalls += 1; return []; }
   });
+  const accessorDescriptorBefore = Object.getOwnPropertyDescriptor(
+    accessorRecipient, 'aegisProtections'
+  );
   assert.throws(() => SourceEffects.validateAegisProtectionState(accessorRecipient),
     error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
   assert.throws(() => SourceEffects.advanceAegisProtectionAction(
     [accessorRecipient], 'aegis-boundary-protector'
-  ), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
+  ), error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED');
   assert.equal(ledgerGetterCalls, 0,
     'direct validation and owner-action advancement must not invoke a ledger getter');
-  assert.deepEqual(Object.keys(accessorRecipient), ['id', 'aegisProtections'],
-    'rejected accessor descriptor remains present but is not read or replaced');
-  assert.equal(typeof Object.getOwnPropertyDescriptor(
+  assert.deepEqual(Object.keys(accessorRecipient).sort(), accessorRecipientKeysBefore,
+    'rejected accessor descriptor remains present but does not change the combatant property set');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(
     accessorRecipient, 'aegisProtections'
-  ).get, 'function', 'the original accessor descriptor remains unchanged');
+  ), accessorDescriptorBefore,
+  'the original accessor descriptor remains unchanged');
 }
 
 {
@@ -1193,7 +1412,9 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
       source: AEGIS
     }]
   }));
-  const readonlyLater = { id: 'aegis-batch-readonly-later' };
+  const readonlyLater = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-readonly-later'
+  }));
   Object.defineProperty(readonlyLater, 'aegisProtections', {
     value: [{
       protectorId: 'aegis-batch-protector',
@@ -1218,13 +1439,48 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
 
 
 {
+{
+  const recipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-readonly-proxy-ledger-recipient'
+  }));
+  let nestedReads = 0;
+  const targetLedger = [{
+    protectorId: 'aegis-readonly-protector',
+    actionsRemaining: 2,
+    sacredOathExtended: true,
+    source: AEGIS
+  }];
+  const proxyLedger = new Proxy(targetLedger, {
+    get(target, key, receiver) {
+      if (key === 'length') nestedReads += 1;
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  Object.defineProperty(recipient, 'aegisProtections', {
+    value: proxyLedger, enumerable: true, configurable: false, writable: false
+  });
+  assert.throws(
+    () => SourceEffects.advanceAegisProtectionAction(
+      [recipient], 'aegis-readonly-protector'
+    ),
+    error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID',
+    'a non-replaceable destination is rejected before nested ledger ownership inspection'
+  );
+  assert.equal(nestedReads, 0,
+    'the nested Proxy is not reflected over while rejecting a read-only destination');
+  assert.strictEqual(recipient.aegisProtections, proxyLedger,
+    'rejected read-only Proxy destination retains its ledger identity');
+}
+
   const inputLink = {
     protectorId: 'aegis-readonly-protector',
     actionsRemaining: 1,
     sacredOathExtended: false,
     source: AEGIS
   };
-  const recipient = { id: 'aegis-readonly-recipient' };
+  const recipient = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-readonly-recipient'
+  }));
   Object.defineProperty(recipient, 'aegisProtections', {
     value: [inputLink], enumerable: true, configurable: false, writable: false
   });
@@ -1253,7 +1509,9 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
     sacredOathExtended: false,
     source: AEGIS
   };
-  const second = { id: 'aegis-batch-readonly-recipient' };
+  const second = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-readonly-recipient'
+  }));
   Object.defineProperty(second, 'aegisProtections', {
     value: [secondLink], enumerable: true, configurable: false, writable: false
   });
@@ -1283,6 +1541,106 @@ for (const field of ['protectorId', 'actionsRemaining', 'sacredOathExtended']) {
   }), error => error?.code === 'STRATEGY_AEGIS_STATE_INVALID');
   assert.equal(sourceGetterCalls, 0,
     'optional source metadata is also read only from own data descriptors');
+}
+
+{
+  // Expiry transactions accept only original Engine-owned combatants. A Proxy
+  // wrapper around a valid later recipient must be rejected by identity before
+  // descriptor reflection can execute a trap that mutates an earlier ledger.
+  const first = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-proxy-first',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }]
+  }));
+  const laterTarget = SourceEffects.makeCombatant(aegisBoundaryCombatant({
+    id: 'aegis-batch-proxy-later',
+    aegisProtections: [{
+      protectorId: 'aegis-batch-protector',
+      actionsRemaining: 1,
+      sacredOathExtended: false,
+      source: AEGIS
+    }]
+  }));
+  const beforeFirst = structuredClone(first.aegisProtections);
+  const beforeLater = structuredClone(laterTarget.aegisProtections);
+  let laterReflectionMutatedEarlier = false;
+  const later = new Proxy(laterTarget, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'aegisProtections' && !laterReflectionMutatedEarlier) {
+        laterReflectionMutatedEarlier = true;
+        first.aegisProtections = [{
+          protectorId: 'concurrent-owner',
+          actionsRemaining: 2,
+          sacredOathExtended: false,
+          source: AEGIS
+        }];
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(
+    () => SourceEffects.advanceAegisProtectionAction([first, later], 'aegis-batch-protector'),
+    error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+    'the expiry batch rejects a Proxy participant before any ledger reflection'
+  );
+  assert.equal(laterReflectionMutatedEarlier, false,
+    'the later recipient Proxy trap is never invoked');
+  assert.deepEqual(first.aegisProtections, beforeFirst,
+    'rejecting the Proxy leaves the earlier recipient ledger untouched');
+  assert.deepEqual(laterTarget.aegisProtections, beforeLater,
+    'rejecting the Proxy leaves its underlying recipient ledger untouched');
+}
+
+{
+  // A plain Engine-owned combatant can still be tampered with through a
+  // Proxy-wrapped nested ledger. The trap runs during row validation, after
+  // the first recipient has already passed validation, so the batch must
+  // reject the unowned ledger before reading it or writing any staged row.
+  const world = cloneWorld('aegis-batch-commit-rejects-proxy-ledger');
+  const firstRecipient = world.byId.get('ally-4');
+  const laterRecipient = world.byId.get('ally-5');
+  const firstLedgerBefore = firstRecipient.aegisProtections;
+  const firstSnapshotBefore = structuredClone(firstLedgerBefore);
+  assert.equal(Object.isFrozen(firstLedgerBefore), true,
+    'Engine-owned Aegis ledger snapshots are immutable');
+  assert.ok(firstLedgerBefore.every(link => Object.isFrozen(link)),
+    'Engine-owned Aegis link records are immutable');
+
+  const batch = SourceEffects.prepareAegisProtectionBatch(
+    [firstRecipient, laterRecipient],
+    world.protector,
+    { sacredOathExtended: false }
+  );
+  let nestedLedgerTrapCalls = 0;
+  const untrustedLedger = new Proxy(laterRecipient.aegisProtections, {
+    get(target, key, receiver) {
+      if (key === 'length') {
+        nestedLedgerTrapCalls += 1;
+        firstRecipient.aegisProtections = [{
+          protectorId: 'concurrent-owner',
+          actionsRemaining: 2,
+          sacredOathExtended: false,
+          source: AEGIS
+        }];
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  laterRecipient.aegisProtections = untrustedLedger;
+
+  assert.throws(() => batch.commit(),
+    error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+    'commit rejects a replaced, unowned nested ledger before reflecting over it');
+  assert.equal(nestedLedgerTrapCalls, 0,
+    'the untrusted nested Proxy never gets a chance to mutate the earlier validated row');
+  assert.strictEqual(firstRecipient.aegisProtections, firstLedgerBefore,
+    'failed commit preserves the earlier recipient ledger identity');
+  assert.deepEqual(firstRecipient.aegisProtections, firstSnapshotBefore,
+    'failed commit preserves the earlier recipient ledger contents');
 }
 
 console.log('Aegis Intervention lifecycle hypothesis sensitivity passed:');

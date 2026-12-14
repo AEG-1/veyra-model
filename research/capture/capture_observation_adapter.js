@@ -21,8 +21,6 @@ const {
 } = __require("runtime/adapters/game_client_log_observation.js");
 
 const SCHEMA_VERSION = '1.0.0';
-// Kept as a source-field vocabulary for the historical manifest adapter.
-// Values are validated per-own-descriptor below; no numeric strings are coerced.
 const LOADOUT_FIELDS = Object.freeze({
   attack: {
     base: 'atkBase',
@@ -45,6 +43,59 @@ const LOADOUT_FIELD_SPECS = Object.freeze([
   })),
   { group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance }
 ]);
+
+function inspectManifestLoadoutContainer(member, unitKey) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(member, 'loadout');
+  } catch (_reflectionError) {
+    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect the own loadout field', {
+      unitKey: String(unitKey)
+    });
+  }
+  if (!descriptor) return { state: 'absent', value: null };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('R247_LOADOUT_CONTAINER_ACCESSOR', 'loadout must be an own data property', {
+      unitKey: String(unitKey)
+    });
+  }
+  if (descriptor.value === null) return { state: 'explicit_null', value: null };
+  if (!isRecord(descriptor.value)) return { state: 'invalid_type', value: null };
+  return { state: 'present', value: descriptor.value };
+}
+
+function inspectManifestLoadoutField(loadout, containerState, sourceField, unitKey) {
+  const sourcePath = `matches.d.roster[${unitKey}].loadout.${sourceField}`;
+  if (containerState !== 'present') {
+    return { state: `container_${containerState}`, present: false, value: undefined, sourcePath };
+  }
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(loadout, sourceField);
+  } catch (_reflectionError) {
+    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect a loadout field', {
+      unitKey: String(unitKey), sourceField
+    });
+  }
+  if (!descriptor) return { state: 'absent', present: false, value: undefined, sourcePath };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor', present: true, value: undefined, sourcePath };
+  }
+  const value = descriptor.value;
+  if (value === null) return { state: 'explicit_null', present: true, value: undefined, sourcePath };
+  if (typeof value !== 'number') {
+    return { state: 'invalid_type', present: true, value: undefined, sourcePath };
+  }
+  if (!Number.isFinite(value)) {
+    return { state: 'non_finite', present: true, value: undefined, sourcePath };
+  }
+  return {
+    state: value === 0 ? 'numeric_zero' : 'numeric_nonzero',
+    present: true,
+    value,
+    sourcePath
+  };
+}
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -121,59 +172,6 @@ function sourceRef(envelope, stream, defaults = {}) {
   };
 }
 
-function inspectManifestLoadoutContainer(member, unitKey) {
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(member, 'loadout');
-  } catch (_reflectionError) {
-    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect the own loadout field', {
-      unitKey: String(unitKey)
-    });
-  }
-  if (!descriptor) return { state: 'absent', value: null };
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    fail('R247_LOADOUT_CONTAINER_ACCESSOR', 'loadout must be an own data property', {
-      unitKey: String(unitKey)
-    });
-  }
-  if (descriptor.value === null) return { state: 'explicit_null', value: null };
-  if (!isRecord(descriptor.value)) return { state: 'invalid_type', value: null };
-  return { state: 'present', value: descriptor.value };
-}
-
-function inspectManifestLoadoutField(loadout, containerState, sourceField, unitKey) {
-  const sourcePath = `matches.d.roster[${unitKey}].loadout.${sourceField}`;
-  if (containerState !== 'present') {
-    return { state: `container_${containerState}`, present: false, value: undefined, sourcePath };
-  }
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(loadout, sourceField);
-  } catch (_reflectionError) {
-    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect a loadout field', {
-      unitKey: String(unitKey), sourceField
-    });
-  }
-  if (!descriptor) return { state: 'absent', present: false, value: undefined, sourcePath };
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    return { state: 'accessor', present: true, value: undefined, sourcePath };
-  }
-  const value = descriptor.value;
-  if (value === null) return { state: 'explicit_null', present: true, value: undefined, sourcePath };
-  if (typeof value !== 'number') {
-    return { state: 'invalid_type', present: true, value: undefined, sourcePath };
-  }
-  if (!Number.isFinite(value)) {
-    return { state: 'non_finite', present: true, value: undefined, sourcePath };
-  }
-  return {
-    state: value === 0 ? 'numeric_zero' : 'numeric_nonzero',
-    present: true,
-    value,
-    sourcePath
-  };
-}
-
 function normalizeManifestMember(unitKey, value) {
   requireRecord(value, `matches.roster[${unitKey}]`);
   const raw = isRecord(value.raw) ? value.raw : {};
@@ -224,6 +222,8 @@ function normalizeManifestMember(unitKey, value) {
     loadoutFieldStates,
     loadoutCoverage: {
       containerState: loadoutContainer.state,
+      // observedFieldCount counts finite numeric projected channels; presentFieldCount
+      // separately records all own non-missing observations.
       observedFieldCount: validNumericFieldCount,
       validNumericFieldCount,
       presentFieldCount,

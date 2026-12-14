@@ -98,8 +98,8 @@
       "id": "research/capture/capture_observation_adapter.js",
       "oldId": "research/capture/capture_observation_adapter_research247.js",
       "type": "js",
-      "bytes": 30634,
-      "sha256": "8bc169825a014bab95eb1fc1de0753242723bcf2804822b3c23eaa26e70c7e8a",
+      "bytes": 27436,
+      "sha256": "819fff7f329007d5f4595680acd99800690cce8fabc73685153ecb975cb61fb1",
       "added": true
     },
     {
@@ -114,8 +114,8 @@
       "id": "research/capture/capture_turn_cycle_observer.js",
       "oldId": "research/capture/capture_turn_cycle_observer_r439.js",
       "type": "js",
-      "bytes": 39320,
-      "sha256": "7379ac56250c77f98f9dbb068de245a9baa18343d5a2fb4d691cecf0fefd554e",
+      "bytes": 37995,
+      "sha256": "be20391f247a0254c752244a05e55b7560a1253d3b15138b1ff55af27f6aaaa0",
       "added": true
     },
     {
@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 243442,
-      "sha256": "f03b3abfd10b2c04e149ec4404dd63895261c412b30ac092109572a1debc0490"
+      "bytes": 262081,
+      "sha256": "b5d20bdb5ffd1063c2777fff9c9f52cb5f8f05fd93d674c6830dc543707963ea"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 136236,
-      "sha256": "2a4317214054289e5ff6ecdd405a5f3927ac06394c64f45ff21c720e79cd96a0"
+      "bytes": 136808,
+      "sha256": "715c488b18ec0468e1cc64d101ec3b29ef0c3a17042de3d72f310a018dd98f63"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -299,8 +299,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 48769,
-      "sha256": "80fcc1af4a646411658052e638d4e91cc81003ee8379daf58921afccd78511bc"
+      "bytes": 52383,
+      "sha256": "177d9230d453ac1af7b18b9d8a1cfb5715aa538fd48ef7d0585acdffc4f0f150"
     },
     {
       "id": "src/core/native_turn_preparation.js",
