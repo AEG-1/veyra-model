@@ -136,98 +136,61 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(Object.hasOwn(raw, 'key'), false);
 }
 
-// R246 captures consumed own descriptors in one fixed pass and reads actor
-// identity last. A successful key trap that mutates HP/tokens/combat values must
-// not rewrite the already-captured row state; no ordinary getter may run.
+// Proxy-backed roster rows are not trustworthy source objects. Descriptor
+// traps may be re-entrant, so the adapter rejects the row before emitting
+// identity or any field projection. No ordinary property getter is consulted.
 {
   const source = makePayload({});
   const raw = source.teams.ally.players_by_num['1'];
-  Object.assign(raw, {
-    hp: 88, tokens: 0, tokens_max: 40, attack_core_effective: 135,
-    effects: [{ key: 'poison', kind: 'debuff', turns: 2 }]
-  });
-  const before = {
-    key: raw.key, hp: raw.hp, tokens: raw.tokens,
-    tokensMax: raw.tokens_max, attack: raw.attack_core_effective
-  };
-  let keyTrapRan = false;
+  let descriptorReads = 0;
   let getterCalls = 0;
-  const descriptorReads = new Map();
-  const tracked = [
-    'username', 'role', 'hp', 'hp_max', 'alive', 'shield', 'tokens',
-    'tokens_max', 'advanced_class_name', 'advanced_class_slug',
-    'advanced_resource_name', 'advanced_resource', 'advanced_resource_max',
-    'effects', 'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
-    'attack_core_effective', 'key'
-  ];
   source.teams.ally.players_by_num['1'] = new Proxy(raw, {
     get(target, property, receiver) {
-      if (tracked.includes(property)) {
+      if (property === 'key') {
         getterCalls += 1;
-        throw new Error('roster fields must be read only from own descriptors');
+        throw new Error('raw roster key getter path must not be used');
       }
       return Reflect.get(target, property, receiver);
     },
     getOwnPropertyDescriptor(target, property) {
-      if (tracked.includes(property)) {
-        descriptorReads.set(property, (descriptorReads.get(property) || 0) + 1);
-      }
-      if (property === 'key' && !keyTrapRan) {
-        keyTrapRan = true;
-        target.hp = 777;
-        target.tokens = 11;
-        target.tokens_max = 90;
-        target.attack_core_effective = 777;
-        target.effects[0].turns = 8;
-      }
+      if (property === 'key') descriptorReads += 1;
       return Reflect.getOwnPropertyDescriptor(target, property);
     }
   });
-
-  const batch = extractLiveCombatStatObservationsResearch246(source);
-  const actor = batch.rosterState.find(row => row.side === 'ally');
-  assert.equal(keyTrapRan, true, 'the key descriptor trap runs after row data capture');
-  for (const field of tracked) {
-    assert.equal(descriptorReads.get(field), 1,
-      field + ' must be captured exactly once by the row snapshot');
-  }
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
   assert.equal(getterCalls, 0);
-  assert.equal(actor.unitKey, before.key);
-  assert.equal(actor.fields.hp, before.hp,
-    'HP must retain the value captured before the final key descriptor trap');
-  assert.equal(actor.fields.tokens, before.tokens);
-  assert.equal(actor.tokenFieldStates.tokens, 'number_zero');
-  assert.equal(actor.fields.tokensMax, before.tokensMax);
-  assert.equal(actor.combatStatFieldStates.attack_core_effective, 'number_positive');
-  assert.equal(actor.combatStatValues.attack_core_effective, before.attack);
-  assert.equal(raw.hp, 777);
-  assert.equal(raw.tokens, 11);
-  assert.equal(raw.tokens_max, 90);
-  assert.equal(raw.attack_core_effective, 777);
-  assert.equal(raw.effects[0].turns, 8,
-    'R246 does not traverse the effects member graph owned by the R244 sidecar');
+  assert.equal(raw.key, 'synthetic-actor');
 }
 
-// Own public/combat accessors remain unknown without invoking getters.
+// Own accessors are rejected before projection and are never invoked.
 {
   const source = makePayload({});
-  const raw = source.teams.ally.players_by_num['1'];
+  const unit = source.teams.ally.players_by_num['1'];
+  const before = Object.getOwnPropertyDescriptor(unit, 'key');
   let getterCalls = 0;
-  Object.defineProperty(raw, 'hp', {
-    configurable: true, enumerable: true,
-    get() { getterCalls += 1; return 77; }
+  function capturedGetter() { getterCalls += 1; return 0; }
+  Object.defineProperty(unit, 'attack_core_effective', {
+    configurable: true, enumerable: true, get: capturedGetter
   });
-  Object.defineProperty(raw, 'attack_core_effective', {
-    configurable: true, enumerable: true,
-    get() { getterCalls += 1; return 123; }
-  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID');
+  assert.equal(getterCalls, 0, 'the direct-stat getter must never execute');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(unit, 'key'), before);
+  assert.deepEqual(
+    Object.getOwnPropertyDescriptor(unit, 'attack_core_effective'),
+    { configurable: true, enumerable: true, get: capturedGetter, set: undefined });
+}
+
+// Captured object-valued public fields preserve empty/nonempty knownness.
+{
+  const source = makePayload({});
+  source.teams.ally.players_by_num['1'].advanced_resource = {};
   const batch = extractLiveCombatStatObservationsResearch246(source);
   const actor = batch.rosterState.find(row => row.unitKey === 'synthetic-actor');
-  assert.equal(getterCalls, 0);
-  assert.equal(actor.fieldStates.hp, 'accessor');
-  assert.equal(Object.hasOwn(actor.fields, 'hp'), false);
-  assert.equal(actor.combatStatFieldStates.attack_core_effective, 'accessor');
-  assert.equal(actor.combatStatValues.attack_core_effective, undefined);
+  assert.equal(actor.fieldStates.advancedResource, 'empty_object');
+  assert.deepEqual(actor.fields.advancedResource, {});
 }
 
 // Inherited public values remain unknown without invoking prototype getters.
@@ -248,22 +211,133 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(Object.hasOwn(actor.fields, 'role'), false);
 }
 
-// A failing optional status descriptor becomes explicit unknownness; a failing
-// structural identity descriptor rejects the row before actor binding.
+// An own public-field accessor fails the row closed, without invoking its getter.
 {
   const source = makePayload({});
-  const raw = source.teams.enemy.players_by_num['1'];
-  source.teams.enemy.players_by_num['1'] = new Proxy(raw, {
+  const raw = source.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  Object.defineProperty(raw, 'hp', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 77; }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID');
+  assert.equal(getterCalls, 0);
+}
+
+// Proxy descriptors for public fields are rejected instead of being combined
+// with identity or other row fields from a different source revision.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  raw.hp = 77;
+  let descriptorReads = 0;
+  let getterCalls = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (property === 'hp' || property === 'tokens') {
+        getterCalls += 1;
+        throw new Error('public field getter path must not be used');
+      }
+      return Reflect.get(target, property, receiver);
+    },
     getOwnPropertyDescriptor(target, property) {
-      if (property === 'bleedTurns') throw new Error('synthetic status descriptor denial');
+      if (property === 'hp') descriptorReads += 1;
       return Reflect.getOwnPropertyDescriptor(target, property);
     }
   });
-  const batch = extractLiveCombatStatObservationsResearch246(source);
-  const actor = batch.rosterState.find(row => row.side === 'enemy');
-  const bleed = actor.statusObservations.find(row => row.field === 'bleedTurns');
-  assert.equal(bleed.knownness, 'reflection_error');
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
+  assert.equal(getterCalls, 0);
 }
+
+// Token value/knownness contracts remain covered by ordinary JSON data, while
+// a Proxy row containing the token field is rejected at the trust boundary.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  raw.tokens = 0;
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'tokens') descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
+}
+
+// Combat-stat values supplied by ordinary JSON remain exact data values. A
+// Proxy-backed version of the row is rejected before any partial projection.
+{
+  const source = makePayload({});
+  const row = source.teams.ally.players_by_num['1'];
+  row.attack_core_effective = 0;
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(row, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'attack_core_effective') descriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(descriptorReads, 1);
+}
+
+// A successful key descriptor trap may mutate HP before its descriptor is
+// requested. A Proxy row must be rejected, not emitted with a split-version map.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  Object.assign(raw, {
+    hp: 88, tokens: 0, tokens_max: 40, attack_core_effective: 135,
+    effects: [{ key: 'poison', kind: 'debuff', turns: 2 }]
+  });
+  let keyTrapRan = false;
+  let hpDescriptorValue;
+  let getterCalls = 0;
+  const tracked = ['key', 'hp', 'tokens', 'tokens_max', 'attack_core_effective', 'effects'];
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (tracked.includes(property)) {
+        getterCalls += 1;
+        throw new Error('roster getters must never be used');
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'key' && !keyTrapRan) {
+        keyTrapRan = true;
+        target.hp = 777;
+        target.tokens = 11;
+        target.tokens_max = 90;
+        target.attack_core_effective = 777;
+        target.effects[0].turns = 8;
+      }
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, property);
+      if (property === 'hp') hpDescriptorValue = descriptor.value;
+      return descriptor;
+    }
+  });
+
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+  assert.equal(keyTrapRan, true, 'the key trap must execute during descriptor capture');
+  assert.equal(hpDescriptorValue, 777,
+    'the later HP descriptor must expose the key trap mutation');
+  assert.equal(getterCalls, 0);
+  assert.equal(raw.hp, 777);
+  assert.equal(raw.tokens, 11);
+  assert.equal(raw.tokens_max, 90);
+  assert.equal(raw.attack_core_effective, 777);
+  assert.equal(raw.effects[0].turns, 8);
+}
+
+// Descriptor reflection failures fail closed before a partially captured actor can escape.
 {
   const source = makePayload({});
   const raw = source.teams.ally.players_by_num['1'];
@@ -274,32 +348,7 @@ function makePayload(formula, kind = 'attack') {
     }
   });
   assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
-    error => error && error.code === 'R246_ROSTER_UNIT_KEY_INVALID');
-}
-
-// Nested effects member/iterator accessors belong to R244's exact-response
-// sidecar. R246 records only the top-level array state and never traverses them.
-{
-  const source = makePayload({});
-  const row = source.teams.enemy.players_by_num['1'];
-  let getterCalls = 0;
-  const effect = { key: 'poison', kind: 'debuff', label: 'Poison' };
-  Object.defineProperty(effect, 'turns', {
-    enumerable: true, get() { getterCalls += 1; return 4; }
-  });
-  const effects = [effect];
-  Object.defineProperty(effects, Symbol.iterator, {
-    configurable: true, get() {
-      getterCalls += 1;
-      return Array.prototype[Symbol.iterator];
-    }
-  });
-  row.effects = effects;
-  const batch = extractLiveCombatStatObservationsResearch246(source);
-  const actor = batch.rosterState.find(item => item.side === 'enemy');
-  assert.equal(getterCalls, 0);
-  assert.equal(actor.fieldStates.effects, 'nonempty_array');
-  assert.equal(Object.hasOwn(actor.fields, 'effects'), false);
+    error => error && error.code === 'R246_ROSTER_ROW_REFLECTION_INVALID');
 }
 
 // Missing, null, zero and malformed direct-stat values remain distinct.
@@ -442,7 +491,7 @@ function makePayload(formula, kind = 'attack') {
     'R246 must not invoke inherited status accessors');
 }
 
-// Own status accessors remain explicitly unknown; their getters never run.
+// Own status accessors fail closed; their getters are never invoked.
 {
   const source = makePayload({});
   const enemy = source.teams.enemy.players_by_num['1'];
@@ -451,16 +500,13 @@ function makePayload(formula, kind = 'attack') {
     configurable: true, enumerable: true,
     get() { getterCalls += 1; return 8; }
   });
-  const batch = extractLiveCombatStatObservationsResearch246(source);
-  const actor = batch.rosterState.find(row => row.side === 'enemy');
-  const poison = actor.statusObservations.find(row => row.field === 'poisonTurns');
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_ACCESSOR_INVALID');
   assert.equal(getterCalls, 0);
-  assert.equal(poison.knownness, 'accessor');
-  assert.equal(poison.value, null);
 }
 
-// A failing optional status descriptor remains explicitly unknown and
-// cannot be upgraded to a usable value or source-derived default.
+// A descriptor-denying Proxy cannot degrade a status field to an apparently
+// valid partial row; the entire row is rejected before any observation escapes.
 {
   const reflectionPayload = makePayload({});
   const raw = reflectionPayload.teams.enemy.players_by_num['1'];
@@ -470,11 +516,8 @@ function makePayload(formula, kind = 'attack') {
       return Reflect.getOwnPropertyDescriptor(target, property);
     }
   });
-  const batch = extractLiveCombatStatObservationsResearch246(reflectionPayload);
-  const actor = batch.rosterState.find(row => row.side === 'enemy');
-  const bleed = actor.statusObservations.find(row => row.field === 'bleedTurns');
-  assert.equal(bleed.knownness, 'reflection_error');
-  assert.equal(bleed.value, null);
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(reflectionPayload),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
 }
 
 // Turn source evidence must remain an actual JSON number. Coercible
