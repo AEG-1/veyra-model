@@ -381,6 +381,26 @@ assert.throws(() => WprInference.evaluateCandidateContinuation({
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE',
 'a valid same-process receipt is not enough to score until a continuation-target R419 model and calibration exist');
 
+const consumerDecisionWithoutContinuationWpr = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: {
+    evaluation: result.evaluation,
+    diagnostics: result.diagnostics,
+    receiptIssuer: Ensemble
+  }
+});
+let continuationWprEvaluatorCalls = 0;
+const candidateContinuationWprEvaluator = ({ receipt, expectedBindings }) => {
+  continuationWprEvaluatorCalls += 1;
+  return WprInference.evaluateCandidateContinuation({
+    receipt,
+    expectedBindings,
+    receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+  });
+};
 const consumerDecision = StrategicPolicy.chooseStrategicMove({
   state: rootState,
   actorId,
@@ -392,8 +412,55 @@ const consumerDecision = StrategicPolicy.chooseStrategicMove({
     // This is the exact imported module instance that issued the WeakMap
     // capability on the producer's original receipt objects.
     receiptIssuer: Ensemble
-  }
+  },
+  candidateContinuationWprEvaluator
 });
+assert.equal(continuationWprEvaluatorCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  'the maintained planner invokes continuation WPR exactly once for each validated original receipt');
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.status, 'model_unavailable');
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.evaluatorInvoked, true);
+assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.modelUnavailableCount,
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+assert.ok(consumerDecision.rankedActions.every(row =>
+  row.multiWorld.candidateContinuationWpr.status === 'model_unavailable'
+    && row.multiWorld.candidateContinuationWpr.evaluatedReceiptCount > 0),
+'per-candidate continuation WPR status is visible without being treated as a score');
+assert.equal(consumerDecision.chosenAction.actionId, consumerDecisionWithoutContinuationWpr.chosenAction.actionId,
+  'continuation WPR model-unavailable diagnostics do not change the selected verified action');
+assert.deepEqual(
+  consumerDecision.rankedActions.map(row => ({
+    actionId: row.action.actionId,
+    decisionScore: row.decisionScore,
+    utility: row.multiWorld.worstCaseUtility,
+    regret: row.multiWorld.worstCaseRegret,
+    rankRange: row.multiWorld.rankRange
+  })),
+  consumerDecisionWithoutContinuationWpr.rankedActions.map(row => ({
+    actionId: row.action.actionId,
+    decisionScore: row.decisionScore,
+    utility: row.multiWorld.worstCaseUtility,
+    regret: row.multiWorld.worstCaseRegret,
+    rankRange: row.multiWorld.rankRange
+  })),
+  'continuation WPR cannot affect Strategic Move utility, regret, rank or action identity'
+);
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: {
+    evaluation: result.evaluation,
+    diagnostics: result.diagnostics,
+    receiptIssuer: Ensemble
+  },
+  candidateContinuationWprEvaluator: () => {
+    const error = new Error('simulated receipt binding failure');
+    error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
+    throw error;
+  }
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'a genuine continuation receipt binding error is propagated instead of being hidden as model unavailable');
 assert.equal(consumerDecision.multiWorldPlanner.inputEvaluationSchema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
 assert.equal(consumerDecision.multiWorldPlanner.probabilitiesAssigned, false);
