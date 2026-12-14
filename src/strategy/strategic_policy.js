@@ -2686,14 +2686,24 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     const candidateSeen = new Uint8Array(point.candidateCount);
     for (let rowIndex = 0; rowIndex < cell.candidateOutcomes.length; rowIndex += 1) {
       const outcome = cell.candidateOutcomes[rowIndex];
-      strategicExactKeys(outcome, isReceiptV3 ? [
-        'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
-        'finalStateSha256', 'trajectorySha256', 'terminalOutcome', 'continuationReceipt',
-        'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
-      ] : [
-        'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
-        'finalStateSha256', 'trajectorySha256'
-      ], `worldCells[${index}].candidateOutcomes[${rowIndex}]`);
+      if (isReceiptV3) {
+        const receiptOutcomeFields = [
+          'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+          'finalStateSha256', 'trajectorySha256', 'continuationReceipt',
+          'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
+        ];
+        const receiptOutcomeFieldsWithTerminal = receiptOutcomeFields.concat('terminalOutcome');
+        const actualOutcomeFields = Object.keys(outcome).sort().join('|');
+        if (actualOutcomeFields !== receiptOutcomeFields.slice().sort().join('|')
+            && actualOutcomeFields !== receiptOutcomeFieldsWithTerminal.slice().sort().join('|')) {
+          throw new TypeError(`worldCells[${index}].candidateOutcomes[${rowIndex}] has an unsupported R824 outcome shape`);
+        }
+      } else {
+        strategicExactKeys(outcome, [
+          'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+          'finalStateSha256', 'trajectorySha256'
+        ], `worldCells[${index}].candidateOutcomes[${rowIndex}]`);
+      }
       const handle = strategicText(outcome.candidateHandle, 'candidateOutcomes.candidateHandle');
       const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
       const candidateIndex = handleMatch ? Number(handleMatch[1]) : -1;
@@ -2715,17 +2725,22 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       strategicDigest(outcome.finalStateSha256, `candidate outcome ${handle}.finalStateSha256`);
       strategicDigest(outcome.trajectorySha256, `candidate outcome ${handle}.trajectorySha256`);
       if (isReceiptV3) {
-        strategicExactKeys(outcome.terminalOutcome,
-          ['schema', 'rootActorSide', 'winnerSide', 'outcome', 'terminalStateSha256'],
-          `candidate outcome ${handle}.terminalOutcome`);
-        const expectedTerminalClass = outcome.terminalOutcome.winnerSide === 'draw' ? 'draw'
-          : outcome.terminalOutcome.winnerSide === point.side ? 'policy_side_win' : 'opponent_side_win';
-        if (outcome.terminalOutcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
-            || outcome.terminalOutcome.rootActorSide !== point.side
-            || !['ally', 'enemy', 'draw'].includes(outcome.terminalOutcome.winnerSide)
-            || outcome.terminalOutcome.outcome !== expectedTerminalClass
-            || outcome.terminalOutcome.terminalStateSha256 !== outcome.finalStateSha256) {
-          throw new TypeError(`candidate outcome ${handle} has a malformed or root-unbound terminal outcome identity`);
+        if (outcome.continuationReceiptStatus === 'issued' && !outcome.terminalOutcome) {
+          throw new TypeError(`candidate outcome ${handle} is missing the terminal outcome identity required by its R824 receipt`);
+        }
+        if (outcome.terminalOutcome !== undefined) {
+          strategicExactKeys(outcome.terminalOutcome,
+            ['schema', 'rootActorSide', 'winnerSide', 'outcome', 'terminalStateSha256'],
+            `candidate outcome ${handle}.terminalOutcome`);
+          const expectedTerminalClass = outcome.terminalOutcome.winnerSide === 'draw' ? 'draw'
+            : outcome.terminalOutcome.winnerSide === point.side ? 'policy_side_win' : 'opponent_side_win';
+          if (outcome.terminalOutcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
+              || outcome.terminalOutcome.rootActorSide !== point.side
+              || !['ally', 'enemy', 'draw'].includes(outcome.terminalOutcome.winnerSide)
+              || outcome.terminalOutcome.outcome !== expectedTerminalClass
+              || outcome.terminalOutcome.terminalStateSha256 !== outcome.finalStateSha256) {
+            throw new TypeError(`candidate outcome ${handle} has a malformed or root-unbound terminal outcome identity`);
+          }
         }
       }
       if (isReceiptV3) {
