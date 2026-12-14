@@ -754,6 +754,75 @@ function makeBelief(source, options = {}) {
   assert.equal(enemyOne.exchangeObservations[0].channels.petDefenseContribution.value, null);
 }
 
+// A full 5v5 source roster must include every same-side teammate in the
+// actor-state and Engine-roster identity, without synthesizing missing fields.
+{
+  const source = payload();
+  for (let slot = 2; slot <= 5; slot += 1) {
+    source.teams.ally.players_by_num[String(slot)] = {
+      key: 'ally-key-' + slot,
+      alive: true,
+      hp: 90 - slot,
+      hp_max: 100,
+      shield: 0,
+      tokens: 2,
+      tokens_max: 40,
+      role: 'Warrior',
+      advanced_resource: 10,
+      advanced_resource_max: 100,
+      advanced_resource_name: 'Rage',
+      effects: [],
+      poisonTurns: 0,
+      poisoned: false,
+      bleedStacks: 0,
+      bleedTurns: 0
+    };
+  }
+  for (let slot = 3; slot <= 5; slot += 1) {
+    source.teams.enemy.players_by_num[String(slot)] = {
+      key: 'enemy-key-' + slot,
+      alive: true,
+      hp: 85 - slot,
+      hp_max: 100,
+      shield: 0,
+      tokens: 3,
+      tokens_max: 40,
+      role: 'Mage',
+      advanced_resource: 12,
+      advanced_resource_max: 100,
+      advanced_resource_name: 'Mana',
+      effects: [],
+      poisonTurns: 0,
+      poisoned: false,
+      bleedStacks: 0,
+      bleedTurns: 0
+    };
+  }
+  const belief = makeBelief(source);
+  assert.equal(belief.teammates.length, 4,
+    'all four same-side teammates must be represented separately from the controlled actor');
+  assert.deepEqual(belief.teammates.map(row => row.ref), [
+    'ally:2', 'ally:3', 'ally:4', 'ally:5'
+  ]);
+  assert.equal(belief.opponents.length, 5);
+  assert.equal(belief.coverage.teammateCount, 4);
+  const world = belief.worlds[0];
+  assert.equal(world.worldState.teammates.length, 4);
+  assert.equal(world.worldState.engineRosterProjection.actors.length, 10);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.actorCount, 10);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.allyCount, 5);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.enemyCount, 5);
+  assert.equal(world.worldState.engineRosterProjection.supportedNativeShape, true);
+  assert.equal(world.worldState.engineRosterProjection.allActorsReady, false,
+    'missing Native combatant fields on any actor keep the full roster not ready');
+  assert.equal(world.engineRosterReady, false);
+  assert.equal(world.simulatable, false);
+  assert.equal(world.worldState.engineRosterProjection.scenarioDecisionReady, false);
+  assert.equal(world.worldIdentity.worldStateSha256, world.worldStateSha256);
+  assert.ok(world.worldState.engineRosterProjection.actors.every(row => row.actorRef),
+    'every projected actor must retain its source roster identity');
+}
+
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
 assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOpponentRuntimeStateFeatures);
 
