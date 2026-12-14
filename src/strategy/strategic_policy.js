@@ -1882,17 +1882,27 @@ function chooseStrategicMove({
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
-  const actorObservableInput = actionValueModel ? buildActorObservableSelectorInput({
-    roster, actorId, legalActions: normalizedActions, perspectiveSide, ply: 0
-  }) : null;
-  const rootValueContext = resolvePublicValueContext(valueContextProvider, roster, {
-    stage: 'root_before_action', ply: 0, activeActorId: actorId,
-    legalActionCount: normalizedActions.length, legalActions: normalizedActions, perspectiveSide
-  });
-  const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
-  const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   const unresolvedOutcomeActions = normalizedActions
     .filter(action => action.outcomeStatus === 'unresolved');
+  const hasScoreableActions = unresolvedOutcomeActions.length < normalizedActions.length;
+  // When every verified legal candidate has an unresolved outcome, abstain
+  // without invoking any state/value evaluator. In particular, an unknown
+  // Heal multiplier must not trigger a baseline HP evaluation that itself
+  // assumes complete combat-stat inputs. Mixed sets still score only their
+  // resolved siblings for diagnostics, then withhold selection globally.
+  const actorObservableInput = actionValueModel && hasScoreableActions
+    ? buildActorObservableSelectorInput({
+      roster, actorId, legalActions: normalizedActions, perspectiveSide, ply: 0
+    }) : null;
+  const rootValueContext = hasScoreableActions
+    ? resolvePublicValueContext(valueContextProvider, roster, {
+      stage: 'root_before_action', ply: 0, activeActorId: actorId,
+      legalActionCount: normalizedActions.length, legalActions: normalizedActions, perspectiveSide
+    }) : null;
+  const initial = hasScoreableActions
+    ? scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext)
+    : null;
+  const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   const reports = normalizedActions.map((action, candidateIndex) => {
     const unresolvedOutcome = action.outcomeStatus === 'unresolved';
     const resolved = unresolvedOutcome ? null : resolveDeterministicAction(roster, action, actionResolvers, 0);
@@ -1900,10 +1910,10 @@ function chooseStrategicMove({
       action: actionLineItem(action),
       deterministic: {
         status: 'outcome_unresolved',
-        utilityBefore: initial.score,
+        utilityBefore: initial ? initial.score : null,
         utilityAfter: null,
         utilityDelta: null,
-        evaluator: initial.evaluator,
+        evaluator: initial ? initial.evaluator : evaluatorDescriptor,
         reasonCode: action.outcomeReasonCode,
         unresolvedInputs: action.outcomeUnresolvedInputs.slice()
       },
@@ -2006,13 +2016,13 @@ function chooseStrategicMove({
     scope: scheduledSearchRequested ? 'deterministic_multi_ply_search_with_caller_scheduler'
       : (replyActorIds.length ? 'deterministic_move_search_with_explicit_reply_order' : 'one_ply_move_policy'),
     perspective: { actorId, side: actor.side },
-    initialUtility: initial.score,
-    evaluator: initial.evaluator,
-    evaluatorQualification: initial.qualification,
+    initialUtility: initial ? initial.score : null,
+    evaluator: initial ? initial.evaluator : evaluatorDescriptor,
+    evaluatorQualification: initial ? initial.qualification : null,
     // Expose the complete material-weight breakdown as well as candidate-model
     // diagnostics. Callers must be able to see the heuristic assumptions that
     // produced a ranking instead of mistaking the ranking for win probability.
-    evaluatorDetails: initial.breakdown ?? null,
+    evaluatorDetails: initial ? (initial.breakdown ?? null) : null,
     evaluatorModel: evaluatorDescriptor,
     actionValueModel: actionValueModel ? { kind: actionValueModel.kind, version: actionValueModel.version, policyVersion: actionValueModel.policyVersion, modelSha256: actionValueModel.modelSha256 } : null,
     valueContext: valueContextProvider ? 'caller_supplied_public_turn_context' : 'not_supplied',
