@@ -1902,6 +1902,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(skilllessBelief.controlledActor.actorSkillInventory.status,
     'not_supplied_to_belief_provider');
   assert.deepEqual(skilllessBelief.controlledActor.actorSkillInventory.skills, []);
+  assert.ok(skilllessBelief.controlledActor.unobservedPrivateDimensions.some(row =>
+    row.path === 'skills.inventory'),
+  'a controlled actor with omitted R244 me.skills must keep inventory explicitly unknown');
+  assert.ok(skilllessBelief.opponents.find(row => row.ref === 'enemy:1')
+    .unobservedPrivateDimensions.some(row => row.path === 'skills.inventory'),
+  'opponent private inventory remains unknown even when the controlled actor inventory is available');
   const skilllessEffectObservation = skilllessBelief.opponents
     .find(row => row.ref === 'enemy:1').effectMemberObservations;
   assert.equal(skilllessEffectObservation.knownness, 'nonempty_array');
@@ -2040,6 +2046,27 @@ function makeBeliefWithoutR244SkillInventory(source) {
 // R422 descriptor projection preserves absent/null/empty/zero states and
 // never turns descriptive availability into server-side action acceptance.
 {
+  const observedBelief = makeBelief(payload());
+  const controlledInventory = observedBelief.controlledActor.actorSkillInventory;
+  assert.equal(controlledInventory.status, 'observed_nonempty');
+  assert.equal(controlledInventory.evidenceClass, 'observed_context');
+  assert.equal(controlledInventory.temporalScope, 'current_same_response_actor_inventory');
+  assert.equal(controlledInventory.decisionEligible, false);
+  assert.equal(observedBelief.controlledActor.unobservedPrivateDimensions.some(row =>
+    row.path === 'skills.inventory'), false,
+  'the verified current actor inventory must not simultaneously be labelled unobserved');
+  assert.equal(observedBelief.opponents.find(row => row.ref === 'enemy:1')
+    .unobservedPrivateDimensions.some(row => row.path === 'skills.inventory'), true,
+  'opponent inventory remains private and unobserved');
+
+  const emptyInventorySource = payload();
+  emptyInventorySource.me.skills = [];
+  const emptyInventoryBelief = makeBelief(emptyInventorySource);
+  assert.equal(emptyInventoryBelief.controlledActor.actorSkillInventory.status, 'observed_empty');
+  assert.equal(emptyInventoryBelief.controlledActor.unobservedPrivateDimensions.some(row =>
+    row.path === 'skills.inventory'), false,
+  'an observed empty inventory is known empty, not unobserved');
+
   const absentRate = payload();
   delete absentRate.me.skills[0].rate;
   const absent = makeBelief(absentRate).controlledActor.actorSkillInventory.skills[0]
