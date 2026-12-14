@@ -322,7 +322,7 @@ function validateDecisionPointIdentity(identity, currentViewerBinding, decisionC
 }
 
 function validateObservationBatch(batch, matchId) {
-  if (!isRecord(batch) || batch.schemaVersion !== '1.2.0'
+  if (!isRecord(batch) || batch.schemaVersion !== '1.3.0'
       || batch.source !== SOURCE
       || String(batch.matchId) !== String(matchId)
       || !Number.isSafeInteger(batch.turnNo) || batch.turnNo < 0
