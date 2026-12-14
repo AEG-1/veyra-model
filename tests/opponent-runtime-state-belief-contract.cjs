@@ -904,17 +904,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   assert.throws(() => buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding: makeCurrentViewerBinding(source),
     observationBatch: batch,
     eventCursorBindings: [{
       source: 'r541_validated_event_cursor_binding',
@@ -940,13 +935,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const shared = {
     matchId: 7001,
-    currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding: makeCurrentViewerBinding(source),
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   };
@@ -972,7 +961,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   assert.throws(() => buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
@@ -980,20 +970,15 @@ function makeBeliefWithoutR244SkillInventory(source) {
       ...makeDecisionPointIdentity(),
       actorId: 'game-client:ally:2'
     },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding: makeCurrentViewerBinding(source),
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   }), /decisionPointIdentity must be the exact R558/);
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   assert.throws(() => buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
@@ -1001,27 +986,19 @@ function makeBeliefWithoutR244SkillInventory(source) {
       ...makeDecisionPointIdentity(),
       decisionCursor: { turnNo: 7, actionIndex: 3, eventOrder: 9 }
     },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding: makeCurrentViewerBinding(source),
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   }), /decisionPointIdentity must be the exact R558/);
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const noBinding = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding: makeCurrentViewerBinding(source),
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256
   });
@@ -1254,16 +1231,13 @@ function makeBeliefWithoutR244SkillInventory(source) {
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
-  const malformed = structuredClone(batch);
-  malformed.attackObservations[0].targetCombatStats.defense.pet.contribution = '0';
+  const malformedSource = payload();
+  malformedSource.new_logs[0].details.formula.pet_defense_contribution = '0';
+  const malformed = extractLiveCombatStatObservationsResearch246(malformedSource, { sinceLogId: 3 });
   const belief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: null, eventOrder: 8 },
-    currentViewerBinding: {
-      unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
-    },
+    currentViewerBinding: makeCurrentViewerBinding(malformedSource),
     observationBatch: malformed,
     providerSourceSha256: providerRow.sha256
   });
