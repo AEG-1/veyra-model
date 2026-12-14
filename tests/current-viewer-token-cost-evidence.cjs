@@ -373,6 +373,59 @@ for (const inheritedKind of ['data', 'accessor']) {
     inheritedKind + ': inspection must preserve the original custom prototype');
 }
 
+// Prototype reflection errors, cycles and unbounded-looking chains fail closed
+// without falling back to Proxy [[HasProperty]] or reading an inherited slot.
+for (const [mode, expectedValueType, expectedPrototypeCalls] of [
+  ['throw', 'reflection_error', 1],
+  ['cycle', 'prototype_cycle', 2],
+  ['depth', 'prototype_depth_limit', 1]
+]) {
+  let hasTrapCalls = 0;
+  let prototypeCalls = 0;
+  const target = new Array(1);
+  let prototype;
+  if (mode === 'cycle') {
+    prototype = new Proxy({}, {
+      getPrototypeOf() {
+        prototypeCalls += 1;
+        return arrayProxy;
+      }
+    });
+  } else if (mode === 'depth') {
+    prototype = Array.prototype;
+    for (let index = 0; index < 129; index += 1) {
+      prototype = Object.create(prototype);
+    }
+  }
+  let arrayProxy;
+  arrayProxy = new Proxy(target, {
+    getPrototypeOf() {
+      prototypeCalls += 1;
+      if (mode === 'throw') throw new Error('prototype reflection unavailable');
+      return prototype;
+    },
+    has(inner, key) {
+      if (key === '0') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(inner, key);
+    }
+  });
+  assert.throws(
+    () => R420DescriptorMetadata.normalizeDescriptorMetadata({
+      advanced_effect_json: arrayProxy
+    }, 5),
+    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
+      && error.field === 'me.skills[5].advanced_effect_json[0]'
+      && error.valueType === expectedValueType,
+    mode + ': uninspectable array ancestry must remain invalid'
+  );
+  assert.equal(prototypeCalls, expectedPrototypeCalls,
+    mode + ': prototype traversal stops at its bounded failure point');
+  assert.equal(hasTrapCalls, 0, mode + ': array ancestry must not invoke Proxy has');
+}
+
 // A genuine sparse hole remains JSON-normalized to null, but its Proxy has trap
 // is irrelevant and must not execute.
 {
