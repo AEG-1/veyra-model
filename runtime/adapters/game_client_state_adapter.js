@@ -884,6 +884,10 @@ function normalizeFormationLayout(rawLayout, side) {
 // game_client_action_transport.readBattleState(), which obtains it via native
 // Response.json(). Direct callers must supply JSON.parse/Response.json output;
 // arbitrary caller-supplied Proxy graphs are outside this adapter's input contract.
+// Trust boundary: maintained live callers pass the unmodified payload returned by
+// game_client_action_transport.readBattleState(), which obtains it via native
+// Response.json(). Direct callers must supply JSON.parse/Response.json output;
+// arbitrary caller-supplied Proxy graphs are outside this adapter's input contract.
 function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, allyLayout, enemyLayout, isSoloBattle, includeSkillInventory = true } = {}) {
   objectAt(payload, 'battleState');
 
