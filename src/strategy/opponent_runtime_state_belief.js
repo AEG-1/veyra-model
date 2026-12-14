@@ -2465,6 +2465,7 @@ function buildOpponentRuntimeStateBelief({
     effectMemberObservationSnapshot
   });
   controlledActor.actorSkillInventory = actorSkillInventory;
+  controlledActor.currentViewerBindingVerified = currentViewerBindingVerified;
   const teammates = rosterUnits
     .filter(row => row.identity.side === viewerSide && row.identity.ref !== viewer.identity.ref)
     .sort((a, b) => a.identity.slot.localeCompare(b.identity.slot))
@@ -2510,6 +2511,7 @@ function buildOpponentRuntimeStateBelief({
     controlledActor: {
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
+      currentViewerBindingVerified,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
       statusObservations: controlledActor.statusObservations,
@@ -2642,7 +2644,11 @@ function buildOpponentRuntimeStateBelief({
       actorRef: perspectiveRef,
       actorId: expectedNativeActorId,
       side: viewerSide,
-      binding: 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
+      binding: currentViewerBindingVerified
+        ? 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
+        : 'unverified_caller_asserted_context_only',
+      bindingVerified: currentViewerBindingVerified,
+      decisionEligible: currentViewerBindingVerified
     },
     controlledActor,
     decisionCursor: observedDecisionCursor,
@@ -2651,19 +2657,26 @@ function buildOpponentRuntimeStateBelief({
     decisionPointIdentity: null,
     decisionPointReady: false,
     decisionPointReadinessReason: 'source_authenticated_exclusive_decision_cursor_producer_unavailable',
-    callerAssertedDecisionContext: normalizedCallerDecisionPointIdentity === null
+    callerAssertedDecisionContext: !currentViewerBindingVerified
       ? {
-        status: 'not_supplied',
-        knownness: 'unknown',
+        status: 'unbound_current_viewer_context',
+        knownness: 'current_viewer_identity_not_source_authenticated',
         decisionCursor: callerAssertedDecisionCursor,
         decisionPointIdentity: null
       }
-      : {
-        status: 'unverified_caller_asserted',
-        knownness: 'caller_asserted_not_source_authenticated',
-        decisionCursor: callerAssertedDecisionCursor,
-        decisionPointIdentity: normalizedCallerDecisionPointIdentity
-      },
+      : normalizedCallerDecisionPointIdentity === null
+        ? {
+          status: 'not_supplied',
+          knownness: 'unknown',
+          decisionCursor: callerAssertedDecisionCursor,
+          decisionPointIdentity: null
+        }
+        : {
+          status: 'unverified_caller_asserted',
+          knownness: 'caller_asserted_not_source_authenticated',
+          decisionCursor: callerAssertedDecisionCursor,
+          decisionPointIdentity: normalizedCallerDecisionPointIdentity
+        },
     sourceEvidence: {
       source: SOURCE,
       responseRef: 'live-response:' + String(matchId) + ':logs:'
@@ -2675,6 +2688,7 @@ function buildOpponentRuntimeStateBelief({
       evidenceRefs
     },
     coverage: {
+      currentViewerBindingVerified,
       teammateCount: teammates.length,
       opponentCount: opponents.length,
       supportedNativeRosterShape: rosterShape.supportedNativeShape,
@@ -2712,6 +2726,7 @@ function buildOpponentRuntimeStateBelief({
       likelihoodsAssigned: false
     },
     authority: {
+      currentViewerTurnIdentityAuthenticated: currentViewerBindingVerified,
       opponentPrivateInventoryFetched: false,
       teammatePrivateInventoryFetched: false,
       publicWprSchemaModified: false,
