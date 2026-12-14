@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const WprInference = require('../src/strategy/wpr_model_inference.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 
@@ -283,6 +284,74 @@ for (let cellIndex = 0; cellIndex < result.evaluation.worldCells.length; cellInd
   }
 }
 assert.equal(issuedEntries.length, result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
+
+// The WPR consumer independently validates the same original R824 capability
+// against caller/producer context. It cannot accept a receipt clone, a swapped
+// action/world/policy, or a rollout identity taken back out of the receipt.
+const wprContinuationEntry = issuedEntries[0];
+assert.ok(wprContinuationEntry, 'the R824 fixture must issue at least one continuation receipt');
+const wprCandidateIndex = Number(wprContinuationEntry.outcome.candidateHandle.split(':')[1]);
+const wprRootAction = rootCandidates[wprCandidateIndex];
+const wprWorldProvenance = result.diagnostics.worldProvenance.find(row =>
+  row.worldId === wprContinuationEntry.cell.worldId);
+assert.ok(wprWorldProvenance, 'WPR expected bindings use the producer diagnostics for the exact source world');
+const wprExpectedBindings = {
+  candidateHandle: wprContinuationEntry.outcome.candidateHandle,
+  rootActionSha256: runner.hashJson(wprRootAction),
+  rootActionExecutionKey: runner.counterfactualActionExecutionKey(wprRootAction),
+  rootCandidateSetIdentity: {
+    candidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    candidateCount: decisionPointIdentity.candidateCount
+  },
+  rootDecisionPointIdentity: decisionPointIdentity,
+  rootDecisionPointSha256: runner.hashJson(decisionPointIdentity),
+  sourceWorldIdentity: {
+    worldId: wprWorldProvenance.worldId,
+    worldStateSha256: wprWorldProvenance.worldStateSha256,
+    knownnessSha256: wprWorldProvenance.knownnessSha256,
+    evidenceClass: wprWorldProvenance.evidenceClass,
+    evidenceRef: wprWorldProvenance.evidenceRef,
+    evidenceSha256: wprWorldProvenance.evidenceSha256,
+    beliefProviderIdentity: wprWorldProvenance.beliefProviderIdentity,
+    scenarioMaterializationIdentity: wprWorldProvenance.scenarioMaterializationIdentity
+  },
+  opponentPolicyIdentity: wprContinuationEntry.cell.opponentPolicyIdentity,
+  simulatorIdentity: wprContinuationEntry.cell.simulatorIdentity,
+  rolloutConfiguration: result.diagnostics.rolloutConfiguration,
+  rolloutConfigurationSha256: result.diagnostics.rolloutConfigurationSha256,
+  utilityEvaluatorIdentity: wprContinuationEntry.cell.utilityEvaluatorIdentity
+};
+const validatedWprContinuation = WprInference.validateCandidateContinuationReceipt({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+});
+assert.equal(validatedWprContinuation.candidateHandle, wprContinuationEntry.outcome.candidateHandle);
+assert.equal(validatedWprContinuation.featureCutoff, 'pre_action_exclusive');
+assert.equal(validatedWprContinuation.postDecisionOutcomeIncluded, false);
+assert.equal(validatedWprContinuation.syntheticOnly, true,
+  'synthetic fixture provenance remains explicit and cannot be promoted to source-backed WPR');
+assert.deepEqual(validatedWprContinuation.continuationObservation,
+  wprContinuationEntry.outcome.continuationReceipt.continuation.observation);
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: { ...wprContinuationEntry.outcome.continuationReceipt },
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+'WPR rejects a shallow copy that lacks the producer module-private capability');
+assert.throws(() => WprInference.validateCandidateContinuationReceipt({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: { ...wprExpectedBindings,
+    rootActionSha256: runner.hashJson({ ...wprRootAction, actionId: 'swapped-root-action' }) },
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
+'WPR rejects a caller-supplied root action digest that differs from the original candidate');
+assert.throws(() => WprInference.evaluateCandidateContinuation({
+  receipt: wprContinuationEntry.outcome.continuationReceipt,
+  expectedBindings: wprExpectedBindings,
+  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE',
+'a valid same-process receipt is not enough to score until a continuation-target R419 model and calibration exist');
 
 const consumerDecision = StrategicPolicy.chooseStrategicMove({
   state: rootState,
