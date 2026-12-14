@@ -355,20 +355,6 @@ for (const cell of first.cells) {
         'R447 must anchor the outcome-only field, not the legality field');
     }
   }
-const healDomainRows = first.cells.flatMap(cell =>
-  cell.domains.filter(row => row.skillName === 'Heal'));
-assert.equal(healDomainRows.length, 6,
-  'the blocked inventory must preserve one Heal domain row in each class/mode cell');
-assert.ok(healDomainRows.every(row =>
-  row.disposition === 'excluded_incomplete'
-    && row.reasonCode === 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'
-    && row.candidateCompleteness === 'unknown'
-    && row.candidateCount === null
-    && row.candidateSet === null
-    && row.currentViewerTargetDomain?.status === 'conditional'
-    && row.outcomeStatus?.status === 'unresolved'),
-  'R423 current-viewer target semantics and R445 outcome unknowns must never make offline R550 candidate completeness appear proven');
-
   if (cell.cellKey.endsWith('::1v1')) {
     const paladinBash = cell.domains.find(row =>
       row.className === 'Paladin' && row.skillName === 'Judgment Bash');
@@ -388,6 +374,23 @@ assert.ok(healDomainRows.every(row =>
     }
   }
 }
+
+const healDomainRows = first.cells.flatMap(cell =>
+  cell.domains.filter(row => row.skillName === 'Heal'));
+assert.equal(healDomainRows.length, 18,
+  'three class-specific Heal rows must remain visible across each of the six class/mode cells');
+assert.ok(first.cells.every(cell =>
+  cell.domains.filter(row => row.skillName === 'Heal').length === 3),
+  'each class/mode cell must retain all three Heal domain rows');
+assert.ok(healDomainRows.every(row =>
+  row.disposition === 'excluded_incomplete'
+    && row.reasonCode === 'R550_HEAL_TARGET_SET_INPUT_UNKNOWN'
+    && row.candidateCompleteness === 'unknown'
+    && row.candidateCount === null
+    && row.candidateSet === null
+    && row.currentViewerTargetDomain?.status === 'conditional'
+    && row.outcomeStatus?.status === 'unresolved'),
+  'R423 current-viewer target semantics and R445 outcome unknowns must never make offline R550 candidate completeness appear proven');
 
 assert.equal(first.blockers.emptyClassCellAllowlistCount, 72);
 assert.equal(first.blockers.classCellFloorBlockers.length, 72);
