@@ -7750,7 +7750,7 @@ async function main() {
       status: 'single_field',
       field: 'duration_full_turns',
       fieldState: 'number_positive',
-      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'absent' }
+      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'unavailable' }
     });
     for (const secret of [
       'PRIVATE_BURN_ACTOR', 'PRIVATE_BURN_TARGET', 'PRIVATE_BURN_FORMULA',
