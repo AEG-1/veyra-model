@@ -884,7 +884,7 @@ const runicPlusAegisDecision = LiveHypothesisDecision.scoreLiveCandidatesAcrossH
   }
 });
 assert.equal(runicPlusAegisDecision.candidateSetUnchangedAcrossWorlds, true);
-assert.equal(runicPlusAegisDecision.worldCount, 3);
+assert.equal(runicPlusAegisDecision.worldCount, 6);
 assert.equal(runicPlusAegisDecision.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
 assert.equal(runicPlusAegisDecision.recommendation.candidateHandle, 'candidate:1');
 assert.equal(runicPlusAegisDecision.recommendation.mechanicCoverageComplete, false);
