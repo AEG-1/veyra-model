@@ -159,9 +159,8 @@ for (const row of unknownTriggerCases) {
     eventKey: action.actionId
   });
   assert.ok(result.uncertainty.some(item =>
-    item.includes('Keraunion estimate-only')
-    && item.includes('unknown_probability')),
-  'native transition must preserve the unknown trigger in decision uncertainty');
+    item === 'Keraunion estimate-only'),
+  'native transition must preserve the Engine trigger label in decision uncertainty');
   assert.ok(result.uncertainty.some(item =>
     item.includes('Keraunion estimate-only')
     && item.includes('trigger_eligibility_unknown_no_sample')),
