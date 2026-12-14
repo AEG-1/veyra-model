@@ -207,6 +207,469 @@ function createR376OpponentPolicyDescriptor(options = {
     createPolicy: () => GameAI.createGameAiBehaviorPolicy(clone(frozenOptions))
   });
 }
+
+const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_rotation_policy_set.v1';
+const R378_POLICY_VERSION = 'r378-observed-timeout-rotation-hypotheses-v1';
+const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
+const R378_ALLOWED_EVIDENCE_CLASSES = new Set(['historical_inference', 'simulator_assumption']);
+const R378_MAX_OBSERVED_SKILLS = 6;
+const R378_MAX_POLICY_HYPOTHESES = 256;
+
+function r378Error(code, message) {
+  const error = new Error(message);
+  error.code = code;
+  return error;
+}
+
+function snapshotR378PlainData(value, label, state = { nodes: 0 }, depth = 0) {
+  state.nodes += 1;
+  if (state.nodes > 20000 || depth > 16) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      label + ' exceeds the bounded evidence snapshot size');
+  }
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        label + ' contains a non-finite number');
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    let descriptors;
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(value);
+      descriptors = Object.getOwnPropertyDescriptors(value);
+    } catch (_error) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        label + ' could not be safely inspected');
+    }
+    if (prototype !== Array.prototype || !descriptors.length
+        || !Number.isSafeInteger(descriptors.length.value)
+        || descriptors.length.value < 0 || descriptors.length.value > 10000) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        label + ' must be a bounded ordinary array');
+    }
+    const length = descriptors.length.value;
+    const keys = Reflect.ownKeys(descriptors);
+    if (keys.some(key => typeof key !== 'string')
+        || keys.length !== length + 1
+        || keys.some(key => key !== 'length'
+          && (!/^(?:0|[1-9]\d*)$/.test(key) || Number(key) >= length))) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        label + ' must be a dense array without extra properties');
+    }
+    const output = [];
+    for (let index = 0; index < length; index += 1) {
+      const descriptor = descriptors[String(index)];
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+        throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+          label + '[' + index + '] must be an enumerable own data property');
+      }
+      output.push(snapshotR378PlainData(descriptor.value,
+        label + '[' + index + ']', state, depth + 1));
+    }
+    return output;
+  }
+  if (!isRecord(value)) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      label + ' contains a non-plain value');
+  }
+  let prototype;
+  let descriptors;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_error) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      label + ' could not be safely inspected');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      label + ' must be an ordinary own-data record');
+  }
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.some(key => typeof key !== 'string')) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      label + ' must not contain symbol properties');
+  }
+  const output = {};
+  for (const key of keys) {
+    const descriptor = descriptors[key];
+    if (['__proto__', 'prototype', 'constructor'].includes(key)
+        || !Object.hasOwn(descriptor, 'value') || descriptor.enumerable !== true) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        label + '.' + key + ' must be an enumerable own data property');
+    }
+    output[key] = snapshotR378PlainData(descriptor.value,
+      label + '.' + key, state, depth + 1);
+  }
+  return output;
+}
+
+function r378RequiredText(value, label) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      label + ' must be a nonempty string');
+  }
+  return value.trim();
+}
+
+function r378RequiredSafeInteger(value, label, minimum = 0) {
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      label + ' must be a safe integer at least ' + minimum);
+  }
+  return value;
+}
+
+function normalizeR378ObservedTraceRows(value) {
+  const rows = snapshotR378PlainData(value, 'traceRows');
+  if (!Array.isArray(rows) || rows.length < 2 || rows.length > 10000) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+      'traceRows must contain between two and 10000 action observations');
+  }
+  const allowedKeys = new Set([
+    'actionAutoFlag', 'explicitTimeoutMessage', 'controllerEvidence',
+    'matchId', 'actorId', 'timeoutActorId', 'turnNo', 'timeoutTurnNo',
+    'timeoutLogId', 'logId', 'timestamp', 'actorClass', 'mode',
+    'skillName', 'tokensBefore', 'resourceBefore', 'resourceMax', 'kind'
+  ]);
+  const normalized = rows.map((row, index) => {
+    if (!isRecord(row) || Object.keys(row).some(key => !allowedKeys.has(key))) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        'traceRows[' + index + '] has an unsupported evidence shape');
+    }
+    const required = [
+      'explicitTimeoutMessage', 'controllerEvidence', 'matchId', 'actorId',
+      'timeoutActorId', 'turnNo', 'timeoutTurnNo', 'timeoutLogId', 'logId',
+      'timestamp', 'actorClass', 'mode', 'skillName', 'tokensBefore',
+      'resourceBefore', 'resourceMax', 'kind'
+    ];
+    if (required.some(key => !Object.hasOwn(row, key))) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        'traceRows[' + index + '] is missing a required per-action field');
+    }
+    if (row.actionAutoFlag !== undefined
+        && row.actionAutoFlag !== null && typeof row.actionAutoFlag !== 'boolean') {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        'traceRows[' + index + '].actionAutoFlag must remain boolean or null');
+    }
+    const matchId = r378RequiredText(row.matchId, 'traceRows[' + index + '].matchId');
+    const actorId = r378RequiredText(row.actorId, 'traceRows[' + index + '].actorId');
+    const timeoutActorId = r378RequiredText(row.timeoutActorId,
+      'traceRows[' + index + '].timeoutActorId');
+    const actorClass = r378RequiredText(row.actorClass,
+      'traceRows[' + index + '].actorClass');
+    const mode = r378RequiredText(row.mode, 'traceRows[' + index + '].mode');
+    const skillName = r378RequiredText(row.skillName,
+      'traceRows[' + index + '].skillName');
+    const kind = r378RequiredText(row.kind, 'traceRows[' + index + '].kind');
+    const turnNo = r378RequiredSafeInteger(row.turnNo,
+      'traceRows[' + index + '].turnNo');
+    const timeoutTurnNo = r378RequiredSafeInteger(row.timeoutTurnNo,
+      'traceRows[' + index + '].timeoutTurnNo');
+    const timeoutLogId = r378RequiredSafeInteger(row.timeoutLogId,
+      'traceRows[' + index + '].timeoutLogId', 1);
+    const logId = r378RequiredSafeInteger(row.logId,
+      'traceRows[' + index + '].logId', 1);
+    if (timeoutActorId !== actorId || timeoutTurnNo !== turnNo
+        || timeoutLogId >= logId || typeof row.timestamp !== 'number'
+        || !Number.isFinite(row.timestamp) || row.timestamp < 0
+        || !Number.isSafeInteger(row.tokensBefore) || row.tokensBefore < 0
+        || typeof row.resourceBefore !== 'number' || !Number.isFinite(row.resourceBefore)
+        || row.resourceBefore < 0 || typeof row.resourceMax !== 'number'
+        || !Number.isFinite(row.resourceMax) || !(row.resourceMax > 0)) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        'traceRows[' + index + '] has inconsistent actor/turn ordering or invalid action resources');
+    }
+    if (!['solo', 'team'].includes(mode)) {
+      throw r378Error('R378_OBSERVED_POLICY_TRACE_INVALID',
+        'traceRows[' + index + '].mode must be solo or team');
+    }
+    return {
+      ...(row.actionAutoFlag !== undefined ? { actionAutoFlag: row.actionAutoFlag } : {}),
+      explicitTimeoutMessage: row.explicitTimeoutMessage,
+      controllerEvidence: row.controllerEvidence,
+      matchId,
+      actorId,
+      timeoutActorId,
+      turnNo,
+      timeoutTurnNo,
+      timeoutLogId,
+      logId,
+      timestamp: row.timestamp,
+      actorClass,
+      mode,
+      skillName,
+      tokensBefore: row.tokensBefore,
+      resourceBefore: row.resourceBefore,
+      resourceMax: row.resourceMax,
+      kind
+    };
+  });
+  return normalized;
+}
+
+function enumerateR378MinimalRotationHypotheses(observations) {
+  const names = [...new Set(observations.map(row => row.skillName))];
+  if (names.length > R378_MAX_OBSERVED_SKILLS) {
+    throw r378Error('R378_OBSERVED_POLICY_SKILL_SET_TOO_LARGE',
+      'observed rotation inference supports at most six distinct skills');
+  }
+  let accepted = [];
+  let candidatesTested = 0;
+  let skipVariantsTested = 0;
+  let selectedSlotCount = 0;
+  for (let slotCount = 1; slotCount <= names.length; slotCount += 1) {
+    const atLength = [];
+    function visit(prefix, remaining) {
+      if (prefix.length === slotCount) {
+        candidatesTested += 1;
+        const eligible = [...new Set(prefix.filter(skillName =>
+          Object.hasOwn(GameAI.SKIP_DURATION_OWN_ACTIONS, skillName)))];
+        const variantCount = 1 << eligible.length;
+        for (let mask = 0; mask < variantCount; mask += 1) {
+          skipVariantsTested += 1;
+          const skipIfEffectActive = {};
+          for (let bit = 0; bit < eligible.length; bit += 1) {
+            if ((mask & (1 << bit)) !== 0) skipIfEffectActive[eligible[bit]] = true;
+          }
+          if (GameAI.replayRotation(observations, prefix, skipIfEffectActive)) {
+            atLength.push({
+              rotationSlots: prefix.slice(),
+              skipIfEffectActive
+            });
+            if (atLength.length > R378_MAX_POLICY_HYPOTHESES) {
+              throw r378Error('R378_OBSERVED_POLICY_HYPOTHESIS_SET_TOO_LARGE',
+                'minimal consistent rotation set exceeds the all-or-nothing policy limit');
+            }
+          }
+        }
+        return;
+      }
+      for (let index = 0; index < remaining.length; index += 1) {
+        visit([...prefix, remaining[index]],
+          remaining.filter((_name, remainingIndex) => remainingIndex !== index));
+      }
+    }
+    visit([], names);
+    if (atLength.length) {
+      accepted = atLength;
+      selectedSlotCount = slotCount;
+      break;
+    }
+  }
+  if (!accepted.length) {
+    throw r378Error('R378_OBSERVED_POLICY_NO_CONSISTENT_ROTATION',
+      'no minimal R376 rotation exactly replays the admitted actor action trace');
+  }
+  return {
+    hypotheses: accepted,
+    search: {
+      distinctObservedSkillCount: names.length,
+      candidatesTested,
+      skipVariantsTested,
+      minimalSlotCount: selectedSlotCount,
+      enumerationComplete: true
+    }
+  };
+}
+
+function createR378ObservedGameAiPolicyDescriptors({
+  idPrefix,
+  actorRef,
+  traceRows,
+  sourceEvidenceRef,
+  sourceEvidenceSha256,
+  sourceEvidenceClass = 'historical_inference',
+  sourceTraceCutoff,
+  side = 'foe',
+  defaultProfile,
+  configuration = {}
+} = {}) {
+  const prefix = requiredText(idPrefix, 'R378 idPrefix');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(prefix)) {
+    throw r378Error('R378_OBSERVED_POLICY_INPUT_INVALID',
+      'idPrefix must be a short stable identifier without source actor or match identifiers');
+  }
+  const simulatorActorRef = requiredText(actorRef, 'R378 actorRef');
+  if (!/^self:[1-9]\d*$/.test(simulatorActorRef)) {
+    throw r378Error('R378_OBSERVED_POLICY_ACTOR_MAPPING_INVALID',
+      'actorRef must explicitly map the observed actor to a structural self:N simulator actor');
+  }
+  const evidenceRef = requiredText(sourceEvidenceRef, 'R378 sourceEvidenceRef');
+  const evidenceSha256 = requiredDigest(sourceEvidenceSha256, 'R378 sourceEvidenceSha256');
+  if (!R378_ALLOWED_EVIDENCE_CLASSES.has(sourceEvidenceClass)) {
+    throw r378Error('R378_OBSERVED_POLICY_EVIDENCE_CLASS_INVALID',
+      'observed rotation policies require historical_inference or simulator_assumption evidence');
+  }
+  if (!['foe', 'mine'].includes(side)) {
+    throw r378Error('R378_OBSERVED_POLICY_INPUT_INVALID',
+      'R378 side must be foe or mine');
+  }
+  const cutoff = snapshotR378PlainData(sourceTraceCutoff, 'sourceTraceCutoff');
+  if (!isRecord(cutoff) || Object.keys(cutoff).sort().join('|')
+      !== ['exclusiveLogId', 'timestamp', 'turnNo'].sort().join('|')
+      || !Number.isSafeInteger(cutoff.exclusiveLogId) || cutoff.exclusiveLogId < 1
+      || !Number.isSafeInteger(cutoff.turnNo) || cutoff.turnNo < 0
+      || typeof cutoff.timestamp !== 'number' || !Number.isFinite(cutoff.timestamp)
+      || cutoff.timestamp < 0) {
+    throw r378Error('R378_OBSERVED_POLICY_CUTOFF_INVALID',
+      'sourceTraceCutoff must bind an exclusive log watermark, turn number and timestamp');
+  }
+  const normalizedRows = normalizeR378ObservedTraceRows(traceRows);
+  if (normalizedRows.some(row => row.logId >= cutoff.exclusiveLogId
+      || row.turnNo > cutoff.turnNo || row.timestamp > cutoff.timestamp)) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_AFTER_CUTOFF',
+      'every observed action must precede the exclusive decision-time source trace cutoff');
+  }
+  const matchIds = [...new Set(normalizedRows.map(row => row.matchId))];
+  const actorIds = [...new Set(normalizedRows.map(row => row.actorId))];
+  const actorClasses = [...new Set(normalizedRows.map(row => row.actorClass))];
+  const modes = [...new Set(normalizedRows.map(row => row.mode))];
+  if (matchIds.length !== 1 || actorIds.length !== 1
+      || actorClasses.length !== 1 || modes.length !== 1) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_NOT_QUALIFIED',
+      'rotation inference requires one match, one actor, one class and one mode');
+  }
+  if (normalizedRows.some(row => row.explicitTimeoutMessage !== true
+      || row.controllerEvidence !== R378_CONTROLLER_EVIDENCE)) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_NOT_QUALIFIED',
+      'actionAutoFlag or a partial timeout marker cannot qualify a game-managed action sequence');
+  }
+  const assessment = GameAI.assessRotationTraceSource(normalizedRows, {
+    controllerMode: 'explicit_timeout_to_battle_ai'
+  });
+  if (assessment.status !== 'explicit_timeout_ai_action_candidate'
+      || assessment.rotationInferenceEligible !== true
+      || assessment.explicitTimeoutRows !== normalizedRows.length
+      || assessment.traceOrder?.valid !== true) {
+    throw r378Error('R378_OBSERVED_POLICY_TRACE_NOT_QUALIFIED',
+      'R378 admission did not confirm a complete single-actor timeout-to-Battle-AI trace');
+  }
+  const defaultProfileSnapshot = snapshotR378PlainData(defaultProfile, 'defaultProfile');
+  const configurationSnapshot = snapshotR378PlainData(configuration, 'configuration');
+  if (!isRecord(defaultProfileSnapshot) || !isRecord(configurationSnapshot)) {
+    throw r378Error('R378_OBSERVED_POLICY_INPUT_INVALID',
+      'defaultProfile and configuration must be plain own-data records');
+  }
+  const first = normalizedRows[0];
+  const sourceTraceSha256 = R173.hashJson({
+    rows: normalizedRows,
+    sourceTraceCutoff: cutoff
+  });
+  const sourceMatchIdentitySha256 = R173.hashJson({ matchId: first.matchId });
+  const sourceActorIdentitySha256 = R173.hashJson({
+    matchId: first.matchId,
+    actorId: first.actorId,
+    actorClass: first.actorClass,
+    mode: first.mode
+  });
+  const sourceTraceCutoffSha256 = R173.hashJson(cutoff);
+  const search = enumerateR378MinimalRotationHypotheses(normalizedRows);
+  const seedBase = Number.parseInt(sourceTraceSha256.slice(0, 8), 16) >>> 0;
+  const hypotheses = search.hypotheses.map((hypothesis, index) => {
+    const hypothesisSha256 = R173.hashJson(hypothesis);
+    const rotationInference = {
+      schema: 'veyra.r378.observed_timeout_ai_rotation_hypothesis.v1',
+      sourceEvidenceClass,
+      sourceEvidenceRef: evidenceRef,
+      sourceEvidenceSha256: evidenceSha256,
+      sourceTraceSha256,
+      sourceMatchIdentitySha256,
+      sourceActorIdentitySha256,
+      sourceTraceCutoffSha256,
+      actorRef: simulatorActorRef,
+      side,
+      mode: first.mode,
+      actorClass: first.actorClass,
+      hypothesisIndex: index,
+      hypothesisCount: search.hypotheses.length,
+      hypothesisSha256,
+      scope: 'minimal_consistent_observed_skill_rotation',
+      unseenUltimateIncluded: false,
+      initialState: 'reset_at_rollout_start'
+    };
+    const profile = {
+      rotationSlots: hypothesis.rotationSlots,
+      skipIfEffectActive: hypothesis.skipIfEffectActive,
+      pointer: 0,
+      ownActionIndex: 0,
+      lastUsed: {},
+      rotationInference
+    };
+    const policyDescriptor = createR376OpponentPolicyDescriptor({
+      id: prefix + '-h' + String(index + 1).padStart(3, '0')
+        + '-' + hypothesisSha256.slice(0, 12),
+      version: R378_POLICY_VERSION,
+      seed: (seedBase + index) >>> 0,
+      profiles: { [simulatorActorRef]: profile },
+      defaultProfile: defaultProfileSnapshot,
+      configuration: configurationSnapshot
+    });
+    return {
+      hypothesisIndex: index,
+      hypothesisSha256,
+      rotationSlots: hypothesis.rotationSlots.slice(),
+      skipIfEffectActive: clone(hypothesis.skipIfEffectActive),
+      policyDescriptor
+    };
+  });
+  return deepFreeze({
+    schema: R378_OBSERVED_POLICY_SCHEMA,
+    sourceEvidence: {
+      evidenceClass: sourceEvidenceClass,
+      evidenceRef,
+      evidenceSha256
+    },
+    traceIdentity: {
+      sourceTraceSha256,
+      sourceMatchIdentitySha256,
+      sourceActorIdentitySha256,
+      sourceTraceCutoffSha256,
+      rowCount: normalizedRows.length
+    },
+    admission: {
+      status: assessment.status,
+      explicitTimeoutRows: assessment.explicitTimeoutRows,
+      actionAutoFlagIsNonAuthoritative: true,
+      traceOrderValid: true,
+      sourceCutoffApplied: true
+    },
+    actorMapping: {
+      actorRef: simulatorActorRef,
+      side,
+      actorClass: first.actorClass,
+      mode: first.mode,
+      otherActorsUseExplicitDefaultProfile: true
+    },
+    inference: {
+      scope: 'minimal_consistent_observed_skill_rotation',
+      distinctObservedSkillCount: search.search.distinctObservedSkillCount,
+      candidatesTested: search.search.candidatesTested,
+      skipVariantsTested: search.search.skipVariantsTested,
+      minimalSlotCount: search.search.minimalSlotCount,
+      enumerationComplete: search.search.enumerationComplete,
+      hypothesisCount: hypotheses.length,
+      unseenUltimateIncluded: false,
+      hypothesisWeightsExposed: false
+    },
+    qualification: 'hypothesis_only_observed_behavior_proxy',
+    worldProbabilitiesAssigned: false,
+    policies: hypotheses.map(row => row.policyDescriptor),
+    hypotheses: hypotheses.map(row => ({
+      hypothesisIndex: row.hypothesisIndex,
+      hypothesisSha256: row.hypothesisSha256,
+      rotationSlots: row.rotationSlots,
+      skipIfEffectActive: row.skipIfEffectActive,
+      policyId: row.policyDescriptor.id,
+      configSha256: row.policyDescriptor.configSha256
+    }))
+  });
+}
+
 function createR377OpponentPolicyDescriptor({
   id,
   version,
@@ -1703,6 +2166,7 @@ module.exports = Object.freeze({
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
   createR376OpponentPolicyDescriptor,
+  createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,
   CONTINUATION_RECEIPT_SCHEMA,

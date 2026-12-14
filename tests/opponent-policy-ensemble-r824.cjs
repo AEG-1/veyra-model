@@ -976,6 +976,154 @@ try {
   r376.configSha256);
   assert.notEqual(r376a,
   r376b);
+
+  const observedRows = ['Judgment Bash', 'Slash', 'Judgment Bash', 'Slash'].map((skillName, index) => {
+    const timeoutLogId = 1000 + index * 2;
+    const turnNo = 10 + index;
+    return {
+      actionAutoFlag: index % 2 === 0 ? false : true,
+      explicitTimeoutMessage: true,
+      controllerEvidence: 'explicit_same_actor_same_turn_timeout_message',
+      matchId: 'fixture-match-r378-private',
+      actorId: 'fixture-actor-r378-private',
+      timeoutActorId: 'fixture-actor-r378-private',
+      turnNo,
+      timeoutTurnNo: turnNo,
+      timeoutLogId,
+      logId: timeoutLogId + 1,
+      timestamp: 1500 + index,
+      actorClass: 'Warrior',
+      mode: 'team',
+      skillName,
+      tokensBefore: 50,
+      resourceBefore: 0,
+      resourceMax: 100,
+      kind: 'atk'
+    };
+  });
+  const observedPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-observed-fixture',
+    actorRef: 'self:1',
+    traceRows: observedRows,
+    sourceEvidenceRef: 'fixture://r378-explicit-timeout-rotation',
+    sourceEvidenceSha256: DIGEST('7'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: {
+      exclusiveLogId: 1100,
+      turnNo: 20,
+      timestamp: 2000
+    },
+    side: 'foe',
+    defaultProfile: { rotationSlots: ['Slash'] }
+  });
+  assert.equal(observedPolicySet.schema,
+    'veyra.r378.observed_timeout_ai_rotation_policy_set.v1');
+  assert.equal(observedPolicySet.admission.status, 'explicit_timeout_ai_action_candidate');
+  assert.equal(observedPolicySet.admission.explicitTimeoutRows, observedRows.length);
+  assert.equal(observedPolicySet.admission.actionAutoFlagIsNonAuthoritative, true);
+  assert.equal(observedPolicySet.inference.enumerationComplete, true);
+  assert.ok(observedPolicySet.inference.hypothesisCount > 0);
+  assert.equal(observedPolicySet.policies.length, observedPolicySet.inference.hypothesisCount);
+  assert.equal(observedPolicySet.worldProbabilitiesAssigned, false);
+  assert.equal(observedPolicySet.inference.hypothesisWeightsExposed, false);
+  assert.equal(observedPolicySet.actorMapping.otherActorsUseExplicitDefaultProfile, true);
+  const serializedObservedPolicySet = JSON.stringify(observedPolicySet);
+  assert.ok(!serializedObservedPolicySet.includes('fixture-match-r378-private'));
+  assert.ok(!serializedObservedPolicySet.includes('fixture-actor-r378-private'));
+  const observedPolicyInput = {
+    observation: {
+      perspective: { actorRef: 'self:1' },
+      units: [{ ref: 'self:1', side: 'self', public: {} }]
+    },
+    candidates: [
+      { handle: 'candidate:slash', skill: 'Slash', kind: 'atk' },
+      { handle: 'candidate:judgment-bash', skill: 'Judgment Bash', kind: 'atk' }
+    ],
+    ply: 0
+  };
+  for (const hypothesis of observedPolicySet.hypotheses) {
+    const descriptor = observedPolicySet.policies[hypothesis.hypothesisIndex];
+    assert.equal(descriptor.id, hypothesis.policyId);
+    const policyInstance = descriptor.createPolicy();
+    const baseline = policyInstance.snapshotState();
+    const selectedHandle = policyInstance.selectAction(observedPolicyInput);
+    const expectedSkill = hypothesis.rotationSlots[0];
+    assert.equal(selectedHandle, expectedSkill === 'Slash'
+      ? 'candidate:slash' : 'candidate:judgment-bash');
+    policyInstance.restoreState(baseline);
+    assert.equal(policyInstance.selectAction(observedPolicyInput), selectedHandle,
+      'R378-derived R376 policy state must restore exactly for common-root branches');
+    const otherActorInput = {
+      ...observedPolicyInput,
+      observation: {
+        ...observedPolicyInput.observation,
+        perspective: { actorRef: 'self:2' },
+        units: [{ ref: 'self:2', side: 'self', public: {} }]
+      }
+    };
+    assert.equal(policyInstance.selectAction(otherActorInput), 'candidate:slash',
+      'an inferred actor-specific pattern must not leak to another simulator actor');
+  }
+  const flagOnlyRows = observedRows.map(row => ({
+    ...row,
+    explicitTimeoutMessage: false,
+    controllerEvidence: 'action_auto_flag_only'
+  }));
+  assert.throws(() => Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-flag-only',
+    actorRef: 'self:1',
+    traceRows: flagOnlyRows,
+    sourceEvidenceRef: 'fixture://r378-flag-only',
+    sourceEvidenceSha256: DIGEST('8'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    defaultProfile: { rotationSlots: ['Slash'] }
+  }), error => error.code === 'R378_OBSERVED_POLICY_TRACE_NOT_QUALIFIED',
+  'actionAutoFlag alone must never establish a timeout-to-Battle-AI trace');
+  const afterCutoffRows = observedRows.map((row, index) => index === observedRows.length - 1
+    ? { ...row, timeoutLogId: 1200, logId: 1201, timestamp: 2100 }
+    : row);
+  assert.throws(() => Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-after-cutoff',
+    actorRef: 'self:1',
+    traceRows: afterCutoffRows,
+    sourceEvidenceRef: 'fixture://r378-after-cutoff',
+    sourceEvidenceSha256: DIGEST('9'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    defaultProfile: { rotationSlots: ['Slash'] }
+  }), error => error.code === 'R378_OBSERVED_POLICY_TRACE_AFTER_CUTOFF',
+  'post-cutoff actions must not leak into decision-time behavior inference');
+  let r378GetterCalls = 0;
+  const accessorRow = { ...observedRows[0] };
+  Object.defineProperty(accessorRow, 'skillName', {
+    enumerable: true,
+    get() { r378GetterCalls += 1; return 'Judgment Bash'; }
+  });
+  assert.throws(() => Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-accessor',
+    actorRef: 'self:1',
+    traceRows: [accessorRow, ...observedRows.slice(1)],
+    sourceEvidenceRef: 'fixture://r378-accessor',
+    sourceEvidenceSha256: DIGEST('a'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    defaultProfile: { rotationSlots: ['Slash'] }
+  }), error => error.code === 'R378_OBSERVED_POLICY_TRACE_INVALID',
+  'accessor-backed source rows must fail before the getter is invoked');
+  assert.equal(r378GetterCalls, 0);
+  assert.throws(() => Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix: 'r824-r378-unmapped',
+    actorRef: 'source-actor-r378-private',
+    traceRows: observedRows,
+    sourceEvidenceRef: 'fixture://r378-unmapped',
+    sourceEvidenceSha256: DIGEST('b'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 1100, turnNo: 20, timestamp: 2000 },
+    defaultProfile: { rotationSlots: ['Slash'] }
+  }), error => error.code === 'R378_OBSERVED_POLICY_ACTOR_MAPPING_INVALID',
+  'historical source actor identities require an explicit structural simulator actor mapping');
+
   const component = (id,
   digest) => () => ({
     id,
