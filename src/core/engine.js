@@ -1323,8 +1323,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Preview the primary split on retained clones. Final Wish's separate
         // post-hit split is then preflighted against the post-primary states,
         // before any live participant can be mutated.
-        const previewRecipient = structuredClone(targetBeforeHitPreview);
-        const previewProtector = structuredClone(protector);
+        const previewRecipient = cloneAegisEngineOwnedCombatants(targetBeforeHitPreview);
+        const previewProtector = cloneAegisEngineOwnedCombatants(protector);
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
