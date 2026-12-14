@@ -1753,7 +1753,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     stateWprEvaluation: makeStateWprEvaluation()
   });
   assert.equal(integratedWorldDecision.chosenAction.actionId, 'r558-candidate-a');
-  assert.equal(integratedWorldDecision.multiWorldPlanner.chosenCandidateHandle, 'candidate:0');
+  assert.equal(integratedWorldDecision.multiWorldPlanner.recommendation.candidateHandle, 'candidate:0');
   assert.equal(integratedWorldDecision.multiWorldPlanner.probabilitiesAssigned, false);
   assert.equal(integratedWorldDecision.stateWpr.status, 'aligned_conditional_world_wpr');
   assert.equal(integratedWorldDecision.stateWpr.probability, null,
