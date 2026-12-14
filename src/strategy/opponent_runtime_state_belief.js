@@ -7,7 +7,7 @@ const SourceResponseIdentity = __require("runtime/adapters/source_response_ident
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
 const PROVIDER_VERSION = '1.20.0';
 const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.20.0';
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.7.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
