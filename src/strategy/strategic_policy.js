@@ -16,6 +16,7 @@ const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolve
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { resolveTrustedHypothesisScenarioAegisOverkillPolicy, resolveTrustedHypothesisScenarioPartyApReapplicationPolicy } = __require("src/strategy/live_hypothesis_decision.js");
+const PartyApHypothesis = __require("src/strategy/party_ap_reapplication_hypothesis_provider.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -1872,7 +1873,7 @@ function chooseStrategicMove({
       if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
         throw new TypeError('hypothesis action resolvers must use own data properties');
       }
-      if (typeof descriptor.value === 'function') {
+      if (typeof descriptor.value === 'function' && key !== 'Sanctified Breach') {
         const resolver = descriptor.value;
         Object.defineProperty(scenarioActionResolvers, key, {
           value: input => resolver({ ...input, partyApReapplicationPolicy }),
@@ -1880,6 +1881,15 @@ function chooseStrategicMove({
         });
       }
     }
+    // Replace only the strategy's Sanctified Breach simulation resolver. The
+    // Native action transition retains its ordinary captured resolver and its
+    // fail-closed STRATEGY_PARTY_AP_STACKING_UNRESOLVED behavior.
+    const partyApResolver = PartyApHypothesis
+      .createPartyApReapplicationActionResolver(hypothesisScenario);
+    Object.defineProperty(scenarioActionResolvers, 'Sanctified Breach', {
+      value: input => partyApResolver({ ...input, partyApReapplicationPolicy }),
+      enumerable: true, configurable: false, writable: false
+    });
   }
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
