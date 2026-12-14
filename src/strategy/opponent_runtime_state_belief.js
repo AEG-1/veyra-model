@@ -1112,7 +1112,7 @@ function buildOpponentRuntimeStateBelief({
     source: SOURCE,
     matchId: String(matchId),
     turnNo: observationBatch.turnNo,
-    decisionCursor,
+    decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     responseCursor: batchCursor,
     controlledActor: {
