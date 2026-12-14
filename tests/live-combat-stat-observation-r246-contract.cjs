@@ -113,7 +113,7 @@ function makePayload(formula, kind = 'attack') {
   tokenPayload.teams.enemy.players_by_num['1'].tokens_max = '40';
 
   const tokenBatch = extractLiveCombatStatObservationsResearch246(tokenPayload);
-  assert.equal(tokenBatch.schemaVersion, '1.2.0');
+  assert.equal(tokenBatch.schemaVersion, '1.3.0');
   const byKey = new Map(tokenBatch.rosterState.map(unit => [unit.unitKey, unit]));
   const positive = byKey.get('synthetic-actor');
   assert.deepEqual({
@@ -172,6 +172,71 @@ function makePayload(formula, kind = 'attack') {
     && Object.hasOwn(unit, 'side')
     && Object.hasOwn(unit, 'tokenFieldStates')
   ), true, 'every roster row retains same-response token field provenance');
+}
+
+// Current poison/bleed state is a same-response observation, not an
+// inferred default. Only own data descriptors are read; inherited values and
+// accessors are classified without invoking getters.
+{
+  const statusPayload = makePayload({});
+  const ally = statusPayload.teams.ally.players_by_num['1'];
+  Object.defineProperties(ally, {
+    poisonTurns: { value: 0, enumerable: true },
+    poisoned: { value: false, enumerable: true },
+    bleedStacks: { value: 2, enumerable: true },
+    bleedTurns: { value: 3, enumerable: true }
+  });
+
+  const enemy = statusPayload.teams.enemy.players_by_num['1'];
+  const prototype = Object.create(Object.getPrototypeOf(enemy));
+  Object.defineProperty(prototype, 'poisoned', { value: true, enumerable: true });
+  Object.setPrototypeOf(enemy, prototype);
+  let getterCalls = 0;
+  Object.defineProperty(enemy, 'poisonTurns', {
+    enumerable: true,
+    get() { getterCalls += 1; return 8; }
+  });
+  Object.defineProperty(enemy, 'bleedStacks', { value: '4', enumerable: true });
+
+  const batch = extractLiveCombatStatObservationsResearch246(statusPayload);
+  const byKey = new Map(batch.rosterState.map(row => [row.unitKey, row]));
+  const allyStatus = byKey.get('synthetic-actor').statusObservations;
+  assert.deepEqual(allyStatus.map(row => row.field),
+    ['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
+  assert.deepEqual(allyStatus.map(row => row.value), [0, false, 2, 3]);
+  assert.deepEqual(allyStatus.map(row => row.knownness), [
+    'observed_numeric_zero', 'observed_boolean_false',
+    'observed_numeric_positive', 'observed_numeric_positive'
+  ]);
+  assert.ok(allyStatus.every(row => row.matchId === 90210
+    && row.turnNo === 17 && row.observedAtLogId === 1
+    && row.temporalScope === 'current_same_response_roster'
+    && row.sourcePath.startsWith('teams.ally.players_by_num.1.')));
+
+  const enemyStatus = byKey.get('synthetic-target').statusObservations;
+  const statusByField = new Map(enemyStatus.map(row => [row.field, row]));
+  assert.equal(statusByField.get('poisonTurns').knownness, 'accessor');
+  assert.equal(statusByField.get('poisonTurns').value, null);
+  assert.equal(statusByField.get('poisoned').knownness, 'inherited');
+  assert.equal(statusByField.get('poisoned').value, null);
+  assert.equal(statusByField.get('bleedStacks').knownness, 'malformed_numeric_value');
+  assert.equal(statusByField.get('bleedStacks').value, null);
+  assert.equal(statusByField.get('bleedTurns').knownness, 'absent');
+  assert.equal(getterCalls, 0, 'R246 must not invoke status accessors while observing current roster state');
+
+  const reflectionPayload = makePayload({});
+  const raw = reflectionPayload.teams.enemy.players_by_num['1'];
+  reflectionPayload.teams.enemy.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) { return Reflect.get(target, property, receiver); },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'bleedTurns') throw new Error('synthetic descriptor denial');
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  const reflectionBatch = extractLiveCombatStatObservationsResearch246(reflectionPayload);
+  const reflectionEnemy = reflectionBatch.rosterState.find(row => row.unitKey === 'synthetic-target');
+  assert.equal(reflectionEnemy.statusObservations.find(row => row.field === 'bleedTurns').knownness,
+    'reflection_error');
 }
 
 // Turn source evidence must remain an actual JSON number. Coercible
