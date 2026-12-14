@@ -1,5 +1,6 @@
 'use strict';
 
+const PartyApHypothesis = __require('src/strategy/party_ap_reapplication_hypothesis_provider.js');
 const Effects = __require('src/core/effects.js');
 
 function liveRef(matchId, logId) {
@@ -531,6 +532,26 @@ function buildLiveMechanicsHypothesisSet({
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   const hypothesisGroups = [...aegisHypothesisGroups, ...aegisOverkillPolicyGroups];
+
+  // A repeated Party AP cast is unresolved, but the maintained R187 baseline
+  // supports bounded alternatives when the current five-recipient ledger is
+  // complete and explicitly active. Missing/malformed ledgers do not become
+  // empty-state assumptions and do not suppress independent Aegis worlds.
+  let partyApReapplicationGroup = null;
+  try {
+    PartyApHypothesis.validateReapplicationBaseline(currentRoster, actorId);
+    partyApReapplicationGroup = PartyApHypothesis.buildPartyApReapplicationHypothesisGroup();
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+  }
+  if (partyApReapplicationGroup) {
+    const existingWorldCount = hypothesisGroups.reduce(
+      (count, group) => count * group.options.length, 1
+    );
+    if (existingWorldCount * partyApReapplicationGroup.options.length <= 64) {
+      hypothesisGroups.push(partyApReapplicationGroup);
+    }
+  }
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {

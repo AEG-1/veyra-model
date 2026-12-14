@@ -1,6 +1,8 @@
 
 'use strict';
 
+const HypothesisEngineAssumptions = __require("src/core/hypothesis_engine_assumptions.js");
+
 function assertRealCombatantTarget(target, operation = 'effect') {
   if (target && typeof target === 'object' && target.slotVacant === true) {
     const error = new Error(`${operation} cannot target a vacant initiative slot`);
@@ -4195,10 +4197,33 @@ function preparePartyArmorPenField(unit, unitId, field, defaultValue) {
   };
 }
 
-function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedById = null } = {}) {
+function partyArmorPenetration(units, buffRate = 0.10, duration = 1, {
+  appliedById = null,
+  hypothesisScenario = null
+} = {}) {
+  let reapplicationPolicy = null;
+  if (hypothesisScenario != null) {
+    // Core reads only the private capability attached by the maintained
+    // hypothesis scorer. Copying a scenario or supplying a policy string
+    // cannot authorize a non-default reapplication behavior.
+    const assumptions = HypothesisEngineAssumptions
+      .readTrustedHypothesisScenarioEngineAssumptions(hypothesisScenario);
+    if (!assumptions) {
+      throw new TypeError(
+        'Party AP reapplication requires an exact scorer-issued hypothesis scenario'
+      );
+    }
+    reapplicationPolicy = assumptions.partyApReapplicationPolicy ?? null;
+  }
   if (!Array.isArray(units) || units.length === 0) throw new TypeError('Party armor penetration requires at least one recipient');
   if (!(buffRate >= 0) || !Number.isFinite(buffRate)) throw new TypeError('Party armor penetration buffRate must be finite and non-negative');
   if (!Number.isInteger(duration) || duration < 1) throw new TypeError('Party armor penetration duration must be a positive integer');
+  if (reapplicationPolicy !== null
+      && !['reject_reapplication', 'refresh_preserve_source', 'replace_latest', 'additive_refresh_latest'].includes(reapplicationPolicy)) {
+    const error = new TypeError('Party armor penetration reapplication hypothesis is unsupported');
+    error.code = 'STRATEGY_PARTY_AP_REAPPLICATION_POLICY_INVALID';
+    throw error;
+  }
 
   const fields = {
     armorPenBuff: 0,
@@ -4242,18 +4267,33 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
     for (const [field, fallback] of Object.entries(fields)) {
       prepared[field] = preparePartyArmorPenField(unit, id, field, fallback);
     }
-    // Preserve the existing fail-closed stacking decision, but read only the
-    // descriptor-snapshotted values so an accessor cannot execute mid-batch.
-    if ((Number(prepared.partyArmorPenTurns.value) || 0) > 0
-        || (Number(prepared.partyArmorPenBuff.value) || 0) > 0
-        || prepared.partyArmorPenSkipNextOwnerEnd.value === true) {
+    // Preserve the ordinary fail-closed decision. A reapplication policy is
+    // accepted only from the maintained hypothesis scorer; Native callers do
+    // not supply it and therefore keep this rejection as the default.
+    const existingTurns = Number(prepared.partyArmorPenTurns.value) || 0;
+    const existingPartyBuff = Number(prepared.partyArmorPenBuff.value) || 0;
+    const active = existingTurns > 0 || existingPartyBuff > 0
+      || prepared.partyArmorPenSkipNextOwnerEnd.value === true;
+    if (active && (!reapplicationPolicy || reapplicationPolicy === 'reject_reapplication')) {
       const error = new Error(`Party armor penetration is already active on recipient ${id}; stacking/refresh is unresolved`);
       error.code = 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED';
       error.recipientId = id;
       throw error;
     }
-    const nextArmorPenBuff = (Number(prepared.armorPenBuff.value) || 0) + buffRate;
-    if (!Number.isFinite(nextArmorPenBuff)) {
+    const currentArmorPenBuff = Number(prepared.armorPenBuff.value) || 0;
+    const nonPartyArmorPenBuff = currentArmorPenBuff - existingPartyBuff;
+    if (nonPartyArmorPenBuff < -1e-9 || !Number.isFinite(nonPartyArmorPenBuff)) {
+      throw partyArmorPenStateError(id, 'armorPenBuff', 'party_contribution_not_reconciled');
+    }
+    const nextPartyBuff = !active || reapplicationPolicy === 'replace_latest'
+      ? buffRate
+      : reapplicationPolicy === 'refresh_preserve_source'
+        ? existingPartyBuff
+        : reapplicationPolicy === 'additive_refresh_latest'
+          ? existingPartyBuff + buffRate
+          : buffRate;
+    const nextArmorPenBuff = Math.max(0, nonPartyArmorPenBuff) + nextPartyBuff;
+    if (!Number.isFinite(nextPartyBuff) || !Number.isFinite(nextArmorPenBuff)) {
       throw partyArmorPenStateError(id, 'armorPenBuff', 'result_not_finite');
     }
     staged.push({
@@ -4262,10 +4302,14 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
       prepared,
       next: {
         armorPenBuff: nextArmorPenBuff,
-        partyArmorPenBuff: buffRate,
+        partyArmorPenBuff: nextPartyBuff,
         partyArmorPenTurns: duration,
-        partyArmorPenApplierId: appliedById == null ? null : String(appliedById),
-        partyArmorPenSkipNextOwnerEnd: appliedById != null && id === String(appliedById)
+        partyArmorPenApplierId: active && reapplicationPolicy === 'refresh_preserve_source'
+          ? prepared.partyArmorPenApplierId.value
+          : appliedById == null ? null : String(appliedById),
+        partyArmorPenSkipNextOwnerEnd: active && reapplicationPolicy === 'refresh_preserve_source'
+          ? prepared.partyArmorPenSkipNextOwnerEnd.value
+          : appliedById != null && id === String(appliedById)
       }
     });
   }
@@ -4284,7 +4328,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
   }
 
   return { targets: staged.map(row => row.id), buffRate, duration, appliedById,
-    expiryClock: 'recipient_owner_turn' };
+    reapplicationPolicy, expiryClock: 'recipient_owner_turn' };
 }
 function readPartyArmorPenOwnerTurnField(unit, unitId, field, fallback) {
   let descriptor;
