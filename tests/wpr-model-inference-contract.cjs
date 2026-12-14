@@ -214,6 +214,9 @@ function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
   };
 }
 function featureProvider(observation) {
+  if (Array.isArray(observation.features)) {
+    return Object.fromEntries(observation.features.map(row => [row.field, row.value]));
+  }
   return observation.features;
 }
 const evaluatorA = inference.createPopulationBoundWprEvaluator({
@@ -345,5 +348,166 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
   predictions: predictionRows.map((row, index) => index === 0
     ? { ...row, worldProbability: 0.8 } : row)
 }), error => error.code === 'WPR_RUNTIME_SCHEMA_INVALID');
+
+
+
+const beliefProjection = {
+  schema: 'veyra.opponent_runtime_state_features.v1.3.0',
+  provider: beliefProviderIdentity,
+  decisionPointIdentity,
+  decisionPointReady: true,
+  wprReady: true,
+  decisionCursor: decisionPointIdentity.decisionCursor,
+  decisionCursorSha256: digest(decisionPointIdentity.decisionCursor),
+  coverage: {
+    worldCount: worlds.length,
+    theoreticalWorldCount: worlds.length,
+    worldsComplete: true,
+    worldEnumerationStatus: 'complete_enumeration',
+    worldsOmitted: 0
+  },
+  worldObservations: worlds.map((world, index) => {
+    const observation = observations.get(world.worldId);
+    const knownnessMap = {
+      knownFields: ['self_hp_fraction', 'opponent_pressure'],
+      latentOpponentInventory: 'unknown_not_observed'
+    };
+    return {
+      schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
+      worldIdentity: world,
+      decisionPointIdentity,
+      observationCursor: decisionPointIdentity.decisionCursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false,
+      knownnessMap,
+      knownnessSha256: digest(knownnessMap),
+      features: [
+        {
+          field: 'self_hp_fraction',
+          value: observation.features.self_hp_fraction,
+          knownness: 'observed_value',
+          evidenceClass: 'observed_context',
+          temporalScope: 'current_decision_state'
+        },
+        {
+          field: 'opponent_pressure',
+          value: observation.features.opponent_pressure,
+          knownness: 'observed_value',
+          evidenceClass: 'observed_context',
+          temporalScope: 'current_decision_state'
+        }
+      ]
+    };
+  })
+};
+const projectedMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    {
+      id: 'projected-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'projected-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(projectedMatrix.expectedCellCount, 4);
+assert.equal(projectedMatrix.completedCellCount, 4);
+assert.equal(projectedMatrix.stateWorldCount, 2);
+assert.equal(projectedMatrix.opponentPolicyCount, 2);
+assert.equal(projectedMatrix.worldInventory.complete, true);
+assert.equal(projectedMatrix.worldInventory.generatedWorldCount, 2);
+assert.equal(projectedMatrix.beliefProviderIdentity.id, beliefProviderIdentity.id);
+assert.equal(projectedMatrix.probabilityRange.min, matrix.probabilityRange.min);
+assert.equal(projectedMatrix.probabilityRange.max, matrix.probabilityRange.max);
+assert.equal(projectedMatrix.simulatorTrainingBinding.trainingBoundField, 'simulatorVersion');
+assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
+assert.equal(projectedMatrix.qualification,
+  'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
+
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: { ...beliefProjection, decisionPointReady: false },
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
+
+const tamperedKnownness = structuredClone(beliefProjection);
+tamperedKnownness.worldObservations[0].knownnessMap.extraLatentField = 'unknown';
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: tamperedKnownness,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_KNOWNNESS_DIGEST_MISMATCH');
+
+const exchangeLeak = structuredClone(beliefProjection);
+exchangeLeak.worldObservations[0].features.push({
+  field: 'exchange.damage_formula_value',
+  value: 123,
+  knownness: 'observed_value',
+  evidenceClass: 'observed_context',
+  temporalScope: 'this_exchange_only'
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: exchangeLeak,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_DECISION_FEATURE_LEAKAGE');
+
+const partialWorldInventory = structuredClone(beliefProjection);
+partialWorldInventory.coverage = {
+  worldCount: 2,
+  theoreticalWorldCount: 3,
+  worldsComplete: false,
+  worldEnumerationStatus: 'incomplete_product_not_enumerated',
+  worldsOmitted: 1
+};
+const partialMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: partialWorldInventory,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(partialMatrix.worldPolicyGridComplete, true);
+assert.equal(partialMatrix.worldInventory.complete, false,
+  'a complete policy grid over enumerated worlds must not imply complete state-world enumeration');
+
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_POLICY_DUPLICATE');
+
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity,
+  maxWorldPolicyCells: 3
+}), error => error.code === 'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
 
 console.log('WPR R558 runtime inference passed: exact R419 model/population/calibration/provider binding, exclusive decision-time cursor, #823 world provenance, R419 probability parity, complete #823-world × #824-policy matrix and probability-free conditional ranges (synthetic fixtures only; no WPR qualification).');
