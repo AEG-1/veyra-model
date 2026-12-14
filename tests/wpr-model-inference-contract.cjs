@@ -356,7 +356,7 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 const beliefProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.3.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
