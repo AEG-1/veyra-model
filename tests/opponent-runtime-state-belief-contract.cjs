@@ -297,7 +297,39 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(e1.publicState.class.value, 'Mage');
   assert.equal(e1.publicState.hp.value, 80);
   assert.equal(e1.publicState.tokens.value, 3);
+  assert.equal(e1.publicState.tokensMax.value, 40);
+  assert.equal(e1.publicState.resource.value, 12);
+  assert.equal(e1.publicState.resourceMax.value, 100);
+  assert.equal(e1.publicState.resourceName.value, 'Mana');
+  assert.equal(e1.publicState.tokensMax.sourcePath, 'teams.enemy.players_by_num.1.tokens_max');
+  assert.equal(e1.publicState.resource.sourcePath, 'teams.enemy.players_by_num.1.advanced_resource');
+  assert.equal(e1.publicState.resourceMax.sourcePath, 'teams.enemy.players_by_num.1.advanced_resource_max');
+  assert.equal(e1.publicState.resourceName.sourcePath, 'teams.enemy.players_by_num.1.advanced_resource_name');
   assert.equal(e2.publicState.class.value, 'Ranger');
+  const enemyOneNative = e1.engineRosterProjection.nativeCombatant;
+  const enemyTwoNative = e2.engineRosterProjection.nativeCombatant;
+  assert.equal(enemyOneNative.schema, 'veyra.native_transition.combatant_contract.v2');
+  assert.deepEqual([
+    enemyOneNative.observedValues.resource,
+    enemyOneNative.observedValues.resourceMax,
+    enemyOneNative.observedValues.advancedResourceName,
+    enemyOneNative.observedValues.tokens,
+    enemyOneNative.observedValues.tokensMax
+  ], [12, 100, 'Mana', 3, 40]);
+  assert.deepEqual([
+    enemyTwoNative.observedValues.resource,
+    enemyTwoNative.observedValues.advancedResourceName,
+    enemyTwoNative.observedValues.tokens
+  ], [7, 'Focus', 5], 'each opponent Native projection keeps its own current resource/token values');
+  assert.deepEqual(enemyOneNative.sourceFieldStates, {
+    advanced_resource: 'number_positive', advanced_resource_max: 'number_positive',
+    tokens: 'number_positive', tokens_max: 'number_positive'
+  });
+  assert.equal(enemyOneNative.fieldEvidence.resource.knownness, 'observed_numeric_positive');
+  assert.equal(enemyOneNative.fieldEvidence.resource.sourcePath, 'teams.enemy.players_by_num.1.advanced_resource');
+  assert.equal(enemyOneNative.fieldEvidence.resourceName.knownness, 'observed_nonempty_string');
+  assert.equal(enemyOneNative.resourceStateCoverage.resource.known, true);
+  assert.equal(enemyOneNative.resourceStateCoverage.tokens.known, true);
   assert.equal(e1.currentPrivateProfile.channels.attackCore.value, null,
     'exchange values must not become persistent current stats');
   assert.equal(e1.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
@@ -964,7 +996,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(enemyOne.latentAlternatives[0].profileComplete, true,
     'seven current combat-profile operands are complete');
   assert.equal(enemyOne.engineRosterProjection.schema,
-    'veyra.r173_engine_roster_projection.v2');
+    'veyra.r173_engine_roster_projection.v3');
   assert.equal(enemyOne.engineRosterProjection.profileCompleteness.complete, true);
   assert.equal(enemyOne.engineRosterProjection.engineRosterReady, false,
     'a complete profile is not a complete R173 combatant while required Engine state is absent');
@@ -1895,6 +1927,74 @@ function makeBeliefWithoutR244SkillInventory(source) {
     .publicState.resource.value, 12);
   assert.deepEqual(source, payloadWithResourceLogsBaseline,
     'resource event capture must not mutate the source response');
+}
+
+{
+  const zeroSource = payload();
+  const zeroAlly = zeroSource.teams.ally.players_by_num['1'];
+  zeroAlly.advanced_resource = 0;
+  zeroAlly.tokens = 0;
+  const zeroBelief = makeBelief(zeroSource);
+  const zeroNative = zeroBelief.controlledActor.engineRosterProjection.nativeCombatant;
+  assert.equal(zeroNative.observedValues.resource, 0,
+    'a current zero resource remains a direct Native observation, not an absent/default value');
+  assert.equal(zeroNative.observedValues.tokens, 0);
+  assert.equal(zeroNative.sourceFieldStates.advanced_resource, 'number_zero');
+  assert.equal(zeroNative.sourceFieldStates.tokens, 'number_zero');
+  assert.equal(zeroNative.resourceStateCoverage.resource.known, true);
+  assert.equal(zeroNative.resourceStateCoverage.tokens.known, true);
+
+  const baseline = makeBelief(payload());
+  const changedSource = payload();
+  const changedEnemy = changedSource.teams.enemy.players_by_num['1'];
+  changedEnemy.advanced_resource = 8;
+  changedEnemy.tokens = 2;
+  const changed = makeBelief(changedSource);
+  assert.notEqual(baseline.sourceEvidence.sha256, changed.sourceEvidence.sha256);
+  assert.notEqual(baseline.worlds[0].worldStateSha256, changed.worlds[0].worldStateSha256);
+  assert.equal(baseline.worlds[0].knownnessSha256, changed.worlds[0].knownnessSha256,
+    'resource/token value changes with stable types do not change value-independent knownness');
+  const changedNative = changed.opponents.find(row => row.ref === 'enemy:1')
+    .engineRosterProjection.nativeCombatant;
+  assert.deepEqual([
+    changedNative.observedValues.resource, changedNative.observedValues.tokens
+  ], [8, 2]);
+  assert.equal(changed.worlds[0].worldState.engineRosterProjection.scenarioDecisionReady, false,
+    'adding current resource/token values does not manufacture the exclusive action/event cursor');
+}
+
+{
+  const malformedSource = payload();
+  const malformedEnemy = malformedSource.teams.enemy.players_by_num['1'];
+  malformedEnemy.advanced_resource = '12';
+  malformedEnemy.tokens = 3.5;
+  const malformedBelief = makeBelief(malformedSource);
+  const malformedActor = malformedBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.equal(malformedActor.publicState.resource.value, null);
+  assert.equal(malformedActor.publicState.resource.knownness, 'malformed_numeric_type');
+  assert.equal(malformedActor.publicState.tokens.value, null);
+  assert.equal(malformedActor.publicState.tokens.knownness, 'malformed_unsafe_integer');
+  const malformedNative = malformedActor.engineRosterProjection.nativeCombatant;
+  assert.equal(Object.hasOwn(malformedNative.observedValues, 'resource'), false,
+    'a malformed resource must not be carried as a default or coerced value');
+  assert.equal(Object.hasOwn(malformedNative.observedValues, 'tokens'), false);
+  assert.equal(malformedNative.sourceFieldStates.advanced_resource, 'incomplete_resource_pair');
+  assert.equal(malformedNative.sourceFieldStates.tokens, 'incomplete_token_pair');
+  assert.equal(malformedNative.resourceStateCoverage.resource.known, false);
+  assert.equal(malformedNative.resourceStateCoverage.tokens.known, false);
+
+  const outOfRangeSource = payload();
+  const outOfRangeEnemy = outOfRangeSource.teams.enemy.players_by_num['1'];
+  outOfRangeEnemy.advanced_resource = 101;
+  outOfRangeEnemy.tokens = 41;
+  const outOfRange = makeBelief(outOfRangeSource).opponents.find(row => row.ref === 'enemy:1')
+    .engineRosterProjection.nativeCombatant;
+  assert.equal(outOfRange.observedValues.resource, undefined);
+  assert.equal(outOfRange.observedValues.tokens, undefined);
+  assert.equal(outOfRange.sourceFieldStates.advanced_resource, 'malformed_resource_above_or_invalid_maximum');
+  assert.equal(outOfRange.sourceFieldStates.tokens, 'malformed_tokens_above_or_invalid_maximum');
+  assert.equal(outOfRange.resourceStateCoverage.resource.known, false);
+  assert.equal(outOfRange.resourceStateCoverage.tokens.known, false);
 }
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
