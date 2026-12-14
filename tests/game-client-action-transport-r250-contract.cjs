@@ -7778,6 +7778,133 @@ async function main() {
     assert.equal(submitCalls, 0);
   }
 
+  // Judgment Seal must survive the real R246 → R245 path even when the
+  // event has no duration field. The live evidence supports application and
+  // participant linkage only; it does not establish the source-owned expiry
+  // or post-applier-death lifetime.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    payload.me.skills = [{
+      id: 'live-slash-judgment-seal-r246',
+      name: 'Slash',
+      type: 'atk',
+      target: 'enemy',
+      cost: 0,
+      resource_cost: 0,
+      requires_full_resource: 0
+    }];
+    payload.last_log_id = 13;
+    payload.new_logs = [{
+      id: 13,
+      datetime: 'private-judgment-seal-datetime',
+      content: 'private-judgment-seal-content',
+      details: {
+        kind: 'status',
+        actor: { key: 'ally:1', side: 'ally', name: 'PRIVATE_SEAL_APPLIER' },
+        target: { key: 'enemy:1', side: 'enemy', name: 'PRIVATE_SEAL_RECIPIENT' },
+        formula: {
+          effect: 'Judgment Seal',
+          privateFormulaField: 'PRIVATE_SEAL_FORMULA'
+        }
+      }
+    }];
+    const currentViewerSlashBridge = gameClientState.buildGameClientNativeEngineInput({
+      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+    });
+    let capturedSealEventEvidence = null;
+    let capturedSealHypothesisSet = null;
+    let hypothesisCalls = 0;
+    let submitCalls = 0;
+    const result = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 13,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider: () => currentViewerSlashBridge,
+      legalActionsProvider: (...args) => currentGetRevive.provider(...args),
+      chooseMove({ legalActions }) {
+        return { chosenAction: legalActions[0] };
+      },
+      hypothesisAnalysisProvider(options) {
+        hypothesisCalls += 1;
+        capturedSealEventEvidence = options.eventEvidence;
+        capturedSealHypothesisSet = LiveMechanicsHypothesisProvider.buildLiveMechanicsHypothesisSet({
+          ...options,
+          decisionModule: LiveHypothesisDecision
+        });
+        return capturedSealHypothesisSet;
+      },
+      hypothesisChooseMove({ legalActions }) {
+        return {
+          rankedActions: legalActions.map((action, index) => ({
+            action,
+            decisionScore: 1 - index
+          }))
+        };
+      },
+      hypothesisScoreBasis: 'test_judgment_seal_source_death_unresolved',
+      transport: {
+        async submit() {
+          submitCalls += 1;
+          throw new Error('the production release lock must prevent this test from submitting');
+        }
+      }
+    });
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(hypothesisCalls, 1,
+      'the same-response Judgment Seal event must reach the real hypothesis callback');
+    const sealEvent = capturedSealEventEvidence?.effectObservations?.find(row => row.logId === 13);
+    assert.ok(sealEvent,
+      'the R246 Judgment Seal observation must survive the R245 sanitized projection');
+    assert.equal(sealEvent.kind, 'status');
+    assert.equal(sealEvent.source, 'pvp_battle_state.php');
+    assert.equal(sealEvent.matchId, 7001);
+    assert.equal(sealEvent.effect, 'Judgment Seal',
+      'the bounded R245 effect allowlist must preserve the exact supported Judgment Seal label');
+    assert.equal(sealEvent.durationFullTurns, null,
+      'no event-duration field is present or inferred');
+    assert.equal(sealEvent.durationFullTurnsSource?.status, 'absent');
+    assert.equal(sealEvent.temporalScope,
+      'event_application_or_refresh_requires_lifecycle_reducer');
+    assert.deepEqual(sealEvent.effectSource, {
+      status: 'single_field',
+      field: 'effect',
+      fieldState: 'nonempty_string',
+      fieldStates: { effect: 'nonempty_string', curse: 'absent', status: 'absent' }
+    });
+    assert.deepEqual(sealEvent.actor, { key: 'ally:1', side: 'ally' });
+    assert.deepEqual(sealEvent.target, { key: 'enemy:1', side: 'enemy' });
+    for (const secret of [
+      'PRIVATE_SEAL_APPLIER', 'PRIVATE_SEAL_RECIPIENT', 'PRIVATE_SEAL_FORMULA',
+      'private-judgment-seal-content', 'private-judgment-seal-datetime'
+    ]) {
+      assert.equal(JSON.stringify(sealEvent).includes(secret), false,
+        'the Judgment Seal event projection must not retain ' + secret);
+    }
+    assert.equal(capturedSealHypothesisSet.coverage.hypothesisGroupCount, 0);
+    assert.equal(capturedSealHypothesisSet.coverage.generatedScenarioCount, 1);
+    assert.equal(capturedSealHypothesisSet.coverage.mechanicCoverageComplete, false);
+    assert.deepEqual(capturedSealHypothesisSet.coverage.unmodeledMechanics.map(row => [
+      row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
+    ]), [[
+      'Judgment Seal', 'game-client:enemy:1',
+      'source_owned_clock_and_applier_death_lifetime_unresolved', [13],
+      ['live-response:7001:log:13']
+    ]], 'the source-owned event is retained as unresolved lifecycle evidence, not a finite state patch');
+    assert.equal(capturedSealHypothesisSet.scenarios[0].hypothesisTrace.length, 0);
+    assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
+      capturedSealHypothesisSet.coverage.unmodeledMechanics);
+    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.status,
+      'baseline_diagnostic_only_unmodeled_mechanics');
+    assert.equal(result.decision.liveHypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(result.submission.requestSent, false);
+    assert.equal(result.submission.status, 'disabled');
+    assert.equal(submitCalls, 0);
+  }
+
   console.log('Plan 07 R245 bounded request-deadline, reconciliation and current-viewer contract tests passed; production remains locked');
 }
 
