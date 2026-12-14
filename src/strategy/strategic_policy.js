@@ -2093,15 +2093,19 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
   const utilityByCandidate = new Float64Array(candidateCount * cellCount);
   const regretByCandidate = new Float64Array(candidateCount * cellCount);
   const rankByCandidate = new Uint16Array(candidateCount * cellCount);
-  const candidateOrder = Array.from({ length: candidateCount }, (_, index) => index);
+  const candidateOrder = new Uint16Array(candidateCount);
   for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
     const values = cells[cellIndex].candidateUtilities;
     let bestUtility = -Infinity;
     for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
       if (values[candidateIndex] > bestUtility) bestUtility = values[candidateIndex];
     }
-    // One index sort per cell plus one linear pass computes competition ranks.
-    const ordered = candidateOrder.slice().sort((left, right) =>
+    // Reuse one typed index buffer across cells. Native typed-array sorting
+    // avoids allocating a fresh JS index array for each world-policy cell.
+    for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+      candidateOrder[candidateIndex] = candidateIndex;
+    }
+    const ordered = candidateOrder.sort((left, right) =>
       values[right] - values[left] || left - right);
     let aheadCount = 0;
     let previousUtility = null;
@@ -2118,12 +2122,12 @@ function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIden
     }
   }
   const medianColumn = (buffer, candidateIndex) => {
-    const column = new Array(cellCount);
+    const column = new Float64Array(cellCount);
     const offset = candidateIndex * cellCount;
     for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
       column[cellIndex] = buffer[offset + cellIndex];
     }
-    column.sort((left, right) => left - right);
+    column.sort();
     const middle = Math.floor(cellCount / 2);
     return cellCount % 2 ? column[middle] : (column[middle - 1] + column[middle]) / 2;
   };
