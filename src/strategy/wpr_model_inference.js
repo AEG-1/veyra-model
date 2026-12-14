@@ -1097,130 +1097,14 @@ function createPopulationBoundWprEvaluator({
     });
   }
 
-  function evaluateCandidateContinuation(observation, context, binding) {
-    if (!isRecord(binding) || !isRecord(binding.worldCell)
-        || !isRecord(binding.candidateOutcome)
-        || !Array.isArray(binding.verifiedRootActions)) {
-      fail(
-        'candidate-conditioned WPR requires the original R824-issued continuation receipt, its world-policy cell, the complete ordered root candidate set and the matching decision-time context',
-        'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE'
-      );
-    }
-    exactKeys(binding, ['worldCell', 'candidateOutcome', 'verifiedRootActions'],
-      'candidateContinuationBinding');
-    const safeContext = immutableSnapshot(context);
-    const runtime = validateRuntimeContext(safeContext, verified);
-    const point = runtime.decisionPoint;
-    const world = runtime.worldIdentity;
-    const policy = runtime.opponentPolicyIdentity;
-    const simulator = runtime.simulatorIdentity;
-    const cell = binding.worldCell;
-    exactKeys(cell, [
-      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef', 'evidenceSha256',
-      'knownnessSha256', 'beliefProviderIdentity', 'decisionCursor',
-      'opponentPolicyIdentity', 'simulatorIdentity', 'utilityEvaluatorIdentity',
-      'horizonPlies', 'candidateOutcomes'
-    ], 'candidateContinuationBinding.worldCell');
-    const outcome = binding.candidateOutcome;
-    exactKeys(outcome, [
-      'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
-      'finalStateSha256', 'trajectorySha256', 'continuationReceipt',
-      'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
-    ], 'candidateContinuationBinding.candidateOutcome');
-    if (cell.worldId !== world.worldId
-        || cell.worldStateSha256 !== world.worldStateSha256
-        || cell.evidenceClass !== world.evidenceClass
-        || cell.evidenceRef !== world.evidenceRef
-        || cell.evidenceSha256 !== world.evidenceSha256
-        || cell.knownnessSha256 !== world.knownnessSha256
-        || !same(cell.beliefProviderIdentity, world.beliefProviderIdentity)
-        || !same(cell.opponentPolicyIdentity, policy)
-        || !same(cell.simulatorIdentity, simulator)
-        || !same(cell.decisionCursor, point.decisionCursor)) {
-      fail('R824 continuation receipt world/policy/simulator/cursor differs from the active WPR decision context',
-        'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_MISMATCH');
-    }
-    exactKeys(cell.utilityEvaluatorIdentity, ['id', 'version', 'configSha256'],
-      'candidateContinuationBinding.worldCell.utilityEvaluatorIdentity');
-    const handle = text(outcome.candidateHandle, 'candidateContinuationBinding.candidateOutcome.candidateHandle');
-    const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
-    const candidateIndex = handleMatch ? Number(handleMatch[1]) : -1;
-    if (!Number.isSafeInteger(candidateIndex) || candidateIndex < 0
-        || candidateIndex >= point.candidateCount
-        || binding.verifiedRootActions.length !== point.candidateCount
-        || !binding.verifiedRootActions[candidateIndex]
-        || outcome.continuationReceiptStatus !== 'issued'
-        || outcome.continuationReceiptUnavailableReason !== null
-        || outcome.complete !== true || outcome.terminal !== true
-        || !Number.isFinite(outcome.utility) || outcome.utility < 0 || outcome.utility > 1) {
-      fail('R824 continuation receipt is not bound to a complete terminal outcome for the active root candidate',
-        'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE');
-    }
-    const finalStateSha256 = sha(outcome.finalStateSha256,
-      'candidateContinuationBinding.candidateOutcome.finalStateSha256');
-    const trajectorySha256 = sha(outcome.trajectorySha256,
-      'candidateContinuationBinding.candidateOutcome.trajectorySha256');
-    const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
-    const rootActionExecutionKey = R173.counterfactualActionExecutionKey(
-      binding.verifiedRootActions[candidateIndex]
-    );
-    const receipt = outcome.continuationReceipt;
-    if (!isRecord(receipt)
-        || receipt.schema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v1'
-        || !isRecord(receipt.continuation)
-        || receipt.continuation.featureCutoff !== 'pre_action_exclusive'
-        || receipt.continuation.postDecisionOutcomeIncluded !== false
-        || !same(receipt.continuation.observation, observation)
-        || receipt.continuation.observationSha256 !== R173.hashJson(observation)
-        || receipt.rolloutConfigurationSha256 !== R173.hashJson(receipt.rolloutConfiguration)) {
-      fail('R824 continuation receipt does not contain the exact exclusive pre-action observation supplied to WPR',
-        'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_MISMATCH');
-    }
-    let issuer;
-    try {
-      issuer = __require('src/strategy/opponent_policy_ensemble.js');
-    } catch (_) {
-      fail('the R824 receipt issuer is not loaded; caller-provided hashes cannot establish continuation provenance',
-        'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE');
-    }
-    if (!issuer || typeof issuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
-      fail('the loaded R824 module does not expose its simulator-created receipt validator',
-        'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE');
-    }
-    issuer.validateSimulatorCreatedContinuationReceipt(receipt, {
-      candidateHandle: handle,
-      rootActionExecutionKey,
-      rootCandidateSetIdentity: {
-        candidateSetSha256: point.candidateSetSha256,
-        candidateCount: point.candidateCount
-      },
-      rootDecisionPointIdentity: point,
-      sourceWorldId: world.worldId,
-      sourceWorldStateSha256: world.worldStateSha256,
-      knownnessSha256: world.knownnessSha256,
-      beliefProviderIdentity: world.beliefProviderIdentity,
-      opponentPolicyIdentity: policy,
-      simulatorIdentity: simulator,
-      utilityEvaluatorIdentity: cell.utilityEvaluatorIdentity,
-      rolloutConfiguration: receipt.rolloutConfiguration,
-      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
-      trajectorySha256,
-      terminalStateSha256: finalStateSha256,
-      continuationDecisionPointIdentity: receipt.continuation.decisionPointIdentity,
-      continuationCursor: receipt.continuation.cursor,
-      continuationStateSha256: receipt.continuation.stateSha256,
-      continuationObservationSha256: receipt.continuation.observationSha256,
-      continuationObservation: observation,
-      continuationLegalCandidateSetSha256: receipt.continuation.legalCandidateSetSha256,
-      continuationLegalCandidateCount: receipt.continuation.legalCandidateCount,
-      continuationPrefixEventCount: receipt.continuation.prefixEventCount,
-      continuationPrefixSha256: receipt.continuation.prefixSha256,
-      featureCutoff: 'pre_action_exclusive',
-      postDecisionOutcomeIncluded: false
-    });
+  function evaluateCandidateContinuation() {
+    // R824 receipts establish simulator lineage for Strategic Move, but the
+    // installed R419 population/calibration is trained for terminal-match
+    // outcomes from the root decision point. It has no continuation-specific
+    // target, horizon or calibrated artifact; never score a later observation.
     fail(
-      'the original R824 continuation capability is valid, but this R419 population/model is trained for terminal match outcomes from the root decision point, not candidate-conditioned continuation observations; a continuation-specific training and calibration binding is required before scoring',
-      'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE'
+      'candidate-conditioned WPR remains unavailable until R419 training and calibration bind the exact continuation observation, target and horizon',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_UNAVAILABLE'
     );
   }
 
