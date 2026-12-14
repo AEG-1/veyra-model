@@ -258,10 +258,12 @@ const PUBLIC_ROSTER_FIELD_MAP = Object.freeze({
 });
 
 const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
-  'key',
   ...Object.values(PUBLIC_ROSTER_FIELD_MAP),
   ...CURRENT_STATUS_FIELDS.map(spec => spec.field),
-  ...CURRENT_COMBAT_STAT_FIELDS
+  ...CURRENT_COMBAT_STAT_FIELDS,
+  // Actor identity is intentionally captured last. A hostile key descriptor
+  // trap cannot mutate any public/status/combat field that remains to be read.
+  'key'
 ])]);
 
 // Capture the row's own descriptors once, before deriving any actor, public,
