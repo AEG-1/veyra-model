@@ -838,50 +838,9 @@ function validateBeliefProviderIdentity(identity, label = 'beliefProviderIdentit
  * across cells and its version against each model, but does not claim that the
  * historical training artifact is bound to the simulator source digest.
  */
-function evaluateWprBeliefProjection({
-  featureProjection, modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
+function prepareWprBeliefProjectionModels({
+  modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
 } = {}) {
-  if (!isRecord(featureProjection)
-      || featureProjection.schema !== R558_BELIEF_FEATURE_PROJECTION_SCHEMA
-      || featureProjection.decisionPointReady !== true
-      || featureProjection.wprReady !== true) {
-    fail('a decision-point-ready #823 R558 feature projection is required',
-      'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
-  }
-  const point = validateDecisionPoint(featureProjection.decisionPointIdentity);
-  const cursor = validateCursor(featureProjection.decisionCursor, 'beliefProjection.decisionCursor');
-  if (!same(cursor, point.decisionCursor)
-      || sha(featureProjection.decisionCursorSha256, 'beliefProjection.decisionCursorSha256')
-        !== sha256Hex(cursor)) {
-    fail('belief projection cursor does not reproduce the exact R558 decision point',
-      'WPR_RUNTIME_DECISION_CURSOR_MISMATCH');
-  }
-  const beliefProviderIdentity = validateBeliefProviderIdentity(
-    featureProjection.provider, 'beliefProjection.provider'
-  );
-  if (!Array.isArray(featureProjection.worldObservations)
-      || featureProjection.worldObservations.length < 1
-      || featureProjection.worldObservations.length > 32) {
-    fail('belief projection must contain from 1 through 32 explicit state worlds',
-      'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
-  }
-  const coverage = featureProjection.coverage;
-  if (!isRecord(coverage)
-      || !Number.isSafeInteger(coverage.worldCount) || coverage.worldCount < 1
-      || !Number.isSafeInteger(coverage.theoreticalWorldCount)
-      || coverage.theoreticalWorldCount < coverage.worldCount
-      || !Number.isSafeInteger(coverage.worldsOmitted) || coverage.worldsOmitted < 0
-      || coverage.worldsOmitted !== coverage.theoreticalWorldCount - coverage.worldCount
-      || typeof coverage.worldsComplete !== 'boolean'
-      || typeof coverage.worldEnumerationStatus !== 'string' || !coverage.worldEnumerationStatus.trim()
-      || coverage.worldCount !== featureProjection.worldObservations.length
-      || (coverage.worldsComplete
-        && (coverage.worldCount !== coverage.theoreticalWorldCount || coverage.worldsOmitted !== 0))
-      || (!coverage.worldsComplete
-        && coverage.worldCount === coverage.theoreticalWorldCount && coverage.worldsOmitted === 0)) {
-    fail('belief projection world coverage metadata is incomplete or inconsistent',
-      'WPR_RUNTIME_BELIEF_WORLD_COVERAGE_INVALID');
-  }
   if (!Array.isArray(modelBundles) || modelBundles.length < 2 || modelBundles.length > 8) {
     fail('modelBundles must contain from 2 through 8 opponent-policy-bound WPR models',
       'WPR_RUNTIME_POLICY_WORKLOAD_EXCEEDED');
@@ -892,69 +851,6 @@ function evaluateWprBeliefProjection({
       'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
   }
   const simulator = validateSimulatorIdentity(simulatorIdentity, 'beliefProjection.simulatorIdentity');
-  const expectedCellCount = featureProjection.worldObservations.length * modelBundles.length;
-  if (expectedCellCount > maxWorldPolicyCells || expectedCellCount > MAX_WPR_WORLD_CELLS) {
-    fail('complete belief-world x opponent-policy grid exceeds the declared WPR inference budget; no cells were truncated',
-      'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
-  }
-
-  const worldRows = [];
-  const worldIds = new Set();
-  for (let index = 0; index < featureProjection.worldObservations.length; index++) {
-    const observation = featureProjection.worldObservations[index];
-    exactKeys(observation, [
-      'schema', 'worldIdentity', 'decisionPointIdentity', 'observationCursor',
-      'featureCutoff', 'postDecisionOutcomeIncluded', 'knownnessMap',
-      'knownnessSha256', 'features'
-    ], 'beliefProjection.worldObservations[' + index + ']');
-    if (observation.schema !== R558_BELIEF_WORLD_OBSERVATION_SCHEMA
-        || observation.featureCutoff !== 'pre_action_exclusive'
-        || observation.postDecisionOutcomeIncluded !== false) {
-      fail('belief world observation is not an exclusive pre-action R558 observation',
-        'WPR_RUNTIME_DECISION_CUTOFF_INVALID');
-    }
-    const worldIdentity = validateWorldIdentity(
-      observation.worldIdentity, 'beliefProjection.worldObservations[' + index + '].worldIdentity'
-    );
-    if (worldIds.has(worldIdentity.worldId)) {
-      fail('belief projection contains duplicate world identities', 'WPR_RUNTIME_WORLD_GRID_INVALID');
-    }
-    worldIds.add(worldIdentity.worldId);
-    const observationPoint = validateDecisionPoint(observation.decisionPointIdentity);
-    const observationCursor = validateCursor(
-      observation.observationCursor, 'beliefProjection.worldObservations[' + index + '].observationCursor'
-    );
-    if (!same(observationPoint, point) || !same(observationCursor, cursor)) {
-      fail('belief world observation differs from the exact R558 decision point/cursor',
-        'WPR_RUNTIME_DECISION_POINT_MISMATCH');
-    }
-    if (!same(worldIdentity.beliefProviderIdentity, beliefProviderIdentity)) {
-      fail('world identity does not match the top-level #823 belief provider',
-        'WPR_RUNTIME_BELIEF_PROVIDER_MISMATCH');
-    }
-    if (!isRecord(observation.knownnessMap)
-        || sha(observation.knownnessSha256, 'worldObservation.knownnessSha256')
-          !== sha256Hex(observation.knownnessMap)
-        || worldIdentity.knownnessSha256 !== observation.knownnessSha256.toLowerCase()) {
-      fail('world knownness map digest does not match the R558 world identity',
-        'WPR_RUNTIME_KNOWNNESS_DIGEST_MISMATCH');
-    }
-    if (!Array.isArray(observation.features)
-        || observation.features.some(row => !isRecord(row)
-          || typeof row.field !== 'string' || !row.field.trim())) {
-      fail('world feature projection must contain typed feature rows',
-        'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
-    }
-    const decisionEligibleFeatures = observation.features.filter(row =>
-      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only'));
-    const excludedExchangeFeatureRowCount = observation.features.length - decisionEligibleFeatures.length;
-    const sanitizedObservation = Object.freeze({
-      ...observation,
-      features: Object.freeze(decisionEligibleFeatures)
-    });
-    worldRows.push({ observation: sanitizedObservation, worldIdentity, excludedExchangeFeatureRowCount });
-  }
-
   const policyKeys = new Set();
   const bundles = [];
   let commonOwnPolicy = null;
@@ -1063,6 +959,65 @@ function evaluateWprBeliefProjection({
     });
   }
 
+  return Object.freeze({
+    simulator,
+    maxWorldPolicyCells,
+    bundles: Object.freeze(bundles.map(bundle => Object.freeze(bundle))),
+    commonOwnPolicy,
+    commonPopulation: Object.freeze(commonPopulation),
+    commonFeatureProvider
+  });
+}
+
+function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
+  if (!isRecord(featureProjection)
+      || featureProjection.schema !== R558_BELIEF_FEATURE_PROJECTION_SCHEMA
+      || featureProjection.decisionPointReady !== true
+      || featureProjection.wprReady !== true) {
+    fail('a decision-point-ready #823 R558 feature projection is required',
+      'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
+  }
+  const point = validateDecisionPoint(featureProjection.decisionPointIdentity);
+  const cursor = validateCursor(featureProjection.decisionCursor, 'beliefProjection.decisionCursor');
+  if (!same(cursor, point.decisionCursor)
+      || sha(featureProjection.decisionCursorSha256, 'beliefProjection.decisionCursorSha256')
+        !== sha256Hex(cursor)) {
+    fail('belief projection cursor does not reproduce the exact R558 decision point',
+      'WPR_RUNTIME_DECISION_CURSOR_MISMATCH');
+  }
+  const beliefProviderIdentity = validateBeliefProviderIdentity(
+    featureProjection.provider, 'beliefProjection.provider'
+  );
+  if (!Array.isArray(featureProjection.worldObservations)
+      || featureProjection.worldObservations.length < 1
+      || featureProjection.worldObservations.length > 32) {
+    fail('belief projection must contain from 1 through 32 explicit state worlds',
+      'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
+  }
+  const coverage = featureProjection.coverage;
+  if (!isRecord(coverage)
+      || !Number.isSafeInteger(coverage.worldCount) || coverage.worldCount < 1
+      || !Number.isSafeInteger(coverage.theoreticalWorldCount)
+      || coverage.theoreticalWorldCount < coverage.worldCount
+      || !Number.isSafeInteger(coverage.worldsOmitted) || coverage.worldsOmitted < 0
+      || coverage.worldsOmitted !== coverage.theoreticalWorldCount - coverage.worldCount
+      || typeof coverage.worldsComplete !== 'boolean'
+      || typeof coverage.worldEnumerationStatus !== 'string' || !coverage.worldEnumerationStatus.trim()
+      || coverage.worldCount !== featureProjection.worldObservations.length
+      || (coverage.worldsComplete
+        && (coverage.worldCount !== coverage.theoreticalWorldCount || coverage.worldsOmitted !== 0))
+      || (!coverage.worldsComplete
+        && coverage.worldCount === coverage.theoreticalWorldCount && coverage.worldsOmitted === 0)) {
+    fail('belief projection world coverage metadata is incomplete or inconsistent',
+      'WPR_RUNTIME_BELIEF_WORLD_COVERAGE_INVALID');
+  }
+  const { simulator, maxWorldPolicyCells, bundles } = prepared;
+  const expectedCellCount = featureProjection.worldObservations.length * bundles.length;
+  if (expectedCellCount > maxWorldPolicyCells || expectedCellCount > MAX_WPR_WORLD_CELLS) {
+    fail('complete belief-world x opponent-policy grid exceeds the declared WPR inference budget; no cells were truncated',
+      'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
+  }
+
   const predictions = [];
   for (const { observation, worldIdentity } of worldRows) {
     for (const bundle of bundles) {
@@ -1134,6 +1089,33 @@ function evaluateWprBeliefProjection({
     qualification: 'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation'
   });
 }
+
+
+function createWprBeliefProjectionEvaluator({
+  modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
+} = {}) {
+  const prepared = prepareWprBeliefProjectionModels({
+    modelBundles, simulatorIdentity, maxWorldPolicyCells
+  });
+  return Object.freeze({
+    schema: 'veyra.wpr.population_bound_world_evaluator_session.r558.v1',
+    modelBundleCount: prepared.bundles.length,
+    simulatorIdentity: prepared.simulator,
+    maxWorldPolicyCells: prepared.maxWorldPolicyCells,
+    evaluate(featureProjection) {
+      return evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared);
+    }
+  });
+}
+
+function evaluateWprBeliefProjection({
+  featureProjection, modelBundles, simulatorIdentity, maxWorldPolicyCells = MAX_WPR_WORLD_CELLS
+} = {}) {
+  return createWprBeliefProjectionEvaluator({
+    modelBundles, simulatorIdentity, maxWorldPolicyCells
+  }).evaluate(featureProjection);
+}
+
 
 function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds, opponentPolicies, predictions } = {}) {
   const decisionPoint = validateDecisionPoint(decisionPointIdentity);
@@ -1281,6 +1263,7 @@ module.exports = Object.freeze({
   predictWprRaw,
   applyWprCalibration,
   createPopulationBoundWprEvaluator,
+  createWprBeliefProjectionEvaluator,
   evaluateWprConditionalWorldMatrix,
   evaluateWprBeliefProjection
 });
