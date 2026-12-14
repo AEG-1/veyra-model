@@ -267,7 +267,13 @@ const consumerDecision = StrategicPolicy.chooseStrategicMove({
   actorId,
   legalActions: rootCandidates,
   luckSamples: 0,
-  multiWorldEvaluation: result
+  multiWorldEvaluation: {
+    evaluation: result.evaluation,
+    diagnostics: result.diagnostics,
+    // This is the exact imported module instance that issued the WeakMap
+    // capability on the producer's original receipt objects.
+    receiptIssuer: Ensemble
+  }
 });
 assert.equal(consumerDecision.multiWorldPlanner.inputEvaluationSchema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
@@ -299,7 +305,8 @@ function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
     evaluation,
     producerDiagnostics: diagnostics,
     decisionPointIdentity,
-    verifiedRootActions: rootActions
+    verifiedRootActions: rootActions,
+    receiptIssuer: Ensemble
   }), error => expectedCodes.includes(error.code),
   'v3 consumer must reject copied, mismatched or incomplete producer receipts');
 }
@@ -487,7 +494,8 @@ assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
   evaluation: incompleteCoverage,
   producerDiagnostics: result.diagnostics,
   decisionPointIdentity,
-  verifiedRootActions: rootCandidates
+  verifiedRootActions: rootCandidates,
+  receiptIssuer: Ensemble
 }), /continuation receipt coverage does not reconcile/,
 'incomplete issued/unavailable coverage must fail before candidate ranking');
 
