@@ -7,7 +7,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 // The R501 receipt and Engine use the maintained modular source resolver.
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const Engine = require('../src/core/engine.js');
-const SourceEffects = require('../src/core/effects.js');
+const SourceEffects = global.__require('src/core/effects.js');
 const { getSkill } = require('../src/core/skill_rules.js');
 const { listAegisRecipientSets } = require('../src/actions/aegis_recipient_sets_shared.js');
 
