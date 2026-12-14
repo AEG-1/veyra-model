@@ -195,6 +195,7 @@ function world(worldId, evidenceClass, hpFraction, opponentPressure) {
 const worldA = world('world-observed-high-hp', 'observed_context', 0.9, 0.1);
 const worldB = world('world-inferred-low-hp', 'cross_source_inference', 0.3, 0.75);
 const worlds = [worldA, worldB];
+const beliefProviderIdentity = worldA.beliefProviderIdentity;
 
 function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
   const normalizedDomain = R419.validatePopulationDomain(domain);
