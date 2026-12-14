@@ -60,7 +60,7 @@ function makeBaseline() {
       partyArmorPenApplierId: 'ally-1',
       partyArmorPenSkipNextOwnerEnd: false
     }),
-    makeUnit('ally-2', 'ally', { resource: 0, tokens: 3, armorPenBuff: 0.15 }),
+    makeUnit('ally-2', 'ally', { resource: 0, tokens: 3, tokensMax: 40, armorPenBuff: 0.15 }),
     makeUnit('ally-3', 'ally', { armorPenBuff: 0.15 }),
     makeUnit('ally-4', 'ally', { armorPenBuff: 0.15 }),
     makeUnit('ally-5', 'ally', { armorPenBuff: 0.15 }),
@@ -91,7 +91,7 @@ function makeLegalAction() {
     tokenTransition: {
       cost: 3,
       gain: 0,
-      max: 100,
+      max: 40,
       costPhase: 'before_action',
       gainPhase: 'after_action',
       gainOnlyIfActorAlive: true
@@ -252,9 +252,24 @@ const invalidBefore = JSON.stringify(invalidState);
 assert.throws(
   () => Effects.partyArmorPenetration(invalidState, 0.10, 1, {
     appliedById: 'ally-2',
-    reapplicationPolicy: 'caller_selected_policy'
+    reapplicationPolicy: 'additive_refresh_latest'
   }),
-  error => error && error.code === 'STRATEGY_PARTY_AP_REAPPLICATION_POLICY_INVALID'
+  error => error && error.code === 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED',
+  'a caller-authored policy string cannot bypass the scorer-issued scenario boundary'
+);
+assert.equal(JSON.stringify(invalidState), invalidBefore);
+
+assert.throws(
+  () => Effects.partyArmorPenetration(invalidState, 0.10, 1, {
+    appliedById: 'ally-2',
+    hypothesisScenario: {
+      hypothesisTrace: [{
+        engineAssumptions: { partyApReapplicationPolicy: 'additive_refresh_latest' },
+        evidenceClass: 'simulator_assumption'
+      }]
+    }
+  }),
+  /exact scenario issued by the maintained live hypothesis scorer/
 );
 assert.equal(JSON.stringify(invalidState), invalidBefore);
 
