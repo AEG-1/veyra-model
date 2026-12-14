@@ -661,10 +661,13 @@ assert.equal(JSON.stringify(detachedActorState), detachedActorBefore,
   'a detached same-ID actor must not mutate the roster');
 assert.equal(JSON.stringify(detachedActor), detachedActorObjectBefore,
   'a detached same-ID actor must not receive a resource transition');
+const malformedActionState = structuredClone(baseline);
+const malformedActionActor = malformedActionState.find(unit => unit.id === 'ally-2');
+assert.ok(malformedActionActor, 'the malformed-action fixture retains its exact actor in the mutable roster');
 assert.throws(
   () => validResolver({
-    state: structuredClone(baseline),
-    actor: structuredClone(baseline[1]),
+    state: malformedActionState,
+    actor: malformedActionActor,
     action: malformedAction,
     partyApReapplicationPolicy: 'replace_latest'
   }),
