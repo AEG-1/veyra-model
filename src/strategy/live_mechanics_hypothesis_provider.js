@@ -393,7 +393,7 @@ function buildLiveMechanicsHypothesisSet({
     const combatClass = actor ? readProjectedCombatClass(actor) : null;
     const runicMomentumCandidate = combatClass === 'Magic Knight';
     const runeboundSlashCandidate = skillName === 'Runebound Slash'
-      && combatClass !== null && combatClass !== 'Magic Knight';
+      && combatClass === 'Magic Knight';
     const runeboundClassUnresolved = skillName === 'Runebound Slash' && combatClass === null;
     if (!runicMomentumCandidate && !runeboundSlashCandidate && !runeboundClassUnresolved) continue;
 
