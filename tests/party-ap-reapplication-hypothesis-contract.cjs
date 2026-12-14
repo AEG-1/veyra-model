@@ -76,7 +76,7 @@ function makeLegalAction() {
   return {
     actionId: 'sanctified-breach',
     actorId: 'ally-2',
-    skill: { name: 'Sanctified Breach', kind: 'support' },
+    skill: { name: 'Sanctified Breach', kind: 'support', cost: 3 },
     kind: 'support',
     targetId: null,
     targetIds: [],
@@ -100,13 +100,87 @@ function makeLegalAction() {
 }
 
 const baseline = makeBaseline();
-const set = PartyAp.buildPartyApReapplicationHypothesisSet({
-  matchId: 818,
-  turnNo: 2,
-  actorId: 'ally-2',
-  baselineState: baseline,
-  sourceCursor
+function buildPartyApHypotheses(baselineState) {
+  return PartyAp.buildPartyApReapplicationHypothesisSet({
+    matchId: 818,
+    turnNo: 2,
+    actorId: 'ally-2',
+    baselineState,
+    sourceCursor
+  });
+}
+
+const invalidOwnerSide = makeBaseline();
+invalidOwnerSide[1].side = 'spectator';
+assert.throws(
+  () => buildPartyApHypotheses(invalidOwnerSide),
+  /baseline unit side must be canonical ally or enemy/
+);
+const invalidTeammateSide = makeBaseline();
+invalidTeammateSide[2].side = 'neutral';
+assert.throws(
+  () => buildPartyApHypotheses(invalidTeammateSide),
+  /baseline unit side must be canonical ally or enemy/
+);
+
+const accessorBaseline = makeBaseline();
+let baselineGetterCalls = 0;
+Object.defineProperty(accessorBaseline[1], 'side', {
+  configurable: true,
+  enumerable: true,
+  get() {
+    baselineGetterCalls += 1;
+    return 'ally';
+  }
 });
+assert.throws(
+  () => buildPartyApHypotheses(accessorBaseline),
+  /baseline unit.side must be an own data property/
+);
+assert.equal(baselineGetterCalls, 0,
+  'baseline own-data validation must reject accessor-backed fields without invoking getters');
+
+const proxyBaseline = makeBaseline();
+let baselineProxyGetCalls = 0;
+proxyBaseline[1] = new Proxy(proxyBaseline[1], {
+  get(target, key, receiver) {
+    baselineProxyGetCalls += 1;
+    return Reflect.get(target, key, receiver);
+  }
+});
+assert.throws(
+  () => buildPartyApHypotheses(proxyBaseline),
+  /could not be cloned/
+);
+assert.equal(baselineProxyGetCalls, 0,
+  'baseline validation must not invoke Proxy get traps before the clone boundary rejects the Proxy');
+
+const hostileProxyBaseline = makeBaseline();
+let baselineDescriptorTrapCalls = 0;
+let hostileProxyGetCalls = 0;
+hostileProxyBaseline[1] = new Proxy(hostileProxyBaseline[1], {
+  getOwnPropertyDescriptor(target, key) {
+    if (key === 'side') {
+      baselineDescriptorTrapCalls += 1;
+      throw new Error('hostile baseline descriptor trap');
+    }
+    return Reflect.getOwnPropertyDescriptor(target, key);
+  },
+  get(target, key, receiver) {
+    hostileProxyGetCalls += 1;
+    return Reflect.get(target, key, receiver);
+  }
+});
+assert.throws(
+  () => buildPartyApHypotheses(hostileProxyBaseline),
+  /baseline unit.side descriptor inspection failed/
+);
+assert.equal(baselineDescriptorTrapCalls, 1,
+  'a hostile descriptor trap must be caught at the first failing field');
+assert.equal(hostileProxyGetCalls, 0,
+  'baseline descriptor validation must not fall back to ordinary property reads');
+
+const set = buildPartyApHypotheses(baseline);
 assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
 assert.equal(set.hiddenStateSet.complete, false);
 assert.equal(set.hiddenStateSet.probabilitiesAssigned, false);
