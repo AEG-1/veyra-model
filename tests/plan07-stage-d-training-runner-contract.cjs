@@ -123,6 +123,32 @@ assert.match(proposedLock.r557.seedManifestSha256, /^[a-f0-9]{64}$/);
 assert.equal(proposedLock.r557.trainingRootCount, 12);
 assert.equal(proposedLock.r557.trainingSeedIds.length, 12);
 assert.equal(proposedLock.cells.length, 6);
+
+// Every Stage D population cell must use R419 v2 and the canonical maintained
+// R173 identity. The Stage D source lock must cover both the identity helper
+// and its pinned manifest, not only the simulator version string.
+const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+const { sha256Hex } = require('../src/core/sha256.js');
+const expectedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+const expectedSimulatorIdentitySha256 = sha256Hex(expectedSimulatorIdentity);
+assert.match(expectedSimulatorIdentitySha256, /^[a-f0-9]{64}$/);
+assert.equal(proposedLock.sourceSha256['src/strategy/engine_simulator_identity.js']?.length, 64);
+assert.equal(proposedLock.sourceSha256['data/r173_simulator_identity.json']?.length, 64);
+const r173SimulatorIdentityManifest = require('../data/r173_simulator_identity.json');
+assert.equal(
+  proposedLock.sourceSha256['src/strategy/strategic_counterfactual_runner.js'],
+  r173SimulatorIdentityManifest.sourceSha256,
+  'the locked R173 runner bytes must match the source SHA pinned by the simulator identity manifest'
+);
+for (const cell of proposedLock.cells) {
+  assert.equal(cell.populationContract.schema, 'veyra.wpr.population_domain.r419.v2',
+    cell.cellKey + ' must use the identity-bound R419 v2 domain');
+  assert.equal(cell.populationContract.simulatorVersion, expectedSimulatorIdentity.version);
+  assert.deepEqual(cell.populationContract.simulatorIdentity, expectedSimulatorIdentity);
+  assert.equal(cell.populationContract.simulatorIdentitySha256, expectedSimulatorIdentitySha256);
+  assert.equal(cell.populationContractSha256, sha256Hex(cell.populationContract));
+}
+
 assert.equal(proposedLock.dataAccess.training, true);
 assert.equal(proposedLock.dataAccess.modelSelection, false);
 assert.equal(proposedLock.dataAccess.calibration, false);
