@@ -433,7 +433,9 @@ function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
   };
 }
 let exchangeFeatureRowsDeliveredToProvider = 0;
+let featureProviderInvocationCount = 0;
 function featureProvider(observation) {
+  featureProviderInvocationCount += 1;
   if (Array.isArray(observation.features)) {
     exchangeFeatureRowsDeliveredToProvider += observation.features.filter(row =>
       /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
@@ -1551,18 +1553,77 @@ const sessionPreparationMs = Number(process.hrtime.bigint() - sessionPreparation
 const coldCallStart = process.hrtime.bigint();
 const coldCallResult = inference.evaluateWprBeliefProjection(scaleWorkload);
 const coldOneShotLatencyMs = Number(process.hrtime.bigint() - coldCallStart) / 1e6;
+const sessionProviderCallsBefore = featureProviderInvocationCount;
 const sessionParityResult = scaleSession.evaluate(scaleProjection);
+assert.equal(featureProviderInvocationCount - sessionProviderCallsBefore, scaleWorldObservations.length,
+  'the prepared session extracts and vectorizes one feature projection per world, not once per policy cell');
 assert.deepEqual(sessionParityResult.predictions, coldCallResult.predictions,
   'prepared-session predictions must exactly match one-shot population-bound evaluation');
 
+const scaleBaselineEvaluators = scaleWorkload.modelBundles.map((bundle, index) => {
+  const domain = scaleBoundModels[index].domain;
+  const opponentPolicyIdentity = {
+    id: domain.opponentPolicyId,
+    version: domain.opponentPolicyVersion,
+    configSha256: domain.opponentPolicyConfigSha256
+  };
+  const contextTemplate = makeContext(domain, opponentPolicyIdentity, scaleWorldObservations[0].worldIdentity);
+  const { worldIdentity: ignoredWorldIdentity, ...contextBase } = contextTemplate;
+  return {
+    id: bundle.id,
+    domain,
+    opponentPolicyIdentity,
+    contextBase: Object.freeze(contextBase),
+    evaluator: inference.createPopulationBoundWprEvaluator({
+      boundModel: bundle.boundModel,
+      featureProvider: bundle.featureProvider,
+      featureProviderIdentity: bundle.featureProviderIdentity,
+      featureProviderIdentitySha256: bundle.featureProviderIdentitySha256,
+      id: bundle.id
+    })
+  };
+});
+function evaluateScalePerPolicyBaseline() {
+  const predictions = [];
+  for (const observation of scaleWorldObservations) {
+    for (const bundle of scaleBaselineEvaluators) {
+      const prediction = bundle.evaluator.evaluate(observation, {
+        ...bundle.contextBase,
+        worldIdentity: observation.worldIdentity
+      });
+      predictions.push({
+        worldId: observation.worldIdentity.worldId,
+        opponentPolicyIdentity: bundle.opponentPolicyIdentity,
+        prediction
+      });
+    }
+  }
+  return inference.evaluateWprConditionalWorldMatrix({
+    decisionPointIdentity,
+    stateWorlds: scaleWorldObservations.map(observation => observation.worldIdentity),
+    opponentPolicies: scaleBaselineEvaluators.map(bundle => bundle.opponentPolicyIdentity),
+    predictions
+  });
+}
+const baselineProviderCallsBefore = featureProviderInvocationCount;
+const scalePerPolicyBaseline = evaluateScalePerPolicyBaseline();
+assert.equal(featureProviderInvocationCount - baselineProviderCallsBefore, 256,
+  'the direct per-policy evaluator rebuilds the feature projection for every world-policy cell');
+assert.deepEqual(scalePerPolicyBaseline.predictions, sessionParityResult.predictions,
+  'shared numeric-vector preparation preserves every per-policy WPR prediction exactly');
+assert.equal(scalePerPolicyBaseline.completedCellCount, 256);
+
 const scaleLatenciesMs = [];
+const baselineLatenciesMs = [];
 const scaleCpuStart = process.cpuUsage();
 const scaleMemoryStart = process.memoryUsage();
 const scaleWallStart = process.hrtime.bigint();
 for (let attempt = 0; attempt < 55; attempt++) {
-  const started = process.hrtime.bigint();
+  let callsBefore = featureProviderInvocationCount;
+  let started = process.hrtime.bigint();
   const result = scaleSession.evaluate(scaleProjection);
-  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  let elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(featureProviderInvocationCount - callsBefore, 32);
   assert.equal(result.expectedCellCount, 256);
   assert.equal(result.completedCellCount, 256);
   assert.equal(result.worldPolicyGridComplete, true);
@@ -1571,6 +1632,16 @@ for (let attempt = 0; attempt < 55; attempt++) {
   assert.equal(result.weightedProbability, null);
   assert.equal(result.predictions.length, 256);
   if (attempt >= 5) scaleLatenciesMs.push(elapsedMs);
+
+  callsBefore = featureProviderInvocationCount;
+  started = process.hrtime.bigint();
+  const baseline = evaluateScalePerPolicyBaseline();
+  elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(featureProviderInvocationCount - callsBefore, 256);
+  assert.equal(baseline.completedCellCount, 256);
+  assert.deepEqual(baseline.predictions, result.predictions,
+    'the per-policy reference remains prediction-identical to the shared-vector path');
+  if (attempt >= 5) baselineLatenciesMs.push(elapsedMs);
 }
 const scaleWallMs = Number(process.hrtime.bigint() - scaleWallStart) / 1e6;
 const scaleCpu = process.cpuUsage(scaleCpuStart);
@@ -1581,6 +1652,9 @@ function nearestRankPercentile(values, fraction) {
 }
 const scaleTotalCells = 256 * scaleLatenciesMs.length;
 const scaleTotalMeasuredMs = scaleLatenciesMs.reduce((sum, value) => sum + value, 0);
+const baselineTotalMeasuredMs = baselineLatenciesMs.reduce((sum, value) => sum + value, 0);
+const sessionP50 = nearestRankPercentile(scaleLatenciesMs, 0.50);
+const baselineP50 = nearestRankPercentile(baselineLatenciesMs, 0.50);
 const scaleBenchmark = {
   evidenceClass: 'synthetic_development_host_only',
   qualification: 'not_qualified',
@@ -1592,13 +1666,26 @@ const scaleBenchmark = {
   measuredRepetitions: scaleLatenciesMs.length,
   sessionPreparationMs,
   coldOneShotLatencyMs,
+  featureProviderExtractionsPerRun: {
+    sharedSession: 32,
+    directPerPolicyReference: 256,
+    reductionPercent: 87.5
+  },
   steadyStateSessionLatencyMs: {
-    p50: nearestRankPercentile(scaleLatenciesMs, 0.50),
+    p50: sessionP50,
     p95: nearestRankPercentile(scaleLatenciesMs, 0.95),
     p99: nearestRankPercentile(scaleLatenciesMs, 0.99),
     mean: scaleTotalMeasuredMs / scaleLatenciesMs.length
   },
+  directPerPolicyReferenceLatencyMs: {
+    p50: baselineP50,
+    p95: nearestRankPercentile(baselineLatenciesMs, 0.95),
+    p99: nearestRankPercentile(baselineLatenciesMs, 0.99),
+    mean: baselineTotalMeasuredMs / baselineLatenciesMs.length
+  },
+  p50SpeedupAgainstDirectPerPolicyReference: baselineP50 / sessionP50,
   throughputCellsPerSecond: scaleTotalCells / (scaleTotalMeasuredMs / 1000),
+  directPerPolicyReferenceCellsPerSecond: (256 * baselineLatenciesMs.length) / (baselineTotalMeasuredMs / 1000),
   cpuMsIncludingWarmup: (scaleCpu.user + scaleCpu.system) / 1000,
   rssBytesAfter: scaleMemoryEnd.rss,
   heapUsedDeltaBytes: scaleMemoryEnd.heapUsed - scaleMemoryStart.heapUsed,
