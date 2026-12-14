@@ -250,6 +250,190 @@ const observations = new Map([
     features: { self_hp_fraction: 0.3, opponent_pressure: 0.75 }
   }]
 ]);
+// The evaluator owns an immutable, verified copy of its model and calibration.
+// Mutating the caller's original JSON objects after construction must not alter
+// the prediction or invalidate the evaluator's prevalidated model identity.
+const mutableBoundModel = structuredClone(boundA.boundModel);
+const snapshotEvaluator = inference.createPopulationBoundWprEvaluator({
+  boundModel: mutableBoundModel,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-immutable-model-snapshot'
+});
+const snapshotReferenceProbability = evaluatorA.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+).probability;
+const initialSnapshotProbability = snapshotEvaluator.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+).probability;
+assert.equal(initialSnapshotProbability, snapshotReferenceProbability);
+mutableBoundModel.model.coefficients[0] += 10;
+mutableBoundModel.calibrationBinding.calibration.coefficients.intercept += 10;
+const afterCallerMutationProbability = snapshotEvaluator.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+).probability;
+assert.equal(afterCallerMutationProbability, snapshotReferenceProbability,
+  'model weights and calibration must be isolated after the evaluator validates its snapshot');
+
+
+const accessorBoundModel = structuredClone(boundA.boundModel);
+let modelGetterCalls = 0;
+Object.defineProperty(accessorBoundModel.model, 'coefficients', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    modelGetterCalls += 1;
+    throw new Error('model getter must not run during snapshot');
+  }
+});
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: accessorBoundModel,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID');
+assert.equal(modelGetterCalls, 0,
+  'model accessors must be rejected from descriptors without executing the getter');
+
+const accessorCalibration = structuredClone(boundA.boundModel);
+let calibrationGetterCalls = 0;
+Object.defineProperty(accessorCalibration.calibrationBinding.calibration, 'coefficients', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    calibrationGetterCalls += 1;
+    throw new Error('calibration getter must not run during snapshot');
+  }
+});
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: accessorCalibration,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID');
+assert.equal(calibrationGetterCalls, 0,
+  'calibration accessors must be rejected from descriptors without executing the getter');
+
+const sparseModelArray = structuredClone(boundA.boundModel);
+delete sparseModelArray.model.coefficients[0];
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: sparseModelArray,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'a sparse model array must fail closed');
+
+const customArrayPrototype = structuredClone(boundA.boundModel);
+Object.setPrototypeOf(customArrayPrototype.model.coefficients, Object.create(Array.prototype));
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: customArrayPrototype,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'a custom array prototype must fail closed');
+
+let proxyGetCalls = 0;
+const getterTrappingProxy = new Proxy(structuredClone(boundA.boundModel), {
+  get(target, key, receiver) {
+    proxyGetCalls += 1;
+    return Reflect.get(target, key, receiver);
+  }
+});
+assert.doesNotThrow(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: getterTrappingProxy,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}));
+assert.equal(proxyGetCalls, 0,
+  'descriptor-only snapshotting must not invoke proxy property-get traps');
+
+const reflectionTrappingProxy = new Proxy(structuredClone(boundA.boundModel), {
+  ownKeys() {
+    throw new Error('proxy ownKeys trap rejected');
+  }
+});
+
+const hostileReflectionError = {};
+let hostileErrorGetterCalls = 0;
+Object.defineProperty(hostileReflectionError, 'code', {
+  get() {
+    hostileErrorGetterCalls += 1;
+    throw new Error('snapshotter must not inspect a caller-thrown error');
+  }
+});
+const hostileReflectionProxy = new Proxy(structuredClone(boundA.boundModel), {
+  ownKeys() {
+    throw hostileReflectionError;
+  }
+});
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: hostileReflectionProxy,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'hostile proxy reflection errors must be normalized without inspecting the thrown object');
+assert.equal(hostileErrorGetterCalls, 0,
+  'snapshot error normalization must not execute properties on a caller-thrown object');
+
+let providerOutputGetterCalls = 0;
+const accessorOutputProvider = (observation, context) => {
+  const output = { ...featureProvider(observation, context) };
+  Object.defineProperty(output, 'hostile_provider_output', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      providerOutputGetterCalls += 1;
+      throw new Error('provider output getter must not execute');
+    }
+  });
+  return output;
+};
+const accessorOutputEvaluator = inference.createPopulationBoundWprEvaluator({
+  boundModel: boundA.boundModel,
+  featureProvider: accessorOutputProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-provider-output-own-data-only'
+});
+assert.throws(() => accessorOutputEvaluator.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'provider output accessors must fail closed before feature validation');
+assert.equal(providerOutputGetterCalls, 0,
+  'descriptor-only provider output snapshotting must not execute accessor getters');
+
+const customIteratorArray = structuredClone(boundA.boundModel);
+Object.defineProperty(customIteratorArray.model.coefficients, Symbol.iterator, {
+  configurable: true,
+  value() {
+    throw new Error('custom iterator must never execute');
+  }
+});
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: customIteratorArray,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'array symbol/custom-iterator properties must be rejected from own-key inspection');
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: reflectionTrappingProxy,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'proxy reflection failures must become a stable WPR input error');
+
+
 const predictionRows = [];
 for (const stateWorld of worlds) {
   const predictionA = evaluatorA.evaluate(observations.get(stateWorld.worldId),
@@ -437,6 +621,117 @@ assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdenti
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
 
+
+let sharedProviderCalls = 0;
+let providerMutationBlocks = 0;
+const mutationAttemptingProvider = (observation, context) => {
+  sharedProviderCalls += 1;
+  assert.equal(Object.isFrozen(observation), true);
+  assert.equal(Object.isFrozen(observation.features), true);
+  assert.equal(Object.isFrozen(context), true);
+  try {
+    observation.features.push({ field: 'caller_mutation', value: 999 });
+  } catch (_) {
+    providerMutationBlocks += 1;
+  }
+  try {
+    context.matchMode = '5v5';
+  } catch (_) {
+    providerMutationBlocks += 1;
+  }
+  return featureProvider(observation, context);
+};
+const originalFeatureRowCount = beliefProjection.worldObservations[0].features.length;
+const sharedProviderMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: beliefProjection,
+  modelBundles: [
+    {
+      id: 'shared-provider-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider: mutationAttemptingProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'shared-provider-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider: mutationAttemptingProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(sharedProviderMatrix.completedCellCount, 4);
+assert.equal(sharedProviderCalls, worlds.length,
+  'one exact provider implementation must extract features once per world, not once per policy cell');
+assert.equal(providerMutationBlocks, worlds.length * 2,
+  'the provider must receive immutable copies of observation and common population context');
+assert.equal(beliefProjection.worldObservations[0].features.length, originalFeatureRowCount,
+  'provider mutation attempts must not alter the caller-owned feature projection');
+
+const distinctProviderImplementation = (observation, context) => featureProvider(observation, context);
+assert.throws(() => inference.createWprBeliefProjectionEvaluator({
+  modelBundles: [
+    {
+      id: 'distinct-provider-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'distinct-provider-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider: distinctProviderImplementation,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_IMPLEMENTATION_MIXED',
+'equal descriptors alone must not disguise two different runtime provider implementations');
+
+
+// A reusable world evaluator snapshots all policy-bound model/calibration
+// bundles once, then reuses those verified evaluators across decision frames.
+// It still validates the entire incoming belief projection on every call.
+const mutableSessionBoundModel = structuredClone(boundA.boundModel);
+const projectionSession = inference.createWprBeliefProjectionEvaluator({
+  modelBundles: [
+    {
+      id: 'session-opponent-a',
+      boundModel: mutableSessionBoundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'session-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(projectionSession.schema,
+  'veyra.wpr.population_bound_world_evaluator_session.r558.v1');
+assert.equal(projectionSession.modelBundleCount, 2);
+const sessionPredictionBeforeMutation = projectionSession.evaluate(beliefProjection);
+assert.equal(sessionPredictionBeforeMutation.expectedCellCount, 4);
+assert.deepEqual(sessionPredictionBeforeMutation.predictions, projectedMatrix.predictions);
+mutableSessionBoundModel.model.coefficients[0] += 10;
+mutableSessionBoundModel.calibrationBinding.calibration.coefficients.intercept += 10;
+const sessionPredictionAfterMutation = projectionSession.evaluate(beliefProjection);
+assert.deepEqual(sessionPredictionAfterMutation.predictions, sessionPredictionBeforeMutation.predictions,
+  'a prepared session must isolate every bound model/calibration snapshot from caller mutation');
+assert.equal(sessionPredictionAfterMutation.probabilityRange.min,
+  sessionPredictionBeforeMutation.probabilityRange.min);
+assert.equal(sessionPredictionAfterMutation.probabilityRange.max,
+  sessionPredictionBeforeMutation.probabilityRange.max);
+
 assert.throws(() => inference.evaluateWprBeliefProjection({
   featureProjection: { ...beliefProjection, decisionPointReady: false },
   modelBundles: [
@@ -527,5 +822,158 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity,
   maxWorldPolicyCells: 3
 }), error => error.code === 'WPR_RUNTIME_WORLD_WORKLOAD_EXCEEDED');
+
+// Exercise the full declared 32-world × 8-opponent-policy budget. The fixture
+// is synthetic; this measures only the maintained browser-portable WPR consumer
+// on the CI Node host and does not qualify live latency or model quality.
+const scaleBoundModels = [boundA, boundB];
+const scaleConfigChars = ['8', '9', 'a', 'b', 'c', 'd'];
+for (let index = 0; index < scaleConfigChars.length; index++) {
+  const policyIndex = index + 2;
+  scaleBoundModels.push(makeBoundModel(
+    'r558-scale-opponent-policy-' + policyIndex,
+    scaleConfigChars[index]
+  ));
+}
+const scaleEvidenceClasses = [
+  'observed_context', 'cross_source_inference',
+  'historical_inference', 'simulator_assumption'
+];
+const scaleWorldObservations = [];
+for (let index = 0; index < 32; index++) {
+  const hpFraction = 0.25 + (index % 8) * 0.09;
+  const opponentPressure = 0.75 - (index % 8) * 0.08;
+  const worldIdentity = world(
+    'r558-scale-world-' + String(index).padStart(2, '0'),
+    scaleEvidenceClasses[index % scaleEvidenceClasses.length],
+    hpFraction,
+    opponentPressure
+  );
+  const knownnessMap = {
+    knownFields: ['self_hp_fraction', 'opponent_pressure']
+  };
+  scaleWorldObservations.push({
+    schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
+    worldIdentity,
+    decisionPointIdentity,
+    observationCursor: decisionPointIdentity.decisionCursor,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    knownnessMap,
+    knownnessSha256: digest(knownnessMap),
+    features: [
+      {
+        field: 'self_hp_fraction',
+        value: hpFraction,
+        knownness: 'observed_value',
+        evidenceClass: worldIdentity.evidenceClass,
+        temporalScope: 'current_decision_state'
+      },
+      {
+        field: 'opponent_pressure',
+        value: opponentPressure,
+        knownness: 'observed_value',
+        evidenceClass: worldIdentity.evidenceClass,
+        temporalScope: 'current_decision_state'
+      }
+    ]
+  });
+}
+const scaleProjection = {
+  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  provider: beliefProviderIdentity,
+  decisionPointIdentity,
+  decisionPointReady: true,
+  wprReady: true,
+  decisionCursor: decisionPointIdentity.decisionCursor,
+  decisionCursorSha256: digest(decisionPointIdentity.decisionCursor),
+  coverage: {
+    worldCount: scaleWorldObservations.length,
+    theoreticalWorldCount: scaleWorldObservations.length,
+    worldsComplete: true,
+    worldEnumerationStatus: 'complete_enumeration',
+    worldsOmitted: 0
+  },
+  worldObservations: scaleWorldObservations
+};
+const scaleWorkload = {
+  featureProjection: scaleProjection,
+  modelBundles: scaleBoundModels.map((bound, index) => ({
+    id: 'r558-scale-wpr-evaluator-' + index,
+    boundModel: bound.boundModel,
+    featureProvider,
+    featureProviderIdentity: providerIdentity,
+    featureProviderIdentitySha256: providerIdentitySha256
+  })),
+  simulatorIdentity
+};
+const sessionPreparationStart = process.hrtime.bigint();
+const scaleSession = inference.createWprBeliefProjectionEvaluator({
+  modelBundles: scaleWorkload.modelBundles,
+  simulatorIdentity,
+  maxWorldPolicyCells: 256
+});
+const sessionPreparationMs = Number(process.hrtime.bigint() - sessionPreparationStart) / 1e6;
+const coldCallStart = process.hrtime.bigint();
+const coldCallResult = inference.evaluateWprBeliefProjection(scaleWorkload);
+const coldOneShotLatencyMs = Number(process.hrtime.bigint() - coldCallStart) / 1e6;
+const sessionParityResult = scaleSession.evaluate(scaleProjection);
+assert.deepEqual(sessionParityResult.predictions, coldCallResult.predictions,
+  'prepared-session predictions must exactly match one-shot population-bound evaluation');
+
+const scaleLatenciesMs = [];
+const scaleCpuStart = process.cpuUsage();
+const scaleMemoryStart = process.memoryUsage();
+const scaleWallStart = process.hrtime.bigint();
+for (let attempt = 0; attempt < 55; attempt++) {
+  const started = process.hrtime.bigint();
+  const result = scaleSession.evaluate(scaleProjection);
+  const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+  assert.equal(result.expectedCellCount, 256);
+  assert.equal(result.completedCellCount, 256);
+  assert.equal(result.worldPolicyGridComplete, true);
+  assert.equal(result.probabilitiesAssigned, false);
+  assert.equal(result.worldLikelihoodsAssigned, false);
+  assert.equal(result.weightedProbability, null);
+  assert.equal(result.predictions.length, 256);
+  if (attempt >= 5) scaleLatenciesMs.push(elapsedMs);
+}
+const scaleWallMs = Number(process.hrtime.bigint() - scaleWallStart) / 1e6;
+const scaleCpu = process.cpuUsage(scaleCpuStart);
+const scaleMemoryEnd = process.memoryUsage();
+function nearestRankPercentile(values, fraction) {
+  const sorted = values.slice().sort((left, right) => left - right);
+  return sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)];
+}
+const scaleTotalCells = 256 * scaleLatenciesMs.length;
+const scaleTotalMeasuredMs = scaleLatenciesMs.reduce((sum, value) => sum + value, 0);
+const scaleBenchmark = {
+  evidenceClass: 'synthetic_development_host_only',
+  qualification: 'not_qualified',
+  worlds: 32,
+  opponentPolicies: 8,
+  expectedCellsPerRun: 256,
+  completedCellsPerRun: 256,
+  warmupRepetitions: 5,
+  measuredRepetitions: scaleLatenciesMs.length,
+  sessionPreparationMs,
+  coldOneShotLatencyMs,
+  steadyStateSessionLatencyMs: {
+    p50: nearestRankPercentile(scaleLatenciesMs, 0.50),
+    p95: nearestRankPercentile(scaleLatenciesMs, 0.95),
+    p99: nearestRankPercentile(scaleLatenciesMs, 0.99),
+    mean: scaleTotalMeasuredMs / scaleLatenciesMs.length
+  },
+  throughputCellsPerSecond: scaleTotalCells / (scaleTotalMeasuredMs / 1000),
+  cpuMsIncludingWarmup: (scaleCpu.user + scaleCpu.system) / 1000,
+  rssBytesAfter: scaleMemoryEnd.rss,
+  heapUsedDeltaBytes: scaleMemoryEnd.heapUsed - scaleMemoryStart.heapUsed,
+  totalHarnessWallMs: scaleWallMs,
+  simulatorSourceTrainingBound: false,
+  worldProbabilitiesAssigned: false,
+  weightedExpectationsAssigned: false
+};
+assert.ok(scaleLatenciesMs.every(value => Number.isFinite(value) && value > 0));
+console.log('WPR synthetic max-grid reusable-session development benchmark: ' + JSON.stringify(scaleBenchmark));
 
 console.log('WPR R558 runtime inference passed: exact R419 model/population/calibration/provider binding, exclusive decision-time cursor, #823 world provenance, R419 probability parity, complete #823-world × #824-policy matrix and probability-free conditional ranges (synthetic fixtures only; no WPR qualification).');
