@@ -1234,7 +1234,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     target: R419.CANDIDATE_CONTINUATION_TARGET,
     labelSource: 'r824_authenticated_terminal_state_outcome',
     drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
-    receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
+    receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v3',
     basePopulationContract: base.contract, basePopulationContractSha256: base.sha256,
     featureProviderIdentity: rolloutFeatureProviderIdentity,
     featureProviderIdentitySha256: rolloutFeatureProviderIdentitySha256,
@@ -1245,6 +1245,10 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   };
   const validDomain = R419.validateCandidateContinuationPopulationContract(contract);
   assert.equal(validDomain.contract.basePopulationContractSha256, base.sha256);
+  assert.throws(() => R419.validateCandidateContinuationPopulationContract({
+    ...contract, receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v2'
+  }), error => error.code === 'WPR_CONTINUATION_TARGET_CONTRACT_INVALID',
+  'the continuation population cannot silently downgrade its supervised label binding to R824 v2');
 
   function rowsForMatch(index) {
     const matchId = 'synthetic-match-' + index;
@@ -1277,7 +1281,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
       candidateSetSha256: Learning.digest({ legal: matchId }), candidateCount: 2 };
     return [0, 1].map(candidate => ({
       schema: R419.CANDIDATE_CONTINUATION_ROW_SCHEMA, target: R419.CANDIDATE_CONTINUATION_TARGET,
-      receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v2',
+      receiptSchema: 'veyra.strategic_move.candidate_continuation_receipt.r824.v3',
       receiptSha256: Learning.digest({ matchId, candidate }), syntheticOnly: true,
       terminalOutcome: candidate === 0 ? 'policy_side_win' : 'opponent_side_win',
       terminalOutcomeSide: 'ally', terminalStateSha256: Learning.digest({ terminal: matchId, candidate }),
