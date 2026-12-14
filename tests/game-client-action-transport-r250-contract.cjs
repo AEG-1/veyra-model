@@ -543,6 +543,110 @@ async function main() {
   assert.equal(emptyRuntimeInventory.sourceObservation.sourceFieldState, 'empty_array');
   assert.deepEqual(emptyRuntimeInventory.sourceObservation.skills, []);
 
+  // The generic Native catalog consumes a synchronous inventory-reader result
+  // as untrusted input. Every level must be captured as own data before a
+  // schema/property read can execute caller getters.
+  function assertInventoryReaderBoundaryRejects(readerResult, expectedCode, label) {
+    const provider = NativeActionCatalog.createNativeLegalActionProvider({
+      availabilityProvider() {
+        throw new Error('availability must not run before inventory validation');
+      },
+      actionEnvelopeProvider() {
+        throw new Error('action envelope must not run before inventory validation');
+      },
+      requireRuntimeSkillInventory: true,
+      runtimeSkillInventoryProvider: () => readerResult,
+      runtimeSkillInventoryProviderId: 'test-r244-inventory-reader-boundary',
+      runtimeSkillInventoryProviderConfigHash: 'a'.repeat(64)
+    });
+    assert.throws(() => provider(inventoryBridge.roster, inventoryBridge.actorId, {}),
+      error => error && error.code === expectedCode,
+      label + ': malformed reader input must fail before legal-action construction');
+  }
+
+  {
+    let getterCalls = 0;
+    const readerResult = { evidence: 'synthetic source label', skillNames: [] };
+    Object.defineProperty(readerResult, 'complete', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return true; }
+    });
+    assertInventoryReaderBoundaryRejects(
+      readerResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+      'reader result own complete getter');
+    assert.equal(getterCalls, 0, 'reader result getter must never execute');
+  }
+
+  {
+    let getterCalls = 0;
+    const skillNames = [];
+    Object.defineProperty(skillNames, '0', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return 'Slash'; }
+    });
+    skillNames.length = 1;
+    assertInventoryReaderBoundaryRejects({
+      complete: true,
+      evidence: 'synthetic source label',
+      skillNames
+    }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+    'reader skillNames array accessor');
+    assert.equal(getterCalls, 0, 'skillNames array getter must never execute');
+  }
+
+  {
+    let getterCalls = 0;
+    const sourceObservation = {
+      schemaVersion: '1.0.0',
+      skills: [{ name: 'Slash' }]
+    };
+    Object.defineProperty(sourceObservation.skills[0], 'id', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return 'forged-id'; }
+    });
+    assertInventoryReaderBoundaryRejects({
+      complete: true,
+      evidence: 'synthetic source label',
+      skillNames: ['Slash'],
+      sourceObservation
+    }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+    'nested R244 skill descriptor accessor');
+    assert.equal(getterCalls, 0, 'nested descriptor getter must never execute');
+  }
+
+  {
+    let getTrapCalls = 0;
+    const readerResult = new Proxy({
+      complete: true,
+      evidence: 'synthetic source label',
+      skillNames: []
+    }, {
+      get() {
+        getTrapCalls += 1;
+        throw new Error('reader result get trap must never execute');
+      }
+    });
+    assertInventoryReaderBoundaryRejects(
+      readerResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_PROXY_UNSUPPORTED',
+      'Proxy-backed reader result');
+    assert.equal(getTrapCalls, 0, 'reader result get trap must never execute');
+  }
+
+  {
+    const asyncReaderResult = Promise.resolve({
+      complete: true, evidence: 'synthetic source label', skillNames: []
+    });
+    assertInventoryReaderBoundaryRejects(
+      asyncReaderResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+      'Promise-returning reader');
+  }
+
   // Source capture records me.skills[].id as a string. Missing or malformed
   // identities must fail before R244 can report a complete runtime inventory;
   // do not synthesize the string "0" as a placeholder skill identity.
