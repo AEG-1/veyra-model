@@ -776,6 +776,11 @@ function createCandidateContinuationReceipt({
 
   const provenance = world.provenance;
   const syntheticOnly = provenance.source === 'synthetic_r173_test_scenario';
+  // Hash the exact structured-cloned action carried by the immutable receipt.
+  // Hashing the pre-clone caller object can diverge when clone normalization
+  // changes a non-JSON-native representation.
+  const receiptRootAction = clone(rootAction);
+  const receiptRootActionSha256 = R173.hashJson(receiptRootAction);
   const payload = {
     schema: CONTINUATION_RECEIPT_SCHEMA,
     transferability: 'same_process_capability_only',
@@ -787,8 +792,8 @@ function createCandidateContinuationReceipt({
     },
     rootCandidate: {
       candidateHandle: 'candidate:' + candidateIndex,
-      action: clone(rootAction),
-      actionSha256: R173.hashJson(rootAction),
+      action: receiptRootAction,
+      actionSha256: receiptRootActionSha256,
       executionKey: rootActionKey,
       executionEvent: {
         eventId: String(rootEvent.eventId),
@@ -898,9 +903,15 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
     throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
       'simulator-created continuation receipt failed its immutable content digest');
   }
+  const receiptRootActionSha256 = receipt.rootCandidate?.action
+    ? R173.hashJson(receipt.rootCandidate.action) : null;
+  if (receipt.rootCandidate?.actionSha256 !== receiptRootActionSha256) {
+    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
+      'simulator-created continuation receipt root-action digest does not match its stored action');
+  }
   const actual = {
     candidateHandle: receipt.rootCandidate?.candidateHandle,
-    rootActionSha256: receipt.rootCandidate?.actionSha256,
+    rootActionSha256: receiptRootActionSha256,
     rootActionExecutionKey: receipt.rootCandidate?.executionKey,
     rootActionExecutionEventSha256: receipt.rootCandidate?.executionEvent?.eventSha256,
     rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
