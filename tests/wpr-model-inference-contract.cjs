@@ -197,12 +197,12 @@ const worldB = world('world-inferred-low-hp', 'cross_source_inference', 0.3, 0.7
 const worlds = [worldA, worldB];
 const beliefProviderIdentity = worldA.beliefProviderIdentity;
 
-function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
+function makeContext(domain, opponentPolicyIdentity, worldIdentity, point = decisionPointIdentity) {
   const normalizedDomain = R419.validatePopulationDomain(domain);
   return {
     schema: 'veyra.wpr.decision_time_context.r558.v1',
-    decisionPointIdentity,
-    observationCursor: decisionPointIdentity.decisionCursor,
+    decisionPointIdentity: point,
+    observationCursor: point.decisionCursor,
     featureCutoff: 'pre_action_exclusive',
     postDecisionOutcomeIncluded: false,
     populationContractSha256: normalizedDomain.sha256,
@@ -250,6 +250,81 @@ const observations = new Map([
     features: { self_hp_fraction: 0.3, opponent_pressure: 0.75 }
   }]
 ]);
+
+// Candidate continuation WPR must use a later, exclusive decision point over
+// the simulated continuation state and link the forecast to its exact root
+// candidate, source-world knownness and R173 trajectory digest.
+assert.equal(typeof evaluatorA.evaluateCandidateContinuation, 'function');
+const continuationWorldA = Object.freeze({
+  ...worldA,
+  worldStateSha256: digest({ candidate: 0, world: worldA.worldId, state: 'after-candidate-and-opponent-response' }),
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'simulator://r173/candidate:0/' + worldA.worldId + '/policy-a',
+  evidenceSha256: digest({ continuation: 'candidate:0', world: worldA.worldId, policy: opponentA.id })
+});
+const continuationDecisionPointA = Object.freeze({
+  ...decisionPointIdentity,
+  decisionCursor: { turnNo: 10, actionIndex: 0, eventOrder: 51 },
+  rootStateSha256: continuationWorldA.worldStateSha256,
+  candidateSetSha256: digest([{ continuation: 'candidate:0', next: 'legal-action-set' }]),
+  candidateCount: 1
+});
+const continuationObservationA = Object.freeze({
+  worldIdentity: continuationWorldA,
+  decisionPointIdentity: continuationDecisionPointA,
+  features: { self_hp_fraction: 0.62, opponent_pressure: 0.44 }
+});
+const continuationContextA = makeContext(
+  boundA.domain, opponentA, continuationWorldA, continuationDecisionPointA);
+const continuationBindingA = {
+  rootDecisionPointIdentity: decisionPointIdentity,
+  candidateHandle: 'candidate:0',
+  worldId: worldA.worldId,
+  knownnessSha256: worldA.knownnessSha256,
+  opponentPolicyIdentity: opponentA,
+  simulatorIdentity,
+  trajectorySha256: digest({ candidate: 'candidate:0', world: worldA.worldId, policy: opponentA.id })
+};
+const candidateContinuationPrediction = evaluatorA.evaluateCandidateContinuation(
+  continuationObservationA, continuationContextA, continuationBindingA);
+assert.equal(candidateContinuationPrediction.schema,
+  'veyra.wpr.candidate_continuation_prediction.r558.v1');
+assert.equal(candidateContinuationPrediction.candidateHandle, 'candidate:0');
+assert.deepEqual(candidateContinuationPrediction.rootDecisionPointIdentity, decisionPointIdentity);
+assert.equal(candidateContinuationPrediction.continuationObservation.featureCutoff, 'pre_action_exclusive');
+assert.equal(candidateContinuationPrediction.continuationObservation.postDecisionOutcomeIncluded, false);
+assert.deepEqual(candidateContinuationPrediction.continuationObservation.observationCursor,
+  continuationDecisionPointA.decisionCursor);
+assert.equal(candidateContinuationPrediction.continuationObservation.observationSha256,
+  digest(continuationObservationA));
+assert.equal(candidateContinuationPrediction.prediction.decisionPointIdentity.rootStateSha256,
+  continuationWorldA.worldStateSha256);
+assert.equal(candidateContinuationPrediction.prediction.worldIdentity.worldId, worldA.worldId);
+assert.equal(candidateContinuationPrediction.prediction.probability, evaluatorA.evaluate(
+  continuationObservationA, continuationContextA).probability);
+assert.throws(() => evaluatorA.evaluateCandidateContinuation(
+  continuationObservationA,
+  { ...continuationContextA, postDecisionOutcomeIncluded: true },
+  continuationBindingA
+), error => error.code === 'WPR_RUNTIME_DECISION_CUTOFF_INVALID');
+assert.throws(() => evaluatorA.evaluateCandidateContinuation(
+  continuationObservationA,
+  continuationContextA,
+  { ...continuationBindingA, knownnessSha256: 'f'.repeat(64) }
+), error => error.code === 'WPR_RUNTIME_CANDIDATE_BINDING_MISMATCH');
+assert.throws(() => evaluatorA.evaluateCandidateContinuation(
+  continuationObservationA,
+  continuationContextA,
+  { ...continuationBindingA, candidateHandle: 'candidate:2' }
+), error => error.code === 'WPR_RUNTIME_CANDIDATE_BINDING_INVALID');
+assert.throws(() => evaluatorA.evaluateCandidateContinuation(
+  continuationObservationA,
+  continuationContextA,
+  { ...continuationBindingA, rootDecisionPointIdentity: {
+      ...decisionPointIdentity, decisionCursor: continuationDecisionPointA.decisionCursor
+    } }
+), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_POINT_INVALID');
+
 // The evaluator owns an immutable, verified copy of its model and calibration.
 // Mutating the caller's original JSON objects after construction must not alter
 // the prediction or invalidate the evaluator's prevalidated model identity.
