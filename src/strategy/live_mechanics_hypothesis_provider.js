@@ -256,14 +256,21 @@ function buildLiveMechanicsHypothesisSet({
     if (effectSource?.status === 'ambiguous_multiple_fields') return null;
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn'
         && row.effect !== 'Judgment Seal') continue;
+    const isJudgmentSeal = row.effect === 'Judgment Seal';
     if (effectSource?.status !== 'single_field'
         || !['effect', 'curse', 'status'].includes(effectSource.field)
-        || effectSource.fieldState !== 'nonempty_string'
-        || durationSource?.status !== 'single_field'
+        || effectSource.fieldState !== 'nonempty_string') {
+      return null;
+    }
+    // The Judgment Seal branch accounts only for an application event and its
+    // bound source/recipient identities. Its event-duration aliases are not a
+    // live remaining-clock contract, so a missing or malformed duration must
+    // not erase otherwise valid application evidence or become a finite bound.
+    if (!isJudgmentSeal && (durationSource?.status !== 'single_field'
         || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
         || durationSource.fieldState !== 'number_positive'
         || !Number.isSafeInteger(row.durationFullTurns)
-        || row.durationFullTurns < 1) {
+        || row.durationFullTurns < 1)) {
       return null;
     }
     const actorId = nativeByBattleKey.get(row.actor.key);
