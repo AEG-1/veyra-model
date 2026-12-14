@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -182,6 +183,15 @@ const changedBudgetCore = structuredClone(identityCore);
 changedBudgetCore.budgets.candidateWpr.maxPairs = 11;
 assert.notEqual(Runner.digest(changedBudgetCore), proposedLock.identitySha256,
   'changing the candidate-WPR pair ceiling must change the Gate 0 identity');
+for (const sourcePath of [
+  'training/pipeline/engine_stage1_candidate_wpr.js',
+  'tests/candidate-wpr-budget-contract-r274.cjs'
+]) {
+  const actualSha256 = crypto.createHash('sha256')
+    .update(fs.readFileSync(path.join(ROOT, sourcePath))).digest('hex');
+  assert.equal(proposedLock.sourceSha256[sourcePath], actualSha256,
+    'Gate 0 must bind the exact R274 implementation and budget regression source: ' + sourcePath);
+}
 assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
 assert.equal(proposedLock.budgets.actionValue.nodeBudget, 1500);
 assert.equal(proposedLock.budgets.actionValue.maxCandidates, 128);
