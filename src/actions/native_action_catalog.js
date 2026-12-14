@@ -2278,7 +2278,7 @@ function createNativeLegalActionProvider({
             tokenCost: { source: 'data/skill_book.json', authority: 'canonical_fixed_game_rule',
               historicalCaptureDiagnostics: skill.costEvidence ? { observations: skill.costEvidence.observations ?? null, baseCost: skill.costEvidence.baseCost ?? null, effectiveCost: skill.costEvidence.effectiveCost ?? null } : null,
               readiness: structuredClone(tokenReadiness) },
-            ...(unresolvedHealOutcome ? { outcome: structuredClone(unresolvedHealOutcome) } : {}),
+            ...(healOutcomeState?.status === 'unresolved' ? { outcome: structuredClone(healOutcomeState) } : {}),
             ...(runtimeInventory.evidence ? { runtimeSkillInventory: structuredClone(runtimeInventory.evidence) } : {}),
             ...(runtimeInventory.sourceBinding ? {
               runtimeSkillInventoryDecisionBinding: structuredClone(runtimeInventory.sourceBinding)
