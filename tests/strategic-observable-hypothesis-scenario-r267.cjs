@@ -1744,6 +1744,130 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   assert.equal(partialResult.summary.worldInventoryComplete, false,
     'a populated but incomplete grid must not be relabeled as a complete world inventory');
 
+  // Exercise the consumer at its declared maximum workload: 32 state
+  // worlds × 8 opponent policies × 512 verified root candidates. All inputs
+  // are explicitly synthetic fixtures; this is a development-host consumer
+  // benchmark, not simulator, live-match, or model-quality qualification.
+  const scaleCandidateCount = 512;
+  const scaleLegalActions = Array.from({ length: scaleCandidateCount }, (_, index) => ({
+    ...legalActions[index % legalActions.length],
+    actionId: 'r558-scale-candidate-' + index
+  }));
+  const scaleDecisionPoint = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+    state: rootState,
+    actorId: 'r558-actor',
+    legalActions: scaleLegalActions,
+    decisionCursor
+  });
+  const scalePolicies = Array.from({ length: 8 }, (_, index) => policyIdentity(
+    'r558-scale-opponent-policy-' + index,
+    (index + 1).toString(16).repeat(64)
+  ));
+  const scaleWorldCount = 32;
+  const scaleCellRows = [];
+  for (let worldIndex = 0; worldIndex < scaleWorldCount; worldIndex += 1) {
+    const worldId = 'r558-scale-world-' + String(worldIndex).padStart(2, '0');
+    const worldStateSha256 = worldIndex.toString(16).repeat(64);
+    const evidenceRef = 'fixture://r558/scale/' + worldId;
+    for (let policyIndex = 0; policyIndex < scalePolicies.length; policyIndex += 1) {
+      const utilities = Array.from({ length: scaleCandidateCount }, (_, candidateIndex) =>
+        0.95 - candidateIndex * 0.0008 + worldIndex * 0.00001 + policyIndex * 0.000001);
+      const row = cell(
+        worldId, worldStateSha256, evidenceRef, scalePolicies[policyIndex], utilities
+      );
+      scaleCellRows.push({ ...row, knownnessSha256: null });
+    }
+  }
+  const scaleEvaluation = {
+    schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+    decisionPoint: {
+      schema: scaleDecisionPoint.schema,
+      actorId: scaleDecisionPoint.actorId,
+      side: scaleDecisionPoint.side,
+      decisionCursor: scaleDecisionPoint.decisionCursor,
+      rootStateSha256: scaleDecisionPoint.rootStateSha256,
+      candidateSetSha256: scaleDecisionPoint.candidateSetSha256,
+      candidateCount: scaleDecisionPoint.candidateCount
+    },
+    worldInventory: { complete: false },
+    coverage: {
+      expectedCellCount: scaleWorldCount * scalePolicies.length,
+      completedCellCount: scaleCellRows.length,
+      missingCellKeys: [],
+      gridComplete: true
+    },
+    worldCells: scaleCellRows
+  };
+  const scaleWorkBudget = {
+    cells: scaleCellRows.length,
+    rootCandidates: scaleCandidateCount,
+    candidateOutcomes: scaleCellRows.length * scaleCandidateCount
+  };
+  assert.deepEqual(scaleWorkBudget, {
+    cells: 256,
+    rootCandidates: 512,
+    candidateOutcomes: 131072
+  });
+  const scaleLatencyMs = [];
+  const scaleCpuStart = process.cpuUsage();
+  const scaleMemoryStart = process.memoryUsage();
+  const scaleWallStart = process.hrtime.bigint();
+  let scaleResult = null;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const started = process.hrtime.bigint();
+    scaleResult = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+      evaluation: scaleEvaluation,
+      decisionPointIdentity: scaleDecisionPoint
+    });
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.equal(scaleResult.summary.stateWorldCount, 32);
+    assert.equal(scaleResult.summary.opponentPolicyCount, 8);
+    assert.equal(scaleResult.summary.completedCellCount, 256);
+    assert.equal(scaleResult.summary.candidateOutcomeCount, 131072);
+    assert.equal(scaleResult.summary.expectedCellCount, 256);
+    assert.equal(scaleResult.summary.gridComplete, true);
+    assert.equal(scaleResult.summary.probabilitiesAssigned, false);
+    assert.equal(scaleResult.summary.worldKnownness.every(row => row.knownnessSha256 === null), true);
+    assert.equal(scaleResult.rankedCandidates.length, 512);
+    assert.equal(scaleResult.chosenCandidateHandle, 'candidate:0');
+    if (attempt >= 2) scaleLatencyMs.push(elapsedMs);
+  }
+  const scaleTotalWallMs = Number(process.hrtime.bigint() - scaleWallStart) / 1e6;
+  const scaleCpu = process.cpuUsage(scaleCpuStart);
+  const scaleMemoryEnd = process.memoryUsage();
+  const scaleNearestRank = (values, fraction) => {
+    const sorted = values.slice().sort((left, right) => left - right);
+    return sorted[Math.max(0, Math.ceil(fraction * sorted.length) - 1)];
+  };
+  const scaleMeasuredMs = scaleLatencyMs.reduce((sum, value) => sum + value, 0);
+  const scaleBenchmark = {
+    evidenceClass: 'synthetic_development_host_only',
+    qualification: 'not_qualified',
+    stateWorlds: 32,
+    opponentPolicies: 8,
+    cellsPerEvaluation: 256,
+    rootCandidates: 512,
+    candidateOutcomesPerEvaluation: 131072,
+    warmupRepetitions: 2,
+    measuredRepetitions: scaleLatencyMs.length,
+    latencyMs: {
+      p50: scaleNearestRank(scaleLatencyMs, 0.50),
+      p95: scaleNearestRank(scaleLatencyMs, 0.95),
+      p99: scaleNearestRank(scaleLatencyMs, 0.99),
+      mean: scaleMeasuredMs / scaleLatencyMs.length
+    },
+    candidateOutcomesPerSecond: (131072 * scaleLatencyMs.length) / (scaleMeasuredMs / 1000),
+    cpuMsIncludingWarmup: (scaleCpu.user + scaleCpu.system) / 1000,
+    rssBytesAfter: scaleMemoryEnd.rss,
+    heapUsedDeltaBytes: scaleMemoryEnd.heapUsed - scaleMemoryStart.heapUsed,
+    totalHarnessWallMs: scaleTotalWallMs,
+    simulatorSourceTrainingBound: false,
+    worldProbabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  };
+  assert.ok(scaleLatencyMs.every(value => Number.isFinite(value) && value > 0));
+  console.log('Strategic Move synthetic max-grid development benchmark: ' + JSON.stringify(scaleBenchmark));
+
   const overBudget = makeEvaluation(Array.from({ length: 257 }, (_, i) =>
     ({ ...worldCells[i % worldCells.length], worldId: 'over-budget-' + i })));
   assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
