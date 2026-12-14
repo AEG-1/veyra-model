@@ -8043,8 +8043,8 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }), error => error && error.code === 'R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
-    'a callback-substituted skill must not be rebound as same-response inventory');
+    }), error => error && error.code === 'STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISMATCH',
+    'a callback-substituted descriptor must invalidate the full pre-callback inventory binding');
     assert.equal(descriptor.name, 'Slash',
       'the fixture proves the page callback did mutate the raw descriptor');
     assert.deepEqual(counters, {
