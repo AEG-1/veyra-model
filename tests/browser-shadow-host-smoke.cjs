@@ -1405,7 +1405,30 @@ async function main() {
                     scoreRange:{min:-0.5,max:0.1},
                     rankRange:{best:2,worst:3}
                   }
-                ]
+                ],
+                multiWorldPlanner:{
+                  schema:'veyra.strategic_move.multi_world_policy_evaluation.r558.v2',
+                  aggregation:'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+                  probabilitiesAssigned:false,
+                  worldInventoryComplete:false,
+                  stateWorldCount:3,
+                  worldKnownness:[
+                    {worldId:'private-synthetic-world',knownnessSha256:null}
+                  ],
+                  opponentPolicyCount:2,
+                  completedCellCount:5,
+                  expectedCellCount:6,
+                  candidateOutcomeCount:10,
+                  gridComplete:false,
+                  missingCellKeys:['private-missing-world-policy-cell'],
+                  horizonPlies:4,
+                  recommendation:{
+                    status:'withheld_robust_tie',
+                    candidateHandle:null,
+                    liveSubmissionAuthorized:false,
+                    qualification:'private-tie-detail'
+                  }
+                }
               }
             }
           });
@@ -1433,6 +1456,8 @@ async function main() {
   assert.equal(coverageDiagnosticHost.startShadow(),true);
   assert.equal(coverageDiagnosticCallbacks.length,3,
     'coverage and unresolved-outcome results reach the sanitized observer');
+  assert.equal(coverageDiagnosticCallbacks[0].multiWorldAnalysis,null,
+    'the browser does not invent a multi-world summary when the Engine did not supply one');
   const trustedCoverageStatus=coverageDiagnosticCallbacks[0].hypothesisAnalysis;
   assert.equal(trustedCoverageStatus.status,'incomplete_coverage');
   assert.equal(trustedCoverageStatus.diagnosticCode,'mechanics_coverage_incomplete',
@@ -1473,6 +1498,30 @@ async function main() {
   assert.equal(coverageDiagnosticCallbacks[1].hypothesisAnalysis.scenarioScoreBasis,null,
     'caller-controlled score-basis strings are not reflected into browser diagnostics');
   const unresolvedOutcomeDiagnostics=coverageDiagnosticCallbacks[2];
+  assert.deepEqual({...unresolvedOutcomeDiagnostics.multiWorldAnalysis},{
+    schema:'r558_v2',
+    aggregation:'maximin_over_enumerated_cells',
+    probabilitiesAssigned:false,
+    worldInventoryComplete:false,
+    stateWorldCount:3,
+    knownnessDigestWorldCount:0,
+    opponentPolicyCount:2,
+    completedCellCount:5,
+    expectedCellCount:6,
+    candidateOutcomeCount:10,
+    gridComplete:false,
+    missingCellCount:1,
+    horizonPlies:4,
+    recommendationStatus:'withheld_robust_tie',
+    qualification:'research_only_unqualified',
+    liveSubmissionAuthorized:false
+  },'incomplete/tied world-policy coverage remains visible but never becomes a recommendation');
+  const unresolvedMultiWorldJson=JSON.stringify(unresolvedOutcomeDiagnostics);
+  for (const secret of ['private-synthetic-world','private-missing-world-policy-cell',
+    'private-tie-detail']) {
+    assert.equal(unresolvedMultiWorldJson.includes(secret),false,
+      'withheld multi-world diagnostics omit raw world and missing-cell identities');
+  }
   assert.equal(unresolvedOutcomeDiagnostics.selectedAction.status,'withheld_unresolved_outcome',
     'the host distinguishes safe policy abstention from a generic missing selection');
   assert.deepEqual({...unresolvedOutcomeDiagnostics.selectedAction},{
