@@ -199,7 +199,13 @@ function projectLegalActions(actions, refs, actorSide = 'self') {
       handle: `candidate:${index}`,
       skill: typeof skillName === 'string' ? skillName : null,
       kind: safeScalar(action.kind ?? action.type ?? action.skill?.kind) ?? 'attack',
-      target: targetRef(action.targetId ?? action.target?.id, refs)
+      target: targetRef(action.targetId ?? action.target?.id, refs),
+      ...(action.outcomeStatus === 'unresolved' ? {
+        outcomeStatus: 'unresolved',
+        outcomeReasonCode: safeScalar(action.outcomeReasonCode) ?? null,
+        outcomeUnresolvedInputs: Array.isArray(action.outcomeUnresolvedInputs)
+          ? action.outcomeUnresolvedInputs.filter(value => typeof value === 'string').slice() : []
+      } : {})
     };
     for (const field of ['mode', 'variant', 'targetCount', 'cost', 'tokenCost', 'resourceCost']) {
       const value = safeScalar(action[field] ?? action.skill?.[field]);
