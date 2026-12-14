@@ -356,6 +356,54 @@ function resolveSlash(world, attacker) {
   assert.equal(finalWishSpillBurst?.aegisRedirect?.overkillPolicy,
     'redistribute_overflow_to_other_participant');
   assert.equal(finalWishSpillBurst?.aegisRedirect?.reconciled, true);
+
+  // The actual mechanics hypothesis chooser is the only caller that carries
+  // the Engine assumption into deterministic attack scoring. The same legal
+  // candidate fails under normal policy-free scoring and succeeds in a
+  // hypothesis-only scenario with the typed simulator assumption.
+  const policyWorld = engineRedirectWorld();
+  const policyAction = {
+    actionId: 'same-current-candidate',
+    actorId: policyWorld.attacker.id,
+    targetId: policyWorld.recipient.id,
+    skill: getSkill('Slash'),
+    turnBonus: 1,
+    kind: 'atk'
+  };
+  const policyInput = {
+    state: { combatants: policyWorld.units },
+    actorId: policyWorld.attacker.id,
+    legalActions: [policyAction],
+    luckSamples: 0
+  };
+  assert.throws(() => PolicyRuntime.chooseMechanicsMove(policyInput),
+    error => error?.code === 'STRATEGY_AEGIS_REDIRECT_OVERKILL_UNRESOLVED',
+    'normal mechanics scoring does not silently select an overkill policy');
+  const policyScenario = {
+    hypothesisOnly: true,
+    hypothesisTrace: [{
+      groupId: 'aegis-redirect-overkill-allocation',
+      optionId: 'cap_each_participant_at_available_hp',
+      assumption: 'Synthetic only: cap excess damage at each participant HP.',
+      evidenceClass: 'simulator_assumption',
+      evidenceRefs: ['live-response:7001:log:41'],
+      engineAssumptions: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+    }]
+  };
+  const policyScored = PolicyRuntime.chooseMechanicsMove({
+    ...policyInput, hypothesisScenario: policyScenario
+  });
+  assert.equal(policyScored.rankedActions.length, 1,
+    'hypothesis scoring still returns the complete supplied legal candidate set');
+  assert.strictEqual(policyScored.chosenAction, policyAction,
+    'scenario-only policy changes resolution, not the caller-owned candidate identity');
+  assert.throws(() => PolicyRuntime.chooseMechanicsMove({
+    ...policyInput,
+    hypothesisScenario: {
+      ...policyScenario,
+      hypothesisOnly: false
+    }
+  }), /hypothesis-only scenario trace/);
 }
 
 // Blood Frenzy consumes only the event-time active/inactive Poison status
