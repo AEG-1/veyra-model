@@ -1642,7 +1642,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       decisionPointIdentity: decisionPoint,
       decisionCursor: decisionPoint.decisionCursor,
       scenarioMaterializationIdentity: null,
-      scenarioSha256: digest({ fixture: cell.worldId }),
+      scenarioSha256: R173ForR558Test.hashJson({ fixture: cell.worldId }),
       status: 'synthetic_test_only'
     }));
   const v3ProducerDiagnostics = {
