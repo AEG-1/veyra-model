@@ -186,6 +186,8 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
   decisionTimeCutoff: 'same_response_roster_and_authorized_viewer_skills_only_until_event_cursor_producer_exists',
   currentActorSkillInventorySource: 'r244_normalized_me_skills_same_response_actor_bound',
+  currentActorSkillDescriptorSource: 'r422_same_response_rich_skill_descriptor_projection',
+  currentActorSkillDescriptorSemantics: 'typed_observation_only_no_server_action_acceptance_or_decision_eligibility',
   currentRosterEffectMemberSource: 'r244_normalized_roster_effect_members_exact_response_bound_display_only',
   opponentSkillInventory: 'private_not_observed'
 });
@@ -1639,7 +1641,6 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
   }
   const raw = rawDescriptor.value;
   const sourcePresent = new Set(sourceFields.value);
-  const projectedFieldNames = [];
   const fields = {};
   for (const spec of SKILL_DESCRIPTOR_FIELD_SPECS) {
     const sourceField = spec.sourceFields.find(field => sourcePresent.has(field));
@@ -1693,7 +1694,8 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
         knownness = 'malformed_normalized_number';
       } else {
         value = valueRead.value;
-        knownness = value === 0 ? 'observed_numeric_zero' : 'observed_numeric';
+        knownness = value === 0 ? 'observed_numeric_zero'
+          : typeof rawValue === 'number' ? 'observed_numeric' : 'observed_numeric_coerced';
       }
     } else if (spec.kind === 'text') {
       if (typeof valueRead.value !== 'string' || !valueRead.value.trim()) {
@@ -1707,7 +1709,9 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
         knownness = 'malformed_normalized_boolean';
       } else {
         value = valueRead.value;
-        knownness = value ? 'observed_boolean_true' : 'observed_boolean_false';
+        knownness = typeof rawValue === 'boolean'
+          ? value ? 'observed_boolean_true' : 'observed_boolean_false'
+          : 'observed_boolean_coerced';
       }
     } else if (spec.kind === 'string_array') {
       if (!Array.isArray(valueRead.value)
@@ -1734,11 +1738,11 @@ function normalizeCurrentActorSkillDescriptorMetadata(metadata, index) {
       knownness,
       sourceField,
       sourcePath,
+      sourceValueType: Array.isArray(rawValue) ? 'array' : rawValue === null ? 'null' : typeof rawValue,
       temporalScope: 'current_same_response_actor_inventory',
       evidenceClass: knownness.startsWith('observed_') ? 'observed_context' : 'unknown',
       decisionEligible: false
     };
-    projectedFieldNames.push(spec.field);
   }
 
   const knownSourceFields = new Set(SKILL_DESCRIPTOR_SOURCE_FIELDS);
@@ -2315,7 +2319,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           descriptorMetadata: {
             ...skill.descriptorMetadata,
             fields: Object.fromEntries(Object.entries(skill.descriptorMetadata.fields)
-              .map(([field, row]) => [field, { ...row, value: Array.isArray(row.value) ? row.value.slice() : row.value }])),
+              .map(([field, row]) => [field, { ...row, value: stableValue(row.value) }])),
             unmodeledSourceFields: skill.descriptorMetadata.unmodeledSourceFields.slice()
           }
         }))
