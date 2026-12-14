@@ -8,6 +8,7 @@ global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 const runner = require('../src/strategy/strategic_counterfactual_runner.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+const StrategicSha256 = global.__require('src/core/sha256.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
@@ -409,6 +410,9 @@ try {
     assert.equal(receipt.continuation.postDecisionOutcomeIncluded, false);
     assert.equal(receipt.rootCandidate.actionSha256,
       runner.hashJson(receipt.rootCandidate.action));
+    assert.equal(receipt.rootCandidate.actionSha256,
+      StrategicSha256.sha256Hex(receipt.rootCandidate.action),
+      'stored receipt action digest must match the browser-safe SHA implementation used by the Strategic Move consumer');
     assert.ok(Object.isFrozen(receipt));
     assert.ok(Object.isFrozen(receipt.continuation.observation));
     assert.equal(Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, {
