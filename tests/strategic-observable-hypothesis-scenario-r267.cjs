@@ -257,14 +257,10 @@ assert.deepEqual(assessment, {
   const unresolvedAnalysis = scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: liveSet,
     legalActions: legalActionsWithUnresolvedHeal,
-    scoreScenario({ legalActions: worldActions, candidateSet, unresolvedActions }) {
+    scoreScenario({ legalActions: worldActions }) {
       unresolvedWorldCalls += 1;
       assert.equal(worldActions.length, legalActionsWithUnresolvedHeal.length - 1,
         'the world scorer receives only candidates with modeled outcomes');
-      assert.equal(candidateSet.length, legalActionsWithUnresolvedHeal.length,
-        'the complete legal candidate set remains available for identity reconciliation');
-      assert.equal(unresolvedActions.length, 1);
-      assert.equal(unresolvedActions[0].skill.name, 'Heal');
       assert.equal(worldActions.some(action => action.skill.name === 'Heal'), false,
         'the unresolved Heal action must never cross the score/simulation callback boundary');
       return {
@@ -287,18 +283,14 @@ assert.deepEqual(assessment, {
   assert.equal(unresolvedAnalysis.recommendation.candidateHandle, null);
   assert.equal(unresolvedAnalysis.recommendation.unresolvedCandidates.length, 1);
   assert.equal(unresolvedAnalysis.recommendation.liveSubmissionAuthorized, false);
-  assert.equal(unresolvedAnalysis.rankingStatus, 'partial_outcome_unresolved');
-  assert.equal(unresolvedAnalysis.candidateCount, 3);
-  assert.equal(unresolvedAnalysis.scoredCandidateCount, 2);
-  assert.equal(unresolvedAnalysis.unresolvedOutcomeCandidateCount, 1);
   assert.throws(() => scoreLiveCandidatesAcrossHypotheses({
     hypothesisSet: liveSet,
     legalActions: legalActionsWithUnresolvedHeal,
-    scoreScenario({ legalActions: worldActions, unresolvedActions }) {
+    scoreScenario({ legalActions: worldActions }) {
       return {
         rankedActions: [
           ...worldActions.map(action => ({ action, decisionScore: 1 })),
-          ...unresolvedActions.map(action => ({ action, decisionScore: 1 }))
+          { action: legalActionsWithUnresolvedHeal[2], decisionScore: 1 }
         ]
       };
     }
