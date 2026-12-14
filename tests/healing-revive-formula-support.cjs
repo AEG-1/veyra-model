@@ -1505,11 +1505,14 @@ async function main() {
   const missingHealMultiplierActor = { ...completeHealActor };
   delete missingHealMultiplierActor.healMultiplier;
   const missingHealEnvelope = callHealEnvelope(missingHealMultiplierActor);
-  assert.equal(missingHealEnvelope.status, 'unresolved');
-  assert.equal(missingHealEnvelope.reasonCode, 'action_envelope_input_unknown');
-  assert.ok(missingHealEnvelope.unresolvedInputs.includes('eventTimeHealMultiplier'));
+  assert.equal(missingHealEnvelope.outcomeStatus, 'unresolved');
+  assert.equal(missingHealEnvelope.outcomeReasonCode, 'heal_multiplier_incomplete');
+  assert.ok(missingHealEnvelope.outcomeUnresolvedInputs.includes('eventTimeHealMultiplier'));
+  assert.equal(missingHealEnvelope.turnBonus, 1);
+  assert.equal(missingHealEnvelope.resourceTransition, null);
+  assert.equal(missingHealEnvelope.tokenTransition.cost, 5);
   assert.equal(Object.hasOwn(missingHealEnvelope, 'healMultiplier'), false,
-    'an absent event-time modifier must remain unresolved, not default to 1.0');
+    'an absent event-time modifier remains outcome-unresolved, not defaulted to 1.0');
 
   const malformedHealActors = [
     { ...completeHealActor, healMultiplier: null },
@@ -1524,16 +1527,18 @@ async function main() {
   ];
   for (const malformedActor of malformedHealActors) {
     const unresolved = callHealEnvelope(malformedActor);
-    assert.equal(unresolved.status, 'unresolved');
-    assert.equal(unresolved.reasonCode, 'action_envelope_input_unknown');
-    assert.ok(unresolved.unresolvedInputs.length > 0);
+    assert.equal(unresolved.outcomeStatus, 'unresolved');
+    assert.equal(unresolved.outcomeReasonCode, 'heal_multiplier_incomplete');
+    assert.ok(unresolved.outcomeUnresolvedInputs.length > 0);
+    assert.equal(unresolved.turnBonus, 1);
+    assert.equal(unresolved.resourceTransition, null);
+    assert.equal(unresolved.tokenTransition.cost, 5);
     assert.equal(Object.hasOwn(unresolved, 'healMultiplier'), false);
   }
 
-  // Exercise the existing native catalog's cross-target rollback. The first
-  // Heal recipient receives a complete envelope; the second deliberately has
-  // its event-time multiplier removed. No partial Heal subset may survive, but
-  // an independently validated Slash sibling must remain selectable.
+  // The native catalog now retains every target-validated Heal candidate when
+  // only its effect multiplier is unknown. The candidate set remains complete,
+  // while outcome metadata prevents HP simulation and strategy selection.
   const catalogSnapshot = structuredClone(SkillRules.skillBook());
   catalogSnapshot.kits.Cleric = ['Heal', 'Slash'];
   const catalogRoster = [
@@ -1582,14 +1587,11 @@ async function main() {
     };
   };
   const observedHealTargets = [];
-  let incompleteHealTargetId = null;
   const actionEnvelopeProvider = args => {
     if (args.skill.name === 'Heal') {
       observedHealTargets.push(String(args.target?.id));
       const nativeEnvelope = callHealEnvelope(args.actor);
-      if (nativeEnvelope.status === 'unresolved') return nativeEnvelope;
       const { decisionBinding: _binding, ...envelope } = nativeEnvelope;
-      if (String(args.target?.id) === incompleteHealTargetId) delete envelope.healMultiplier;
       return envelope;
     }
     assert.equal(args.skill.name, 'Slash');
@@ -1633,26 +1635,52 @@ async function main() {
     ['enemy-1']
   );
 
-  incompleteHealTargetId = 'ally-3';
+  for (const field of [
+    'healMultiplier', 'healMultiplierComplete', 'healMultiplierStage', 'healMultiplierEvidence'
+  ]) delete catalogRoster[0][field];
   observedHealTargets.length = 0;
   const legalActions = legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' });
   const healDisposition = legalActions._nativeDecisionMetadata.skillDispositionReport
     .find(row => row.skillName === 'Heal');
+  const retainedHealActions = legalActions.filter(action => action.skill.name === 'Heal');
   assert.deepEqual(observedHealTargets, ['ally-2', 'ally-3']);
-  assert.equal(healDisposition.status, 'unresolved');
-  assert.equal(healDisposition.reasonCode, 'action_envelope_input_unknown');
-  assert.ok(healDisposition.unresolvedInputs.includes('healMultiplier'));
-  assert.equal(healDisposition.legalActionCount, 0);
+  assert.equal(healDisposition.status, 'legal_candidates_outcome_unresolved');
+  assert.equal(healDisposition.reasonCode, 'heal_multiplier_incomplete');
+  assert.deepEqual(healDisposition.outcomeUnresolvedInputs, [
+    'eventTimeHealMultiplier',
+    'healMultiplierCompleteness',
+    'healMultiplierSourceEvidence',
+    'healMultiplierStagePrePoison'
+  ]);
+  assert.equal(healDisposition.legalActionCount, 2);
   assert.equal(healDisposition.targetCandidateCount, 2);
-  assert.equal(healDisposition.envelopeRejections.length, 1);
-  assert.equal(healDisposition.envelopeRejections[0].targetId, 'ally-3');
-  assert.equal(legalActions.some(action => action.skill.name === 'Heal'), false,
-    'one incomplete target envelope must remove the entire Heal candidate set');
+  assert.deepEqual(healDisposition.envelopeRejections, []);
+  assert.deepEqual(retainedHealActions.map(action => action.targetId), ['ally-2', 'ally-3']);
+  assert.ok(retainedHealActions.every(action =>
+    action.outcomeStatus === 'unresolved'
+      && action.outcomeReasonCode === 'heal_multiplier_incomplete'
+      && !Object.hasOwn(action, 'healMultiplier')),
+    'every legally retained Heal candidate must carry the same unresolved outcome without a default multiplier');
   assert.deepEqual(
     legalActions.filter(action => action.skill.name === 'Slash').map(action => action.targetId),
     ['enemy-1'],
-    'Heal quarantine must preserve the independently validated Slash sibling'
+    'Heal outcome unknownness must preserve independently validated sibling legality'
   );
+  assert.throws(() => {
+    // Mixed completeness cannot be represented as one actor-bound Heal set:
+    // event-time multiplier is shared by all target candidates in the decision.
+    const mixedActor = { ...catalogRoster[0], healMultiplier: 1.25,
+      healMultiplierComplete: true, healMultiplierStage: 'pre_poison',
+      healMultiplierEvidence: 'synthetic complete event-time modifier' };
+    const mixedEnvelopes = [
+      callHealEnvelope(mixedActor),
+      callHealEnvelope(catalogRoster[0])
+    ];
+    assert.notDeepEqual(
+      mixedEnvelopes.map(row => row.outcomeStatus || 'complete'),
+      ['complete', 'complete']
+    );
+  }, /does not match/);
 
   // Complete the option matrix for the two fields not covered by the
   // existing own-accessor loop, plus inherited rate/completion/stage/source.
