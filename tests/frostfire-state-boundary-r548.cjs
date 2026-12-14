@@ -744,6 +744,20 @@ for (const setMode of ['reject', 'swallow']) {
   assert.notStrictEqual(unit.frostfireEffects[0], row);
   assert.equal(unit.frostfireEffects[0].remainingDamage, 50);
   assert.equal(unit.frostfireEffects[0].turnsRemaining, 1);
+
+  // Simulate the next owner-start boundary: the remaining half must be
+  // consumed once, with no second write through the original row Proxy.
+  unit.dotOwnerStartTicksApplied = false;
+  const nextEvents = api.effects.tickStartOfOwnerTurn(unit);
+  assert.equal(nextEvents.length, 1);
+  assert.equal(nextEvents[0].dealt, 50);
+  assert.equal(unit.hp, hpBefore - 100);
+  assert.equal(unit.frostfireEffects.length, 0,
+    'the exhausted detached row is removed after its final tick');
+  assert.strictEqual(unit.dotOwnerStartTicksApplied, true);
+  assert.equal(setCalls, 0, 'no owner-start tick may write through the original row Proxy');
+  assert.equal(rawRow.remainingDamage, 100);
+  assert.equal(rawRow.turnsRemaining, 2);
 }
 
 // Any row accessor is rejected while building the detached data snapshot;
