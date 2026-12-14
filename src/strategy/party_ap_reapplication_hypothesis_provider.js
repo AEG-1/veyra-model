@@ -227,7 +227,7 @@ function createPartyApReapplicationActionResolver(scenario) {
     try {
       effectResult = partyArmorPenetration(recipients, 0.10, 1, {
         appliedById: actorId,
-        reapplicationPolicy: expectedPolicy
+        hypothesisScenario: scenario
       });
     } catch (error) {
       if (expectedPolicy !== 'reject_reapplication'
