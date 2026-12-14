@@ -3777,10 +3777,26 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
       throw new TypeError('Party armor penetration recipients must be a dense array of own data slots');
     }
     const unit = slot.value;
-    if (!unit || typeof unit !== 'object' || unit.id == null) {
+    if (!unit || typeof unit !== 'object') {
       throw new TypeError('Every party armor penetration recipient requires an id');
     }
-    const id = String(unit.id);
+    let idDescriptor;
+    try {
+      idDescriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    } catch (_reflectionError) {
+      throw partyArmorPenStateError('unknown', 'id', 'reflection_failure');
+    }
+    if (!idDescriptor) throw partyArmorPenStateError('unknown', 'id', 'missing_own_data');
+    if (!Object.prototype.hasOwnProperty.call(idDescriptor, 'value')) {
+      throw partyArmorPenStateError('unknown', 'id', 'accessor');
+    }
+    const rawId = idDescriptor.value;
+    if (!((typeof rawId === 'string' && rawId.trim() !== '')
+        || (typeof rawId === 'number' && Number.isFinite(rawId))
+        || typeof rawId === 'bigint')) {
+      throw partyArmorPenStateError('unknown', 'id', 'invalid_value');
+    }
+    const id = String(rawId);
     if (ids.has(id)) throw new TypeError(`Duplicate party armor penetration recipient ${id}`);
     ids.add(id);
 
@@ -3829,7 +3845,7 @@ function partyArmorPenetration(units, buffRate = 0.10, duration = 1, { appliedBy
     for (const field of Object.keys(fields)) row.prepared[field].write(row.next[field]);
   }
 
-  return { targets: staged.map(row => row.unit.id), buffRate, duration, appliedById,
+  return { targets: staged.map(row => row.id), buffRate, duration, appliedById,
     expiryClock: 'recipient_owner_turn' };
 }
 function inspectStunOwnerTurnCounter(unit, { requireWritableWhenPositive = true } = {}) {
