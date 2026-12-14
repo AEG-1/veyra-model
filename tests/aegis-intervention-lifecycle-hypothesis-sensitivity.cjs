@@ -418,7 +418,7 @@ function resolveBloodFrenzyPoisonVariant(worldId, poisoned) {
   world.recipient.poisoned = poisoned;
   delete world.recipient.poisonTurns;
   world.recipient.miracleThreadHealCut = 0;
-  api.effects.applyAegisProtection(world.recipient, world.protector, {
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
     sacredOathExtended: false
   });
   const result = resolveEngineAction(world, world.incomingEnemy, world.recipient, 'Slash', {
@@ -463,7 +463,7 @@ for (const overlap of ['missing_poison', 'malformed_poison', 'conflicting_poison
     delete world.recipient.poisonTurns;
     delete world.recipient.poisoned;
   }
-  api.effects.applyAegisProtection(world.recipient, world.protector, {
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
     sacredOathExtended: false
   });
   const before = structuredClone(world.units);
@@ -581,7 +581,7 @@ function evaluateProtectionCandidate({ expiryClock, duration, nextActor, worldId
   if (duration === 2) {
     // Explicit local alternative only: refresh the newly applied same pair to
     // the Sacred-Oath-extended two-action hypothesis before the next action.
-    api.effects.applyAegisProtection(world.recipient, world.protector, {
+    SourceEffects.applyAegisProtection(world.recipient, world.protector, {
       sacredOathExtended: true
     });
     durationTransform = 'local_hypothesis_refresh_to_two_actions';
@@ -699,7 +699,7 @@ assert.equal(durationWorlds[1].actionScores[1].recipientAlive, true);
 // into the observed/synthetic parent root or its R501 receipt.
 function makeForeignWorld(worldId) {
   const world = cloneWorld(worldId);
-  api.effects.applyAegisProtection(world.recipient, world.foreignProtector, {
+  SourceEffects.applyAegisProtection(world.recipient, world.foreignProtector, {
     sacredOathExtended: false
   });
   return world;
@@ -760,7 +760,7 @@ function runForeignPolicy(policy) {
     // A before computing post-policy targetability or comparing candidate actions.
     policyWorld.recipient.aegisProtections = [];
     api.effects.validateAegisProtectionState(policyWorld.recipient);
-    api.effects.applyAegisProtection(policyWorld.recipient, policyWorld.protector, {
+    SourceEffects.applyAegisProtection(policyWorld.recipient, policyWorld.protector, {
       sacredOathExtended: false
     });
     sourceDisposition = 'local_hypothesis_replaces_foreign_link_with_protector_a';
@@ -981,7 +981,7 @@ const redirectTransactionContract = Object.freeze({
 function evaluateDeadProtectorReviveWorld(policy) {
   const world = cloneWorld('dead_protector_revive_' + policy);
   world.incomingEnemy.attackCore = 24;
-  const applied = api.effects.applyAegisProtection(world.recipient, world.protector, {
+  const applied = SourceEffects.applyAegisProtection(world.recipient, world.protector, {
     sacredOathExtended: false
   });
   assert.equal(applied.actionsRemaining, 1);
