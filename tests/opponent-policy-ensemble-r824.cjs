@@ -1017,7 +1017,7 @@ try {
     defaultProfile: { rotationSlots: ['Slash'] }
   });
   assert.equal(observedPolicySet.schema,
-    'veyra.r378.observed_timeout_ai_rotation_policy_set.v2');
+    'veyra.r378.observed_timeout_ai_behavior_policy_set.v3');
   assert.equal(observedPolicySet.admission.status, 'explicit_timeout_ai_action_candidate');
   assert.equal(observedPolicySet.admission.explicitTimeoutRows, observedRows.length);
   assert.equal(observedPolicySet.admission.actionAutoFlagIsNonAuthoritative, true);
@@ -1192,7 +1192,7 @@ try {
     'different R376 target-rule hypotheses must produce different target selections');
   assert.equal(
     lowestTargetPolicy.snapshotState().actors['self:1'].rotationInference.schema,
-    'veyra.r378.observed_timeout_ai_behavior_hypothesis.v2'
+    'veyra.r378.observed_timeout_ai_behavior_hypothesis.v3'
   );
   assert.equal(
     lowestTargetPolicy.snapshotState().actors['self:1'].targetType,
@@ -1270,7 +1270,7 @@ try {
     defaultProfile: { rotationSlots: ['Slash'] }
   });
   assert.equal(repeatedPolicySet.schema,
-    'veyra.r378.observed_timeout_ai_rotation_policy_set.v2');
+    'veyra.r378.observed_timeout_ai_behavior_policy_set.v3');
   assert.equal(repeatedPolicySet.inference.enumerationComplete, true);
   assert.equal(repeatedPolicySet.inference.minimalSlotCount, 3);
   const repeatedHypothesis = repeatedPolicySet.hypotheses.find(hypothesis =>
@@ -1305,7 +1305,7 @@ try {
     'candidate:judgment-bash', 'candidate:judgment-bash', 'candidate:slash'
   ], 'a policy built from the inferred duplicate-slot rotation must retain its six-action cycle');
   assert.ok(repeatedPolicySet.policies.every(policy =>
-    policy.version === 'r378-observed-timeout-rotation-hypotheses-v2'
+    policy.version === 'r378-observed-timeout-ai-behavior-hypotheses-v3'
   ));
   assert.equal(repeatedPolicySet.worldProbabilitiesAssigned, false);
   assert.ok(observedPolicySet.inference.hypothesisCount > 0);
