@@ -140,7 +140,18 @@ function createTestLocalLegalActionsProvider() {
       skill: actionSkill,
       kind: 'atk',
       targetId,
-      turnBonus: 1
+      turnBonus: 1,
+      ...(actionSkill === opponentSkill ? {
+        tokenTransition: {
+          cost: 5,
+          gain: 0,
+          max: roster.find(unit => String(unit.id) === String(currentActorId)).tokensMax,
+          costPhase: 'after_action',
+          gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        },
+        tokenTransitionEvidence: FIXTURE_EVIDENCE
+      } : {})
     }));
 
     return {
