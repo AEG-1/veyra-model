@@ -533,8 +533,9 @@ for (const row of nativeManaShieldCases) {
   }
 
   // A rejected candidate does not make independently resolved siblings
-  // disappear. The same verified action set remains in the report; only the
-  // unresolved outcome candidate is withheld from ranking.
+  // disappear from diagnostics, but the unresolved member can still change
+  // the winner. Keep the full exact set and abstain globally until every
+  // candidate outcome is scoreable (or complete bounded worlds are supplied).
   {
     const row = nativeManaShieldRuns.find(item => item.name === 'missing-core-attack-used');
     const resolvedSibling = structuredClone(row.action);
@@ -547,11 +548,14 @@ for (const row of nativeManaShieldCases) {
       luckSamples: 0,
       randomSeed: 81104
     });
-    assert.equal(decision.selectionStatus, 'ranked_with_unresolved_candidate_exclusions');
-    assert.equal(decision.chosenAction.actionId, resolvedSibling.actionId,
-      'deterministic policy may select a separately resolved sibling but not the unresolved Mana Shield candidate');
+    assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
+    assert.equal(decision.chosenAction, null,
+      'an unresolved legal candidate may change the ranking, so a resolved sibling is not selected from an incomplete comparison set');
+    assert.equal(decision.chosenScore, null);
     assert.equal(decision.rankedActions.length, 2);
     assert.equal(decision.rankedActions[0].rankingEligible, true);
+    assert.notEqual(decision.rankedActions[0].decisionScore, null,
+      'the independently resolved sibling remains scored for diagnostics');
     assert.equal(decision.rankedActions[1].rankingEligible, false);
     assert.equal(decision.rankedActions[1].decisionScore, null);
   }
