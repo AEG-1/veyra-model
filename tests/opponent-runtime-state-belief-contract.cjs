@@ -285,17 +285,87 @@ function makeBelief(source, options = {}) {
     .find(row => row.unitRef === 'enemy:1').directCombatStats;
   assert.equal(directKnownness.length, 16);
   assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
-    'observed_numeric_zero');
+    'observed_numeric');
+  assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').sourceFieldState,
+    'observed_numeric');
+  assert.equal(directStatEnemy.currentPrivateProfile.channels.petDefenseContribution.knownness,
+    'observed_numeric_zero',
+    'the detailed current-profile observation retains its precise zero classification');
+  assert.equal(directStatBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').currentProfile.petDefenseContribution, 'observed_numeric');
 
   const alternateDirectStatSource = structuredClone(directStatSource);
   alternateDirectStatSource.teams.enemy.players_by_num['1'].equipment_attack_base = 23;
+  alternateDirectStatSource.teams.enemy.players_by_num['1'].pet_defense_contribution = 5;
   const alternateDirectStatBelief = makeBelief(alternateDirectStatSource);
   assert.notEqual(directStatBelief.worlds[0].worldStateSha256,
     alternateDirectStatBelief.worlds[0].worldStateSha256,
-    'an observed direct stat outside the current Engine profile subset still changes the state-world identity');
+    'an observed direct stat and current-profile value change the state-world identity');
   assert.equal(directStatBelief.worlds[0].knownnessSha256,
     alternateDirectStatBelief.worlds[0].knownnessSha256,
-    'changing a present direct stat value does not change field knownness');
+    'numeric zero-to-positive transitions do not change direct-stat or profile knownness');
+
+  // Public scalar values use the same value-independent knownness categories.
+  {
+    const baselineSource = payload();
+    baselineSource.teams.enemy.players_by_num['1'].shield = 0;
+    const baselinePublic = makeBelief(baselineSource);
+    const changedPublicSource = structuredClone(baselineSource);
+    changedPublicSource.teams.enemy.players_by_num['1'].shield = 5;
+    const changedPublic = makeBelief(changedPublicSource);
+    assert.notEqual(baselinePublic.worlds[0].worldStateSha256,
+      changedPublic.worlds[0].worldStateSha256);
+    assert.equal(baselinePublic.worlds[0].knownnessSha256,
+      changedPublic.worlds[0].knownnessSha256,
+      'public numeric zero-to-positive transitions preserve source/type knownness');
+    assert.equal(baselinePublic.worlds[0].knownnessMap.opponents
+      .find(row => row.unitRef === 'enemy:1').public.shield, 'observed_numeric');
+    const baselineShield = baselinePublic.worlds[0].worldState.opponents
+      .find(row => row.unitRef === 'enemy:1').publicState.shield.knownness;
+    const changedShield = changedPublic.worlds[0].worldState.opponents
+      .find(row => row.unitRef === 'enemy:1').publicState.shield.knownness;
+    assert.equal(baselineShield, 'observed_numeric_zero');
+    assert.equal(changedShield, 'observed_numeric_positive');
+  }
+
+  // Current-viewer skill values remain detailed in the world but are reduced to
+  // type/source quality in the knownness digest.
+  {
+    const baselineSkills = makeBelief(payload());
+    const changedInventory = structuredClone(makeActorSkillInventory());
+    changedInventory.skills[0].tokenCost = 2;
+    changedInventory.skills[0].resourceCost = 5;
+    changedInventory.skills[0].requiresFullResource = true;
+    const changedSkills = makeBelief(payload(), {
+      currentViewerBinding: {
+        unitKey: 'ally-key-1',
+        actorId: 'game-client:ally:1',
+        side: 'ally',
+        currentViewerTurnVerified: true,
+        source: 'r244_same_response_turn_binding',
+        skillInventoryObservation: changedInventory
+      }
+    });
+    assert.notEqual(baselineSkills.worlds[0].worldStateSha256,
+      changedSkills.worlds[0].worldStateSha256);
+    assert.equal(baselineSkills.worlds[0].knownnessSha256,
+      changedSkills.worlds[0].knownnessSha256,
+      'skill cost and Boolean value changes preserve their knownness categories');
+    const baselineSkillDigest = baselineSkills.worlds[0].knownnessMap.controlledActorSkills.skills[0];
+    const changedSkillDigest = changedSkills.worlds[0].knownnessMap.controlledActorSkills.skills[0];
+    assert.equal(baselineSkillDigest.tokenCost, 'observed_numeric');
+    assert.equal(changedSkillDigest.tokenCost, 'observed_numeric');
+    assert.equal(baselineSkillDigest.requiresFullResource, 'observed_boolean');
+    assert.equal(changedSkillDigest.requiresFullResource, 'observed_boolean');
+    assert.equal(baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
+      .tokenCost.knownness, 'observed_numeric_zero');
+    assert.equal(changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
+      .tokenCost.knownness, 'observed_numeric_positive');
+    assert.equal(baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
+      .requiresFullResource.knownness, 'observed_boolean_false');
+    assert.equal(changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
+      .requiresFullResource.knownness, 'observed_boolean_true');
+  }
 
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
