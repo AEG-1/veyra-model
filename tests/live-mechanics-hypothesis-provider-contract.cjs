@@ -1147,9 +1147,15 @@ for (const { name, observation } of rejectedStatusRows) {
   });
   assert.ok(accessorSet);
   assert.equal(accessorSet.coverage.hypothesisGroupCount, 0);
-  assert.deepEqual(withoutPartyApCoverage(accessorSet), [],
-    'an accessor-backed Poison operand is not promoted into a mechanic candidate');
-  assert.equal(getterCalls, 0);
+  const accessorStatusGaps = withoutPartyApCoverage(accessorSet);
+  assert.equal(accessorStatusGaps.length, 1);
+  assert.equal(accessorStatusGaps[0].mechanic, 'Poison');
+  assert.equal(accessorStatusGaps[0].recipientId, 'warrior-2');
+  assert.equal(accessorStatusGaps[0].disposition, 'current_roster_status_state_invalid');
+  assert.deepEqual(accessorStatusGaps[0].eventLogIds, [41]);
+  assert.deepEqual(accessorStatusGaps[0].evidenceRefs, ['live-response:7001:log:41']);
+  assert.equal(getterCalls, 0,
+    'accessor-backed Poison status fields are classified without invoking their getter');
   const safeRecipient = accessorSet.scenarios[0].initialState.find(unit => unit.id === 'warrior-2');
   assert.equal(Object.hasOwn(safeRecipient, 'poisonTurns'), false,
     'the scenario baseline omits the rejected getter-backed status operand');
@@ -1198,8 +1204,12 @@ for (const configure of [
   });
   assert.ok(malformedStatusSet);
   assert.equal(malformedStatusSet.coverage.hypothesisGroupCount, 0);
-  assert.deepEqual(withoutPartyApCoverage(malformedStatusSet), [],
-    'malformed Poison field-state metadata is quarantined, not inferred');
+  const malformedStatusGaps = withoutPartyApCoverage(malformedStatusSet);
+  assert.equal(malformedStatusGaps.length, 1);
+  assert.equal(malformedStatusGaps[0].mechanic, 'Poison');
+  assert.equal(malformedStatusGaps[0].recipientId, 'warrior-2');
+  assert.equal(malformedStatusGaps[0].disposition, 'current_roster_status_state_invalid');
+  assert.deepEqual(malformedStatusGaps[0].eventLogIds, [41]);
   if (typeof readCount === 'function') assert.equal(readCount(), 0);
 }
 
