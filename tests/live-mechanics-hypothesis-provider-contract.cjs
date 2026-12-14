@@ -624,8 +624,8 @@ const poisonObservation = {
   logId: 41,
   kind: 'status',
   source: 'pvp_battle_state.php',
-  actor: { key: 'enemy:1', side: 'enemy' },
-  target: { key: 'ally:2', side: 'ally' },
+  actor: { unitKey: 'enemy:1', side: 'enemy' },
+  target: { unitKey: 'ally:2', side: 'ally' },
   effect: 'Poison',
   effectSource: {
     status: 'single_field', field: 'effect', fieldState: 'nonempty_string',
@@ -743,6 +743,87 @@ assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
 ]], 'candidate Judgment Seal attack events preserve the source identity as unresolved evidence, not proof of application or a finite effect patch');
 assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
   'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
+
+// R246 attack snapshots expose actor.unitKey/target.unitKey, not the event
+// actor.key/target.key shape used by support/status observations. The live
+// provider records candidate shield events without pretending the attack row
+// proves passive activation, rider application or residual expiry.
+const magicKnightRoster = structuredClone(roster);
+magicKnightRoster[0].advanced_class_name = 'Magic Knight';
+const runicAttackObservation = {
+  matchId: 7001,
+  logId: 46,
+  source: 'pvp_battle_state.php',
+  sourcePath: 'new_logs[id=46].details.formula',
+  observationKind: 'attack_exchange_formula_snapshot',
+  temporalScope: 'this_exchange_only',
+  actor: { unitKey: 'ally:1', side: 'ally' },
+  target: { unitKey: 'enemy:1', side: 'enemy' },
+  skill: { name: 'Power Slash' },
+  formulaFieldsPresent: ['target_damage_dealt']
+};
+const runicAttackEvidence = {
+  ...eventEvidence,
+  cursor: { sinceLogId: 40, lastLogId: 46, status: 'contiguous_response_batch_only' },
+  logRows: [{ logId: 46, kind: 'attack', hasDetails: true, hasFormula: true }],
+  supportObservations: [],
+  effectObservations: [],
+  attackObservations: [runicAttackObservation]
+};
+const magicKnightBaseline = structuredClone(magicKnightRoster);
+const runicMomentumOnly = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: magicKnightRoster, eventEvidence: runicAttackEvidence
+});
+assert.equal(runicMomentumOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(runicMomentumOnly.coverage.generatedScenarioCount, 1);
+assert.equal(runicMomentumOnly.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(runicMomentumOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.recipientId, row.sourceActorId, row.disposition, row.eventLogIds, row.evidenceRefs
+]), [[
+  'Runic Momentum', 'paladin-1', 'paladin-1',
+  'trigger_and_recipient_owner_turn_expiry_unresolved', [46],
+  ['live-response:7001:log:46']
+]], 'a Magic Knight attack remains a source-bound candidate, not proof of full-resource passive activation');
+assert.equal(runicMomentumOnly.scenarios[0].hypothesisTrace.length, 0);
+assert.equal(Object.hasOwn(runicMomentumOnly.scenarios[0].initialState[0], 'runicMomentumLayer'), false,
+  'candidate attack evidence must not synthesize a Runic Momentum layer');
+assert.deepEqual(magicKnightRoster, magicKnightBaseline,
+  'candidate attack handling must not mutate the baseline roster');
+
+const runeboundSlashObservation = {
+  ...runicAttackObservation,
+  skill: { name: 'Runebound Slash' }
+};
+const runeboundSlashSet = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: magicKnightRoster,
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
+});
+assert.equal(runeboundSlashSet.coverage.hypothesisGroupCount, 0);
+assert.equal(runeboundSlashSet.coverage.generatedScenarioCount, 1);
+assert.deepEqual(
+  runeboundSlashSet.coverage.unmodeledMechanics.map(row => row.mechanic).sort(),
+  ['Runebound Slash', 'Runic Momentum', 'Runic/skill co-grant'].sort(),
+  'a Magic Knight Runebound Slash may have both the rider and Runic co-grant paths; none is assumed applied'
+);
+assert.equal(runeboundSlashSet.scenarios[0].hypothesisTrace.length, 0,
+  'unresolved shield candidates must not become finite hypothesis patches');
+const nonMagicKnightRoster = structuredClone(roster);
+nonMagicKnightRoster[0].advanced_class_name = 'Archer';
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: nonMagicKnightRoster,
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
+}), null, 'a known non-Magic-Knight cannot be labeled as an eligible Runebound shield candidate');
+const conflictingAttackIdentity = {
+  ...runeboundSlashObservation,
+  actor: { unitKey: 'ally:1', key: 'enemy:1', side: 'ally' }
+};
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: magicKnightRoster,
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [conflictingAttackIdentity] }
+}), null, 'conflicting attack actor identities must not create a shield candidate');
 
 // Regression against the maintained Engine transition: a shorter refresh
 // preserves the pre-existing eight-turn counter for all three mechanics.
