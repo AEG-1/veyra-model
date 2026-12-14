@@ -133,6 +133,81 @@ function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
   });
 }
 
+
+function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
+  const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  if (patch.op !== 'set' || patch.path.length !== expectedPath.length
+      || expectedPath.some((field, index) => patch.path[index] !== field)
+      || !Object.prototype.hasOwnProperty.call(patch, 'value')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} must set the Burn clock and both penalty latches atomically`);
+  }
+  if (expectedPath.some(field => Object.prototype.hasOwnProperty.call(unit, field))) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn state`);
+  }
+
+  const sourceStatesDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  if (sourceStatesDescriptor && !Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed Burn provenance`);
+  }
+  const sourceFieldStates = sourceStatesDescriptor?.value;
+  if (sourceFieldStates != null) {
+    if (typeof sourceFieldStates !== 'object' || Array.isArray(sourceFieldStates)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed source-field provenance`);
+    }
+    let stateDescriptors;
+    try {
+      stateDescriptors = Object.getOwnPropertyDescriptors(sourceFieldStates);
+    } catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Burn provenance descriptors`);
+    }
+    for (const field of expectedPath) {
+      const descriptor = stateDescriptors[field];
+      if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.value !== 'absent')) {
+        throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn provenance for ${field}`);
+      }
+    }
+  }
+
+  let valueDescriptors;
+  let isArray;
+  try {
+    isArray = Array.isArray(patch.value);
+    if (patch.value && typeof patch.value === 'object' && !isArray) {
+      valueDescriptors = Object.getOwnPropertyDescriptors(patch.value);
+    }
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Burn state descriptors`);
+  }
+  if (!patch.value || typeof patch.value !== 'object' || isArray || !valueDescriptors) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires an own-data Burn state tuple`);
+  }
+  const keys = Reflect.ownKeys(valueDescriptors);
+  if (keys.length !== expectedPath.length || keys.some(key =>
+    typeof key !== 'string' || !expectedPath.includes(key))) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} requires exactly three own Burn state fields`);
+  }
+  for (const field of expectedPath) {
+    if (!Object.prototype.hasOwnProperty.call(valueDescriptors[field], 'value')) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires own data for Burn field ${field}`);
+    }
+  }
+  const turns = valueDescriptors.burnTurns.value;
+  const penaltyActive = valueDescriptors.burnDamagePenaltyActive.value;
+  const actionPending = valueDescriptors.burnActionPending.value;
+  if (!Number.isSafeInteger(turns) || turns < 0 || turns > 20
+      || typeof penaltyActive !== 'boolean' || typeof actionPending !== 'boolean'
+      || (turns === 0 && (penaltyActive || actionPending))
+      || (actionPending && (turns !== 1 || penaltyActive !== true))) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has an incoherent Burn state tuple`);
+  }
+  Object.defineProperties(unit, {
+    burnTurns: { configurable: true, enumerable: true, writable: true, value: turns },
+    burnDamagePenaltyActive: { configurable: true, enumerable: true, writable: true, value: penaltyActive },
+    burnActionPending: { configurable: true, enumerable: true, writable: true, value: actionPending }
+  });
+}
+
 function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || typeof patch.unitId !== 'string' || !patch.unitId.trim()
@@ -145,6 +220,17 @@ function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   const units = initialState.filter(unit => String(unit?.id ?? '') === patch.unitId);
   if (units.length !== 1) {
     throw new RangeError(`hypothesis ${groupId}/${optionId} references a missing or duplicate context unit`);
+  }
+  if (patch.path[0] === 'burnTurns' || patch.path[0] === 'burnDamagePenaltyActive'
+      || patch.path[0] === 'burnActionPending') {
+    const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+    if (patch.path.length === expectedPath.length
+        && expectedPath.every((field, index) => patch.path[index] === field)
+        && patch.op === 'set') {
+      applyBurnStateTuplePatch(units[0], patch, groupId, optionId);
+      return;
+    }
+    throw new TypeError(`hypothesis ${groupId}/${optionId} may only set the Burn clock and both penalty latches together`);
   }
   if (patch.path[0] === 'bleedStacks' || patch.path[0] === 'bleedTurns') {
     if (patch.path[0] === 'bleedStacks' && patch.path.length === 2
