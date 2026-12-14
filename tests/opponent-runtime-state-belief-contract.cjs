@@ -11,6 +11,7 @@ const { extractLiveCombatStatObservationsResearch246 } =
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   BELIEF_SCHEMA,
+  ENGINE_PROFILE_FIELDS,
   buildOpponentRuntimeStateBelief,
   projectOpponentRuntimeStateFeatures
 } = require('../src/strategy/opponent_runtime_state_belief.js');
