@@ -22,14 +22,39 @@ const ENGINE_OWNED_AEGIS_COMBATANTS = new WeakSet();
 const TAUNT_SOURCES = new Set(['Taunt', 'Rampage Howl', 'Observed']);
 
 function assertEngineOwnedAegisParticipant(participant, label) {
+  const reject = () => {
+    const error = new TypeError(label + ' must be an Engine-owned plain data combatant');
+    error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+    throw error;
+  };
   // WeakSet membership is an identity-only check: a Proxy around a valid
   // combatant is not admitted and no property/descriptor trap is invoked.
   if (!participant || typeof participant !== 'object' || Array.isArray(participant)
-      || !ENGINE_OWNED_AEGIS_COMBATANTS.has(participant)) {
-    const error = new TypeError(label + ' must be an Engine-owned non-Proxy combatant');
-    error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
-    throw error;
-  }
+      || !ENGINE_OWNED_AEGIS_COMBATANTS.has(participant)
+      || Object.getPrototypeOf(participant) !== Object.prototype) reject();
+
+  // Constructor-owned state is expected to remain ordinary own data. Reject a
+  // later accessor/prototype rewrite before direct field reads can execute any
+  // caller-controlled callback during batch preparation or commit.
+  const readOwnData = key => {
+    const descriptor = Object.getOwnPropertyDescriptor(participant, key);
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) reject();
+    return descriptor.value;
+  };
+  const id = readOwnData('id');
+  const side = readOwnData('side');
+  const hp = readOwnData('hp');
+  const maxHP = readOwnData('maxHP');
+  const alive = readOwnData('alive');
+  readOwnData('aegisProtections');
+  const vacant = Object.getOwnPropertyDescriptor(participant, 'slotVacant');
+  if ((vacant && !Object.prototype.hasOwnProperty.call(vacant, 'value'))
+      || (vacant && vacant.value === true)
+      || (typeof id !== 'string' && !(typeof id === 'number' && Number.isFinite(id)))
+      || (typeof side !== 'string' && !(typeof side === 'number' && Number.isFinite(side)))
+      || typeof hp !== 'number' || !Number.isFinite(hp)
+      || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
+      || typeof alive !== 'boolean') reject();
 }
 
 function cloneAegisEngineOwnedCombatants(value) {
@@ -42,7 +67,10 @@ function cloneAegisEngineOwnedCombatants(value) {
     !participant || typeof participant !== 'object' || Array.isArray(participant))) {
     throw new TypeError('Aegis Engine snapshot must contain combatant records');
   }
-  for (const participant of participants) ENGINE_OWNED_AEGIS_COMBATANTS.add(participant);
+  for (const participant of participants) {
+    ENGINE_OWNED_AEGIS_COMBATANTS.add(participant);
+    assertEngineOwnedAegisParticipant(participant, 'Aegis preview participant');
+  }
   return cloned;
 }
 function validateTauntState(unit, label = 'combatant') {

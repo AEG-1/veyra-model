@@ -326,6 +326,26 @@ function resolveAegisCast(world) {
     'rejecting the later Proxy leaves the earlier recipient ledger untouched');
   assert.deepEqual(laterTarget.aegisProtections, beforeLater,
     'rejecting the later Proxy leaves its target ledger untouched');
+
+  const getterWorld = cloneWorld('aegis-batch-commit-rejects-accessor-participant');
+  const accessorRecipient = getterWorld.byId.get('ally-5');
+  let identityGetterCalls = 0;
+  Object.defineProperty(accessorRecipient, 'id', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      identityGetterCalls += 1;
+      return 'aegis-accessor-recipient';
+    }
+  });
+  assert.throws(() => SourceEffects.prepareAegisProtectionBatch(
+    [getterWorld.byId.get('ally-4'), accessorRecipient],
+    getterWorld.protector,
+    { sacredOathExtended: false }
+  ), error => error?.code === 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED',
+  'a later accessor-bearing object must not enter the Aegis transaction');
+  assert.equal(identityGetterCalls, 0,
+    'participant admission uses own descriptors and never invokes identity accessors');
 }
 
 {
