@@ -2669,6 +2669,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             throw new TypeError('R558 v3 receipt validation requires the exact caller-supplied ordered root candidate set');
           }
           const rootAction = verifiedRootActions[candidateIndex];
+          // The execution key deliberately excludes actionId and provenance-only
+          // fields; the receipt must also bind the exact verified candidate bytes.
+          const verifiedRootActionSha256 = strategicR173HashJson(rootAction);
           const rootActionExecutionKey = strategicR173ActionExecutionKey(rootAction);
           const receipt = outcome.continuationReceipt;
           const continuation = receipt.continuation;
@@ -2707,7 +2710,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             rootCandidatePresent: Boolean(rootCandidate && receiptRootAction),
             executionEventPresent: Boolean(rootExecutionEvent),
             actionDigestMatches: receiptRootActionSha256 !== null
-              && rootCandidate.actionSha256 === receiptRootActionSha256,
+              && receiptRootActionSha256 === verifiedRootActionSha256
+              && rootCandidate.actionSha256 === verifiedRootActionSha256,
             executionKeyMatchesVerifiedCandidate: receiptRootActionExecutionKey !== null
               && receiptRootActionExecutionKey === rootActionExecutionKey
               && rootCandidate.executionKey === rootActionExecutionKey,
@@ -2798,7 +2802,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             `candidate outcome ${handle}.continuation.rootDecisionCursor`);
           receiptIssuer.validateSimulatorCreatedContinuationReceipt(receipt, {
             candidateHandle: handle,
-            rootActionSha256: receiptRootActionSha256,
+            rootActionSha256: verifiedRootActionSha256,
             rootActionExecutionKey,
             rootActionExecutionEventSha256: rootExecutionEvent.eventSha256,
             rootCandidateSetIdentity: {
