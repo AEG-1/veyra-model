@@ -623,6 +623,44 @@ const malformedAction = {
 };
 const validScenario = scenariosByPolicy.get('replace_latest');
 const validResolver = PartyAp.createPartyApReapplicationActionResolver(validScenario);
+
+// The exported resolver binds the candidate actor and actor object to the
+// exact roster it mutates. A same-shaped candidate for a different actor,
+// or a detached same-ID actor object, must be rejected before any effect or
+// resource transition can be applied.
+const validScenarioForIdentity = scenariosByPolicy.get('replace_latest');
+const identityResolver = PartyAp.createPartyApReapplicationActionResolver(validScenarioForIdentity);
+const mismatchedCandidateState = structuredClone(baseline);
+const mismatchedCandidateBefore = JSON.stringify(mismatchedCandidateState);
+assert.throws(
+  () => identityResolver({
+    state: mismatchedCandidateState,
+    actor: mismatchedCandidateState.find(unit => unit.id === 'ally-2'),
+    action: { ...makeLegalAction(), actorId: 'ally-1' },
+    partyApReapplicationPolicy: 'replace_latest'
+  }),
+  error => error?.code === 'PARTY_AP_HYPOTHESIS_ACTION_ACTOR_MISMATCH'
+);
+assert.equal(JSON.stringify(mismatchedCandidateState), mismatchedCandidateBefore,
+  'a candidate for a different actor must not mutate recipients or resource state');
+
+const detachedActorState = structuredClone(baseline);
+const detachedActor = structuredClone(detachedActorState.find(unit => unit.id === 'ally-2'));
+const detachedActorBefore = JSON.stringify(detachedActorState);
+const detachedActorObjectBefore = JSON.stringify(detachedActor);
+assert.throws(
+  () => identityResolver({
+    state: detachedActorState,
+    actor: detachedActor,
+    action: makeLegalAction(),
+    partyApReapplicationPolicy: 'replace_latest'
+  }),
+  error => error?.code === 'PARTY_AP_HYPOTHESIS_ACTOR_STATE_IDENTITY_MISMATCH'
+);
+assert.equal(JSON.stringify(detachedActorState), detachedActorBefore,
+  'a detached same-ID actor must not mutate the roster');
+assert.equal(JSON.stringify(detachedActor), detachedActorObjectBefore,
+  'a detached same-ID actor must not receive a resource transition');
 assert.throws(
   () => validResolver({
     state: structuredClone(baseline),
