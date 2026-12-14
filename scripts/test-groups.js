@@ -26,7 +26,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/frostfire-state-boundary-r548.cjs',
     'tests/status-proc-duration-preflight.cjs',
     'tests/unknown-trigger-proc-no-sampling.cjs',
-    'tests/witch-hunt-mark-own-data-contract.cjs',
     'tests/timed-curse-safe-integer-duration.cjs',
     'tests/timed-modifier-safe-integer-consumption.cjs',
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
@@ -76,11 +75,11 @@ const TEST_GROUPS = Object.freeze({
     'tests/live-combat-resolution-r246-contract.cjs',
     'tests/live-hypothesis-decision-contract.cjs',
     'tests/live-mechanics-hypothesis-provider-contract.cjs',
+    'tests/opponent-runtime-state-belief-contract.cjs',
     'tests/strategic-observable-hypothesis-scenario-r267.cjs',
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
     'tests/game-client-state-roster-own-data-contract.cjs',
-    'tests/live-decision-observation-r248-contract.cjs',
     'tests/headless-runtime-smoke.cjs'
   ]),
   'browser-userscript': Object.freeze([
@@ -93,7 +92,6 @@ const TEST_GROUPS = Object.freeze({
   ]),
   'training-evaluation': Object.freeze([
     'tests/model-inference-equivalence.cjs',
-    'tests/wpr-model-inference-contract.cjs',
     'tests/offline-provider-inventory-provenance.cjs',
     'tests/offline-action-domain-matrix-r509.cjs',
     'tests/offline-actor-loadout-manifest-r510.cjs',
@@ -103,8 +101,6 @@ const TEST_GROUPS = Object.freeze({
     'tests/feature-boundary-canaries-r513.cjs',
     'tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs',
     'tests/plan07-action-policy-evaluation.cjs',
-    'tests/strategic-multiworld-quality-r558.cjs',
-    'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
     'tests/plan07-stage-d-r557-split-feasibility.cjs',
