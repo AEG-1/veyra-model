@@ -214,9 +214,13 @@ function classifyCapturedRosterFieldValue(field, value) {
       }
       return lengthDescriptor.value === 0 ? 'empty_array' : 'nonempty_array';
     }
-    // Do not enumerate response-owned objects merely to classify them: a Proxy
-    // ownKeys trap is not part of this field's value snapshot.
-    return 'nonempty_object';
+    let keys;
+    try {
+      keys = Object.keys(value);
+    } catch (_) {
+      return 'reflection_error';
+    }
+    return keys.length === 0 ? 'empty_object' : 'nonempty_object';
   }
   const capturedSource = Object.create(null);
   Object.defineProperty(capturedSource, field, {
