@@ -42,7 +42,7 @@ function resourceLog(id, actor, formula) {
   }};
 }
 
-function payload({ changed = false } = {}) {
+function payload({ changed = false, descriptorChanged = false } = {}) {
   const ally = { key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
     shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
     advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage', effects: [] };
@@ -61,10 +61,48 @@ function payload({ changed = false } = {}) {
       in_match: true,
       alive: true,
       skills: [
-        { id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0,
-          resource_cost: 0, requires_full_resource: 0 },
-        { id: 'adv:live-skill-2', name: 'Arcane Burst', target: 'enemy', cost: 3,
-          resource_cost: 12, requires_full_resource: 1, advanced_skill_id: 22 }
+        {
+          id: 'live-skill-1',
+          name: 'Slash',
+          target: 'enemy',
+          cost: 0,
+          resource_cost: 0,
+          requires_full_resource: 0,
+          skill_numeric_id: 17,
+          type: 'weapon_skill',
+          effect_id: 6,
+          rate: descriptorChanged ? 1.5 : 1.25,
+          flat_bonus: 0,
+          cost_base: 0,
+          cost_scaled: 0,
+          cost_multiplier: 1,
+          free_token_chance: 0.15,
+          free_token_chance_mode: 'per_use',
+          icon: 'slash',
+          cooldown_remaining: descriptorChanged ? 1 : 2,
+          charges_remaining: 0,
+          available: true,
+          allowed_modes: ['team_party', 'solo'],
+          advanced_effect_json: { kind: 'weapon', parameters: { pierce: false, bonus: 0 } },
+          future_runtime_descriptor: { source: 'new-client-field', revision: 9 }
+        },
+        {
+          id: 'adv:live-skill-2',
+          name: 'Arcane Burst',
+          target: 'enemy',
+          cost: 3,
+          resource_cost: 12,
+          requires_full_resource: 1,
+          advanced_skill_id: 22,
+          advanced_class_id: 4,
+          advanced_effect_key: 'arcane_burst',
+          damage_mult: 1.75,
+          cooldownRemaining: 0,
+          chargesRemaining: 3,
+          available: false,
+          modes: ['solo'],
+          full: 1
+        }
       ]
     },
     turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
@@ -222,7 +260,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.20.0');
+  assert.equal(belief.provider.version, '1.21.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -260,6 +298,41 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric_zero');
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].resourceCost.value, 12);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].requiresFullResource.value, true);
+  const observedSkill = belief.controlledActor.actorSkillInventory.skills[0];
+  assert.equal(belief.controlledActor.actorSkillInventory.descriptorProjectionSchema,
+    'veyra.controlled_actor_skill_descriptor_projection.r422.v1');
+  assert.equal(belief.controlledActor.actorSkillInventory.decisionEligible, false);
+  assert.equal(belief.controlledActor.actorSkillInventory.serverActionAcceptance,
+    'not_established_by_skill_descriptor');
+  assert.equal(observedSkill.descriptorMetadata.schema,
+    'veyra.controlled_actor_skill_descriptor_projection.r422.v1');
+  assert.equal(observedSkill.descriptorMetadata.descriptorSchema, 'rich_advanced');
+  assert.equal(observedSkill.descriptorMetadata.fields.skillNumericId.value, 17);
+  assert.equal(observedSkill.descriptorMetadata.fields.rate.value, 1.25);
+  assert.equal(observedSkill.descriptorMetadata.fields.rate.knownness, 'observed_numeric');
+  assert.equal(observedSkill.descriptorMetadata.fields.flatBonus.value, 0);
+  assert.equal(observedSkill.descriptorMetadata.fields.flatBonus.knownness, 'observed_numeric_zero');
+  assert.equal(observedSkill.descriptorMetadata.fields.cooldownRemaining.value, 2);
+  assert.equal(observedSkill.descriptorMetadata.fields.chargesRemaining.value, 0);
+  assert.equal(observedSkill.descriptorMetadata.fields.chargesRemaining.knownness, 'observed_numeric_zero');
+  assert.equal(observedSkill.descriptorMetadata.fields.available.value, true);
+  assert.equal(observedSkill.descriptorMetadata.fields.available.knownness, 'observed_boolean_true');
+  assert.deepEqual(observedSkill.descriptorMetadata.fields.allowedModes.value, ['solo', 'team_party']);
+  assert.equal(observedSkill.descriptorMetadata.fields.allowedModes.knownness, 'observed_nonempty_array');
+  assert.deepEqual(observedSkill.descriptorMetadata.fields.advancedEffectJson.value,
+    { kind: 'weapon', parameters: { pierce: false, bonus: 0 } });
+  assert.equal(observedSkill.descriptorMetadata.fields.rate.sourcePath, 'me.skills[0].rate');
+  assert.equal(observedSkill.descriptorMetadata.fields.rate.temporalScope,
+    'current_same_response_actor_inventory');
+  assert.equal(observedSkill.descriptorMetadata.fields.rate.decisionEligible, false);
+  assert.ok(observedSkill.descriptorMetadata.unmodeledSourceFields.includes('future_runtime_descriptor'),
+    'future descriptor keys remain discoverable by name without copying their unmodeled values');
+  const observedAdvancedSkill = belief.controlledActor.actorSkillInventory.skills[1];
+  assert.equal(observedAdvancedSkill.descriptorMetadata.fields.cooldownRemaining.value, 0);
+  assert.equal(observedAdvancedSkill.descriptorMetadata.fields.cooldownRemaining.knownness, 'observed_numeric_zero');
+  assert.equal(observedAdvancedSkill.descriptorMetadata.fields.available.value, false);
+  assert.equal(observedAdvancedSkill.descriptorMetadata.fields.available.knownness, 'observed_boolean_false');
+  assert.deepEqual(observedAdvancedSkill.descriptorMetadata.fields.allowedModes.value, ['solo']);
   assert.equal(belief.worldCoverage.theoreticalCount, 4);
   assert.equal(belief.worldCoverage.generatedCount, 4);
   assert.ok(belief.worlds.every(world => world.matchId === belief.matchId
@@ -505,7 +578,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   // type/source quality in the knownness digest.
   {
     const baselineSkills = makeBelief(payload());
-    const changedSkillsSource = payload();
+    const changedSkillsSource = payload({ descriptorChanged: true });
     changedSkillsSource.me.skills[0].cost = 2;
     changedSkillsSource.me.skills[0].resource_cost = 5;
     changedSkillsSource.me.skills[0].requires_full_resource = 1;
@@ -514,7 +587,19 @@ function makeBeliefWithoutR244SkillInventory(source) {
       changedSkills.worlds[0].worldStateSha256);
     assert.equal(baselineSkills.worlds[0].knownnessSha256,
       changedSkills.worlds[0].knownnessSha256,
-      'skill cost and Boolean value changes preserve their knownness categories');
+      'skill values and descriptor cooldown/rate changes preserve their knownness categories');
+    assert.notEqual(baselineSkills.controlledActor.actorSkillInventory.inventoryRevision,
+      changedSkills.controlledActor.actorSkillInventory.inventoryRevision,
+      'descriptor value changes invalidate the same-response actor inventory revision');
+    const baselineDescriptor = baselineSkills.controlledActor.actorSkillInventory.skills[0].descriptorMetadata;
+    const changedDescriptor = changedSkills.controlledActor.actorSkillInventory.skills[0].descriptorMetadata;
+    assert.equal(baselineDescriptor.fields.rate.value, 1.25);
+    assert.equal(changedDescriptor.fields.rate.value, 1.5);
+    assert.equal(baselineDescriptor.fields.cooldownRemaining.value, 2);
+    assert.equal(changedDescriptor.fields.cooldownRemaining.value, 1);
+    assert.equal(baselineDescriptor.fields.rate.knownness, changedDescriptor.fields.rate.knownness);
+    assert.equal(baselineDescriptor.fields.cooldownRemaining.knownness,
+      changedDescriptor.fields.cooldownRemaining.knownness);
     const baselineSkillDigest = baselineSkills.worlds[0].knownnessMap.controlledActorSkills.skills[0];
     const changedSkillDigest = changedSkills.worlds[0].knownnessMap.controlledActorSkills.skills[0];
     assert.equal(baselineSkillDigest.tokenCost, 'observed_numeric');
@@ -1867,6 +1952,45 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(featureProjection.features.some(row =>
     String(row.field || '').includes('effectMemberObservations')), false,
   'new display provenance remains out of the frozen R558 feature projection');
+}
+
+// R422 descriptor projection preserves absent/null/empty/zero states and
+// never turns descriptive availability into server-side action acceptance.
+{
+  const absentRate = payload();
+  delete absentRate.me.skills[0].rate;
+  const absent = makeBelief(absentRate).controlledActor.actorSkillInventory.skills[0]
+    .descriptorMetadata.fields.rate;
+  assert.equal(absent.value, null);
+  assert.equal(absent.knownness, 'source_field_absent');
+
+  const nullRate = payload();
+  nullRate.me.skills[0].rate = null;
+  const explicitNull = makeBelief(nullRate).controlledActor.actorSkillInventory.skills[0]
+    .descriptorMetadata.fields.rate;
+  assert.equal(explicitNull.value, null);
+  assert.equal(explicitNull.knownness, 'explicit_null');
+
+  const emptyRate = payload();
+  emptyRate.me.skills[0].rate = '';
+  const emptyString = makeBelief(emptyRate).controlledActor.actorSkillInventory.skills[0]
+    .descriptorMetadata.fields.rate;
+  assert.equal(emptyString.value, null);
+  assert.equal(emptyString.knownness, 'empty_string');
+
+  const zeroRate = payload();
+  zeroRate.me.skills[0].rate = 0;
+  const numericZero = makeBelief(zeroRate).controlledActor.actorSkillInventory.skills[0]
+    .descriptorMetadata.fields.rate;
+  assert.equal(numericZero.value, 0);
+  assert.equal(numericZero.knownness, 'observed_numeric_zero');
+
+  const unavailable = makeBelief(payload()).controlledActor.actorSkillInventory.skills[1]
+    .descriptorMetadata.fields.available;
+  assert.equal(unavailable.value, false);
+  assert.equal(unavailable.knownness, 'observed_boolean_false');
+  assert.equal(unavailable.decisionEligible, false);
+  assert.equal(unavailable.serverActionAcceptance, undefined);
 }
 
 // R246 already observes advanced-resource event transitions. R558 retains
