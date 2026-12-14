@@ -819,7 +819,7 @@ function makeBelief(source, options = {}) {
   assert.equal(world.simulatable, false);
   assert.equal(world.worldState.engineRosterProjection.scenarioDecisionReady, false);
   assert.equal(world.worldIdentity.worldStateSha256, world.worldStateSha256);
-  assert.ok(world.engineRosterProjection.actors.every(row => row.actorRef),
+  assert.ok(world.worldState.engineRosterProjection.actors.every(row => row.actorRef),
     'every projected actor must retain its source roster identity');
 }
 
