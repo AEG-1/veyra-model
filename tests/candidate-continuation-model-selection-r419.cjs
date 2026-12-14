@@ -108,9 +108,9 @@ const familySignalValues = [-1, -0.75, -0.5, -0.25, 0.25, 0.5, 0.75, 1];
 const trainingFamilyRows = [];
 const selectionFamilyRows = [];
 const trainingFamilyClusters = Array.from({ length: 6 }, (_, index) =>
-  (index + 11).toString(16).repeat(64));
+  (index + 11).toString(16).padStart(64, '0'));
 const selectionFamilyClusters = Array.from({ length: 6 }, (_, index) =>
-  (index + 21).toString(16).repeat(64));
+  (index + 21).toString(16).padStart(64, '0'));
 function buildFamilyRows(target, split, clusters) {
   clusters.forEach((clusterId, clusterIndex) => {
     familySignalValues.forEach((signal, signalIndex) => {
