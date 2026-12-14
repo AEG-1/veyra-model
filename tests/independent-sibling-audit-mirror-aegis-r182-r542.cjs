@@ -261,6 +261,79 @@ assert.throws(
 assert.equal(counterGetterReads, 0, 'counter multiplier accessor must not execute during input validation');
 assert.deepEqual(accessorCounterTarget, accessorCounterBefore);
 
+// Every consumed helper option is snapshotted as an own data property.
+// An accessor/inherited operand must not execute while the amount helper is
+// preparing the counter transaction, and must not mutate its recipient.
+for (const field of [
+ 'balancedDamageBase',
+ 'outgoingMultiplier',
+ 'targetDamageTakenMultiplier',
+ 'globalDamageMultiplier',
+ 'target'
+]) {
+ const target = damageTarget({ id: 'accessor-' + field + '-target', hp: 100, maxHP: 100 });
+ const before = mirrorAegisHpShield(target);
+ const options = {
+  balancedDamageBase: 100,
+  counterMultiplier: 10,
+  outgoingMultiplier: 1,
+  targetDamageTakenMultiplier: 1,
+  globalDamageMultiplier: 0.5,
+  target
+ };
+ delete options[field];
+ let getterReads = 0;
+ Object.defineProperty(options, field, {
+  enumerable: true,
+  get() {
+   getterReads += 1;
+   return field === 'target' ? target : 100;
+  }
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter(options),
+  error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+    && error.field === field
+ );
+ assert.equal(getterReads, 0, field + ' accessor must not execute during input snapshot');
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  field + ' accessor rejection must precede all recipient mutation');
+}
+
+const inheritedFactorTarget = damageTarget({ id: 'inherited-factor-target', hp: 100, maxHP: 100 });
+const inheritedFactorBefore = mirrorAegisHpShield(inheritedFactorTarget);
+const inheritedFactorOptions = Object.assign(
+ Object.create({ outgoingMultiplier: 1.25 }),
+ {
+  balancedDamageBase: 100,
+  counterMultiplier: 10,
+  targetDamageTakenMultiplier: 1,
+  globalDamageMultiplier: 0.5,
+  target: inheritedFactorTarget
+ }
+);
+assert.throws(
+ () => api.effects.mirrorAegisCounter(inheritedFactorOptions),
+ error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+  && error.field === 'outgoingMultiplier'
+);
+assert.deepEqual(mirrorAegisHpShield(inheritedFactorTarget), inheritedFactorBefore,
+ 'an inherited formula operand must not be consumed or mutate the target');
+
+const inheritedTarget = damageTarget({ id: 'inherited-target-field', hp: 100, maxHP: 100 });
+const inheritedTargetBefore = mirrorAegisHpShield(inheritedTarget);
+const inheritedTargetOptions = Object.assign(
+ Object.create({ target: inheritedTarget }),
+ { balancedDamageBase: 100, counterMultiplier: 10 }
+);
+assert.throws(
+ () => api.effects.mirrorAegisCounter(inheritedTargetOptions),
+ error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+  && error.field === 'target'
+);
+assert.deepEqual(mirrorAegisHpShield(inheritedTarget), inheritedTargetBefore,
+ 'an inherited target must not be consumed or mutated');
+
 const zeroTarget = damageTarget({ id: 'explicit-zero-target', hp: 100, maxHP: 100 });
 const zeroBefore = structuredClone(zeroTarget);
 const zeroFactor = api.effects.mirrorAegisCounter({
