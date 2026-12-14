@@ -66,3 +66,15 @@ The candidate inventory and action envelope must bind to the exact current contr
 - Keep the accountable owner on this PR. Link child code PRs here, but do not consider a parent workstream finished merely because a child merged. Do not close it while any acceptance item is outstanding; once every acceptance item is actually verified and the work is integrated, record the exact evidence and close it normally.
 - Every implementation update must include the exact head SHA, applicable tests/workflows, pass/fail/skipped status, generated artifact/provenance identity, changed runtime assumptions and remaining source-bound questions. Re-run checks after the final rebase/refresh; stale-head success is not current validation.
 - If a genuine upstream input is missing, state the missing field, where it would be obtained, which domains it affects and which domains can proceed without it. Continue all independent work rather than waiting or closing the parent as blocked.
+
+
+## Downstream path: continue through training and evaluation
+
+This mechanic/candidate workstream is one link in the product path, not the project finish line. Deliver a clean handoff to the next maintained stage with exact source, schema/provider, Engine, test, feature and build identities.
+
+- **Coverage entry:** only an accepted, independently reviewed whole-domain R509 receipt on #489 can satisfy the mechanics entry requirement. A draft matrix, synthetic alternatives, diagnostic artifact or green CI alone does not count.
+- **Training:** only after both the accepted #489 receipt and the repository owner's immutable Gate 0 freeze on #488 exist may #487 consume its declared training roots and run R273 self-play / R369 initial fits. The worker must not trigger protected roots or treat an unapproved draft as permission.
+- **After training:** carry exact immutable initial model / feature / simulator / evaluator identities into #494's preregistered one-shot model selection. Keep #495 calibration separate and bound to its declared calibration data and cross-fit contract. Keep #496 untouched confirmation separate, independently reviewed, and one-shot. Do not inspect, tune against or reuse later partitions early.
+- **Product integration:** continue #491 browser/runtime shadow work in parallel, making the maintained policy and diagnostics consume the completed mechanics and the same current-viewer verified candidates. This handoff does not authorize POST, production writes, pilot or activation; those require the Plan's separate release criteria and owner decision.
+
+For any mechanic that changes training features or simulator transitions, document whether it is an observed event feature, a runtime-derived actor/profile value, a conditional hypothesis feature, or a simulator assumption. Preserve that status and provenance into training/evaluation artifacts; never flatten them into indistinguishable labels.
