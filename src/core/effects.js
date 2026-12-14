@@ -523,7 +523,7 @@ function prepareAegisProtectionStateWrite(recipient, links) {
   const originalLedger = descriptor ? descriptor.value : undefined;
   const originalLinks = originalLedger == null
     ? originalLedger : cloneAegisProtectionLinks(validateAegisProtectionState(recipient));
-  function validateUnchangedDestination() {
+  function validateDestinationDescriptor() {
     const current = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
     if (!descriptor) {
       if (current || 'aegisProtections' in recipient || !Object.isExtensible(recipient)) {
@@ -533,17 +533,21 @@ function prepareAegisProtectionStateWrite(recipient, links) {
       return;
     }
     if (!current || !Object.prototype.hasOwnProperty.call(current, 'value')
-        || current.value !== originalLedger
         || current.enumerable !== descriptor.enumerable
         || current.configurable !== descriptor.configurable
         || current.writable !== descriptor.writable) {
       throw aegisProtectionStateError(recipient, null,
-        'aegisProtections destination changed after batch preparation');
+        'aegisProtections destination descriptor changed after batch preparation');
     }
+  }
+  function validateUnchangedDestination() {
+    validateDestinationDescriptor();
+    const current = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+    if (!descriptor) return;
     const currentLedger = validateAegisProtectionState(recipient);
     const currentLinks = currentLedger == null
       ? currentLedger : cloneAegisProtectionLinks(currentLedger);
-    if (!aegisProtectionLinksMatch(originalLinks, currentLinks)) {
+    if (current.value !== originalLedger || !aegisProtectionLinksMatch(originalLinks, currentLinks)) {
       throw aegisProtectionStateError(recipient, null,
         'aegisProtections ledger changed after batch preparation');
     }
@@ -565,6 +569,12 @@ function prepareAegisProtectionStateWrite(recipient, links) {
   // expiry paths; batches additionally invoke its attached validation phase.
   Object.defineProperty(write, 'validate', {
     value: validateUnchangedDestination,
+    enumerable: false,
+    configurable: false,
+    writable: false
+  });
+  Object.defineProperty(write, 'validateDestination', {
+    value: validateDestinationDescriptor,
     enumerable: false,
     configurable: false,
     writable: false
@@ -677,6 +687,7 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
     // only a structuredClone whose descriptor attributes may be normalized.
     const write = prepareAegisProtectionStateWrite(recipient, links);
     staged.push({
+      recipient,
       write,
       result: { effect: 'aegis_intervention_protection', recipientId,
         protectorId: String(protector.id), actionsRemaining: duration, sacredOathExtended,
@@ -686,6 +697,23 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
 
   let committed = false;
   return Object.freeze({
+    reprepare() {
+      if (committed) {
+        const error = new Error('Aegis protection batch has already been committed');
+        error.code = 'STRATEGY_AEGIS_BATCH_ALREADY_COMMITTED';
+        throw error;
+      }
+      // The protector's own action clock may legitimately advance/remove its
+      // prior link after this batch's early authorization preflight. Preserve
+      // the original destination descriptor contract, then rebuild the linked
+      // ledger from the post-clock event state before the grant commit.
+      for (const row of staged) row.write.validateDestination();
+      return prepareAegisProtectionBatch(
+        staged.map(row => row.recipient),
+        protector,
+        { sacredOathExtended }
+      );
+    },
     commit() {
       if (committed) {
         const error = new Error('Aegis protection batch has already been committed');

@@ -318,6 +318,32 @@ function resolveAegisCast(world) {
   assert.deepEqual(laterRecipient.aegisProtections, []);
 }
 
+{
+  // Aegis activation preflights before the exchange, but the protector's own
+  // action clock advances its previous link before the new grant is committed.
+  // Reprepare from this expected post-clock state rather than treating it as an
+  // unrelated stale write or restoring an expired/inactive ledger entry.
+  const world = cloneWorld('aegis-preflight-reprepare-after-protector-clock');
+  SourceEffects.applyAegisProtection(world.recipient, world.protector, {
+    sacredOathExtended: false
+  });
+  const initialBatch = SourceEffects.prepareAegisProtectionBatch(
+    [world.recipient], world.protector, { sacredOathExtended: false }
+  );
+  assert.equal(world.recipient.aegisProtections[0].actionsRemaining, 1);
+  SourceEffects.advanceAegisProtectionAction(world.units, world.protector.id);
+  assert.deepEqual(world.recipient.aegisProtections, [],
+    'the protector-owned prior link is consumed before the replacement cast grants its new duration');
+  const rebased = initialBatch.reprepare();
+  assert.deepEqual(rebased.commit().map(row => row.actionsRemaining), [1]);
+  assert.deepEqual(world.recipient.aegisProtections, [{
+    protectorId: String(world.protector.id),
+    actionsRemaining: 1,
+    sacredOathExtended: false,
+    source: AEGIS
+  }], 'the source action clock must not be bypassed or reset from a stale preflight snapshot');
+}
+
 function resolveSlash(world, attacker) {
   return resolveEngineAction(world, attacker, world.enemyTwo, 'Slash');
 }

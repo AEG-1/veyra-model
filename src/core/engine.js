@@ -1971,7 +1971,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Consume every applier-owned duration after this action, before adding any new riders.
   const expiredSourceEffects = advanceApplierAction(allCombatants, attacker.id);
   if (aegisProtectionBatchPlan && attacker.alive === true) {
-    riderEvents.push(...aegisProtectionBatchPlan.commit());
+    // advanceApplierAction() consumes the protector's prior Aegis link first.
+    // Rebuild from that post-clock state while retaining the early descriptor
+    // authorization, then commit all recipients as one batch.
+    riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
   }
   for (const u of allCombatants) if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
