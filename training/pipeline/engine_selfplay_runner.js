@@ -406,11 +406,14 @@ function buildRollouts({
     throw new TypeError('rolloutFeatureProviderIdentitySha256 does not match the declared provider identity');
   }
   const rootReceiptBindings = RootSource.getWprRootReceiptBindings(scenario, initialState);
-  const simulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
-  if (match.row.simulatorVersion !== simulatorIdentity.version) {
-    throw new Error('R273 match simulatorVersion differs from the maintained full semantic simulator identity');
-  }
-  const simulatorIdentitySha256 = Learning.digest(simulatorIdentity);
+  const maintainedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+  // Keep foreign/synthetic simulator fixtures on the legacy v6 version-only
+  // path. A full-identity v7 row is emitted only when the match's own simulator
+  // version exactly identifies the maintained R173 implementation.
+  const simulatorIdentity = match.row.simulatorVersion === maintainedSimulatorIdentity.version
+    ? maintainedSimulatorIdentity : null;
+  const simulatorIdentitySha256 = simulatorIdentity
+    ? Learning.digest(simulatorIdentity) : null;
   const initialStateSha256 = Learning.digest(initialState);
   if (match.row.initialStateHash !== initialStateSha256) {
     throw new Error('WPR rollout initial-state snapshot does not match the simulator match root');
@@ -490,8 +493,10 @@ function buildRollouts({
       initialStateSnapshot: structuredClone(initialState),
       terminalStateSha256: match.row.finalStateHash,
       simulatorVersion: match.row.simulatorVersion,
-      simulatorIdentity: clone(simulatorIdentity),
-      simulatorIdentitySha256,
+      ...(simulatorIdentity ? {
+        simulatorIdentity: clone(simulatorIdentity),
+        simulatorIdentitySha256
+      } : {}),
       deterministicNoLuck: true
     };
   });
