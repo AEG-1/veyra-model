@@ -829,6 +829,19 @@ assert.deepEqual(
 );
 assert.equal(runeboundSlashSet.scenarios[0].hypothesisTrace.length, 0,
   'unresolved shield candidates must not become finite hypothesis patches');
+
+const runeboundUnknownClass = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: structuredClone(roster),
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
+});
+assert.deepEqual(runeboundUnknownClass.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.recipientId, row.disposition, row.eventLogIds
+]), [[
+  'Runebound Slash', 'paladin-1',
+  'class_eligibility_application_and_recipient_owner_turn_expiry_unresolved', [46]
+]], 'missing class evidence preserves only the unresolved Runebound eligibility/application event, not a Runic passive claim');
+assert.equal(runeboundUnknownClass.scenarios[0].hypothesisTrace.length, 0);
 const nonMagicKnightRoster = structuredClone(roster);
 nonMagicKnightRoster[0].advanced_class_name = 'Archer';
 assert.equal(buildLiveMechanicsHypothesisSet({
