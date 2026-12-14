@@ -1,0 +1,316 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
+const runtime = require('../dist/veyra-headless-runtime-r508.cjs');
+const inference = runtime.wprModelInference;
+
+assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
+assert.equal(typeof inference.evaluateWprConditionalWorldMatrix, 'function');
+
+const digest = Learning.digest;
+const providerIdentity = Object.freeze({
+  schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+  id: 'r558-synthetic-belief-sequence-features',
+  version: '1.0.0',
+  configSha256: '1'.repeat(64),
+  sourceSha256: '2'.repeat(64)
+});
+const providerIdentitySha256 = digest(providerIdentity);
+const ownPolicy = Object.freeze({
+  id: 'r558-synthetic-own-policy',
+  version: '1.0.0',
+  configSha256: '3'.repeat(64)
+});
+const simulatorIdentity = Object.freeze({
+  id: 'r558-synthetic-simulator',
+  version: 'r558-sim.1',
+  configSha256: '4'.repeat(64),
+  sourceSha256: '5'.repeat(64)
+});
+const controllerCounts = {
+  ally: { engine: 1, gameAi: 0, player: 0 },
+  enemy: { engine: 1, gameAi: 0, player: 0 }
+};
+const startingAliveCounts = { ally: 1, enemy: 1 };
+
+function makeDomain(opponentId, configChar) {
+  return {
+    schema: 'veyra.wpr.population_domain.r419.v1',
+    populationId: 'engine_vs_engine',
+    matchMode: '1v1',
+    sourceKind: 'engine_simulator',
+    labelSource: 'engine_terminal_outcome',
+    seedProtocol: 'deterministic_no_luck',
+    policyId: ownPolicy.id,
+    policyVersion: ownPolicy.version,
+    policyConfigSha256: ownPolicy.configSha256,
+    simulatorVersion: simulatorIdentity.version,
+    opponentPolicyId: opponentId,
+    opponentPolicyVersion: '1.0.0',
+    opponentPolicyConfigSha256: configChar.repeat(64),
+    teammatePolicyId: null,
+    teammatePolicyVersion: null,
+    teammatePolicyConfigSha256: null,
+    controllerCounts,
+    startingAliveCounts
+  };
+}
+
+function makeRows(domain) {
+  const verifiedDomain = R419.validatePopulationDomain(domain);
+  const rows = [];
+  for (let index = 0; index < 20; index++) {
+    const cluster = 'r558-world-root-cluster-' + String(index).padStart(2, '0');
+    const snapshot = {
+      schema: 'r558.synthetic.training-root.v1',
+      cluster,
+      fixtureVersion: 1
+    };
+    const initialStateSha256 = digest(snapshot);
+    for (const outcome of ['ally', 'enemy']) {
+      const features = {
+        self_hp_fraction: outcome === 'ally' ? 0.85 : 0.25,
+        opponent_pressure: outcome === 'ally' ? 0.15 : 0.80
+      };
+      rows.push({
+        provenance: {
+          kind: 'engine_self_play',
+          historicalWinnerLabel: false,
+          humanActionLabels: false
+        },
+        complete: true,
+        terminal: true,
+        outcome,
+        policyId: ownPolicy.id,
+        policyVersion: ownPolicy.version,
+        policyConfigSha256: ownPolicy.configSha256,
+        simulatorVersion: simulatorIdentity.version,
+        deterministicNoLuck: true,
+        initialStateCluster: cluster,
+        initialStateSha256,
+        initialStateSnapshot: snapshot,
+        stateFeaturesSha256: digest(features),
+        features,
+        rolloutFeatureProviderIdentity: providerIdentity,
+        rolloutFeatureProviderIdentitySha256: providerIdentitySha256,
+        populationContractSha256: verifiedDomain.sha256,
+        populationId: domain.populationId,
+        matchMode: domain.matchMode,
+        controllerCounts,
+        startingAliveCounts
+      });
+    }
+  }
+  return rows;
+}
+
+function makeBoundModel(opponentId, configChar) {
+  const domain = makeDomain(opponentId, configChar);
+  const trainingRollouts = makeRows(domain);
+  const model = Learning.trainWpr({
+    rollouts: trainingRollouts,
+    featureNames: ['self_hp_fraction', 'opponent_pressure'],
+    policyId: ownPolicy.id,
+    policyVersion: ownPolicy.version,
+    policyConfigSha256: ownPolicy.configSha256,
+    epochs: 120,
+    learningRate: 0.05,
+    lambda: 0.01
+  });
+  const calibration = R419.fitWprPopulationCalibration({
+    model,
+    trainingRollouts,
+    domainContract: domain,
+    method: 'platt'
+  });
+  const boundModel = R419.bindWprModelToPopulation({
+    model,
+    trainingRollouts,
+    domainContract: domain,
+    calibration
+  });
+  return { domain, trainingRollouts, model, calibration, boundModel };
+}
+
+const opponentA = Object.freeze({
+  id: 'r558-opponent-aggressive',
+  version: '1.0.0',
+  configSha256: '6'.repeat(64)
+});
+const opponentB = Object.freeze({
+  id: 'r558-opponent-defensive',
+  version: '1.0.0',
+  configSha256: '7'.repeat(64)
+});
+const boundA = makeBoundModel(opponentA.id, '6');
+const boundB = makeBoundModel(opponentB.id, '7');
+
+assert.equal(inference.validateWprModel(boundA.model).modelSha256, boundA.model.modelSha256);
+assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.sha256,
+  boundA.boundModel.populationContractSha256);
+
+const decisionPointIdentity = Object.freeze({
+  schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+  actorId: 'r558-live-actor',
+  side: 'ally',
+  decisionCursor: { turnNo: 9, actionIndex: 1, eventOrder: 44 },
+  rootStateSha256: digest({ root: 'r558-decision-root' }),
+  candidateSetSha256: digest([
+    { candidateHandle: 'candidate:0' },
+    { candidateHandle: 'candidate:1' }
+  ]),
+  candidateCount: 2
+});
+
+function world(worldId, evidenceClass, hpFraction, opponentPressure) {
+  return Object.freeze({
+    worldId,
+    worldStateSha256: digest({ worldId, hpFraction, opponentPressure }),
+    evidenceClass,
+    evidenceRef: 'fixture://r558/' + worldId,
+    evidenceSha256: digest({ evidenceRef: 'fixture://r558/' + worldId }),
+    beliefProviderIdentity: Object.freeze({
+      id: 'r558-synthetic-actor-belief-provider',
+      version: '1.0.0',
+      configSha256: '8'.repeat(64),
+      sourceSha256: '9'.repeat(64)
+    }),
+    knownnessSha256: digest({ knownFields: ['self_hp_fraction', 'opponent_pressure'] })
+  });
+}
+
+const worldA = world('world-observed-high-hp', 'observed_context', 0.9, 0.1);
+const worldB = world('world-inferred-low-hp', 'cross_source_inference', 0.3, 0.75);
+const worlds = [worldA, worldB];
+
+function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
+  const normalizedDomain = R419.validatePopulationDomain(domain);
+  return {
+    schema: 'veyra.wpr.decision_time_context.r558.v1',
+    decisionPointIdentity,
+    observationCursor: decisionPointIdentity.decisionCursor,
+    featureCutoff: 'pre_action_exclusive',
+    postDecisionOutcomeIncluded: false,
+    populationContractSha256: normalizedDomain.sha256,
+    matchMode: domain.matchMode,
+    controllerCounts,
+    startingAliveCounts,
+    opponentPolicyIdentity,
+    simulatorIdentity,
+    worldIdentity
+  };
+}
+function featureProvider(observation) {
+  return observation.features;
+}
+const evaluatorA = inference.createPopulationBoundWprEvaluator({
+  boundModel: boundA.boundModel,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-wpr-evaluator-opponent-a'
+});
+const evaluatorB = inference.createPopulationBoundWprEvaluator({
+  boundModel: boundB.boundModel,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-wpr-evaluator-opponent-b'
+});
+
+const observations = new Map([
+  [worldA.worldId, { features: { self_hp_fraction: 0.9, opponent_pressure: 0.1 } }],
+  [worldB.worldId, { features: { self_hp_fraction: 0.3, opponent_pressure: 0.75 } }]
+]);
+const predictionRows = [];
+for (const stateWorld of worlds) {
+  const predictionA = evaluatorA.evaluate(observations.get(stateWorld.worldId),
+    makeContext(boundA.domain, opponentA, stateWorld));
+  const predictionB = evaluatorB.evaluate(observations.get(stateWorld.worldId),
+    makeContext(boundB.domain, opponentB, stateWorld));
+  predictionRows.push({ worldId: stateWorld.worldId, opponentPolicyIdentity: opponentA, prediction: predictionA });
+  predictionRows.push({ worldId: stateWorld.worldId, opponentPolicyIdentity: opponentB, prediction: predictionB });
+}
+
+// Exact numerical compatibility with the maintained R419 population evaluator.
+const canonicalEvaluatorA = R419.createWprPopulationEvaluator({
+  boundModel: boundA.boundModel,
+  featureProvider,
+  id: 'canonical-r419-reference'
+});
+const canonicalPrediction = canonicalEvaluatorA.evaluate(
+  observations.get(worldA.worldId),
+  {
+    controllerCounts,
+    startingAliveCounts,
+    populationContractSha256: boundA.boundModel.populationContractSha256,
+    matchMode: '1v1'
+  }
+);
+assert.equal(predictionRows[0].prediction.probability, canonicalPrediction.probability);
+assert.equal(predictionRows[0].prediction.rawProbability,
+  Learning.predictWpr(boundA.model, observations.get(worldA.worldId).features));
+assert.equal(predictionRows.every(row => row.prediction.qualification
+  === 'conditional_population_bound_prediction_not_a_model_qualification_or_live_winrate'), true);
+
+const matrix = inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: predictionRows
+});
+assert.equal(matrix.status, 'complete_conditional_world_matrix');
+assert.equal(matrix.expectedCellCount, 4);
+assert.equal(matrix.completedCellCount, 4);
+assert.equal(matrix.probabilitiesAssigned, false);
+assert.equal(matrix.worldLikelihoodsAssigned, false);
+assert.equal(matrix.weightedProbability, null);
+assert.equal(matrix.predictions.length, 4);
+assert.equal(matrix.perWorld.length, 2);
+assert.equal(matrix.liveSubmissionAuthorized, false);
+assert.ok(matrix.probabilityRange.min >= 0 && matrix.probabilityRange.max <= 1);
+
+// A caller cannot replace the actor/decision cutoff with a post-action snapshot.
+assert.throws(() => evaluatorA.evaluate(observations.get(worldA.worldId), {
+  ...makeContext(boundA.domain, opponentA, worldA),
+  postDecisionOutcomeIncluded: true
+}), error => error.code === 'WPR_RUNTIME_SCHEMA_INVALID'
+  || error.code === 'WPR_RUNTIME_DECISION_CUTOFF_INVALID');
+
+// The cursor is exclusive: any later event/order is a different decision.
+assert.throws(() => evaluatorA.evaluate(observations.get(worldA.worldId), {
+  ...makeContext(boundA.domain, opponentA, worldA),
+  observationCursor: { ...decisionPointIdentity.decisionCursor, eventOrder: 45 }
+}), error => error.code === 'WPR_RUNTIME_DECISION_CURSOR_MISMATCH');
+
+// Runtime feature provider identity must be the exact trained provider.
+assert.throws(() => inference.createPopulationBoundWprEvaluator({
+  boundModel: boundA.boundModel,
+  featureProvider,
+  featureProviderIdentity: { ...providerIdentity, sourceSha256: 'a'.repeat(64) },
+  featureProviderIdentitySha256: providerIdentitySha256
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_DIGEST_MISMATCH'
+  || error.code === 'WPR_RUNTIME_FEATURE_PROVIDER_MISMATCH');
+
+// Every world-policy cell must be present exactly once.
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: predictionRows.slice(1)
+}), error => error.code === 'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
+
+// Extra fields (such as invented world weights) are not accepted in the matrix.
+assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: worlds,
+  opponentPolicies: [opponentA, opponentB],
+  predictions: predictionRows.map((row, index) => index === 0
+    ? { ...row, worldProbability: 0.8 } : row)
+}), error => error.code === 'WPR_RUNTIME_SCHEMA_INVALID');
+
+console.log('WPR R558 runtime inference passed: exact R419 model/population/calibration/provider binding, exclusive decision-time cursor, #823 world provenance, R419 probability parity, complete #823-world × #824-policy matrix and probability-free conditional ranges (synthetic fixtures only; no WPR qualification).');
