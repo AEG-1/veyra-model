@@ -2688,7 +2688,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       const outcome = cell.candidateOutcomes[rowIndex];
       strategicExactKeys(outcome, isReceiptV3 ? [
         'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
-        'finalStateSha256', 'trajectorySha256', 'continuationReceipt',
+        'finalStateSha256', 'trajectorySha256', 'terminalOutcome', 'continuationReceipt',
         'continuationReceiptStatus', 'continuationReceiptUnavailableReason'
       ] : [
         'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
@@ -2714,6 +2714,20 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       }
       strategicDigest(outcome.finalStateSha256, `candidate outcome ${handle}.finalStateSha256`);
       strategicDigest(outcome.trajectorySha256, `candidate outcome ${handle}.trajectorySha256`);
+      if (isReceiptV3) {
+        strategicExactKeys(outcome.terminalOutcome,
+          ['schema', 'rootActorSide', 'winnerSide', 'outcome', 'terminalStateSha256'],
+          `candidate outcome ${handle}.terminalOutcome`);
+        const expectedTerminalClass = outcome.terminalOutcome.winnerSide === 'draw' ? 'draw'
+          : outcome.terminalOutcome.winnerSide === point.side ? 'policy_side_win' : 'opponent_side_win';
+        if (outcome.terminalOutcome.schema !== 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1'
+            || outcome.terminalOutcome.rootActorSide !== point.side
+            || !['ally', 'enemy', 'draw'].includes(outcome.terminalOutcome.winnerSide)
+            || outcome.terminalOutcome.outcome !== expectedTerminalClass
+            || outcome.terminalOutcome.terminalStateSha256 !== outcome.finalStateSha256) {
+          throw new TypeError(`candidate outcome ${handle} has a malformed or root-unbound terminal outcome identity`);
+        }
+      }
       if (isReceiptV3) {
         if (outcome.continuationReceiptStatus === 'issued') {
           if (!outcome.continuationReceipt || typeof outcome.continuationReceipt !== 'object'
@@ -2896,6 +2910,12 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             featureCutoff: 'pre_action_exclusive',
             postDecisionOutcomeIncluded: false
           });
+          if (strategicR173HashJson(outcome.terminalOutcome)
+              !== strategicR173HashJson(receipt.terminalOutcome)) {
+            failStrategicR824ReceiptBinding(
+              `candidate outcome ${handle} terminalOutcome mirror differs from the authenticated R824 receipt`
+            );
+          }
           if (candidateContinuationWprEvaluator) {
             try {
               const forecast = candidateContinuationWprEvaluator({
