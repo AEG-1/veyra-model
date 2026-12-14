@@ -1,5 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 global.__nativeRequire = require;
 global.nativeRequire = require;
@@ -290,8 +291,50 @@ try {
   1);
   assert.equal(result.diagnostics.performance.workload.horizonPlies,
   8);
-  assert.equal(result.diagnostics.simulatorIdentity.sourceSha256,
-  '53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b');
+  const r173ModuleRegistry = JSON.parse(fs.readFileSync(
+    path.resolve(__dirname, '../build/module-registry.json'), 'utf8'));
+  const r173RunnerModule = r173ModuleRegistry.modules.find(row =>
+    row.id === 'src/strategy/strategic_counterfactual_runner.js');
+  assert.deepEqual(result.diagnostics.simulatorIdentity, {
+    id: 'veyra-strategic-counterfactual-runner',
+    version: runner.SIMULATION_VERSION,
+    configSha256: runner.hashJson({
+      schema: 'veyra.r173_simulator_engine_configuration.v1',
+      simulationVersion: runner.SIMULATION_VERSION,
+      scope: 'implementation_semantics_only'
+    }),
+    sourceSha256: '53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b'
+  }, 'the R173 simulator identity is canonical and independent of this ensemble rollout');
+  assert.equal(result.diagnostics.simulatorIdentity.sourceSha256, r173RunnerModule.sha256,
+    'the R173 source identity must match the canonical source registry');
+  assert.equal(result.diagnostics.rolloutConfigurationSha256,
+    runner.hashJson(result.diagnostics.rolloutConfiguration));
+  assert.equal(result.diagnostics.rolloutConfiguration.schema,
+    'veyra.r824_opponent_policy_ensemble_rollout_configuration.v1');
+  assert.equal(result.diagnostics.rolloutConfiguration.searchPlies, 4);
+  assert.equal(result.diagnostics.rolloutConfiguration.horizonPlies, 8);
+
+  const alternateRollout = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    searchPlies: 2,
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 4
+  });
+  assert.deepEqual(alternateRollout.diagnostics.simulatorIdentity,
+    result.diagnostics.simulatorIdentity,
+    'changing search depth must not change the shared R173 implementation identity');
+  assert.notEqual(alternateRollout.diagnostics.rolloutConfigurationSha256,
+    result.diagnostics.rolloutConfigurationSha256,
+    'changing search depth must change the per-run rollout configuration digest');
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
