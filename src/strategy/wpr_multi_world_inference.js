@@ -76,6 +76,15 @@ function sameArray(left, right) {
     && left.length === right.length && left.every((value, index) => value === right[index]);
 }
 function sorted(values) { return values.slice().sort(); }
+function expectedCalibrationFoldAssignments(clusters, foldCount) {
+  const ordered = clusters.map(cluster => ({
+    cluster,
+    key: sha256Hex({ schema: 'R369_WPR_CAL_FOLD', cluster })
+  })).sort((left, right) => left.key.localeCompare(right.key));
+  const foldByCluster = new Map();
+  ordered.forEach((row, index) => foldByCluster.set(row.cluster, index % foldCount));
+  return clusters.slice().sort().map(cluster => ({ cluster, foldIndex: foldByCluster.get(cluster) }));
+}
 function identity3(value, label) {
   const row = copyDataRecord(value, label, ['id', 'version', 'configSha256']);
   return {
@@ -317,9 +326,21 @@ function validateCalibrationModelBinding(calibration, modelInfo) {
     const item = copyDataRecord(row, 'WPR calibration fold assignment ' + index, ['cluster', 'foldIndex']);
     return { cluster: text(item.cluster, 'fold assignment cluster'), foldIndex: safeCount(item.foldIndex, 'fold assignment index', 0, binding.foldCount - 1) };
   });
+  const calibrationFoldAssignments = Array.isArray(calibration.foldAssignments)
+    ? calibration.foldAssignments.map((row, index) => {
+      const item = copyDataRecord(row, 'WPR calibration top-level fold assignment ' + index, ['cluster', 'foldIndex']);
+      return { cluster: text(item.cluster, 'calibration fold assignment cluster'),
+        foldIndex: safeCount(item.foldIndex, 'calibration fold assignment index', 0, binding.foldCount - 1) };
+    }) : null;
+  const expectedAssignments = expectedCalibrationFoldAssignments(modelInfo.clusters, binding.foldCount);
+  const expectedCalibrationMethod = calibration.kind === 'cluster_cross_fitted_isotonic' ? 'isotonic' : 'platt';
   if (!sameArray(assignments.map(row => row.cluster), modelInfo.clusters)
-      || new Set(assignments.map(row => row.cluster)).size !== assignments.length) {
-    fail('WPR calibration fold assignments do not cover each model training cluster exactly once',
+      || new Set(assignments.map(row => row.cluster)).size !== assignments.length
+      || !same(assignments, expectedAssignments)
+      || binding.foldCount !== calibration.foldCount
+      || !same(calibrationFoldAssignments, assignments)
+      || binding.calibrationMethod !== expectedCalibrationMethod) {
+    fail('WPR calibration fold assignments, method or count diverge from the canonical R369 calibration artifact',
       'WPR_MULTI_WORLD_CALIBRATION_BINDING_MISMATCH');
   }
   const evaluator = copyDataRecord(binding.evaluatorIdentity, 'WPR calibration evaluatorIdentity', [

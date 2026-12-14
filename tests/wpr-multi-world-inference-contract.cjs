@@ -8,6 +8,7 @@ global.__nativeRequire = require;
 global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
 
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
+const Population = require('../training/wpr/engine_selfplay_wpr_population.js');
 const policyRuntime = require('../src/strategy/policy_runtime.js');
 const { sha256Hex } = require('../src/core/sha256.js');
 
@@ -20,53 +21,83 @@ function test(name, fn) {
     process.exitCode = 1;
   }
 }
-function providerIdentity() {
-  return {
+
+function makeCrossFitFixtureRollouts() {
+  const policy = {
+    id: 'r369-cross-fit-contract-policy',
+    version: 'synthetic-fixture-v1',
+    configSha256: Learning.digest('r369-cross-fit-contract-policy-v1')
+  };
+  const providerIdentity = Object.freeze({
     schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
-    id: 'r558-public-state-feature-fixture',
+    id: 'r369-cross-fit-contract-feature-provider',
     version: 'fixture-v1',
-    configSha256: 'a'.repeat(64),
-    sourceSha256: 'b'.repeat(64)
-  };
+    configSha256: Learning.digest('r369-cross-fit-contract-feature-config-v1'),
+    sourceSha256: Learning.digest('r369-cross-fit-contract-feature-source-v1')
+  });
+  const providerIdentitySha256 = Learning.digest(providerIdentity);
+  const rows = [];
+  for (let clusterIndex = 0; clusterIndex < 14; clusterIndex++) {
+    const cluster = 'r369-cross-fit-root-' + String(clusterIndex).padStart(2, '0');
+    const snapshot = {
+      schema: 'r369.cross_fit.synthetic_root.v1',
+      rootIndex: clusterIndex,
+      simulatorVersion: 'r557-cross-fit-fixture-v1'
+    };
+    const initialStateSha256 = Learning.digest(snapshot);
+    for (let rowIndex = 0; rowIndex < 10; rowIndex++) {
+      const outcome = rowIndex < 4 ? 'ally' : rowIndex < 8 ? 'enemy' : 'draw';
+      const features = {
+        signal: outcome === 'ally' ? 0.8 + clusterIndex * 0.002
+          : outcome === 'enemy' ? -0.8 - clusterIndex * 0.002 : 0,
+        rootOffset: (clusterIndex - 6.5) / 14
+      };
+      rows.push({
+        provenance: { kind: 'engine_self_play', historicalWinnerLabel: false, humanActionLabels: false },
+        complete: true,
+        terminal: true,
+        outcome,
+        policyId: policy.id,
+        policyVersion: policy.version,
+        policyConfigSha256: policy.configSha256,
+        simulatorVersion: 'r557-cross-fit-fixture-v1',
+        deterministicNoLuck: true,
+        initialStateCluster: cluster,
+        initialStateSha256,
+        initialStateSnapshot: structuredClone(snapshot),
+        stateFeaturesSha256: Learning.digest(features),
+        features,
+        rolloutFeatureProviderIdentity: structuredClone(providerIdentity),
+        rolloutFeatureProviderIdentitySha256: providerIdentitySha256
+      });
+    }
+  }
+  return { rows, policy, providerIdentity, providerIdentitySha256 };
 }
-function makeBundle(opponentId, coefficientScale = 1) {
-  const provider = providerIdentity();
-  const providerSha = Learning.digest(provider);
-  const featureNames = ['ownHpFraction', 'opponentHpFraction'];
-  const clusters = Array.from({ length: 10 }, (_, index) => 'fixture-root-cluster-' + String(index).padStart(2, '0')).sort();
-  const roots = clusters.map((cluster, index) => ({
-    cluster,
-    initialStateSha256: sha256Hex({ schema: 'fixture-r558-root', cluster, index })
-  })).sort((left, right) => left.initialStateSha256.localeCompare(right.initialStateSha256));
-  const hashes = roots.map(row => row.initialStateSha256);
-  const trainingRowsSha256 = sha256Hex({ schema: 'synthetic-r558-training-rows', opponentId });
-  const trainerOptions = { epochs: 100, learningRate: 0.05, lambda: 0.01 };
-  const policyIdentity = {
-    id: 'own-engine-policy',
-    version: 'own-v1',
-    configSha256: 'c'.repeat(64)
-  };
+
+function makeBundle(opponentId) {
+  const fixture = makeCrossFitFixtureRollouts();
   const simulatorIdentity = {
     schema: 'veyra.engine.simulator_identity.r558.v1',
     id: 'maintained-engine-simulator',
-    version: 'simulator-v1',
-    configSha256: 'd'.repeat(64),
-    sourceSha256: 'e'.repeat(64)
+    version: 'r557-cross-fit-fixture-v1',
+    configSha256: Learning.digest('r558-simulator-config-v1'),
+    sourceSha256: Learning.digest('r558-simulator-source-v1')
   };
-  const populationContract = {
+  const domainContract = {
     schema: 'veyra.wpr.population_domain.r419.v1',
     populationId: 'engine_vs_defense_ai',
     matchMode: '1v1',
     sourceKind: 'engine_simulator',
     labelSource: 'engine_terminal_outcome',
     seedProtocol: 'deterministic_no_luck',
-    policyId: policyIdentity.id,
-    policyVersion: policyIdentity.version,
-    policyConfigSha256: policyIdentity.configSha256,
+    policyId: fixture.policy.id,
+    policyVersion: fixture.policy.version,
+    policyConfigSha256: fixture.policy.configSha256,
     simulatorVersion: simulatorIdentity.version,
     opponentPolicyId: opponentId,
     opponentPolicyVersion: 'opponent-v1',
-    opponentPolicyConfigSha256: sha256Hex({ opponentId }),
+    opponentPolicyConfigSha256: Learning.digest({ opponentId }),
     teammatePolicyId: null,
     teammatePolicyVersion: null,
     teammatePolicyConfigSha256: null,
@@ -76,162 +107,52 @@ function makeBundle(opponentId, coefficientScale = 1) {
     },
     startingAliveCounts: { ally: 1, enemy: 1 }
   };
-  const coefficients = [0.05 * coefficientScale, 2.2 * coefficientScale, -1.7 * coefficientScale];
-  const counts = {
-    totalRollouts: 200,
-    decisiveRollouts: 180,
-    drawRollouts: 20,
-    policySideWins: 90,
-    opponentSideWins: 90
-  };
-  const modelCore = {
-    policyId: policyIdentity.id,
-    policyVersion: policyIdentity.version,
-    policyConfigSha256: policyIdentity.configSha256,
-    simulatorVersion: simulatorIdentity.version,
-    rolloutFeatureProviderIdentity: provider,
-    rolloutFeatureProviderIdentitySha256: providerSha,
-    featureNames,
-    coefficients,
-    outcomeTarget: 'policy_side_win_conditional_on_non_draw',
-    drawTreatment: 'excluded_from_binary_fit_and_binary_metrics',
-    trainingOutcomeCounts: counts,
-    trainingDecisiveInitialStateClusterCount: clusters.length,
-    trainingDecisiveInitialStateClustersSha256: sha256Hex(clusters),
-    trainingDrawOnlyInitialStateClusterCount: 0,
-    trainingRowsSha256,
-    trainingInitialStateClusters: clusters,
-    trainingInitialStateHashes: hashes,
-    trainingRootIdentities: roots,
-    trainerOptions
-  };
-  const model = {
-    kind: 'engine_self_play_wpr',
-    version: 6,
-    policyId: policyIdentity.id,
-    policyVersion: policyIdentity.version,
-    policyConfigSha256: policyIdentity.configSha256,
-    simulatorVersion: simulatorIdentity.version,
-    rolloutFeatureProviderIdentity: provider,
-    rolloutFeatureProviderIdentitySha256: providerSha,
-    featureNames,
-    coefficients,
-    outcomeTarget: modelCore.outcomeTarget,
-    drawTreatment: modelCore.drawTreatment,
-    trainingOutcomeCounts: counts,
-    trainingDecisiveInitialStateClusterCount: clusters.length,
-    trainingDecisiveInitialStateClustersSha256: modelCore.trainingDecisiveInitialStateClustersSha256,
-    trainingDrawOnlyInitialStateClusterCount: 0,
-    trainingRolloutCount: counts.totalRollouts,
-    trainingRowsSha256,
-    trainingInitialStateClusters: clusters,
-    trainingInitialStateHashes: hashes,
-    trainingRootIdentities: roots,
-    trainerOptions,
-    modelSha256: sha256Hex(modelCore)
-  };
-
-  const foldCount = 2;
-  const orderedFoldKeys = clusters.map(cluster => ({
-    cluster,
-    key: Learning.digest({ schema: 'R369_WPR_CAL_FOLD', cluster })
-  })).sort((left, right) => left.key.localeCompare(right.key));
-  const foldByCluster = new Map();
-  orderedFoldKeys.forEach((row, index) => foldByCluster.set(row.cluster, index % foldCount));
-  const foldAssignments = clusters.map(cluster => ({ cluster, foldIndex: foldByCluster.get(cluster) }));
-  const evaluatorCore = {
-    schema: 'veyra.r369.wpr_calibration_evaluator_identity.v2',
-    id: 'engine_learning_pipeline.r369.cross_fitted_wpr_calibration',
-    version: 2,
-    implementationSha256: 'f'.repeat(64)
-  };
-  const evaluatorIdentity = {
-    ...evaluatorCore,
-    identitySha256: Learning.digest(evaluatorCore)
-  };
-  const modelBindingCore = {
-    schema: 'veyra.r369.wpr_calibration_model_binding.v1',
-    modelSha256: model.modelSha256,
-    trainingRowsSha256,
-    trainingInitialStateClusters: clusters,
-    trainingInitialStateHashes: hashes,
-    trainingRootIdentities: roots,
-    trainingRootIdentitiesSha256: Learning.digest(roots),
-    featureNames,
-    featureNamesSha256: Learning.digest(featureNames),
-    policyIdentity,
-    simulatorVersion: simulatorIdentity.version,
-    trainerOptions,
-    trainerOptionsSha256: Learning.digest(trainerOptions),
-    rolloutFeatureProviderIdentity: provider,
-    rolloutFeatureProviderIdentitySha256: providerSha,
-    foldCount,
-    foldAssignments,
-    foldAssignmentsSha256: Learning.digest(foldAssignments),
-    calibrationMethod: 'platt',
-    evaluatorIdentity
-  };
-  const calibration = {
-    version: 2,
-    kind: 'cluster_cross_fitted_platt',
-    coefficients: { intercept: 0.08, slope: 1.04 },
-    trainingClusters: clusters,
-    trainingInitialStateHashes: hashes,
-    trainingRootIdentities: roots,
-    outOfFoldCount: 100,
-    foldCount,
-    foldAssignments,
-    rolloutFeatureProviderIdentity: provider,
-    rolloutFeatureProviderIdentitySha256: providerSha,
-    modelBinding: {
-      ...modelBindingCore,
-      bindingSha256: Learning.digest(modelBindingCore)
-    }
-  };
-  calibration.calibrationSha256 = Learning.digest(calibration);
-  const populationContractSha256 = Learning.digest(populationContract);
-  const calibrationBindingCore = {
-    schema: 'veyra.wpr.population_calibration_binding.r419.v1',
-    modelSha256: model.modelSha256,
-    trainingRowsSha256,
-    featureNamesSha256: Learning.digest(featureNames),
-    populationContractSha256,
-    trainingInitialStateClusters: clusters,
-    calibrationSha256: calibration.calibrationSha256
-  };
-  const calibrationBinding = {
-    ...calibrationBindingCore,
-    calibration,
-    bindingSha256: Learning.digest(calibrationBindingCore)
-  };
-  const boundCore = {
-    schema: 'veyra.wpr.population_bound_model.r419.v1',
-    modelSha256: model.modelSha256,
-    trainingRowsSha256,
-    populationContract,
-    populationContractSha256,
-    trainingInitialStateClusters: clusters,
-    trainingInitialStateHashes: hashes,
-    calibrationBindingSha256: calibrationBinding.bindingSha256
-  };
-  const boundModel = {
-    ...boundCore,
-    calibrationBinding,
+  const validatedDomain = Population.validatePopulationDomain(domainContract);
+  const rows = fixture.rows.map(row => ({
+    ...row,
+    populationContractSha256: validatedDomain.sha256,
+    populationId: domainContract.populationId,
+    matchMode: domainContract.matchMode,
+    controllerCounts: domainContract.controllerCounts,
+    startingAliveCounts: domainContract.startingAliveCounts
+  }));
+  const model = Learning.trainWpr({
+    rollouts: rows,
+    featureNames: ['signal', 'rootOffset'],
+    policyId: fixture.policy.id,
+    policyVersion: fixture.policy.version,
+    policyConfigSha256: fixture.policy.configSha256,
+    epochs: 250,
+    learningRate: 0.05,
+    lambda: 0.01
+  });
+  const calibration = Population.fitWprPopulationCalibration({
     model,
-    bindingSha256: Learning.digest(boundCore)
-  };
+    trainingRollouts: rows,
+    domainContract,
+    method: 'platt',
+    trainingOptions: { epochs: 250, learningRate: 0.05, lambda: 0.01 }
+  });
+  const boundModel = Population.bindWprModelToPopulation({
+    model,
+    trainingRollouts: rows,
+    domainContract,
+    calibration
+  });
+  const featureProvider = observation => ({
+    signal: observation.signal,
+    rootOffset: observation.rootOffset
+  });
   return {
     id: 'bundle-' + opponentId,
     boundModel,
-    featureProviderIdentity: provider,
-    featureProviderIdentitySha256: providerSha,
-    featureProvider: observation => ({
-      ownHpFraction: observation.ownHpFraction,
-      opponentHpFraction: observation.opponentHpFraction
-    }),
+    featureProviderIdentity: fixture.providerIdentity,
+    featureProviderIdentitySha256: fixture.providerIdentitySha256,
+    featureProvider,
     simulatorIdentity
   };
 }
+
 const point = {
   schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
   actorId: 'own-actor',
@@ -248,13 +169,6 @@ const beliefProviderIdentity = {
   configSha256: '1'.repeat(64),
   sourceSha256: '2'.repeat(64)
 };
-const simulatorIdentity = {
-  schema: 'veyra.engine.simulator_identity.r558.v1',
-  id: 'maintained-engine-simulator',
-  version: 'simulator-v1',
-  configSha256: 'd'.repeat(64),
-  sourceSha256: 'e'.repeat(64)
-};
 const knownness = {
   schema: 'veyra.opponent_state.belief_knownness.r558.v1',
   status: 'latent',
@@ -265,21 +179,22 @@ const knownness = {
   summarySha256: sha256Hex({ known: 2, unknown: 1, latent: 1 })
 };
 const modelBundles = [
-  makeBundle('defense-policy-alpha', 1),
-  makeBundle('defense-policy-beta', 1.15)
+  makeBundle('defense-policy-alpha'),
+  makeBundle('defense-policy-beta')
 ];
+
 function buildCells() {
   const cells = [];
   const worlds = [
-    { id: 'state-world-a', ownHpFraction: 0.85, opponentHpFraction: 0.72 },
-    { id: 'state-world-b', ownHpFraction: 0.62, opponentHpFraction: 0.48 }
+    { id: 'state-world-a', signal: 0.82, rootOffset: -0.25, ownHp: 0.85, opponentHp: 0.72 },
+    { id: 'state-world-b', signal: -0.68, rootOffset: 0.25, ownHp: 0.62, opponentHp: 0.48 }
   ];
   for (const world of worlds) {
     for (const bundle of modelBundles) {
       const domain = bundle.boundModel.populationContract;
       cells.push({
         worldId: world.id,
-        worldStateSha256: sha256Hex({ world: world.id, ownHp: world.ownHpFraction, opponentHp: world.opponentHpFraction }),
+        worldStateSha256: sha256Hex({ world: world.id, ownHp: world.ownHp, opponentHp: world.opponentHp }),
         evidenceClass: 'simulator_assumption',
         evidenceRef: 'fixture://r558/' + world.id,
         evidenceSha256: sha256Hex({ evidence: world.id }),
@@ -294,13 +209,10 @@ function buildCells() {
           id: domain.opponentPolicyId, version: domain.opponentPolicyVersion,
           configSha256: domain.opponentPolicyConfigSha256
         },
-        simulatorIdentity,
+        simulatorIdentity: bundle.simulatorIdentity,
         modelBundleId: bundle.id,
         horizonPlies: 6,
-        observation: {
-          ownHpFraction: world.ownHpFraction,
-          opponentHpFraction: world.opponentHpFraction
-        },
+        observation: { signal: world.signal, rootOffset: world.rootOffset },
         populationContext: {
           controllerCounts: domain.controllerCounts,
           startingAliveCounts: domain.startingAliveCounts,
@@ -312,6 +224,7 @@ function buildCells() {
   }
   return cells;
 }
+
 function gridInput(overrides = {}) {
   const worldCells = buildCells();
   return {
@@ -327,18 +240,49 @@ function gridInput(overrides = {}) {
     ...overrides
   };
 }
+
 function evaluator() {
   return policyRuntime.createWprMultiWorldEvaluator({ modelBundles, maxCells: 16 });
 }
 
-test('R558 browser-runtime WPR evaluates the exact R419 v6 model/calibration identity per policy-world cell', () => {
+function resealBoundCalibration(boundModel) {
+  const calibrationBinding = boundModel.calibrationBinding;
+  const calibration = calibrationBinding.calibration;
+  const { calibrationSha256: ignored, ...calibrationBody } = calibration;
+  calibration.calibrationSha256 = Learning.digest(calibrationBody);
+  calibrationBinding.calibrationSha256 = calibration.calibrationSha256;
+  const calibrationCore = {
+    schema: calibrationBinding.schema,
+    modelSha256: calibrationBinding.modelSha256,
+    trainingRowsSha256: calibrationBinding.trainingRowsSha256,
+    featureNamesSha256: calibrationBinding.featureNamesSha256,
+    populationContractSha256: calibrationBinding.populationContractSha256,
+    trainingInitialStateClusters: calibrationBinding.trainingInitialStateClusters,
+    calibrationSha256: calibrationBinding.calibrationSha256
+  };
+  calibrationBinding.bindingSha256 = Learning.digest(calibrationCore);
+  boundModel.calibrationBindingSha256 = calibrationBinding.bindingSha256;
+  const boundCore = {
+    schema: boundModel.schema,
+    modelSha256: boundModel.modelSha256,
+    trainingRowsSha256: boundModel.trainingRowsSha256,
+    populationContract: boundModel.populationContract,
+    populationContractSha256: boundModel.populationContractSha256,
+    trainingInitialStateClusters: boundModel.trainingInitialStateClusters,
+    trainingInitialStateHashes: boundModel.trainingInitialStateHashes,
+    calibrationBindingSha256: calibrationBinding.bindingSha256
+  };
+  boundModel.bindingSha256 = Learning.digest(boundCore);
+  return boundModel;
+}
+
+test('R558 browser-runtime WPR evaluates real R369/R419-bound synthetic models per policy-world cell', () => {
   const result = evaluator().evaluateGrid(gridInput());
   assert.equal(result.schema, 'veyra.wpr.multi_world_conditional_inference.r558.v1');
   assert.equal(result.worldCount, 2);
   assert.equal(result.opponentPolicyCount, 2);
   assert.equal(result.enumeratedCellCount, 4);
-  assert.equal(result.worldInventoryComplete, false,
-    'a bounded latent-world inventory cannot be represented as exhaustive');
+  assert.equal(result.worldInventoryComplete, false);
   assert.equal(result.worldPolicyGridComplete, true);
   assert.equal(result.cells.every(row => Number.isFinite(row.conditionalProbability)
     && row.conditionalProbability >= 0 && row.conditionalProbability <= 1), true);
@@ -346,6 +290,7 @@ test('R558 browser-runtime WPR evaluates the exact R419 v6 model/calibration ide
     Math.min(...result.cells.map(row => row.conditionalProbability)));
   assert.equal(result.conditionalPredictionRange.maximum,
     Math.max(...result.cells.map(row => row.conditionalProbability)));
+  assert.equal(result.conditionalPredictionRange.span > 0, true);
   assert.equal(result.conditionalPredictionRange.worldLikelihoodsAssigned, false);
   assert.equal(result.conditionalPredictionRange.opponentPolicyLikelihoodsAssigned, false);
   assert.equal(result.conditionalPredictionRange.weightedExpectationComputed, false);
@@ -354,6 +299,8 @@ test('R558 browser-runtime WPR evaluates the exact R419 v6 model/calibration ide
   assert.equal(result.untouchedPartitionsAccessed, false);
   assert.equal(result.liveSubmissionAuthorized, false);
   assert.equal(Object.hasOwn(result, 'overallWinProbability'), false);
+  process.stdout.write('R558 R369 evaluator implementation SHA-256: '
+    + modelBundles[0].boundModel.calibrationBinding.calibration.modelBinding.evaluatorIdentity.implementationSha256 + '\n');
 });
 
 test('R558 WPR rejects a changed decision cutoff or root identity', () => {
@@ -381,7 +328,7 @@ test('R558 WPR rejects a wrong policy, simulator or population binding for a wor
   const wrongSimulator = gridInput();
   wrongSimulator.worldCells[0] = {
     ...wrongSimulator.worldCells[0],
-    simulatorIdentity: { ...simulatorIdentity, configSha256: '9'.repeat(64) }
+    simulatorIdentity: { ...wrongSimulator.worldCells[0].simulatorIdentity, configSha256: '9'.repeat(64) }
   };
   assert.throws(() => evaluator().evaluateGrid(wrongSimulator),
     error => error.code === 'WPR_MULTI_WORLD_POLICY_SIMULATOR_MISMATCH');
@@ -418,10 +365,7 @@ test('R558 WPR requires exact state-world x opponent-policy coverage and consist
 test('R558 WPR rejects tampered calibration/model/provider identities before inference', () => {
   const tampered = structuredClone(modelBundles[0].boundModel);
   tampered.calibrationBinding.calibration.coefficients.intercept += 0.1;
-  const badBundle = {
-    ...modelBundles[0],
-    boundModel: tampered
-  };
+  const badBundle = { ...modelBundles[0], boundModel: tampered };
   assert.throws(() => policyRuntime.createWprMultiWorldEvaluator({
     modelBundles: [badBundle, modelBundles[1]]
   }), error => error.code === 'WPR_MULTI_WORLD_CALIBRATION_INVALID');
@@ -432,6 +376,19 @@ test('R558 WPR rejects tampered calibration/model/provider identities before inf
   assert.throws(() => policyRuntime.createWprMultiWorldEvaluator({
     modelBundles: [wrongProvider, modelBundles[1]]
   }), error => error.code === 'WPR_MULTI_WORLD_FEATURE_PROVIDER_MISMATCH');
+});
+
+test('R558 WPR rejects a calibration whose top-level fold assignments diverge from its signed model binding', () => {
+  const tampered = structuredClone(modelBundles[0].boundModel);
+  const calibration = tampered.calibrationBinding.calibration;
+  calibration.foldAssignments = calibration.foldAssignments.map((row, index) => ({
+    cluster: row.cluster,
+    foldIndex: (row.foldIndex + 1) % calibration.foldCount
+  }));
+  const resealed = resealBoundCalibration(tampered);
+  assert.throws(() => policyRuntime.createWprMultiWorldEvaluator({
+    modelBundles: [{ ...modelBundles[0], boundModel: resealed }, modelBundles[1]]
+  }), error => error.code === 'WPR_MULTI_WORLD_CALIBRATION_BINDING_MISMATCH');
 });
 
 test('R558 WPR rejects incomplete/malformed belief knownness and unknown cell fields', () => {
@@ -454,4 +411,4 @@ test('R558 WPR does not accept a claimed exhaustive hidden-state inventory witho
     /worldInventory must declare false or include an exact completeness receipt/);
 });
 
-console.log('R558 WPR multi-world inference contract passed; synthetic model/calibration fixtures are not training or qualification evidence.');
+console.log('R558 WPR multi-world inference contract passed; fixtures are synthetic and are not training, calibration-quality or qualification evidence.');
