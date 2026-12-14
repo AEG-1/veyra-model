@@ -95,15 +95,6 @@ function createTestLocalLegalActionsProvider() {
   assert.ok(declaredSkillNames.includes(rootSkill));
   assert.ok(declaredSkillNames.includes(opponentSkill));
 
-  const excludedSkills = declaredSkillNames
-    .filter(skillName => ![rootSkill, opponentSkill].includes(skillName))
-    .map(skillName => ({
-      skillName,
-      status: 'excluded',
-      reasonCode: 'test_fixture_inventory_exclusion',
-      reason: 'This fixture declares Slash for the controlled root actor and Judgment Bash for simulated opponent responses.',
-      evidence: FIXTURE_EVIDENCE
-    }));
   const excludedNativeActions = declaredNativeActionNames.map(skillName => ({
     skillName,
     status: 'excluded',
@@ -134,6 +125,15 @@ function createTestLocalLegalActionsProvider() {
     // the simulated foe self:1 the same declared Judgment Bash slot used by
     // the R378 target-policy fixture. Other actors share that response slot.
     const actionSkill = String(currentActorId) === actorId ? rootSkill : opponentSkill;
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => skillName !== actionSkill)
+      .map(skillName => ({
+        skillName,
+        status: 'excluded',
+        reasonCode: 'test_fixture_inventory_exclusion',
+        reason: 'This actor fixture exposes only its selected synthetic attack slot.',
+        evidence: FIXTURE_EVIDENCE
+      }));
     const actions = eligibleTargetIds.map(targetId => ({
       actionId: 'r824-test-only:' + context.scenarioId + ':' + currentActorId + ':' + targetId,
       actorId: String(currentActorId),
@@ -151,7 +151,7 @@ function createTestLocalLegalActionsProvider() {
         eligibleTargetIds,
         excludedUnits,
         declaredSkillNames,
-        skillNames: [rootSkill, opponentSkill],
+        skillNames: [actionSkill],
         excludedSkills: structuredClone(excludedSkills),
         unresolvedSkills: [],
         declaredNativeActionNames,
