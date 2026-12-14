@@ -596,8 +596,8 @@
       "id": "training/wpr/candidate_continuation_feature_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 20190,
-      "sha256": "384f2d840602f19f291e43fe294a4d0dfd596d3cf55866702617c8662806ba14",
+      "bytes": 28421,
+      "sha256": "8838270d947bc43068ac953d1daf0fab81351b342c50319d97bc8dc4383f30e5",
       "added": true
     },
     {
