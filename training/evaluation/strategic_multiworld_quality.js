@@ -221,22 +221,40 @@ function rankUtilities(values) {
   return { ordered, ranks };
 }
 
-function ndcgAtK(predictedValues, referenceValues, requestedK) {
-  const candidateCount = predictedValues.length;
+function prepareReferenceRanking(referenceValues, requestedK) {
+  const candidateCount = referenceValues.length;
   const effectiveK = Math.min(requestedK, candidateCount);
-  const predicted = rankUtilities(predictedValues);
   const reference = rankUtilities(referenceValues);
   const relevance = reference.ranks.map(rank => candidateCount === 1
     ? 1 : (candidateCount - rank) / (candidateCount - 1));
   const gain = index => (Math.pow(2, relevance[index]) - 1);
   const discount = position => Math.log2(position + 2);
+  let idealDiscountedGain = 0;
+  for (let position = 0; position < effectiveK; position += 1) {
+    idealDiscountedGain += gain(reference.ordered[position]) / discount(position);
+  }
+  return { ordered: reference.ordered, relevance, idealDiscountedGain, effectiveK };
+}
+
+function ndcgAtK(predictedValues, referenceRanking, requestedK) {
+  const candidateCount = predictedValues.length;
+  const effectiveK = Math.min(requestedK, candidateCount);
+  if (!isRecord(referenceRanking) || referenceRanking.ordered.length !== candidateCount
+      || referenceRanking.effectiveK !== effectiveK) {
+    fail('precomputed independent reference ranking must match the exact candidate set and NDCG cutoff');
+  }
+  const predicted = rankUtilities(predictedValues);
+  const gain = index => (Math.pow(2, referenceRanking.relevance[index]) - 1);
+  const discount = position => Math.log2(position + 2);
   let dcg = 0;
-  let idcg = 0;
   for (let position = 0; position < effectiveK; position += 1) {
     dcg += gain(predicted.ordered[position]) / discount(position);
-    idcg += gain(reference.ordered[position]) / discount(position);
   }
-  return { ndcg: idcg === 0 ? 1 : dcg / idcg, effectiveK };
+  return {
+    ndcg: referenceRanking.idealDiscountedGain === 0
+      ? 1 : dcg / referenceRanking.idealDiscountedGain,
+    effectiveK
+  };
 }
 
 function quantileNearestRank(values, fraction) {
@@ -405,7 +423,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
   const {
     decisionPoint, candidateCount, cells, cellsByKey, referenceCellsByKey,
     plannerUtilityEvaluatorIdentity, referenceEvaluatorIdentity, horizonPlies,
-    requestedK, plannerQualityByKey
+    requestedK, plannerQualityByKey, referenceRankingsByKey
   } = context;
   if (!Array.isArray(comparisonEvaluations) || comparisonEvaluations.length < 2) {
     fail('comparisonEvaluations must explicitly include at least one baseline and one ablation');
@@ -531,7 +549,7 @@ function evaluateComparisonEvaluations(comparisonEvaluations, context) {
 
       const referenceUtilities = referenceCell.candidateReferences.map(row => row.utility);
       const comparisonScores = cell.candidateScores.map(row => row.score);
-      const ranking = ndcgAtK(comparisonScores, referenceUtilities, requestedK);
+      const ranking = ndcgAtK(comparisonScores, referenceRankingsByKey.get(key), requestedK);
       const topScore = Math.max(...comparisonScores);
       const topCandidates = comparisonScores
         .map((score, candidateIndex) => score === topScore ? candidateIndex : -1)
@@ -885,6 +903,13 @@ function evaluateStrategicMultiWorldQuality({
       || [...cellsByKey.keys()].some(key => !referenceCellsByKey.has(key))) {
     fail('independent references must cover every planner world-policy cell exactly once');
   }
+  // Reference ranks and ideal DCG are invariant for a cell. Compute them once
+  // and share the prepared ranking across the planner, baseline and ablations.
+  const referenceRankingsByKey = new Map();
+  for (const [key, referenceCell] of referenceCellsByKey) {
+    referenceRankingsByKey.set(key, prepareReferenceRanking(
+      referenceCell.candidateReferences.map(row => row.utility), requestedK));
+  }
 
   const perCell = [];
   const normalizedRegrets = [];
@@ -897,7 +922,7 @@ function evaluateStrategicMultiWorldQuality({
     const referenceCell = referenceCellsByKey.get(cell.cellKey);
     const plannerUtilities = cell.outcomes.map(row => row.utility);
     const referenceUtilities = referenceCell.candidateReferences.map(row => row.utility);
-    const ranking = ndcgAtK(plannerUtilities, referenceUtilities, requestedK);
+    const ranking = ndcgAtK(plannerUtilities, referenceRankingsByKey.get(cell.cellKey), requestedK);
     let chosenRegret = null;
     let chosenRisk = null;
     let chosenCriticalFailure = null;
@@ -945,7 +970,8 @@ function evaluateStrategicMultiWorldQuality({
     referenceEvaluatorIdentity,
     horizonPlies,
     requestedK,
-    plannerQualityByKey
+    plannerQualityByKey,
+    referenceRankingsByKey
   });
   const ndcgValues = perCell.map(row => row.ndcgAtK);
   const chosenStatus = selectedCandidateHandle === null ? 'withheld_robust_tie' : 'evaluated_robust_choice';
