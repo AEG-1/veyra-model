@@ -1455,14 +1455,14 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
   // diagnostic-only, not a complete decision set. Match the stricter
   // forValueObservation() completeActionSet contract: partial materialization
   // remains unresolved at the one-turn boundary.
-  const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates']);
+  const resolvedDispositionStatuses = new Set(['excluded', 'legal_candidates', 'legal_candidates_outcome_unresolved']);
   const partialCandidateSkillNames = runtimeDispositions
     .filter(row => row && ['partial_candidates', 'partial_action_candidates'].includes(row.status))
     .map(row => String(row.skillName ?? ''));
   const unresolvedDispositions = runtimeDispositions
     .filter(row => !row || !resolvedDispositionStatuses.has(row.status));
   const malformedTargetCoverage = runtimeDispositions.filter(row => {
-    if (!row || !['legal_candidates', 'partial_candidates'].includes(row.status)) return false;
+    if (!row || !['legal_candidates', 'legal_candidates_outcome_unresolved', 'partial_candidates'].includes(row.status)) return false;
     const coverage = row.targetCoverage;
     if (!coverage || !Array.isArray(coverage.evaluatedUnitIds)
         || !Array.isArray(coverage.eligibleUnitIds) || !Array.isArray(coverage.excludedUnits)) return true;
@@ -1538,7 +1538,7 @@ function summarizeCompleteCandidateSetCoverage(legalActions, metadata) {
   const dispositionByName = new Map(dispositions.map(row => [String(row?.skillName ?? ''), row]));
   const inventoryRows = skillNames.map(name => dispositionByName.get(String(name)));
   if (inventoryRows.some(row => !row)) return null;
-  const legalRows = inventoryRows.filter(row => row?.status === 'legal_candidates');
+  const legalRows = inventoryRows.filter(row => ['legal_candidates', 'legal_candidates_outcome_unresolved'].includes(row?.status));
   const excludedRows = inventoryRows.filter(row => row?.status === 'excluded');
   if (legalRows.length + excludedRows.length !== inventoryRows.length || legalRows.length === 0) return null;
 
