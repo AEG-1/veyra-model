@@ -47,25 +47,48 @@ function nonEmpty(value, path) {
   return String(value);
 }
 
-// Preserve own data-property status counters for the native Engine baseline.
-// Never invoke an accessor, and distinguish inherited/accessor values from
-// genuinely absent JSON fields so a hypothesis cannot overwrite them.
-function inspectOwnStatusSourceField(source, field, path) {
+// Inspect inherited fields without invoking Proxy [[Has]] traps or getters.
+// Prototype traversal is bounded because a Proxy may return fresh prototypes
+// indefinitely. Reflection failures remain symbolic and never expose thrown data.
+function inspectInheritedClientStateField(record, field) {
+  let prototype;
   try {
-    const descriptor = Object.getOwnPropertyDescriptor(source, field);
-    if (!descriptor) {
-      return {
-        state: field in source ? 'inherited' : 'absent',
-        hasOwnDataValue: false,
-        value: undefined
-      };
+    prototype = Object.getPrototypeOf(record);
+  } catch (_) {
+    return { state: 'invalid', reason: 'reflection_error' };
+  }
+  const seen = new Set([record]);
+  let depth = 0;
+  while (prototype !== null) {
+    if (seen.has(prototype)) return { state: 'invalid', reason: 'prototype_cycle' };
+    if (depth >= 128) return { state: 'invalid', reason: 'prototype_depth_limit' };
+    seen.add(prototype);
+    depth += 1;
+
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_) {
+      return { state: 'invalid', reason: 'reflection_error' };
     }
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      return { state: 'accessor', hasOwnDataValue: false, value: undefined };
+    if (descriptor) return { state: 'inherited' };
+
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_) {
+      return { state: 'invalid', reason: 'reflection_error' };
     }
-    const value = descriptor.value;
-    const state = classifySourceFieldState({ [field]: value }, field);
-    return { state, hasOwnDataValue: true, value };
+  }
+  return { state: 'absent' };
+}
+
+// Preserve own data-property status counters for the native Engine baseline.
+// Never invoke an accessor or Proxy [[Has]] trap, and distinguish inherited,
+// accessor and genuinely absent JSON fields so a hypothesis cannot overwrite them.
+function inspectOwnStatusSourceField(source, field, path) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, field);
   } catch (_) {
     fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
       path + '.' + field + ' could not be inspected', {
@@ -73,6 +96,36 @@ function inspectOwnStatusSourceField(source, field, path) {
         valueType: 'reflection_error'
       });
   }
+  if (!descriptor) {
+    const inherited = inspectInheritedClientStateField(source, field);
+    if (inherited.state === 'invalid') {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + '.' + field + ' could not be inspected', {
+          path: path + '.' + field,
+          valueType: inherited.reason
+        });
+    }
+    return {
+      state: inherited.state === 'inherited' ? 'inherited' : 'absent',
+      hasOwnDataValue: false,
+      value: undefined
+    };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor', hasOwnDataValue: false, value: undefined };
+  }
+  const value = descriptor.value;
+  let state;
+  try {
+    state = classifySourceFieldState({ [field]: value }, field);
+  } catch (_) {
+    fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+      path + '.' + field + ' could not be inspected', {
+        path: path + '.' + field,
+        valueType: 'reflection_error'
+      });
+  }
+  return { state, hasOwnDataValue: true, value };
 }
 
 function requireBoolean(value, path) {
@@ -131,53 +184,19 @@ function readOwnClientStateField(record, field, path) {
       path + ' descriptor could not be inspected', { path, valueType: 'reflection_error' });
   }
   if (!descriptor) {
-    let prototype;
-    try {
-      prototype = Object.getPrototypeOf(record);
-    } catch {
-      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-        path + ' prototype chain could not be inspected',
-        { path, valueType: 'reflection_error' });
+    const inherited = inspectInheritedClientStateField(record, field);
+    if (inherited.state === 'invalid') {
+      const message = inherited.reason === 'prototype_cycle'
+        ? path + ' prototype chain contains a cycle'
+        : inherited.reason === 'prototype_depth_limit'
+          ? path + ' prototype chain exceeds the inspection limit'
+          : path + ' prototype chain could not be inspected';
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID', message,
+        { path, valueType: inherited.reason });
     }
-    // Proxy getPrototypeOf traps may return a cycle (including the
-    // original Proxy itself) even when the target is otherwise extensible.
-    // Bound both identity traversal and depth so a malformed source cannot
-    // hang response normalization.
-    const seenPrototypes = new Set([record]);
-    let prototypeDepth = 0;
-    while (prototype !== null) {
-      if (seenPrototypes.has(prototype)) {
-        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-          path + ' prototype chain contains a cycle',
-          { path, valueType: 'prototype_cycle' });
-      }
-      if (prototypeDepth >= 128) {
-        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-          path + ' prototype chain exceeds the inspection limit',
-          { path, valueType: 'prototype_depth_limit' });
-      }
-      seenPrototypes.add(prototype);
-      prototypeDepth += 1;
-
-      let inherited;
-      try {
-        inherited = Object.getOwnPropertyDescriptor(prototype, field);
-      } catch {
-        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-          path + ' prototype descriptor could not be inspected',
-          { path, valueType: 'reflection_error' });
-      }
-      if (inherited) {
-        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-          path + ' must not be inherited', { path, valueType: 'inherited' });
-      }
-      try {
-        prototype = Object.getPrototypeOf(prototype);
-      } catch {
-        fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
-          path + ' prototype chain could not be inspected',
-          { path, valueType: 'reflection_error' });
-      }
+    if (inherited.state === 'inherited') {
+      fail('GAME_CLIENT_UNIT_SOURCE_FIELD_INVALID',
+        path + ' must not be inherited', { path, valueType: 'inherited' });
     }
     return { present: false, value: undefined };
   }
@@ -394,9 +413,24 @@ function asClientNumber(value, fallback, path, integer = false) {
 
 function readOwnSkillDataField(source, field, index) {
   const fieldPath = `me.skills[${index}].${field}`;
-  const descriptor = Object.getOwnPropertyDescriptor(source, field);
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, field);
+  } catch (_) {
+    fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+      `${fieldPath} descriptor could not be inspected`, {
+        path: fieldPath, present: false, valueType: 'reflection_error'
+      });
+  }
   if (!descriptor) {
-    if (field in source) {
+    const inherited = inspectInheritedClientStateField(source, field);
+    if (inherited.state === 'invalid') {
+      fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
+        `${fieldPath} prototype chain could not be inspected`, {
+          path: fieldPath, present: false, valueType: inherited.reason
+        });
+    }
+    if (inherited.state === 'inherited') {
       fail('GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID',
         `${fieldPath} must not be inherited from the skill descriptor prototype`, {
           path: fieldPath, present: false, valueType: 'inherited'
@@ -554,11 +588,29 @@ function resolveGameClientMatchIdentity(payload, {
 function resolveGameClientSkillTargetType(skill, skillPath = 'me.skills[]') {
   objectAt(skill, skillPath);
   const targetPath = skillPath + '.target';
-  const descriptor = Object.getOwnPropertyDescriptor(skill, 'target');
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(skill, 'target');
+  } catch (_) {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' descriptor could not be inspected', {
+      path: targetPath,
+      present: false,
+      valueType: 'reflection_error'
+    });
+  }
   const hasOwnTarget = Boolean(descriptor);
   const hasOwnDataTarget = hasOwnTarget
     && Object.prototype.hasOwnProperty.call(descriptor, 'value');
-  const hasInheritedTarget = !hasOwnTarget && 'target' in skill;
+  const inheritedTarget = hasOwnTarget
+    ? { state: 'absent' } : inspectInheritedClientStateField(skill, 'target');
+  if (inheritedTarget.state === 'invalid') {
+    fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' prototype chain could not be inspected', {
+      path: targetPath,
+      present: false,
+      valueType: inheritedTarget.reason
+    });
+  }
+  const hasInheritedTarget = !hasOwnTarget && inheritedTarget.state === 'inherited';
   if (hasInheritedTarget) {
     fail('GAME_CLIENT_SKILL_TARGET_INVALID', targetPath + ' must not be inherited', {
       path: targetPath,
