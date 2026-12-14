@@ -1,0 +1,294 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+global.__nativeRequire = require;
+global.__require = moduleId => require(path.resolve(__dirname, '..', moduleId));
+
+const Effects = require('../src/core/effects.js');
+const LiveHypothesis = require('../src/strategy/live_hypothesis_decision.js');
+const StrategicPolicy = require('../src/strategy/strategic_policy.js');
+const PartyAp = require('../src/strategy/party_ap_reapplication_hypothesis_provider.js');
+
+const sourceCursor = {
+  sinceLogId: 40,
+  lastLogId: 41,
+  status: 'contiguous_response_batch_only'
+};
+
+function makeUnit(id, side, options = {}) {
+  const party = options.partyArmorPenBuff ?? 0;
+  return {
+    id,
+    side,
+    class: side === 'ally' ? 'Cleric' : 'Warrior',
+    position: Number(id.slice(-1)),
+    alive: true,
+    hp: 100,
+    maxHP: 100,
+    shield: 0,
+    resource: options.resource ?? 0,
+    resourceMax: 100,
+    tokens: options.tokens ?? 0,
+    tokensMax: 100,
+    armorPenBuff: options.armorPenBuff ?? party,
+    partyArmorPenBuff: party,
+    partyArmorPenTurns: options.partyArmorPenTurns ?? 0,
+    partyArmorPenApplierId: options.partyArmorPenApplierId ?? null,
+    partyArmorPenSkipNextOwnerEnd: options.partyArmorPenSkipNextOwnerEnd ?? false,
+    poisonTurns: 0,
+    bleedStacks: 0,
+    bleedTurns: 0,
+    burnTurns: 0,
+    stunTurns: 0,
+    debuffCount: 0,
+    frostfireEffects: [],
+    dotOwnerStartTicksApplied: false,
+    effects: [],
+    debuffs: [],
+    targetMarks: []
+  };
+}
+
+function makeBaseline() {
+  return [
+    makeUnit('ally-1', 'ally', {
+      armorPenBuff: 0.25,
+      partyArmorPenBuff: 0.10,
+      partyArmorPenTurns: 1,
+      partyArmorPenApplierId: 'ally-1',
+      partyArmorPenSkipNextOwnerEnd: false
+    }),
+    makeUnit('ally-2', 'ally', { resource: 0, tokens: 3, armorPenBuff: 0.15 }),
+    makeUnit('ally-3', 'ally', { armorPenBuff: 0.15 }),
+    makeUnit('ally-4', 'ally', { armorPenBuff: 0.15 }),
+    makeUnit('ally-5', 'ally', { armorPenBuff: 0.15 }),
+    makeUnit('enemy-1', 'enemy'),
+    makeUnit('enemy-2', 'enemy'),
+    makeUnit('enemy-3', 'enemy'),
+    makeUnit('enemy-4', 'enemy'),
+    makeUnit('enemy-5', 'enemy')
+  ];
+}
+
+function makeLegalAction() {
+  return {
+    actionId: 'sanctified-breach',
+    actorId: 'ally-2',
+    skill: { name: 'Sanctified Breach', kind: 'support' },
+    kind: 'support',
+    targetId: null,
+    targetIds: [],
+    targetCount: 5,
+    turnBonus: 1,
+    resourceTransition: {
+      gain: 25,
+      max: 100,
+      consumeAtMax: false,
+      gainOnlyIfAlive: true
+    },
+    tokenTransition: {
+      cost: 3,
+      gain: 0,
+      max: 100,
+      costPhase: 'before_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    }
+  };
+}
+
+const baseline = makeBaseline();
+const set = PartyAp.buildPartyApReapplicationHypothesisSet({
+  matchId: 818,
+  turnNo: 2,
+  actorId: 'ally-2',
+  baselineState: baseline,
+  sourceCursor
+});
+assert.equal(set.schema, 'veyra.live_mechanics_hypothesis_set.v1');
+assert.equal(set.hiddenStateSet.complete, false);
+assert.equal(set.hiddenStateSet.probabilitiesAssigned, false);
+assert.equal(set.coverage.hypothesisGroupCount, 1);
+assert.equal(set.coverage.generatedScenarioCount, 4);
+assert.equal(set.coverage.truncated, false);
+assert.equal(set.coverage.probabilitiesAssigned, false);
+assert.deepEqual(set.scenarios.map(row => row.hypothesisTrace[0].optionId), [
+  'reject-reapplication',
+  'refresh-preserve-source',
+  'replace-latest',
+  'additive-refresh-latest'
+]);
+assert.equal(baseline[0].partyArmorPenBuff, 0.10,
+  'building hypotheses must not mutate the observed baseline');
+assert.equal(baseline[1].resource, 0);
+
+const legalAction = makeLegalAction();
+const scenariosByPolicy = new Map();
+let scorerCalls = 0;
+const analysis = LiveHypothesis.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet: set,
+  actorId: 'ally-2',
+  legalActions: [legalAction],
+  scoreScenario({ scenario, legalActions }) {
+    scorerCalls += 1;
+    assert.equal(legalActions.length, 1);
+    assert.equal(legalActions[0], legalAction,
+      'every hypothesis receives the exact caller-supplied candidate object');
+    const policy = LiveHypothesis.resolveTrustedHypothesisScenarioPartyApReapplicationPolicy(scenario);
+    assert.ok(PartyAp.PARTY_AP_REAPPLICATION_POLICIES.includes(policy));
+    scenariosByPolicy.set(policy, scenario);
+    return {
+      rankedActions: legalActions.map(action => ({ action, decisionScore: 0.5 }))
+    };
+  }
+});
+assert.equal(scorerCalls, 4);
+assert.equal(analysis.worldCount, 4);
+assert.equal(analysis.candidateSetUnchangedAcrossWorlds, true);
+assert.equal(analysis.liveSubmissionAuthorized, false);
+assert.equal(scenariosByPolicy.size, 4);
+
+const expectedPolicies = {
+  reject_reapplication: {
+    partyBuff: 0.10,
+    armorBuff: 0.25,
+    applierId: 'ally-1',
+    skip: false,
+    disposition: 'reapplication_rejected'
+  },
+  refresh_preserve_source: {
+    partyBuff: 0.10,
+    armorBuff: 0.25,
+    applierId: 'ally-1',
+    skip: false,
+    disposition: 'reapplication_applied'
+  },
+  replace_latest: {
+    partyBuff: 0.10,
+    armorBuff: 0.25,
+    applierId: 'ally-2',
+    skip: false,
+    disposition: 'reapplication_applied'
+  },
+  additive_refresh_latest: {
+    partyBuff: 0.20,
+    armorBuff: 0.35,
+    applierId: 'ally-2',
+    skip: false,
+    disposition: 'reapplication_applied'
+  }
+};
+
+for (const [policy, expected] of Object.entries(expectedPolicies)) {
+  const scenario = scenariosByPolicy.get(policy);
+  assert.ok(scenario, 'the scorer must issue a capability for ' + policy);
+  const resolver = PartyAp.createPartyApReapplicationActionResolver(scenario);
+  const state = structuredClone(baseline);
+  const actor = state.find(unit => unit.id === 'ally-2');
+  const action = makeLegalAction();
+  const result = resolver({
+    state,
+    actor,
+    action,
+    partyApReapplicationPolicy: policy
+  });
+
+  assert.equal(result.afterState, state);
+  assert.equal(result.events[0].policy, policy);
+  assert.equal(result.events[0].effectDisposition, expected.disposition);
+  assert.equal(actor.resource, 25,
+    'the explicitly declared +25 resource transition remains separate from the effect hypothesis');
+  assert.equal(actor.tokens, 3,
+    'the resolver does not spend action tokens; the maintained strategy token ledger owns that transition');
+
+  const activeRecipient = state.find(unit => unit.id === 'ally-1');
+  assert.equal(activeRecipient.partyArmorPenBuff, expected.partyBuff);
+  assert.equal(activeRecipient.armorPenBuff, expected.armorBuff);
+  assert.equal(activeRecipient.partyArmorPenTurns, 1);
+  assert.equal(activeRecipient.partyArmorPenApplierId, expected.applierId);
+  assert.equal(activeRecipient.partyArmorPenSkipNextOwnerEnd, expected.skip);
+
+  for (const id of ['ally-2', 'ally-3', 'ally-4', 'ally-5']) {
+    const recipient = state.find(unit => unit.id === id);
+    assert.equal(recipient.partyArmorPenBuff, 0.10);
+    assert.equal(recipient.armorPenBuff, 0.25);
+    assert.equal(recipient.partyArmorPenTurns, 1);
+    assert.equal(recipient.partyArmorPenApplierId, 'ally-2');
+    assert.equal(recipient.partyArmorPenSkipNextOwnerEnd, id === 'ally-2');
+  }
+
+  // The production strategy wrapper must pass only the policy issued for this
+  // exact scenario into the caller's resolver; it must not add/replace any legal
+  // action candidates or require the resolver to accept caller-authored policy.
+  const strategicState = { combatants: structuredClone(baseline) };
+  const decision = StrategicPolicy.chooseStrategicMove({
+    state: strategicState,
+    actorId: 'ally-2',
+    legalActions: [makeLegalAction()],
+    actionResolvers: { 'Sanctified Breach': resolver },
+    hypothesisScenario: scenario,
+    luckSamples: 0
+  });
+  assert.equal(decision.rankedActions.length, 1);
+  assert.equal(decision.chosenAction.actionId, 'sanctified-breach');
+  assert.equal(decision.rankedActions[0].deterministic.stateDelta.resolverEvents[0].policy, policy);
+  assert.equal(decision.rankedActions[0].deterministic.tokenTransition.after, 0);
+  assert.equal(decision.rankedActions[0].deterministic.actorHpDelta, 0);
+}
+
+const defaultState = structuredClone(baseline.slice(0, 5));
+const defaultBefore = JSON.stringify(defaultState);
+assert.throws(
+  () => Effects.partyArmorPenetration(defaultState, 0.10, 1, { appliedById: 'ally-2' }),
+  error => error && error.code === 'STRATEGY_PARTY_AP_STACKING_UNRESOLVED'
+);
+assert.equal(JSON.stringify(defaultState), defaultBefore,
+  'the ordinary effect helper remains fail-closed and atomic without a hypothesis policy');
+
+const invalidState = structuredClone(baseline.slice(0, 5));
+const invalidBefore = JSON.stringify(invalidState);
+assert.throws(
+  () => Effects.partyArmorPenetration(invalidState, 0.10, 1, {
+    appliedById: 'ally-2',
+    reapplicationPolicy: 'caller_selected_policy'
+  }),
+  error => error && error.code === 'STRATEGY_PARTY_AP_REAPPLICATION_POLICY_INVALID'
+);
+assert.equal(JSON.stringify(invalidState), invalidBefore);
+
+const incompleteBaseline = structuredClone(baseline);
+delete incompleteBaseline[2].partyArmorPenApplierId;
+assert.throws(
+  () => PartyAp.validateReapplicationBaseline(incompleteBaseline, 'ally-2'),
+  /partyArmorPenApplierId must be an own data property/
+);
+
+assert.throws(
+  () => PartyAp.createPartyApReapplicationActionResolver({
+    hypothesisTrace: [{
+      engineAssumptions: { partyApReapplicationPolicy: 'replace_latest' },
+      evidenceClass: 'simulator_assumption'
+    }]
+  }),
+  /exact scenario issued by the maintained live hypothesis scorer/
+);
+
+const malformedAction = {
+  ...makeLegalAction(),
+  targetCount: 4
+};
+const validScenario = scenariosByPolicy.get('replace_latest');
+const validResolver = PartyAp.createPartyApReapplicationActionResolver(validScenario);
+assert.throws(
+  () => validResolver({
+    state: structuredClone(baseline),
+    actor: structuredClone(baseline[1]),
+    action: malformedAction,
+    partyApReapplicationPolicy: 'replace_latest'
+  }),
+  /un-targeted five-recipient partition/
+);
+
+console.log('Party AP reapplication hypothesis contract passed (4 unweighted worlds, same candidate, explicit resource/token transitions, fail-closed default).');
