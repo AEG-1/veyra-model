@@ -75,6 +75,30 @@ assert.equal(selected.outcomeCounts.policySideWins, 20);
 assert.equal(selected.outcomeCounts.opponentSideWins, 5);
 assert.ok(selected.candidateScores[0].weightedLogLoss < selected.candidateScores[1].weightedLogLoss);
 
+const changedDrawFeatures = rows.map(row => row.terminalOutcome === 'draw'
+  ? { ...row, features: { signal: 999999 } } : row);
+const drawExcluded = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: changedDrawFeatures,
+  featureNames
+});
+assert.deepEqual(drawExcluded.candidateScores, selected.candidateScores,
+  'draw feature values are retained in row provenance but excluded from binary log-loss');
+
+const fourClusterRows = rows.map((row, index) => ({
+  ...row,
+  sourceMatchClusterId: clusterIds[index % 4]
+}));
+assert.equal(fourClusterRows.filter(row => row.terminalOutcome !== 'draw').length, 25);
+assert.equal(new Set(fourClusterRows.filter(row => row.terminalOutcome !== 'draw')
+  .map(row => row.sourceMatchClusterId)).size, 4);
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits,
+  selectionRows: fourClusterRows,
+  featureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
+'five independent decisive source matches are required even when the row floor is met');
+
 const reversed = ContinuationModel.selectCandidateContinuationTrainer({
   candidateFits: candidateFits.slice().reverse(),
   selectionRows: rows.slice().reverse(),
