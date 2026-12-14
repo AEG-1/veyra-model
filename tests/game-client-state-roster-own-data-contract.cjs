@@ -1105,4 +1105,110 @@ for (const [field, inheritedValue] of [
   assert.equal(thrownCodeReads, 0);
 }
 
+// Optional prior-Revive shield state is captured from the exact response
+// through own data descriptors. It is not synthesized when absent, inherited
+// or accessor-backed, and malformed values retain their source classification.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.reviveShieldAmount = 0;
+  enemyRow.reviveShieldTurns = 2;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'number_zero');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_positive');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.reviveShieldAmount, 0);
+  assert.equal(nativeEnemy.reviveShieldTurns, 2);
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
+}
+
+// Omission and inherited properties remain distinguishable. The native bridge
+// never copies inherited values or turns an absent shield clock into zero.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(enemyRow));
+  Object.defineProperties(inheritedPrototype, {
+    reviveShieldAmount: { configurable: true, enumerable: true, value: 0 },
+    reviveShieldTurns: { configurable: true, enumerable: true, value: 2 }
+  });
+  Object.setPrototypeOf(enemyRow, inheritedPrototype);
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'inherited');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'inherited');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'inherited');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'inherited');
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldAmount'), false);
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldTurns'), false);
+}
+
+// Own accessors are classified without invoking either getter. A valid sibling
+// field is retained, but the accessor-backed value remains absent on Engine input.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const calls = { amount: 0, turns: 0 };
+  Object.defineProperty(enemyRow, 'reviveShieldAmount', {
+    configurable: true, enumerable: true,
+    get() { calls.amount += 1; return 0; }
+  });
+  enemyRow.reviveShieldTurns = 0;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'accessor');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_zero');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'accessor');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_zero');
+  assert.equal(Object.hasOwn(nativeEnemy, 'reviveShieldAmount'), false);
+  assert.equal(nativeEnemy.reviveShieldTurns, 0);
+  assert.deepEqual(calls, { amount: 0, turns: 0 });
+}
+
+// Malformed own-data values are preserved without coercion so R423 and the
+// native Revive preflight can distinguish them from explicit numeric zero.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  enemyRow.reviveShieldAmount = '0';
+  enemyRow.reviveShieldTurns = 1.5;
+  const state = normalize(payload);
+  const normalizedEnemy = state.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldAmount'), 'nonempty_string');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedEnemy, 'reviveShieldTurns'), 'number_positive');
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.reviveShieldAmount, '0');
+  assert.equal(nativeEnemy.reviveShieldTurns, 1.5);
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldAmount, 'nonempty_string');
+  assert.equal(nativeEnemy.sourceFieldStates.reviveShieldTurns, 'number_positive');
+}
+
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
