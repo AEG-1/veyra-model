@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,6 +14,7 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/run_stage_d_training.js');
+const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr.js');
 assert.equal(Runner.runPreparedCell, undefined,
   'the internal self-play/fit helper must not be exported as an alternate production entrypoint around Gate 0 and #489 validation');
 assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
@@ -181,8 +183,46 @@ for (const login of ['independent-reviewer', 'outsider', ' dusk-wolf ']) {
 }
 assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
 assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
-assert.equal(proposedLock.budgets.candidateWpr, undefined,
-  'the current Gate 0 draft does not authorize an additional candidate-vs-baseline tournament');
+const expectedCandidateWprBudget = {
+  maxPairs: 12,
+  maxPlies: 160,
+  maxMatches: 24,
+  maxRolloutRowsPerPolicy: 3840,
+  maxRolloutRowsTotal: 7680,
+  maxWprFits: 1,
+  wprTrainerOptionsRef: 'wprFit'
+};
+assert.deepEqual(proposedLock.budgets.candidateWpr, expectedCandidateWprBudget,
+  'the Gate 0 lock must source-bind the bounded per-cell R274 candidate-WPR tournament ceiling');
+assert.deepEqual(
+  CandidateWpr.validateCandidateWprBudget(
+    proposedLock.budgets.candidateWpr, proposedLock.r557.trainingRootCount
+  ),
+  {
+    schema: 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1',
+    ...expectedCandidateWprBudget
+  },
+  'the exact lock budget must pass the maintained R274 ceiling reconciliation'
+);
+const identityCore = structuredClone(proposedLock);
+for (const key of ['identitySha256', 'status', 'executionAuthorized', 'lockSha256']) {
+  delete identityCore[key];
+}
+assert.equal(Runner.digest(identityCore), proposedLock.identitySha256,
+  'the immutable Gate 0 identity must include the candidate-WPR budget');
+const changedBudgetCore = structuredClone(identityCore);
+changedBudgetCore.budgets.candidateWpr.maxPairs = 11;
+assert.notEqual(Runner.digest(changedBudgetCore), proposedLock.identitySha256,
+  'changing the candidate-WPR pair ceiling must change the Gate 0 identity');
+for (const sourcePath of [
+  'training/pipeline/engine_stage1_candidate_wpr.js',
+  'tests/candidate-wpr-budget-contract-r274.cjs'
+]) {
+  const actualSha256 = crypto.createHash('sha256')
+    .update(fs.readFileSync(path.join(ROOT, sourcePath))).digest('hex');
+  assert.equal(proposedLock.sourceSha256[sourcePath], actualSha256,
+    'Gate 0 must bind the exact R274 implementation and budget regression source: ' + sourcePath);
+}
 assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
 assert.equal(proposedLock.budgets.actionValue.nodeBudget, 1500);
 assert.equal(proposedLock.budgets.actionValue.maxCandidates, 128);
