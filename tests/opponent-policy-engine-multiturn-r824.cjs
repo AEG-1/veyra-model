@@ -496,6 +496,15 @@ assert.equal(stressWorkload.omittedCellCount, 0);
 assert.equal(stressWorkload.candidateCount, 3);
 assert.equal(stressWorkload.candidateOutcomeCount, 768);
 assert.equal(stressWorkload.horizonPlies, 32);
+assert.equal(
+  Object.values(stressWorkload.continuationReceiptUnavailableReasonCounts)
+    .reduce((total, count) => total + count, 0),
+  stressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+  'stress workload reason-code histogram must account for every unavailable receipt'
+);
+assert.ok(Object.keys(stressWorkload.continuationReceiptUnavailableReasonCounts)
+  .every(reasonCode => /^[A-Z0-9_:]+$/.test(reasonCode)),
+  'workload reason counts must expose stable reason codes, not raw exception messages');
 assert.equal(stressResult.evaluation.coverage.gridComplete, true);
 assert.equal(stressResult.evaluation.worldCells.length, 256);
 assert.ok(stressResult.evaluation.worldCells.every(cell =>
@@ -531,6 +540,7 @@ process.stdout.write(
     horizonPlies: stressWorkload.horizonPlies,
     continuationReceiptsIssued: stressResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
     continuationReceiptsUnavailable: stressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+    continuationReceiptUnavailableReasonCounts: stressWorkload.continuationReceiptUnavailableReasonCounts,
     latencyMs: stressPerformance.latencyMs,
     throughput: stressPerformance.throughput,
     resources: stressPerformance.resources,
