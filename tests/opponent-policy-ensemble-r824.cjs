@@ -519,6 +519,19 @@ try {
   });
   assert.equal(unavailableRun.evaluation.continuationReceiptCoverage.missingReceiptKeys.length, 8,
     'all eight candidate/world/policy continuations must be explicitly represented as unavailable');
+  assert.deepEqual(
+    unavailableRun.diagnostics.performance.workload.continuationReceiptUnavailableReasonCounts,
+    {
+      'CONTINUATION_LEGAL_ACTIONS_UNAVAILABLE:COUNTERFACTUAL_LEGAL_ACTION_SET_INCOMPLETE': 8
+    },
+    'the workload report must expose a stable, sanitized count for the exact unavailability reason'
+  );
+  assert.equal(
+    Object.values(unavailableRun.diagnostics.performance.workload.continuationReceiptUnavailableReasonCounts)
+      .reduce((total, count) => total + count, 0),
+    unavailableRun.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+    'reason-code totals must reconcile to unavailable receipt coverage'
+  );
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[0].candidateHandle,
   'candidate:0');
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[1].candidateHandle,
