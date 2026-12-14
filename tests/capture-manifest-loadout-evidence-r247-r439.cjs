@@ -1,0 +1,175 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const CaptureObservationAdapter = require('../research/capture/capture_observation_adapter.js');
+const CaptureTurnCycleObserver = require('../research/capture/capture_turn_cycle_observer.js');
+
+function manifestEnvelope(roster, matchId = 777001) {
+  return {
+    s: 'matches',
+    d: {
+      matchId: String(matchId),
+      firstSeen: 1730000000123,
+      sessionId: 'synthetic-session',
+      mode: 'pvp',
+      mySide: 'ally',
+      myKey: 'ally:1',
+      roster
+    },
+    _source: { archiveMember: 'synthetic/matches.ndjson' }
+  };
+}
+
+const allyLoadout = {
+  atkBase: 120,
+  eqAtk: 24,
+  petAtk: 0,
+  defBase: 90,
+  eqDef: 12,
+  petDef: 6,
+  critChance: 0
+};
+const enemyLoadout = {
+  atkBase: 80,
+  eqAtk: 10,
+  petAtk: 5,
+  defBase: 110,
+  eqDef: 18,
+  petDef: 2,
+  critChance: 0.25
+};
+const envelope = manifestEnvelope({
+  'ally:1': {
+    side: 'ally', slot: 1, name: 'Alpha', cls: 'Mage',
+    raw: { role: 'Mage', hp_max: 1000 },
+    loadout: allyLoadout
+  },
+  'enemy:1': {
+    side: 'enemy', slot: 1, name: 'Beta', cls: 'Warrior',
+    raw: { role: 'Warrior', hp_max: 1200 },
+    loadout: enemyLoadout
+  }
+});
+
+const manifest = CaptureObservationAdapter.normalizeCaptureMatchResearch247(envelope);
+const alpha = manifest.roster.find(row => row.unitKey === 'ally:1');
+const beta = manifest.roster.find(row => row.unitKey === 'enemy:1');
+
+assert.deepEqual(alpha.loadout, {
+  attack: { base: 120, equipment: 24, pet: 0 },
+  defense: { base: 90, equipment: 12, pet: 6 },
+  criticalChance: 0
+});
+assert.equal(alpha.loadoutCoverage.containerState, 'present');
+assert.equal(alpha.loadoutCoverage.observedFieldCount, 7);
+assert.equal(alpha.loadoutCoverage.validNumericFieldCount, 7);
+assert.equal(alpha.loadoutCoverage.presentFieldCount, 7);
+assert.equal(alpha.loadoutCoverage.invalidFieldCount, 0);
+assert.equal(alpha.loadoutCoverage.complete, true);
+assert.equal(alpha.loadoutCoverage.fieldStates.attack.pet.state, 'numeric_zero');
+assert.equal(alpha.loadoutCoverage.fieldStates.criticalChance.state, 'numeric_zero');
+assert.equal(beta.loadout.attack.base, 80);
+assert.equal(beta.loadout.defense.base, 110);
+assert.notDeepEqual(alpha.loadout, beta.loadout,
+  'manifest loadout values remain bound to each exact roster actor');
+
+// Null, inherited, accessor-backed, string and non-finite values must not be
+// coerced into numeric profile channels. Explicit numeric zero remains valid.
+{
+  let getterCalls = 0;
+  const inheritedLoadout = Object.create({ eqAtk: 999 });
+  inheritedLoadout.atkBase = 55;
+  inheritedLoadout.petAtk = '15';
+  inheritedLoadout.defBase = 70;
+  Object.defineProperty(inheritedLoadout, 'eqDef', {
+    enumerable: true,
+    get() { getterCalls += 1; return 33; }
+  });
+  inheritedLoadout.petDef = 0;
+  inheritedLoadout.critChance = null;
+  const partial = CaptureObservationAdapter.normalizeCaptureMatchResearch247(
+    manifestEnvelope({
+      'ally:1': { side: 'ally', slot: 1, name: 'Partial', raw: {}, loadout: inheritedLoadout }
+    }, 777002)
+  ).roster[0];
+
+  assert.deepEqual(partial.loadout, {
+    attack: { base: 55 },
+    defense: { base: 70, pet: 0 }
+  });
+  assert.equal(partial.loadoutCoverage.observedFieldCount, 3);
+  assert.equal(partial.loadoutCoverage.validNumericFieldCount, 3);
+  assert.equal(partial.loadoutCoverage.presentFieldCount, 5);
+  assert.equal(partial.loadoutCoverage.invalidFieldCount, 2);
+  assert.equal(partial.loadoutCoverage.complete, false);
+  assert.equal(partial.loadoutFieldStates.attack.equipment.state, 'absent',
+    'inherited loadout values are not own manifest observations');
+  assert.equal(partial.loadoutFieldStates.attack.pet.state, 'invalid_type');
+  assert.equal(partial.loadoutFieldStates.defense.equipment.state, 'accessor');
+  assert.equal(partial.loadoutFieldStates.defense.pet.state, 'numeric_zero');
+  assert.equal(partial.loadoutFieldStates.criticalChance.state, 'explicit_null');
+  assert.equal(getterCalls, 0, 'loadout field accessors must never execute');
+}
+
+{
+  const nonFinite = CaptureObservationAdapter.normalizeCaptureMatchResearch247(
+    manifestEnvelope({
+      'ally:1': {
+        side: 'ally', slot: 1, name: 'NonFinite', raw: {},
+        loadout: { atkBase: Infinity, eqAtk: NaN, petAtk: 1 }
+      }
+    }, 777003)
+  ).roster[0];
+  assert.equal(nonFinite.loadout.attack.pet, 1);
+  assert.equal(nonFinite.loadoutFieldStates.attack.base.state, 'non_finite');
+  assert.equal(nonFinite.loadoutFieldStates.attack.equipment.state, 'non_finite');
+  assert.equal(nonFinite.loadoutCoverage.complete, false);
+}
+
+{
+  let containerGetterCalls = 0;
+  const member = { side: 'ally', slot: 1, name: 'Accessor container', raw: {} };
+  Object.defineProperty(member, 'loadout', {
+    enumerable: true,
+    get() { containerGetterCalls += 1; return allyLoadout; }
+  });
+  assert.throws(() => CaptureObservationAdapter.normalizeCaptureMatchResearch247(
+    manifestEnvelope({ 'ally:1': member }, 777004)
+  ), error => error?.code === 'R247_LOADOUT_CONTAINER_ACCESSOR');
+  assert.equal(containerGetterCalls, 0,
+    'the loadout container accessor is rejected without execution');
+}
+
+// The R430 reconciler already consumes R247's validated per-actor historical
+// manifest values. R439 previously projected only actor identity and dropped
+// those values; it now retains the same typed evidence beside each actor.
+const integrated = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(
+  [envelope],
+  { archiveSha256: 'a'.repeat(64) }
+);
+const cycleRoster = new Map(integrated.turnCycleLedger.roster.map(row => [row.unitKey, row]));
+const alphaCycle = cycleRoster.get('ally:1');
+const betaCycle = cycleRoster.get('enemy:1');
+
+assert.deepEqual(alphaCycle.manifestLoadoutEvidence.values, alpha.loadout);
+assert.deepEqual(alphaCycle.manifestLoadoutEvidence.coverage, alpha.loadoutCoverage);
+assert.equal(alphaCycle.manifestLoadoutEvidence.schema,
+  'veyra.historical_actor_manifest_loadout.r247.v1');
+assert.equal(alphaCycle.manifestLoadoutEvidence.provenance.matchId, '777001');
+assert.equal(alphaCycle.manifestLoadoutEvidence.provenance.manifestFirstSeenAtMs, 1730000000123);
+assert.equal(alphaCycle.manifestLoadoutEvidence.provenance.fieldTimestampStatus,
+  'no_field_specific_observation_timestamp');
+assert.equal(alphaCycle.manifestLoadoutEvidence.temporalScope,
+  'historical_first_seen_match_manifest_only');
+assert.equal(alphaCycle.manifestLoadoutEvidence.currentStatePromotion,
+  'not_permitted_without_time_ordered_lifecycle_reconstruction');
+assert.equal(alphaCycle.manifestLoadoutEvidence.decisionEligible, false);
+assert.notDeepEqual(alphaCycle.manifestLoadoutEvidence.values,
+  betaCycle.manifestLoadoutEvidence.values);
+assert.equal(integrated.tickLedger.unitProfiles['ally:1'].manifestReference.currentLiveAuthority, false);
+assert.equal(integrated.turnCycleLedger.qualification.trainingEligible, false);
+assert.equal(integrated.turnCycleLedger.qualification.realMatchQualified, false);
+
+console.log('R247/R430/R439 historical actor loadout evidence contract passed: finite own numeric fields, source states, actor binding and no live-state promotion');
