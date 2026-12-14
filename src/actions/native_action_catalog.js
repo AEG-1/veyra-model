@@ -58,14 +58,17 @@ const ADVANCED_RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'adva
 
 const CONDITIONAL_ATTACK_OUTCOME_CONTRACTS = Object.freeze({
   'Spellbreaker Cut': Object.freeze({
+    hypothesisId: 'spellbreaker_cut_buff_removal',
     reasonCode: 'spellbreaker_cut_outcome_unresolved',
     inputs: Object.freeze(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
   }),
   'Blessed Recovery': Object.freeze({
+    hypothesisId: 'blessed_recovery_cleanse_and_heal',
     reasonCode: 'blessed_recovery_outcome_unresolved',
     inputs: Object.freeze(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
   }),
   'Heaven Mercy': Object.freeze({
+    hypothesisId: 'heaven_mercy_caster_and_recipient_heals',
     reasonCode: 'heaven_mercy_outcome_unresolved',
     inputs: Object.freeze(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
   })
@@ -2267,11 +2270,27 @@ function createNativeLegalActionProvider({
             fail('STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
               skillName + ' conditional rider outcome must match its exact unresolved-input contract');
           }
+          const hypotheses = envelope.outcomeHypotheses;
+          if (!hypotheses || hypotheses.schema !== 'veyra.r445.conditional_attack_outcome_hypotheses.v1'
+              || hypotheses.hypothesisId !== contract.hypothesisId
+              || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
+                .includes(hypotheses.status)
+              || hypotheses.probabilitiesAssigned !== false
+              || !Array.isArray(hypotheses.options) || hypotheses.options.length !== 2
+              || hypotheses.options.some(option => !option || typeof option.id !== 'string' || !option.id.trim()
+                || Object.prototype.hasOwnProperty.call(option, 'probability'))
+              || !Array.isArray(hypotheses.unresolvedInputs)
+              || JSON.stringify(hypotheses.unresolvedInputs.slice().sort())
+                !== JSON.stringify(contract.inputs.slice().sort())) {
+            fail('STRATEGY_ACTION_OUTCOME_HYPOTHESIS_SCHEMA_INVALID',
+              skillName + ' requires two explicit, probability-free outcome alternatives bound to its missing inputs');
+          }
           const outcomeRecord = {
             status: 'unresolved',
             reasonCode: contract.reasonCode,
             unresolvedInputs: unresolvedInputs.slice().sort(),
-            evidence: envelope.outcomeEvidence
+            evidence: envelope.outcomeEvidence,
+            hypotheses: structuredClone(hypotheses)
           };
           if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(outcomeRecord)) {
             fail('STRATEGY_ACTION_OUTCOME_SCOPE_INCONSISTENT',
@@ -2289,7 +2308,7 @@ function createNativeLegalActionProvider({
           }
         }
 
-        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig']);
+        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'outcomeHypotheses']);
         const extra = {};
         for (const [key, value] of Object.entries(envelope)) if (!reserved.has(key)) extra[key] = structuredClone(value);
         const action = {
@@ -2406,6 +2425,7 @@ function createNativeLegalActionProvider({
           outcomeReasonCode: unresolvedOutcome.reasonCode,
           outcomeUnresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
           outcomeEvidence: unresolvedOutcome.evidence,
+          outcomeHypotheses: structuredClone(unresolvedOutcome.hypotheses),
           evidence: {
             targetSetEvidence: targetSet.evidence,
             policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_conditional_rider_evidence_is_source_backed'

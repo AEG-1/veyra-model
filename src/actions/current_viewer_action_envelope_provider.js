@@ -301,6 +301,45 @@ const FULL_METER_ULTIMATES = new Set([
 // All remaining conditional class-kit riders use explicit per-skill schemas
 // below; this map is reserved for future genuinely unsupported outcomes.
 const UNKNOWN_ATTACK_OUTCOMES = Object.freeze({});
+
+const CONDITIONAL_ATTACK_OUTCOME_HYPOTHESES = Object.freeze({
+  'Spellbreaker Cut': Object.freeze({
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'spellbreaker_cut_buff_removal',
+    status: 'bounded_symbolic_not_scored',
+    probabilitiesAssigned: false,
+    options: Object.freeze([
+      Object.freeze({ id: 'bonus_not_applied', bonusApplied: false, evidenceClass: 'simulator_assumption' }),
+      Object.freeze({ id: 'bonus_applied', bonusApplied: true, bonusWhenBuffRemoved: 0.5,
+        evidenceClass: 'simulator_assumption' })
+    ]),
+    unresolvedInputs: Object.freeze(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
+  }),
+  'Blessed Recovery': Object.freeze({
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'blessed_recovery_cleanse_and_heal',
+    status: 'symbolic_numeric_outcome_unbounded',
+    probabilitiesAssigned: false,
+    options: Object.freeze([
+      Object.freeze({ id: 'no_cleanse', cleanse: null, recipientHealAmounts: 'unresolved' }),
+      Object.freeze({ id: 'one_supported_cleanse', cleanseEffect: 'one_of_Poison_Frostfire_Elemental_Dominion_Death_Mark',
+        cleanseRecipient: 'unresolved', recipientHealAmounts: 'unresolved' })
+    ]),
+    unresolvedInputs: Object.freeze(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
+  }),
+  'Heaven Mercy': Object.freeze({
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'heaven_mercy_caster_and_recipient_heals',
+    status: 'numeric_outcome_unbounded',
+    probabilitiesAssigned: false,
+    options: Object.freeze([
+      Object.freeze({ id: 'no_heal_application', casterHealApplied: 0, recipientHeals: [] }),
+      Object.freeze({ id: 'heal_application_unbounded', casterHealApplied: 'unknown_positive_amount',
+        recipientHealAmounts: 'unknown_zero_to_five_positive_amounts' })
+    ]),
+    unresolvedInputs: Object.freeze(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
+  })
+});
 const COMMON_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true });
 const FULL_METER_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true });
 
@@ -605,6 +644,7 @@ function buildAttackEnvelope(args, binding, canonical) {
     }
   };
   if (outcomeInputs.length) {
+    envelope.outcomeHypotheses = structuredClone(CONDITIONAL_ATTACK_OUTCOME_HYPOTHESES[skill.name]);
     envelope.outcomeStatus = 'unresolved';
     envelope.outcomeReasonCode = outcomeReasonCode;
     envelope.outcomeUnresolvedInputs = [...new Set(outcomeInputs)].sort();

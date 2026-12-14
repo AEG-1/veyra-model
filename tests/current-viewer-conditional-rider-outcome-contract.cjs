@@ -144,6 +144,24 @@ async function main() {
     assert.equal(disposition.reasonCode, row.reasonCode);
     assert.equal(disposition.legalActionCount, 5);
     assert.equal(disposition.outcomeStatus, 'unresolved');
+    const hypotheses = disposition.outcomeHypotheses;
+    assert.equal(hypotheses.schema, 'veyra.r445.conditional_attack_outcome_hypotheses.v1');
+    assert.equal(hypotheses.probabilitiesAssigned, false);
+    assert.equal(hypotheses.options.length, 2);
+    assert.deepEqual(hypotheses.unresolvedInputs, row.unresolvedInputs);
+    assert.equal(hypotheses.options.some(option => Object.prototype.hasOwnProperty.call(option, 'probability')), false);
+    if (row.skillName === 'Spellbreaker Cut') {
+      assert.equal(hypotheses.status, 'bounded_symbolic_not_scored');
+      assert.equal(hypotheses.options.find(option => option.id === 'bonus_applied')?.bonusWhenBuffRemoved, 0.5);
+    } else if (row.skillName === 'Blessed Recovery') {
+      assert.equal(hypotheses.status, 'symbolic_numeric_outcome_unbounded');
+      assert.equal(hypotheses.options.every(option => typeof option.recipientHealAmounts === 'string'
+        || option.recipientHealAmounts === undefined), true);
+    } else {
+      assert.equal(hypotheses.status, 'numeric_outcome_unbounded');
+      assert.equal(hypotheses.options.find(option => option.id === 'heal_application_unbounded')
+        ?.casterHealApplied, 'unknown_positive_amount');
+    }
     assert.deepEqual(disposition.outcomeUnresolvedInputs, row.unresolvedInputs);
     assert.deepEqual(disposition.envelopeRejections, [],
       row.skillName + ': outcome uncertainty is not mislabeled as target/availability rejection');
