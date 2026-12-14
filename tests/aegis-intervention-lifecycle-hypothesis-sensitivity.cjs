@@ -69,6 +69,7 @@ function makeRawRoster(variation = 0) {
       defenseEquipment: 0,
       petAttackContribution: 0,
       petDefenseContribution: 0,
+      petDefenseRaw: 0, // Explicit synthetic no-pet-defense input for strict Native combat validation.
       critChance: null,
       retaliationCritChance: null,
       evadeChance: 0,
@@ -101,6 +102,7 @@ function makeRawRoster(variation = 0) {
       defenseEquipment: 0,
       petAttackContribution: 0,
       petDefenseContribution: 0,
+      petDefenseRaw: 0, // Explicit synthetic no-pet-defense input for strict Native combat validation.
       critChance: null,
       retaliationCritChance: null,
       evadeChance: 0,
