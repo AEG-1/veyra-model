@@ -3245,7 +3245,9 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
     const error = new Error('Runic Momentum cannot overlap an active Runebound Slash layer');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id; throw error;
   }
-  if (owner.runicMomentumLayer !== null || shieldLedger.aggregate !== 0
+  if (!Object.prototype.hasOwnProperty.call(owner, 'shield')
+      || typeof owner.shield !== 'number' || !Number.isFinite(owner.shield) || owner.shield !== 0
+      || owner.runicMomentumLayer !== null || shieldLedger.aggregate !== 0
       || shieldLedger.trackedTotal > SHIELD_EPSILON || shieldLedger.genericRemaining > SHIELD_EPSILON
       || owner.oathShieldLayer !== null || owner.manaShieldLayer !== null
       || owner.divineBarrierLayer !== null || owner.runeboundSlashLayer !== null
