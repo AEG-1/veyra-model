@@ -7903,7 +7903,7 @@ async function main() {
       status: 'single_field',
       field: 'duration_full_turns',
       fieldState: 'number_positive',
-      fieldStates: { duration_full_turns: 'number_positive' }
+      fieldStates: { duration_full_turns: 'number_positive', duration_turns: 'unavailable' }
     });
     assert.equal(capturedSealEventEvidence.effectObservations.some(row =>
       row.effect === 'Judgment Seal'), true,
