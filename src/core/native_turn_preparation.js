@@ -1101,7 +1101,141 @@ function createNativeTurnLifecycle({
     };
   }
 
-  function prepareActorTurn(roster, actorId, context = {}) {
+  function preflightSupportShieldOwnerStartMutations(actor, {
+  radiantGuard = null,
+  supportBundle = null,
+  sacredOath = null,
+  divineBarrier = null
+} = {}) {
+  const snapshots = [];
+  const seen = new Map();
+
+  function inspectOwnData(target, field, label, { requireWritable = false } = {}) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(target, field);
+    } catch (_reflectionError) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Support-shield owner-start destination must be an inspectable own data property', {
+          field: label, reason: 'reflection_failure'
+        });
+    }
+    if (!descriptor) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Support-shield owner-start destination must be an inspectable own data property', {
+          field: label, reason: 'missing_own_data'
+        });
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Support-shield owner-start destination must be an inspectable own data property', {
+          field: label, reason: 'accessor'
+        });
+    }
+    if (requireWritable && descriptor.writable !== true) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Every support-shield owner-start destination must be writable before any ledger mutation', {
+          field: label, reason: 'not_writable'
+        });
+    }
+    const prior = seen.get(target) || new Set();
+    if (!prior.has(field)) {
+      prior.add(field);
+      seen.set(target, prior);
+      snapshots.push({
+        target,
+        field,
+        label,
+        value: descriptor.value,
+        writable: descriptor.writable === true,
+        enumerable: descriptor.enumerable === true,
+        configurable: descriptor.configurable === true,
+        requireWritable
+      });
+    } else if (requireWritable) {
+      const snapshot = snapshots.find(row => row.target === target && row.field === field);
+      if (snapshot && snapshot.writable !== true) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Every support-shield owner-start destination must be writable before any ledger mutation', {
+            field: label, reason: 'not_writable'
+          });
+      }
+    }
+    return descriptor.value;
+  }
+
+  const activeExpiries = Boolean(
+    radiantGuard?.remaining > 0 || supportBundle?.remaining > 0
+      || sacredOath?.remaining > 0 || divineBarrier?.remaining > 0
+  );
+  if (!activeExpiries) return;
+
+  inspectOwnData(actor, 'shield', 'shield', { requireWritable: true });
+
+  if (radiantGuard?.remaining > 0) {
+    inspectOwnData(actor, 'radiantGuardShieldLayer', 'radiantGuardShieldLayer', {
+      requireWritable: true
+    });
+  }
+  if (supportBundle?.remaining > 0) {
+    inspectOwnData(actor, 'radiantGuardSacredOathBundle', 'radiantGuardSacredOathBundle', {
+      requireWritable: true
+    });
+  }
+  if (sacredOath?.remaining > 0) {
+    inspectOwnData(actor, 'sacredOathShieldLayer', 'sacredOathShieldLayer', {
+      requireWritable: true
+    });
+  }
+  if (divineBarrier?.remaining > 0) {
+    const layer = inspectOwnData(actor, 'divineBarrierLayer', 'divineBarrierLayer', {
+      requireWritable: divineBarrier.recipientOwnerTurnsRemaining <= 1
+    });
+    if (layer !== divineBarrier.layer || !layer || typeof layer !== 'object') {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Divine Barrier owner-turn clock changed before its destination was preflighted', {
+          field: 'divineBarrierLayer', reason: 'layer_changed_after_validation'
+        });
+    }
+    if (divineBarrier.recipientOwnerTurnsRemaining > 1) {
+      inspectOwnData(layer, 'recipientOwnerTurnsRemaining',
+        'divineBarrierLayer.recipientOwnerTurnsRemaining', { requireWritable: true });
+    }
+  }
+
+  // Descriptor traps can re-enter and change an earlier destination while a
+  // later field is being inspected. Reconcile the full write set once more
+  // before any expiry helper mutates the actor.
+  for (const snapshot of snapshots) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(snapshot.target, snapshot.field);
+    } catch (_reflectionError) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Support-shield owner-start destination changed during preflight', {
+          field: snapshot.label, reason: 'reflection_failure_on_revalidation'
+        });
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.value !== snapshot.value
+        || (descriptor.writable === true) !== snapshot.writable
+        || (descriptor.enumerable === true) !== snapshot.enumerable
+        || (descriptor.configurable === true) !== snapshot.configurable) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Support-shield owner-start destination changed during preflight', {
+          field: snapshot.label, reason: 'destination_changed_after_preflight'
+        });
+    }
+    if (snapshot.requireWritable && descriptor.writable !== true) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Support-shield owner-start destination became non-writable during preflight', {
+          field: snapshot.label, reason: 'not_writable_after_revalidation'
+        });
+    }
+  }
+}
+
+function prepareActorTurn(roster, actorId, context = {}) {
     if (!Array.isArray(roster)) throw new TypeError('native turn preparation requires a roster array');
     const ids = roster.map(unit => String(unit?.id));
     if (ids.some(id => id === 'undefined') || new Set(ids).size !== roster.length) {
@@ -1408,6 +1542,13 @@ function createNativeTurnLifecycle({
         chaosEruptionInput
       }
     );
+
+    preflightSupportShieldOwnerStartMutations(actor, {
+      radiantGuard: radiantGuardAtStart,
+      supportBundle: supportBundleAtStart,
+      sacredOath: sacredOathAtStart,
+      divineBarrier: divineBarrierAtStart
+    });
 
     const radiantGuardExpiry = radiantGuardAtStart && radiantGuardAtStart.remaining > 0
       ? effects.expireRadiantGuardShieldAtOwnerTurnStart(actor)
