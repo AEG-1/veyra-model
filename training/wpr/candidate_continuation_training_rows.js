@@ -25,6 +25,7 @@ function validateCandidateContinuationTrainingContract({
   );
   const contractFields = [
     'schema', 'target', 'labelSource', 'drawTreatment', 'receiptSchema',
+    'rootActionSemantics', 'targetPolicySemantics', 'policyIdentitySource',
     'basePopulationContract', 'basePopulationContractSha256',
     'featureProviderIdentity', 'featureProviderIdentitySha256', 'featureNames',
     'utilityEvaluatorIdentity', 'rolloutConfigurationSha256',
@@ -32,9 +33,12 @@ function validateCandidateContinuationTrainingContract({
   ].sort();
   if (!isRecord(populationContract)
       || Object.keys(populationContract).sort().join('|') !== contractFields.join('|')
-      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v1'
+      || populationContract.schema !== 'veyra.wpr.candidate_continuation_population.r419.v2'
       || populationContract.target !== 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
       || populationContract.labelSource !== 'r824_authenticated_terminal_state_outcome'
+      || populationContract.rootActionSemantics !== 'exogenous_verified_candidate_not_policy_selected'
+      || populationContract.targetPolicySemantics !== 'controlled_actor_continuation_policy_after_root_action'
+      || populationContract.policyIdentitySource !== 'r824_rollout_configuration_continuationPolicyIdentity'
       || populationContract.drawTreatment !== 'excluded_from_binary_fit_and_binary_metrics'
       || populationContract.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
       || populationContract.branchGrouping !== 'source_match_cluster_shared_across_candidate_branches_and_roots'
@@ -95,7 +99,10 @@ function validateCandidateContinuationTrainingContract({
     basePopulation: baseDomain,
     featureProviderIdentity: expectedProviderIdentity,
     featureProviderIdentitySha256: expectedProviderIdentitySha256,
-    featureNames: registeredProvider.featureNames
+    featureNames: registeredProvider.featureNames,
+    rootActionSemantics: populationContract.rootActionSemantics,
+    targetPolicySemantics: populationContract.targetPolicySemantics,
+    policyIdentitySource: populationContract.policyIdentitySource
   });
 }
 
@@ -134,11 +141,19 @@ function createCandidateContinuationTrainingRow({
     fail('candidate-continuation utility/rollout identity differs from the authenticated R824 receipt',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
   }
+  const domain = trainingContract.basePopulation;
+  const continuationPolicyIdentity = validated.continuationPolicyIdentity;
+  if (!isRecord(continuationPolicyIdentity)
+      || domain.contract.policyId !== continuationPolicyIdentity.id
+      || domain.contract.policyVersion !== continuationPolicyIdentity.version
+      || domain.contract.policyConfigSha256 !== continuationPolicyIdentity.configSha256) {
+    fail('R419 controlled-side policy identity must match the authenticated R824 continuation-policy identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_POPULATION_MISMATCH');
+  }
   if (validated.syntheticOnly) {
     fail('synthetic R824 continuation receipts are fixtures and cannot create training rows',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
   }
-  const domain = trainingContract.basePopulation;
   if (!same(domain.simulatorIdentity, validated.simulatorIdentity)
       || domain.opponentPolicyIdentity.id !== validated.opponentPolicyIdentity.id
       || domain.opponentPolicyIdentity.version !== validated.opponentPolicyIdentity.version
@@ -196,9 +211,12 @@ function createCandidateContinuationTrainingRow({
     sourceMatchIdSha256
   }));
   const row = WprInference.immutableSnapshot({
-    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v1',
+    schema: 'veyra.wpr.candidate_continuation_training_row.r419.v2',
     target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
     receiptSchema: validated.receiptSchema,
+    rootActionSemantics: populationContract.rootActionSemantics,
+    targetPolicySemantics: populationContract.targetPolicySemantics,
+    policyIdentitySource: populationContract.policyIdentitySource,
     receiptSha256: validated.receiptSha256,
     syntheticOnly: false,
     terminalOutcome: validated.terminalOutcome,
@@ -211,9 +229,9 @@ function createCandidateContinuationTrainingRow({
     populationId: domain.contract.populationId,
     matchMode: domain.contract.matchMode,
     policyIdentity: Object.freeze({
-      id: domain.contract.policyId,
-      version: domain.contract.policyVersion,
-      configSha256: domain.contract.policyConfigSha256
+      id: continuationPolicyIdentity.id,
+      version: continuationPolicyIdentity.version,
+      configSha256: continuationPolicyIdentity.configSha256
     }),
     rootDecisionPointIdentity: validated.rootDecisionPointIdentity,
     rootDecisionPointSha256: sha256Hex(stable(validated.rootDecisionPointIdentity)),
