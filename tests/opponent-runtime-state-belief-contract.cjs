@@ -235,6 +235,23 @@ function makeBelief(source, options = {}) {
   assert.ok(e1.unobservedPrivateDimensions.some(row => row.path === 'equipment.itemLevel'
     && row.knownness === 'not_exposed_in_current_source_contract'));
 
+  const world = belief.worlds[0];
+  assert.equal(world.worldState.controlledActorObservation.publicState.hp.value, 100);
+  const enemyWorldState = world.worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(enemyWorldState.publicState.hp.value, 80);
+  assert.ok(enemyWorldState.unobservedPrivateDimensions.some(row =>
+    row.path === 'equipment.itemLevel'
+      && row.knownness === 'not_exposed_in_current_source_contract'
+      && row.value === null));
+  const enemyWorldKnownness = world.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(enemyWorldKnownness.unobservedPrivateDimensions.length,
+    e1.unobservedPrivateDimensions.length,
+    'the knownness digest must include every unobserved private dimension, not just aggregate skill-inventory status');
+  assert.ok(enemyWorldKnownness.unobservedPrivateDimensions.some(row =>
+    row.path === 'pet.identity' && row.valueKnownness === 'explicit_unknown_null'));
+  assert.equal(world.knownnessMap.controlledActorLoadoutRevision,
+    'not_exposed_in_current_source_contract');
+
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
   assert.equal(e1Exchange.temporalScope, 'this_exchange_only');
@@ -595,6 +612,27 @@ function makeBelief(source, options = {}) {
   assert.equal(noLeakFeatures.wprReady, false);
   assert.equal(noLeakFeatures.worldObservations.length, 0,
     'a belief without an exact R558 decision-point identity is not WPR-ready');
+}
+
+{
+  const baseline = makeBelief(payload());
+  const changedPublicSource = payload();
+  changedPublicSource.teams.enemy.players_by_num['1'].hp = 79;
+  const changedPublicState = makeBelief(changedPublicSource);
+  const baselineWorld = baseline.worlds[0];
+  const changedWorld = changedPublicState.worlds[0];
+  assert.notEqual(baseline.sourceEvidence.sha256, changedPublicState.sourceEvidence.sha256,
+    'source evidence must bind current public roster values, not only field knownness');
+  assert.notEqual(baselineWorld.worldStateSha256, changedWorld.worldStateSha256,
+    'the exact state-world digest must change when an observed opponent HP value changes');
+  assert.notEqual(baselineWorld.id, changedWorld.id,
+    'a changed public state must not alias the previous world identity');
+  assert.equal(baselineWorld.knownnessSha256, changedWorld.knownnessSha256,
+    'changing a value without changing field presence/type leaves the knownness identity stable');
+  assert.equal(baselineWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
+    .publicState.hp.value, 80);
+  assert.equal(changedWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
+    .publicState.hp.value, 79);
 }
 
 {
