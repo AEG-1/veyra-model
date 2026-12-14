@@ -246,32 +246,46 @@ const observedTimeoutTargetTrace = Array.from({ length: 4 }, (_unused, index) =>
     }
   };
 });
-const observedTargetPolicySet = Ensemble.createR378ObservedGameAiPolicyDescriptors({
-  idPrefix: 'r824-engine-multiturn-r378-target-policy',
-  actorRef: 'self:1',
-  traceRows: observedTimeoutTargetTrace,
-  sourceEvidenceRef: 'fixture://r824-engine-multiturn-observed-target-policy',
-  sourceEvidenceSha256: DIGEST('7'),
-  sourceEvidenceClass: 'simulator_assumption',
-  sourceTraceCutoff: { exclusiveLogId: 2000, turnNo: 20, timestamp: 6000 },
-  side: 'foe',
-  defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
-});
-assert.equal(observedTargetPolicySet.targetBehavior.status, 'observed_target_rule_alternatives');
-assert.equal(observedTargetPolicySet.inference.targetPolicyAlternativeCount, 7);
-assert.equal(observedTargetPolicySet.worldProbabilitiesAssigned, false);
-const lowestTargetHypothesis = observedTargetPolicySet.hypotheses.find(hypothesis =>
+const makeObservedTargetPolicySet = (idPrefix, defaultTargetType) =>
+  Ensemble.createR378ObservedGameAiPolicyDescriptors({
+    idPrefix,
+    actorRef: 'self:1',
+    traceRows: observedTimeoutTargetTrace,
+    sourceEvidenceRef: 'fixture://r824-engine-multiturn-observed-target-policy',
+    sourceEvidenceSha256: DIGEST('7'),
+    sourceEvidenceClass: 'simulator_assumption',
+    sourceTraceCutoff: { exclusiveLogId: 2000, turnNo: 20, timestamp: 6000 },
+    side: 'foe',
+    // The inferred self:1 profile is actor-scoped. This fixture deliberately
+    // supplies the same explicit target-rule baseline for the remaining
+    // simulated teammates, so the world difference is controlled.
+    defaultProfile: { rotationSlots: ['Slash'], targetType: defaultTargetType }
+  });
+const lowestTargetPolicySet = makeObservedTargetPolicySet(
+  'r824-engine-multiturn-r378-target-low',
+  'st_low'
+);
+const highestTargetPolicySet = makeObservedTargetPolicySet(
+  'r824-engine-multiturn-r378-target-high',
+  'st_high'
+);
+for (const policySet of [lowestTargetPolicySet, highestTargetPolicySet]) {
+  assert.equal(policySet.targetBehavior.status, 'observed_target_rule_alternatives');
+  assert.equal(policySet.inference.targetPolicyAlternativeCount, 7);
+  assert.equal(policySet.worldProbabilitiesAssigned, false);
+}
+const lowestTargetHypothesis = lowestTargetPolicySet.hypotheses.find(hypothesis =>
   hypothesis.targetType === 'st_low'
     && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Slash'])
 );
-const highestTargetHypothesis = observedTargetPolicySet.hypotheses.find(hypothesis =>
+const highestTargetHypothesis = highestTargetPolicySet.hypotheses.find(hypothesis =>
   hypothesis.targetType === 'st_high'
     && JSON.stringify(hypothesis.rotationSlots) === JSON.stringify(['Slash'])
 );
 assert.ok(lowestTargetHypothesis && highestTargetHypothesis,
   'R378 must expose both legacy target-rule alternatives for the inferred rotation');
-const lowestTargetPolicy = observedTargetPolicySet.policies[lowestTargetHypothesis.hypothesisIndex];
-const highestTargetPolicy = observedTargetPolicySet.policies[highestTargetHypothesis.hypothesisIndex];
+const lowestTargetPolicy = lowestTargetPolicySet.policies[lowestTargetHypothesis.hypothesisIndex];
+const highestTargetPolicy = highestTargetPolicySet.policies[highestTargetHypothesis.hypothesisIndex];
 assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
 assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
 
