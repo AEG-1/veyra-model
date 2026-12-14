@@ -466,26 +466,29 @@ for (const row of nativeManaShieldCases) {
 }
 
 // The real Strategic Move consumer must abstain before ranking a legal action
-// whose otherwise-resolved proc carries missing Mana Shield amount inputs.
+// whose otherwise-resolved proc carries an unresolved Mana Shield outcome. Test
+// each disposition, not only a missing core input: amount, source overlap and
+// lower-regrant alternatives all affect the candidate's simulated continuation.
 (async () => {
-  const missingCore = nativeManaShieldRuns.find(row => row.action.actionId === 'mana-native-missing-core-attack-used');
   const policy = global.__require('src/strategy/strategic_policy.js');
-  await assert.rejects(policy.chooseStrategicMoveStochastic({
-    state: { combatants: [missingCore.actor, missingCore.target] },
-    actorId: missingCore.actor.id,
-    legalActions: [missingCore.action],
-    transitionAction: createNativeActionTransition(),
-    maxPlies: 1,
-    maxScenarios: 2,
-    minimumInfoSetScenarios: 2,
-    informationMode: 'full_information',
-    nodeBudget: 4,
-    randomSeed: 81102
-  }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
-    && error.uncertainty.some(item => item.includes('unknown_shield_core_attack_used')),
-  'Strategic Move must not rank a Mana Shield proc with missing event-time amount inputs');
+  for (const row of nativeManaShieldRuns) {
+    await assert.rejects(policy.chooseStrategicMoveStochastic({
+      state: { combatants: [row.actor, row.target] },
+      actorId: row.actor.id,
+      legalActions: [row.action],
+      transitionAction: createNativeActionTransition(),
+      maxPlies: 1,
+      maxScenarios: 2,
+      minimumInfoSetScenarios: 2,
+      informationMode: 'full_information',
+      nodeBudget: 4,
+      randomSeed: 81102
+    }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
+      && error.uncertainty.some(item => item.includes(row.expected)),
+    'Strategic Move must not rank Mana Shield ' + row.name + ' disposition');
+  }
 
-  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, Native unresolved-status projection and Strategic Move abstention');
+  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, all Native unresolved dispositions and Strategic Move abstention');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
