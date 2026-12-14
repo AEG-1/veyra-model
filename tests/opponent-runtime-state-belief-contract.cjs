@@ -8,9 +8,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { extractLiveCombatStatObservationsResearch246 } =
   require('../runtime/adapters/live_combat_stat_observation.js');
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   BELIEF_SCHEMA,
+  FEATURE_SCHEMA,
   ENGINE_PROFILE_FIELDS,
   buildOpponentRuntimeStateBelief,
   projectOpponentRuntimeStateFeatures
@@ -43,7 +45,23 @@ function payload({ changed = false } = {}) {
     hp: 90, hp_max: 100, shield: 0, tokens: 5, tokens_max: 40,
     role: 'Ranger', advanced_resource: 7, advanced_resource_max: 100, advanced_resource_name: 'Focus', effects: [] };
   return {
-    ok: true, season_match: { id: 7001 }, match: { turn_no: 7, ended: false }, last_log_id: 5,
+    ok: true,
+    match_id: 7001,
+    season_match: { id: 7001 },
+    me: {
+      user_id: 'controlled-user',
+      in_match: true,
+      alive: true,
+      skills: [
+        { id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0,
+          resource_cost: 0, requires_full_resource: 0 },
+        { id: 'adv:live-skill-2', name: 'Arcane Burst', target: 'enemy', cost: 3,
+          resource_cost: 12, requires_full_resource: 1, advanced_skill_id: 22 }
+      ]
+    },
+    turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
+    match: { match_id: 7001, turn_no: 7, ended: false },
+    last_log_id: 5,
     new_logs: [
       log(4, { ...ally, side: 'ally' }, { ...enemy1, side: 'enemy' }, {
         attack_core_effective: 130, equipment_attack: 30, pet_attack_contribution: 15, pet_attack_raw_total: 20,
@@ -62,6 +80,14 @@ function payload({ changed = false } = {}) {
     teams: { ally: { players_by_num: { '1': ally } },
       enemy: { players_by_num: { '1': enemy1, '2': enemy2 } } }
   };
+}
+
+function normalizeCurrentViewerState(source, { includeSkillInventory = true } = {}) {
+  return gameClientState.normalizeGameClientBattleState(source, {
+    pageUserId: 'controlled-user',
+    myBattleSide: 'ally',
+    includeSkillInventory
+  });
 }
 
 function makeDecisionPointIdentity() {
@@ -124,6 +150,7 @@ function makeActorSkillInventory() {
 
 function makeBelief(source, options = {}) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const r244NormalizedState = normalizeCurrentViewerState(source);
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
@@ -134,11 +161,28 @@ function makeBelief(source, options = {}) {
       side: 'ally',
       currentViewerTurnVerified: true,
       source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: makeActorSkillInventory()
+      r244NormalizedState
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256,
     ...options
+  });
+}
+
+function makeBeliefWithoutR244SkillInventory(source) {
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  return buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding'
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
   });
 }
 
@@ -149,7 +193,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.6.0');
+  assert.equal(belief.provider.version, '1.11.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -285,17 +329,87 @@ function makeBelief(source, options = {}) {
     .find(row => row.unitRef === 'enemy:1').directCombatStats;
   assert.equal(directKnownness.length, 16);
   assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
-    'observed_numeric_zero');
+    'observed_numeric');
+  assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').sourceFieldState,
+    'observed_numeric');
+  assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
+    'observed_numeric',
+    'the direct-stat adapter numeric-zero label is normalized to value-independent type knownness');
+  assert.equal(directStatEnemy.currentPrivateProfile.channels.petDefenseContribution.knownness,
+    'observed_numeric_zero',
+    'the detailed current-profile observation retains its precise zero classification');
+  assert.equal(directStatBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').currentProfile.petDefenseContribution, 'observed_numeric');
 
   const alternateDirectStatSource = structuredClone(directStatSource);
   alternateDirectStatSource.teams.enemy.players_by_num['1'].equipment_attack_base = 23;
+  alternateDirectStatSource.teams.enemy.players_by_num['1'].pet_defense_contribution = 5;
   const alternateDirectStatBelief = makeBelief(alternateDirectStatSource);
   assert.notEqual(directStatBelief.worlds[0].worldStateSha256,
     alternateDirectStatBelief.worlds[0].worldStateSha256,
-    'an observed direct stat outside the current Engine profile subset still changes the state-world identity');
+    'an observed direct stat and current-profile value change the state-world identity');
   assert.equal(directStatBelief.worlds[0].knownnessSha256,
     alternateDirectStatBelief.worlds[0].knownnessSha256,
-    'changing a present direct stat value does not change field knownness');
+    'numeric zero-to-positive transitions do not change direct-stat or profile knownness');
+
+  // Public scalar values use the same value-independent knownness categories.
+  {
+    const baselineSource = payload();
+    baselineSource.teams.enemy.players_by_num['1'].shield = 0;
+    const baselinePublic = makeBelief(baselineSource);
+    const changedPublicSource = structuredClone(baselineSource);
+    changedPublicSource.teams.enemy.players_by_num['1'].shield = 5;
+    const changedPublic = makeBelief(changedPublicSource);
+    assert.notEqual(baselinePublic.worlds[0].worldStateSha256,
+      changedPublic.worlds[0].worldStateSha256);
+    assert.equal(baselinePublic.worlds[0].knownnessSha256,
+      changedPublic.worlds[0].knownnessSha256,
+      'public numeric zero-to-positive transitions preserve source/type knownness');
+    assert.equal(baselinePublic.worlds[0].knownnessMap.opponents
+      .find(row => row.unitRef === 'enemy:1').public.shield, 'observed_numeric');
+    const baselineShield = baselinePublic.worlds[0].worldState.opponents
+      .find(row => row.unitRef === 'enemy:1').publicState.shield.knownness;
+    const changedShield = changedPublic.worlds[0].worldState.opponents
+      .find(row => row.unitRef === 'enemy:1').publicState.shield.knownness;
+    assert.equal(baselineShield, 'observed_numeric_zero');
+    assert.equal(changedShield, 'observed_numeric_positive');
+  }
+
+  // Current-viewer skill values remain detailed in the world but are reduced to
+  // type/source quality in the knownness digest.
+  {
+    const baselineSkills = makeBelief(payload());
+    const changedSkillsSource = payload();
+    changedSkillsSource.me.skills[0].cost = 2;
+    changedSkillsSource.me.skills[0].resource_cost = 5;
+    changedSkillsSource.me.skills[0].requires_full_resource = 1;
+    const changedSkills = makeBelief(changedSkillsSource);
+    assert.notEqual(baselineSkills.worlds[0].worldStateSha256,
+      changedSkills.worlds[0].worldStateSha256);
+    assert.equal(baselineSkills.worlds[0].knownnessSha256,
+      changedSkills.worlds[0].knownnessSha256,
+      'skill cost and Boolean value changes preserve their knownness categories');
+    const baselineSkillDigest = baselineSkills.worlds[0].knownnessMap.controlledActorSkills.skills[0];
+    const changedSkillDigest = changedSkills.worlds[0].knownnessMap.controlledActorSkills.skills[0];
+    assert.equal(baselineSkillDigest.tokenCost, 'observed_numeric');
+    assert.equal(changedSkillDigest.tokenCost, 'observed_numeric');
+    assert.equal(baselineSkillDigest.requiresFullResource, 'observed_boolean');
+    assert.equal(changedSkillDigest.requiresFullResource, 'observed_boolean');
+    assert.equal(baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
+      .tokenCost.knownness, 'observed_numeric_zero');
+    assert.equal(changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0]
+      .tokenCost.knownness, 'observed_numeric');
+    const baselineSkillState = baselineSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0];
+    const changedSkillState = changedSkills.worlds[0].worldState.controlledActorSkillInventory.skills[0];
+    assert.equal(baselineSkillState.requiresFullResource.knownness, 'observed_boolean');
+    assert.equal(changedSkillState.requiresFullResource.knownness, 'observed_boolean');
+    assert.equal(baselineSkillState.tokenCost.value, 0);
+    assert.equal(changedSkillState.tokenCost.value, 2);
+    assert.equal(baselineSkillState.resourceCost.value, 0);
+    assert.equal(changedSkillState.resourceCost.value, 5);
+    assert.equal(baselineSkillState.requiresFullResource.value, false);
+    assert.equal(changedSkillState.requiresFullResource.value, true);
+  }
 
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
@@ -326,7 +440,7 @@ function makeBelief(source, options = {}) {
   assert.equal(e1.latentAlternatives[0].probabilityStatus, 'uncalibrated_not_assigned');
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.4.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.5.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -476,48 +590,110 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
   assert.equal(enemyOne.currentPrivateProfile.loadoutRevision.knownness,
     'not_exposed_in_current_source_contract');
-  assert.equal(enemyOne.latentAlternatives[0].simulatable, true,
-    'the current same-response profile may be simulated without inventing missing channels');
+  assert.equal(enemyOne.latentAlternatives[0].profileComplete, true,
+    'seven current combat-profile operands are complete');
+  assert.equal(enemyOne.engineRosterProjection.schema,
+    'veyra.r173_engine_roster_projection.v2');
+  assert.equal(enemyOne.engineRosterProjection.profileCompleteness.complete, true);
+  assert.equal(enemyOne.engineRosterProjection.engineRosterReady, false,
+    'a complete profile is not a complete R173 combatant while required Engine state is absent');
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('chaosMarks'));
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('oathShieldLayer'));
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('poisonStatus'));
+  assert.equal(enemyOne.engineRosterProjection.valueDefaultsApplied, false);
+  assert.equal(enemyOne.engineRosterProjection.missingFieldsSynthesized, false);
+  assert.equal(enemyOne.latentAlternatives[0].engineRosterReady, false);
+  assert.equal(enemyOne.latentAlternatives[0].simulatable, false,
+    'profile completeness alone must not label the alternative Engine-simulatable');
+  assert.equal(belief.worlds[0].profileComplete, false,
+    'the controlled actor also needs a complete seven-channel profile');
+  assert.equal(belief.worlds[0].engineRosterReady, false);
+  assert.equal(belief.worlds[0].scenarioDecisionReady, false);
+  assert.equal(belief.worlds[0].simulatable, false);
+  assert.equal(belief.worlds[0].worldState.engineRosterProjection.scenarioDecisionReady, false);
 }
 
 {
-  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  const emptySource = payload();
+  emptySource.me.skills = [];
+  const emptyR244State = normalizeCurrentViewerState(emptySource);
+  const emptyBatch = extractLiveCombatStatObservationsResearch246(emptySource, { sinceLogId: 3 });
   const emptySkillBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: {
       unitKey: 'ally-key-1', side: 'ally',
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: { ...makeActorSkillInventory(), skills: [] }
+      r244NormalizedState: emptyR244State
     },
-    observationBatch: batch,
+    observationBatch: emptyBatch,
     providerSourceSha256: providerRow.sha256
   });
   assert.equal(emptySkillBelief.controlledActor.actorSkillInventory.status, 'observed_empty');
+  assert.equal(emptySkillBelief.controlledActor.actorSkillInventory.sourceFieldState, 'empty_array');
+
+  const missingSource = payload();
+  delete missingSource.me.skills;
+  const missingR244State = normalizeCurrentViewerState(missingSource, { includeSkillInventory: false });
+  const missingBatch = extractLiveCombatStatObservationsResearch246(missingSource, { sinceLogId: 3 });
   const missingSkillBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: {
       unitKey: 'ally-key-1', side: 'ally',
-      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding'
+      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
+      r244NormalizedState: missingR244State
     },
-    observationBatch: batch,
+    observationBatch: missingBatch,
     providerSourceSha256: providerRow.sha256
   });
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.status,
     'not_supplied_to_belief_provider');
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+
+  const forgedSource = payload();
+  const forgedBatch = extractLiveCombatStatObservationsResearch246(forgedSource, { sinceLogId: 3 });
+  const forgedEnvelopeBelief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1', side: 'ally',
+      currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
+      skillInventoryObservation: makeActorSkillInventory()
+    },
+    observationBatch: forgedBatch,
+    providerSourceSha256: providerRow.sha256
+  });
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.status,
+    'not_supplied_to_belief_provider');
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.evidenceClass, 'unknown');
+  assert.equal(forgedEnvelopeBelief.controlledActor.actorSkillInventory.source, null);
+
+  const olderPoll = payload();
+  const newerPoll = payload();
+  newerPoll.me.skills[0].name = 'Updated Slash Descriptor';
+  const olderNormalizedState = normalizeCurrentViewerState(olderPoll);
+  const newerNormalizedState = normalizeCurrentViewerState(newerPoll);
+  const newerObservationBatch = extractLiveCombatStatObservationsResearch246(newerPoll, { sinceLogId: 3 });
+  const olderInventory = gameClientState.readNormalizedR244SkillInventoryObservation(olderNormalizedState);
+  const newerInventory = gameClientState.readNormalizedR244SkillInventoryObservation(newerNormalizedState);
+  assert.equal(olderInventory.matchId, newerInventory.matchId);
+  assert.equal(olderInventory.turnNo, newerInventory.turnNo);
+  assert.equal(olderInventory.lastLogId, newerInventory.lastLogId);
+  assert.equal(olderInventory.actorUnitKey, newerInventory.actorUnitKey);
+  assert.notEqual(olderInventory.skills[0].name, newerInventory.skills[0].name);
   assert.throws(() => buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: {
       unitKey: 'ally-key-1', side: 'ally',
       currentViewerTurnVerified: true, source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: { ...makeActorSkillInventory(), matchId: 7002 }
+      r244NormalizedState: olderNormalizedState
     },
-    observationBatch: batch,
+    observationBatch: newerObservationBatch,
     providerSourceSha256: providerRow.sha256
-  }), /same R244 response, match, turn, log watermark, actor and side/);
+  }), /exact same source response object/);
 }
 
 {
@@ -660,6 +836,191 @@ function makeBelief(source, options = {}) {
 }
 
 {
+  const statusSource = payload();
+  Object.assign(statusSource.teams.ally.players_by_num['1'], {
+    poisonTurns: 0, poisoned: false, bleedStacks: 0, bleedTurns: 0
+  });
+  Object.assign(statusSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 0, poisoned: false, bleedStacks: 2, bleedTurns: 3
+  });
+  const baseline = makeBelief(statusSource);
+  const enemy = baseline.opponents.find(row => row.ref === 'enemy:1');
+  assert.deepEqual(enemy.statusObservations.map(row => row.value), [0, false, 2, 3]);
+  assert.deepEqual(enemy.statusObservations.map(row => row.knownness), [
+    'observed_numeric_zero', 'observed_boolean_false',
+    'observed_numeric_positive', 'observed_numeric_positive'
+  ]);
+  assert.ok(enemy.statusObservations.every(row => row.temporalScope === 'current_same_response_roster'
+    && row.matchId === '7001' && row.turnNo === 7 && row.observedAtLogId === 5));
+  assert.equal(enemy.engineRosterProjection.statusCoverage.complete, true);
+  assert.deepEqual(enemy.engineRosterProjection.engineStatusFields, {
+    poisonTurns: 0, poisoned: false, bleedStacks: 2, bleedTurns: 3
+  });
+  assert.equal(enemy.engineRosterProjection.engineRosterReady, false,
+    'the remaining native combatant and scheduler fields are still missing');
+  const features = projectOpponentRuntimeStateFeatures(baseline);
+  assert.equal(features.features.some(row => /poison|bleed|statusObservations|engineRoster/.test(row.field)), false,
+    'R246 status provenance must not be added to the public WPR feature projection');
+
+  const changedSource = structuredClone(statusSource);
+  changedSource.teams.enemy.players_by_num['1'].poisonTurns = 2;
+  changedSource.teams.enemy.players_by_num['1'].poisoned = true;
+  const changed = makeBelief(changedSource);
+  assert.notEqual(baseline.sourceEvidence.sha256, changed.sourceEvidence.sha256);
+  assert.notEqual(baseline.worlds[0].worldStateSha256, changed.worlds[0].worldStateSha256);
+  assert.equal(baseline.worlds[0].knownnessSha256, changed.worlds[0].knownnessSha256,
+    'a changed observed status value does not change field knownness');
+  const baselineEngineStatus = baseline.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'enemy:1').statusCoverage.fields;
+  const changedEngineStatus = changed.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'enemy:1').statusCoverage.fields;
+  assert.equal(baselineEngineStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_zero',
+    'the Engine projection retains the precise observed zero classification');
+  assert.equal(changedEngineStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_positive',
+    'the Engine projection retains the precise observed positive classification');
+  assert.equal(changed.opponents.find(row => row.ref === 'enemy:1')
+    .statusObservations.find(row => row.field === 'poisonTurns').value, 2);
+
+  // The controlled actor uses the same value-independent knownness identity.
+  const changedControlledSource = structuredClone(statusSource);
+  changedControlledSource.teams.ally.players_by_num['1'].poisonTurns = 2;
+  changedControlledSource.teams.ally.players_by_num['1'].poisoned = true;
+  const changedControlled = makeBelief(changedControlledSource);
+  assert.notEqual(baseline.sourceEvidence.sha256, changedControlled.sourceEvidence.sha256);
+  assert.notEqual(baseline.worlds[0].worldStateSha256, changedControlled.worlds[0].worldStateSha256);
+  assert.equal(baseline.worlds[0].knownnessSha256, changedControlled.worlds[0].knownnessSha256,
+    'a controlled-actor status value change preserves source/type knownness');
+  const baselineControlledStatus = baseline.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:1').statusCoverage.fields;
+  const changedControlledStatus = changedControlled.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:1').statusCoverage.fields;
+  assert.equal(baselineControlledStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_zero');
+  assert.equal(changedControlledStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_positive');
+
+  const legacyOnlySource = payload();
+  const legacyOnlyEnemy = legacyOnlySource.teams.enemy.players_by_num['1'];
+  Object.assign(legacyOnlyEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
+  const legacyOnlyProjection = makeBelief(legacyOnlySource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.deepEqual(legacyOnlyProjection.engineStatusFields, {
+    poisoned: true, bleedStacks: 1, bleedTurns: 2
+  }, 'a valid legacy Poison boolean is sufficient when no own counter exists');
+  assert.equal(legacyOnlyProjection.statusCoverage.poisonStatus.knownness,
+    'observed_legacy_boolean');
+  assert.equal(legacyOnlyProjection.missingRequiredFields.includes('poisonStatus'), false);
+
+  const conflictingPoisonSource = payload();
+  Object.assign(conflictingPoisonSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 0, poisoned: true, bleedStacks: 1, bleedTurns: 2
+  });
+  const conflictingPoison = makeBelief(conflictingPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(conflictingPoison.statusCoverage.poisonStatus.knownness,
+    'contradictory_source_poison_fields');
+  assert.equal(conflictingPoison.missingRequiredFields.includes('poisonStatus'), true);
+  assert.equal(conflictingPoison.engineRosterReady, false);
+
+  const malformedPoisonSource = payload();
+  Object.assign(malformedPoisonSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: '2', poisoned: true, bleedStacks: 1, bleedTurns: 2
+  });
+  const malformedPoison = makeBelief(malformedPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(malformedPoison.statusCoverage.poisonStatus.knownness,
+    'malformed_or_unusable_source_poison_field');
+  assert.equal(malformedPoison.missingRequiredFields.includes('poisonStatus'), true);
+
+  const inconsistentBleedSource = payload();
+  Object.assign(inconsistentBleedSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 2, poisoned: true, bleedStacks: 0, bleedTurns: 1
+  });
+  const inconsistentBleed = makeBelief(inconsistentBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(inconsistentBleed.statusCoverage.bleedStatus.knownness,
+    'contradictory_source_bleed_counters');
+  assert.equal(inconsistentBleed.missingRequiredFields.includes('bleedStatus'), true);
+
+  const overStackedBleedSource = payload();
+  Object.assign(overStackedBleedSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 2, poisoned: true, bleedStacks: 4, bleedTurns: 1
+  });
+  const overStackedBleed = makeBelief(overStackedBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.ok(overStackedBleed.missingRequiredFields.includes('bleedStatus'));
+  assert.equal(overStackedBleed.statusCoverage.bleedStatus.knownness,
+    'malformed_engine_bleed_stack_count');
+
+  const longClockSource = payload();
+  Object.assign(longClockSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 21, poisoned: true, bleedStacks: 3, bleedTurns: 21
+  });
+  const longClock = makeBelief(longClockSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(longClock.engineStatusFields.poisonTurns, 21);
+  assert.equal(longClock.engineStatusFields.bleedTurns, 21);
+  assert.equal(longClock.engineStatusFields.bleedStacks, 3);
+  assert.equal(longClock.statusCoverage.complete, true);
+
+  const malformedBleedSource = payload();
+  Object.assign(malformedBleedSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 2, poisoned: true, bleedStacks: 1, bleedTurns: '1'
+  });
+  const malformedBleed = makeBelief(malformedBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.ok(malformedBleed.missingRequiredFields.includes('bleedStatus'));
+  assert.equal(malformedBleed.statusCoverage.bleedStatus.knownness,
+    'malformed_numeric_value');
+
+  const inheritedPoisonSource = payload();
+  const inheritedPoisonEnemy = inheritedPoisonSource.teams.enemy.players_by_num['1'];
+  Object.assign(inheritedPoisonEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
+  const inheritedPrototype = Object.create(Object.getPrototypeOf(inheritedPoisonEnemy));
+  Object.defineProperty(inheritedPrototype, 'poisonTurns', {
+    value: 9, enumerable: true, configurable: true
+  });
+  Object.setPrototypeOf(inheritedPoisonEnemy, inheritedPrototype);
+  const inheritedPoison = makeBelief(inheritedPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.deepEqual(inheritedPoison.engineStatusFields, {
+    poisoned: true, bleedStacks: 1, bleedTurns: 2
+  }, 'inherited Poison counters are ignored as non-own Engine inputs');
+  assert.equal(inheritedPoison.statusCoverage.poisonStatus.knownness,
+    'observed_legacy_boolean');
+
+  let poisonGetterCalls = 0;
+  const accessorPoisonSource = payload();
+  const accessorPoisonEnemy = accessorPoisonSource.teams.enemy.players_by_num['1'];
+  Object.assign(accessorPoisonEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
+  Object.defineProperty(accessorPoisonEnemy, 'poisonTurns', {
+    enumerable: true, configurable: true,
+    get() { poisonGetterCalls += 1; return 9; }
+  });
+  const accessorPoison = makeBelief(accessorPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(poisonGetterCalls, 0, 'R246 descriptor inspection must never invoke status accessors');
+  assert.equal(accessorPoison.statusCoverage.poisonStatus.knownness,
+    'malformed_or_unusable_source_poison_field');
+  assert.equal(accessorPoison.missingRequiredFields.includes('poisonStatus'), true);
+
+  let bleedGetterCalls = 0;
+  const accessorBleedSource = payload();
+  const accessorBleedEnemy = accessorBleedSource.teams.enemy.players_by_num['1'];
+  Object.assign(accessorBleedEnemy, { poisonTurns: 1, poisoned: true, bleedStacks: 1 });
+  Object.defineProperty(accessorBleedEnemy, 'bleedTurns', {
+    enumerable: true, configurable: true,
+    get() { bleedGetterCalls += 1; return 2; }
+  });
+  const accessorBleed = makeBelief(accessorBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(bleedGetterCalls, 0, 'R246 descriptor inspection must never invoke status accessors');
+  assert.equal(accessorBleed.missingRequiredFields.includes('bleedStatus'), true);
+}
+
+{
   const baseline = makeBelief(payload());
   const changedPublicSource = payload();
   changedPublicSource.teams.enemy.players_by_num['1'].hp = 79;
@@ -698,6 +1059,209 @@ function makeBelief(source, options = {}) {
   assert.equal(enemyOne.exchangeObservations[0].channels.petDefenseContribution.knownness,
     'malformed_numeric_string_or_text');
   assert.equal(enemyOne.exchangeObservations[0].channels.petDefenseContribution.value, null);
+}
+
+// A full 5v5 source roster must include every same-side teammate in the
+// actor-state and Engine-roster identity, without synthesizing missing fields.
+{
+  const source = payload();
+  for (let slot = 2; slot <= 5; slot += 1) {
+    source.teams.ally.players_by_num[String(slot)] = {
+      key: 'ally-key-' + slot,
+      alive: true,
+      hp: 90 - slot,
+      hp_max: 100,
+      shield: 0,
+      tokens: 2,
+      tokens_max: 40,
+      role: 'Warrior',
+      advanced_resource: 10,
+      advanced_resource_max: 100,
+      advanced_resource_name: 'Rage',
+      effects: [],
+      poisonTurns: 0,
+      poisoned: false,
+      bleedStacks: 0,
+      bleedTurns: 0
+    };
+  }
+  for (let slot = 3; slot <= 5; slot += 1) {
+    source.teams.enemy.players_by_num[String(slot)] = {
+      key: 'enemy-key-' + slot,
+      alive: true,
+      hp: 85 - slot,
+      hp_max: 100,
+      shield: 0,
+      tokens: 3,
+      tokens_max: 40,
+      role: 'Mage',
+      advanced_resource: 12,
+      advanced_resource_max: 100,
+      advanced_resource_name: 'Mana',
+      effects: [],
+      poisonTurns: 0,
+      poisoned: false,
+      bleedStacks: 0,
+      bleedTurns: 0
+    };
+  }
+  const teammateBaseline = makeBelief(source);
+  const changedTeammateSource = structuredClone(source);
+  changedTeammateSource.teams.ally.players_by_num['2'].poisonTurns = 2;
+  changedTeammateSource.teams.ally.players_by_num['2'].poisoned = true;
+  const changedTeammate = makeBelief(changedTeammateSource);
+  assert.notEqual(teammateBaseline.sourceEvidence.sha256, changedTeammate.sourceEvidence.sha256);
+  assert.notEqual(teammateBaseline.worlds[0].worldStateSha256, changedTeammate.worlds[0].worldStateSha256);
+  assert.equal(teammateBaseline.worlds[0].knownnessSha256, changedTeammate.worlds[0].knownnessSha256,
+    'a same-side teammate status value change preserves source/type knownness');
+  const baselineTeammateStatus = teammateBaseline.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:2').statusCoverage.fields;
+  const changedTeammateStatus = changedTeammate.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'ally:2').statusCoverage.fields;
+  assert.equal(baselineTeammateStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_zero');
+  assert.equal(changedTeammateStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_positive');
+  assert.equal(teammateBaseline.worlds[0].knownnessMap.teammates
+    .find(row => row.unitRef === 'ally:2').status.poisonTurns, 'observed_numeric');
+  const belief = teammateBaseline;
+  assert.equal(belief.teammates.length, 4,
+    'all four same-side teammates must be represented separately from the controlled actor');
+  assert.deepEqual(belief.teammates.map(row => row.ref), [
+    'ally:2', 'ally:3', 'ally:4', 'ally:5'
+  ]);
+  assert.equal(belief.opponents.length, 5);
+  assert.equal(belief.coverage.teammateCount, 4);
+  const world = belief.worlds[0];
+  assert.equal(world.worldState.teammates.length, 4);
+  assert.equal(world.worldState.engineRosterProjection.actors.length, 10);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.actorCount, 10);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.actorCount, 10);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.allyCount, 5);
+  assert.equal(world.worldState.engineRosterProjection.rosterShape.enemyCount, 5);
+  assert.equal(world.worldState.engineRosterProjection.supportedNativeShape, true);
+  assert.equal(world.worldState.engineRosterProjection.allActorsReady, false,
+    'missing Native combatant fields on any actor keep the full roster not ready');
+  assert.equal(world.engineRosterReady, false);
+  assert.equal(world.simulatable, false);
+  assert.equal(world.worldState.engineRosterProjection.scenarioDecisionReady, false);
+  assert.equal(world.worldIdentity.worldStateSha256, world.worldStateSha256);
+  assert.ok(world.worldState.engineRosterProjection.actors.every(row => row.actorRef),
+    'every projected actor must retain its source roster identity');
+}
+
+// Current roster effects are an observed array, not a malformed scalar.
+// Preserve array membership/value in the world digest while keeping the
+// knownness digest stable for value-only changes to the same array shape.
+{
+  const emptyEffectsBelief = makeBelief(payload());
+  const emptyEffects = emptyEffectsBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.equal(emptyEffects.knownness, 'empty_array');
+  assert.deepEqual(emptyEffects.value, []);
+  assert.equal(emptyEffects.memberCount, 0);
+  assert.equal(emptyEffects.malformedMemberCount, 0);
+  assert.equal(emptyEffectsBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').public.effects, 'observed_array');
+
+  const firstSource = payload();
+  firstSource.teams.enemy.players_by_num['1'].effects = [{
+    key: 'poison', kind: 'debuff', label: 'Poison', turns: 0, value: 'active'
+  }];
+  const secondSource = structuredClone(firstSource);
+  secondSource.teams.enemy.players_by_num['1'].effects[0].turns = 4;
+  const firstBelief = makeBelief(firstSource);
+  const secondBelief = makeBelief(secondSource);
+  const firstEffects = firstBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  const secondEffects = secondBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+
+  assert.equal(firstEffects.knownness, 'nonempty_array');
+  assert.equal(secondEffects.knownness, 'nonempty_array');
+  assert.deepEqual(firstEffects.value, [{
+    key: 'poison', kind: 'debuff', label: 'Poison', turns: 0, value: 'active'
+  }]);
+  assert.equal(firstEffects.memberCount, 1);
+  assert.equal(firstEffects.malformedMemberCount, 0);
+  assert.notEqual(firstBelief.sourceEvidence.sha256, secondBelief.sourceEvidence.sha256,
+    'effect value changes must alter source evidence');
+  assert.notEqual(firstBelief.worlds[0].worldStateSha256, secondBelief.worlds[0].worldStateSha256,
+    'effect value changes must alter the exact actor-state world digest');
+  assert.equal(firstBelief.worlds[0].knownnessSha256, secondBelief.worlds[0].knownnessSha256,
+    'effect value-only changes must not alter field-knownness identity');
+  assert.equal(firstBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').public.effects, 'observed_array');
+
+  const malformedSource = payload();
+  let malformedMemberGetterCalls = 0;
+  const malformedAccessorEffect = { key: 'poison', kind: 'debuff', label: 'Poison' };
+  Object.defineProperty(malformedAccessorEffect, 'turns', {
+    enumerable: true,
+    get() { malformedMemberGetterCalls += 1; return 4; }
+  });
+  malformedSource.teams.enemy.players_by_num['1'].effects = [
+    { key: 'poison', turns: 2 }, malformedAccessorEffect
+  ];
+  const malformedBelief = makeBeliefWithoutR244SkillInventory(malformedSource);
+  const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.equal(malformedMemberGetterCalls, 0, 'R244/R246 projections must not execute effect member accessors');
+  assert.equal(malformedEffects.knownness, 'nonempty_array_with_malformed_members');
+  assert.equal(malformedEffects.memberCount, 2);
+  assert.equal(malformedEffects.malformedMemberCount, 1);
+  assert.deepEqual(malformedEffects.value, [
+    { key: 'poison', turns: 2 },
+    { key: 'poison', kind: 'debuff', label: 'Poison' }
+  ]);
+  assert.equal(malformedBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').public.effects,
+  'nonempty_array_with_malformed_members');
+
+  // Response-owned iterator and member accessors must remain inert during
+  // public effect projection. Only own data descriptors are copied.
+  const accessorSource = payload();
+  let effectGetterCalls = 0;
+  const accessorEffect = {
+    key: 'poison', kind: 'debuff', label: 'Poison', value: 'active'
+  };
+  Object.defineProperty(accessorEffect, 'turns', {
+    enumerable: true,
+    get() { effectGetterCalls += 1; return 4; }
+  });
+  const accessorEffects = [accessorEffect];
+  Object.defineProperty(accessorEffects, Symbol.iterator, {
+    configurable: true,
+    get() {
+      effectGetterCalls += 1;
+      return Array.prototype[Symbol.iterator];
+    }
+  });
+  accessorSource.teams.enemy.players_by_num['1'].effects = accessorEffects;
+  const accessorBelief = makeBeliefWithoutR244SkillInventory(accessorSource);
+  const accessorProjection = accessorBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.equal(effectGetterCalls, 0,
+    'effect iterator and member accessors must not execute during model projection');
+  assert.equal(accessorProjection.knownness, 'nonempty_array_with_malformed_members');
+  assert.deepEqual(accessorProjection.value, [{
+    key: 'poison', kind: 'debuff', label: 'Poison', value: 'active'
+  }]);
+  assert.equal(accessorProjection.malformedMemberCount, 1);
+
+  const absentSource = payload();
+  delete absentSource.teams.enemy.players_by_num['1'].effects;
+  assert.equal(makeBelief(absentSource).opponents.find(row => row.ref === 'enemy:1')
+    .publicState.effects.knownness, 'absent');
+  const nullSource = payload();
+  nullSource.teams.enemy.players_by_num['1'].effects = null;
+  assert.equal(makeBelief(nullSource).opponents.find(row => row.ref === 'enemy:1')
+    .publicState.effects.knownness, 'explicit_null');
+  const wrongTypeSource = payload();
+  wrongTypeSource.teams.enemy.players_by_num['1'].effects = { key: 'poison' };
+  assert.equal(makeBelief(wrongTypeSource).opponents.find(row => row.ref === 'enemy:1')
+    .publicState.effects.knownness, 'malformed_array_type');
+}
+
+{
+  const featureProjection = projectOpponentRuntimeStateFeatures(makeBelief(payload()));
+  assert.equal(featureProjection.schema, FEATURE_SCHEMA);
+  assert.equal(featureProjection.schema, 'veyra.opponent_runtime_state_features.v1.5.0');
 }
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
