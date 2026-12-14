@@ -574,6 +574,14 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
 // The allowlist and R550 output boundary is descriptor-only: neither array
 // length/index nor result/action skill metadata may execute caller getters.
 {
+  const proxyRoster = [
+    { id: 'cleric-1', class: 'Cleric' },
+    { id: 'paladin-1', class: 'Paladin' }
+  ];
+  const proxyContext = { scenarioId: 'r489-proxy-runtime-allowlist' };
+  const proxyCoverageCell = {
+    supportedSkillNamesByClass: { Cleric: ['Revive', 'Slash'], Paladin: ['Slash'] }
+  };
   const getTrapCalls = { allowlist: 0, result: 0, actions: 0, action: 0 };
   const allowlistWithGetTrap = new Proxy(['Revive', 'Slash'], {
     get(target, key, receiver) {
@@ -605,7 +613,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
     () => resultWithGetTrap,
     { supportedSkillNamesByClass: { Cleric: allowlistWithGetTrap } }
   );
-  assert.strictEqual(descriptorOnlyProvider(roster, 'cleric-1', context), resultWithGetTrap,
+  assert.strictEqual(descriptorOnlyProvider(proxyRoster, 'cleric-1', proxyContext), resultWithGetTrap,
     'own descriptors preserve a valid proxied allowlist and provider result without ordinary reads');
   assert.deepEqual(getTrapCalls, { allowlist: 0, result: 0, actions: 0, action: 0 },
     'array length and provider fields are never read through Proxy get traps');
@@ -624,7 +632,7 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
     () => ({ complete: true, actions: [] }),
     { supportedSkillNamesByClass: { Cleric: throwingAllowlistLength } }
   );
-  assert.throws(() => throwingAllowlistProvider(roster, 'cleric-1', context),
+  assert.throws(() => throwingAllowlistProvider(proxyRoster, 'cleric-1', proxyContext),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_EMPTY_CLASS_ALLOWLIST',
     'a throwing allowlist length descriptor fails closed with the fixed coverage code');
   assert.equal(allowlistLengthDescriptorCalls, 1,
@@ -642,9 +650,9 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
   });
   const throwingActionsLengthProvider = Runner.createCoverageBoundLegalActionsProvider(
     () => ({ complete: true, actions: throwingActionsLength }),
-    runtimeCoverageCell
+    proxyCoverageCell
   );
-  assert.throws(() => throwingActionsLengthProvider(roster, 'cleric-1', context),
+  assert.throws(() => throwingActionsLengthProvider(proxyRoster, 'cleric-1', proxyContext),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
     'a throwing R550 action length descriptor fails closed with the fixed provider code');
   assert.equal(actionsLengthDescriptorCalls, 1,
@@ -662,9 +670,9 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
   });
   const throwingActionIndexProvider = Runner.createCoverageBoundLegalActionsProvider(
     () => ({ complete: true, actions: throwingActionIndex }),
-    runtimeCoverageCell
+    proxyCoverageCell
   );
-  assert.throws(() => throwingActionIndexProvider(roster, 'cleric-1', context),
+  assert.throws(() => throwingActionIndexProvider(proxyRoster, 'cleric-1', proxyContext),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
     'a throwing R550 action slot descriptor fails closed with the fixed provider code');
   assert.equal(actionIndexDescriptorCalls, 1,
@@ -693,9 +701,9 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
   ]) {
     const accessorActionProvider = Runner.createCoverageBoundLegalActionsProvider(
       () => ({ complete: true, actions: [action] }),
-      runtimeCoverageCell
+      proxyCoverageCell
     );
-    assert.throws(() => accessorActionProvider(roster, 'cleric-1', context),
+    assert.throws(() => accessorActionProvider(proxyRoster, 'cleric-1', proxyContext),
       error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
       label + ' is rejected before candidate membership can read it');
   }
@@ -715,9 +723,9 @@ assert.equal(clericLoadout[1].skillNames.includes('Aegis Intervention'), false,
   });
   const accessorResultProvider = Runner.createCoverageBoundLegalActionsProvider(
     () => accessorResult,
-    runtimeCoverageCell
+    proxyCoverageCell
   );
-  assert.throws(() => accessorResultProvider(roster, 'cleric-1', context),
+  assert.throws(() => accessorResultProvider(proxyRoster, 'cleric-1', proxyContext),
     error => error?.code === 'STAGE_D_CANDIDATE_COVERAGE_RUNTIME_PROVIDER_INCOMPLETE',
     'accessor-backed R550 completeness/action fields are rejected');
   assert.deepEqual(accessorFailures, [],
