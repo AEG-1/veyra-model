@@ -18,6 +18,8 @@ const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.
 const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
+const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
+const WPR_SNAPSHOT_ERRORS = new WeakSet();
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);
@@ -33,10 +35,14 @@ function isRecord(value) {
 function immutableSnapshot(value) {
   const copies = new WeakMap();
   const active = new WeakSet();
-  const invalid = () => fail(
-    'WPR runtime inputs must be plain JSON data without accessors, sparse arrays, cycles or custom prototypes',
-    'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID'
-  );
+  const invalid = () => {
+    const error = new Error(
+      'WPR runtime inputs must be plain JSON data without accessors, sparse arrays, cycles or custom prototypes'
+    );
+    error.code = 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID';
+    WPR_SNAPSHOT_ERRORS.add(error);
+    throw error;
+  };
   const clone = input => {
     if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
     if (typeof input === 'number' && Number.isFinite(input)) return input;
@@ -51,6 +57,7 @@ function immutableSnapshot(value) {
       array = Array.isArray(input);
       prototype = Object.getPrototypeOf(input);
       keys = Reflect.ownKeys(input);
+      if (keys.length > MAX_WPR_SNAPSHOT_ENTRIES + 1) return invalid();
     } catch (_) {
       return invalid();
     }
@@ -65,6 +72,7 @@ function immutableSnapshot(value) {
       }
       if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
           || !Number.isSafeInteger(lengthDescriptor.value) || lengthDescriptor.value < 0
+          || lengthDescriptor.value > MAX_WPR_SNAPSHOT_ENTRIES
           || keys.length !== lengthDescriptor.value + 1) return invalid();
       const copy = new Array(lengthDescriptor.value);
       copies.set(input, copy);
@@ -115,7 +123,10 @@ function immutableSnapshot(value) {
   try {
     return clone(value);
   } catch (error) {
-    if (error && error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID') throw error;
+    // Never inspect a caller-thrown value: it may itself be a Proxy or expose
+    // a hostile code getter. Only errors created by this snapshotter pass.
+    if (error !== null && (typeof error === 'object' || typeof error === 'function')
+        && WPR_SNAPSHOT_ERRORS.has(error)) throw error;
     return invalid();
   }
 }
