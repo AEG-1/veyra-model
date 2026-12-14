@@ -169,6 +169,11 @@ assert.equal(alphaCycle.manifestLoadoutEvidence.decisionEligible, false);
 assert.notDeepEqual(alphaCycle.manifestLoadoutEvidence.values,
   betaCycle.manifestLoadoutEvidence.values);
 assert.equal(integrated.tickLedger.unitProfiles['ally:1'].manifestReference.currentLiveAuthority, false);
+assert.equal(integrated.tickLedger.unitProfiles['ally:1'].manifestReference.fieldSpecificTimestampAvailable, false);
+assert.deepEqual(integrated.tickLedger.unitProfiles['ally:1'].manifestReference.loadout, alpha.loadout,
+  'R430 must retain the exact actor-bound R247 values as a historical reference');
+assert.deepEqual(integrated.tickLedger.unitProfiles['ally:1'].manifestReference.loadoutCoverage, alpha.loadoutCoverage,
+  'R430 must preserve completeness and field-state metadata');
 assert.equal(integrated.turnCycleLedger.qualification.trainingEligible, false);
 assert.equal(integrated.turnCycleLedger.qualification.realMatchQualified, false);
 
