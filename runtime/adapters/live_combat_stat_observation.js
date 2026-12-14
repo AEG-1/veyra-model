@@ -276,38 +276,69 @@ const ROSTER_ROW_SOURCE_FIELDS = Object.freeze([...new Set([
 // guard: native structured clone rejects Proxy objects before calling their traps.
 // A Proxy trap can mutate a later field while descriptors are being enumerated;
 // the clone guard rejects that row rather than publishing a mixed-version snapshot.
-function snapshotOwnRosterFields(rawUnit, rowPath) {
-  // Read only the descriptor-backed fields R246 consumes, in the fixed order
-  // above. Actor identity is last: a successful key descriptor trap may mutate
-  // the source row, but every public/status/combat value is already captured.
-  // The raw effects member array is deliberately not traversed here; R244 owns
-  // its exact-response sanitized sidecar and its nested-member accessor states.
-  const snapshots = Object.create(null);
-  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
-    let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
-    } catch (_) {
-      snapshots[field] = { present: false, state: 'reflection_error', value: undefined };
-      continue;
-    }
+function captureOwnRosterDescriptorGraph(value, path, root, descriptorGraph, seen, depth = 0) {
+  if (value === null || typeof value !== 'object') return;
+  if (seen.has(value)) return;
+  if (depth >= 128) {
+    fail('R246_ROSTER_ROW_DESCRIPTOR_DEPTH_LIMIT',
+      path + ' exceeds the bounded JSON data depth', { path });
+  }
+  seen.add(value);
 
-    if (!descriptor) {
-      snapshots[field] = null;
-    } else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      // Accessor presence is evidence of an unusable value, never a reason to
-      // invoke the getter. The caller keeps the field explicitly unknown.
-      snapshots[field] = { present: true, state: 'accessor', value: undefined };
-    } else {
-      snapshots[field] = {
-        present: true,
-        state: classifyCapturedRosterFieldValue(field, descriptor.value),
-        value: descriptor.value
-      };
+  let descriptors;
+  try {
+    descriptors = Object.getOwnPropertyDescriptors(value);
+  } catch (_) {
+    fail('R246_ROSTER_ROW_REFLECTION_INVALID',
+      path + ' could not be captured through own data descriptors', { path });
+  }
+  descriptorGraph.set(value, descriptors);
+
+  for (const key of Reflect.ownKeys(descriptors)) {
+    const descriptor = descriptors[key];
+    const property = typeof key === 'symbol' ? key.toString() : key;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      const code = value === root && key === 'key'
+        ? 'R246_ROSTER_UNIT_KEY_INVALID' : 'R246_ROSTER_ROW_ACCESSOR_INVALID';
+      fail(code,
+        path + '.' + property + ' must be a data property; accessors are never invoked',
+        { path: path + '.' + property, valueType: 'accessor' });
+    }
+    if (typeof descriptor.value === 'function' || typeof descriptor.value === 'symbol') {
+      fail('R246_ROSTER_ROW_SOURCE_DATA_INVALID',
+        path + '.' + property + ' is not JSON-compatible source data',
+        { path: path + '.' + property });
+    }
+    if (descriptor.value !== null && typeof descriptor.value === 'object') {
+      captureOwnRosterDescriptorGraph(
+        descriptor.value, path + '.' + property, root, descriptorGraph, seen, depth + 1);
     }
   }
+}
 
-  const missingFields = ROSTER_ROW_SOURCE_FIELDS.filter(field => snapshots[field] === null);
+function snapshotOwnRosterFields(rawUnit, rowPath) {
+  const descriptorGraph = new WeakMap();
+  captureOwnRosterDescriptorGraph(
+    rawUnit, rowPath, rawUnit, descriptorGraph, new WeakSet());
+
+  // Descriptor traps have already had their one opportunity to run. For a
+  // genuine JSON.parse/Response.json object this succeeds without getters. For
+  // a Proxy anywhere in the row graph, native structuredClone throws a
+  // DataCloneError; fail closed before any actor or field state can escape.
+  if (typeof structuredClone !== 'function') {
+    fail('R246_ROSTER_ROW_SNAPSHOT_UNSUPPORTED',
+      rowPath + ' cannot be verified as ordinary JSON data in this runtime', { path: rowPath });
+  }
+  try {
+    structuredClone(rawUnit);
+  } catch (_) {
+    fail('R246_ROSTER_ROW_PROXY_UNSUPPORTED',
+      rowPath + ' is Proxy-backed or not safely cloneable; no roster state was emitted', {
+        path: rowPath
+      });
+  }
+
+  const ownDescriptors = descriptorGraph.get(rawUnit) || Object.create(null);
   const inheritedFields = new Set();
   let prototypeFailure = false;
   let prototype;
@@ -320,7 +351,7 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
 
   const seen = new Set([rawUnit]);
   let depth = 0;
-  while (!prototypeFailure && prototype !== null && missingFields.some(field => !inheritedFields.has(field))) {
+  while (!prototypeFailure && prototype !== null) {
     if (seen.has(prototype) || depth >= 128) {
       prototypeFailure = true;
       break;
@@ -334,8 +365,9 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
       prototypeFailure = true;
       break;
     }
-    for (const field of missingFields) {
-      if (!inheritedFields.has(field)
+    for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+      if (!Object.prototype.hasOwnProperty.call(ownDescriptors, field)
+          && !inheritedFields.has(field)
           && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field)) {
         inheritedFields.add(field);
       }
@@ -347,12 +379,23 @@ function snapshotOwnRosterFields(rawUnit, rowPath) {
     }
   }
 
-  for (const field of missingFields) {
+  const snapshots = {};
+  for (const field of ROSTER_ROW_SOURCE_FIELDS) {
+    const descriptor = ownDescriptors[field];
+    if (!descriptor) {
+      snapshots[field] = {
+        present: false,
+        state: inheritedFields.has(field) ? 'inherited'
+          : prototypeFailure ? 'reflection_error' : 'absent',
+        value: undefined
+      };
+      continue;
+    }
+    // Accessors are rejected during the graph capture above.
     snapshots[field] = {
-      present: false,
-      state: inheritedFields.has(field) ? 'inherited'
-        : prototypeFailure ? 'reflection_error' : 'absent',
-      value: undefined
+      present: true,
+      state: classifyCapturedRosterFieldValue(field, descriptor.value),
+      value: descriptor.value
     };
   }
   return snapshots;
