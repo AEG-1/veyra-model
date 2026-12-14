@@ -192,6 +192,105 @@ function copyNestedMappedFields(source, mapping) {
   return output;
 }
 
+const CURRENT_STATUS_FIELDS = Object.freeze([
+  { field: 'poisonTurns', valueType: 'nonnegative_safe_integer' },
+  { field: 'poisoned', valueType: 'boolean' },
+  { field: 'bleedStacks', valueType: 'nonnegative_safe_integer' },
+  { field: 'bleedTurns', valueType: 'nonnegative_safe_integer' }
+]);
+
+function inspectInheritedRosterField(record, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(record);
+  } catch (_) {
+    return 'reflection_error';
+  }
+  const seen = new Set([record]);
+  let depth = 0;
+  while (prototype !== null) {
+    if (seen.has(prototype)) return 'prototype_cycle';
+    if (depth >= 128) return 'prototype_depth_limit';
+    seen.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_) {
+      return 'reflection_error';
+    }
+    if (descriptor) return 'inherited';
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_) {
+      return 'reflection_error';
+    }
+  }
+  return 'absent';
+}
+
+function observeCurrentStatusField(rawUnit, spec, identity, matchId, lastLogId, turnNo) {
+  const field = spec.field;
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
+  } catch (_) {
+    descriptor = null;
+    return {
+      field, value: null, knownness: 'reflection_error', sourceFieldState: 'reflection_error',
+      evidenceClass: 'unknown', temporalScope: 'current_same_response_roster',
+      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
+      matchId, turnNo, observedAtLogId: lastLogId
+    };
+  }
+  if (!descriptor) {
+    const state = inspectInheritedRosterField(rawUnit, field);
+    return {
+      field, value: null, knownness: state, sourceFieldState: state,
+      evidenceClass: 'unknown', temporalScope: 'current_same_response_roster',
+      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
+      matchId, turnNo, observedAtLogId: lastLogId
+    };
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return {
+      field, value: null, knownness: 'accessor', sourceFieldState: 'accessor',
+      evidenceClass: 'unknown', temporalScope: 'current_same_response_roster',
+      sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
+      matchId, turnNo, observedAtLogId: lastLogId
+    };
+  }
+
+  const rawValue = descriptor.value;
+  const safeSource = {};
+  Object.defineProperty(safeSource, field, { value: rawValue, enumerable: true });
+  const sourceFieldState = classifySourceFieldState(safeSource, field);
+  const typeValid = spec.valueType === 'boolean'
+    ? typeof rawValue === 'boolean'
+    : typeof rawValue === 'number' && Number.isSafeInteger(rawValue) && rawValue >= 0;
+  const value = typeValid ? rawValue : null;
+  let knownness;
+  if (!typeValid) {
+    knownness = rawValue === null ? 'malformed_explicit_null'
+      : rawValue === undefined ? 'malformed_explicit_undefined'
+        : sourceFieldState === 'non_finite_number' ? 'malformed_non_finite_number'
+          : spec.valueType === 'boolean' ? 'malformed_boolean_value'
+            : typeof rawValue === 'number' ? 'malformed_nonnegative_safe_integer'
+              : 'malformed_numeric_value';
+  } else if (spec.valueType === 'boolean') {
+    knownness = rawValue ? 'observed_boolean_true' : 'observed_boolean_false';
+  } else {
+    knownness = rawValue === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+  }
+  return {
+    field, value, knownness, sourceFieldState,
+    evidenceClass: value === null ? 'unknown' : 'observed_context',
+    temporalScope: 'current_same_response_roster',
+    sourcePath: 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field,
+    matchId, turnNo, observedAtLogId: lastLogId
+  };
+}
+
 function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
   const teams = recordAt(payload.teams, 'teams');
   const units = [];
@@ -210,6 +309,9 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         unitKey,
         side,
         slot: String(slot),
+        statusObservations: CURRENT_STATUS_FIELDS.map(spec =>
+          observeCurrentStatusField(rawUnit, spec, { side, slot: String(slot) },
+            matchId, lastLogId, turnNo)),
         // Token values and their wire-field states are one same-response,
         // match/turn/side-scoped observation. These remain diagnostic and do
         // not establish the lifecycle between roster polls.
@@ -239,6 +341,12 @@ function normalizeRosterState(payload, matchId, lastLogId, turnNo) {
         if (Object.prototype.hasOwnProperty.call(rawUnit, field)) unit.fields[destination] = rawUnit[field];
       }
       unit.combatStatFieldsPresent = CURRENT_COMBAT_STAT_FIELDS.filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field));
+      unit.combatStatFieldStates = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS.map(field => [
+        field, classifySourceFieldState(rawUnit, field)
+      ]));
+      unit.combatStatValues = Object.fromEntries(CURRENT_COMBAT_STAT_FIELDS
+        .filter(field => Object.prototype.hasOwnProperty.call(rawUnit, field))
+        .map(field => [field, rawUnit[field]]));
       // Deliberately do not infer core attack/defense, equipment, or pet stats
       // from visible card values; only explicitly present server fields are listed.
       units.push(unit);
@@ -506,7 +614,7 @@ function extractLiveCombatStatObservationsResearch246(payload, {
   const rosterState = includeRosterState
     ? normalizeRosterState(payload, matchId, lastLogId, turnNo) : []; 
   return {
-    schemaVersion: '1.2.0',
+    schemaVersion: '1.3.0',
     source: SOURCE,
     matchId,
     turnNo,
