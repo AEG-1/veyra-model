@@ -5,6 +5,27 @@ const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
 
 const featureNames = ['signal'];
+
+const projectionNames = [
+  'self_hp_fraction', 'recent_action_count_norm', 'last_action_damage_known',
+  'self_hp_x_incoming_damage_pressure'
+];
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, 0.25, 1, 0.1], projectionNames, 'identity_v1'
+), [0.5, 0.25, 1, 0.1]);
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, 0.25, 1, 0.1], projectionNames, 'state_only_ablation_v1'
+), [0.5, 0, 0, 0],
+'state-only ablation removes recent history, last-action and sequence-interaction inputs');
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.5, -0.25], ['self_hp_fraction', 'recent_incoming_damage_momentum_norm'],
+  'identity_plus_elementwise_squares_v1'
+), [0.5, -0.25, 0.25, 0.0625],
+'quadratic family appends a deterministic elementwise-square basis');
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  [1], ['signal'], 'unversioned_transform'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
+
 const rows = [];
 const clusterIds = Array.from({ length: 6 }, (_, index) =>
   (index + 1).toString(16).repeat(64)
@@ -34,11 +55,15 @@ addRow(0, 'draw');
 const candidateFits = [
   {
     candidateId: 'always-positive',
+    modelFamily: 'linear_logistic',
+    featureTransform: 'identity_v1',
     trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.01 },
     coefficients: [Math.log(9), 0]
   },
   {
     candidateId: 'always-negative',
+    modelFamily: 'linear_logistic',
+    featureTransform: 'identity_v1',
     trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.02 },
     coefficients: [-Math.log(9), 0]
   }
@@ -74,6 +99,74 @@ assert.equal(selected.decisiveSourceMatchClusterCount, 6);
 assert.equal(selected.outcomeCounts.policySideWins, 20);
 assert.equal(selected.outcomeCounts.opponentSideWins, 5);
 assert.ok(selected.candidateScores[0].weightedLogLoss < selected.candidateScores[1].weightedLogLoss);
+
+// A separate held-out-match experiment checks that the nonlinear family adds
+// useful capacity beyond a linear model without leaking its selection matches
+// into fitting. The target is symmetric in signal, so a linear-only model is
+// unable to separate the two tails while the squared basis can.
+const familySignalValues = [-1, -0.75, -0.5, -0.25, 0.25, 0.5, 0.75, 1];
+const trainingFamilyRows = [];
+const selectionFamilyRows = [];
+const trainingFamilyClusters = Array.from({ length: 6 }, (_, index) =>
+  (index + 11).toString(16).repeat(64));
+const selectionFamilyClusters = Array.from({ length: 6 }, (_, index) =>
+  (index + 21).toString(16).repeat(64));
+function buildFamilyRows(target, split, clusters) {
+  clusters.forEach((clusterId, clusterIndex) => {
+    familySignalValues.forEach((signal, signalIndex) => {
+      const terminalOutcome = Math.abs(signal) >= 0.75 ? 'policy_side_win' : 'opponent_side_win';
+      target.push({
+        receiptSha256: Learning.digest({ split, clusterIndex, signalIndex, signal, terminalOutcome }),
+        sourceMatchClusterId: clusterId,
+        terminalOutcome,
+        features: { signal }
+      });
+    });
+  });
+}
+buildFamilyRows(trainingFamilyRows, 'training', trainingFamilyClusters);
+buildFamilyRows(selectionFamilyRows, 'model-selection', selectionFamilyClusters);
+const familyTrainingLabels = trainingFamilyRows.map(row => row.terminalOutcome === 'policy_side_win' ? 1 : 0);
+const familyTrainingWeights = trainingFamilyRows.map(() => 1 / familySignalValues.length);
+const linearTrainerOptions = { epochs: 1200, learningRate: 0.05, lambda: 0.01 };
+const quadraticTrainerOptions = { epochs: 1400, learningRate: 0.025, lambda: 0.1 };
+const linearFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: trainingFamilyRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector([row.features.signal], ['signal'], 'identity_v1')),
+  labels: familyTrainingLabels,
+  sampleWeights: familyTrainingWeights,
+  ...linearTrainerOptions
+});
+const quadraticFamilyFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: trainingFamilyRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector([row.features.signal], ['signal'], 'identity_plus_elementwise_squares_v1')),
+  labels: familyTrainingLabels,
+  sampleWeights: familyTrainingWeights,
+  ...quadraticTrainerOptions
+});
+const familySelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    {
+      candidateId: 'linear-logistic', modelFamily: 'linear_logistic',
+      featureTransform: 'identity_v1', trainerOptions: linearTrainerOptions,
+      coefficients: linearFamilyFit.coefficients
+    },
+    {
+      candidateId: 'quadratic-logistic', modelFamily: 'quadratic_logistic',
+      featureTransform: 'identity_plus_elementwise_squares_v1',
+      trainerOptions: quadraticTrainerOptions, coefficients: quadraticFamilyFit.coefficients
+    }
+  ],
+  selectionRows: selectionFamilyRows,
+  featureNames: ['signal']
+});
+assert.equal(familySelection.selectedCandidateId, 'quadratic-logistic');
+assert.equal(familySelection.selectedModelFamily, 'quadratic_logistic');
+assert.ok(familySelection.candidateScores.find(score => score.candidateId === 'quadratic-logistic').weightedLogLoss
+  < familySelection.candidateScores.find(score => score.candidateId === 'linear-logistic').weightedLogLoss,
+'held-out match clusters select nonlinear curvature when it improves weighted log loss');
+assert.notEqual(trainingFamilyClusters[0], selectionFamilyClusters[0],
+  'family comparison uses distinct source-match clusters for fitting and selection');
 
 const changedDrawFeatures = rows.map(row => row.terminalOutcome === 'draw'
   ? { ...row, features: { signal: 999999 } } : row);
@@ -111,8 +204,8 @@ assert.equal(reversed.rowsSha256, selected.rowsSha256,
 
 const tied = ContinuationModel.selectCandidateContinuationTrainer({
   candidateFits: [
-    { candidateId: 'z-candidate', trainerOptions: candidateFits[0].trainerOptions, coefficients: [0, 0] },
-    { candidateId: 'a-candidate', trainerOptions: candidateFits[1].trainerOptions, coefficients: [0, 0] }
+    { candidateId: 'z-candidate', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: candidateFits[0].trainerOptions, coefficients: [0, 0] },
+    { candidateId: 'a-candidate', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: candidateFits[1].trainerOptions, coefficients: [0, 0] }
   ],
   selectionRows: rows,
   featureNames
