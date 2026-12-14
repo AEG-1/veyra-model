@@ -5922,6 +5922,35 @@ async function main() {
       'R423 must not invoke an own sourceFieldStates accessor while building Revive coverage');
   }
 
+  // Even an own-data sourceFieldStates map must be captured from its
+  // descriptor, not through a caller Proxy's ordinary get/has traps.
+  {
+    const fixture = currentGetReviveCase();
+    const targetIndex = fixture.bridge.roster.findIndex(unit => unit.id === fixture.deadTargetNativeId);
+    const target = fixture.bridge.roster[targetIndex];
+    const originalMap = target.sourceFieldStates;
+    let sourceMapGetCalls = 0;
+    let sourceMapHasCalls = 0;
+    fixture.bridge.roster[targetIndex] = new Proxy(target, {
+      get(target, key, receiver) {
+        if (key === 'sourceFieldStates') {
+          sourceMapGetCalls += 1;
+          return originalMap;
+        }
+        return Reflect.get(target, key, receiver);
+      },
+      has(target, key) {
+        if (key === 'sourceFieldStates') sourceMapHasCalls += 1;
+        return Reflect.has(target, key);
+      }
+    });
+    assertIncompleteR423ReviveProjection(fixture, 'Proxy sourceFieldStates map capture');
+    assert.equal(sourceMapGetCalls, 0,
+      'R423 must read the sourceFieldStates map from its own data descriptor, never Proxy get');
+    assert.equal(sourceMapHasCalls, 0,
+      'R423 must not use Proxy has to decide whether sourceFieldStates exists');
+  }
+
   // An inherited map is not an R244 source observation, even when its getter
   // would return a perfectly typed map. R423 must reject it by descriptor.
   {
@@ -5964,7 +5993,17 @@ async function main() {
     for (const field of ['alive', 'hp_max', 'shield']) {
       Object.defineProperty(map, field, Object.getOwnPropertyDescriptor(originalMap, field));
     }
+    let getCalls = 0;
     target.sourceFieldStates = new Proxy(map, {
+      get(target, key, receiver) {
+        if (key === 'hp') {
+          getCalls += 1;
+          // A normal property read would accept this fabricated valid type
+          // and miss the inherited accessor that actually backs the field.
+          return 'number_zero';
+        }
+        return Reflect.get(target, key, receiver);
+      },
       has() {
         hasCalls += 1;
         return false;
@@ -5974,6 +6013,8 @@ async function main() {
     assert.ok(projection.recipients.some(row => row.hpSourceState === 'uninspectable'));
     assert.equal(getterCalls, 0,
       'R423 must not invoke an inherited field-state accessor');
+    assert.equal(getCalls, 0,
+      'R423 must inspect the hp field descriptor rather than trust a Proxy get value');
     assert.equal(hasCalls, 0,
       'R423 source-field provenance must not depend on Proxy has traps');
   }
