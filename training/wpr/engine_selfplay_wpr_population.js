@@ -4,7 +4,7 @@
    * This module deliberately sits beside the R408 WPR learner rather than
    * changing its model math or weakening its source/root validation.
    */
-  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline, RootSource, EngineSimulatorIdentity, CandidateContinuationTrainingRows) {
+  const createWprPopulationGate = function createWprPopulationGate(Learning, Pipeline, RootSource, EngineSimulatorIdentity, CandidateContinuationTrainingRows, CandidateContinuationFeatures) {
     if (!Learning || typeof Learning.validateWprModel !== 'function'
         || typeof Learning.validateRollout !== 'function'
         || typeof Learning.evaluateWpr !== 'function'
@@ -14,7 +14,9 @@
         || typeof EngineSimulatorIdentity?.validateSimulatorIdentity !== 'function'
         || typeof EngineSimulatorIdentity?.sameSimulatorIdentity !== 'function'
         || typeof CandidateContinuationTrainingRows?.validateCandidateContinuationTrainingRowIdentity !== 'function'
-        || typeof CandidateContinuationTrainingRows?.createCandidateContinuationTrainingRow !== 'function') {
+        || typeof CandidateContinuationTrainingRows?.createCandidateContinuationTrainingRow !== 'function'
+        || typeof CandidateContinuationFeatures?.createCandidateContinuationFeatureProvider !== 'function'
+        || !Array.isArray(CandidateContinuationFeatures.FEATURE_NAMES)) {
       throw new TypeError('R419 requires the canonical engine self-play WPR learner');
     }
   
@@ -2727,6 +2729,10 @@
       qualifyWprMatrixV2,
       CANDIDATE_CONTINUATION_POPULATION_SCHEMA,
       CANDIDATE_CONTINUATION_ROW_SCHEMA,
+      CANDIDATE_CONTINUATION_FEATURE_SCHEMA: CandidateContinuationFeatures.FEATURE_SCHEMA,
+      CANDIDATE_CONTINUATION_FEATURE_NAMES: CandidateContinuationFeatures.FEATURE_NAMES,
+      createCandidateContinuationFeatureProvider: CandidateContinuationFeatures.createCandidateContinuationFeatureProvider,
+      buildCandidateContinuationFeatures: CandidateContinuationFeatures.buildCandidateContinuationFeatures,
       CANDIDATE_CONTINUATION_TARGET,
       validateCandidateContinuationPopulationContract,
       createCandidateContinuationTrainingRows,
@@ -2743,6 +2749,7 @@
       __require("training/pipeline/engine_learning_pipeline.js"),
       __require("training/pipeline/engine_simulator_root_source.js"),
       __require("src/strategy/engine_simulator_identity.js"),
-      __require("training/wpr/candidate_continuation_training_rows.js")
+      __require("training/wpr/candidate_continuation_training_rows.js"),
+      __require("training/wpr/candidate_continuation_feature_provider.js")
     );
   

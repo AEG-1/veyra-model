@@ -1,0 +1,448 @@
+'use strict';
+
+const Learning = __require('training/pipeline/engine_selfplay_learning.js');
+
+const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v1';
+const FEATURE_PROVIDER_IDENTITY_SCHEMA =
+  'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
+const FEATURE_PROVIDER_ID = 'veyra-candidate-continuation-public-sequence-features';
+const FEATURE_PROVIDER_VERSION = '1.0.0';
+const OBSERVATION_SCHEMA = 'veyra_decision_observation_v1';
+const FEATURE_CONTEXT_SCHEMA = 'veyra.wpr.candidate_continuation_feature_context.r419.v1';
+const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
+const HISTORY_WINDOW = 8;
+
+const COUNTERS = Object.freeze([
+  ['poison_turns', 'poisonTurns'],
+  ['bleed_stacks', 'bleedStacks'],
+  ['burn_turns', 'burnTurns'],
+  ['stun_turns', 'stunTurns'],
+  ['taunt_turns', 'tauntTurnsRemaining'],
+  ['debuff_count', 'debuffCount']
+]);
+
+const SIDE_FEATURES = Object.freeze([
+  'alive_fraction', 'alive_known_fraction',
+  'hp_fraction_mean', 'hp_fraction_min', 'hp_known_fraction',
+  'shield_fraction_mean', 'shield_known_fraction',
+  'resource_fraction_mean', 'resource_known_fraction',
+  ...COUNTERS.flatMap(([name]) => [name + '_mean', name + '_known_fraction'])
+]);
+
+const FEATURE_NAMES = Object.freeze([
+  'self_hp_fraction', 'self_hp_known',
+  'self_shield_fraction', 'self_shield_known',
+  'self_resource_fraction', 'self_resource_known',
+  ...SIDE_FEATURES.map(name => 'self_' + name),
+  ...SIDE_FEATURES.map(name => 'opponent_' + name),
+  'recent_event_count_norm',
+  'recent_actor_action_count_norm',
+  'recent_teammate_action_count_norm',
+  'recent_opponent_action_count_norm',
+  'recent_damage_per_self_max_hp',
+  'recent_damage_known_fraction',
+  'recent_heal_per_self_max_hp',
+  'recent_heal_known_fraction',
+  'recent_skill_diversity_norm',
+  'recent_turn_span_norm',
+  'legal_action_count_norm',
+  'legal_attack_action_fraction',
+  'legal_support_action_fraction',
+  'legal_cost_mean_norm',
+  'legal_cost_known_fraction',
+  'actor_known_skill_count_norm',
+  'actor_known_skill_available_fraction',
+  'actor_known_skill_availability_known_fraction'
+]);
+
+const FEATURE_CONFIG = Object.freeze({
+  schema: FEATURE_SCHEMA,
+  version: FEATURE_PROVIDER_VERSION,
+  observationSchema: OBSERVATION_SCHEMA,
+  contextSchema: FEATURE_CONTEXT_SCHEMA,
+  target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
+  actorPerspective: 'same_actor_relative_self_and_opponent',
+  unitInputs: 'units[].public_only',
+  temporalInputs: 'last_eight_ordered_public_history_events_before_same_actor_continuation',
+  missingness: 'numeric_missingness_has_explicit_known_fraction_or_known_flag',
+  cutoff: 'pre_action_exclusive',
+  maxHistoryEvents: HISTORY_WINDOW,
+  supportedRosterSizes: [2, 10],
+  featureNames: FEATURE_NAMES,
+  normalizations: {
+    health: 'current_hp_divided_by_positive_max_hp',
+    shield: 'current_shield_divided_by_positive_max_hp',
+    resource: 'current_resource_divided_by_positive_resource_max',
+    counters: 'mean_known_nonnegative_counter_clipped_to_five_then_divided_by_five',
+    damageAndHeal: 'sum_of_last_eight_public_event_amounts_divided_by_actor_max_hp',
+    eventAndActionCounts: 'count_divided_by_eight_or_thirty_two_then_clipped_to_one'
+  },
+  exclusions: [
+    'actor-private combat statistics',
+    'opponent-private statistics and hidden opponent builds',
+    'equipment, gear, pets, loadout, profile and inventory',
+    'participant IDs and account identity',
+    'post-decision terminal outcomes and candidate utility labels',
+    'future trajectory events after the exclusive continuation cursor'
+  ]
+});
+
+function fail(message, code = 'WPR_CONTINUATION_FEATURE_INVALID') {
+  const error = new Error(message);
+  error.code = code;
+  throw error;
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function exactKeys(value, expected, label) {
+  if (!isRecord(value)
+      || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
+    fail(label + ' must contain exactly: ' + expected.join(', '));
+  }
+}
+
+function nonempty(value, label) {
+  if (typeof value !== 'string' || !value.trim()) fail(label + ' must be a nonempty string');
+  return value.trim();
+}
+
+function optionalNonnegative(record, key, label) {
+  if (!Object.prototype.hasOwnProperty.call(record, key)) return null;
+  const value = record[key];
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    fail(label + '.' + key + ' must be an explicit finite nonnegative number');
+  }
+  return value;
+}
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
+}
+
+function mean(values) {
+  return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
+}
+
+function summarizeOptionalUnits(units, field, normalize = value => value) {
+  const values = [];
+  for (const unit of units) {
+    const value = optionalNonnegative(unit.public, field, 'units[].public');
+    if (value !== null) {
+      const projected = normalize(value, unit);
+      if (projected !== null) values.push(projected);
+    }
+  }
+  return {
+    value: mean(values),
+    knownFraction: units.length ? values.length / units.length : 0
+  };
+}
+
+function summarizeRatio(units, numeratorField, denominatorField) {
+  const values = [];
+  for (const unit of units) {
+    const numerator = optionalNonnegative(unit.public, numeratorField, 'units[].public');
+    const denominator = optionalNonnegative(unit.public, denominatorField, 'units[].public');
+    if (numerator === null || denominator === null) continue;
+    if (denominator <= 0) {
+      if (numerator !== 0) fail('units[].public.' + denominatorField + ' is zero with a positive numerator');
+      continue;
+    }
+    values.push(numerator / denominator);
+  }
+  return {
+    value: mean(values),
+    knownFraction: units.length ? values.length / units.length : 0
+  };
+}
+
+function summarizeSide(units) {
+  const alive = units.filter(unit => typeof unit.public.alive === 'boolean');
+  const health = [];
+  for (const unit of units) {
+    const hp = optionalNonnegative(unit.public, 'hp', 'units[].public');
+    const maxHP = optionalNonnegative(unit.public, 'maxHP', 'units[].public');
+    if (hp === null || maxHP === null) continue;
+    if (maxHP <= 0 || hp > maxHP) fail('units[].public health ratio is invalid');
+    health.push(hp / maxHP);
+  }
+  const shield = summarizeRatio(units, 'shield', 'maxHP');
+  const resource = summarizeRatio(units, 'resource', 'resourceMax');
+  const result = {
+    alive_fraction: alive.length ? alive.filter(unit => unit.public.alive).length / alive.length : 0,
+    alive_known_fraction: units.length ? alive.length / units.length : 0,
+    hp_fraction_mean: mean(health),
+    hp_fraction_min: health.length ? Math.min(...health) : 0,
+    hp_known_fraction: units.length ? health.length / units.length : 0,
+    shield_fraction_mean: shield.value,
+    shield_known_fraction: shield.knownFraction,
+    resource_fraction_mean: resource.value,
+    resource_known_fraction: resource.knownFraction
+  };
+  for (const [name, field] of COUNTERS) {
+    const summary = summarizeOptionalUnits(units, field, value => Math.min(5, value) / 5);
+    result[name + '_mean'] = summary.value;
+    result[name + '_known_fraction'] = summary.knownFraction;
+  }
+  return result;
+}
+
+function validateContext(observation, context) {
+  exactKeys(context, [
+    'schema', 'featureCutoff', 'postDecisionOutcomeIncluded', 'rootDecisionPointIdentity',
+    'sourceWorldIdentity', 'opponentPolicyIdentity', 'simulatorIdentity',
+    'rolloutConfigurationSha256', 'continuationDecisionPointIdentity',
+    'continuationCursor', 'continuationObservationSha256'
+  ], 'featureContext');
+  if (context.schema !== FEATURE_CONTEXT_SCHEMA
+      || context.featureCutoff !== 'pre_action_exclusive'
+      || context.postDecisionOutcomeIncluded !== false) {
+    fail('candidate-continuation feature context must be exclusive pre-action information',
+      'WPR_CONTINUATION_FEATURE_CUTOFF_INVALID');
+  }
+  const observationSha256 = Learning.digest(observation);
+  if (context.continuationObservationSha256 !== observationSha256) {
+    fail('feature context does not bind the exact immutable continuation observation',
+      'WPR_CONTINUATION_FEATURE_OBSERVATION_MISMATCH');
+  }
+  const root = context.rootDecisionPointIdentity;
+  const point = context.continuationDecisionPointIdentity;
+  const cursor = context.continuationCursor;
+  if (!isRecord(root) || !isRecord(point) || !isRecord(cursor)
+      || root.schema !== 'veyra.strategic_move.decision_point_identity.r558.v1'
+      || point.schema !== CONTINUATION_POINT_SCHEMA
+      || !['ally', 'enemy'].includes(root.side)
+      || point.side !== root.side
+      || cursor.side !== root.side
+      || point.actorId !== cursor.actorId
+      || point.side !== cursor.side
+      || Learning.digest(point.cursor) !== Learning.digest(cursor)
+      || point.observationSha256 !== observationSha256
+      || typeof cursor.actorId !== 'string' || !cursor.actorId.trim()
+      || !Number.isSafeInteger(cursor.exclusiveEventOrder) || cursor.exclusiveEventOrder < 0
+      || !Number.isSafeInteger(cursor.sameActorDecisionIndex) || cursor.sameActorDecisionIndex < 1) {
+    fail('continuation feature context differs from the exact same-actor cursor/root decision',
+      'WPR_CONTINUATION_FEATURE_CURSOR_MISMATCH');
+  }
+  if (!isRecord(context.sourceWorldIdentity)
+      || !isRecord(context.opponentPolicyIdentity)
+      || !isRecord(context.simulatorIdentity)
+      || typeof context.rolloutConfigurationSha256 !== 'string'
+      || !/^[a-f0-9]{64}$/i.test(context.rolloutConfigurationSha256)) {
+    fail('continuation feature context source/policy/simulator bindings are incomplete',
+      'WPR_CONTINUATION_FEATURE_PROVENANCE_INVALID');
+  }
+  return { root, point, cursor };
+}
+
+function buildCandidateContinuationFeatures(observation, context) {
+  if (!isRecord(observation) || observation.schema !== OBSERVATION_SCHEMA
+      || !isRecord(observation.perspective)
+      || !Array.isArray(observation.units)
+      || !Array.isArray(observation.legalActions)
+      || !Array.isArray(observation.actorKnownSkills)
+      || !Array.isArray(observation.publicHistory)) {
+    fail('observation must be a complete R173 decision observation');
+  }
+  const { root, point } = validateContext(observation, context);
+  const actorRef = nonempty(observation.perspective.actorRef, 'observation.perspective.actorRef');
+  const actorSide = observation.perspective.side;
+  if (!['ally', 'enemy'].includes(actorSide) || actorSide !== root.side || actorSide !== point.side) {
+    fail('observation perspective differs from the verified continuation actor side',
+      'WPR_CONTINUATION_FEATURE_ACTOR_SIDE_MISMATCH');
+  }
+  if (observation.units.length !== 2 && observation.units.length !== 10) {
+    fail('continuation observation must contain a supported 1v1 or 5v5 roster');
+  }
+  if (observation.publicHistory.length > 512) {
+    fail('continuation public history exceeds the bounded feature projection input');
+  }
+  const seenRefs = new Set();
+  const units = observation.units.map(unit => {
+    if (!isRecord(unit) || Object.prototype.hasOwnProperty.call(unit, 'id')
+        || Object.prototype.hasOwnProperty.call(unit, 'playerId')
+        || Object.prototype.hasOwnProperty.call(unit, 'userId')
+        || !['ally', 'enemy'].includes(unit.side)
+        || typeof unit.ref !== 'string' || !/^(ally|enemy):[1-9][0-9]*$/.test(unit.ref)
+        || !unit.ref.startsWith(unit.side + ':')
+        || !isRecord(unit.public)) {
+      fail('continuation unit crossed the structural public observation boundary');
+    }
+    if (seenRefs.has(unit.ref)) fail('continuation units have duplicate structural references');
+    seenRefs.add(unit.ref);
+    return unit;
+  });
+  if (!seenRefs.has(actorRef)) fail('continuation actor reference is absent from the roster');
+  const selfUnits = units.filter(unit => unit.side === actorSide);
+  const opponentUnits = units.filter(unit => unit.side !== actorSide);
+  if (selfUnits.length !== opponentUnits.length || ![1, 5].includes(selfUnits.length)) {
+    fail('continuation observation must contain a balanced 1v1 or 5v5 roster');
+  }
+  const actor = units.find(unit => unit.ref === actorRef);
+  const actorPublic = actor.public;
+  const actorHP = optionalNonnegative(actorPublic, 'hp', 'actor.public');
+  const actorMaxHP = optionalNonnegative(actorPublic, 'maxHP', 'actor.public');
+  const actorShield = optionalNonnegative(actorPublic, 'shield', 'actor.public');
+  const actorResource = optionalNonnegative(actorPublic, 'resource', 'actor.public');
+  const actorResourceMax = optionalNonnegative(actorPublic, 'resourceMax', 'actor.public');
+  if (actorHP !== null && actorMaxHP !== null && (actorMaxHP <= 0 || actorHP > actorMaxHP)) {
+    fail('actor public HP/maxHP ratio is invalid');
+  }
+  if (observation.publicHistory.some(event => event?.type === 'terminal')) {
+    fail('post-terminal event appears before the continuation decision cutoff',
+      'WPR_CONTINUATION_FEATURE_POST_DECISION_LEAKAGE');
+  }
+
+  const recent = observation.publicHistory.slice(-HISTORY_WINDOW);
+  const sideByRef = new Map(units.map(unit => [unit.ref, unit.side]));
+  let actorActionCount = 0;
+  let teammateActionCount = 0;
+  let opponentActionCount = 0;
+  let damageTotal = 0;
+  let damageKnown = 0;
+  let healTotal = 0;
+  let healKnown = 0;
+  const skillNames = new Set();
+  const turnNumbers = [];
+  const actionTypes = new Set(['attack_action', 'native_action']);
+  for (const event of recent) {
+    if (!isRecord(event)) fail('publicHistory entries must be objects');
+    if (event.actorRef != null && !sideByRef.has(event.actorRef)) {
+      fail('public history actor reference is not in the exact continuation roster');
+    }
+    if (event.targetRef != null && !sideByRef.has(event.targetRef)) {
+      fail('public history target reference is not in the exact continuation roster');
+    }
+    if (actionTypes.has(event.type)) {
+      if (event.actorRef === actorRef) actorActionCount++;
+      else if (sideByRef.get(event.actorRef) === actorSide) teammateActionCount++;
+      else if (sideByRef.has(event.actorRef)) opponentActionCount++;
+      if (typeof event.skillName === 'string' && event.skillName.trim()) skillNames.add(event.skillName);
+    }
+    const damage = optionalNonnegative(event, 'damage', 'publicHistory event');
+    if (damage !== null) { damageTotal += damage; damageKnown++; }
+    const heal = optionalNonnegative(event, 'heal', 'publicHistory event');
+    if (heal !== null) { healTotal += heal; healKnown++; }
+    if (event.turnNo !== undefined) {
+      if (!Number.isSafeInteger(event.turnNo) || event.turnNo < 0) {
+        fail('public history turnNo must be a nonnegative integer');
+      }
+      turnNumbers.push(event.turnNo);
+    }
+  }
+
+  const maxHP = actorMaxHP && actorMaxHP > 0 ? actorMaxHP : null;
+  const legalActions = observation.legalActions;
+  let attackCount = 0;
+  let supportCount = 0;
+  const costs = [];
+  for (const action of legalActions) {
+    if (!isRecord(action) || typeof action.handle !== 'string' || !action.handle.trim()) {
+      fail('legal action projection contains an invalid candidate handle');
+    }
+    if (action.kind === 'attack') attackCount++;
+    else supportCount++;
+    const cost = optionalNonnegative(action, 'resourceCost', 'legalActions')
+      ?? optionalNonnegative(action, 'cost', 'legalActions')
+      ?? optionalNonnegative(action, 'tokenCost', 'legalActions');
+    if (cost !== null) costs.push(cost);
+  }
+  const knownSkills = observation.actorKnownSkills;
+  let knownAvailabilityCount = 0;
+  let availableSkillCount = 0;
+  for (const skill of knownSkills) {
+    if (typeof skill === 'string') continue;
+    if (!isRecord(skill)) fail('actorKnownSkills contains a malformed entry');
+    if (typeof skill.available === 'boolean') {
+      knownAvailabilityCount++;
+      if (skill.available) availableSkillCount++;
+    }
+  }
+
+  const selfSummary = summarizeSide(selfUnits);
+  const opponentSummary = summarizeSide(opponentUnits);
+  const features = {
+    self_hp_fraction: actorHP !== null && maxHP ? actorHP / maxHP : 0,
+    self_hp_known: actorHP !== null && maxHP ? 1 : 0,
+    self_shield_fraction: actorShield !== null && maxHP ? actorShield / maxHP : 0,
+    self_shield_known: actorShield !== null && maxHP ? 1 : 0,
+    self_resource_fraction: actorResource !== null && actorResourceMax !== null && actorResourceMax > 0
+      ? actorResource / actorResourceMax : 0,
+    self_resource_known: actorResource !== null && actorResourceMax !== null && actorResourceMax > 0 ? 1 : 0
+  };
+  for (const name of SIDE_FEATURES) {
+    features['self_' + name] = selfSummary[name];
+    features['opponent_' + name] = opponentSummary[name];
+  }
+  features.recent_event_count_norm = clamp01(recent.length / HISTORY_WINDOW);
+  features.recent_actor_action_count_norm = clamp01(actorActionCount / HISTORY_WINDOW);
+  features.recent_teammate_action_count_norm = clamp01(teammateActionCount / HISTORY_WINDOW);
+  features.recent_opponent_action_count_norm = clamp01(opponentActionCount / HISTORY_WINDOW);
+  features.recent_damage_per_self_max_hp = maxHP ? clamp01(damageTotal / maxHP) : 0;
+  features.recent_damage_known_fraction = recent.length ? damageKnown / recent.length : 0;
+  features.recent_heal_per_self_max_hp = maxHP ? clamp01(healTotal / maxHP) : 0;
+  features.recent_heal_known_fraction = recent.length ? healKnown / recent.length : 0;
+  features.recent_skill_diversity_norm = clamp01(skillNames.size / HISTORY_WINDOW);
+  features.recent_turn_span_norm = turnNumbers.length
+    ? clamp01((Math.max(...turnNumbers) - Math.min(...turnNumbers)) / HISTORY_WINDOW) : 0;
+  features.legal_action_count_norm = clamp01(legalActions.length / 32);
+  features.legal_attack_action_fraction = legalActions.length ? attackCount / legalActions.length : 0;
+  features.legal_support_action_fraction = legalActions.length ? supportCount / legalActions.length : 0;
+  features.legal_cost_mean_norm = clamp01(mean(costs) / 20);
+  features.legal_cost_known_fraction = legalActions.length ? costs.length / legalActions.length : 0;
+  features.actor_known_skill_count_norm = clamp01(knownSkills.length / 32);
+  features.actor_known_skill_available_fraction = knownAvailabilityCount
+    ? availableSkillCount / knownAvailabilityCount : 0;
+  features.actor_known_skill_availability_known_fraction = knownSkills.length
+    ? knownAvailabilityCount / knownSkills.length : 0;
+
+  const ordered = {};
+  for (const name of FEATURE_NAMES) {
+    if (!Object.prototype.hasOwnProperty.call(features, name) || !Number.isFinite(features[name])) {
+      fail('continuation feature ' + name + ' is missing or non-finite');
+    }
+    ordered[name] = features[name];
+  }
+  if (Object.keys(features).length !== FEATURE_NAMES.length) {
+    fail('continuation feature output does not match the exact R419 schema');
+  }
+  return Object.freeze(ordered);
+}
+
+function createCandidateContinuationFeatureProviderIdentity({ sourceSha256 } = {}) {
+  if (typeof sourceSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(sourceSha256)) {
+    fail('sourceSha256 must come from the registered candidate-continuation feature provider module entry');
+  }
+  return Object.freeze({
+    schema: FEATURE_PROVIDER_IDENTITY_SCHEMA,
+    id: FEATURE_PROVIDER_ID,
+    version: FEATURE_PROVIDER_VERSION,
+    configSha256: Learning.digest(FEATURE_CONFIG),
+    sourceSha256: sourceSha256.toLowerCase()
+  });
+}
+
+function createCandidateContinuationFeatureProvider({ sourceSha256 } = {}) {
+  const identity = createCandidateContinuationFeatureProviderIdentity({ sourceSha256 });
+  return Object.freeze({
+    schema: FEATURE_SCHEMA,
+    identity,
+    identitySha256: Learning.digest(identity),
+    featureNames: FEATURE_NAMES,
+    featureProvider: buildCandidateContinuationFeatures
+  });
+}
+
+module.exports = Object.freeze({
+  FEATURE_SCHEMA,
+  FEATURE_PROVIDER_ID,
+  FEATURE_PROVIDER_VERSION,
+  FEATURE_NAMES,
+  FEATURE_CONFIG,
+  buildCandidateContinuationFeatures,
+  createCandidateContinuationFeatureProviderIdentity,
+  createCandidateContinuationFeatureProvider
+});
