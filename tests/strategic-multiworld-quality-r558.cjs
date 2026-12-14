@@ -370,8 +370,8 @@ assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(wrongChosenAction
 
 const mismatchedReportAction = makeFixtures();
 mismatchedReportAction.plannerResult.reports.find(
-  report => report.multiWorld.candidateIndex === 0
-).action.candidateHandle = 'candidate:1';
+  report => report.multiWorld.candidateIndex === 1
+).action.candidateHandle = 'candidate:2';
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(mismatchedReportAction),
   error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
   'the selected candidate report action cannot be relabelled as a different candidate');
