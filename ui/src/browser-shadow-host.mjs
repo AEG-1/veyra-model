@@ -310,7 +310,7 @@ function snapshotStartContextValue(value, path, errorCode, state, depth) {
     if (prototype !== Object.prototype && prototype !== null) {
       fail(errorCode, path + ' must not inherit configuration fields', { field: path });
     }
-    snapshot = Object.create(prototype);
+    snapshot = Object.create(null);
     for (const key of keys) {
       let descriptor;
       try {
@@ -409,7 +409,7 @@ function readStartContextActionResolvers(context) {
   const value = readStartContextDataField(
     context, 'actionResolvers', 'VEYRA_BROWSER_ACTION_RESOLVERS_INVALID'
   );
-  if (value === undefined) return undefined;
+  if (value === undefined) return Object.create(null);
   if (value === null) {
     fail('VEYRA_BROWSER_ACTION_RESOLVERS_INVALID',
       'startContext.actionResolvers must be a plain object when supplied');
@@ -480,7 +480,7 @@ function normalizeStartContext(value) {
     ? snapshotStartContextRecord(
       strategyOptionsValue, 'startContext.strategyOptions', 'VEYRA_BROWSER_STRATEGY_OPTIONS_INVALID'
     )
-    : {};
+    : Object.create(null);
   return Object.freeze({
     matchId,
     pageUserId,
