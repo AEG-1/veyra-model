@@ -209,7 +209,7 @@ function createR376OpponentPolicyDescriptor(options = {
 }
 
 const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
-const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v3';
+const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v4';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
 const R378_ALLOWED_EVIDENCE_CLASSES = new Set(['historical_inference', 'simulator_assumption']);
 const R378_MAX_OBSERVED_SKILLS = 6;
