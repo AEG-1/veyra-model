@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.12.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.12.0';
+const PROVIDER_VERSION = '1.13.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.13.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -20,6 +20,7 @@ const ENGINE_PROFILE_FIELDS = Object.freeze([
 ]);
 const AUXILIARY_PROFILE_FIELDS = Object.freeze(['petAttackRaw']);
 const CURRENT_STATUS_FIELDS = Object.freeze(['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
+const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v2';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
   'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
@@ -134,6 +135,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
   decisionTimeCutoff: 'same_response_roster_and_authorized_viewer_skills_only_until_event_cursor_producer_exists',
   currentActorSkillInventorySource: 'r244_normalized_me_skills_same_response_actor_bound',
+  currentRosterEffectMemberSource: 'r244_normalized_roster_effect_members_exact_response_bound_display_only',
   opponentSkillInventory: 'private_not_observed'
 });
 
@@ -1309,6 +1311,182 @@ function normalizeCurrentActorSkillInventory(observation, {
   };
 }
 
+function effectFieldKnownnessFromSourceState(sourceFieldState) {
+  switch (sourceFieldState) {
+    case 'absent': return 'source_field_absent';
+    case 'null': return 'explicit_null';
+    case 'undefined': return 'malformed_explicit_undefined';
+    case 'empty_string': return 'empty_string';
+    case 'nonempty_string': return 'nonempty_string';
+    case 'number_zero': return 'observed_numeric_zero';
+    case 'number_positive': return 'observed_numeric_positive';
+    case 'number_negative': return 'observed_numeric_negative';
+    case 'boolean_true': return 'observed_boolean_true';
+    case 'boolean_false': return 'observed_boolean_false';
+    case 'empty_array': return 'empty_array';
+    case 'nonempty_array': return 'nonempty_array';
+    case 'empty_object': return 'empty_object';
+    case 'nonempty_object': return 'nonempty_object';
+    case 'non_finite_number': return 'malformed_non_finite_number';
+    case 'malformed_type': return 'malformed_type';
+    default: return 'source_state_unavailable';
+  }
+}
+
+function normalizeCurrentEffectMemberObservations(snapshot, identity, matchId, observationBatch) {
+  const sourcePath = 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.effects';
+  if (snapshot == null) {
+    return {
+      status: 'unavailable_without_exact_r244_binding',
+      knownness: 'not_bound_to_exact_r244_source_response',
+      evidenceClass: 'unknown',
+      source: SOURCE,
+      sourcePath,
+      temporalScope: 'current_same_response_roster_display_only',
+      matchId: String(matchId),
+      turnNo: observationBatch.turnNo,
+      observedAtLogId: observationBatch.lastLogId,
+      effectsFieldPresent: null,
+      effectsFieldState: 'unavailable',
+      effectCount: null,
+      effects: [],
+      mechanicsInterpretation: 'display_only_not_engine_effect_semantics',
+      decisionEligible: false,
+      evidenceRef: null
+    };
+  }
+  if (!isRecord(snapshot)
+      || snapshot.schemaVersion !== '1.0.0'
+      || snapshot.source !== 'r244_normalized_roster_effect_members'
+      || snapshot.sourceEndpoint !== SOURCE
+      || snapshot.sourcePath !== 'teams.*.players_by_num.*.effects'
+      || snapshot.temporalScope !== 'current_same_response_roster_display_only'
+      || String(snapshot.matchId) !== String(matchId)
+      || snapshot.turnNo !== observationBatch.turnNo
+      || snapshot.lastLogId !== observationBatch.lastLogId
+      || !Array.isArray(snapshot.actors)) {
+    throw new TypeError('R244 effect-member observations must bind the exact same-response match, turn, log watermark and source contract');
+  }
+
+  const matches = snapshot.actors.filter(row => isRecord(row)
+    && row.actorSide === identity.side
+    && row.actorSlot === identity.slot
+    && row.actorUnitKey === identity.unitKey);
+  if (matches.length !== 1) {
+    throw new TypeError('R244 effect-member observations must resolve exactly one same-response actor/side/slot row');
+  }
+  const actor = matches[0];
+  const effectsFieldPresent = ownField(actor, 'effectsFieldPresent');
+  const effectsFieldState = ownField(actor, 'effectsFieldState');
+  const effectsRead = ownField(actor, 'effects');
+  const memberStatesRead = ownField(actor, 'effectMemberFieldObservations');
+  if (!effectsFieldPresent.present || effectsFieldPresent.status !== 'present'
+      || typeof effectsFieldPresent.value !== 'boolean'
+      || !effectsFieldState.present || effectsFieldState.status !== 'present'
+      || !['missing', 'null', 'malformed_type', 'empty_array', 'nonempty_array']
+        .includes(effectsFieldState.value)
+      || !effectsRead.present || effectsRead.status !== 'present'
+      || !memberStatesRead.present || memberStatesRead.status !== 'present') {
+    throw new TypeError('R244 effect-member observations have malformed own-field state');
+  }
+  const containerState = effectsFieldState.value;
+  if (effectsFieldPresent.value !== (containerState !== 'missing')) {
+    throw new TypeError('R244 effects field-presence flag contradicts its source container state');
+  }
+
+  let effects = [];
+  if (containerState === 'empty_array' || containerState === 'nonempty_array') {
+    if (!Array.isArray(effectsRead.value) || !Array.isArray(memberStatesRead.value)
+        || effectsRead.value.length !== memberStatesRead.value.length
+        || (containerState === 'empty_array') !== (effectsRead.value.length === 0)) {
+      throw new TypeError('R244 effect values and per-member source-state rows must have one exact aligned array shape');
+    }
+    effects = effectsRead.value.map((effect, index) => {
+      if (!isRecord(effect) || !isRecord(memberStatesRead.value[index])) {
+        throw new TypeError('R244 effect rows and member-state rows must be plain normalized records');
+      }
+      const sourceStatesRead = ownField(memberStatesRead.value[index], 'sourceFieldStates');
+      const unmodeledRead = ownField(memberStatesRead.value[index], 'unmodeledMemberCount');
+      if (!sourceStatesRead.present || sourceStatesRead.status !== 'present'
+          || !isRecord(sourceStatesRead.value)
+          || !unmodeledRead.present || unmodeledRead.status !== 'present'
+          || !Number.isSafeInteger(unmodeledRead.value) || unmodeledRead.value < 0) {
+        throw new TypeError('R244 effect member source-state ledger is incomplete');
+      }
+      const fields = {};
+      for (const field of EFFECT_SOURCE_FIELDS) {
+        const sourceStateRead = ownField(sourceStatesRead.value, field);
+        const valueRead = ownField(effect, field);
+        const sourceFieldState = sourceStateRead.present && sourceStateRead.status === 'present'
+          && typeof sourceStateRead.value === 'string'
+          ? sourceStateRead.value : 'source_state_unavailable';
+        const value = valueRead.present && valueRead.status === 'present'
+          && (valueRead.value === null || ['string', 'number', 'boolean'].includes(typeof valueRead.value))
+          ? valueRead.value : null;
+        fields[field] = {
+          value,
+          knownness: effectFieldKnownnessFromSourceState(sourceFieldState),
+          sourceFieldState,
+          valueType: valueRead.present && valueRead.status === 'present'
+            ? (valueRead.value === null ? 'null' : typeof valueRead.value) : 'unavailable',
+          sourcePath: sourcePath + '[' + index + '].' + field,
+          temporalScope: 'current_same_response_roster_display_only'
+        };
+      }
+      return {
+        index,
+        sourcePath: sourcePath + '[' + index + ']',
+        fields,
+        unmodeledMemberCount: unmodeledRead.value,
+        knownness: 'observed_effect_member',
+        evidenceClass: 'observed_context',
+        temporalScope: 'current_same_response_roster_display_only'
+      };
+    });
+  } else if (effectsRead.value !== null || memberStatesRead.value !== null) {
+    throw new TypeError('R244 non-array effects container must not carry normalized member rows');
+  }
+
+  const evidenceRef = 'live-response:' + String(matchId) + ':roster-effects:'
+    + identity.side + ':' + identity.slot + '@last_log_id:' + observationBatch.lastLogId;
+  const knownness = containerState === 'missing' ? 'source_field_absent'
+    : containerState === 'null' ? 'explicit_null'
+      : containerState === 'malformed_type' ? 'malformed_array_type'
+        : containerState;
+  return {
+    status: 'observed_' + containerState,
+    knownness,
+    evidenceClass: 'observed_context',
+    source: SOURCE,
+    sourcePath,
+    temporalScope: 'current_same_response_roster_display_only',
+    matchId: String(matchId),
+    turnNo: observationBatch.turnNo,
+    observedAtLogId: observationBatch.lastLogId,
+    effectsFieldPresent: effectsFieldPresent.value,
+    effectsFieldState: containerState,
+    effectCount: containerState === 'empty_array' || containerState === 'nonempty_array'
+      ? effects.length : null,
+    effects,
+    mechanicsInterpretation: 'display_only_not_engine_effect_semantics',
+    decisionEligible: false,
+    evidenceRef
+  };
+}
+
+function effectMemberKnownnessForDigest(observation) {
+  if (!isRecord(observation)) return 'effect_member_observation_unavailable';
+  return {
+    container: fieldKnownnessForDigest(observation.knownness),
+    effects: (Array.isArray(observation.effects) ? observation.effects : []).map(effect => ({
+      member: fieldKnownnessForDigest(effect && effect.knownness),
+      fields: Object.fromEntries(Object.entries(effect && effect.fields || {})
+        .map(([field, value]) => [field, fieldKnownnessForDigest(value && value.knownness)])),
+      unmodeledMemberCount: effect && effect.unmodeledMemberCount
+    }))
+  };
+}
+
 function buildActorRuntimeState({
   unit,
   identity,
@@ -1316,7 +1494,8 @@ function buildActorRuntimeState({
   matchId,
   observationBatch,
   batchCursor,
-  rosterByKey
+  rosterByKey,
+  effectMemberObservationSnapshot
 }) {
   const publicState = projectCurrentPublicState(unit);
   const currentPrivateProfile = makeCurrentPrivateProfile(unit, identity.ref, matchId, observationBatch);
@@ -1324,6 +1503,8 @@ function buildActorRuntimeState({
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
   const statusObservations = normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch);
+  const effectMemberObservations = normalizeCurrentEffectMemberObservations(
+    effectMemberObservationSnapshot, identity, matchId, observationBatch);
   const observations = [];
   const unmatchedObservationRefs = [];
   for (const observation of observationBatch.attackObservations) {
@@ -1368,6 +1549,7 @@ function buildActorRuntimeState({
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
+  if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
@@ -1417,6 +1599,7 @@ function buildActorRuntimeState({
       },
     publicState,
     statusObservations,
+    effectMemberObservations,
     statusEvidenceRevision,
     engineRosterProjection,
     currentPrivateProfile: {
@@ -1881,9 +2064,11 @@ function buildOpponentRuntimeStateBelief({
   const r244NormalizedState = currentViewerBinding.r244NormalizedState;
   const actorSkillInventoryObservation =
     gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState);
-  if (actorSkillInventoryObservation != null
+  const effectMemberObservationSnapshot =
+    gameClientState.readNormalizedR244EffectMemberObservations(r244NormalizedState);
+  if ((actorSkillInventoryObservation != null || effectMemberObservationSnapshot != null)
       && !SourceResponseIdentity.areSameSourceResponse(r244NormalizedState, observationBatch)) {
-    throw new TypeError('controlled actor skill inventory and R246 observation batch must originate from the exact same source response object');
+    throw new TypeError('R244 controlled-actor/effect observations and R246 roster batch must originate from the exact same source response object');
   }
   const actorSkillInventory = normalizeCurrentActorSkillInventory(
     actorSkillInventoryObservation,
@@ -1901,7 +2086,8 @@ function buildOpponentRuntimeStateBelief({
     matchId,
     observationBatch,
     batchCursor,
-    rosterByKey
+    rosterByKey,
+    effectMemberObservationSnapshot
   });
   controlledActor.actorSkillInventory = actorSkillInventory;
   const teammates = rosterUnits
@@ -1914,7 +2100,8 @@ function buildOpponentRuntimeStateBelief({
       matchId,
       observationBatch,
       batchCursor,
-      rosterByKey
+      rosterByKey,
+      effectMemberObservationSnapshot
     }));
   const opponents = rosterUnits
     .filter(row => row.identity.side !== viewerSide)
@@ -1926,7 +2113,8 @@ function buildOpponentRuntimeStateBelief({
       matchId,
       observationBatch,
       batchCursor,
-      rosterByKey
+      rosterByKey,
+      effectMemberObservationSnapshot
     }));
 
   const providerIdentity = {
@@ -1948,6 +2136,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
       statusObservations: controlledActor.statusObservations,
+      effectMemberObservations: controlledActor.effectMemberObservations,
       engineRosterProjection: controlledActor.engineRosterProjection,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
@@ -1973,7 +2162,9 @@ function buildOpponentRuntimeStateBelief({
           temporalScope: publicState[spec.name].temporalScope,
           sourcePath: publicState[spec.name].sourcePath
         })),
-        statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch)
+        statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch),
+        effectMemberObservations: normalizeCurrentEffectMemberObservations(
+          effectMemberObservationSnapshot, identity, matchId, observationBatch)
       };
     }),
     teammates: teammates.map(unit => ({
@@ -1981,6 +2172,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
         logId: row.logId,
@@ -1994,6 +2186,7 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
         logId: row.logId,
