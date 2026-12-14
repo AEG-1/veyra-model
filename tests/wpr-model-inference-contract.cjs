@@ -369,7 +369,7 @@ assert.equal(evaluatorA.evaluate(
   makeContext(boundA.domain, opponentA, worldA)
 ).probability);
 
-an immutable, verified copy of its model and calibration.
+// The evaluator owns an immutable, verified copy of its model and calibration.
 // Mutating the caller's original JSON objects after construction must not alter
 // the prediction or invalidate the evaluator's prevalidated model identity.
 const mutableBoundModel = structuredClone(boundA.boundModel);
