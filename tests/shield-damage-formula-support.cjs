@@ -635,6 +635,16 @@ async function main() {
   {
     const cases = [
       {
+        label: 'Runic Momentum / missing aggregate shield',
+        field: 'shield',
+        code: 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
         label: 'Runic Momentum / missing Radiant Guard ledger',
         field: 'radiantGuardShieldLayer',
         code: 'STRATEGY_RADIANT_GUARD_SHIELD_LAYER_STATE_REQUIRED',
