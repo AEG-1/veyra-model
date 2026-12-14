@@ -63,13 +63,19 @@ function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverk
   }
   // Final Wish carries ignore_shield=1. The hypothesis policies change only
   // how an over-cap share is allocated; they do not add shield absorption.
+  // Redistribute only to HP that remains after the recipient's initial share;
+  // if both participants are already over cap, neither has spare capacity.
   const redistribute = aegisOverkillPolicy === 'redistribute_overflow_to_other_participant';
+  const recipientSpareCapacity = Math.max(0, target.hp - recipientShare);
+  const protectorSpareCapacity = Math.max(0, protector.hp - protectorShare);
+  const reallocatedToProtector = redistribute
+    ? Math.min(recipientOverflow, protectorSpareCapacity) : 0;
+  const reallocatedToRecipient = redistribute
+    ? Math.min(protectorOverflow, recipientSpareCapacity) : 0;
   const recipientAppliedShare = recipientShare
-    - (redistribute ? recipientOverflow : 0)
-    + (redistribute ? protectorOverflow : 0);
+    - reallocatedToProtector + reallocatedToRecipient;
   const protectorAppliedShare = protectorShare
-    - (redistribute ? protectorOverflow : 0)
-    + (redistribute ? recipientOverflow : 0);
+    - reallocatedToRecipient + reallocatedToProtector;
   const recipientResult = applyDamage(target, recipientAppliedShare, {
     ignoreShield: true, source: 'Final Wish', tag: 'poison_burst'
   });
@@ -95,8 +101,8 @@ function finalWishBurstWithAegis(target, protector, { evaded = false, aegisOverk
       incomingDamage, recipientId: String(target.id), protectorId: String(protector.id),
       recipientShare, protectorShare, overkillPolicy: aegisOverkillPolicy,
       recipientOverflow, protectorOverflow,
-      reallocatedToRecipient: redistribute ? protectorOverflow : 0,
-      reallocatedToProtector: redistribute ? recipientOverflow : 0,
+      reallocatedToRecipient,
+      reallocatedToProtector,
       wastedDamage, recipientResult, protectorResult,
       blockedTotal: 0, dealtTotal,
       ignoreShield: true, reconciled: true
