@@ -2,7 +2,7 @@ name: VEYRA Engine validation
 
 on:
   pull_request:
-    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
+    branches: [main]
 
 permissions:
   contents: read
