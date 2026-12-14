@@ -36,7 +36,7 @@ on:
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml
   pull_request:
-    branches: [main]
+    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
     paths:
       - scripts/run_stage_d_training.js
       - src/actions/**
