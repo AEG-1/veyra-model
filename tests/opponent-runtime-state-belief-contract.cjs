@@ -700,6 +700,12 @@ function makeBeliefWithoutR244SkillInventory(source) {
     'unbound_current_viewer_context');
   assert.equal(unboundBelief.authority.currentViewerTurnIdentityAuthenticated, false,
     'the caller-provided turn-verified label is not upgraded to a source capability');
+  assert.equal(unboundBelief.worlds.length, 0,
+    'an unbound perspective may retain unavailable roster observations but cannot create opponent worlds');
+  assert.equal(unboundBelief.worldCoverage.status, 'unbound_current_viewer_context');
+  assert.throws(() => projectOpponentRuntimeStateFeatures(unboundBelief),
+    /normalizer-bound current-viewer perspective/,
+    'unverified caller perspective cannot be projected into WPR/Strategic Move features');
 
   assert.throws(() => buildOpponentRuntimeStateBelief({
     ...base,
