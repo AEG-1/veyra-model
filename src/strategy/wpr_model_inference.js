@@ -1409,9 +1409,11 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     worldSummary.cellCount++;
     return Object.freeze({
       worldId: world.worldId,
+      knownnessSha256: world.knownnessSha256,
       opponentPolicyIdentity: opponent,
       probability,
       rawProbability,
+      calibrationKind: prediction.calibrationKind,
       modelSha256: prediction.modelSha256,
       calibrationSha256: prediction.calibrationSha256,
       populationContractSha256: prediction.populationContractSha256
@@ -1423,8 +1425,11 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     if (row.cellCount !== policies.length) fail('WPR state world lacks a complete opponent-policy comparison',
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
     return Object.freeze({
-      worldId: row.worldId, minProbability: row.minProbability,
-      maxProbability: row.maxProbability, cellCount: row.cellCount
+      worldId: row.worldId,
+      knownnessSha256: worlds.find(world => world.worldId === row.worldId).knownnessSha256,
+      minProbability: row.minProbability,
+      maxProbability: row.maxProbability,
+      cellCount: row.cellCount
     });
   });
   return Object.freeze({
@@ -1443,6 +1448,10 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     weightedProbability: null,
     aggregation: 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies',
     probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
+    worldKnownness: Object.freeze(worlds.map(world => Object.freeze({
+      worldId: world.worldId,
+      knownnessSha256: world.knownnessSha256
+    }))),
     perWorld: Object.freeze(perWorldSummary),
     predictions: Object.freeze(normalized),
     liveSubmissionAuthorized: false,

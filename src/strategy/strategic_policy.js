@@ -15,6 +15,7 @@ const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCH
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
 const { predictActionValue } = __require("src/strategy/model_inference.js");
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
+const { sha256Hex } = __require("src/core/sha256.js");
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -1808,6 +1809,711 @@ function searchReplies({ rootRoster, rootAction, rootResolved, perspectiveSide, 
  * shared deterministic kernel. Heal/revive/support kinds require injected,
  * independently validated action resolvers keyed by skill name or action kind.
  */
+const STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA = 'veyra.strategic_move.multi_world_policy_evaluation.r558.v2';
+const STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA = 'veyra.strategic_move.decision_point_identity.r558.v1';
+const STRATEGIC_WORLD_EVIDENCE_CLASSES = new Set([
+  'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
+]);
+
+function strategicExactKeys(value, expected, label) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
+    throw new TypeError(`${label} must contain exactly: ${expected.join(', ')}`);
+  }
+}
+function strategicText(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw new TypeError(`${label} must be a nonempty string`);
+  return value.trim();
+}
+function strategicDigest(value, label) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) {
+    throw new TypeError(`${label} must be a SHA-256 digest`);
+  }
+  return value.toLowerCase();
+}
+function strategicDecisionCursor(cursor, label = 'decisionCursor') {
+  strategicExactKeys(cursor, ['turnNo', 'actionIndex', 'eventOrder'], label);
+  for (const field of ['turnNo', 'actionIndex', 'eventOrder']) {
+    if (!Number.isSafeInteger(cursor[field]) || cursor[field] < 0) {
+      throw new TypeError(`${label}.${field} must be a nonnegative safe integer`);
+    }
+  }
+  return { turnNo: cursor.turnNo, actionIndex: cursor.actionIndex, eventOrder: cursor.eventOrder };
+}
+function strategicIdentity(identity, fields, label) {
+  strategicExactKeys(identity, fields, label);
+  const result = { id: strategicText(identity.id, `${label}.id`),
+    version: strategicText(identity.version, `${label}.version`) };
+  if (fields.includes('configSha256')) {
+    result.configSha256 = strategicDigest(identity.configSha256, `${label}.configSha256`);
+  }
+  if (fields.includes('sourceSha256')) {
+    result.sourceSha256 = strategicDigest(identity.sourceSha256, `${label}.sourceSha256`);
+  }
+  return result;
+}
+function strategicIdentityKey(identity) {
+  return stableSerialize(identity);
+}
+function strategicWorldCellKey(worldId, policyIdentity) {
+  return stableSerialize([worldId, policyIdentity.id, policyIdentity.version, policyIdentity.configSha256]);
+}
+
+/**
+ * Bind a live decision to its exact actor state, exclusive cursor and ordered
+ * legal candidate set. #824 must carry this identity unchanged into every
+ * state-world/opponent-policy cell; the planner verifies it before ranking.
+ */
+function buildStrategicMoveDecisionPointIdentity({ state, actorId, legalActions, decisionCursor } = {}) {
+  const roster = normalizeRoster(state && state.combatants);
+  const actor = findUnit(roster, actorId, 'actor');
+  if (!actor.alive || actor.hp <= 0) throw new RangeError(`actor ${actorId} is not alive`);
+  if (!Array.isArray(legalActions) || legalActions.length === 0) {
+    throw new TypeError('legalActions must be the nonempty trusted root candidate set');
+  }
+  const cursor = strategicDecisionCursor(decisionCursor);
+  const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
+  return {
+    schema: STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA,
+    actorId: String(actorId),
+    side: String(actor.side),
+    decisionCursor: cursor,
+    rootStateSha256: sha256Hex(roster),
+    candidateSetSha256: sha256Hex(normalizedActions),
+    candidateCount: normalizedActions.length
+  };
+}
+
+function evaluateStrategicMoveAcrossPolicyWorlds({ evaluation, decisionPointIdentity } = {}) {
+  strategicExactKeys(evaluation,
+    ['schema', 'decisionPoint', 'worldInventory', 'coverage', 'worldCells'],
+    'multiWorldEvaluation');
+  if (evaluation.schema !== STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA) {
+    throw new TypeError('multiWorldEvaluation schema is unsupported');
+  }
+  if (!decisionPointIdentity || typeof decisionPointIdentity !== 'object') {
+    throw new TypeError('the verified live decision-point identity is required');
+  }
+  strategicExactKeys(evaluation.decisionPoint,
+    ['schema', 'actorId', 'side', 'decisionCursor', 'rootStateSha256', 'candidateSetSha256', 'candidateCount'],
+    'multiWorldEvaluation.decisionPoint');
+  const point = evaluation.decisionPoint;
+  if (point.schema !== STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+      || point.actorId !== decisionPointIdentity.actorId
+      || point.side !== decisionPointIdentity.side
+      || point.rootStateSha256 !== decisionPointIdentity.rootStateSha256
+      || point.candidateSetSha256 !== decisionPointIdentity.candidateSetSha256
+      || point.candidateCount !== decisionPointIdentity.candidateCount
+      || stableSerialize(strategicDecisionCursor(point.decisionCursor, 'multiWorldEvaluation.decisionPoint.decisionCursor'))
+        !== stableSerialize(decisionPointIdentity.decisionCursor)) {
+    const error = new Error('multi-world evaluation does not bind the exact live actor, root state, exclusive cursor and ordered legal candidate set');
+    error.code = 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH';
+    throw error;
+  }
+  if (!Number.isSafeInteger(point.candidateCount) || point.candidateCount < 1 || point.candidateCount > 512) {
+    throw new TypeError('multiWorldEvaluation.decisionPoint.candidateCount must be an integer in [1,512]');
+  }
+
+  strategicExactKeys(evaluation.worldInventory,
+    evaluation.worldInventory?.complete === true
+      ? ['complete', 'completenessEvidenceRef', 'completenessEvidenceSha256'] : ['complete'],
+    'multiWorldEvaluation.worldInventory');
+  if (typeof evaluation.worldInventory.complete !== 'boolean') {
+    throw new TypeError('multiWorldEvaluation.worldInventory.complete must be explicit');
+  }
+  if (evaluation.worldInventory.complete) {
+    strategicText(evaluation.worldInventory.completenessEvidenceRef,
+      'multiWorldEvaluation.worldInventory.completenessEvidenceRef');
+    strategicDigest(evaluation.worldInventory.completenessEvidenceSha256,
+      'multiWorldEvaluation.worldInventory.completenessEvidenceSha256');
+  }
+
+  strategicExactKeys(evaluation.coverage,
+    ['expectedCellCount', 'completedCellCount', 'missingCellKeys', 'gridComplete'],
+    'multiWorldEvaluation.coverage');
+  if (!Array.isArray(evaluation.worldCells) || evaluation.worldCells.length < 2) {
+    throw new TypeError('multiWorldEvaluation.worldCells must contain at least two evaluated cells');
+  }
+  if (evaluation.worldCells.length > 256
+      || evaluation.worldCells.length * point.candidateCount > 131072) {
+    const error = new RangeError('multi-world planner work exceeds the 256-cell / 131072 candidate-outcome bound');
+    error.code = 'STRATEGIC_MULTI_WORLD_WORK_BUDGET_EXCEEDED';
+    throw error;
+  }
+  const cursorKey = stableSerialize(decisionPointIdentity.decisionCursor);
+  const cells = [];
+  const cellKeys = new Set();
+  const worldById = new Map();
+  const policies = new Map();
+  let simulatorIdentity = null;
+  let beliefProviderIdentity = null;
+  let utilityEvaluatorIdentity = null;
+  let horizonPlies = null;
+
+  for (let index = 0; index < evaluation.worldCells.length; index += 1) {
+    const cell = evaluation.worldCells[index];
+    strategicExactKeys(cell, [
+      'worldId', 'worldStateSha256', 'evidenceClass', 'evidenceRef', 'evidenceSha256', 'knownnessSha256',
+      'beliefProviderIdentity', 'decisionCursor', 'opponentPolicyIdentity',
+      'simulatorIdentity', 'utilityEvaluatorIdentity', 'horizonPlies', 'candidateOutcomes'
+    ], `multiWorldEvaluation.worldCells[${index}]`);
+    const worldId = strategicText(cell.worldId, `worldCells[${index}].worldId`);
+    const worldStateSha256 = strategicDigest(cell.worldStateSha256, `worldCells[${index}].worldStateSha256`);
+    if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(cell.evidenceClass)) {
+      throw new TypeError(`worldCells[${index}].evidenceClass is unsupported`);
+    }
+    const evidenceRef = strategicText(cell.evidenceRef, `worldCells[${index}].evidenceRef`);
+    const evidenceSha256 = strategicDigest(cell.evidenceSha256, `worldCells[${index}].evidenceSha256`);
+    const syntheticFixture = cell.evidenceClass === 'simulator_assumption'
+      && evidenceRef.startsWith('fixture://');
+    let knownnessSha256;
+    if (cell.knownnessSha256 === null) {
+      if (!syntheticFixture) {
+        throw new TypeError(`worldCells[${index}].knownnessSha256 may be null only for an explicitly synthetic fixture cell`);
+      }
+      knownnessSha256 = null;
+    } else {
+      if (syntheticFixture) {
+        throw new TypeError(`worldCells[${index}] synthetic fixture must not claim an upstream knownnessSha256`);
+      }
+      knownnessSha256 = strategicDigest(cell.knownnessSha256, `worldCells[${index}].knownnessSha256`);
+    }
+    const cellCursor = strategicDecisionCursor(cell.decisionCursor, `worldCells[${index}].decisionCursor`);
+    if (stableSerialize(cellCursor) !== cursorKey) {
+      throw new Error(`worldCells[${index}] uses a different decision-time cutoff`);
+    }
+    const belief = strategicIdentity(cell.beliefProviderIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'], `worldCells[${index}].beliefProviderIdentity`);
+    const policy = strategicIdentity(cell.opponentPolicyIdentity,
+      ['id', 'version', 'configSha256'], `worldCells[${index}].opponentPolicyIdentity`);
+    const simulator = strategicIdentity(cell.simulatorIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'], `worldCells[${index}].simulatorIdentity`);
+    const evaluator = strategicIdentity(cell.utilityEvaluatorIdentity,
+      ['id', 'version', 'configSha256'], `worldCells[${index}].utilityEvaluatorIdentity`);
+    if (!Number.isSafeInteger(cell.horizonPlies) || cell.horizonPlies < 2 || cell.horizonPlies > 32) {
+      throw new TypeError(`worldCells[${index}].horizonPlies must be an integer in [2,32]`);
+    }
+    if (horizonPlies == null) horizonPlies = cell.horizonPlies;
+    else if (horizonPlies !== cell.horizonPlies) throw new Error('all world-policy cells must use the same continuation horizon');
+    if (simulatorIdentity == null) simulatorIdentity = simulator;
+    else if (strategicIdentityKey(simulatorIdentity) !== strategicIdentityKey(simulator)) {
+      throw new Error('world-policy cells must use one exact simulator identity');
+    }
+    if (beliefProviderIdentity == null) beliefProviderIdentity = belief;
+    else if (strategicIdentityKey(beliefProviderIdentity) !== strategicIdentityKey(belief)) {
+      throw new Error('world-policy cells must use one exact actor-belief provider identity');
+    }
+    if (utilityEvaluatorIdentity == null) utilityEvaluatorIdentity = evaluator;
+    else if (strategicIdentityKey(utilityEvaluatorIdentity) !== strategicIdentityKey(evaluator)) {
+      throw new Error('world-policy cells must use one exact utility-evaluator identity and scale');
+    }
+
+    const previousWorld = worldById.get(worldId);
+    const worldIdentity = { worldStateSha256, evidenceClass: cell.evidenceClass, evidenceRef,
+      evidenceSha256, knownnessSha256, beliefProviderIdentity: belief };
+    if (previousWorld && strategicIdentityKey(previousWorld) !== strategicIdentityKey(worldIdentity)) {
+      throw new Error(`world ${worldId} changes state/evidence identity across opponent policies`);
+    }
+    worldById.set(worldId, worldIdentity);
+    const policyKey = strategicIdentityKey(policy);
+    policies.set(policyKey, policy);
+    const cellKey = strategicWorldCellKey(worldId, policy);
+    if (cellKeys.has(cellKey)) throw new Error(`duplicate world-policy cell: ${worldId}/${policy.id}`);
+    cellKeys.add(cellKey);
+
+    if (!Array.isArray(cell.candidateOutcomes) || cell.candidateOutcomes.length !== point.candidateCount) {
+      throw new Error(`world-policy cell ${worldId}/${policy.id} does not cover every root candidate`);
+    }
+    // Candidate handles are the stable numeric indices from the verified root
+    // set. Store only the utility after validating the complete terminal receipt;
+    // a Map of objects per cell is unnecessary for downstream aggregation.
+    const candidateUtilities = new Float64Array(point.candidateCount);
+    const candidateSeen = new Uint8Array(point.candidateCount);
+    for (let rowIndex = 0; rowIndex < cell.candidateOutcomes.length; rowIndex += 1) {
+      const outcome = cell.candidateOutcomes[rowIndex];
+      strategicExactKeys(outcome, [
+        'candidateHandle', 'utility', 'complete', 'completedPlies', 'terminal',
+        'finalStateSha256', 'trajectorySha256'
+      ], `worldCells[${index}].candidateOutcomes[${rowIndex}]`);
+      const handle = strategicText(outcome.candidateHandle, 'candidateOutcomes.candidateHandle');
+      const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(handle);
+      const candidateIndex = handleMatch ? Number(handleMatch[1]) : -1;
+      if (!Number.isSafeInteger(candidateIndex) || candidateIndex < 0
+          || candidateIndex >= point.candidateCount || candidateSeen[candidateIndex]) {
+        throw new Error(`world-policy cell ${worldId}/${policy.id} has an unknown or duplicate candidate handle`);
+      }
+      if (typeof outcome.utility !== 'number' || !Number.isFinite(outcome.utility)) {
+        throw new TypeError(`candidate outcome ${handle} utility must be finite`);
+      }
+      if (outcome.complete !== true || typeof outcome.terminal !== 'boolean'
+          || !Number.isSafeInteger(outcome.completedPlies) || outcome.completedPlies < 1
+          || outcome.completedPlies > cell.horizonPlies
+          || (!outcome.terminal && outcome.completedPlies !== cell.horizonPlies)) {
+        throw new Error(`candidate outcome ${handle} is incomplete for its declared horizon`);
+      }
+      strategicDigest(outcome.finalStateSha256, `candidate outcome ${handle}.finalStateSha256`);
+      strategicDigest(outcome.trajectorySha256, `candidate outcome ${handle}.trajectorySha256`);
+      candidateUtilities[candidateIndex] = outcome.utility;
+      candidateSeen[candidateIndex] = 1;
+    }
+    for (let candidateIndex = 0; candidateIndex < point.candidateCount; candidateIndex += 1) {
+      if (candidateSeen[candidateIndex] !== 1) {
+        throw new Error(`world-policy cell ${worldId}/${policy.id} is missing candidate:${candidateIndex}`);
+      }
+    }
+    cells.push({ worldId, policy, candidateUtilities, cellKey });
+  }
+
+  if (worldById.size < 2 || policies.size < 2) {
+    throw new Error('multi-world Strategic Move evaluation requires at least two state worlds and two opponent policies');
+  }
+  const expectedCellCount = worldById.size * policies.size;
+  const missingCellKeys = [];
+  for (const worldId of worldById.keys()) {
+    for (const policy of policies.values()) {
+      const key = strategicWorldCellKey(worldId, policy);
+      if (!cellKeys.has(key)) missingCellKeys.push(key);
+    }
+  }
+  missingCellKeys.sort();
+  const suppliedMissing = evaluation.coverage.missingCellKeys;
+  if (!Array.isArray(suppliedMissing) || suppliedMissing.some(value => typeof value !== 'string')
+      || stableSerialize(suppliedMissing.slice().sort()) !== stableSerialize(missingCellKeys)
+      || evaluation.coverage.expectedCellCount !== expectedCellCount
+      || evaluation.coverage.completedCellCount !== cells.length
+      || evaluation.coverage.gridComplete !== (missingCellKeys.length === 0)) {
+    throw new Error('multiWorldEvaluation coverage receipt does not match the supplied state-world × opponent-policy grid');
+  }
+
+  const cellCount = cells.length;
+  const candidateCount = point.candidateCount;
+  // Flat numeric buffers replace per-candidate JS arrays and per-cell maps of
+  // objects. The layout is candidate-major so each candidate's summary column
+  // is contiguous when calculating its median across the enumerated cells.
+  const utilityByCandidate = new Float64Array(candidateCount * cellCount);
+  const regretByCandidate = new Float64Array(candidateCount * cellCount);
+  const rankByCandidate = new Uint16Array(candidateCount * cellCount);
+  const candidateOrder = new Uint16Array(candidateCount);
+  for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+    const values = cells[cellIndex].candidateUtilities;
+    let bestUtility = -Infinity;
+    for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+      if (values[candidateIndex] > bestUtility) bestUtility = values[candidateIndex];
+    }
+    // Reuse one typed index buffer across cells. Native typed-array sorting
+    // avoids allocating a fresh JS index array for each world-policy cell.
+    for (let candidateIndex = 0; candidateIndex < candidateCount; candidateIndex += 1) {
+      candidateOrder[candidateIndex] = candidateIndex;
+    }
+    const ordered = candidateOrder.sort((left, right) =>
+      values[right] - values[left] || left - right);
+    let aheadCount = 0;
+    let previousUtility = null;
+    let competitionRank = 1;
+    for (const candidateIndex of ordered) {
+      const utility = values[candidateIndex];
+      if (previousUtility === null || utility !== previousUtility) competitionRank = aheadCount + 1;
+      const offset = candidateIndex * cellCount + cellIndex;
+      utilityByCandidate[offset] = utility;
+      regretByCandidate[offset] = bestUtility - utility;
+      rankByCandidate[offset] = competitionRank;
+      aheadCount += 1;
+      previousUtility = utility;
+    }
+  }
+  const medianColumn = (buffer, candidateIndex) => {
+    const column = new Float64Array(cellCount);
+    const offset = candidateIndex * cellCount;
+    for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+      column[cellIndex] = buffer[offset + cellIndex];
+    }
+    column.sort();
+    const middle = Math.floor(cellCount / 2);
+    return cellCount % 2 ? column[middle] : (column[middle - 1] + column[middle]) / 2;
+  };
+  const rankedCandidates = Array.from({ length: candidateCount }, (_, candidateIndex) => {
+    const offset = candidateIndex * cellCount;
+    let worstCaseUtility = Infinity;
+    let bestCaseUtility = -Infinity;
+    let worstCaseRegret = -Infinity;
+    let bestRank = Infinity;
+    let worstRank = -Infinity;
+    for (let cellIndex = 0; cellIndex < cellCount; cellIndex += 1) {
+      const utility = utilityByCandidate[offset + cellIndex];
+      const regret = regretByCandidate[offset + cellIndex];
+      const rank = rankByCandidate[offset + cellIndex];
+      if (utility < worstCaseUtility) worstCaseUtility = utility;
+      if (utility > bestCaseUtility) bestCaseUtility = utility;
+      if (regret > worstCaseRegret) worstCaseRegret = regret;
+      if (rank < bestRank) bestRank = rank;
+      if (rank > worstRank) worstRank = rank;
+    }
+    return {
+      candidateHandle: `candidate:${candidateIndex}`,
+      candidateIndex,
+      worstCaseUtility,
+      bestCaseUtility,
+      medianUtilityAcrossEnumeratedCells: medianColumn(utilityByCandidate, candidateIndex),
+      utilityRange: { min: worstCaseUtility, max: bestCaseUtility },
+      worstCaseRegret,
+      rankRange: { best: bestRank, worst: worstRank },
+      medianRankAcrossEnumeratedCells: medianColumn(rankByCandidate, candidateIndex)
+    };
+  }).sort((a, b) => b.worstCaseUtility - a.worstCaseUtility
+    || a.worstCaseRegret - b.worstCaseRegret
+    || a.rankRange.worst - b.rankRange.worst
+    || a.candidateIndex - b.candidateIndex);
+  const first = rankedCandidates[0];
+  const second = rankedCandidates[1];
+  const uniqueLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
+    || first.worstCaseRegret !== second.worstCaseRegret
+    || first.rankRange.worst !== second.rankRange.worst;
+  return {
+    rankedCandidates,
+    chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
+    summary: {
+      schema: STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+      aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+      probabilitiesAssigned: false,
+      worldInventoryComplete: evaluation.worldInventory.complete,
+      stateWorldCount: worldById.size,
+      worldKnownness: [...worldById.entries()].map(([worldId, identity]) => ({ worldId, knownnessSha256: identity.knownnessSha256 })),
+      opponentPolicyCount: policies.size,
+      completedCellCount: cells.length,
+      expectedCellCount,
+      candidateOutcomeCount: cells.length * point.candidateCount,
+      workBudget: { maxCells: 256, maxCandidateOutcomes: 131072, maxRootCandidates: 512 },
+      gridComplete: missingCellKeys.length === 0,
+      missingCellKeys,
+      horizonPlies,
+      beliefProviderIdentity,
+      simulatorIdentity,
+      utilityEvaluatorIdentity,
+      recommendation: {
+        status: uniqueLeader ? 'conditional_robust_candidate_over_enumerated_cells' : 'withheld_robust_tie',
+        candidateHandle: uniqueLeader ? first.candidateHandle : null,
+        liveSubmissionAuthorized: false,
+        qualification: 'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation'
+      }
+    }
+  };
+}
+
+function bindStrategicStateWprEvaluation({
+  stateWprEvaluation, multiWorldEvaluation, decisionPointIdentity, multiWorldResult
+}) {
+  const label = 'stateWprEvaluation';
+  strategicExactKeys(stateWprEvaluation, [
+    'schema', 'status', 'decisionPointIdentity', 'ownPolicyIdentity',
+    'simulatorIdentity', 'featureProviderIdentity', 'stateWorldCount',
+    'opponentPolicyCount', 'expectedCellCount', 'completedCellCount',
+    'probabilitiesAssigned', 'worldLikelihoodsAssigned', 'weightedProbability',
+    'aggregation', 'probabilityRange', 'worldKnownness', 'perWorld', 'predictions',
+    'liveSubmissionAuthorized', 'qualification', 'worldPolicyGridComplete',
+    'beliefProviderIdentity', 'worldInventory', 'decisionEligibility',
+    'simulatorTrainingBinding'
+  ], label);
+  if (stateWprEvaluation.schema !== 'veyra.wpr.conditional_world_matrix.r558.v1'
+      || stateWprEvaluation.status !== 'complete_conditional_world_matrix') {
+    throw new TypeError(label + ' must be a completed R558 conditional WPR world matrix');
+  }
+  const point = stateWprEvaluation.decisionPointIdentity;
+  strategicExactKeys(point, [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ], label + '.decisionPointIdentity');
+  if (point.schema !== STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+      || point.actorId !== decisionPointIdentity.actorId
+      || point.side !== decisionPointIdentity.side
+      || point.rootStateSha256 !== decisionPointIdentity.rootStateSha256
+      || point.candidateSetSha256 !== decisionPointIdentity.candidateSetSha256
+      || point.candidateCount !== decisionPointIdentity.candidateCount
+      || stableSerialize(strategicDecisionCursor(point.decisionCursor, label + '.decisionPointIdentity.decisionCursor'))
+        !== stableSerialize(decisionPointIdentity.decisionCursor)) {
+    const error = new Error(label + ' is not bound to the same actor, root, exclusive cursor and ordered legal candidate set as Strategic Move');
+    error.code = 'STRATEGIC_STATE_WPR_DECISION_POINT_MISMATCH';
+    throw error;
+  }
+
+  if (multiWorldResult.summary.gridComplete !== true
+      || multiWorldEvaluation.coverage.gridComplete !== true) {
+    throw new Error(label + ' can be joined only to a complete Strategic Move world-policy rollout grid');
+  }
+  const expectedCellCount = multiWorldResult.summary.expectedCellCount;
+  if (stateWprEvaluation.worldPolicyGridComplete !== true
+      || stateWprEvaluation.stateWorldCount !== multiWorldResult.summary.stateWorldCount
+      || stateWprEvaluation.opponentPolicyCount !== multiWorldResult.summary.opponentPolicyCount
+      || stateWprEvaluation.expectedCellCount !== expectedCellCount
+      || stateWprEvaluation.completedCellCount !== expectedCellCount
+      || expectedCellCount !== multiWorldResult.summary.completedCellCount
+      || stateWprEvaluation.probabilitiesAssigned !== false
+      || stateWprEvaluation.worldLikelihoodsAssigned !== false
+      || stateWprEvaluation.weightedProbability !== null
+      || stateWprEvaluation.aggregation
+        !== 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies'
+      || stateWprEvaluation.liveSubmissionAuthorized !== false) {
+    throw new Error(label + ' coverage or probability semantics do not match the complete unweighted Strategic Move grid');
+  }
+
+  strategicExactKeys(stateWprEvaluation.probabilityRange, ['min', 'max'], label + '.probabilityRange');
+  const rangeMin = stateWprEvaluation.probabilityRange.min;
+  const rangeMax = stateWprEvaluation.probabilityRange.max;
+  if (typeof rangeMin !== 'number' || !Number.isFinite(rangeMin) || rangeMin < 0 || rangeMin > 1
+      || typeof rangeMax !== 'number' || !Number.isFinite(rangeMax)
+      || rangeMax < rangeMin || rangeMax > 1) {
+    throw new TypeError(label + '.probabilityRange must be an ordered probability range in [0,1]');
+  }
+
+  const ownPolicyIdentity = strategicIdentity(
+    stateWprEvaluation.ownPolicyIdentity,
+    ['id', 'version', 'configSha256'],
+    label + '.ownPolicyIdentity'
+  );
+  const simulatorIdentity = strategicIdentity(
+    stateWprEvaluation.simulatorIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'],
+    label + '.simulatorIdentity'
+  );
+  if (strategicIdentityKey(simulatorIdentity)
+      !== strategicIdentityKey(multiWorldResult.summary.simulatorIdentity)) {
+    throw new Error(label + ' simulator identity differs from the Strategic Move rollout simulator');
+  }
+  const beliefProviderIdentity = strategicIdentity(
+    stateWprEvaluation.beliefProviderIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'],
+    label + '.beliefProviderIdentity'
+  );
+  if (strategicIdentityKey(beliefProviderIdentity)
+      !== strategicIdentityKey(multiWorldResult.summary.beliefProviderIdentity)) {
+    throw new Error(label + ' actor-belief provider differs from the Strategic Move world grid');
+  }
+  strategicExactKeys(stateWprEvaluation.featureProviderIdentity,
+    ['schema', 'id', 'version', 'configSha256', 'sourceSha256'],
+    label + '.featureProviderIdentity');
+  const featureProviderIdentity = Object.freeze({
+    schema: strategicText(stateWprEvaluation.featureProviderIdentity.schema,
+      label + '.featureProviderIdentity.schema'),
+    id: strategicText(stateWprEvaluation.featureProviderIdentity.id,
+      label + '.featureProviderIdentity.id'),
+    version: strategicText(stateWprEvaluation.featureProviderIdentity.version,
+      label + '.featureProviderIdentity.version'),
+    configSha256: strategicDigest(stateWprEvaluation.featureProviderIdentity.configSha256,
+      label + '.featureProviderIdentity.configSha256'),
+    sourceSha256: strategicDigest(stateWprEvaluation.featureProviderIdentity.sourceSha256,
+      label + '.featureProviderIdentity.sourceSha256')
+  });
+
+  strategicExactKeys(stateWprEvaluation.worldInventory, [
+    'status', 'generatedWorldCount', 'theoreticalWorldCount',
+    'omittedWorldCount', 'complete', 'likelihoodsAssigned'
+  ], label + '.worldInventory');
+  const inventory = stateWprEvaluation.worldInventory;
+  if (typeof inventory.status !== 'string' || !inventory.status.trim()
+      || !Number.isSafeInteger(inventory.generatedWorldCount)
+      || inventory.generatedWorldCount !== stateWprEvaluation.stateWorldCount
+      || !Number.isSafeInteger(inventory.theoreticalWorldCount)
+      || inventory.theoreticalWorldCount < inventory.generatedWorldCount
+      || !Number.isSafeInteger(inventory.omittedWorldCount) || inventory.omittedWorldCount < 0
+      || inventory.omittedWorldCount !== inventory.theoreticalWorldCount - inventory.generatedWorldCount
+      || typeof inventory.complete !== 'boolean'
+      || inventory.complete !== multiWorldEvaluation.worldInventory.complete
+      || inventory.likelihoodsAssigned !== false
+      || (inventory.complete && inventory.omittedWorldCount !== 0)
+      || (!inventory.complete && inventory.omittedWorldCount === 0)) {
+    throw new Error(label + ' world-inventory coverage is inconsistent or differs from Strategic Move');
+  }
+
+  strategicExactKeys(stateWprEvaluation.decisionEligibility, [
+    'eventCursorBindingsAccepted', 'exchangeScopedFeatureRowsExcluded',
+    'exchangeScopedFeatureRowsIncludedInPredictions'
+  ], label + '.decisionEligibility');
+  const eligibility = stateWprEvaluation.decisionEligibility;
+  if (eligibility.eventCursorBindingsAccepted !== false
+      || !Number.isSafeInteger(eligibility.exchangeScopedFeatureRowsExcluded)
+      || eligibility.exchangeScopedFeatureRowsExcluded < 0
+      || eligibility.exchangeScopedFeatureRowsIncludedInPredictions !== false) {
+    throw new Error(label + ' contains unsupported decision eligibility or exchange-scoped features');
+  }
+  strategicExactKeys(stateWprEvaluation.simulatorTrainingBinding, [
+    'modelVersion', 'trainingBoundField', 'runtimeDescriptorFieldsCompared',
+    'exactSimulatorSourceIdentityBoundToTraining'
+  ], label + '.simulatorTrainingBinding');
+  const trainingBinding = stateWprEvaluation.simulatorTrainingBinding;
+  if (trainingBinding.modelVersion !== 6
+      || trainingBinding.trainingBoundField !== 'simulatorVersion'
+      || stableSerialize(trainingBinding.runtimeDescriptorFieldsCompared)
+        !== stableSerialize(['id', 'version', 'configSha256', 'sourceSha256'])
+      || trainingBinding.exactSimulatorSourceIdentityBoundToTraining !== false) {
+    throw new Error(label + ' simulator training-binding declaration is unsupported');
+  }
+
+  const expectedKnownness = new Map(multiWorldResult.summary.worldKnownness.map(row => {
+    if (!row || typeof row.worldId !== 'string'
+        || typeof row.knownnessSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(row.knownnessSha256)) {
+      throw new Error(label + ' requires source-knownness digests for every joined state world');
+    }
+    return [row.worldId, row.knownnessSha256.toLowerCase()];
+  }));
+  if (!Array.isArray(stateWprEvaluation.worldKnownness)
+      || stateWprEvaluation.worldKnownness.length !== expectedKnownness.size) {
+    throw new Error(label + ' world-knownness inventory differs from the Strategic Move worlds');
+  }
+  const seenWorldKnownness = new Map();
+  for (let index = 0; index < stateWprEvaluation.worldKnownness.length; index += 1) {
+    const row = stateWprEvaluation.worldKnownness[index];
+    strategicExactKeys(row, ['worldId', 'knownnessSha256'], label + '.worldKnownness[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.worldKnownness[' + index + '].worldId');
+    const knownnessSha256 = strategicDigest(row.knownnessSha256,
+      label + '.worldKnownness[' + index + '].knownnessSha256');
+    if (seenWorldKnownness.has(worldId) || expectedKnownness.get(worldId) !== knownnessSha256) {
+      throw new Error(label + ' world-knownness identity differs from the Strategic Move rollout grid');
+    }
+    seenWorldKnownness.set(worldId, knownnessSha256);
+  }
+
+  const policyByKey = new Map();
+  for (let index = 0; index < multiWorldEvaluation.worldCells.length; index += 1) {
+    const policy = strategicIdentity(
+      multiWorldEvaluation.worldCells[index].opponentPolicyIdentity,
+      ['id', 'version', 'configSha256'],
+      'multiWorldEvaluation.worldCells[' + index + '].opponentPolicyIdentity'
+    );
+    policyByKey.set(strategicWorldCellKey(multiWorldEvaluation.worldCells[index].worldId, policy), policy);
+  }
+  const seenCells = new Set();
+  const probabilityByWorld = new Map();
+  let minimumProbability = Infinity;
+  let maximumProbability = -Infinity;
+  const calibrationKinds = new Set();
+  const modelSha256s = new Set();
+  const calibrationSha256s = new Set();
+  const populationContractSha256s = new Set();
+  if (!Array.isArray(stateWprEvaluation.predictions)
+      || stateWprEvaluation.predictions.length !== expectedCellCount) {
+    throw new Error(label + ' predictions must cover every Strategic Move world-policy cell exactly once');
+  }
+  for (let index = 0; index < stateWprEvaluation.predictions.length; index += 1) {
+    const row = stateWprEvaluation.predictions[index];
+    strategicExactKeys(row, [
+      'worldId', 'knownnessSha256', 'opponentPolicyIdentity', 'probability',
+      'rawProbability', 'calibrationKind', 'modelSha256', 'calibrationSha256',
+      'populationContractSha256'
+    ], label + '.predictions[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.predictions[' + index + '].worldId');
+    const knownnessSha256 = strategicDigest(row.knownnessSha256,
+      label + '.predictions[' + index + '].knownnessSha256');
+    if (expectedKnownness.get(worldId) !== knownnessSha256) {
+      throw new Error(label + ' prediction knownness differs from the matching Strategic Move world');
+    }
+    const policy = strategicIdentity(row.opponentPolicyIdentity,
+      ['id', 'version', 'configSha256'], label + '.predictions[' + index + '].opponentPolicyIdentity');
+    const cellKey = strategicWorldCellKey(worldId, policy);
+    if (!policyByKey.has(cellKey) || seenCells.has(cellKey)) {
+      throw new Error(label + ' predictions contain an undeclared or duplicate world-policy cell');
+    }
+    seenCells.add(cellKey);
+    const probability = row.probability;
+    const rawProbability = row.rawProbability;
+    if (typeof probability !== 'number' || !Number.isFinite(probability) || probability < 0 || probability > 1
+        || typeof rawProbability !== 'number' || !Number.isFinite(rawProbability)
+        || rawProbability < 0 || rawProbability > 1) {
+      throw new TypeError(label + ' prediction probabilities must be in [0,1]');
+    }
+    const calibrationKind = strategicText(row.calibrationKind,
+      label + '.predictions[' + index + '].calibrationKind');
+    if (!['cluster_cross_fitted_identity_fallback', 'cluster_cross_fitted_platt',
+      'cluster_cross_fitted_isotonic'].includes(calibrationKind)) {
+      throw new TypeError(label + ' prediction calibrationKind is unsupported');
+    }
+    const modelSha256 = strategicDigest(row.modelSha256, label + '.predictions[' + index + '].modelSha256');
+    const calibrationSha256 = strategicDigest(row.calibrationSha256,
+      label + '.predictions[' + index + '].calibrationSha256');
+    const populationContractSha256 = strategicDigest(row.populationContractSha256,
+      label + '.predictions[' + index + '].populationContractSha256');
+    const worldSummary = probabilityByWorld.get(worldId) || {
+      knownnessSha256, probabilities: []
+    };
+    worldSummary.probabilities.push(probability);
+    probabilityByWorld.set(worldId, worldSummary);
+    calibrationKinds.add(calibrationKind);
+    modelSha256s.add(modelSha256);
+    calibrationSha256s.add(calibrationSha256);
+    populationContractSha256s.add(populationContractSha256);
+    minimumProbability = Math.min(minimumProbability, probability);
+    maximumProbability = Math.max(maximumProbability, probability);
+  }
+  if (seenCells.size !== expectedCellCount
+      || minimumProbability !== rangeMin || maximumProbability !== rangeMax) {
+    throw new Error(label + ' probability range or world-policy coverage does not match its predictions');
+  }
+
+  if (!Array.isArray(stateWprEvaluation.perWorld)
+      || stateWprEvaluation.perWorld.length !== expectedKnownness.size) {
+    throw new Error(label + ' perWorld summaries do not cover the declared state worlds');
+  }
+  const perWorld = [];
+  const seenPerWorld = new Set();
+  for (let index = 0; index < stateWprEvaluation.perWorld.length; index += 1) {
+    const row = stateWprEvaluation.perWorld[index];
+    strategicExactKeys(row, [
+      'worldId', 'knownnessSha256', 'minProbability', 'maxProbability', 'cellCount'
+    ], label + '.perWorld[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.perWorld[' + index + '].worldId');
+    const knownnessSha256 = strategicDigest(row.knownnessSha256,
+      label + '.perWorld[' + index + '].knownnessSha256');
+    const summary = probabilityByWorld.get(worldId);
+    if (!summary || seenPerWorld.has(worldId)
+        || expectedKnownness.get(worldId) !== knownnessSha256
+        || row.cellCount !== stateWprEvaluation.opponentPolicyCount) {
+      throw new Error(label + ' perWorld identity or policy coverage is inconsistent');
+    }
+    const minProbability = Math.min(...summary.probabilities);
+    const maxProbability = Math.max(...summary.probabilities);
+    if (row.minProbability !== minProbability || row.maxProbability !== maxProbability) {
+      throw new Error(label + ' perWorld probability summary does not match its cells');
+    }
+    seenPerWorld.add(worldId);
+    perWorld.push(Object.freeze({
+      worldId, knownnessSha256, minProbability, maxProbability, cellCount: row.cellCount
+    }));
+  }
+  if (seenPerWorld.size !== expectedKnownness.size) {
+    throw new Error(label + ' perWorld summary omitted one or more joined worlds');
+  }
+
+  return Object.freeze({
+    schema: stateWprEvaluation.schema,
+    status: 'aligned_conditional_world_wpr',
+    decisionPointIdentity,
+    probability: null,
+    probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
+    stateWorldCount: stateWprEvaluation.stateWorldCount,
+    opponentPolicyCount: stateWprEvaluation.opponentPolicyCount,
+    expectedCellCount,
+    completedCellCount: seenCells.size,
+    probabilitiesAssigned: false,
+    worldLikelihoodsAssigned: false,
+    weightedProbability: null,
+    worldInventory: Object.freeze({ ...inventory }),
+    worldKnownness: Object.freeze([...seenWorldKnownness.entries()].map(([worldId, knownnessSha256]) =>
+      Object.freeze({ worldId, knownnessSha256 }))),
+    perWorld: Object.freeze(perWorld),
+    ownPolicyIdentity: Object.freeze(ownPolicyIdentity),
+    simulatorIdentity: Object.freeze(simulatorIdentity),
+    beliefProviderIdentity: Object.freeze(beliefProviderIdentity),
+    featureProviderIdentity,
+    calibrationKinds: Object.freeze([...calibrationKinds].sort()),
+    modelSha256s: Object.freeze([...modelSha256s].sort()),
+    calibrationSha256s: Object.freeze([...calibrationSha256s].sort()),
+    populationContractSha256s: Object.freeze([...populationContractSha256s].sort()),
+    decisionEligibility: Object.freeze({ ...eligibility }),
+    simulatorTrainingBinding: Object.freeze({ ...trainingBinding }),
+    predictions: Object.freeze(stateWprEvaluation.predictions.map(row => Object.freeze({ ...row }))),
+    liveSubmissionAuthorized: false,
+    qualification: stateWprEvaluation.qualification
+  });
+}
+
 function chooseStrategicMove({
   state,
   actorId,
@@ -1827,7 +2533,9 @@ function chooseStrategicMove({
   maxPlies = 4,
   nodeBudget = 2500,
   actionValueModel = null,
-  actionFeatureProvider = null
+  actionFeatureProvider = null,
+  multiWorldEvaluation = null,
+  stateWprEvaluation = null
 }) {
   const roster = normalizeRoster(state && state.combatants);
   const actor = findUnit(roster, actorId, 'actor');
@@ -1857,6 +2565,45 @@ function chooseStrategicMove({
   if (actionValueModel == null && actionFeatureProvider != null) throw new TypeError('actionFeatureProvider requires actionValueModel');
   const normalizedActions = legalActions.map(action => normalizeAction(action, actorId));
   const perspectiveSide = String(actor.side);
+  if (multiWorldEvaluation != null && actionValueModel != null) {
+    throw new TypeError('multiWorldEvaluation supplies candidate-conditioned rollout utility; do not silently combine a second local action-value model');
+  }
+  if (multiWorldEvaluation != null && stateEvaluator != null) {
+    throw new TypeError('multiWorldEvaluation requires the public outcomeEvaluator or material reference; legacy full-state evaluation is not actor-safe');
+  }
+  let multiWorldResult = null;
+  let multiWorldDecisionPointIdentity = null;
+  if (multiWorldEvaluation != null) {
+    if (scheduledSearchRequested || replyActorIds.length) {
+      throw new TypeError('multiWorldEvaluation already contains the continuation search; do not combine it with a second local reply/scheduler search');
+    }
+    multiWorldDecisionPointIdentity = {
+      schema: STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA,
+      actorId: String(actorId),
+      side: perspectiveSide,
+      decisionCursor: strategicDecisionCursor(multiWorldEvaluation?.decisionPoint?.decisionCursor,
+        'multiWorldEvaluation.decisionPoint.decisionCursor'),
+      rootStateSha256: sha256Hex(roster),
+      candidateSetSha256: sha256Hex(normalizedActions),
+      candidateCount: normalizedActions.length
+    };
+    multiWorldResult = evaluateStrategicMoveAcrossPolicyWorlds({
+      evaluation: multiWorldEvaluation,
+      decisionPointIdentity: multiWorldDecisionPointIdentity
+    });
+  }
+  if (stateWprEvaluation != null && multiWorldEvaluation == null) {
+    throw new TypeError('stateWprEvaluation requires the matching multiWorldEvaluation');
+  }
+  if (stateWprEvaluation != null && outcomeEvaluator != null) {
+    throw new TypeError('supply the aligned multi-world stateWprEvaluation or a single root outcomeEvaluator, not both');
+  }
+  const stateWprResult = stateWprEvaluation == null ? null : bindStrategicStateWprEvaluation({
+    stateWprEvaluation,
+    multiWorldEvaluation,
+    decisionPointIdentity: multiWorldDecisionPointIdentity,
+    multiWorldResult
+  });
   const actorObservableInput = actionValueModel ? buildActorObservableSelectorInput({
     roster, actorId, legalActions: normalizedActions, perspectiveSide, ply: 0
   }) : null;
@@ -1866,7 +2613,33 @@ function chooseStrategicMove({
   });
   const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
-  const reports = normalizedActions.map((action, candidateIndex) => {
+  // Supplied world cells already contain candidate-conditioned continuation
+  // utilities. Do not resolve the root action again against a single local
+  // Engine baseline: incomplete proc/lifecycle previews must not become a
+  // hidden second objective or gate on the multi-turn rollout result.
+  const reports = multiWorldResult
+    ? normalizedActions.map((action, candidateIndex) => {
+      const aggregate = multiWorldResult.rankedCandidates.find(row => row.candidateIndex === candidateIndex);
+      if (!aggregate) throw new Error(`multi-world result omitted root candidate index ${candidateIndex}`);
+      const report = {
+        action: { ...actionLineItem(action), actionId: action.actionId ?? action.id ?? null },
+        deterministic: null,
+        luck: null,
+        search: { status: 'consumed_precomputed_multi_world_rollout_cells' },
+        learnedActionValue: null,
+        multiWorld: aggregate,
+        localDecisionScoreBeforeMultiWorld: null,
+        decisionScore: aggregate.worstCaseUtility,
+        decisionBasis: multiWorldResult.chosenCandidateHandle
+          ? 'robust_maximin_across_state_policy_worlds' : 'multi_world_recommendation_withheld'
+      };
+      Object.defineProperty(report, '_sourceCandidateIndex', {
+        value: candidateIndex, enumerable: false, configurable: false, writable: false
+      });
+      return report;
+    })
+    : (() => {
+    return normalizedActions.map((action, candidateIndex) => {
     const resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
     const report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
       valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector);
@@ -1942,12 +2715,23 @@ function chooseStrategicMove({
     });
     return ranked;
   });
-  reports.sort((a, b) => b.decisionScore - a.decisionScore);
+
+    })();
+  reports.sort((a, b) => {
+    const left = Number.isFinite(a.decisionScore) ? a.decisionScore : -Infinity;
+    const right = Number.isFinite(b.decisionScore) ? b.decisionScore : -Infinity;
+    return right - left || a._sourceCandidateIndex - b._sourceCandidateIndex;
+  });
+  const multiWorldChosen = multiWorldResult?.chosenCandidateHandle
+    ? reports.find(report => report._sourceCandidateIndex === Number(
+      multiWorldResult.chosenCandidateHandle.slice('candidate:'.length)))
+    : null;
   return {
     task: 'strategic_move_selection',
     modelVersion: 'strategic_move_policy_v4_public_value_boundary',
-    scope: scheduledSearchRequested ? 'deterministic_multi_ply_search_with_caller_scheduler'
-      : (replyActorIds.length ? 'deterministic_move_search_with_explicit_reply_order' : 'one_ply_move_policy'),
+    scope: multiWorldResult ? 'multi_world_minimax_over_actor_state_and_opponent_policy_cells'
+      : (scheduledSearchRequested ? 'deterministic_multi_ply_search_with_caller_scheduler'
+        : (replyActorIds.length ? 'deterministic_move_search_with_explicit_reply_order' : 'one_ply_move_policy')),
     perspective: { actorId, side: actor.side },
     initialUtility: initial.score,
     evaluator: initial.evaluator,
@@ -1958,6 +2742,7 @@ function chooseStrategicMove({
     evaluatorDetails: initial.breakdown ?? null,
     evaluatorModel: evaluatorDescriptor,
     actionValueModel: actionValueModel ? { kind: actionValueModel.kind, version: actionValueModel.version, policyVersion: actionValueModel.policyVersion, modelSha256: actionValueModel.modelSha256 } : null,
+    decisionPointIdentity: multiWorldDecisionPointIdentity,
     valueContext: valueContextProvider ? 'caller_supplied_public_turn_context' : 'not_supplied',
     assumptions: [
       'legalActions are supplied by a trusted legality source; this module does not infer skill availability, costs, cooldowns, or targets.',
@@ -1970,7 +2755,15 @@ function chooseStrategicMove({
       'Every simulated transition requires publicHistoryBranchProjector to return only newly revealed player-public events plus a strictly advanced exclusive cursor; events are accumulated on that branch only, and any skipped/declined transition permanently invalidates incremental continuity. The projector is a trusted caller callback, not proof that live log rows are player-public.',
       'Future status/effect value is not priced by default because universal scheduler and effect-tick order are not certified.',
       'Luck is reported separately and influences ranking only when critical, retaliation-critical, evasion and proc inputs are complete.',
-      ...(scheduledSearchRequested ? ['Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.'] : [])
+      ...(scheduledSearchRequested ? ['Multi-ply search uses caller-supplied turnProvider and advanceState callbacks; no universal Veyra scheduler is inferred.'] : []),
+      ...(multiWorldResult ? [
+        'Multi-world Strategic Move consumes precomputed actor-state × opponent-policy continuation cells for the exact ordered legal candidate set; it does not run a second one-ply Engine preview.',
+        'The root decision-point WPR candidate, when supplied, is reported separately and is never used to weight uncalibrated state/policy worlds.'
+      ] : []),
+      ...(stateWprResult ? [
+        'The R558 state-WPR grid is joined to the exact same actor/root/cursor/candidate set, belief worlds, knownness digests, opponent policies and simulator as Strategic Move.',
+        'The WPR range remains an unweighted conditional forecast; it does not assign world likelihoods or change candidate utilities/rankings.'
+      ] : [])
     ],
     search: scheduledSearchRequested ? {
       status: 'enabled', mode: 'deterministic_minimax_with_caller_scheduler', maxPlies, nodeBudget,
@@ -1981,14 +2774,30 @@ function chooseStrategicMove({
       interpretation: 'Caller-supplied actor order and legal-action provider; no hidden turn scheduler is assumed.'
     } : { status: 'not_requested' }),
     rankedActions: reports,
-    chosenAction: reports[0].action,
-    chosenScore: reports[0].decisionScore,
-    chosenDecisionBasis: reports[0].decisionBasis
+    stateWpr: stateWprResult ?? (outcomeEvaluator == null ? {
+      status: 'not_supplied', probability: null,
+      qualification: 'no_public_state_outcome_evaluator_supplied'
+    } : {
+      status: initial.breakdown?.terminal === true
+        ? 'terminal_state_outcome' : 'decision_point_state_probability_candidate',
+      probability: initial.score,
+      evaluator: { id: evaluatorDescriptor.id, version: evaluatorDescriptor.version },
+      calibrationStatus: initial.breakdown?.calibrationStatus ?? evaluatorDescriptor.calibrationStatus ?? 'uncalibrated',
+      qualification: initial.qualification,
+      scope: 'root_decision_point_before_candidate_action'
+    }),
+    multiWorldPlanner: multiWorldResult?.summary ?? null,
+    chosenAction: multiWorldResult ? (multiWorldChosen?.action ?? null) : reports[0].action,
+    chosenScore: multiWorldResult ? (multiWorldChosen?.decisionScore ?? null) : reports[0].decisionScore,
+    chosenDecisionBasis: multiWorldResult ? (multiWorldChosen?.decisionBasis ?? 'multi_world_robust_tie_withheld') : reports[0].decisionBasis
   };
 }
+
 
 // Backwards-compatible API name; returns the generalized move-policy schema.
 const chooseStrategicAttack = chooseStrategicMove;
 
-module.exports = { DEFAULT_WEIGHTS, evaluateMaterialState, chooseStrategicMove, chooseStrategicAttack, chooseStrategicMoveStochastic };
+module.exports = { DEFAULT_WEIGHTS, evaluateMaterialState, chooseStrategicMove, chooseStrategicAttack, chooseStrategicMoveStochastic,
+  buildStrategicMoveDecisionPointIdentity, evaluateStrategicMoveAcrossPolicyWorlds,
+  STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA, STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA };
 
