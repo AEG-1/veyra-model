@@ -195,7 +195,13 @@ function copyNestedMappedFields(source, mapping) {
 
 function classifyCapturedRosterFieldValue(field, value) {
   if (value !== null && typeof value === 'object') {
-    if (Array.isArray(value)) {
+    let isArray;
+    try {
+      isArray = Array.isArray(value);
+    } catch (_) {
+      return 'reflection_error';
+    }
+    if (isArray) {
       let lengthDescriptor;
       try {
         lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
@@ -245,43 +251,6 @@ function snapshotOwnRosterField(rawUnit, field) {
 
 function snapshotOwnCombatStatField(rawUnit, field, rowPath) {
   return snapshotOwnRosterField(rawUnit, field);
-}
-
-  const fieldPath = rowPath + '.' + field;
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(rawUnit, field);
-  } catch (_) {
-    fail('R246_ROSTER_COMBAT_STAT_DESCRIPTOR_INVALID',
-      fieldPath + ' descriptor could not be inspected', {
-        path: fieldPath, valueType: 'reflection_error'
-      });
-  }
-  if (!descriptor) return { present: false, state: 'absent', value: undefined };
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    fail('R246_ROSTER_COMBAT_STAT_ACCESSOR_INVALID',
-      fieldPath + ' must be an own data property; accessor values are not executed', {
-        path: fieldPath, valueType: 'accessor'
-      });
-  }
-  const value = descriptor.value;
-  if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
-    return { present: true, state: 'malformed_type', value };
-  }
-  const capturedSource = Object.create(null);
-  Object.defineProperty(capturedSource, field, {
-    value, enumerable: true, configurable: true
-  });
-  let state;
-  try {
-    state = classifySourceFieldState(capturedSource, field);
-  } catch (_) {
-    fail('R246_ROSTER_COMBAT_STAT_CLASSIFICATION_INVALID',
-      fieldPath + ' captured value could not be classified', {
-        path: fieldPath, valueType: 'classification_error'
-      });
-  }
-  return { present: true, state, value };
 }
 
 const CURRENT_STATUS_FIELDS = Object.freeze([
