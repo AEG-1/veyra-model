@@ -20,6 +20,7 @@ const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_l
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
 const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
 const MODEL_SELECTION_CANDIDATES = Object.freeze([
+  Object.freeze({ id: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic', featureTransform: 'constant_only_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0 }) }),
   Object.freeze({ id: 'state-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'state_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-strong', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.1 }) }),
@@ -205,6 +206,9 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
     fail('continuation feature projection requires an exact finite vector and feature schema',
       'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
   }
+  // A zero-width signal basis leaves only the fitted intercept, making this
+  // an explicit prevalence-only comparator with the same source-match weights.
+  if (featureTransform === 'constant_only_v1') return [0];
   if (featureTransform === 'identity_v1') return vector.slice();
   if (featureTransform === 'state_only_ablation_v1') {
     return vector.map((value, index) => isPublicSequenceFeature(featureNames[index]) ? 0 : value);
@@ -222,7 +226,8 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
 }
 
 function validateModelFamilyTransform(modelFamily, featureTransform, label) {
-  const valid = (modelFamily === 'linear_logistic'
+  const valid = (modelFamily === 'constant_logistic' && featureTransform === 'constant_only_v1')
+    || (modelFamily === 'linear_logistic'
       && ['identity_v1', 'state_only_ablation_v1'].includes(featureTransform))
     || (modelFamily === 'quadratic_logistic'
       && featureTransform === 'identity_plus_elementwise_squares_v1');
