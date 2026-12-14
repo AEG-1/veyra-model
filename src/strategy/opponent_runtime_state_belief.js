@@ -718,21 +718,88 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         evidenceRefs.push(...alternative.evidenceRefs);
         if (!alternative.simulatable) simulatable = false;
       }
-      const identity = {
-        provider: worldContext.provider,
+      if (controlledActorSkillInventory.evidenceRef) {
+        evidenceRefs.push(controlledActorSkillInventory.evidenceRef);
+      }
+      const knownnessMap = {
+        controlledActorProfile: Object.fromEntries(Object.entries(controlledActorProfile.channels)
+          .map(([field, channel]) => [field, channel.knownness])),
+        controlledActorSkills: {
+          status: controlledActorSkillInventory.knownness,
+          skills: controlledActorSkillInventory.skills.map(skill => ({
+            id: 'observed_text',
+            name: 'observed_text',
+            targetType: 'observed_text',
+            panel: 'observed_text',
+            tokenCost: skill.tokenCost.knownness,
+            resourceCost: skill.resourceCost.knownness,
+            requiresFullResource: skill.requiresFullResource.knownness,
+            advancedSkillId: skill.advancedSkillId.knownness,
+            isAdvanced: skill.isAdvanced.knownness
+          }))
+        },
+        opponents: opponents.map((opponent, opponentIndex) => {
+          const selectedAlternative = selected[opponentIndex];
+          return {
+            unitRef: opponent.ref,
+            public: Object.fromEntries(Object.entries(opponent.publicState)
+              .map(([field, value]) => [field, value.knownness])),
+            currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
+              .map(([field, channel]) => [field, channel.knownness])),
+            selectedAlternative: {
+              id: selectedAlternative.id,
+              evidenceClass: selectedAlternative.evidenceClass,
+              knownness: Object.fromEntries(ENGINE_PROFILE_FIELDS.map(field => [
+                field,
+                Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
+                  ? 'known_value' : 'unknown'
+              ]))
+            },
+            skillInventory: 'not_observed_private_opponent_inventory'
+          };
+        })
+      };
+      const worldState = {
         matchId: worldContext.matchId,
         decisionCursor: worldContext.decisionCursor,
-        decisionCursorSha256: worldContext.decisionCursorSha256,
-        controlledActorRef: worldContext.controlledActorRef,
-        controlledActorProfileEvidenceRevision: worldContext.controlledActorProfileEvidenceRevision,
         controlledActorProfile,
         controlledActorSkillInventory,
-        sourceEvidenceSha256: worldContext.sourceEvidenceSha256,
         alternatives,
-        actorProfiles
+        actorProfiles,
+        assumptions
+      };
+      const worldStateSha256 = sha256(worldState);
+      const knownnessSha256 = sha256(knownnessMap);
+      // evidenceClass describes the observed response context. Unknown private
+      // values remain explicitly unknown in the knownness map and latent alternatives.
+      const evidenceClass = assumptions.length > 0
+        || selected.some(alternative => alternative.evidenceClass === 'simulator_assumption')
+        ? 'simulator_assumption' : 'observed_context';
+      const worldId = 'opponent-world:' + sha256({
+        worldStateSha256,
+        knownnessSha256,
+        evidenceRef: worldContext.evidenceRef,
+        evidenceSha256: worldContext.sourceEvidenceSha256,
+        beliefProviderIdentity: worldContext.provider,
+        decisionPointIdentity: worldContext.decisionPointIdentity
+      }).slice(0, 20);
+      const worldIdentity = {
+        worldId,
+        worldStateSha256,
+        evidenceClass,
+        evidenceRef: worldContext.evidenceRef,
+        evidenceSha256: worldContext.sourceEvidenceSha256,
+        beliefProviderIdentity: { ...worldContext.provider },
+        knownnessSha256
       };
       worlds.push({
-        id: 'opponent-world:' + sha256(identity).slice(0, 20),
+        id: worldId,
+        worldIdentity,
+        worldState,
+        worldStateSha256,
+        knownnessMap,
+        knownnessSha256,
+        decisionPointIdentity: worldContext.decisionPointIdentity,
         provider: { ...worldContext.provider },
         matchId: worldContext.matchId,
         decisionCursor: { ...worldContext.decisionCursor },
@@ -742,6 +809,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         controlledActorProfile,
         controlledActorSkillInventory,
         sourceEvidenceSha256: worldContext.sourceEvidenceSha256,
+        evidenceRef: worldContext.evidenceRef,
         alternatives,
         actorProfiles,
         assumptions,
@@ -871,6 +939,7 @@ function buildOpponentRuntimeStateBelief({
     turnNo: observationBatch.turnNo,
     decisionCursor: cursor,
     responseCursor: batchCursor,
+    decisionPointIdentity: normalizedDecisionPointIdentity,
     controlledActor: {
       ref: controlledActor.ref,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
@@ -915,6 +984,10 @@ function buildOpponentRuntimeStateBelief({
     matchId: String(matchId),
     decisionCursor: cursor,
     decisionCursorSha256,
+    decisionPointIdentity: normalizedDecisionPointIdentity,
+    evidenceRef: 'live-response:' + String(matchId) + ':logs:'
+      + (batchCursor.sinceLogId == null ? 'unassessed' : batchCursor.sinceLogId)
+      + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
@@ -945,6 +1018,8 @@ function buildOpponentRuntimeStateBelief({
     controlledActor,
     decisionCursor: cursor,
     decisionCursorSha256,
+    decisionPointIdentity: normalizedDecisionPointIdentity,
+    decisionPointReady: normalizedDecisionPointIdentity !== null,
     sourceEvidence: {
       source: SOURCE,
       responseRef: 'live-response:' + String(matchId) + ':logs:'
@@ -1152,9 +1227,58 @@ function projectOpponentRuntimeStateFeatures(belief) {
       });
     }
   }
+  const baseWorldFeatures = features.filter(row =>
+    !row.field.startsWith('latent_profile.')
+      && !row.field.startsWith('exchange.')
+      && !row.field.startsWith('exchange_resolution.')
+      && !row.field.startsWith('exchange_context.'));
+  const worldObservations = belief.decisionPointReady === true
+    ? belief.worlds.map(world => {
+      const worldFeatures = baseWorldFeatures.slice();
+      for (const alternative of world.alternatives) {
+        const opponent = belief.opponents.find(row => row.ref === alternative.unitRef);
+        if (!opponent) continue;
+        const selectedAlternative = opponent.latentAlternatives
+          .find(row => row.id === alternative.alternativeId);
+        if (!selectedAlternative) continue;
+        worldFeatures.push({
+          actorRef: opponent.ref,
+          actorRole: 'opponent',
+          field: 'latent_profile.selected',
+          value: null,
+          knownness: selectedAlternative.kind === 'unknown_current_profile'
+            ? 'unknown'
+            : selectedAlternative.missingEngineFields?.length
+              ? 'partial_current_profile_with_unknowns' : 'observed_current_profile',
+          evidenceClass: selectedAlternative.evidenceClass,
+          temporalScope: 'current_decision_state',
+          evidenceRefs: selectedAlternative.evidenceRefs,
+          profileValues: selectedAlternative.profileValues,
+          missingEngineFields: selectedAlternative.missingEngineFields
+        });
+      }
+      return {
+        schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
+        worldIdentity: { ...world.worldIdentity },
+        decisionPointIdentity: { ...belief.decisionPointIdentity },
+        observationCursor: { ...belief.decisionCursor },
+        featureCutoff: 'pre_action_exclusive',
+        postDecisionOutcomeIncluded: false,
+        knownnessMap: world.knownnessMap,
+        knownnessSha256: world.knownnessSha256,
+        features: worldFeatures
+      };
+    })
+    : [];
   return {
     schema: FEATURE_SCHEMA,
     provider: { ...belief.provider },
+    decisionPointIdentity: belief.decisionPointIdentity,
+    decisionPointReady: belief.decisionPointReady === true,
+    wprReady: belief.decisionPointReady === true,
+    wprReadinessReason: belief.decisionPointReady === true
+      ? null : 'r558_verified_decision_point_identity_required',
+    worldObservations,
     matchId: belief.matchId,
     decisionCursor: { ...belief.decisionCursor },
     decisionCursorSha256: belief.decisionCursorSha256,
