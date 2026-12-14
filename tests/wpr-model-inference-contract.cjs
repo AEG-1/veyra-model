@@ -959,7 +959,7 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 const beliefProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.5.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
@@ -1006,6 +1006,36 @@ const beliefProjection = {
     };
   })
 };
+
+// v1.4 is retired: only the current #823 v1.5 projection contract is
+// consumable. This synthetic receipt exercises schema admission only; it does
+// not assert that the live producer has an authenticated decision cursor.
+const legacyBeliefProjection = {
+  ...beliefProjection,
+  schema: 'veyra.opponent_runtime_state_features.v1.4.0'
+};
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: legacyBeliefProjection,
+  modelBundles: [
+    {
+      id: 'legacy-v1.4-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'legacy-v1.4-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'WPR inference rejects the retired #823 v1.4 projection schema');
+
 const projectedMatrix = inference.evaluateWprBeliefProjection({
   featureProjection: beliefProjection,
   modelBundles: [
@@ -1373,7 +1403,7 @@ for (let index = 0; index < 32; index++) {
   });
 }
 const scaleProjection = {
-  schema: 'veyra.opponent_runtime_state_features.v1.4.0',
+  schema: 'veyra.opponent_runtime_state_features.v1.5.0',
   provider: beliefProviderIdentity,
   decisionPointIdentity,
   decisionPointReady: true,
