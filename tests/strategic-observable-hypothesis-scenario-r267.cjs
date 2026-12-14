@@ -1805,7 +1805,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       simulatorTrainingBinding: v7TrainingBinding,
       simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
     })
-  }), /WPR v7 training identity differs from the exact Strategic Move R173 simulator/,
+  }), /stateWprEvaluation simulator identity differs from the Strategic Move rollout simulator/,
   'a v7 state-WPR result with a different R173 source digest cannot join the planner');
   
   assert.throws(() => StrategicPolicy.chooseStrategicMove({
