@@ -149,7 +149,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.9.0');
+  assert.equal(belief.provider.version, '1.10.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -713,6 +713,16 @@ function makeBelief(source, options = {}) {
   assert.notEqual(baseline.worlds[0].worldStateSha256, changed.worlds[0].worldStateSha256);
   assert.equal(baseline.worlds[0].knownnessSha256, changed.worlds[0].knownnessSha256,
     'a changed observed status value does not change field knownness');
+  const baselineEngineStatus = baseline.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'enemy:1').statusCoverage.fields;
+  const changedEngineStatus = changed.worlds[0].worldState.engineRosterProjection.actors
+    .find(row => row.actorRef === 'enemy:1').statusCoverage.fields;
+  assert.equal(baselineEngineStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_zero',
+    'the Engine projection retains the precise observed zero classification');
+  assert.equal(changedEngineStatus.find(row => row.field === 'poisonTurns').knownness,
+    'observed_numeric_positive',
+    'the Engine projection retains the precise observed positive classification');
   assert.equal(changed.opponents.find(row => row.ref === 'enemy:1')
     .statusObservations.find(row => row.field === 'poisonTurns').value, 2);
 
