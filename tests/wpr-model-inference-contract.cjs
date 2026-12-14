@@ -39,9 +39,11 @@ const controllerCounts = {
 };
 const startingAliveCounts = { ally: 1, enemy: 1 };
 
-function makeDomain(opponentId, configChar) {
+function makeDomain(opponentId, configChar, identityBound = false) {
   return {
-    schema: 'veyra.wpr.population_domain.r419.v1',
+    schema: identityBound
+      ? 'veyra.wpr.population_domain.r419.v2'
+      : 'veyra.wpr.population_domain.r419.v1',
     populationId: 'engine_vs_engine',
     matchMode: '1v1',
     sourceKind: 'engine_simulator',
@@ -51,6 +53,10 @@ function makeDomain(opponentId, configChar) {
     policyVersion: ownPolicy.version,
     policyConfigSha256: ownPolicy.configSha256,
     simulatorVersion: simulatorIdentity.version,
+    ...(identityBound ? {
+      simulatorIdentity,
+      simulatorIdentitySha256: digest(simulatorIdentity)
+    } : {}),
     opponentPolicyId: opponentId,
     opponentPolicyVersion: '1.0.0',
     opponentPolicyConfigSha256: configChar.repeat(64),
@@ -91,6 +97,10 @@ function makeRows(domain) {
         policyVersion: ownPolicy.version,
         policyConfigSha256: ownPolicy.configSha256,
         simulatorVersion: simulatorIdentity.version,
+        ...(domain.schema === 'veyra.wpr.population_domain.r419.v2' ? {
+          simulatorIdentity,
+          simulatorIdentitySha256: digest(simulatorIdentity)
+        } : {}),
         deterministicNoLuck: true,
         initialStateCluster: cluster,
         initialStateSha256,
@@ -110,8 +120,8 @@ function makeRows(domain) {
   return rows;
 }
 
-function makeBoundModel(opponentId, configChar) {
-  const domain = makeDomain(opponentId, configChar);
+function makeBoundModel(opponentId, configChar, identityBound = false) {
+  const domain = makeDomain(opponentId, configChar, identityBound);
   const trainingRollouts = makeRows(domain);
   const model = Learning.trainWpr({
     rollouts: trainingRollouts,
@@ -151,6 +161,8 @@ const opponentB = Object.freeze({
 });
 const boundA = makeBoundModel(opponentA.id, '6');
 const boundB = makeBoundModel(opponentB.id, '7');
+const boundV7A = makeBoundModel(opponentA.id, '6', true);
+const boundV7B = makeBoundModel(opponentB.id, '7', true);
 
 assert.equal(inference.validateWprModel(boundA.model).modelSha256, boundA.model.modelSha256);
 assert.equal(inference.verifyBoundWprModel(boundA.boundModel).domain.sha256,
@@ -161,6 +173,63 @@ assert.throws(() => inference.verifyBoundWprModel({
   calibrationBindingSha256: 'f'.repeat(64)
 }), error => error.code === 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH',
 'R419 calibrationBindingSha256 must match the nested calibration artifact digest');
+
+assert.equal(boundV7A.model.version, 7);
+assert.equal(boundV7A.domain.schema, 'veyra.wpr.population_domain.r419.v2');
+assert.equal(boundV7A.calibration.modelBinding.schema, 'veyra.r369.wpr_calibration_model_binding.v2');
+assert.equal(boundV7A.boundModel.schema, 'veyra.wpr.population_bound_model.r419.v2');
+assert.equal(inference.validateWprModel(boundV7A.model).modelVersion, 7);
+assert.equal(inference.verifyBoundWprModel(boundV7A.boundModel).domain.identityBound, true);
+assert.deepEqual(boundV7A.boundModel.simulatorIdentity, simulatorIdentity);
+assert.equal(boundV7A.boundModel.simulatorIdentitySha256, digest(simulatorIdentity));
+
+assert.throws(() => Learning.trainWpr({
+  rollouts: boundV7A.trainingRollouts.map((row, index) => {
+    if (index !== 0) return row;
+    const copy = { ...row };
+    delete copy.simulatorIdentity;
+    delete copy.simulatorIdentitySha256;
+    return copy;
+  }),
+  featureNames: ['self_hp_fraction', 'opponent_pressure'],
+  policyId: ownPolicy.id,
+  policyVersion: ownPolicy.version,
+  policyConfigSha256: ownPolicy.configSha256,
+  epochs: 10
+}), error => error.code === 'SELFPLAY_WPR_SIMULATOR_IDENTITY_MIXED',
+'mixed version-only and full-identity training rows are rejected');
+
+assert.throws(() => Learning.trainWpr({
+  rollouts: boundV7A.trainingRollouts.map((row, index) => index === 0
+    ? { ...row, simulatorIdentitySha256: 'f'.repeat(64) } : row),
+  featureNames: ['self_hp_fraction', 'opponent_pressure'],
+  policyId: ownPolicy.id,
+  policyVersion: ownPolicy.version,
+  policyConfigSha256: ownPolicy.configSha256,
+  epochs: 10
+}), error => error.code === 'SELFPLAY_WPR_SIMULATOR_IDENTITY_MISMATCH',
+'training rows with an incorrect full simulator identity digest are rejected');
+
+assert.throws(() => R419.bindWprModelToPopulation({
+  model: boundV7A.model,
+  trainingRollouts: boundV7A.trainingRollouts,
+  domainContract: makeDomain(opponentA.id, '6', false),
+  calibration: null
+}), error => error.code === 'WPR_SIMULATOR_IDENTITY_VERSION_MISMATCH',
+'a version-only R419 v1 population cannot bind a full-identity WPR v7 model');
+
+assert.throws(() => R419.validatePopulationDomain({
+  ...boundV7A.domain,
+  simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_SIMULATOR_IDENTITY_MISMATCH',
+'R419 v2 population validates the four-field descriptor digest');
+
+assert.throws(() => inference.verifyBoundWprModel({
+  ...boundV7A.boundModel,
+  simulatorIdentity: { ...simulatorIdentity, configSha256: 'f'.repeat(64) }
+}), error => error.code === 'WPR_RUNTIME_POPULATION_BINDING_MISMATCH'
+  || error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'bound WPR v7 cannot replace its full semantic simulator identity');
 
 const decisionPointIdentity = Object.freeze({
   schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
@@ -368,6 +437,38 @@ assert.equal(evaluatorA.evaluate(
   observations.get(worldA.worldId),
   makeContext(boundA.domain, opponentA, worldA)
 ).probability);
+
+const evaluatorV7A = inference.createPopulationBoundWprEvaluator({
+  boundModel: boundV7A.boundModel,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-wpr-v7-evaluator-opponent-a'
+});
+const v7Prediction = evaluatorV7A.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundV7A.domain, opponentA, worldA)
+);
+assert.equal(v7Prediction.modelVersion, 7);
+assert.equal(v7Prediction.simulatorTrainingBinding.trainingBoundField,
+  'full_r173_semantic_identity_v1');
+assert.equal(v7Prediction.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, true);
+assert.deepEqual(v7Prediction.simulatorIdentity, simulatorIdentity);
+
+assert.throws(() => evaluatorV7A.evaluate(
+  observations.get(worldA.worldId),
+  {
+    ...makeContext(boundV7A.domain, opponentA, worldA),
+    simulatorIdentity: { ...simulatorIdentity, sourceSha256: 'f'.repeat(64) }
+  }
+), error => error.code === 'WPR_RUNTIME_SIMULATOR_IDENTITY_MISMATCH',
+'WPR v7 inference rejects a runtime source digest that differs from training');
+
+assert.throws(() => evaluatorV7A.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundV7A.domain, opponentB, worldA)
+), error => error.code === 'WPR_RUNTIME_OPPONENT_POLICY_MISMATCH',
+'WPR v7 inference remains bound to its exact opponent-policy training population');
 
 // The evaluator owns an immutable, verified copy of its model and calibration.
 // Mutating the caller's original JSON objects after construction must not alter
