@@ -500,7 +500,7 @@ assert.throws(() => evaluatorA.evaluateWithPreparedFeatures(
 // that capability it fails closed before considering any continuation model.
 assert.equal(typeof evaluatorA.evaluateCandidateContinuation, 'function');
 assert.throws(
-  () => evaluatorA.evaluateCandidateContinuation({}),
+  () => evaluatorA.evaluateCandidateContinuation({ receipt: null, expectedBindings: null }),
   error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE',
   'a root-state WPR evaluator without the loaded R824 issuer cannot accept a caller-authored continuation receipt'
 );
