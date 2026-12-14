@@ -8078,10 +8078,16 @@ async function main() {
     assert.equal(capturedBurnHypothesisSet.coverage.mechanicCoverageComplete, false);
     assert.deepEqual(capturedBurnHypothesisSet.coverage.unmodeledMechanics.map(row => [
       row.mechanic, row.recipientId, row.disposition, row.eventLogIds, row.evidenceRefs
-    ]), [[
-      'Burn', 'game-client:enemy:1', 'unbounded_application_or_refresh_clock', [13],
-      ['live-response:7001:log:13']
-    ]], 'the actual transport callback must classify Burn as unmodeled, not as a finite world');
+    ]), [
+      [
+        'Burn', 'game-client:enemy:1', 'unbounded_application_or_refresh_clock', [13],
+        ['live-response:7001:log:13']
+      ],
+      [
+        'Party AP reapplication', 'game-client:ally:1', 'current_roster_baseline_unresolved', [],
+        ['live-response:7001:turn:4:roster']
+      ]
+    ], 'the actual transport callback must preserve Burn evidence and the independent unknown Party AP roster gap');
     assert.deepEqual(result.decision.liveHypothesisAnalysis.hypothesisSet.mechanicCoverage.unmodeledMechanics,
       capturedBurnHypothesisSet.coverage.unmodeledMechanics);
     assert.equal(result.decision.liveHypothesisAnalysis.recommendation.status,
