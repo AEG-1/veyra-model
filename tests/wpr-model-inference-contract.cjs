@@ -250,6 +250,35 @@ const observations = new Map([
     features: { self_hp_fraction: 0.3, opponent_pressure: 0.75 }
   }]
 ]);
+// The evaluator owns an immutable, verified copy of its model and calibration.
+// Mutating the caller's original JSON objects after construction must not alter
+// the prediction or invalidate the evaluator's prevalidated model identity.
+const mutableBoundModel = structuredClone(boundA.boundModel);
+const snapshotEvaluator = inference.createPopulationBoundWprEvaluator({
+  boundModel: mutableBoundModel,
+  featureProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-immutable-model-snapshot'
+});
+const snapshotReferenceProbability = evaluatorA.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+).probability;
+const initialSnapshotProbability = snapshotEvaluator.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+).probability;
+assert.equal(initialSnapshotProbability, snapshotReferenceProbability);
+mutableBoundModel.model.coefficients[0] += 10;
+mutableBoundModel.calibrationBinding.calibration.coefficients.intercept += 10;
+const afterCallerMutationProbability = snapshotEvaluator.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+).probability;
+assert.equal(afterCallerMutationProbability, snapshotReferenceProbability,
+  'model weights and calibration must be isolated after the evaluator validates its snapshot');
+
 const predictionRows = [];
 for (const stateWorld of worlds) {
   const predictionA = evaluatorA.evaluate(observations.get(stateWorld.worldId),
