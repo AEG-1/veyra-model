@@ -866,9 +866,13 @@ function finiteVector(features, featureNames) {
   });
   return vector;
 }
-function predictWprRaw(model, features, prevalidatedIdentity = null) {
+function predictWprRawFromVector(model, vector, prevalidatedIdentity = null) {
   const identity = prevalidatedIdentity || validateWprModel(model);
-  const vector = finiteVector(features, identity.featureNames);
+  if (!Array.isArray(vector) || vector.length !== identity.featureNames.length
+      || vector.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
+    fail('prepared WPR numeric feature vector does not match the exact trained schema',
+      'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
+  }
   const score = vector.reduce((sum, value, index) => sum + value * model.coefficients[index + 1], model.coefficients[0]);
   const rawProbability = sigmoid(score);
   return Object.freeze({
@@ -881,6 +885,10 @@ function predictWprRaw(model, features, prevalidatedIdentity = null) {
     outcomeTarget: WPR_MODEL_OUTCOME_TARGET,
     drawTreatment: WPR_MODEL_DRAW_TREATMENT
   });
+}
+function predictWprRaw(model, features, prevalidatedIdentity = null) {
+  const identity = prevalidatedIdentity || validateWprModel(model);
+  return predictWprRawFromVector(model, finiteVector(features, identity.featureNames), identity);
 }
 function applyWprCalibration(rawProbability, calibration) {
   const x = probabilityLogit(rawProbability);
@@ -1011,9 +1019,16 @@ function createPopulationBoundWprEvaluator({
       fail('WPR feature provider must return a plain numeric feature object',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    // Numeric projection and exact key validation are performed once per
+    // immutable world observation. A world-policy session may reuse this
+    // schema-bound vector across every calibrated opponent-policy model.
+    const featureNames = verified.modelIdentity.featureNames;
+    const vector = Object.freeze(finiteVector(features, featureNames));
     const prepared = Object.freeze({
       observation: safeObservation,
       features,
+      featureNames,
+      vector,
       featureProviderImplementation: featureProvider,
       featureProviderIdentitySha256: runtimeProvider.identitySha256
     });
@@ -1028,6 +1043,10 @@ function createPopulationBoundWprEvaluator({
       fail('WPR inference requires a feature vector prepared by this exact bound provider implementation',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    if (!same(prepared.featureNames, verified.modelIdentity.featureNames)) {
+      fail('prepared WPR numeric vector belongs to a different exact trained feature schema',
+        'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
+    }
     const input = validateObservationContext(observation, context, prepared);
     if ((input.safeObservation !== prepared.observation
           && !same(prepared.observation, input.safeObservation))
@@ -1036,7 +1055,7 @@ function createPopulationBoundWprEvaluator({
       fail('prepared WPR features are bound to a different exact observation, world or decision point',
         'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH');
     }
-    const raw = predictWprRaw(immutableBoundModel.model, prepared.features, verified.modelIdentity);
+    const raw = predictWprRawFromVector(immutableBoundModel.model, prepared.vector, verified.modelIdentity);
     const probability = applyWprCalibration(raw.rawProbability, verified.calibration);
     if (!(probability >= 0 && probability <= 1) || !Number.isFinite(probability)) {
       fail('calibrated WPR probability is outside [0,1]', 'WPR_RUNTIME_CALIBRATION_OUTPUT_INVALID');
