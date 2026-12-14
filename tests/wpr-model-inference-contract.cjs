@@ -383,6 +383,34 @@ assert.throws(() => inference.createPopulationBoundWprEvaluator({
 assert.equal(hostileErrorGetterCalls, 0,
   'snapshot error normalization must not execute properties on a caller-thrown object');
 
+let providerOutputGetterCalls = 0;
+const accessorOutputProvider = (observation, context) => {
+  const output = { ...featureProvider(observation, context) };
+  Object.defineProperty(output, 'hostile_provider_output', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      providerOutputGetterCalls += 1;
+      throw new Error('provider output getter must not execute');
+    }
+  });
+  return output;
+};
+const accessorOutputEvaluator = inference.createPopulationBoundWprEvaluator({
+  boundModel: boundA.boundModel,
+  featureProvider: accessorOutputProvider,
+  featureProviderIdentity: providerIdentity,
+  featureProviderIdentitySha256: providerIdentitySha256,
+  id: 'r558-provider-output-own-data-only'
+});
+assert.throws(() => accessorOutputEvaluator.evaluate(
+  observations.get(worldA.worldId),
+  makeContext(boundA.domain, opponentA, worldA)
+), error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+'provider output accessors must fail closed before feature validation');
+assert.equal(providerOutputGetterCalls, 0,
+  'descriptor-only provider output snapshotting must not execute accessor getters');
+
 const customIteratorArray = structuredClone(boundA.boundModel);
 Object.defineProperty(customIteratorArray.model.coefficients, Symbol.iterator, {
   configurable: true,
