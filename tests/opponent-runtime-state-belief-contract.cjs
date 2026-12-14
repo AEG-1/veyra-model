@@ -1253,9 +1253,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
     'the changed actor profile must receive a new evidence revision');
   assert.equal(changedEnemyTwo.currentPrivateProfile.profileValues.attackEquipment, 47);
   assert.equal(changedEnemyTwo.currentPrivateProfile.profileValues.petDefenseContribution, 13);
-  assert.equal(changed.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256 === changed.worlds[0].worldStateSha256
-    ? baseline.worlds[0].worldStateSha256 : changed.worlds[0].worldStateSha256,
-    'world identity remains a content hash of the complete actor-specific state');
+  assert.notEqual(changed.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256,
+    'a changed actor-specific current profile must change the complete world identity');
   assert.equal(changed.worlds[0].knownnessSha256, baseline.worlds[0].knownnessSha256,
     'numeric value changes must not alter the value-independent knownness digest');
   assert.equal(changedEnemyTwo.currentPrivateProfile.loadoutRevision.knownness,
