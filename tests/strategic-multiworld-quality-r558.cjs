@@ -1,0 +1,441 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const Quality = require('../training/evaluation/strategic_multiworld_quality.js');
+
+const sha = value => require('node:crypto').createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const digest = character => character.repeat(64);
+const decisionPoint = Object.freeze({
+  schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+  actorId: 'quality-fixture-actor',
+  side: 'ally',
+  decisionCursor: { turnNo: 5, actionIndex: 1, eventOrder: 12 },
+  rootStateSha256: digest('1'),
+  candidateSetSha256: digest('2'),
+  candidateCount: 3
+});
+const beliefProviderIdentity = {
+  id: 'fixture-belief-provider', version: '1.0.0',
+  configSha256: digest('3'), sourceSha256: digest('4')
+};
+const simulatorIdentity = {
+  id: 'veyra-strategic-counterfactual-runner', version: 'r173-fixture',
+  configSha256: digest('5'), sourceSha256: digest('6')
+};
+const plannerUtilityEvaluatorIdentity = {
+  id: 'planner-utility-v1', version: '1.0.0', configSha256: digest('7')
+};
+const referenceEvaluatorIdentity = {
+  id: 'independent-reference-v1', version: '1.0.0',
+  configSha256: digest('8'), sourceSha256: digest('9')
+};
+const policies = [
+  { id: 'aggressive', version: '1.0.0', configSha256: digest('a') },
+  { id: 'defensive', version: '1.0.0', configSha256: digest('b') }
+];
+const worldIds = ['world-observed-fixture-a', 'world-inferred-fixture-b'];
+const plannerUtilities = [
+  [10, 8, 5],
+  [9, 7, 3],
+  [8, 6, 2],
+  [7, 6, 1]
+];
+const referenceUtilities = [
+  [1, 3, 2],
+  [4, 3, 1],
+  [0, 0, 0],
+  [2, 2, 1]
+];
+const riskScores = [0.9, 0.2, 0.1, 0.3];
+
+function actionFor(candidateIndex) {
+  const targetId = 'quality-fixture-target-' + candidateIndex;
+  return {
+    candidateHandle: 'candidate:' + candidateIndex,
+    actionId: 'quality-fixture-action-' + candidateIndex,
+    actorId: decisionPoint.actorId,
+    targetId,
+    targetIds: [targetId],
+    skill: 'quality-fixture-skill-' + candidateIndex,
+    kind: 'attack',
+    mode: 'active',
+    variant: null
+  };
+}
+
+function makeFixtures(values = plannerUtilities) {
+  const plannerCells = [];
+  const referenceCells = [];
+  for (let worldIndex = 0; worldIndex < worldIds.length; worldIndex += 1) {
+    for (let policyIndex = 0; policyIndex < policies.length; policyIndex += 1) {
+      const cellIndex = worldIndex * policies.length + policyIndex;
+      const worldId = worldIds[worldIndex];
+      const policy = policies[policyIndex];
+      const evidenceRef = 'fixture://r558-quality/' + worldId;
+      const worldStateSha256 = sha({ worldId, state: 'synthetic-world-state' });
+      const evidenceSha256 = sha({ evidenceRef });
+      const decisionCursor = { ...decisionPoint.decisionCursor };
+      const candidateOutcomes = [];
+      const candidateReferences = [];
+      for (let candidateIndex = 0; candidateIndex < decisionPoint.candidateCount; candidateIndex += 1) {
+        const candidateHandle = 'candidate:' + candidateIndex;
+        const finalStateSha256 = sha({ worldId, policy: policy.id, candidateIndex, state: 'terminal' });
+        const trajectorySha256 = sha({ worldId, policy: policy.id, candidateIndex, trajectory: 'fixture' });
+        candidateOutcomes.push({
+          candidateHandle,
+          utility: values[cellIndex][candidateIndex],
+          complete: true,
+          completedPlies: 3,
+          terminal: true,
+          finalStateSha256,
+          trajectorySha256
+        });
+        candidateReferences.push({
+          candidateHandle,
+          utility: referenceUtilities[cellIndex][candidateIndex],
+          finalStateSha256,
+          trajectorySha256,
+          tacticalRiskScore: riskScores[cellIndex] + candidateIndex * 0.01,
+          criticalFailure: cellIndex === 0 && candidateIndex === 0
+        });
+      }
+      const common = {
+        worldId,
+        worldStateSha256,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef,
+        evidenceSha256,
+        knownnessSha256: null,
+        beliefProviderIdentity,
+        decisionCursor,
+        opponentPolicyIdentity: policy,
+        simulatorIdentity,
+        horizonPlies: 3
+      };
+      plannerCells.push({
+        ...common,
+        utilityEvaluatorIdentity: plannerUtilityEvaluatorIdentity,
+        candidateOutcomes
+      });
+      referenceCells.push({
+        ...common,
+        referenceEvaluatorIdentity,
+        candidateReferences
+      });
+    }
+  }
+
+  const cellRanks = plannerCells.map(cell => {
+    const ordered = cell.candidateOutcomes.slice().sort((a, b) => b.utility - a.utility
+      || Number(a.candidateHandle.slice(10)) - Number(b.candidateHandle.slice(10)));
+    const ranks = new Array(decisionPoint.candidateCount);
+    let ahead = 0;
+    let previous = null;
+    let rank = 1;
+    for (const row of ordered) {
+      const index = Number(row.candidateHandle.slice('candidate:'.length));
+      if (previous === null || row.utility !== previous) rank = ahead + 1;
+      ranks[index] = rank;
+      ahead += 1;
+      previous = row.utility;
+    }
+    return { cell, ranks };
+  });
+  const aggregates = Array.from({ length: decisionPoint.candidateCount }, (_, candidateIndex) => {
+    const utilities = cellRanks.map(({ cell }) => cell.candidateOutcomes[candidateIndex].utility);
+    const ranks = cellRanks.map(({ ranks }) => ranks[candidateIndex]);
+    return {
+      candidateHandle: 'candidate:' + candidateIndex,
+      candidateIndex,
+      worstCaseUtility: Math.min(...utilities),
+      bestCaseUtility: Math.max(...utilities),
+      worstCaseRegret: Math.max(...cellRanks.map(({ cell }) =>
+        Math.max(...cell.candidateOutcomes.map(row => row.utility)) - cell.candidateOutcomes[candidateIndex].utility)),
+      rankRange: { best: Math.min(...ranks), worst: Math.max(...ranks) }
+    };
+  }).sort((a, b) => b.worstCaseUtility - a.worstCaseUtility
+    || a.worstCaseRegret - b.worstCaseRegret
+    || a.rankRange.worst - b.rankRange.worst
+    || a.candidateIndex - b.candidateIndex);
+  const first = aggregates[0];
+  const second = aggregates[1];
+  const unique = !second || first.worstCaseUtility !== second.worstCaseUtility
+    || first.worstCaseRegret !== second.worstCaseRegret
+    || first.rankRange.worst !== second.rankRange.worst;
+  const chosenCandidateHandle = unique ? first.candidateHandle : null;
+  const plannerSummary = {
+    schema: Quality.PLANNER_SCHEMA,
+    chosenCandidateHandle,
+    aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
+    probabilitiesAssigned: false,
+    worldInventoryComplete: false,
+    stateWorldCount: worldIds.length,
+    opponentPolicyCount: policies.length,
+    completedCellCount: plannerCells.length,
+    expectedCellCount: plannerCells.length,
+    candidateOutcomeCount: plannerCells.length * decisionPoint.candidateCount,
+    gridComplete: true,
+    missingCellKeys: [],
+    horizonPlies: 3,
+    beliefProviderIdentity,
+    simulatorIdentity,
+    utilityEvaluatorIdentity: plannerUtilityEvaluatorIdentity,
+    recommendation: {
+      status: unique ? 'conditional_robust_candidate_over_enumerated_cells' : 'withheld_robust_tie',
+      candidateHandle: chosenCandidateHandle,
+      liveSubmissionAuthorized: false,
+      qualification: 'research_consumer_unqualified'
+    }
+  };
+  const plannerResult = {
+    decisionPointIdentity: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+    multiWorldPlanner: plannerSummary,
+    reports: Array.from({ length: decisionPoint.candidateCount }, (_, candidateIndex) => {
+      const aggregate = aggregates.find(row => row.candidateIndex === candidateIndex);
+      return {
+        action: actionFor(candidateIndex),
+        decisionScore: aggregate.worstCaseUtility,
+        multiWorld: aggregate
+      };
+    }),
+    chosenAction: chosenCandidateHandle === null ? null : actionFor(Number(chosenCandidateHandle.slice('candidate:'.length)))
+  };
+  const multiWorldEvaluation = {
+    schema: Quality.PLANNER_SCHEMA,
+    decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+    worldInventory: { complete: false },
+    coverage: {
+      expectedCellCount: plannerCells.length,
+      completedCellCount: plannerCells.length,
+      missingCellKeys: [],
+      gridComplete: true
+    },
+    worldCells: plannerCells
+  };
+  const referenceEvaluation = {
+    schema: Quality.REFERENCE_SCHEMA,
+    decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+    coverage: {
+      expectedCellCount: referenceCells.length,
+      completedCellCount: referenceCells.length,
+      missingCellKeys: [],
+      gridComplete: true
+    },
+    referenceEvaluatorIdentity,
+    worldCells: referenceCells
+  };
+  const baselineEvaluatorIdentity = {
+    id: 'static-one-ply-baseline', version: '1.0.0',
+    configSha256: digest('d'), sourceSha256: digest('e')
+  };
+  const ablationEvaluatorIdentity = {
+    id: 'opponent-policy-feature-ablation', version: '1.0.0',
+    configSha256: digest('f'), sourceSha256: digest('0')
+  };
+  const comparisonEvaluations = [
+    {
+      schema: Quality.COMPARISON_SCHEMA,
+      kind: 'baseline',
+      id: baselineEvaluatorIdentity.id,
+      evaluatorIdentity: baselineEvaluatorIdentity,
+      ablationOf: null,
+      removedFeatureGroups: [],
+      decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+      worldCells: plannerCells.map((cell, cellIndex) => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        evidenceClass: cell.evidenceClass,
+        evidenceRef: cell.evidenceRef,
+        evidenceSha256: cell.evidenceSha256,
+        knownnessSha256: cell.knownnessSha256,
+        beliefProviderIdentity: cell.beliefProviderIdentity,
+        decisionCursor: cell.decisionCursor,
+        opponentPolicyIdentity: cell.opponentPolicyIdentity,
+        simulatorIdentity: cell.simulatorIdentity,
+        horizonPlies: 1,
+        candidateScores: [
+          { candidateHandle: 'candidate:0', score: 4 + cellIndex * 0.01 },
+          { candidateHandle: 'candidate:1', score: 3 },
+          { candidateHandle: 'candidate:2', score: 2 }
+        ]
+      }))
+    },
+    {
+      schema: Quality.COMPARISON_SCHEMA,
+      kind: 'ablation',
+      id: ablationEvaluatorIdentity.id,
+      evaluatorIdentity: ablationEvaluatorIdentity,
+      ablationOf: plannerUtilityEvaluatorIdentity,
+      removedFeatureGroups: ['opponent_policy_features'],
+      decisionPoint: { ...decisionPoint, decisionCursor: { ...decisionPoint.decisionCursor } },
+      worldCells: plannerCells.map(cell => ({
+        worldId: cell.worldId,
+        worldStateSha256: cell.worldStateSha256,
+        evidenceClass: cell.evidenceClass,
+        evidenceRef: cell.evidenceRef,
+        evidenceSha256: cell.evidenceSha256,
+        knownnessSha256: cell.knownnessSha256,
+        beliefProviderIdentity: cell.beliefProviderIdentity,
+        decisionCursor: cell.decisionCursor,
+        opponentPolicyIdentity: cell.opponentPolicyIdentity,
+        simulatorIdentity: cell.simulatorIdentity,
+        horizonPlies: 3,
+        candidateScores: cell.candidateOutcomes.map((outcome, candidateIndex) => ({
+          candidateHandle: outcome.candidateHandle,
+          score: outcome.utility - candidateIndex * 0.25,
+          finalStateSha256: outcome.finalStateSha256,
+          trajectorySha256: outcome.trajectorySha256
+        }))
+      }))
+    }
+  ];
+  return { plannerResult, multiWorldEvaluation, referenceEvaluation, comparisonEvaluations };
+}
+
+const fixtures = makeFixtures();
+const result = Quality.evaluateStrategicMultiWorldQuality({ ...fixtures, k: 2 });
+assert.equal(result.schema, Quality.RESULT_SCHEMA);
+assert.equal(result.status, 'complete_conditional_quality_evaluation');
+assert.equal(result.evidenceClass, 'synthetic_contract_fixture');
+assert.equal(result.qualification, 'not_qualified');
+assert.equal(result.grid.stateWorldCount, 2);
+assert.equal(result.grid.opponentPolicyCount, 2);
+assert.equal(result.grid.completedCellCount, 4);
+assert.equal(result.grid.candidateCount, 3);
+assert.equal(result.grid.enumeratedGridComplete, true);
+assert.equal(result.grid.fullWorldInventoryComplete, false);
+assert.equal(result.ranking.metric, 'NDCG@k');
+assert.equal(result.ranking.effectiveK, 2);
+assert.equal(result.comparisonEvaluations.baselineCount, 1);
+assert.equal(result.comparisonEvaluations.ablationCount, 1);
+assert.equal(result.comparisonEvaluations.evaluators.length, 2);
+assert.equal(result.comparisonEvaluations.evaluators[0].kind, 'baseline');
+assert.equal(result.comparisonEvaluations.evaluators[0].ranking.metric, 'NDCG@k');
+assert.equal(result.comparisonEvaluations.evaluators[0].ranking.perCell.length, 4);
+assert.equal(result.comparisonEvaluations.evaluators[1].kind, 'ablation');
+assert.equal(result.comparisonEvaluations.evaluators[1].removedFeatureGroups[0], 'opponent_policy_features');
+assert.equal(result.comparisonEvaluations.evaluators[1].selectedCandidate.normalizedRegret.count, 4);
+assert.ok(result.ranking.macroAverageAcrossEnumeratedCells > 0
+  && result.ranking.macroAverageAcrossEnumeratedCells < 1);
+assert.equal(result.selectedCandidate.candidateHandle, 'candidate:0');
+assert.equal(result.selectedCandidate.normalizedRegret.count, 4);
+assert.equal(result.selectedCandidate.normalizedRegret.mean, 0.25);
+assert.equal(result.selectedCandidate.normalizedRegret.worst, 1);
+assert.equal(result.selectedCandidate.uninformativeReferenceUtilityCells, 1);
+assert.equal(result.selectedCandidate.tacticalRisk.criticalFailureCellCount, 1);
+assert.equal(result.selectedCandidate.tacticalRisk.criticalFailureCellShare, 0.25);
+assert.equal(result.selectedCandidate.tacticalRisk.scoreMeaning, 'bounded_reference_severity_not_probability');
+assert.equal(result.aggregation,
+  'unweighted_descriptive_summary_over_enumerated_world_policy_cells_not_an_expected_utility_or_probability');
+assert.equal(result.probabilitiesAssigned, false);
+assert.equal(result.worldLikelihoodsAssigned, false);
+assert.equal(result.liveSubmissionAuthorized, false);
+assert.equal(result.sourceQualification, 'not_assessed_by_this_evaluator');
+
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality({
+  ...fixtures,
+  referenceEvaluation: { ...fixtures.referenceEvaluation, worldCells: fixtures.referenceEvaluation.worldCells.slice(1) }
+}), /complete enumerated world/);
+
+const missingCandidate = makeFixtures();
+missingCandidate.referenceEvaluation.worldCells[0].candidateReferences.pop();
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(missingCandidate),
+  /candidateReferences must contain every root candidate/);
+
+const trajectoryMismatch = makeFixtures();
+trajectoryMismatch.referenceEvaluation.worldCells[0].candidateReferences[0].trajectorySha256 = digest('f');
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(trajectoryMismatch),
+  /exact same candidate terminal state and trajectory/);
+
+const knownnessMismatch = makeFixtures();
+knownnessMismatch.referenceEvaluation.worldCells[0].knownnessSha256 = digest('c');
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(knownnessMismatch),
+  /independent reference world or policy identity differs/);
+
+const evaluatorReuse = makeFixtures();
+evaluatorReuse.referenceEvaluation.referenceEvaluatorIdentity = {
+  id: plannerUtilityEvaluatorIdentity.id,
+  version: plannerUtilityEvaluatorIdentity.version,
+  configSha256: plannerUtilityEvaluatorIdentity.configSha256,
+  sourceSha256: digest('d')
+};
+evaluatorReuse.referenceEvaluation.worldCells.forEach(cell => {
+  cell.referenceEvaluatorIdentity = evaluatorReuse.referenceEvaluation.referenceEvaluatorIdentity;
+});
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(evaluatorReuse),
+  /distinct identity and configuration/);
+
+const cursorMismatch = makeFixtures();
+cursorMismatch.referenceEvaluation.decisionPoint.decisionCursor.eventOrder += 1;
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(cursorMismatch),
+  error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_DECISION_POINT_MISMATCH');
+
+const badRisk = makeFixtures();
+badRisk.referenceEvaluation.worldCells[0].candidateReferences[0].tacticalRiskScore = 2;
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(badRisk),
+  /tacticalRiskScore must be in \[0,1\]/);
+
+const wrongChosenAction = makeFixtures();
+wrongChosenAction.plannerResult.chosenAction = structuredClone(
+  wrongChosenAction.plannerResult.reports.find(report => report.multiWorld.candidateIndex === 1).action
+);
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(wrongChosenAction),
+  error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
+  'the returned chosen action must be the action associated with the recomputed robust winner');
+
+const mismatchedReportAction = makeFixtures();
+const winningReport = mismatchedReportAction.plannerResult.reports.find(
+  report => report.multiWorld.candidateIndex === 0
+);
+winningReport.action = structuredClone(mismatchedReportAction.plannerResult.reports.find(
+  report => report.multiWorld.candidateIndex === 1
+).action);
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(mismatchedReportAction),
+  error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
+  'the report selected by multiWorld.candidateHandle must retain its own returned action');
+
+const mismatchedActionHandle = makeFixtures();
+mismatchedActionHandle.plannerResult.reports[0].action.candidateHandle = 'candidate:1';
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(mismatchedActionHandle),
+  error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
+  'each planner report action handle must match the candidate handle whose rollout cells it summarizes');
+
+const badPlannerReport = makeFixtures();
+badPlannerReport.plannerResult.reports[0].multiWorld.worstCaseRegret += 1;
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(badPlannerReport),
+  /planner candidate summary differs/);
+
+const missingBaseline = makeFixtures();
+missingBaseline.comparisonEvaluations = [missingBaseline.comparisonEvaluations[1]];
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(missingBaseline),
+  /at least one baseline and one ablation/);
+
+const baselineMissingCandidate = makeFixtures();
+baselineMissingCandidate.comparisonEvaluations[0].worldCells[0].candidateScores.pop();
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(baselineMissingCandidate),
+  /candidateScores must cover every root candidate/);
+
+const ablationTrajectoryMismatch = makeFixtures();
+ablationTrajectoryMismatch.comparisonEvaluations[1].worldCells[0].candidateScores[0].trajectorySha256 = digest('c');
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(ablationTrajectoryMismatch),
+  /ablation must score the exact same planner terminal states and trajectories/);
+
+const comparisonEvaluatorReuse = makeFixtures();
+comparisonEvaluatorReuse.comparisonEvaluations[0].evaluatorIdentity = {
+  ...plannerUtilityEvaluatorIdentity,
+  sourceSha256: digest('d')
+};
+comparisonEvaluatorReuse.comparisonEvaluations[0].id = plannerUtilityEvaluatorIdentity.id;
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(comparisonEvaluatorReuse),
+  /distinct from the planner and independent reference evaluators/);
+
+const tieValues = Array.from({ length: 4 }, () => [1, 1, 1]);
+const tieFixtures = makeFixtures(tieValues);
+const tieResult = Quality.evaluateStrategicMultiWorldQuality(tieFixtures);
+assert.equal(tieResult.selectedCandidate.status, 'withheld_robust_tie');
+assert.equal(tieResult.selectedCandidate.candidateHandle, null);
+assert.equal(tieResult.selectedCandidate.normalizedRegret, null);
+assert.equal(tieResult.selectedCandidate.tacticalRisk, null);
+assert.equal(tieFixtures.plannerResult.chosenAction, null);
+
+console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');
