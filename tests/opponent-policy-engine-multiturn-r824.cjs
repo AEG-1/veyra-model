@@ -191,7 +191,8 @@ const worlds = scenarios.map((scenario, index) => ({
   scenario,
   evidenceClass: 'simulator_assumption',
   evidenceRef: 'fixture://r824-opponent-state-world-' + index,
-  evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+  evidenceSha256: DIGEST(index === 0 ? 'a' : 'b'),
+  knownnessSha256: DIGEST(index === 0 ? 'e' : 'f')
 }));
 const beliefProviderIdentity = {
   id: 'r824-synthetic-world-belief',

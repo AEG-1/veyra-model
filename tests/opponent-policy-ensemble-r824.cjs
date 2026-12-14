@@ -59,7 +59,8 @@ const worlds = [{
   0),
   evidenceClass: 'observed_context',
   evidenceRef: 'fixture://world-a',
-  evidenceSha256: DIGEST('c')
+  evidenceSha256: DIGEST('c'),
+  knownnessSha256: DIGEST('7')
 },
 {
   worldId: 'world-b',
@@ -67,13 +68,24 @@ const worlds = [{
   10),
   evidenceClass: 'simulator_assumption',
   evidenceRef: 'fixture://world-b',
-  evidenceSha256: DIGEST('d')
+  evidenceSha256: DIGEST('d'),
+  knownnessSha256: DIGEST('8')
 }];
 const beliefProviderIdentity = {
   id: 'r824-test-belief-provider',
   version: '1',
   configSha256: DIGEST('e'),
   sourceSha256: DIGEST('f')
+};
+worlds[0].worldStateSha256 = runner.hashJson(worlds[0].scenario.initialState);
+worlds[0].worldIdentity = {
+  worldId: worlds[0].worldId,
+  worldStateSha256: worlds[0].worldStateSha256,
+  evidenceClass: worlds[0].evidenceClass,
+  evidenceRef: worlds[0].evidenceRef,
+  evidenceSha256: worlds[0].evidenceSha256,
+  beliefProviderIdentity: structuredClone(beliefProviderIdentity),
+  knownnessSha256: worlds[0].knownnessSha256
 };
 const legalActionProviderIdentity = {
   id: 'r824-test-own-candidates',
@@ -275,6 +287,12 @@ try {
     gridComplete: false
   });
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === 2));
+  assert.ok(result.evaluation.worldCells.filter(cell => cell.worldId === 'world-a')
+    .every(cell => cell.knownnessSha256 === DIGEST('7')
+      && cell.worldStateSha256 === worlds[0].worldStateSha256));
+  assert.ok(result.evaluation.worldCells.filter(cell => cell.worldId === 'world-b')
+    .every(cell => cell.knownnessSha256 === DIGEST('8')
+      && cell.worldStateSha256 === runner.hashJson(worlds[1].scenario.initialState)));
   assert.ok(result.evaluation.worldCells.every(cell => cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true && row.completedPlies <= 8)));
   assert.equal(result.evaluation.worldCells[0].candidateOutcomes[0].candidateHandle,
   'candidate:0');
@@ -289,6 +307,48 @@ try {
   assert.equal(result.diagnostics.simulatorIdentity.sourceSha256,
   '53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b');
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.map(({ knownnessSha256, ...world }) => world),
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 4
+  }), /knownnessSha256/);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.map((world, index) => index === 0 ? ({
+      ...world,
+      worldIdentity: { ...world.worldIdentity, knownnessSha256: DIGEST('9') }
+    }) : world),
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 4
+  }), /worldIdentity does not reconcile/);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds: worlds.map((world, index) => index === 0 ? ({
+      ...world,
+      worldIdentity: { ...world.worldIdentity, beliefProviderIdentity: {
+        ...beliefProviderIdentity,
+        sourceSha256: DIGEST('9')
+      } }
+    }) : world),
+    opponentPolicies: policies,
+    legalActionsProvider: () => rootActions,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 4
+  }), /worldIdentity does not reconcile/);
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
     legalActionsProvider: () => rootActions,
@@ -298,8 +358,7 @@ try {
     beliefProviderIdentity,
     decisionPointIdentity,
     maxCells: 1
-  }),
-  /maxCells/);
+  }), /maxCells/);
   const wrongIdentity = descriptor('policy-wrong',
   DIGEST('4'),
   'candidate:0');
