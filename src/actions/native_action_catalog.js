@@ -1373,7 +1373,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
   const unresolved = [];
   const allowedStates = {
     hpSourceState: new Set(['number_zero', 'number_positive']),
-    aliveSourceState: new Set(['boolean_true', 'boolean_false']),
+    aliveSourceState: new Set(['boolean_true', 'boolean_false', 'number_zero', 'number_one']),
     maxHpSourceState: new Set(['number_positive']),
     shieldSourceState: new Set(['number_zero', 'number_positive'])
   };
@@ -1395,7 +1395,7 @@ function validateReviveRecipientStateProjection(projection, skill) {
         || !row.reviveShieldAmountSourceState
         || typeof row.reviveShieldTurnsSourceState !== 'string'
         || !row.reviveShieldTurnsSourceState) invalid();
-    const defeated = row.aliveSourceState === 'boolean_false'
+    const defeated = ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
       && row.hpSourceState === 'number_zero';
     if (defeated) {
       for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
