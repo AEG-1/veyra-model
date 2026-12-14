@@ -2127,39 +2127,84 @@ function mirrorAegisCounter(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw new TypeError('Mirror Aegis requires an options object with an explicit counterMultiplier');
   }
-  // Historical counter_multiplier observations are only a candidate helper
-  // analogue. Do not silently substitute the previous model default (10) when
-  // a caller has no value, inherits one, or supplies it through an accessor.
-  const counterMultiplierDescriptor = Object.getOwnPropertyDescriptor(options, 'counterMultiplier');
-  if (!counterMultiplierDescriptor) {
-    const error = new TypeError('Mirror Aegis requires an explicit own counterMultiplier data property');
-    error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_REQUIRED';
-    error.field = 'counterMultiplier';
+  const rejectInput = (field, message, code = 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID') => {
+    const error = new TypeError(message);
+    error.code = code;
+    error.field = field;
     throw error;
+  };
+  const ownDescriptor = field => {
+    try {
+      return Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+    }
+  };
+  const isInherited = field => {
+    try {
+      return field in options;
+    } catch (_reflectionError) {
+      rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+    }
+  };
+
+  // The counter multiplier is a required, actor/event-specific operand. Keep
+  // its established error codes while rejecting inheritance and accessors.
+  const counterMultiplierDescriptor = ownDescriptor('counterMultiplier');
+  if (!counterMultiplierDescriptor) {
+    if (isInherited('counterMultiplier')) {
+      rejectInput('counterMultiplier',
+        'Mirror Aegis requires an explicit own counterMultiplier data property',
+        'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_REQUIRED');
+    }
+    rejectInput('counterMultiplier',
+      'Mirror Aegis requires an explicit own counterMultiplier data property',
+      'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_REQUIRED');
   }
   if (!Object.prototype.hasOwnProperty.call(counterMultiplierDescriptor, 'value')) {
-    const error = new TypeError('Mirror Aegis counterMultiplier must be an own data property');
-    error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID';
-    error.field = 'counterMultiplier';
-    throw error;
+    rejectInput('counterMultiplier', 'Mirror Aegis counterMultiplier must be an own data property',
+      'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID');
   }
   const counterMultiplier = counterMultiplierDescriptor.value;
   if (typeof counterMultiplier !== 'number' || !Number.isFinite(counterMultiplier)
       || counterMultiplier < 0) {
-    const error = new TypeError('Mirror Aegis counterMultiplier must be a finite nonnegative number');
-    error.code = 'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID';
-    error.field = 'counterMultiplier';
-    throw error;
+    rejectInput('counterMultiplier',
+      'Mirror Aegis counterMultiplier must be a finite nonnegative number',
+      'STRATEGY_MIRROR_AEGIS_COUNTER_MULTIPLIER_INVALID');
   }
 
-  const {
-    balancedDamageBase,
-    outgoingMultiplier = 1,
-    targetDamageTakenMultiplier = 1,
-    globalDamageMultiplier = 0.5,
-    target
-  } = options;
-  if (!target || typeof target !== 'object') throw new TypeError('Mirror Aegis requires a target combatant');
+  // Snapshot every other consumed option through an own data descriptor too.
+  // Missing/own-undefined optional modifiers preserve the historical helper
+  // defaults, but inherited values and accessors never execute.
+  const readOwnInput = (field, { required = false, defaultValue } = {}) => {
+    const descriptor = ownDescriptor(field);
+    if (!descriptor) {
+      if (isInherited(field)) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' must be an own data property');
+      }
+      if (required) {
+        rejectInput(field, 'Mirror Aegis requires an explicit own ' + field + ' data property',
+          'STRATEGY_MIRROR_AEGIS_INPUT_REQUIRED');
+      }
+      return defaultValue;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      rejectInput(field, 'Mirror Aegis ' + field + ' must be an own data property');
+    }
+    const value = descriptor.value;
+    return value === undefined && !required ? defaultValue : value;
+  };
+
+  const balancedDamageBase = readOwnInput('balancedDamageBase', { required: true });
+  const outgoingMultiplier = readOwnInput('outgoingMultiplier', { defaultValue: 1 });
+  const targetDamageTakenMultiplier = readOwnInput('targetDamageTakenMultiplier', { defaultValue: 1 });
+  const globalDamageMultiplier = readOwnInput('globalDamageMultiplier', { defaultValue: 0.5 });
+  const target = readOwnInput('target', { required: true });
+  if (!target || typeof target !== 'object') {
+    rejectInput('target', 'Mirror Aegis requires a target combatant',
+      'STRATEGY_MIRROR_AEGIS_INPUT_INVALID');
+  }
+
   // Capture the recipient identity before applyDamage mutates HP/shield.
   // Reading target.id after the hit could invoke a caller-controlled getter
   // after the exchange has already committed.

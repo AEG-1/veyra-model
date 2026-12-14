@@ -342,7 +342,17 @@ for (const cell of first.cells) {
       assert.ok(row.evidence.testRefs.some(ref =>
         ref.testId === 'R422_R423_HEAL_CURRENT_RESPONSE_DESCRIPTOR_BINDING'
           && ref.evidenceClass === 'current_viewer_descriptor_and_roster_binding_not_R550'));
-      assert.ok(row.evidence.testRefs.some(ref => ref.testId === 'R447_HEAL_MULTIPLIER_MISSING_NEGATIVE'));
+      const r447Negative = row.evidence.testRefs.find(ref =>
+        ref.testId === 'R447_HEAL_MULTIPLIER_MISSING_NEGATIVE');
+      assert.ok(r447Negative);
+      assertCurrentSourceLineReference(r447Negative.testRef,
+        'tests/game-client-action-transport-r250-contract.cjs');
+      const r447LineNo = Number(/#L([1-9][0-9]*)$/.exec(r447Negative.testRef)[1]);
+      const r447Line = fs.readFileSync(path.join(ROOT,
+        'tests/game-client-action-transport-r250-contract.cjs'), 'utf8')
+        .split(/\r?\n/)[r447LineNo - 1];
+      assert.match(r447Line, /currentGetHealEnvelope\.outcomeStatus/,
+        'R447 must anchor the outcome-only field, not the legality field');
     }
   }
   if (cell.cellKey.endsWith('::1v1')) {

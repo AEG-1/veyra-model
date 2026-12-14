@@ -77,7 +77,9 @@ function buildLiveMechanicsHypothesisSet({
       || !Array.isArray(eventEvidence.logRows)
       || !Array.isArray(eventEvidence.supportObservations)
       || (eventEvidence.effectObservations != null
-        && !Array.isArray(eventEvidence.effectObservations))) return null;
+        && !Array.isArray(eventEvidence.effectObservations))
+      || (eventEvidence.attackObservations != null
+        && !Array.isArray(eventEvidence.attackObservations))) return null;
 
   const nativeByBattleKey = new Map();
   for (const [nativeId, battleKeyValue] of Object.entries(nativeIdToBattleKey)) {
@@ -186,14 +188,16 @@ function buildLiveMechanicsHypothesisSet({
   // visible as unmodeled mechanics instead of inventing a finite clock range.
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
-  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale) {
-    const key = mechanic + ':' + recipientId;
+  function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
+    sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock') {
+    const key = mechanic + ':' + recipientId + ':' + (sourceActorId ?? '') + ':' + disposition;
     let unmodeled = unmodeledByMechanicRecipient.get(key);
     if (!unmodeled) {
       unmodeled = {
         mechanic,
         recipientId,
-        disposition: 'unbounded_application_or_refresh_clock',
+        ...(sourceActorId == null ? {} : { sourceActorId }),
+        disposition,
         rationale,
         eventLogIds: [],
         evidenceRefs: []
@@ -203,6 +207,7 @@ function buildLiveMechanicsHypothesisSet({
     if (!unmodeled.eventLogIds.includes(logId)) unmodeled.eventLogIds.push(logId);
     const evidenceRef = liveRef(matchId, logId);
     if (!unmodeled.evidenceRefs.includes(evidenceRef)) unmodeled.evidenceRefs.push(evidenceRef);
+    return true;
   }
   for (const row of eventEvidence.effectObservations || []) {
     const effectSource = row?.effectSource;
@@ -218,6 +223,7 @@ function buildLiveMechanicsHypothesisSet({
       && row.logId > eventEvidence.cursor.sinceLogId
       && row.logId <= eventEvidence.cursor.lastLogId
       && (row.effect === 'Poison' || row.effect === 'Bleed' || row.effect === 'Burn'
+        || row.effect === 'Judgment Seal'
         || effectSource?.status === 'ambiguous_multiple_fields');
     if (potentialStatusEffectRow) {
       const actorId = typeof row.actor?.key === 'string'
@@ -251,11 +257,34 @@ function buildLiveMechanicsHypothesisSet({
     // row could be either Poison or Bleed, fail closed rather than classifying
     // it as an unrelated status and scoring a partial response.
     if (effectSource?.status === 'ambiguous_multiple_fields') return null;
+    if (row.effect === 'Judgment Seal') {
+      if (effectSource?.status !== 'single_field'
+          || !['effect', 'curse', 'status'].includes(effectSource.field)
+          || effectSource.fieldState !== 'nonempty_string'
+          || durationSource?.status !== 'single_field'
+          || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
+          || durationSource.fieldState !== 'number_positive'
+          || !Number.isSafeInteger(row.durationFullTurns)
+          || row.durationFullTurns < 1) return null;
+      const sourceActorId = nativeByBattleKey.get(row.actor.key);
+      const recipientId = nativeByBattleKey.get(row.target.key);
+      const sourceActor = sourceActorId ? unitsById.get(sourceActorId) : null;
+      const recipient = recipientId ? unitsById.get(recipientId) : null;
+      if (!sourceActor || !recipient
+          || row.actor.side !== sourceActor.side
+          || row.target.side !== recipient.side) return null;
+      recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
+        'A same-response status event identifies a Judgment Seal candidate application and binds source actor, recipient, log cursor, and positive event-duration provenance. The event duration is not a remaining clock and does not prove the damage_taken modifier landed. The source-owned clock and applier-death expiry remain unresolved; no finite state patch or candidate is emitted.',
+        sourceActorId, 'application_and_source_owned_clock_unresolved');
+      continue;
+    }
     if (row.effect !== 'Poison' && row.effect !== 'Bleed' && row.effect !== 'Burn') continue;
     if (effectSource?.status !== 'single_field'
         || !['effect', 'curse', 'status'].includes(effectSource.field)
-        || effectSource.fieldState !== 'nonempty_string'
-        || durationSource?.status !== 'single_field'
+        || effectSource.fieldState !== 'nonempty_string') {
+      return null;
+    }
+    if (durationSource?.status !== 'single_field'
         || !['duration_full_turns', 'duration_turns'].includes(durationSource.field)
         || durationSource.fieldState !== 'number_positive'
         || !Number.isSafeInteger(row.durationFullTurns)
@@ -315,6 +344,41 @@ function buildLiveMechanicsHypothesisSet({
         ? 'The Engine applies Poison with max(existing poisonTurns, applied duration). This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite counterfactual range is emitted.'
         : 'The Engine applies Bleed with max(existing bleedTurns, applied duration) while incrementing stacks. This observation may be a refresh, so its event duration cannot bound a previously longer remaining clock; no finite paired state is emitted.');
   }
+  // Judgment Seal is identified by a same-response attack/skill row, not
+  // a status-effect row. An attack row is only a candidate application event:
+  // it does not prove the modifier landed, expose its recipient clock, or
+  // establish what happens if the applier is defeated before expiry.
+  for (const row of eventEvidence.attackObservations || []) {
+    if (row?.skill?.name !== 'Judgment Seal') continue;
+    const sourceLog = Number.isSafeInteger(row.logId)
+      ? sourceLogById.get(row.logId) : null;
+    if (!sourceLog || sourceLog.kind !== 'attack'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true
+        || row.source !== 'pvp_battle_state.php'
+        || row.observationKind !== 'attack_exchange_formula_snapshot'
+        || row.temporalScope !== 'this_exchange_only'
+        || !Number.isSafeInteger(row.matchId) || row.matchId !== Number(matchId)
+        || !Number.isSafeInteger(row.logId)
+        || row.logId <= eventEvidence.cursor.sinceLogId
+        || row.logId > eventEvidence.cursor.lastLogId
+        || !Array.isArray(row.formulaFieldsPresent)
+        || typeof row.actor?.key !== 'string' || !row.actor.key.trim()
+        || typeof row.target?.key !== 'string' || !row.target.key.trim()
+        || !['ally', 'enemy'].includes(row.actor.side)
+        || !['ally', 'enemy'].includes(row.target.side)) return null;
+
+    const actorId = nativeByBattleKey.get(row.actor.key);
+    const recipientId = nativeByBattleKey.get(row.target.key);
+    const actor = actorId ? unitsById.get(actorId) : null;
+    const recipient = recipientId ? unitsById.get(recipientId) : null;
+    if (!actor || !recipient
+        || row.actor.side !== actor.side
+        || row.target.side !== recipient.side) return null;
+
+    recordUnmodeledMechanic('Judgment Seal', recipientId, row.logId,
+      'The current-client attack/skill row is only a candidate Judgment Seal application event. It does not prove that the modifier was applied, expose a recipient/source-owned remaining clock, or establish expiry when the applier is defeated before acting; no finite recipient-state patch or death-cleanup rule is inferred.',
+      actorId, 'application_and_source_owned_clock_unresolved');
+  }
   const unmodeledMechanics = [...unmodeledByMechanicRecipient.values()]
     .map(row => ({
       ...row,
@@ -322,7 +386,8 @@ function buildLiveMechanicsHypothesisSet({
       evidenceRefs: row.evidenceRefs.sort()
     }))
     .sort((a, b) => a.mechanic.localeCompare(b.mechanic)
-      || a.recipientId.localeCompare(b.recipientId));
+      || a.recipientId.localeCompare(b.recipientId)
+      || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
   const hypothesisGroups = [...aegisHypothesisGroups];
 

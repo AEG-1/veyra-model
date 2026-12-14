@@ -242,7 +242,7 @@ function testReferences(domain, cellKey, binding) {
       ...lockedReference(binding, 'test',
         'tests/game-client-action-transport-r250-contract.cjs', domain.domainId),
       testId: 'R447_HEAL_MULTIPLIER_MISSING_NEGATIVE',
-      testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', "assert.equal(currentGetHealEnvelope.status, 'unresolved'"),
+      testRef: lineReference('tests/game-client-action-transport-r250-contract.cjs', "assert.equal(currentGetHealEnvelope.outcomeStatus, 'unresolved'"),
       evidenceClass: 'outcome_model_negative_only_not_candidate_legality'
     });
   } else if (domain.skillName === 'Revive') {
