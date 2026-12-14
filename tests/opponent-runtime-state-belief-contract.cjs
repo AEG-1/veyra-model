@@ -156,6 +156,7 @@ function makeBelief(source, options = {}) {
   assert.deepEqual(belief.decisionCursor, { turnNo: 7, actionIndex: 2, eventOrder: 8 });
   assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.perspective.actorRef, 'ally:1');
+  assert.equal(belief.perspective.actorId, 'game-client:ally:1');
   assert.equal(belief.coverage.opponentCount, 2);
   assert.equal(belief.coverage.responseBatchContiguous, true);
   assert.equal(belief.coverage.observedExchangeCount, 4);
@@ -175,6 +176,7 @@ function makeBelief(source, options = {}) {
   assert.ok(belief.worlds.every(world => world.matchId === belief.matchId
     && world.decisionCursorSha256 === belief.decisionCursorSha256
     && world.controlledActorRef === belief.controlledActor.ref
+    && world.controlledActorId === belief.perspective.actorId
     && world.provider.sourceSha256 === providerRow.sha256
     && world.sourceEvidenceSha256 === belief.sourceEvidence.sha256
     && world.controlledActorProfile.unitRef === belief.controlledActor.ref
@@ -462,6 +464,27 @@ function makeBelief(source, options = {}) {
     providerSourceSha256: providerRow.sha256
   }), /caller-supplied per-event cursor bindings are not trusted/,
   'a caller-computable digest cannot authenticate an event chronology');
+}
+
+{
+  const batch = extractLiveCombatStatObservationsResearch246(payload(), { sinceLogId: 3 });
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    decisionPointIdentity: {
+      ...makeDecisionPointIdentity(),
+      actorId: 'game-client:ally:2'
+    },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding'
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  }), /decisionPointIdentity must be the exact R558/);
 }
 
 {

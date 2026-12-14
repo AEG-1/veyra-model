@@ -910,6 +910,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
       const worldState = {
         matchId: worldContext.matchId,
         decisionCursor: worldContext.decisionCursor,
+        controlledActorId: worldContext.controlledActorId,
         controlledActorProfile,
         controlledActorSkillInventory,
         alternatives,
@@ -956,6 +957,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         decisionCursor: { ...worldContext.decisionCursor },
         decisionCursorSha256: worldContext.decisionCursorSha256,
         controlledActorRef: worldContext.controlledActorRef,
+        controlledActorId: worldContext.controlledActorId,
         controlledActorProfileEvidenceRevision: worldContext.controlledActorProfileEvidenceRevision,
         controlledActorProfile,
         controlledActorSkillInventory,
@@ -1045,6 +1047,15 @@ function buildOpponentRuntimeStateBelief({
     throw new TypeError('currentViewerBinding must resolve to an actor in the same-response roster');
   }
   const perspectiveRef = viewer.identity.ref;
+  const expectedNativeActorId = 'game-client:' + viewerSide + ':'
+    + encodeURIComponent(viewer.identity.slot);
+  if (currentViewerBinding.actorId != null
+      && currentViewerBinding.actorId !== expectedNativeActorId) {
+    throw new TypeError('currentViewerBinding.actorId must equal the R244 native Engine ID derived from the same-response turn key and roster slot');
+  }
+  if (decisionPointIdentity != null && currentViewerBinding.actorId !== expectedNativeActorId) {
+    throw new TypeError('R558 decision-point actorId must bind the R244 native Engine actor ID');
+  }
   const actorSkillInventoryObservation = currentViewerBinding.skillInventoryObservation;
   const actorSkillInventory = normalizeCurrentActorSkillInventory(
     actorSkillInventoryObservation,
@@ -1093,6 +1104,7 @@ function buildOpponentRuntimeStateBelief({
     decisionPointIdentity: normalizedDecisionPointIdentity,
     controlledActor: {
       ref: controlledActor.ref,
+      actorId: expectedNativeActorId,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
       actorSkillInventoryRevision: actorSkillInventory.inventoryRevision,
       actorSkillInventoryStatus: actorSkillInventory.status,
@@ -1140,6 +1152,7 @@ function buildOpponentRuntimeStateBelief({
       + (batchCursor.sinceLogId == null ? 'unassessed' : batchCursor.sinceLogId)
       + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
+    controlledActorId: expectedNativeActorId,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
       unitRef: controlledActor.ref,
@@ -1163,8 +1176,9 @@ function buildOpponentRuntimeStateBelief({
     matchId: String(matchId),
     perspective: {
       actorRef: perspectiveRef,
+      actorId: expectedNativeActorId,
       side: viewerSide,
-      binding: 'r244_same_response_turn_owner'
+      binding: 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
     },
     controlledActor,
     decisionCursor: cursor,
