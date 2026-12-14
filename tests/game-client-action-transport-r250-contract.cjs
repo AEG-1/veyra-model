@@ -6149,6 +6149,18 @@ async function main() {
     assert.equal(emptyTargetSet.coverage.excludedUnits.length, emptyRevive.bridge.roster.length);
     assert.equal(emptyTargetSet.reviveRecipientStateProjection.completeness, 'incomplete',
       'diagnostic prior-state unknowns do not become a coverage receipt or block an empty candidate set');
+    const emptyDisposition = emptyRevive.legalActions._nativeDecisionMetadata.skillDispositionReport
+      .find(row => row.skillName === 'Revive');
+    assert.equal(emptyRevive.legalActions.some(action => action.skill?.name === 'Revive'), false,
+      'an empty eligible recipient set must not manufacture a native Revive action');
+    assert.equal(emptyDisposition.status, 'excluded',
+      'a complete empty recipient set is excluded for having no candidates, not unresolved');
+    assert.equal(emptyDisposition.reasonCode, 'no_target_candidates');
+    assert.equal(emptyDisposition.targetCandidateCount, 0);
+    assert.deepEqual(emptyDisposition.targetCoverage.eligibleUnitIds, []);
+    assert.equal(emptyDisposition.reviveRecipientStateProjection.completeness, 'incomplete');
+    assert.equal(Object.hasOwn(emptyDisposition, 'reviveRecipientStateCoverage'), false,
+      'the empty candidate set does not become an R489 prior-state coverage receipt');
   }
 
   const currentGetRevive = currentGetReviveCase();
