@@ -337,13 +337,30 @@ function makePayload(formula, kind = 'attack') {
   assert.equal(raw.effects[0].turns, 8);
 }
 
-// Descriptor reflection failures fail closed before a partially captured actor can escape.
+// A Proxy row is rejected even when a descriptor trap denies actor identity.
+// The row never escapes to a partial actor projection.
 {
   const source = makePayload({});
   const raw = source.teams.ally.players_by_num['1'];
   source.teams.ally.players_by_num['1'] = new Proxy(raw, {
     getOwnPropertyDescriptor(target, property) {
       if (property === 'key') throw new Error('hostile key descriptor trap');
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_ROW_PROXY_UNSUPPORTED');
+}
+
+// A descriptor trap that throws for a guaranteed own field is a reflection
+// failure (distinct from the later structured-clone Proxy rejection path).
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  raw.hp = 80;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'hp') throw new Error('hostile own HP descriptor trap');
       return Reflect.getOwnPropertyDescriptor(target, property);
     }
   });
