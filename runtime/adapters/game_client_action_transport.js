@@ -1846,6 +1846,36 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
+  if (decision.chosenAction == null) {
+    if (decision.selectionStatus !== 'abstain_unresolved_action_outcomes'
+        || !Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0) {
+      fail('GAME_CLIENT_ENGINE_DECISION_CHOSEN_ACTION_MISSING',
+        'a null strategic choice is only valid for an explicit unresolved-outcome abstention');
+    }
+    // Candidate legality is complete, but at least one outcome could change
+    // the ranking. Preserve the full candidate receipt and abstain before any
+    // chosen-action fingerprint or submission path is considered.
+    return {
+      status: 'shadow_only',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
+      turnNo: turn.turnNo,
+      actorId,
+      actorBattleKey,
+      legalActionCount: legalActions.length,
+      candidateSetCoverage,
+      legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+      selectionStatus: decision.selectionStatus,
+      chosenAction: null,
+      submission: {
+        status: 'disabled',
+        code: PRODUCTION_SUBMISSION_RELEASE_LOCK.code,
+        requestSent: false,
+        releaseLock: PRODUCTION_SUBMISSION_RELEASE_LOCK
+      },
+      decision
+    };
+  }
   let chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
   if (hypothesisAnalysisProvider != null) {
