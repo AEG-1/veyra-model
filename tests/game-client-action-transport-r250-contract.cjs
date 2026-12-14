@@ -5840,7 +5840,10 @@ async function main() {
     };
     if (typeof mutatePayload === 'function') mutatePayload(payload);
 
-    const state = gameClientState.normalizeGameClientBattleState(payload, {
+    // Match the maintained readBattleState() contract: R244 receives the
+    // unmodified graph produced by JSON.parse / native Response.json().
+    const parsedPayload = JSON.parse(JSON.stringify(payload));
+    const state = gameClientState.normalizeGameClientBattleState(parsedPayload, {
       pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const root = {
@@ -5852,7 +5855,7 @@ async function main() {
       viewerSide: state.turn.side
     };
     const bridge = gameClientState.buildGameClientNativeEngineInput({
-      payload, pageUserId: 'u-1', myBattleSide: 'ally'
+      payload: parsedPayload, pageUserId: 'u-1', myBattleSide: 'ally'
     });
     const descriptorBinding = R420.createCurrentViewerSkillDescriptorBinding({
       ...root,
@@ -5863,7 +5866,7 @@ async function main() {
     const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
     const providerContext = {
       ...bridge.context,
-      gameClientState: payload,
+      gameClientState: parsedPayload,
       gameClientBattleSide: 'ally',
       gameClientActorBattleKey: bridge.actorBattleKey,
       gameClientActorId: bridge.actorId,
@@ -5882,7 +5885,7 @@ async function main() {
     assert.equal(deadTargetNativeIds.every(Boolean), true,
       'every defeated same-side fixture row must bind to one native roster identity');
     return {
-      payload, state, bridge, legalActions, provider, providerContext,
+      payload: parsedPayload, state, bridge, legalActions, provider, providerContext,
       deadTargetNativeId: deadTargetNativeIds[0],
       deadTargetNativeIds
     };
