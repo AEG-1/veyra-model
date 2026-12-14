@@ -1,5 +1,7 @@
 'use strict';
 
+const Effects = __require('src/core/effects.js');
+
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
@@ -127,6 +129,7 @@ function buildLiveMechanicsHypothesisSet({
   }
   const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
   const latestAegisByRecipient = new Map();
+  const sourcePresentActiveAegisEvidenceRefs = new Set();
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
@@ -144,8 +147,23 @@ function buildLiveMechanicsHypothesisSet({
         || protector.alive !== true || recipient.alive !== true
         || !(Number(protector.hp) > 0) || !(Number(recipient.hp) > 0)) continue;
     // An explicitly present ledger, including [], is source state and is never
-    // overwritten. Only a missing ledger is eligible for a hypothesis patch.
-    if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) continue;
+    // overwritten. Validate it with the maintained Engine contract; an active
+    // matching protector relation still supports the independent overkill
+    // allocation alternatives even though no duration hypothesis is needed.
+    if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+      let links;
+      try {
+        links = Effects.validateAegisProtectionState(recipient);
+      } catch (_) {
+        // A malformed source-present ledger is not a basis for any hypothesis.
+        return null;
+      }
+      if (links.some(link => String(link.protectorId) === protectorId
+          && link.actionsRemaining > 0)) {
+        sourcePresentActiveAegisEvidenceRefs.add(liveRef(matchId, Number(row.logId)));
+      }
+      continue;
+    }
     const prior = latestAegisByRecipient.get(recipientId);
     // The Engine permits refresh only for the same protector/recipient pair.
     // A different protector on an unresolved recipient has no established
@@ -220,10 +238,11 @@ function buildLiveMechanicsHypothesisSet({
   // Redirect/overkill allocation has no source-backed rule. Keep the two
   // explicit allocation alternatives in the same live Engine hypothesis path
   // as the observed recipient relation; they are simulator assumptions only.
-  const aegisOverkillEvidenceRefs = [...new Set(
-    [...latestAegisByRecipient.values()].map(row => liveRef(matchId, row.logId))
-  )].sort();
-  const aegisOverkillPolicyGroups = aegisHypothesisGroups.length === 0 ? [] : [{
+  const aegisOverkillEvidenceRefs = [...new Set([
+    ...aegisHypothesisGroups.flatMap(group => group.evidenceRefs),
+    ...sourcePresentActiveAegisEvidenceRefs
+  ])].sort();
+  const aegisOverkillPolicyGroups = aegisOverkillEvidenceRefs.length === 0 ? [] : [{
     id: 'aegis-redirect-overkill-allocation',
     rationale: 'The maintained Engine preserves the incoming 50/50 floor/remainder split and rejects when either participant share exceeds available HP. No source evidence selects cap versus overflow redistribution; both are explicit simulator-only alternatives and carry no probability.',
     evidenceRefs: aegisOverkillEvidenceRefs,
