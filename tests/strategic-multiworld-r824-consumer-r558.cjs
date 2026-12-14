@@ -6,6 +6,9 @@ global.__nativeRequire = require;
 global.nativeRequire = require;
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const ContinuationRows = global.__require('training/wpr/candidate_continuation_training_rows.js');
 const ContinuationFeatures = global.__require('training/wpr/candidate_continuation_feature_provider.js');
 const R419Population = global.__require('training/wpr/engine_selfplay_wpr_population.js');
@@ -379,8 +382,13 @@ const candidatePopulationBaseContract = {
 const normalizedCandidatePopulationBase = WprInference.validatePopulationContract(
   candidatePopulationBaseContract
 );
+const continuationFeatureProviderPath = path.join(
+  __dirname, '..', 'training', 'wpr', 'candidate_continuation_feature_provider.js'
+);
+const continuationFeatureProviderSourceSha256 = crypto.createHash('sha256')
+  .update(fs.readFileSync(continuationFeatureProviderPath)).digest('hex');
 const continuationFeatureBundle = ContinuationFeatures.createCandidateContinuationFeatureProvider({
-  sourceSha256: DIGEST('e')
+  sourceSha256: continuationFeatureProviderSourceSha256
 });
 const candidateContinuationPopulationContract =
   R419Population.validateCandidateContinuationPopulationContract({
