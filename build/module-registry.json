@@ -278,15 +278,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 262081,
-      "sha256": "b5d20bdb5ffd1063c2777fff9c9f52cb5f8f05fd93d674c6830dc543707963ea"
+      "bytes": 265154,
+      "sha256": "771a878eb4dc336150679cc3c002b885387bb85937588c712b90686aa9ec35ec"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 136808,
-      "sha256": "715c488b18ec0468e1cc64d101ec3b29ef0c3a17042de3d72f310a018dd98f63"
+      "bytes": 139218,
+      "sha256": "1655b45b896059de17534433923b7ca2061eb079eba4efc8492d4f4cd0d2ec7d"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -385,23 +385,23 @@
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js",
-      "bytes": 12208,
-      "sha256": "4699af08e80f6033b72b9b0b8d522fa05c65aa04290356955b214f0466eeda3b"
+      "bytes": 12263,
+      "sha256": "3945719330486fa9fcc5e38926c38dead2abab4ccf1e88194e3dbc02b76af0f0"
     },
     {
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
-      "bytes": 26734,
-      "sha256": "dd3d329199cda3e4a81f2c474b502ebe404cde07fe5831a900eae4c2303e5679",
+      "bytes": 29999,
+      "sha256": "47c0f9580719ea13362712029259dee56120256a538238f21150d71016e984f5",
       "added": true
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
-      "bytes": 40389,
-      "sha256": "a0fc0b449122cecf2feef38976d18fe27ca0938bf3b3d935095909a7e1959307",
+      "bytes": 42239,
+      "sha256": "783918a1b52ea121735f0063f8e6a102667498590f371d83f21d72600c00bafd",
       "added": true
     },
     {
@@ -446,8 +446,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 105414,
-      "sha256": "76b2e9e91e9eb167e01f05558526bd462b21ed159175a37eb079aa507a79d2ee"
+      "bytes": 106045,
+      "sha256": "2450286f6f25afe9ed23e08774e633a050d9f811b38e3cc355aa08dcea70a8c3"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
