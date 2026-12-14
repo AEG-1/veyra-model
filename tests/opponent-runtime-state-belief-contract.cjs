@@ -185,7 +185,7 @@ function makeBelief(source, options = {}) {
       === JSON.stringify(ENGINE_PROFILE_FIELDS)
     && world.worldIdentity.worldId === world.id
     && world.worldIdentity.worldStateSha256 === world.worldStateSha256
-    && world.worldIdentity.evidenceClass === 'observed_context'
+    && world.worldIdentity.evidenceClass === 'simulator_assumption'
     && world.worldIdentity.evidenceRef === belief.sourceEvidence.responseRef
     && world.worldIdentity.evidenceSha256 === belief.sourceEvidence.sha256
     && world.worldIdentity.beliefProviderIdentity.sourceSha256 === providerRow.sha256
@@ -204,9 +204,9 @@ function makeBelief(source, options = {}) {
   assert.equal(e2.publicState.class.value, 'Ranger');
   assert.equal(e1.currentPrivateProfile.channels.attackCore.value, null,
     'exchange values must not become persistent current stats');
-  assert.equal(e1.exchangeObservations[0].decisionEligibility.eligibleAtDecision, true);
+  assert.equal(e1.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
   assert.equal(e1.exchangeObservations[0].decisionEligibility.reason,
-    'validated_prior_to_exclusive_decision_cursor');
+    'source_authenticated_per_event_cursor_producer_unavailable');
   assert.equal(e1.currentPrivateProfile.channels.attackCore.knownness, 'not_observed_as_current_profile');
   assert.equal(e1.currentPrivateProfile.loadoutRevision.knownness, 'not_exposed_in_current_source_contract');
   assert.ok(e1.unobservedPrivateDimensions.some(row => row.path === 'equipment.itemLevel'
