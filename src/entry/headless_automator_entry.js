@@ -239,9 +239,10 @@ function inspectVeyraOfflineSelfPlayActionDomainMatrixR509() {
           };
         } else if (skill.kind === 'heal') {
           targetDomain = {
-            status: 'unresolved',
-            targetType: null,
-            rule: 'Self-versus-ally Heal target semantics remain descriptor-dependent; an external Tier 1/2 manifest cannot establish Tier 0'
+            status: 'conditional',
+            targetType: 'descriptor_bound_self_or_ally_alive',
+            rule: 'The exact same-response R422 current-viewer descriptor binds me.skills.target; R423 accepts self or ally_alive and validates source-typed living HP/alive state on the acting unit or complete same-side roster. The recipient set remains response-bound; reference class-kit membership is not actor-loadout evidence.',
+            sourcePath: 'src/actions/current_viewer_target_provider.js + src/actions/current_viewer_skill_descriptor_metadata.js'
           };
         } else if (skill.kind === 'revive') {
           targetDomain = {
