@@ -733,7 +733,8 @@ function makeCurrentPrivateProfile(unit, unitRef, matchId, observationBatch) {
 function fieldKnownnessForDigest(knownness) {
   if (typeof knownness !== 'string') return 'field_knownness_not_observed';
   if ([
-    'observed_numeric_zero', 'observed_numeric_positive', 'number_zero', 'number_positive'
+    'observed_numeric_zero', 'observed_numeric_positive', 'observed_numeric_negative',
+    'number_zero', 'number_positive', 'number_negative'
   ].includes(knownness)) return 'observed_numeric';
   if ([
     'observed_boolean_true', 'observed_boolean_false', 'boolean_true', 'boolean_false'
