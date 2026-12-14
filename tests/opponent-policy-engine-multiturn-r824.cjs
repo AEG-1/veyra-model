@@ -448,8 +448,8 @@ assert.ok(lowestTargetHypothesis && highestTargetHypothesis,
   'R378 must expose both legacy target-rule alternatives for the inferred rotation');
 const lowestTargetPolicy = lowestTargetPolicySet.policies[lowestTargetHypothesis.hypothesisIndex];
 const highestTargetPolicy = highestTargetPolicySet.policies[highestTargetHypothesis.hypothesisIndex];
-assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
-assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v3');
+assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
+assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
 
 const lowestTargetSelections = [];
 const highestTargetSelections = [];
