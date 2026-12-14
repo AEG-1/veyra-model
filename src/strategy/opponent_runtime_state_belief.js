@@ -1167,7 +1167,6 @@ function buildOpponentRuntimeStateBelief({
       + '-' + batchCursor.lastLogId,
     controlledActorRef: controlledActor.ref,
     controlledActorId: expectedNativeActorId,
-    decisionCursorKnownness,
     controlledActorProfileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
     controlledActorProfile: {
       unitRef: controlledActor.ref,

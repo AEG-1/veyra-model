@@ -211,6 +211,7 @@ function makeBelief(source, options = {}) {
     && world.decisionPointIdentity === null
     && world.decisionCursor.actionIndex === null
     && world.decisionCursor.eventOrder === null
+    && world.worldState.decisionCursorKnownness.eventOrder === 'not_exposed_by_current_source_contract'
     && world.knownnessMap.decisionCursor.actionIndex === 'not_exposed_by_current_source_contract'
     && world.knownnessMap.decisionCursor.eventOrder === 'not_exposed_by_current_source_contract'),
   'each world binds exact R558 decision identity, state/evidence/provider identity and explicit knownness');
@@ -487,6 +488,42 @@ function makeBelief(source, options = {}) {
     providerSourceSha256: providerRow.sha256
   }), /caller-supplied per-event cursor bindings are not trusted/,
   'a caller-computable digest cannot authenticate an event chronology');
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const shared = {
+    matchId: 7001,
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding'
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  };
+  const assertedOne = buildOpponentRuntimeStateBelief({
+    ...shared,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 }
+  });
+  const assertedTwo = buildOpponentRuntimeStateBelief({
+    ...shared,
+    decisionCursor: { turnNo: 7, actionIndex: 99, eventOrder: 999 }
+  });
+  assert.equal(assertedOne.decisionPointReady, false);
+  assert.equal(assertedTwo.decisionPointReady, false);
+  assert.deepEqual(assertedOne.decisionCursor, assertedTwo.decisionCursor);
+  assert.equal(assertedOne.decisionCursorSha256, assertedTwo.decisionCursorSha256);
+  assert.equal(assertedOne.sourceEvidence.sha256, assertedTwo.sourceEvidence.sha256,
+    'caller-asserted action/event order must not influence the source evidence identity');
+  assert.deepEqual(assertedOne.decisionCursorKnownness, {
+    turnNo: 'observed_same_response_turn',
+    actionIndex: 'not_exposed_by_current_source_contract',
+    eventOrder: 'not_exposed_by_current_source_contract'
+  });
 }
 
 {
