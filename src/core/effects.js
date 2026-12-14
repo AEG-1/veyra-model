@@ -4019,6 +4019,11 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
     error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'; error.unitId = recipient.id;
     error.layers = ['oathshield', 'mana_shield']; throw error;
   }
+  // A generic pre-existing shield has no source priority relative to a new
+  // Oathshield layer. Mana Shield already refuses this overlap; preserve the
+  // same fail-before-mutation contract here rather than creating a ledger that
+  // assertShieldDamageResolvable() cannot later consume.
+  assertOathShieldAbsorptionResolvable(recipient, prior);
   if (!prior && (recipient.effects || []).some(effect => effect && effect.key === 'oathshield' && Number(effect.turns) > 0)) {
     const error = new Error(`${recipient.id} has an Oathshield status but no explicit Oathshield layer ledger`);
     error.code = 'STRATEGY_OATHSHIELD_LAYER_STATE_REQUIRED';
