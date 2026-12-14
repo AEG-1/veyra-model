@@ -180,6 +180,7 @@ for (const row of unknownTriggerCases) {
     targetId: target.id,
     targetIds: [],
     skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+    turnBonus: 1,
     tokenTransition: {
       cost: 0, gain: 0, max: 10,
       costPhase: 'before_action', gainPhase: 'after_action',
