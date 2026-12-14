@@ -5663,9 +5663,10 @@ async function main() {
     assert.equal(capturedPoisonHypothesisSet.coverage.mechanicCoverageComplete, false);
     assert.deepEqual(capturedPoisonHypothesisSet.coverage.unmodeledMechanics.map(row => [
       row.mechanic, row.recipientId, row.disposition, row.eventLogIds
-    ]), [[
-      'Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]
-    ]]);
+    ]), [
+      ['Poison', 'game-client:ally:2', 'unbounded_application_or_refresh_clock', [14]],
+      ['Party AP reapplication', 'game-client:ally:1', 'current_roster_baseline_unresolved', []]
+    ]);
     assert.equal(capturedPoisonHypothesisSet.scenarios[0].initialState.find(unit =>
       unit.id === 'game-client:ally:2')?.poisonTurns, undefined,
       'the unchanged baseline world must not synthesize a remaining Poison counter');
