@@ -14,6 +14,19 @@ const SIDES = new Set(['ally', 'enemy']);
 const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
 
+// Only rows created by this R244 normalizer can carry trusted source-field
+// provenance. A WeakMap keeps the observation sidecar inaccessible to a page
+// adapter that later supplies a separate Engine roster.
+const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
+
+function readNormalizedR244SourceFieldState(unit, field) {
+  if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
+  const states = R244_NORMALIZED_SOURCE_STATES.get(unit);
+  if (!states || !Object.prototype.hasOwnProperty.call(states, field)) return 'uninspectable';
+  const state = states[field];
+  return typeof state === 'string' && state.length ? state : 'uninspectable';
+}
+
 function fail(code, message, details = {}) {
   const error = new Error(message);
   error.code = code;
@@ -799,7 +812,17 @@ function normalizeClientUnitMap(rawMap, side) {
     const advancedResourceMax = source.advanced_resource_max == null ? null
       : clientStateNumber(source.advanced_resource_max, rowPath + '.advanced_resource_max', { min: 0 });
 
-    units.push({
+    // Preserve source-member types in a private sidecar keyed only by this
+    // exact normalizer-created response row. A proxy/adapter cannot synthesize
+    // a plausible source map on its separate Engine roster.
+    const sourceFieldStates = Object.create(null);
+    sourceFieldStates.hp = classifySourceFieldState(source, 'hp');
+    sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    sourceFieldStates.hp_max = classifySourceFieldState(source, 'hp_max');
+    sourceFieldStates.shield = classifySourceFieldState(source, 'shield');
+    Object.freeze(sourceFieldStates);
+
+    const normalizedUnit = {
       key,
       slot: String(slot),
       side,
@@ -807,6 +830,7 @@ function normalizeClientUnitMap(rawMap, side) {
       alive: Boolean(source.alive),
       aliveSourceType: typeof source.alive,
       aliveSourceState: sourceAliveFlagState(source, 'alive'),
+      sourceFieldStates,
       username: clientStateText(source.username, rowPath + '.username'),
       role,
       hp,
@@ -830,7 +854,9 @@ function normalizeClientUnitMap(rawMap, side) {
       effectMemberFieldObservations,
       effectsFieldPresent,
       effectsFieldState
-    });
+    };
+    R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
+    units.push(normalizedUnit);
   }
   return units;
 }
@@ -1425,6 +1451,7 @@ module.exports = {
   resolveGameClientMatchIdentity,
   normalizeGameClientBattleState,
   buildGameClientNativeEngineInput,
-  createGameClientRuntimeSkillInventoryProvider
+  createGameClientRuntimeSkillInventoryProvider,
+  readNormalizedR244SourceFieldState
 };
 
