@@ -285,8 +285,8 @@
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 135027,
-      "sha256": "175c36589ced0858b8b7636ef0797cd44e4dbd714ff462d222f5946f3fd8cbf2"
+      "bytes": 136236,
+      "sha256": "2a4317214054289e5ff6ecdd405a5f3927ac06394c64f45ff21c720e79cd96a0"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -299,8 +299,8 @@
       "id": "src/core/native_transition.js",
       "oldId": "src/native_transition.js",
       "type": "js",
-      "bytes": 48770,
-      "sha256": "7c4efc529444a45528fc362e42cb3f1036de8f06fe0f52e7a75da2984263de98"
+      "bytes": 48769,
+      "sha256": "80fcc1af4a646411658052e638d4e91cc81003ee8379daf58921afccd78511bc"
     },
     {
       "id": "src/core/native_turn_preparation.js",
