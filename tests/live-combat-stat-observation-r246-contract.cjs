@@ -100,6 +100,76 @@ function makePayload(formula, kind = 'attack') {
   };
 }
 
+// Structural unit identity is also a descriptor-atomic source read. An own
+// getter is rejected without execution, so no untrusted value becomes an actor key.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  let getterCalls = 0;
+  const getter = () => { getterCalls += 1; return 'forged-actor'; };
+  Object.defineProperty(raw, 'key', {
+    configurable: true, enumerable: true, get: getter
+  });
+  const before = Object.getOwnPropertyDescriptor(raw, 'key');
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_UNIT_KEY_INVALID');
+  assert.equal(getterCalls, 0);
+  assert.deepEqual(Object.getOwnPropertyDescriptor(raw, 'key'), before);
+}
+
+// An inherited structural key is not actor identity. Prototype getters remain
+// inert and the roster row fails closed before any actor can be constructed.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  delete raw.key;
+  let getterCalls = 0;
+  const prototype = Object.create(Object.getPrototypeOf(raw));
+  Object.defineProperty(prototype, 'key', {
+    configurable: true, enumerable: true,
+    get() { getterCalls += 1; return 'inherited-forged-actor'; }
+  });
+  Object.setPrototypeOf(raw, prototype);
+  assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
+    error => error && error.code === 'R246_ROSTER_UNIT_KEY_INVALID');
+  assert.equal(getterCalls, 0);
+  assert.equal(Object.hasOwn(raw, 'key'), false);
+}
+
+// A changing Proxy key descriptor is sampled once. The exact captured value
+// supplies both the actor identity and subsequent source binding; the ordinary
+// property getter path is never consulted.
+{
+  const source = makePayload({});
+  const raw = source.teams.ally.players_by_num['1'];
+  const before = Object.getOwnPropertyDescriptor(raw, 'key');
+  let descriptorReads = 0;
+  source.teams.ally.players_by_num['1'] = new Proxy(raw, {
+    get(target, property, receiver) {
+      if (property === 'key') throw new Error('raw roster key getter path must not be used');
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      if (property === 'key') {
+        descriptorReads += 1;
+        return {
+          configurable: true, enumerable: true, writable: true,
+          value: descriptorReads === 1 ? 'synthetic-actor' : 'proxy-swapped-actor'
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    }
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  const actor = batch.rosterState.find(row => row.side === 'ally');
+  assert.equal(descriptorReads, 1);
+  assert.equal(actor.unitKey, 'synthetic-actor');
+  assert.equal(actor.unitKeyFieldState, 'nonempty_string');
+  assert.equal(actor.matchId, batch.matchId);
+  assert.equal(raw.key, 'synthetic-actor');
+  assert.deepEqual(Object.getOwnPropertyDescriptor(raw, 'key'), before);
+}
+
 // Current combat-stat source state/value must come from one own descriptor
 // snapshot. Accessors are represented as unknown without invoking the getter.
 {
