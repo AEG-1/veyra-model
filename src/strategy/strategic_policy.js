@@ -2340,12 +2340,25 @@ function bindStrategicStateWprEvaluation({
     'exactSimulatorSourceIdentityBoundToTraining'
   ], label + '.simulatorTrainingBinding');
   const trainingBinding = stateWprEvaluation.simulatorTrainingBinding;
-  if (trainingBinding.modelVersion !== 6
-      || trainingBinding.trainingBoundField !== 'simulatorVersion'
+  const fullSimulatorIdentityBound = trainingBinding.modelVersion === 7;
+  if (![6, 7].includes(trainingBinding.modelVersion)
+      || trainingBinding.trainingBoundField !== (fullSimulatorIdentityBound
+        ? 'full_r173_semantic_identity_v1' : 'simulatorVersion')
       || stableSerialize(trainingBinding.runtimeDescriptorFieldsCompared)
         !== stableSerialize(['id', 'version', 'configSha256', 'sourceSha256'])
-      || trainingBinding.exactSimulatorSourceIdentityBoundToTraining !== false) {
+      || trainingBinding.exactSimulatorSourceIdentityBoundToTraining !== fullSimulatorIdentityBound) {
     throw new Error(label + ' simulator training-binding declaration is unsupported');
+  }
+  if (fullSimulatorIdentityBound) {
+    const trainedSimulator = strategicIdentity(
+      stateWprEvaluation.simulatorIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      label + '.simulatorIdentity'
+    );
+    if (strategicIdentityKey(trainedSimulator)
+        !== strategicIdentityKey(multiWorldResult.summary.simulatorIdentity)) {
+      throw new Error(label + ' WPR v7 training identity differs from the exact Strategic Move R173 simulator');
+    }
   }
 
   const expectedKnownness = new Map(multiWorldResult.summary.worldKnownness.map(row => {
