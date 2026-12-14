@@ -78,7 +78,11 @@ const aegisLedgers = set.scenarios.map(scenario => {
     .map(link => [link.actionsRemaining, link.sacredOathExtended]);
 });
 assert.deepEqual(aegisLedgers, [[], [[1, false]], [[2, true]]]);
-const extendedAegisWorld = set.scenarios[2].initialState.map(unit => effects.makeCombatant(unit));
+const extendedAegisRecipient = effects.makeCombatant({
+  ...set.scenarios[2].initialState.find(unit => unit.id === 'warrior-2'),
+  maxHP: 100
+});
+const extendedAegisWorld = [extendedAegisRecipient];
 effects.advanceAegisProtectionAction(extendedAegisWorld, 'paladin-1');
 const afterOneExtendedAction = extendedAegisWorld.find(unit => unit.id === 'warrior-2');
 assert.deepEqual(effects.validateAegisProtectionState(afterOneExtendedAction)
