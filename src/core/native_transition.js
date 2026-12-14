@@ -728,7 +728,55 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
   return function nativeActionTransition(rosterInput, action, context = {}) {
     if (!Array.isArray(rosterInput)) throw new TypeError('native action transition requires a roster array');
     if (!(context.rng instanceof RandomStream)) throw new TypeError('native action transition requires the search RandomStream');
-    const roster = structuredClone(rosterInput);
+    const detachedRoster = structuredClone(rosterInput);
+    // The Native adapter owns the committed action snapshot. Preserve the
+    // private Aegis capability only for participants whose current roster
+    // contains an Aegis link, plus the actor/recipients of a new Aegis cast.
+    // Unrelated teammates, enemies and vacant slots stay on the ordinary
+    // detached-data path; the Engine expiry hook receives only the branded
+    // participant subset.
+    const aegisParticipantIds = new Set();
+    for (const unit of detachedRoster) {
+      const ledger = Object.getOwnPropertyDescriptor(unit, 'aegisProtections');
+      if (!ledger) continue;
+      if (!Object.prototype.hasOwnProperty.call(ledger, 'value')) {
+        validateAegisProtectionState(unit);
+        continue;
+      }
+      if (ledger.value == null) continue;
+      if (!Array.isArray(ledger.value)) {
+        validateAegisProtectionState(unit);
+        continue;
+      }
+      if (ledger.value.length > 0) aegisParticipantIds.add(String(unit.id));
+    }
+    if (action.skill?.name === 'Aegis Intervention') {
+      aegisParticipantIds.add(String(action.actorId));
+      const riderOutcomesDescriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
+      const riderOutcomes = riderOutcomesDescriptor
+        && Object.prototype.hasOwnProperty.call(riderOutcomesDescriptor, 'value')
+        ? riderOutcomesDescriptor.value : null;
+      const aegisDescriptor = riderOutcomes && typeof riderOutcomes === 'object'
+        ? Object.getOwnPropertyDescriptor(riderOutcomes, 'aegisProtection') : null;
+      const aegisOutcome = aegisDescriptor
+        && Object.prototype.hasOwnProperty.call(aegisDescriptor, 'value')
+        ? aegisDescriptor.value : null;
+      const recipientsDescriptor = aegisOutcome && typeof aegisOutcome === 'object'
+        ? Object.getOwnPropertyDescriptor(aegisOutcome, 'recipientIds') : null;
+      const recipientIds = recipientsDescriptor
+        && Object.prototype.hasOwnProperty.call(recipientsDescriptor, 'value')
+        ? recipientsDescriptor.value : null;
+      if (Array.isArray(recipientIds)) {
+        for (const id of recipientIds) aegisParticipantIds.add(String(id));
+      }
+    }
+    let roster = detachedRoster;
+    if (aegisParticipantIds.size > 0) {
+      const participants = detachedRoster.filter(unit => aegisParticipantIds.has(String(unit.id)));
+      const brandedParticipants = cloneAegisEngineOwnedCombatants(participants);
+      const brandedById = new Map(brandedParticipants.map(unit => [String(unit.id), unit]));
+      roster = detachedRoster.map(unit => brandedById.get(String(unit.id)) || unit);
+    }
     const actor = byId(roster, action.actorId, 'actor');
     if (actor.alive !== true || !(actor.hp > 0)) throw new RangeError(`actor ${actor.id} is not alive`);
     const turnBonusDeclared = action.turnBonusDeclared == null
