@@ -2354,8 +2354,6 @@ function bindStrategicStateWprEvaluation({
     }
     return [row.worldId, row.knownnessSha256.toLowerCase()];
   }));
-  strategicExactKeys(stateWprEvaluation.worldKnownness,
-    undefined, label + '.worldKnownness');
   if (!Array.isArray(stateWprEvaluation.worldKnownness)
       || stateWprEvaluation.worldKnownness.length !== expectedKnownness.size) {
     throw new Error(label + ' world-knownness inventory differs from the Strategic Move worlds');
@@ -2449,7 +2447,6 @@ function bindStrategicStateWprEvaluation({
     throw new Error(label + ' probability range or world-policy coverage does not match its predictions');
   }
 
-  strategicExactKeys(stateWprEvaluation.perWorld, undefined, label + '.perWorld');
   if (!Array.isArray(stateWprEvaluation.perWorld)
       || stateWprEvaluation.perWorld.length !== expectedKnownness.size) {
     throw new Error(label + ' perWorld summaries do not cover the declared state worlds');
