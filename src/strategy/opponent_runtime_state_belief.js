@@ -729,6 +729,7 @@ function makeR173EngineRosterProjection(actor) {
     }
     return typeof value !== 'number' || !Number.isFinite(value) || value < 0;
   });
+  const profileMissing = actor.currentPrivateProfile.missingEngineFields.slice();
   const poisonTurnsRow = statusByField.get('poisonTurns');
   const poisonedRow = statusByField.get('poisoned');
   const bleedStacksRow = statusByField.get('bleedStacks');
