@@ -43,6 +43,14 @@
       "sha256": "edbaeedf102d1820967262cdcc81e47d18cb7858bd653e57f54746d754dff316"
     },
     {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
+      "oldId": null,
+      "type": "json",
+      "bytes": 4013,
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
+      "added": true
+    },
+    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json",
@@ -56,14 +64,6 @@
       "type": "json",
       "bytes": 5981,
       "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196",
-      "added": true
-    },
-    {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json",
-      "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
       "added": true
     },
     {
@@ -470,8 +470,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 207133,
-      "sha256": "a7fc263c7c673fe88537b4ccc61b258c0a6f60851c835619e8dc22ad1eb68e1f"
+      "bytes": 209333,
+      "sha256": "6e4c5a6d7afbf58f3ddcb159cc4ee0cc4cfc07b84cf7b1f620441dc861157219"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -604,8 +604,8 @@
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 159351,
-      "sha256": "d763a4d2db65d18eeec3de96bb2fda33e81177e884a413cfecc220b397ccaa28",
+      "bytes": 167449,
+      "sha256": "f767fe7371c7477d6643990ae8f7194deff088477e4eb08621ef700eff2d246e",
       "added": true
     },
     {
