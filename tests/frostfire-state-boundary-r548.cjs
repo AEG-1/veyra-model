@@ -856,6 +856,46 @@ for (const defineMode of ['reject', 'swallow']) {
     'failed parent replacement must not consume the owner-start marker');
 }
 
+// Parent defineProperty traps that reject or claim success without storing
+// must be detected before damage, row replacement or owner-phase consumption.
+for (const defineMode of ['reject', 'swallow']) {
+  const unit = makeCombatant({
+    id: 'frostfire-tick-parent-define-trap-' + defineMode,
+    side: 'enemy', maxHP: 100000, hp: 100000
+  });
+  const row = { remainingDamage: 100, turnsRemaining: 2, totalDamage: 100, turns: 2 };
+  const originalEffects = [row];
+  unit.frostfireEffects = originalEffects;
+  let defineCalls = 0;
+  const proxy = new Proxy(unit, {
+    defineProperty(target, key, descriptor) {
+      if (key === 'frostfireEffects') {
+        defineCalls += 1;
+        return defineMode === 'reject' ? false : true;
+      }
+      return Reflect.defineProperty(target, key, descriptor);
+    }
+  });
+  const hpBefore = unit.hp;
+  assert.throws(() => api.effects.tickStartOfOwnerTurn(proxy), error =>
+    error?.code === 'FROSTFIRE_STATUS_STATE_INVALID'
+      && error.field === 'frostfireEffects'
+      && (defineMode === 'reject'
+        ? error.reason === 'write_failure'
+        : error.reason === 'not_committed'));
+  assert.equal(defineCalls, 1);
+  assert.equal(unit.hp, hpBefore,
+    defineMode + ' parent defineProperty must fail before any Frostfire HP write');
+  assert.strictEqual(Object.getOwnPropertyDescriptor(unit, 'frostfireEffects').value, originalEffects,
+    defineMode + ' parent defineProperty must leave the backing array unchanged');
+  assert.equal(originalEffects.length, 1);
+  assert.strictEqual(originalEffects[0], row);
+  assert.equal(row.remainingDamage, 100);
+  assert.equal(row.turnsRemaining, 2);
+  assert.strictEqual(unit.dotOwnerStartTicksApplied, false,
+    defineMode + ' parent defineProperty must not consume the owner-start marker');
+}
+
 // Inherited parent detection uses bounded prototype descriptors, not the
 // membership operator. A false-negative Proxy has trap cannot hide inherited
 // data or an accessor, and inherited getters remain uninvoked.
