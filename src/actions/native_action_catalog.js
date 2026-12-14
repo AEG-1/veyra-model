@@ -1817,40 +1817,113 @@ function createNativeLegalActionProvider({
           : null;
       };
       if (skillName === 'Sanctified Breach') {
-        const recipients = roster.filter(unit => String(unit.side) === String(actor.side)
-          && unit.alive === true && Number(unit.hp) > 0);
-        if (!recipients.length || recipients.length > 5) {
-          skillDispositionByName.set(skillName, {
-            skillName, kind: skill.kind, status: 'excluded',
-            reasonCode: 'support_recipient_count_out_of_scope',
-            reason: 'Sanctified Breach requires one to five living same-side recipients',
-            evidence: { recipientIds: recipients.map(unit => String(unit.id)), count: recipients.length },
-            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
-            } } : {})
+        const hasCurrentViewerR244Binding = Boolean(decisionContext
+          && decisionContext.gameClientState
+          && decisionContext.gameClientNativeIdToBattleKey
+          && decisionContext.currentViewerSkillDescriptorBinding);
+        if (hasCurrentViewerR244Binding) {
+          // The offline R187 support recipient rule is not a live target
+          // contract. Current-viewer Support must pass through the same
+          // same-response R423 target provider as other skill families; until
+          // that provider establishes the runtime target mapping, do not
+          // synthesize a complete party recipient set from Engine-side
+          // alive/HP projections alone.
+          if (typeof targetProvider !== 'function') {
+            fail('STRATEGY_TARGET_PROVIDER_MISSING',
+              'current-viewer Sanctified Breach requires an evidence-bearing R423 targetProvider');
+          }
+          const targetRequest = {
+            roster: structuredClone(roster), actor: structuredClone(actor), skill: structuredClone(skill)
+          };
+          targetCallbackBinding = requireDecisionBindingEcho
+            ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
+              ++runtimeProviderCallbackInvocation)
+            : null;
+          targetSet = targetProvider({
+            ...targetRequest,
+            context: targetCallbackBinding
+              ? providerCallbackContext(decisionContext, targetCallbackBinding)
+              : structuredClone(decisionContext)
           });
-          continue;
+          if (requireDecisionBindingEcho) {
+            assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
+            targetSet = withoutDecisionBinding(targetSet);
+          }
+          const unresolvedTargetSet = validateUnresolvedTargetSet(targetSet, skillName);
+          if (unresolvedTargetSet) {
+            skillDispositionByName.set(skillName, {
+              skillName, kind: skill.kind, status: 'unresolved',
+              reasonCode: unresolvedTargetSet.reasonCode,
+              reason: 'current-viewer Sanctified Breach target semantics are not established by the same-response skill descriptor',
+              unresolvedInputs: unresolvedTargetSet.unresolvedInputs,
+              legalActionCount: 0,
+              targetCandidateCount: 0,
+              targetCandidateCountKnown: false,
+              targetSetProbe: true,
+              evidence: {
+                targetSetEvidence: unresolvedTargetSet.evidence,
+                policy: 'quarantine_this_skill_keep_other_independently_validated_sibling_actions',
+                backendLegalityAuthenticated: false
+              },
+              ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+                availability: structuredClone(availabilityCallbackBinding),
+                target: targetCallbackBinding ? structuredClone(targetCallbackBinding) : null,
+                actionEnvelopes: []
+              } } : {})
+            });
+            continue;
+          }
+          if (!targetSet || typeof targetSet !== 'object' || targetSet.complete !== true
+              || typeof targetSet.evidence !== 'string' || !targetSet.evidence.trim()
+              || !Array.isArray(targetSet.targets)) {
+            fail('STRATEGY_TARGET_SET_INCOMPLETE',
+              'current-viewer Sanctified Breach targetProvider must return { complete:true, evidence, targets:[], coverage }');
+          }
+          const unknownTargetSetFields = Object.keys(targetSet)
+            .filter(key => !['complete', 'evidence', 'targets', 'coverage'].includes(key));
+          if (unknownTargetSetFields.length) {
+            fail('STRATEGY_TARGET_SET_FIELDS_INVALID',
+              'current-viewer Sanctified Breach targetProvider returned unsupported target-set fields',
+              { fields: unknownTargetSetFields.sort() });
+          }
+        } else {
+          // This local recipient set is retained for the offline/simulator
+          // contract only. It must not stand in for live R244 target evidence.
+          const recipients = roster.filter(unit => String(unit.side) === String(actor.side)
+            && unit.alive === true && Number(unit.hp) > 0);
+          if (!recipients.length || recipients.length > 5) {
+            skillDispositionByName.set(skillName, {
+              skillName, kind: skill.kind, status: 'excluded',
+              reasonCode: 'support_recipient_count_out_of_scope',
+              reason: 'Sanctified Breach requires one to five living same-side recipients',
+              evidence: { recipientIds: recipients.map(unit => String(unit.id)), count: recipients.length },
+              ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+                availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+              } } : {})
+            });
+            continue;
+          }
+          if (recipients.some(unit => Number(unit.partyArmorPenTurns) > 0)) {
+            skillDispositionByName.set(skillName, {
+              skillName, kind: skill.kind, status: 'excluded',
+              reasonCode: 'support_recipient_refresh_unresolved',
+              reason: 'Sanctified Breach recipient refresh/stacking is outside the native catalog contract',
+              evidence: { recipientIds: recipients.filter(unit => Number(unit.partyArmorPenTurns) > 0).map(unit => String(unit.id)) },
+              ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
+                availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
+              } } : {})
+            });
+            continue;
+          }
+          const targetEvidence = 'captured party support action: targets living same-side recipients; native resolver enforces this recipient set';
+          const eligibleUnitIds = recipients.map(unit => String(unit.id));
+          targetSet = {
+            complete: true,
+            evidence: targetEvidence,
+            targets: [{ targetCount: recipients.length }],
+            coverage: createTargetCoverage(roster, eligibleUnitIds, targetEvidence, 'not a living same-side party recipient')
+          };
         }
-        if (recipients.some(unit => Number(unit.partyArmorPenTurns) > 0)) {
-          skillDispositionByName.set(skillName, {
-            skillName, kind: skill.kind, status: 'excluded',
-            reasonCode: 'support_recipient_refresh_unresolved',
-            reason: 'Sanctified Breach recipient refresh/stacking is outside the native catalog contract',
-            evidence: { recipientIds: recipients.filter(unit => Number(unit.partyArmorPenTurns) > 0).map(unit => String(unit.id)) },
-            ...(requireDecisionBindingEcho ? { providerCallbackBindings: {
-              availability: structuredClone(availabilityCallbackBinding), target: null, actionEnvelopes: []
-            } } : {})
-          });
-          continue;
-        }
-        const targetEvidence = 'captured party support action: targets living same-side recipients; native resolver enforces this recipient set';
-        const eligibleUnitIds = recipients.map(unit => String(unit.id));
-        targetSet = {
-          complete: true,
-          evidence: targetEvidence,
-          targets: [{ targetCount: recipients.length }],
-          coverage: createTargetCoverage(roster, eligibleUnitIds, targetEvidence, 'not a living same-side party recipient')
-        };
       } else if (skill.kind === 'revive') {
         // Captured Revive actions target defeated same-side roster members.
         // Availability (including any current cooldown/charge gate) remains
