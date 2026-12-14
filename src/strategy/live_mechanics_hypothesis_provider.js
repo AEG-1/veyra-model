@@ -11,6 +11,61 @@ function liveRosterRef(matchId, turnNo) {
   return `live-response:${String(matchId)}:turn:${String(turnNo)}:roster`;
 }
 
+const SESSION_RETAINED_AEGIS_ROWS = new WeakSet();
+
+function readOwnNonemptyText(value, field) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(value, field);
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || typeof descriptor.value !== 'string' || !descriptor.value.trim()) return null;
+    return descriptor.value;
+  } catch (_) {
+    return null;
+  }
+}
+
+function resolveAegisInterventionRow(row, cursor, sourceLogById, nativeByBattleKey, unitsById) {
+  if (!row || typeof row !== 'object' || row.skill?.name !== 'Aegis Intervention') {
+    return { recognized: false };
+  }
+  const invalid = () => ({ recognized: true, valid: false });
+  const retained = SESSION_RETAINED_AEGIS_ROWS.has(row);
+  const logId = row.logId;
+  if (!Number.isSafeInteger(logId) || logId < 1) return invalid();
+  if (!retained) {
+    if (logId <= cursor.sinceLogId || logId > cursor.lastLogId) return invalid();
+    const sourceLog = sourceLogById.get(logId);
+    if (!sourceLog || sourceLog.kind !== 'support'
+        || sourceLog.hasDetails !== true || sourceLog.hasFormula !== true) return invalid();
+  }
+
+  const actorKey = readObservationUnitKey(row.actor);
+  const targetKey = readObservationUnitKey(row.target);
+  const actorSide = readOwnNonemptyText(row.actor, 'side');
+  const targetSide = readOwnNonemptyText(row.target, 'side');
+  if (typeof actorKey !== 'string' || !actorKey.trim()
+      || typeof targetKey !== 'string' || !targetKey.trim()
+      || !['ally', 'enemy'].includes(actorSide)
+      || !['ally', 'enemy'].includes(targetSide)
+      || actorSide !== targetSide) return invalid();
+
+  const protectorId = nativeByBattleKey.get(actorKey);
+  const recipientId = nativeByBattleKey.get(targetKey);
+  if (!protectorId || !recipientId || protectorId === recipientId) return invalid();
+  const protector = unitsById.get(protectorId);
+  const recipient = unitsById.get(recipientId);
+  const protectorSide = readOwnNonemptyText(protector, 'side');
+  const recipientSide = readOwnNonemptyText(recipient, 'side');
+  if (!protector || !recipient
+      || protectorSide !== actorSide || recipientSide !== targetSide
+      || protector.alive !== true || recipient.alive !== true
+      || !Number.isFinite(Number(protector.hp)) || !(Number(protector.hp) > 0)
+      || !Number.isFinite(Number(recipient.hp)) || !(Number(recipient.hp) > 0)) return invalid();
+
+  return { recognized: true, valid: true, logId, protectorId, recipientId, protector, recipient };
+}
+
 const PARTY_AP_BASELINE_SOURCE_PATHS = Object.freeze([
   'currentRoster.sameSideLivingRecipients[*].id',
   'currentRoster.sameSideLivingRecipients[*].side',
@@ -190,24 +245,27 @@ function buildLiveMechanicsHypothesisSet({
     nativeByBattleKey.set(battleKey, String(nativeId));
   }
   const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
+  const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const latestAegisByRecipient = new Map();
   const sourcePresentActiveAegisEvidenceRefs = new Set();
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
   // contract; do not invent arbitrary effect objects from untyped page fields.
+
+  const seenAegisLogIds = new Set();
   for (const row of eventEvidence.supportObservations) {
-    if (row?.skill?.name !== 'Aegis Intervention'
-        || !Number.isSafeInteger(Number(row.logId))
-        || !row.actor?.key || !row.target?.key) continue;
-    const protectorId = nativeByBattleKey.get(String(row.actor.key));
-    const recipientId = nativeByBattleKey.get(String(row.target.key));
-    if (!protectorId || !recipientId || protectorId === recipientId) continue;
-    const protector = unitsById.get(protectorId);
-    const recipient = unitsById.get(recipientId);
-    if (!protector || !recipient || protector.side !== recipient.side
-        || protector.alive !== true || recipient.alive !== true
-        || !(Number(protector.hp) > 0) || !(Number(recipient.hp) > 0)) continue;
+    const resolved = resolveAegisInterventionRow(
+      row, eventEvidence.cursor, sourceLogById, nativeByBattleKey, unitsById);
+    if (!resolved.recognized) continue;
+    // A recognized Aegis row is part of the same response contract. An
+    // incomplete identity, duplicate cursor or unmappable participant
+    // invalidates the full set; it cannot be silently skipped while other
+    // rows generate a partial Aegis/Party AP scenario product.
+    if (!resolved.valid || seenAegisLogIds.has(resolved.logId)) return null;
+    seenAegisLogIds.add(resolved.logId);
+    const { logId, protectorId, recipientId, protector, recipient } = resolved;
+
     // An explicitly present ledger, including [], is source state and is never
     // overwritten. Validate it with the maintained Engine contract; an active
     // matching protector relation still supports the independent overkill
@@ -222,7 +280,7 @@ function buildLiveMechanicsHypothesisSet({
       }
       if (links.some(link => String(link.protectorId) === protectorId
           && link.actionsRemaining > 0)) {
-        sourcePresentActiveAegisEvidenceRefs.add(liveRef(matchId, Number(row.logId)));
+        sourcePresentActiveAegisEvidenceRefs.add(liveRef(matchId, logId));
       }
       continue;
     }
@@ -231,12 +289,12 @@ function buildLiveMechanicsHypothesisSet({
     // A different protector on an unresolved recipient has no established
     // replacement priority; never let a later row erase the earlier relation.
     if (prior && prior.protectorId !== protectorId) return null;
-    if (!prior || Number(row.logId) > Number(prior.logId)) {
+    if (!prior || logId > prior.logId) {
       latestAegisByRecipient.set(recipientId, {
-        logId: Number(row.logId),
+        logId,
         protectorId,
         recipientId,
-        skillName: row.skill.name,
+        skillName: 'Aegis Intervention',
         observedProtectorActions: Number.isSafeInteger(row.observedProtectorActions)
           ? Math.max(0, row.observedProtectorActions) : 0
       });
@@ -332,7 +390,6 @@ function buildLiveMechanicsHypothesisSet({
   // Engine preserves the larger existing clock for both Poison and Bleed, so
   // event duration is not a bound on current remaining state. Keep such rows
   // visible as unmodeled mechanics instead of inventing a finite clock range.
-  const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const unmodeledByMechanicRecipient = new Map();
   function recordUnmodeledMechanic(mechanic, recipientId, logId, rationale,
     sourceActorId = null, disposition = 'unbounded_application_or_refresh_clock') {
@@ -762,6 +819,7 @@ function createLiveMechanicsHypothesisSession({
         || String(evidence.matchId) !== matchId
         || !actorId
         || Number(evidence.turnNo) !== Number(input.turnNo)
+        || !Array.isArray(evidence.logRows)
         || !Array.isArray(evidence.supportObservations)
         || !Array.isArray(evidence.attackObservations)
         || (evidence.effectObservations != null && !Array.isArray(evidence.effectObservations))) {
@@ -795,6 +853,19 @@ function createLiveMechanicsHypothesisSession({
       battleKeyByNativeId.set(String(nativeId), battleKey);
     }
     const units = new Map(roster.map(unit => [String(unit?.id ?? ''), unit]));
+    const sourceLogById = new Map(evidence.logRows.map(row => [row?.logId, row]));
+    const recognizedAegisRows = evidence.supportObservations
+      .filter(row => row?.skill?.name === 'Aegis Intervention');
+    const seenAegisLogIds = new Set();
+    for (const row of recognizedAegisRows) {
+      const resolved = resolveAegisInterventionRow(
+        row, cursor, sourceLogById, nativeByBattleKey, units);
+      if (!resolved.valid || seenAegisLogIds.has(resolved.logId)) {
+        markCoverageIncomplete('aegis_event_identity_unresolved');
+        throwIfCoverageIncomplete();
+      }
+      seenAegisLogIds.add(resolved.logId);
+    }
     const actionRowsByLogId = new Map();
     const ambiguousActionLogIds = new Set();
     for (const row of [...evidence.attackObservations, ...evidence.supportObservations]) {
@@ -813,12 +884,8 @@ function createLiveMechanicsHypothesisSession({
       }
     }
     const actionRows = [...actionRowsByLogId.values()].sort((a, b) => a.logId - b.logId);
-    const newAegisRows = evidence.supportObservations
-      .filter(row => row?.skill?.name === 'Aegis Intervention'
-        && Number.isSafeInteger(Number(row.logId))
-        && Number(row.logId) > cursor.sinceLogId
-        && row.actor?.key && row.target?.key)
-      .slice().sort((a, b) => Number(a.logId) - Number(b.logId));
+    const newAegisRows = recognizedAegisRows
+      .slice().sort((a, b) => a.logId - b.logId);
 
     // Advance existing relation clocks using only subsequent, uniquely keyed
     // protector-owned action rows from the contiguous response batch.
@@ -927,13 +994,23 @@ function createLiveMechanicsHypothesisSession({
       ? evidence.effectObservations : [];
     if (relations.size === 0 && effectObservations.length === 0) return null;
 
-    const rememberedAegis = [...relations.entries()].map(([recipientId, row]) => ({
-      logId: row.eventLogId,
-      actor: { key: row.protectorKey },
-      target: { key: row.recipientKey },
-      skill: { name: row.skillName },
-      observedProtectorActions: row.observedProtectorActions
-    }));
+    const rememberedAegis = [...relations.entries()].map(([recipientId, row]) => {
+      const protector = units.get(row.protectorId);
+      const recipient = units.get(recipientId);
+      if (!protector || !recipient) {
+        markCoverageIncomplete('aegis_relation_identity_lost');
+        throwIfCoverageIncomplete();
+      }
+      const retained = {
+        logId: row.eventLogId,
+        actor: { key: row.protectorKey, side: protector.side },
+        target: { key: row.recipientKey, side: recipient.side },
+        skill: { name: row.skillName },
+        observedProtectorActions: row.observedProtectorActions
+      };
+      SESSION_RETAINED_AEGIS_ROWS.add(retained);
+      return retained;
+    });
     const augmentedEvidence = {
       ...evidence,
       supportObservations: [
