@@ -293,12 +293,19 @@ const wprContinuationEntry = issuedEntries[0];
 assert.ok(wprContinuationEntry, 'the R824 fixture must issue at least one continuation receipt');
 const wprCandidateIndex = Number(wprContinuationEntry.outcome.candidateHandle.split(':')[1]);
 const wprRootAction = rootCandidates[wprCandidateIndex];
+const wprReceiptRootAction = wprContinuationEntry.outcome.continuationReceipt.rootCandidate.action;
+assert.equal(runner.counterfactualActionExecutionKey(wprReceiptRootAction),
+  runner.counterfactualActionExecutionKey(wprRootAction),
+  'the executed receipt action must be execution-equivalent to the caller-verified original candidate');
+assert.equal(wprContinuationEntry.outcome.continuationReceipt.rootCandidate.actionSha256,
+  runner.hashJson(wprReceiptRootAction),
+  'R824 must hash the exact stored executed action rather than the caller pre-enumeration object');
 const wprWorldProvenance = result.diagnostics.worldProvenance.find(row =>
   row.worldId === wprContinuationEntry.cell.worldId);
 assert.ok(wprWorldProvenance, 'WPR expected bindings use the producer diagnostics for the exact source world');
 const wprExpectedBindings = {
   candidateHandle: wprContinuationEntry.outcome.candidateHandle,
-  rootActionSha256: runner.hashJson(structuredClone(wprRootAction)),
+  rootActionSha256: runner.hashJson(wprReceiptRootAction),
   rootActionExecutionKey: runner.counterfactualActionExecutionKey(wprRootAction),
   rootCandidateSetIdentity: {
     candidateSetSha256: decisionPointIdentity.candidateSetSha256,
