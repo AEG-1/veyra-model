@@ -244,8 +244,8 @@ const LOG_GRAPH_PROTOCOL_FIELDS = Object.freeze([
 ]);
 
 // Capture every value in new_logs through one own-data descriptor snapshot per
-// object before interpreting any event. Accessors, inherited protocol fields,
-// custom prototypes, sparse arrays and unsupported source values fail closed.
+// object before interpreting any event. Accessors, inherited protocol fields, cyclic graphs, sparse arrays and
+// unsupported source values fail closed; cross-realm JSON records are accepted.
 function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, active, depth = 0) {
   if (value === null || typeof value !== 'object') {
     if (typeof value === 'function' || typeof value === 'symbol' || typeof value === 'bigint') {
@@ -278,29 +278,43 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
       path + ' could not be captured through own data descriptors', { path });
   }
 
-  if (isArray ? prototype !== Array.prototype
-      : prototype !== Object.prototype && prototype !== null) {
-    fail('R246_LOG_GRAPH_PROTOTYPE_INVALID',
-      path + ' must use an ordinary JSON object/array prototype; inherited source values are not accepted',
-      { path });
-  }
   descriptorGraph.set(value, descriptors);
 
-  if (!isArray && prototype === Object.prototype) {
+  // Browser state can be created in a different JavaScript realm, so native
+  // Object.prototype/Array.prototype identity is not a valid trust test. Walk
+  // the actual prototype chain through descriptors instead. Only own values
+  // are ever materialized; any inherited field the adapter may consume makes
+  // the whole log graph invalid, regardless of the prototype's realm.
+  const inheritedFields = new Set(LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
+    !Object.prototype.hasOwnProperty.call(descriptors, field)));
+  const prototypeSeen = new Set([value]);
+  let prototypeDepth = 0;
+  while (prototype !== null) {
+    if (prototypeSeen.has(prototype) || prototypeDepth >= 128) {
+      fail('R246_LOG_GRAPH_PROTOTYPE_INVALID',
+        path + ' has a cyclic or excessively deep prototype chain', { path });
+    }
+    prototypeSeen.add(prototype);
+    prototypeDepth += 1;
     let prototypeDescriptors;
     try {
-      prototypeDescriptors = Object.getOwnPropertyDescriptors(Object.prototype);
+      prototypeDescriptors = Object.getOwnPropertyDescriptors(prototype);
     } catch (_) {
       fail('R246_LOG_GRAPH_REFLECTION_INVALID',
-        path + ' could not inspect the ordinary object prototype', { path });
+        path + ' prototype could not be inspected through own data descriptors', { path });
     }
-    const inherited = LOG_GRAPH_PROTOCOL_FIELDS.filter(field =>
-      !Object.prototype.hasOwnProperty.call(descriptors, field)
-      && Object.prototype.hasOwnProperty.call(prototypeDescriptors, field));
+    const inherited = [...inheritedFields].filter(field =>
+      Object.prototype.hasOwnProperty.call(prototypeDescriptors, field));
     if (inherited.length) {
       fail('R246_LOG_GRAPH_INHERITED_FIELD',
         path + ' relies on inherited protocol field(s): ' + inherited.join(', '),
         { path, fields: inherited });
+    }
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_) {
+      fail('R246_LOG_GRAPH_REFLECTION_INVALID',
+        path + ' prototype chain could not be inspected', { path });
     }
   }
 
@@ -339,8 +353,8 @@ function captureLogGraphDescriptorTree(value, path, descriptorGraph, seen, activ
 }
 
 // Build new data only from the captured descriptor records, never from a source
-// [[Get]]. Null-prototype records also prevent inherited getters or a literal
-// "__proto__" field from changing the meaning of later projection operations.
+// [[Get]]. Fresh ordinary records prevent source prototypes or a literal "__proto__"
+// field from changing the meaning of later projection operations.
 function materializeCapturedLogGraph(value, descriptorGraph, materialized = new WeakMap()) {
   if (value === null || typeof value !== 'object') return value;
   if (materialized.has(value)) return materialized.get(value);

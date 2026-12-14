@@ -168,7 +168,21 @@ function makePayload(formula, kind = 'attack') {
   });
   Object.setPrototypeOf(rawLog, inherited);
   assert.throws(() => extractLiveCombatStatObservationsResearch246(source),
-    error => error && error.code === 'R246_LOG_GRAPH_PROTOTYPE_INVALID');
+    error => error && error.code === 'R246_LOG_GRAPH_INHERITED_FIELD');
+}
+
+// Cross-realm JSON data is a normal browser input: its Object/Array prototypes
+// are not reference-equal to the adapter realm's intrinsics, but its own-data
+// descriptors remain valid and are materialized into local detached values.
+{
+  const vm = require('node:vm');
+  const source = makePayload({ attack_core_effective: 123 });
+  const serialized = JSON.stringify(source.new_logs);
+  source.new_logs = vm.runInNewContext('JSON.parse(' + JSON.stringify(serialized) + ')');
+  const batch = extractLiveCombatStatObservationsResearch246(source);
+  assert.equal(batch.attackObservations.length, 1);
+  assert.equal(batch.logRows[0].logId, 1);
+  assert.equal(batch.logRows[0].rawDetailsSnapshot.actor.key, 'synthetic-actor');
 }
 
 // Proxy-backed arrays, logs, details and formulas are detected after descriptor
