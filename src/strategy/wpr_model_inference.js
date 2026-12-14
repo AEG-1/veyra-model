@@ -1415,6 +1415,30 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
       fail('world feature projection must contain typed rows and Boolean decisionEligible flags when supplied',
         'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
     }
+    // R246's latest-exchange profile is a composite, chronology-unverified
+    // hypothesis. It must remain diagnostic-only until source-authenticated
+    // event ordering and a decision cutoff exist; never admit a relabelled or
+    // partially stripped version into a trained WPR feature provider.
+    for (const row of observation.features) {
+      const isConditionalLatestExchangeProfile =
+        row.field === 'latent_profile.conditional-latest-exchange-profile'
+        || row.alternativeKind === 'conditional_latest_exchange_profile'
+        || row.temporalScope === 'conditional_composite_exchange_profile';
+      if (isConditionalLatestExchangeProfile
+          && (row.field !== 'latent_profile.conditional-latest-exchange-profile'
+            || row.alternativeKind !== 'conditional_latest_exchange_profile'
+            || row.temporalScope !== 'conditional_composite_exchange_profile'
+            || row.evidenceClass !== 'simulator_assumption'
+            || row.knownness !== 'conditional_hypothesis'
+            || row.value !== null
+            || row.decisionEligible !== false
+            || row.sourceEventChronologyAuthenticated !== false
+            || row.probability !== null
+            || row.probabilityStatus !== 'uncalibrated_not_assigned')) {
+        fail('conditional latest-exchange profile must remain an unweighted, non-chronological simulator hypothesis excluded from WPR decision features',
+          'WPR_RUNTIME_FEATURE_PROJECTION_INVALID');
+      }
+    }
     // Exchange-only observations and explicitly decision-ineligible hypotheses
     // are preserved upstream for diagnostics, but must never reach a trained
     // WPR feature provider as current decision-time inputs.
