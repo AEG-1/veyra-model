@@ -466,6 +466,45 @@ assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdenti
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_source_bound_simulator_training_identity_and_independent_wpr_match_quality_validation');
 
+// A reusable world evaluator snapshots all policy-bound model/calibration
+// bundles once, then reuses those verified evaluators across decision frames.
+// It still validates the entire incoming belief projection on every call.
+const mutableSessionBoundModel = structuredClone(boundA.boundModel);
+const projectionSession = inference.createWprBeliefProjectionEvaluator({
+  modelBundles: [
+    {
+      id: 'session-opponent-a',
+      boundModel: mutableSessionBoundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'session-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(projectionSession.schema,
+  'veyra.wpr.population_bound_world_evaluator_session.r558.v1');
+assert.equal(projectionSession.modelBundleCount, 2);
+const sessionPredictionBeforeMutation = projectionSession.evaluate(beliefProjection);
+assert.equal(sessionPredictionBeforeMutation.expectedCellCount, 4);
+assert.deepEqual(sessionPredictionBeforeMutation.predictions, projectedMatrix.predictions);
+mutableSessionBoundModel.model.coefficients[0] += 10;
+mutableSessionBoundModel.calibrationBinding.calibration.coefficients.intercept += 10;
+const sessionPredictionAfterMutation = projectionSession.evaluate(beliefProjection);
+assert.deepEqual(sessionPredictionAfterMutation.predictions, sessionPredictionBeforeMutation.predictions,
+  'a prepared session must isolate every bound model/calibration snapshot from caller mutation');
+assert.equal(sessionPredictionAfterMutation.probabilityRange.min,
+  sessionPredictionBeforeMutation.probabilityRange.min);
+assert.equal(sessionPredictionAfterMutation.probabilityRange.max,
+  sessionPredictionBeforeMutation.probabilityRange.max);
+
 assert.throws(() => inference.evaluateWprBeliefProjection({
   featureProjection: { ...beliefProjection, decisionPointReady: false },
   modelBundles: [
@@ -641,13 +680,27 @@ const scaleWorkload = {
   })),
   simulatorIdentity
 };
+const sessionPreparationStart = process.hrtime.bigint();
+const scaleSession = inference.createWprBeliefProjectionEvaluator({
+  modelBundles: scaleWorkload.modelBundles,
+  simulatorIdentity,
+  maxWorldPolicyCells: 256
+});
+const sessionPreparationMs = Number(process.hrtime.bigint() - sessionPreparationStart) / 1e6;
+const coldCallStart = process.hrtime.bigint();
+const coldCallResult = inference.evaluateWprBeliefProjection(scaleWorkload);
+const coldOneShotLatencyMs = Number(process.hrtime.bigint() - coldCallStart) / 1e6;
+const sessionParityResult = scaleSession.evaluate(scaleProjection);
+assert.deepEqual(sessionParityResult.predictions, coldCallResult.predictions,
+  'prepared-session predictions must exactly match one-shot population-bound evaluation');
+
 const scaleLatenciesMs = [];
 const scaleCpuStart = process.cpuUsage();
 const scaleMemoryStart = process.memoryUsage();
 const scaleWallStart = process.hrtime.bigint();
 for (let attempt = 0; attempt < 55; attempt++) {
   const started = process.hrtime.bigint();
-  const result = inference.evaluateWprBeliefProjection(scaleWorkload);
+  const result = scaleSession.evaluate(scaleProjection);
   const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
   assert.equal(result.expectedCellCount, 256);
   assert.equal(result.completedCellCount, 256);
@@ -676,7 +729,9 @@ const scaleBenchmark = {
   completedCellsPerRun: 256,
   warmupRepetitions: 5,
   measuredRepetitions: scaleLatenciesMs.length,
-  latencyMs: {
+  sessionPreparationMs,
+  coldOneShotLatencyMs,
+  steadyStateSessionLatencyMs: {
     p50: nearestRankPercentile(scaleLatenciesMs, 0.50),
     p95: nearestRankPercentile(scaleLatenciesMs, 0.95),
     p99: nearestRankPercentile(scaleLatenciesMs, 0.99),
@@ -692,6 +747,6 @@ const scaleBenchmark = {
   weightedExpectationsAssigned: false
 };
 assert.ok(scaleLatenciesMs.every(value => Number.isFinite(value) && value > 0));
-console.log('WPR synthetic max-grid development benchmark: ' + JSON.stringify(scaleBenchmark));
+console.log('WPR synthetic max-grid reusable-session development benchmark: ' + JSON.stringify(scaleBenchmark));
 
 console.log('WPR R558 runtime inference passed: exact R419 model/population/calibration/provider binding, exclusive decision-time cursor, #823 world provenance, R419 probability parity, complete #823-world × #824-policy matrix and probability-free conditional ranges (synthetic fixtures only; no WPR qualification).');
