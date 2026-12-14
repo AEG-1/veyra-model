@@ -729,6 +729,7 @@ function assessRotationTraceSource(rows, { controllerMode = null } = {}) {
 }
 
 module.exports = {
+  MAX_ROTATION_SLOTS,
   SKIP_DURATION_OWN_ACTIONS,
   SKIP_FLAG_PRIOR,
   TARGET_TYPES,
