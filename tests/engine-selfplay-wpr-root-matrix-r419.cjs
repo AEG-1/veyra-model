@@ -668,6 +668,12 @@ test('R419 v1 reports raw/calibrated log-loss skill and cluster-bootstrap interv
   });
   assert.equal(report.rawR408Metrics.rolloutStateCount, 176);
   assert.equal(report.rawR408Metrics.drawCount, 16);
+  assert.equal(report.simulatorIdentity, null);
+  assert.deepEqual(report.simulatorTrainingBinding, {
+    modelVersion: 6,
+    trainingBoundField: 'simulatorVersion',
+    exactSimulatorSourceIdentityBoundToTraining: false
+  }, 'R419 v1 population evaluation keeps its explicit version-only training provenance');
   assert.equal(report.rawMetrics.count, 160);
   assert.equal(report.calibratedMetrics.count, 160);
   for (const metricSet of [report.rawMetrics, report.calibratedMetrics]) {
