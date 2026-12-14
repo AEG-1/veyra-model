@@ -50,7 +50,8 @@ assert.deepEqual([...crossThreadLinks].sort((a, b) => a - b), [7, 8],
   'all active issue bodies protect linked comments, even when linked cross-thread');
 
 const selected = retention.selectRetentionSet(comments, {
-  keepLatest: 1, keepPerAuthor: 3, keepIds: crossThreadLinks
+  keepLatest: 1, keepPerAuthor: 3, keepIds: crossThreadLinks,
+  pinMarkers: retention.PIN_MARKERS
 });
 assert.ok(selected.keep.has(2), 'retain the newest comment from worker-a');
 assert.ok(selected.keep.has(7), 'retain the second-newest comment from worker-a');
@@ -86,6 +87,22 @@ const globalLimit = retention.selectRetentionSet(singleAuthorHistory, {
 assert.equal(globalLimit.keep.size, 12);
 assert.equal(globalLimit.deleteCandidates.length, 8);
 
+// Task-thread pin markers no longer exempt old status updates from retention.
+const markedTaskHistory = singleAuthorHistory.map((row, index) => ({
+  ...row,
+  body: index === 0 ? '<!-- veyra-dispatch-keep --> old status update' : row.body
+}));
+const taskThreadRetention = retention.selectRetentionSet(markedTaskHistory, {
+  keepLatest: 12, keepPerAuthor: 3
+});
+assert.ok(taskThreadRetention.deleteCandidates.some(row => row.id === 100),
+  'a legacy keep marker on a task-thread comment does not defeat retention');
+const dispatchRetention = retention.selectRetentionSet(markedTaskHistory, {
+  keepLatest: 12, keepPerAuthor: 3, pinMarkers: retention.PIN_MARKERS
+});
+assert.ok(dispatchRetention.keep.has(100),
+  'the marked #492 dispatch snapshot remains eligible for explicit preservation');
+
 // Contributor fairness can exceed the global 12 when five authors each have
 // three recent comments: three per author takes precedence over that floor.
 const authorFairnessHistory = Array.from({ length: 15 }, (_, index) => ({
@@ -103,8 +120,8 @@ assert.equal(authorFairness.deleteCandidates.length, 0);
 assert.match(workflow, /schedule:/);
 const triggerBlock = workflow.split(/^on:\s*$/m)[1]?.split(/^[A-Za-z][A-Za-z0-9_-]*:/m)[0] || '';
 const triggerNames = [...triggerBlock.matchAll(/^  ([A-Za-z][A-Za-z0-9_-]*):/gm)].map(match => match[1]);
-assert.deepEqual(triggerNames, ['schedule'],
-  'comment retention permits exactly the scheduled trigger, not manual or push-driven cleanup');
+assert.deepEqual(triggerNames, ['schedule', 'workflow_dispatch'],
+  'comment retention permits scheduled and explicit operator cleanup only');
 assert.match(workflow, /cron:\s*'17 \* \* \* \*'/,
   'comment retention runs hourly at minute 17');
 assert.match(workflow, /issues: write/);
@@ -113,8 +130,12 @@ assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_LATEST:\s*'12'/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'3'/);
 assert.doesNotMatch(workflow, /VEYRA_COMMENT_RETENTION_RECENT_HOURS/,
   'the old 24-hour exception is removed');
-assert.doesNotMatch(workflow, /workflow_dispatch:/,
-  'retention is scheduled; it does not create another manual dispatch entry point');
+assert.match(workflow, /workflow_dispatch:/,
+  'operators can run the bounded cleanup immediately after a policy change');
+assert.doesNotMatch(workflow, /push:|pull_request:/,
+  'ordinary code pushes and PRs never trigger destructive comment cleanup');
+assert.ok(source.includes('pinMarkers: issueNumber === 492 ? PIN_MARKERS : []'),
+  'only the maintained dispatch snapshot is marker-pinned');
 assert.ok(source.includes("const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber"),
   'comment pagination is restricted to the fixed active-thread allowlist');
 assert.ok(source.includes("'/repos/' + REPOSITORY + '/issues/' + issueNumber"),
@@ -126,4 +147,4 @@ assert.ok(source.includes("const url = config.apiUrl + '/repos/' + REPOSITORY + 
 assert.match(source, /RETENTION_ISSUE_NUMBERS/);
 assert.match(source, /issuecomment-\(\\d\+\)/);
 
-console.log('Active issue comment retention contract passed: preserve latest 12 overall, latest 3 per author, linked, pinned, unknown and undated comments; prune other eligible comments on canonical work threads.');
+console.log('Active issue comment retention contract passed: preserve latest 12 overall, latest 3 per author, body-linked evidence, the marked #492 snapshot, unknown and undated comments; prune superseded task-thread updates.');
