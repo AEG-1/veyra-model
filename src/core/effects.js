@@ -491,6 +491,22 @@ function cloneAegisProtectionLinks(ledger) {
   return clones;
 }
 
+function aegisProtectionLinksMatch(left, right) {
+  if (left === right) return true;
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index], b = right[index];
+    if (!a || !b
+        || a.protectorId !== b.protectorId
+        || a.actionsRemaining !== b.actionsRemaining
+        || a.sacredOathExtended !== b.sacredOathExtended
+        || Object.prototype.hasOwnProperty.call(a, 'source')
+          !== Object.prototype.hasOwnProperty.call(b, 'source')
+        || a.source !== b.source) return false;
+  }
+  return true;
+}
+
 function prepareAegisProtectionStateWrite(recipient, links) {
   const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
   if (!descriptor) {
@@ -498,21 +514,54 @@ function prepareAegisProtectionStateWrite(recipient, links) {
       throw aegisProtectionStateError(recipient, null,
         'aegisProtections cannot be safely replaced on this combatant');
     }
-    return () => Object.defineProperty(recipient, 'aegisProtections', {
-      value: links, enumerable: true, configurable: true, writable: true
-    });
-  }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+  } else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
       || (descriptor.writable !== true && descriptor.configurable !== true)) {
     throw aegisProtectionStateError(recipient, null,
       'aegisProtections must be replaceable before its lifecycle can advance');
   }
-  if (descriptor.configurable) {
-    return () => Object.defineProperty(recipient, 'aegisProtections', {
+
+  const originalLedger = descriptor ? descriptor.value : undefined;
+  const originalLinks = originalLedger == null
+    ? originalLedger : cloneAegisProtectionLinks(validateAegisProtectionState(recipient));
+  function validateUnchangedDestination() {
+    const current = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+    if (!descriptor) {
+      if (current || 'aegisProtections' in recipient || !Object.isExtensible(recipient)) {
+        throw aegisProtectionStateError(recipient, null,
+          'aegisProtections destination changed after batch preparation');
+      }
+      return;
+    }
+    if (!current || !Object.prototype.hasOwnProperty.call(current, 'value')
+        || current.value !== originalLedger
+        || current.enumerable !== descriptor.enumerable
+        || current.configurable !== descriptor.configurable
+        || current.writable !== descriptor.writable) {
+      throw aegisProtectionStateError(recipient, null,
+        'aegisProtections destination changed after batch preparation');
+    }
+    const currentLedger = validateAegisProtectionState(recipient);
+    const currentLinks = currentLedger == null
+      ? currentLedger : cloneAegisProtectionLinks(currentLedger);
+    if (!aegisProtectionLinksMatch(originalLinks, currentLinks)) {
+      throw aegisProtectionStateError(recipient, null,
+        'aegisProtections ledger changed after batch preparation');
+    }
+  }
+
+  let write;
+  if (!descriptor) {
+    write = () => Object.defineProperty(recipient, 'aegisProtections', {
+      value: links, enumerable: true, configurable: true, writable: true
+    });
+  } else if (descriptor.configurable) {
+    write = () => Object.defineProperty(recipient, 'aegisProtections', {
       value: links, enumerable: descriptor.enumerable, configurable: true, writable: true
     });
+  } else {
+    write = () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
   }
-  return () => Object.defineProperty(recipient, 'aegisProtections', { value: links });
+  return { validate: validateUnchangedDestination, write };
 }
 
 /** Apply or refresh exactly one protector→recipient relation. */
@@ -635,7 +684,12 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
         error.code = 'STRATEGY_AEGIS_BATCH_ALREADY_COMMITTED';
         throw error;
       }
-      for (const row of staged) row.write();
+      // Revalidate every original recipient ledger/destination immediately
+      // before the first write. A caller cannot mutate a later destination
+      // between prepare and commit and turn a validated batch into a partial
+      // cross-recipient update.
+      for (const row of staged) row.write.validate();
+      for (const row of staged) row.write.write();
       committed = true;
       return staged.map(row => ({ ...row.result }));
     }
