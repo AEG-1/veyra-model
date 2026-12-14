@@ -162,9 +162,9 @@ for (const row of unknownTriggerCases) {
     item === 'Keraunion estimate-only'),
   'native transition must preserve the Engine trigger label in decision uncertainty');
   assert.ok(result.uncertainty.some(item =>
-    item.includes('Keraunion estimate-only')
+    item.includes('keraunion_thunder_chain')
     && item.includes('trigger_eligibility_unknown_no_sample')),
-  'native transition must preserve the explicit non-sampled disposition');
+  'native transition must preserve the explicit non-sampled disposition keyed by effect');
   assert.equal(result.events[0].procResults[0].recipientId, null);
 }
 
