@@ -354,7 +354,7 @@ function validateCandidateContinuationModelSelection(selection, split, trainerOp
     'drawExcludedRowCount', 'sourceMatchClusterCount', 'sourceMatchClusterIds',
     'decisiveSourceMatchClusterCount', 'decisiveSourceMatchClusterIds',
     'outcomeCounts', 'candidateScores', 'selectedCandidateId',
-    'selectedTrainerOptions', 'selectedLogLoss', 'tieBreak'
+    'selectedTrainerOptions', 'selectedLogLoss', 'selectedCoefficientsSha256', 'tieBreak'
   ], 'candidateContinuationModelSelection');
   const expectedCandidateSet = modelSelectionCandidateSet();
   const expectedPolicyIdentity = modelSelectionPolicyIdentity();
@@ -437,6 +437,25 @@ function validateCandidateContinuationModelSelection(selection, split, trainerOp
   }
 }
 
+
+/**
+ * Keep the final model coefficient vector cryptographically tied to the
+ * candidate selected by the held-out source-match partition.
+ */
+function validateSelectedCandidateCoefficients(selection, coefficients) {
+  if (!isRecord(selection) || !Array.isArray(coefficients)
+      || coefficients.length < 2 || coefficients.some(value => !Number.isFinite(value))) {
+    fail('selected continuation coefficients are malformed',
+      'WPR_CONTINUATION_MODEL_SELECTION_COEFFICIENTS_INVALID');
+  }
+  const expected = digest(selection.selectedCoefficientsSha256,
+    'modelSelection.selectedCoefficientsSha256');
+  if (sha(coefficients) !== expected) {
+    fail('continuation model coefficients do not match the selected training fit',
+      'WPR_CONTINUATION_MODEL_SELECTION_COEFFICIENTS_MISMATCH');
+  }
+  return true;
+}
 const MODEL_FIELDS = Object.freeze([
   'schema', 'version', 'target', 'labelSource', 'drawTreatment',
   'status', 'scoringAvailable', 'calibrationStatus',
@@ -555,6 +574,7 @@ function validateCandidateContinuationWprModel(model) {
   }
   validateTrainerOptions(model.trainerOptions);
   validateCandidateContinuationModelSelection(model.modelSelection, split, model.trainerOptions);
+  validateSelectedCandidateCoefficients(model.modelSelection, model.coefficients);
   const modelCore = { ...model };
   delete modelCore.modelSha256;
   if (digest(model.modelSha256, 'modelSha256') !== sha(modelCore)) {
@@ -679,6 +699,7 @@ function fitCandidateContinuationWprModel({
     selectedCandidateId: selection.selectedCandidateId,
     selectedTrainerOptions: selection.selectedTrainerOptions,
     selectedLogLoss: selection.selectedLogLoss,
+    selectedCoefficientsSha256: sha(selectedFit.coefficients),
     tieBreak: MODEL_SELECTION_TIE_BREAK
   };
   const base = domain.basePopulation.contract;
@@ -749,6 +770,7 @@ module.exports = Object.freeze({
   MODEL_TARGET,
   fitWeightedBinaryLogistic,
   selectCandidateContinuationTrainer,
+  validateSelectedCandidateCoefficients,
   fitCandidateContinuationWprModel,
   validateCandidateContinuationWprModel
 });

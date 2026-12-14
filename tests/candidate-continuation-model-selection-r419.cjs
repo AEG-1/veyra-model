@@ -44,6 +44,21 @@ const candidateFits = [
   }
 ];
 
+
+const selectedCoefficients = [0.75, -0.25, 0.125];
+const coefficientBinding = {
+  selectedCoefficientsSha256: Learning.digest(selectedCoefficients)
+};
+assert.equal(ContinuationModel.validateSelectedCandidateCoefficients(
+  coefficientBinding, selectedCoefficients), true);
+assert.throws(() => ContinuationModel.validateSelectedCandidateCoefficients(
+  coefficientBinding, [0.75, -0.25, 0.126]),
+error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_COEFFICIENTS_MISMATCH',
+'model coefficients must remain bound to the selected training fit');
+assert.throws(() => ContinuationModel.validateSelectedCandidateCoefficients(
+  { selectedCoefficientsSha256: 'not-a-digest' }, selectedCoefficients),
+error => error.code === 'WPR_CONTINUATION_MODEL_INVALID');
+
 const selected = ContinuationModel.selectCandidateContinuationTrainer({
   candidateFits,
   selectionRows: rows,
