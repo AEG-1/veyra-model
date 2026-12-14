@@ -335,12 +335,20 @@ function makePayload(formula, kind = 'attack') {
       if (tracked.includes(property)) {
         descriptorReads[property] = (descriptorReads[property] || 0) + 1;
       }
+      if (property === 'key') {
+        // Key is deliberately last in the capture order. This successful trap
+        // mutates fields only after their descriptors have already been read.
+        target.hp = 777;
+        target.tokens = 11;
+        target.tokens_max = 90;
+        target.attack_core_effective = 777;
+        target.effects[0].turns = 8;
+      }
       return Reflect.getOwnPropertyDescriptor(target, property);
     },
     getPrototypeOf(target) {
       prototypeReads += 1;
-      // This is a permitted hostile re-entrant mutation. All own descriptors
-      // were already captured; emitted state must remain on the pre-mutation row.
+      // Prototype inspection occurs after the complete own-descriptor pass.
       target.key = 'mutated-actor';
       target.hp = 999;
       target.tokens = 12;
