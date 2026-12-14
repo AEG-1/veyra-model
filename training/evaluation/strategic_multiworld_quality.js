@@ -442,20 +442,25 @@ function evaluateStrategicMultiWorldQuality({
   }
 
   // Reconstruct the planner's robust candidate ordering from the exact cells.
+  // Rank each cell once. Re-sorting the same candidate vector for every
+  // candidate would turn a linear-after-sort quality pass into O(C^2 log C)
+  // work for each world-policy cell.
+  const perCellRankData = cells.map(cell => {
+    const values = cell.outcomes.map(row => row.utility);
+    return { values, ranks: rankUtilities(values).ranks, bestUtility: Math.max(...values) };
+  });
   const aggregate = Array.from({ length: candidateCount }, (_, candidateIndex) => {
     let worstCaseUtility = Infinity;
     let bestCaseUtility = -Infinity;
     let worstCaseRegret = -Infinity;
     let bestRank = Infinity;
     let worstRank = -Infinity;
-    for (const cell of cells) {
-      const values = cell.outcomes.map(row => row.utility);
-      const rank = rankUtilities(values).ranks[candidateIndex];
-      const utility = values[candidateIndex];
-      const best = Math.max(...values);
+    for (const cellData of perCellRankData) {
+      const utility = cellData.values[candidateIndex];
+      const rank = cellData.ranks[candidateIndex];
       worstCaseUtility = Math.min(worstCaseUtility, utility);
       bestCaseUtility = Math.max(bestCaseUtility, utility);
-      worstCaseRegret = Math.max(worstCaseRegret, best - utility);
+      worstCaseRegret = Math.max(worstCaseRegret, cellData.bestUtility - utility);
       bestRank = Math.min(bestRank, rank);
       worstRank = Math.max(worstRank, rank);
     }
@@ -578,6 +583,7 @@ function evaluateStrategicMultiWorldQuality({
   const selectedRiskScores = [];
   let selectedCriticalFailureCount = 0;
   let selectedCriticalFailureShare = null;
+  let uninformativeReferenceUtilityCellCount = 0;
   const selectedCandidateHandle = expectedChosen;
   for (const cell of cells) {
     const referenceCell = referenceCellsByKey.get(cell.cellKey);
@@ -596,6 +602,7 @@ function evaluateStrategicMultiWorldQuality({
         worstReference = Math.min(worstReference, value);
       }
       const span = bestReference - worstReference;
+      if (span === 0) uninformativeReferenceUtilityCellCount += 1;
       const referenceUtility = referenceUtilities[selectedIndex];
       chosenRegret = span === 0 ? 0 : (bestReference - referenceUtility) / span;
       const selectedReference = referenceCell.candidateReferences[selectedIndex];
@@ -660,7 +667,7 @@ function evaluateStrategicMultiWorldQuality({
       candidateHandle: selectedCandidateHandle,
       normalizedRegret: summarize(normalizedRegrets),
       uninformativeReferenceUtilityCells: selectedCandidateHandle === null ? 0
-        : perCell.filter(row => row.selectedCandidateNormalizedRegret === 0).length,
+        : uninformativeReferenceUtilityCellCount,
       tacticalRisk: selectedCandidateHandle === null ? null : {
         scoreMeaning: 'bounded_reference_severity_not_probability',
         meanAcrossEnumeratedCells: selectedRiskScores.reduce((sum, value) => sum + value, 0) / selectedRiskScores.length,
