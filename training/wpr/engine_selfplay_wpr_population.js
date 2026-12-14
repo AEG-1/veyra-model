@@ -13,7 +13,8 @@
         || typeof Pipeline?.validateWprCalibrationArtifact !== 'function'
         || typeof EngineSimulatorIdentity?.validateSimulatorIdentity !== 'function'
         || typeof EngineSimulatorIdentity?.sameSimulatorIdentity !== 'function'
-        || typeof CandidateContinuationTrainingRows?.validateCandidateContinuationTrainingRowIdentity !== 'function') {
+        || typeof CandidateContinuationTrainingRows?.validateCandidateContinuationTrainingRowIdentity !== 'function'
+        || typeof CandidateContinuationTrainingRows?.createCandidateContinuationTrainingRow !== 'function') {
       throw new TypeError('R419 requires the canonical engine self-play WPR learner');
     }
   
@@ -2199,6 +2200,57 @@
       return Object.freeze({ contract: normalized, sha256: canonicalSha(normalized), basePopulation: base });
     }
 
+
+    // Training-only ingestion path: callers provide original same-process R824
+    // receipt objects and their full expected bindings. The adapter creates
+    // each immutable row; no serialized or caller-authored row can cross this
+    // boundary. It intentionally does not fit or calibrate a continuation model.
+    function createCandidateContinuationTrainingRows({
+      receiptEntries,
+      receiptValidator,
+      populationContract,
+      featureProvider,
+      featureProviderIdentity,
+      featureProviderIdentitySha256,
+      featureNames
+    } = {}) {
+      if (!Array.isArray(receiptEntries) || receiptEntries.length === 0) {
+        fail('candidate-continuation R824 receipt entries are required',
+          'WPR_CONTINUATION_RECEIPT_ENTRIES_REQUIRED');
+      }
+      const rows = receiptEntries.map((entry, index) => {
+        const label = 'candidateContinuationReceiptEntries[' + index + ']';
+        continuationExactFields(entry, ['receipt', 'expectedBindings'], label);
+        return CandidateContinuationTrainingRows.createCandidateContinuationTrainingRow({
+          receipt: entry.receipt,
+          expectedBindings: entry.expectedBindings,
+          receiptValidator,
+          populationContract,
+          featureProvider,
+          featureProviderIdentity,
+          featureProviderIdentitySha256,
+          featureNames
+        });
+      });
+      return Object.freeze(rows.slice());
+    }
+
+    function prepareCandidateContinuationWprTrainingCohort(input = {}) {
+      const rows = createCandidateContinuationTrainingRows(input);
+      const cohort = validateCandidateContinuationTrainingRows(rows, input.populationContract);
+      return Object.freeze({
+        schema: 'veyra.wpr.candidate_continuation_training_cohort.r419.v1',
+        target: CANDIDATE_CONTINUATION_TARGET,
+        status: 'authenticated_continuation_training_cohort_validated',
+        rows,
+        cohort,
+        trainingEligible: cohort.trainingEligible,
+        modelStatus: 'unavailable_no_dedicated_continuation_trainer_or_calibration',
+        calibrationStatus: 'unavailable',
+        scoringAvailable: false
+      });
+    }
+
     function validateCandidateContinuationTrainingRows(rows, populationContract, {
       allowSyntheticFixtures = false
     } = {}) {
@@ -2497,7 +2549,9 @@
       CANDIDATE_CONTINUATION_ROW_SCHEMA,
       CANDIDATE_CONTINUATION_TARGET,
       validateCandidateContinuationPopulationContract,
-      validateCandidateContinuationTrainingRows
+      createCandidateContinuationTrainingRows,
+      validateCandidateContinuationTrainingRows,
+      prepareCandidateContinuationWprTrainingCohort
     });
   };
     module.exports = createWprPopulationGate(

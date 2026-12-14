@@ -7,6 +7,7 @@ global.nativeRequire = require;
 
 const assert = require('node:assert/strict');
 const ContinuationRows = global.__require('training/wpr/candidate_continuation_training_rows.js');
+const R419Population = global.__require('training/wpr/engine_selfplay_wpr_population.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
@@ -361,12 +362,14 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_TERMINAL_OUTCOME_INVALID',
 'WPR independently rejects an outcome class inconsistent with the receipt-bound root side/winner tuple');
 
-assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
-  receipt: wprContinuationEntry.outcome.continuationReceipt,
-  expectedBindings: wprExpectedBindings,
+assert.equal(typeof R419Population.createCandidateContinuationTrainingRows, 'function');
+assert.equal(typeof R419Population.prepareCandidateContinuationWprTrainingCohort, 'function');
+assert.throws(() => R419Population.createCandidateContinuationTrainingRows({
+  receiptEntries: [{ receipt: wprContinuationEntry.outcome.continuationReceipt,
+    expectedBindings: wprExpectedBindings }],
   receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
-'authentic R824 v2 receipts carry a digest-bound terminal label, but synthetic fixtures still cannot create supervised WPR rows');
+'R419 training population intake routes original R824 v2 receipts through the private adapter and rejects synthetic fixtures before row creation');
 assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
