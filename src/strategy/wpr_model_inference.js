@@ -138,6 +138,7 @@ function immutableSnapshot(value) {
 // Feature vectors prepared from an exact, validated provider implementation
 // are immutable and may be shared across the policy-bound WPR models.
 const PREPARED_WPR_FEATURE_VECTORS = new WeakSet();
+const VALIDATED_WPR_NUMERIC_FEATURE_VECTORS = new WeakSet();
 function exactKeys(value, expected, label) {
   if (!isRecord(value) || Object.keys(value).sort().join('|') !== expected.slice().sort().join('|')) {
     fail(label + ' must contain exactly: ' + expected.join(', '), 'WPR_RUNTIME_SCHEMA_INVALID');
@@ -857,19 +858,22 @@ function finiteVector(features, featureNames) {
   if (!same(keys, featureNames.slice().sort())) {
     fail('WPR runtime feature names differ from the exact trained schema', 'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
   }
-  const vector = featureNames.map(name => {
+  const vector = Object.freeze(featureNames.map(name => {
     const value = features[name];
     if (typeof value !== 'number' || !Number.isFinite(value)) {
       fail('WPR feature ' + name + ' must be finite', 'WPR_RUNTIME_FEATURE_INVALID');
     }
     return value;
-  });
+  }));
+  // The private brand proves exact-schema finite validation already ran.
+  // Prepared policy-cell scoring can therefore avoid rescanning the same vector.
+  VALIDATED_WPR_NUMERIC_FEATURE_VECTORS.add(vector);
   return vector;
 }
 function predictWprRawFromVector(model, vector, prevalidatedIdentity = null) {
   const identity = prevalidatedIdentity || validateWprModel(model);
-  if (!Array.isArray(vector) || vector.length !== identity.featureNames.length
-      || vector.some(value => typeof value !== 'number' || !Number.isFinite(value))) {
+  if (!Array.isArray(vector) || !VALIDATED_WPR_NUMERIC_FEATURE_VECTORS.has(vector)
+      || vector.length !== identity.featureNames.length) {
     fail('prepared WPR numeric feature vector does not match the exact trained schema',
       'WPR_RUNTIME_FEATURE_SCHEMA_MISMATCH');
   }
@@ -1023,7 +1027,7 @@ function createPopulationBoundWprEvaluator({
     // immutable world observation. A world-policy session may reuse this
     // schema-bound vector across every calibrated opponent-policy model.
     const featureNames = verified.modelIdentity.featureNames;
-    const vector = Object.freeze(finiteVector(features, featureNames));
+    const vector = finiteVector(features, featureNames);
     const prepared = Object.freeze({
       observation: safeObservation,
       features,
