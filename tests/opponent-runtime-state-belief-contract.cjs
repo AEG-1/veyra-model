@@ -169,6 +169,23 @@ function makeBelief(source, options = {}) {
   });
 }
 
+function makeBeliefWithoutR244SkillInventory(source) {
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  return buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      actorId: 'game-client:ally:1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding'
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+}
+
 {
   const source = payload();
   const before = structuredClone(source);
@@ -1183,7 +1200,7 @@ function makeBelief(source, options = {}) {
   malformedSource.teams.enemy.players_by_num['1'].effects = [
     { key: 'poison', turns: 2 }, malformedAccessorEffect
   ];
-  const malformedBelief = makeBelief(malformedSource);
+  const malformedBelief = makeBeliefWithoutR244SkillInventory(malformedSource);
   const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
   assert.equal(malformedMemberGetterCalls, 0, 'R244/R246 projections must not execute effect member accessors');
   assert.equal(malformedEffects.knownness, 'nonempty_array_with_malformed_members');
@@ -1217,7 +1234,7 @@ function makeBelief(source, options = {}) {
     }
   });
   accessorSource.teams.enemy.players_by_num['1'].effects = accessorEffects;
-  const accessorBelief = makeBelief(accessorSource);
+  const accessorBelief = makeBeliefWithoutR244SkillInventory(accessorSource);
   const accessorProjection = accessorBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
   assert.equal(effectGetterCalls, 0,
     'effect iterator and member accessors must not execute during model projection');
