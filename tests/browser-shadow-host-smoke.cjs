@@ -887,7 +887,6 @@ async function main() {
       };
     },
     createGameClientAutoPlayer(options) {
-      diagnosticOnResult=options.onResult;
       return {
         start() {
           void options.transport.readBattleState(7001, 12).catch(options.onError);
@@ -1055,6 +1054,7 @@ async function main() {
       };
     },
     createGameClientAutoPlayer(options) {
+      diagnosticOnResult=options.onResult;
       return {
         start() {
           void (async()=>{
