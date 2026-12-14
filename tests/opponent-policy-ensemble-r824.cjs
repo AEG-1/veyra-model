@@ -48,6 +48,7 @@ function makeUnit(id, side, hp, marker) {
     attackCore: 1000,
     attackEquipment: 0,
     petAttackContribution: 0,
+    armorPenBuff: 0,
     defenseCore: 5,
     defenseEquipment: 0,
     petDefenseContribution: 0,
