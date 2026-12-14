@@ -54,7 +54,6 @@ function makeUnit(id, side, hp, marker) {
     petDefenseRaw: 0
   });
   unit.position = 1;
-  unit.marker = marker;
   return unit;
 }
 
