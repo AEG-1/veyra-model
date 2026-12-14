@@ -1618,6 +1618,76 @@ function resolveRuntimeSkillInventory(actor, actorId, context, classKitSkillName
         'R244 source inventory match/turn/log/actor/side must match the exact Native decision root',
         { mismatchedFields: mismatched });
     }
+
+    // Transport captures this R420 binding from the normalized response before
+    // invoking the page-owned native-input callback. The callback receives the
+    // raw payload and may mutate it in place while preserving its WeakMap object
+    // identity. Therefore the later R244 inventory must match the entire
+    // pre-callback descriptor sequence, not merely the selected skill or the
+    // same-response object token. This rejects silent omission/reordering of
+    // unselected skills before an incomplete inventory can be marked complete.
+    const suppliedBinding = context.currentViewerSkillDescriptorBinding;
+    if (suppliedBinding == null) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISSING',
+        'R244 Native inventory requires the pre-callback current-viewer descriptor binding');
+    }
+    const descriptorBinding = snapshotRuntimeSkillInventoryDataGraph(
+      suppliedBinding, 'context.currentViewerSkillDescriptorBinding');
+    if (!descriptorBinding || descriptorBinding.schema
+        !== 'veyra.current_viewer_skill_descriptor_binding.r420.v1'
+        || !descriptorBinding.identity || typeof descriptorBinding.identity !== 'object'
+        || Array.isArray(descriptorBinding.identity)
+        || !Array.isArray(descriptorBinding.skills)) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_INVALID',
+        'pre-callback current-viewer descriptor binding must use the exact R420 schema');
+    }
+    const bindingIdentity = descriptorBinding.identity;
+    const identityMismatches = [
+      ['matchId', bindingIdentity.matchId, String(sourceObservation.matchId)],
+      ['lastLogId', bindingIdentity.lastLogId, sourceObservation.lastLogId],
+      ['turnNo', bindingIdentity.turnNo, sourceObservation.turnNo],
+      ['actorBattleKey', bindingIdentity.actorBattleKey, sourceObservation.actorUnitKey],
+      ['viewerUserId', bindingIdentity.viewerUserId, String(context.gameClientActorUserId ?? '')],
+      ['viewerSide', bindingIdentity.viewerSide, sourceObservation.actorSide],
+      ['pageUserId', bindingIdentity.pageUserId, String(context.gameClientPageUserId ?? '')],
+      ['pageUserIdType', bindingIdentity.pageUserIdType, typeof context.gameClientPageUserId]
+    ].filter(([, expected, actual]) => expected !== actual)
+      .map(([field]) => field);
+    if (identityMismatches.length) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_IDENTITY_MISMATCH',
+        'pre-callback R420 inventory binding must match the same R244 viewer/turn identity',
+        { mismatchedFields: identityMismatches });
+    }
+
+    const bindingRows = descriptorBinding.skills;
+    const sourceRows = sourceObservation.skills;
+    const descriptorMismatches = [];
+    if (bindingRows.length !== sourceRows.length) {
+      descriptorMismatches.push('skills.length');
+    }
+    const comparedLength = Math.min(bindingRows.length, sourceRows.length);
+    for (let index = 0; index < comparedLength; index += 1) {
+      const bound = bindingRows[index];
+      const observed = sourceRows[index];
+      if (!bound || typeof bound !== 'object' || Array.isArray(bound)
+          || !observed || typeof observed !== 'object' || Array.isArray(observed)) {
+        descriptorMismatches.push('skills[' + index + '].record');
+        continue;
+      }
+      for (const field of ['id', 'name', 'targetType', 'tokenCost', 'resourceCost', 'requiresFullResource']) {
+        if (bound[field] !== observed[field]) {
+          descriptorMismatches.push('skills[' + index + '].' + field);
+        }
+      }
+      if (JSON.stringify(bound.descriptorMetadata) !== JSON.stringify(observed.descriptorMetadata)) {
+        descriptorMismatches.push('skills[' + index + '].descriptorMetadata');
+      }
+    }
+    if (descriptorMismatches.length) {
+      fail('STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISMATCH',
+        'post-callback R244 inventory must exactly match every pre-callback current-viewer skill descriptor',
+        { mismatchedFields: descriptorMismatches });
+    }
   }
   const inventoryEvidence = {
     complete: true,

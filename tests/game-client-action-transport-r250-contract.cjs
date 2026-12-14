@@ -8052,6 +8052,63 @@ async function main() {
     }, 'descriptor mismatch must stop before scoring and transport');
   }
 
+  // A same-object payload mutation may preserve the WeakMap response
+  // identity while silently removing an unselected skill. The pre-callback
+  // R420 inventory binding must authenticate the entire descriptor sequence,
+  // not just a skill selected later by the R420 resolver.
+  {
+    const fixture = currentGetReviveCase({}, [2], payload => {
+      payload.me.skills.push({
+        id: 'live-heal-inventory-boundary',
+        name: 'Heal',
+        type: 'heal',
+        target: 'ally_alive',
+        cost: 10,
+        resource_cost: 0,
+        requires_full_resource: 0
+      });
+    });
+    const payload = structuredClone(fixture.payload);
+    assert.deepEqual(payload.me.skills.map(skill => skill.name), ['Revive', 'Heal']);
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        // Leave the selected Revive descriptor unchanged; remove only an
+        // unselected, source-observed skill while retaining the same payload
+        // object and its WeakMap response identity.
+        payload.me.skills.splice(1, 1);
+        return fixture.bridge;
+      },
+      legalActionsProvider(...args) {
+        counters.legalActionsProvider += 1;
+        assert.strictEqual(args[2].gameClientState, payload);
+        return fixture.provider(...args);
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the read-only / shadow-only boundary must prevent submission');
+        }
+      }
+    }), error => error && error.code === 'STRATEGY_R244_SKILL_INVENTORY_DESCRIPTOR_BINDING_MISMATCH',
+    'removing an unselected descriptor after pre-callback capture must invalidate the complete inventory');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'the full inventory mismatch must stop before strategy scoring and transport');
+  }
+
   // Event-only R246 extraction must not re-read the display roster after
   // R244/R245 have already consumed their own conditional own-data snapshot.
   // In particular, role is an R246 display field but an unused R245 fallback
