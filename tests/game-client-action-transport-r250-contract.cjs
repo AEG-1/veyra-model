@@ -3022,18 +3022,31 @@ async function main() {
     skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride
   } = {}) {
     const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
+      const effectiveAliveSourceState = aliveSourceState || (alive ? 'boolean_true' : 'boolean_false');
       const unit = {
         id, side, alive,
         sourceFieldStates: {
           hp: hpState,
-          alive: aliveSourceState || (alive ? 'boolean_true' : 'boolean_false')
+          alive: effectiveAliveSourceState
         }
       };
       if (hpState !== 'absent') {
         unit.hp = hpState === 'null' ? null : hpState === 'undefined' ? undefined : hp;
       }
       const liveHp = ['absent', 'null', 'undefined'].includes(hpState) ? null : hp;
-      return { native: unit, live: { key, side, alive, hp: liveHp } };
+      // This fixture's normalizer stub returns response-derived rows directly.
+      // Mirror the private R244 sidecar reader's output for those rows; do not
+      // rely on the Engine roster's sourceFieldStates as the provider evidence.
+      const trustedStates = Object.freeze(Object.assign(Object.create(null), {
+        hp: hpState,
+        alive: effectiveAliveSourceState,
+        hp_max: 'number_positive',
+        shield: 'number_zero'
+      }));
+      return {
+        native: unit,
+        live: { key, side, alive, hp: liveHp, sourceFieldStates: trustedStates }
+      };
     };
     const targetType = targetTypeOverride !== undefined ? targetTypeOverride
       : skillKind === 'heal' ? 'self' : skillKind === 'revive' ? 'ally_dead' : 'enemy';
