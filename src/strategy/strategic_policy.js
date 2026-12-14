@@ -1890,8 +1890,9 @@ function buildStrategicMoveDecisionPointIdentity({ state, actorId, legalActions,
 function loadStrategicR824ReceiptIssuer() {
   try {
     const issuer = __require('src/strategy/opponent_policy_ensemble.js');
-    if (!issuer || typeof issuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
-      throw new Error('R824 continuation receipt validator export is unavailable');
+    if (!issuer || typeof issuer.validateSimulatorCreatedContinuationReceipt !== 'function'
+        || typeof issuer.isSimulatorCreatedContinuationReceipt !== 'function') {
+      throw new Error('R824 continuation receipt capability exports are unavailable');
     }
     return issuer;
   } catch (cause) {
@@ -1902,8 +1903,142 @@ function loadStrategicR824ReceiptIssuer() {
   }
 }
 
+function validateStrategicR824ProducerDiagnostics(diagnostics, decisionPointIdentity) {
+  const label = 'multiWorldEvaluation.diagnostics';
+  strategicExactKeys(diagnostics, [
+    'simulatorIdentity', 'rolloutConfiguration', 'rolloutConfigurationSha256',
+    'utilityEvaluatorIdentity', 'legalActionProviderIdentity', 'beliefProviderIdentity',
+    'worldProvenance', 'performance', 'cells'
+  ], label);
+  const simulatorIdentity = strategicIdentity(diagnostics.simulatorIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'], label + '.simulatorIdentity');
+  const utilityEvaluatorIdentity = strategicIdentity(diagnostics.utilityEvaluatorIdentity,
+    ['id', 'version', 'configSha256'], label + '.utilityEvaluatorIdentity');
+  const beliefProviderIdentity = strategicIdentity(diagnostics.beliefProviderIdentity,
+    ['id', 'version', 'configSha256', 'sourceSha256'], label + '.beliefProviderIdentity');
+  strategicIdentity(diagnostics.legalActionProviderIdentity,
+    ['id', 'version', 'configSha256'], label + '.legalActionProviderIdentity');
+  if (!diagnostics.rolloutConfiguration || typeof diagnostics.rolloutConfiguration !== 'object'
+      || Array.isArray(diagnostics.rolloutConfiguration)) {
+    throw new TypeError(label + '.rolloutConfiguration must be the exact producer configuration object');
+  }
+  const rolloutConfigurationSha256 = strategicDigest(
+    diagnostics.rolloutConfigurationSha256, label + '.rolloutConfigurationSha256'
+  );
+  const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
+  if (R173.hashJson(diagnostics.rolloutConfiguration) !== rolloutConfigurationSha256) {
+    throw new Error(label + ' rollout configuration digest does not match the producer configuration');
+  }
+  if (!Array.isArray(diagnostics.worldProvenance)
+      || diagnostics.worldProvenance.length < 2
+      || diagnostics.worldProvenance.length > 32
+      || !diagnostics.performance || typeof diagnostics.performance !== 'object'
+      || Array.isArray(diagnostics.performance)
+      || !Array.isArray(diagnostics.cells)) {
+    throw new TypeError(label + ' must retain world provenance and producer performance/cell diagnostics');
+  }
+  const worldProvenance = new Map();
+  for (let index = 0; index < diagnostics.worldProvenance.length; index += 1) {
+    const row = diagnostics.worldProvenance[index];
+    strategicExactKeys(row, [
+      'source', 'worldId', 'worldStateSha256', 'knownnessSha256',
+      'evidenceClass', 'evidenceRef', 'evidenceSha256', 'beliefProviderIdentity',
+      'decisionPointIdentity', 'decisionCursor', 'scenarioMaterializationIdentity',
+      'scenarioSha256', 'status'
+    ], label + '.worldProvenance[' + index + ']');
+    const worldId = strategicText(row.worldId, label + '.worldProvenance.worldId');
+    if (worldProvenance.has(worldId)) {
+      throw new Error(label + ' worldProvenance contains a duplicate source world');
+    }
+    const worldStateSha256 = strategicDigest(row.worldStateSha256,
+      label + '.worldProvenance.worldStateSha256');
+    const evidenceSha256 = strategicDigest(row.evidenceSha256,
+      label + '.worldProvenance.evidenceSha256');
+    if (!STRATEGIC_WORLD_EVIDENCE_CLASSES.has(row.evidenceClass)) {
+      throw new TypeError(label + '.worldProvenance.evidenceClass is unsupported');
+    }
+    const evidenceRef = strategicText(row.evidenceRef, label + '.worldProvenance.evidenceRef');
+    const knownnessSha256 = row.knownnessSha256 === null
+      ? null : strategicDigest(row.knownnessSha256, label + '.worldProvenance.knownnessSha256');
+    const provider = strategicIdentity(row.beliefProviderIdentity,
+      ['id', 'version', 'configSha256', 'sourceSha256'],
+      label + '.worldProvenance.beliefProviderIdentity');
+    const sourcePoint = row.decisionPointIdentity;
+    strategicExactKeys(sourcePoint, [
+      'schema', 'actorId', 'side', 'decisionCursor',
+      'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+    ], label + '.worldProvenance.decisionPointIdentity');
+    if (stableSerialize(sourcePoint) !== stableSerialize(decisionPointIdentity)
+        || stableSerialize(strategicDecisionCursor(row.decisionCursor,
+          label + '.worldProvenance.decisionCursor'))
+          !== stableSerialize(decisionPointIdentity.decisionCursor)) {
+      throw new Error(label + ' source world provenance does not bind the active root decision/cursor');
+    }
+    strategicDigest(row.scenarioSha256, label + '.worldProvenance.scenarioSha256');
+    if (row.source === 'synthetic_r173_test_scenario') {
+      if (row.status !== 'synthetic_test_only'
+          || row.knownnessSha256 !== null
+          || row.evidenceClass !== 'simulator_assumption'
+          || !evidenceRef.startsWith('fixture://')
+          || row.scenarioMaterializationIdentity !== null) {
+        throw new Error(label + ' synthetic world provenance must remain explicitly fixture-only without source knownness/materialization');
+      }
+    } else if (row.source === 'opponent_runtime_state_belief_r823') {
+      if (row.status !== 'source_world_materialized_for_r173' || knownnessSha256 === null) {
+        throw new Error(label + ' source-backed world provenance lacks an authenticated source-knownness/materialization status');
+      }
+      const materialization = row.scenarioMaterializationIdentity;
+      strategicExactKeys(materialization, [
+        'schema', 'id', 'version', 'configSha256', 'sourceSha256',
+        'matchId', 'worldId', 'inputWorldStateSha256', 'scenarioSha256'
+      ], label + '.worldProvenance.scenarioMaterializationIdentity');
+      if (materialization.schema !== 'veyra.opponent_runtime_state.engine_scenario_materialization.r824.v1'
+          || String(materialization.matchId).trim() === ''
+          || materialization.worldId !== worldId
+          || strategicDigest(materialization.inputWorldStateSha256,
+            label + '.worldProvenance.scenarioMaterializationIdentity.inputWorldStateSha256')
+            !== worldStateSha256
+          || strategicDigest(materialization.scenarioSha256,
+            label + '.worldProvenance.scenarioMaterializationIdentity.scenarioSha256')
+            !== row.scenarioSha256) {
+        throw new Error(label + ' scenario materialization identity is not bound to this source world');
+      }
+      strategicText(materialization.id, label + '.worldProvenance.scenarioMaterializationIdentity.id');
+      strategicText(materialization.version, label + '.worldProvenance.scenarioMaterializationIdentity.version');
+      strategicDigest(materialization.configSha256, label + '.worldProvenance.scenarioMaterializationIdentity.configSha256');
+      strategicDigest(materialization.sourceSha256, label + '.worldProvenance.scenarioMaterializationIdentity.sourceSha256');
+    } else {
+      throw new TypeError(label + '.worldProvenance source kind is unsupported');
+    }
+    if (strategicIdentityKey(provider) !== strategicIdentityKey(beliefProviderIdentity)) {
+      throw new Error(label + ' world belief provider differs from the producer-level provider identity');
+    }
+    worldProvenance.set(worldId, Object.freeze({
+      source: row.source,
+      worldId,
+      worldStateSha256,
+      knownnessSha256,
+      evidenceClass: row.evidenceClass,
+      evidenceRef,
+      evidenceSha256,
+      beliefProviderIdentity: Object.freeze(provider),
+      decisionPointIdentity: sourcePoint,
+      decisionCursor: row.decisionCursor,
+      scenarioMaterializationIdentity: row.scenarioMaterializationIdentity
+    }));
+  }
+  return Object.freeze({
+    simulatorIdentity: Object.freeze(simulatorIdentity),
+    utilityEvaluatorIdentity: Object.freeze(utilityEvaluatorIdentity),
+    beliefProviderIdentity: Object.freeze(beliefProviderIdentity),
+    rolloutConfiguration: diagnostics.rolloutConfiguration,
+    rolloutConfigurationSha256,
+    worldProvenance
+  });
+}
+
 function evaluateStrategicMoveAcrossPolicyWorlds({
-  evaluation, decisionPointIdentity, verifiedRootActions
+  evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions
 } = {}) {
   const isReceiptV3 = evaluation?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA;
   strategicExactKeys(evaluation,
@@ -1960,6 +2095,9 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     throw new TypeError('multiWorldEvaluation.worldCells must contain at least two evaluated cells');
   }
   let receiptCoverage = null;
+  const receiptContext = isReceiptV3
+    ? validateStrategicR824ProducerDiagnostics(producerDiagnostics, point)
+    : null;
   if (isReceiptV3) {
     strategicExactKeys(evaluation.continuationReceiptCoverage, [
       'expectedReceiptCount', 'scheduledReceiptCount', 'completedCellReceiptCount',
@@ -2058,6 +2196,25 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       ['id', 'version', 'configSha256', 'sourceSha256'], `worldCells[${index}].simulatorIdentity`);
     const evaluator = strategicIdentity(cell.utilityEvaluatorIdentity,
       ['id', 'version', 'configSha256'], `worldCells[${index}].utilityEvaluatorIdentity`);
+    let sourceWorldProvenance = null;
+    if (isReceiptV3) {
+      sourceWorldProvenance = receiptContext.worldProvenance.get(worldId);
+      if (!sourceWorldProvenance
+          || sourceWorldProvenance.worldStateSha256 !== worldStateSha256
+          || sourceWorldProvenance.knownnessSha256 !== knownnessSha256
+          || sourceWorldProvenance.evidenceClass !== cell.evidenceClass
+          || sourceWorldProvenance.evidenceRef !== evidenceRef
+          || sourceWorldProvenance.evidenceSha256 !== evidenceSha256
+          || strategicIdentityKey(sourceWorldProvenance.beliefProviderIdentity)
+            !== strategicIdentityKey(belief)) {
+        throw new Error(`worldCells[${index}] evidence/materialization provenance differs from the same R824 producer evaluation`);
+      }
+      if (strategicIdentityKey(receiptContext.simulatorIdentity) !== strategicIdentityKey(simulator)
+          || strategicIdentityKey(receiptContext.utilityEvaluatorIdentity) !== strategicIdentityKey(evaluator)
+          || strategicIdentityKey(receiptContext.beliefProviderIdentity) !== strategicIdentityKey(belief)) {
+        throw new Error(`worldCells[${index}] simulator/evaluator/belief identity differs from the producer evaluation diagnostics`);
+      }
+    }
     if (!Number.isSafeInteger(cell.horizonPlies) || cell.horizonPlies < 2 || cell.horizonPlies > 32) {
       throw new TypeError(`worldCells[${index}].horizonPlies must be an integer in [2,32]`);
     }
@@ -2142,12 +2299,45 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             throw new TypeError('R558 v3 receipt validation requires the exact caller-supplied ordered root candidate set');
           }
           const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
-          const rootActionExecutionKey = R173.counterfactualActionExecutionKey(
-            verifiedRootActions[candidateIndex]
-          );
+          const rootAction = verifiedRootActions[candidateIndex];
+          const rootActionExecutionKey = R173.counterfactualActionExecutionKey(rootAction);
+          const rootActionSha256 = R173.hashJson(rootAction);
           const receipt = outcome.continuationReceipt;
           const continuation = receipt.continuation;
-          if (!continuation || typeof continuation !== 'object'
+          const rootCandidate = receipt.rootCandidate;
+          const rootExecutionEvent = rootCandidate?.executionEvent;
+          const expectedSourceWorldIdentity = {
+            worldId,
+            worldStateSha256,
+            knownnessSha256,
+            evidenceClass: cell.evidenceClass,
+            evidenceRef,
+            evidenceSha256,
+            beliefProviderIdentity: belief,
+            scenarioMaterializationIdentity: sourceWorldProvenance.scenarioMaterializationIdentity
+          };
+          const rootActionSkill = typeof rootAction.skill === 'string'
+            ? rootAction.skill : rootAction.skill?.name;
+          if (!rootCandidate || !rootExecutionEvent
+              || R173.hashJson(rootCandidate.action) !== rootActionSha256
+              || rootCandidate.actionSha256 !== rootActionSha256
+              || rootCandidate.executionKey !== rootActionExecutionKey
+              || rootExecutionEvent.actorId !== point.actorId
+              || rootExecutionEvent.actionId !== String(rootAction.actionId)
+              || rootExecutionEvent.skill !== String(rootActionSkill)
+              || rootExecutionEvent.targetId !== (rootAction.targetId == null ? null : String(rootAction.targetId))
+              || !['attack_action', 'native_action'].includes(rootExecutionEvent.eventType)
+              || !/^[a-f0-9]{64}$/i.test(rootExecutionEvent.eventSha256 || '')
+              || receipt.syntheticOnly !== (sourceWorldProvenance.source === 'synthetic_r173_test_scenario')
+              || receipt.transferability !== 'same_process_capability_only'
+              || !Object.isFrozen(receipt)
+              || !Object.isFrozen(receipt.rootCandidate)
+              || !Object.isFrozen(receipt.sourceWorldIdentity)
+              || receipt.rolloutConfigurationSha256 !== receiptContext.rolloutConfigurationSha256
+              || R173.hashJson(receipt.rolloutConfiguration) !== receiptContext.rolloutConfigurationSha256
+              || stableSerialize(receipt.rolloutConfiguration)
+                !== stableSerialize(receiptContext.rolloutConfiguration)
+              || !continuation || typeof continuation !== 'object'
               || continuation.featureCutoff !== 'pre_action_exclusive'
               || continuation.postDecisionOutcomeIncluded !== false
               || !continuation.observation || typeof continuation.observation !== 'object'
@@ -2164,27 +2354,81 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               || !Number.isSafeInteger(continuation.cursor.exclusiveEventOrder)
               || continuation.cursor.exclusiveEventOrder < 1
               || !Number.isSafeInteger(continuation.cursor.sameActorDecisionIndex)
-              || continuation.cursor.sameActorDecisionIndex < 1) {
+              || continuation.cursor.sameActorDecisionIndex < 1
+              || !/^[a-f0-9]{64}$/i.test(continuation.stateSha256 || '')
+              || !/^[a-f0-9]{64}$/i.test(continuation.legalCandidateSetSha256 || '')
+              || !Number.isSafeInteger(continuation.legalCandidateCount)
+              || continuation.legalCandidateCount < 1
+              || !Number.isSafeInteger(continuation.prefixEventCount)
+              || continuation.prefixEventCount < 2
+              || continuation.prefixEventCount !== continuation.cursor.exclusiveEventOrder
+              || !/^[a-f0-9]{64}$/i.test(continuation.prefixSha256 || '')) {
             throw new Error(`candidate outcome ${handle} has an invalid or non-exclusive R824 continuation observation/cursor`);
           }
+          const continuationCursor = continuation.cursor;
+          strategicExactKeys(continuation, [
+            'decisionPointIdentity', 'cursor', 'stateSha256', 'observationSha256',
+            'observation', 'legalCandidateSetSha256', 'legalCandidateCount',
+            'prefixEventCount', 'prefixSha256', 'featureCutoff', 'postDecisionOutcomeIncluded'
+          ], `candidate outcome ${handle}.continuation`);
+          const continuationPoint = continuation.decisionPointIdentity;
+          strategicExactKeys(continuationPoint, [
+            'schema', 'rootDecisionPointSha256', 'actorId', 'side', 'cursor',
+            'stateSha256', 'observationSha256', 'candidateSetSha256', 'candidateCount'
+          ], `candidate outcome ${handle}.continuation.decisionPointIdentity`);
+          if (continuationPoint.schema !== 'veyra.r824.simulated_continuation_decision_point.v1'
+              || continuationPoint.rootDecisionPointSha256 !== R173.hashJson(point)
+              || continuationPoint.actorId !== point.actorId
+              || continuationPoint.side !== point.side
+              || stableSerialize(continuationPoint.cursor) !== stableSerialize(continuationCursor)
+              || continuationPoint.stateSha256 !== continuation.stateSha256
+              || continuationPoint.observationSha256 !== continuation.observationSha256
+              || continuationPoint.candidateSetSha256 !== continuation.legalCandidateSetSha256
+              || continuationPoint.candidateCount !== continuation.legalCandidateCount) {
+            throw new Error(`candidate outcome ${handle} continuation decision identity does not match its state/observation/cursor/candidate-set receipt`);
+          }
+          strategicDecisionCursor(continuationPoint.cursor.rootDecisionCursor,
+            `candidate outcome ${handle}.continuation.rootDecisionCursor`);
           const issuer = loadStrategicR824ReceiptIssuer();
+          if (!issuer.isSimulatorCreatedContinuationReceipt(receipt)) {
+            const error = new Error('candidate continuation receipt is not the original object issued by the loaded R824 module');
+            error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
+            throw error;
+          }
           issuer.validateSimulatorCreatedContinuationReceipt(receipt, {
             candidateHandle: handle,
+            rootActionSha256,
             rootActionExecutionKey,
+            rootActionExecutionEventSha256: rootExecutionEvent.eventSha256,
             rootCandidateSetIdentity: {
               candidateSetSha256: point.candidateSetSha256,
               candidateCount: point.candidateCount
             },
-            rootDecisionPointIdentity: point,
             sourceWorldId: worldId,
             sourceWorldStateSha256: worldStateSha256,
             knownnessSha256,
+            sourceWorldIdentity: expectedSourceWorldIdentity,
             beliefProviderIdentity: belief,
+            scenarioMaterializationIdentity: sourceWorldProvenance.scenarioMaterializationIdentity,
+            rootDecisionPointIdentity: point,
+            rootDecisionPointSha256: R173.hashJson(point),
             opponentPolicyIdentity: policy,
             simulatorIdentity: simulator,
+            rolloutConfiguration: receiptContext.rolloutConfiguration,
+            rolloutConfigurationSha256: receiptContext.rolloutConfigurationSha256,
             utilityEvaluatorIdentity: evaluator,
             trajectorySha256: outcome.trajectorySha256,
+            trajectoryEventCount: receipt.trajectoryEventCount,
             terminalStateSha256: outcome.finalStateSha256,
+            continuationDecisionPointIdentity: continuationPoint,
+            continuationCursor,
+            continuationStateSha256: continuation.stateSha256,
+            continuationObservationSha256: continuation.observationSha256,
+            continuationObservation: continuation.observation,
+            continuationLegalCandidateSetSha256: continuation.legalCandidateSetSha256,
+            continuationLegalCandidateCount: continuation.legalCandidateCount,
+            continuationPrefixEventCount: continuation.prefixEventCount,
+            continuationPrefixSha256: continuation.prefixSha256,
             featureCutoff: 'pre_action_exclusive',
             postDecisionOutcomeIncluded: false
           });
