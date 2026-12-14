@@ -1578,6 +1578,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
 {
   const source = payload();
   source.last_log_id = 8;
+  const payloadWithResourceLogsBaseline = structuredClone(source);
   source.new_logs.push(
     resourceLog(6, { key: 'enemy-key-1', side: 'enemy' }, {
       resource: 'Mana', before: 12, after: 0, max: 100, consumed_before_gain: false
@@ -1640,6 +1641,15 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyKnownness = world.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1');
   assert.equal(enemyKnownness.resourceTransitions[0].fields.after, 'observed_numeric');
   assert.equal(world.knownnessMap.controlledActorResourceTransitions[0].fields.after, 'observed_numeric');
+  assert.equal(world.worldState.engineRosterProjection.scenarioBlockers.includes(
+    'per_action_resource_transition_ledger_not_supplied'), true,
+    'event rows do not clear the maintained Engine per-action resource-ledger blocker');
+  assert.equal(world.decisionCursor.actionIndex, null);
+  assert.equal(world.decisionCursor.eventOrder, null);
+  const projectedFeatures = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(projectedFeatures.features.some(row =>
+    String(row.field || '').includes('resourceTransitionObservations')), false,
+    'exchange-scoped resource outcomes are not promoted into decision-time WPR/strategic features');
   assert.ok(world.evidenceRefs.includes('live-response:7001:log:6'),
     'the world evidence receipt must bind the resource transition log');
   assert.ok(world.evidenceRefs.includes('live-response:7001:log:7'));
@@ -1674,6 +1684,8 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
     }, 'absent resource transition values remain distinct from zero and null');
   assert.equal(absentBelief.opponents.find(row => row.ref === 'enemy:1')
     .publicState.resource.value, 12);
+  assert.deepEqual(source, payloadWithResourceLogsBaseline,
+    'resource event capture must not mutate the source response');
 }
 
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
