@@ -47,7 +47,7 @@
       "mechanicsKernel": {
         "path": "dist/veyra-engine-kernel-r508.cjs",
         "bytes": 464777,
-        "sha256": "7af3d6a44352e458eebacc60047542f94b8cfd?"
+        "sha256": "7af3d6a44352e458eebacc60047542f94b8cde066b643e25d648d04a081390c2"
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
