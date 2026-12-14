@@ -479,6 +479,25 @@ assert.equal(matrix.worldLikelihoodsAssigned, false);
 assert.equal(matrix.weightedProbability, null);
 assert.equal(matrix.predictions.length, 4);
 assert.equal(matrix.perWorld.length, 2);
+assert.deepEqual(matrix.worldKnownness, worlds.map(world => ({
+  worldId: world.worldId,
+  knownnessSha256: world.knownnessSha256
+})), 'the normalized WPR matrix must preserve each exact source-world knownness identity');
+assert.equal(matrix.predictions.every(row =>
+  typeof row.knownnessSha256 === 'string'
+    && row.knownnessSha256 === worlds.find(world => world.worldId === row.worldId).knownnessSha256
+    && ['cluster_cross_fitted_identity_fallback', 'cluster_cross_fitted_platt',
+      'cluster_cross_fitted_isotonic'].includes(row.calibrationKind)), true,
+'per-cell WPR predictions must retain world knownness and calibration kind');
+assert.deepEqual(matrix.perWorld.map(row => ({
+  worldId: row.worldId,
+  knownnessSha256: row.knownnessSha256,
+  cellCount: row.cellCount
+})), worlds.map(world => ({
+  worldId: world.worldId,
+  knownnessSha256: world.knownnessSha256,
+  cellCount: 2
+})));
 assert.equal(matrix.liveSubmissionAuthorized, false);
 assert.ok(matrix.probabilityRange.min >= 0 && matrix.probabilityRange.max <= 1);
 
