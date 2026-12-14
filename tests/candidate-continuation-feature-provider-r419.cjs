@@ -225,7 +225,7 @@ unknownActorSideObservation.publicHistory = [
   { type: 'attack_action', actorRef: 'ally:1', targetRef: 'enemy:1', turnNo: 5 },
   { type: 'attack_action', targetRef: 'ally:1', turnNo: 6 },
   { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', turnNo: 7 },
-  { type: 'attack_action', actorRef: 'enemy:2', targetRef: 'ally:1', turnNo: 8 },
+  { type: 'attack_action', actorRef: 'enemy:1', targetRef: 'ally:1', turnNo: 8 },
   { type: 'native_action', actorRef: 'ally:1', targetRef: 'ally:1', turnNo: 9 }
 ];
 const unknownActorSideFeatures = bundle.featureProvider(
