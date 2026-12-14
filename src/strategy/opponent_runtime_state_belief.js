@@ -5,9 +5,9 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.11.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.11.0';
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.5.0';
+const PROVIDER_VERSION = '1.12.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.12.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -1015,6 +1015,140 @@ function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection)
   };
 }
 
+function makeConditionalLatestExchangeProfileAlternative({
+  unitRef, side, slot, matchId, batchCursor, publicState,
+  currentPrivateProfile, statusObservations, exchangeObservations
+}) {
+  if (!isRecord(currentPrivateProfile) || !isRecord(currentPrivateProfile.channels)
+      || !Array.isArray(currentPrivateProfile.missingEngineFields)
+      || currentPrivateProfile.missingEngineFields.length === 0
+      || !Array.isArray(exchangeObservations)) return null;
+
+  const exchangeFieldEvidence = {};
+  for (const field of ENGINE_PROFILE_FIELDS) {
+    const currentChannel = currentPrivateProfile.channels[field];
+    // Only a truly absent current-profile channel may be conditionally filled.
+    // Malformed or otherwise source-present fields remain untouched.
+    if (!isRecord(currentChannel)
+        || currentChannel.knownness !== 'not_observed_as_current_profile') continue;
+    let selected = null;
+    for (const exchange of exchangeObservations) {
+      if (!isRecord(exchange) || exchange.unitRef !== unitRef
+          || String(exchange.matchId) !== String(matchId)
+          || !Number.isSafeInteger(exchange.logId) || exchange.logId < 1
+          || exchange.logId > batchCursor.lastLogId
+          || exchange.logId <= (batchCursor.sinceLogId ?? -1)
+          || !['actor', 'target'].includes(exchange.role)
+          || exchange.temporalScope !== 'this_exchange_only'
+          || exchange.currentStatsPromotion
+            !== 'forbidden_without_newer_observation_or_explicit_state_rule') continue;
+      const roleSpec = CHANNEL_SPECS[exchange.role];
+      const spec = roleSpec && roleSpec[field];
+      if (!spec) continue;
+      const channelsRead = ownField(exchange, 'channels');
+      if (!channelsRead.present || channelsRead.status !== 'present' || !isRecord(channelsRead.value)) continue;
+      const channelRead = ownField(channelsRead.value, field);
+      if (!channelRead.present || channelRead.status !== 'present' || !isRecord(channelRead.value)) continue;
+      const channel = channelRead.value;
+      const valueRead = ownField(channel, 'value');
+      const knownnessRead = ownField(channel, 'knownness');
+      const temporalScopeRead = ownField(channel, 'temporalScope');
+      const sourcePathRead = ownField(channel, 'sourcePath');
+      if (!valueRead.present || valueRead.status !== 'present'
+          || typeof valueRead.value !== 'number' || !Number.isFinite(valueRead.value) || valueRead.value < 0
+          || !knownnessRead.present || knownnessRead.status !== 'present'
+          || !['observed_numeric_zero', 'observed_numeric_positive'].includes(knownnessRead.value)
+          || !temporalScopeRead.present || temporalScopeRead.status !== 'present'
+          || temporalScopeRead.value !== 'this_exchange_only'
+          || !sourcePathRead.present || sourcePathRead.status !== 'present'
+          || sourcePathRead.value !== 'new_logs[id=' + exchange.logId + '].details.formula.' + spec.field) continue;
+      const expectedRef = 'live-response:' + String(matchId) + ':log:' + exchange.logId;
+      const evidenceRefRead = ownField(exchange, 'evidenceRef');
+      const evidenceShaRead = ownField(exchange, 'evidenceSha256');
+      if (!evidenceRefRead.present || evidenceRefRead.status !== 'present'
+          || evidenceRefRead.value !== expectedRef
+          || !evidenceShaRead.present || evidenceShaRead.status !== 'present'
+          || typeof evidenceShaRead.value !== 'string'
+          || !/^[0-9a-f]{64}$/i.test(evidenceShaRead.value)) continue;
+      const candidate = {
+        value: valueRead.value, knownness: knownnessRead.value,
+        logId: exchange.logId, role: exchange.role,
+        sourcePath: sourcePathRead.value, temporalScope: 'this_exchange_only',
+        evidenceRef: evidenceRefRead.value, evidenceSha256: evidenceShaRead.value.toLowerCase()
+      };
+      // A maximum log ID plus role tie-break is deterministic, not an
+      // authenticated event order or exclusive decision-time cutoff.
+      if (!selected || candidate.logId > selected.logId
+          || (candidate.logId === selected.logId
+            && candidate.role.localeCompare(selected.role) > 0)
+          || (candidate.logId === selected.logId && candidate.role === selected.role
+            && candidate.evidenceSha256 > selected.evidenceSha256)) selected = candidate;
+    }
+    if (selected) exchangeFieldEvidence[field] = selected;
+  }
+
+  const conditionalFields = Object.keys(exchangeFieldEvidence).sort();
+  if (conditionalFields.length === 0) return null;
+  const profileValues = { ...(currentPrivateProfile.profileValues || {}) };
+  const profileChannels = { ...currentPrivateProfile.channels };
+  for (const field of conditionalFields) {
+    const evidence = exchangeFieldEvidence[field];
+    profileValues[field] = evidence.value;
+    profileChannels[field] = {
+      value: evidence.value,
+      knownness: 'conditional_exchange_hypothesis',
+      evidenceClass: 'simulator_assumption',
+      temporalScope: 'conditional_composite_exchange_profile',
+      sourcePath: evidence.sourcePath,
+      matchId: String(matchId),
+      observedAtLogId: evidence.logId,
+      sourceRole: evidence.role,
+      sourceEvidenceRef: evidence.evidenceRef,
+      sourceEvidenceSha256: evidence.evidenceSha256
+    };
+  }
+  const missingEngineFields = ENGINE_PROFILE_FIELDS.filter(field =>
+    !Object.prototype.hasOwnProperty.call(profileValues, field));
+  const conditionalProfile = {
+    ...currentPrivateProfile,
+    status: 'conditional_exchange_composite_profile',
+    channels: profileChannels,
+    profileValues,
+    missingEngineFields
+  };
+  const engineRosterProjection = makeR173EngineRosterProjection({
+    ref: unitRef, side, slot, publicState,
+    currentPrivateProfile: conditionalProfile, statusObservations
+  });
+  const selectedLogIds = [...new Set(conditionalFields.map(field =>
+    exchangeFieldEvidence[field].logId))].sort((a, b) => a - b);
+  return {
+    id: 'conditional-latest-exchange-profile',
+    unitRef,
+    kind: 'conditional_latest_exchange_profile',
+    evidenceClass: 'simulator_assumption',
+    temporalScope: 'conditional_composite_exchange_profile',
+    assumption: 'This alternative combines per-field formula operands from this same response batch, filling only channels absent from the current roster. Selection uses the greatest source log ID per field with a deterministic role tie-break; log IDs do not authenticate event chronology, action order or decision-time eligibility.',
+    selectionBasis: 'highest_log_id_per_missing_field_with_role_lexicographic_tiebreak_not_authenticated_event_order',
+    sourceEventChronologyAuthenticated: false,
+    decisionEligible: false,
+    compositeAcrossExchanges: selectedLogIds.length > 1,
+    selectedLogIds,
+    exchangeFieldEvidence,
+    profileValues,
+    profileChannels,
+    missingEngineFields,
+    profileComplete: missingEngineFields.length === 0,
+    engineRosterProjection,
+    engineRosterReady: engineRosterProjection.engineRosterReady,
+    simulatable: engineRosterProjection.engineRosterReady,
+    probability: null,
+    probabilityStatus: 'uncalibrated_not_assigned',
+    evidenceRefs: [...new Set(conditionalFields.map(field =>
+      exchangeFieldEvidence[field].evidenceRef))].sort()
+  };
+}
+
 function normalizeCurrentActorSkillInventory(observation, {
   matchId,
   turnNo,
@@ -1234,6 +1368,16 @@ function buildActorRuntimeState({
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const evidenceRefs = observations.map(row => row.evidenceRef);
+  if (actorRole === 'opponent') {
+    const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
+      unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
+      publicState, currentPrivateProfile, statusObservations, exchangeObservations: observations
+    });
+    if (conditionalAlternative) {
+      latentAlternatives.push(conditionalAlternative);
+      evidenceRefs.push(...conditionalAlternative.evidenceRefs);
+    }
+  }
   if (currentPrivateProfile.profileEvidenceRevision) evidenceRefs.push('current-roster:' + identity.ref);
   const profileEvidenceRevision = sha256({
     matchId,
@@ -1465,12 +1609,16 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             },
             selectedAlternative: {
               id: selectedAlternative.id,
+              kind: selectedAlternative.kind,
               evidenceClass: selectedAlternative.evidenceClass,
               knownness: Object.fromEntries(ENGINE_PROFILE_FIELDS.map(field => [
                 field,
-                Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
-                  ? 'known_value' : 'unknown'
-              ]))
+                Object.prototype.hasOwnProperty.call(selectedAlternative.exchangeFieldEvidence || {}, field)
+                  ? 'conditional_exchange_hypothesis'
+                  : Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
+                    ? 'known_current_profile_value' : 'unknown'
+              ])),
+              conditionalExchangeFields: Object.keys(selectedAlternative.exchangeFieldEvidence || {}).sort()
             },
             skillInventory: 'not_observed_private_opponent_inventory'
           };
@@ -1527,7 +1675,14 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             missingEngineFields: alternative.missingEngineFields,
             profileComplete: alternative.profileComplete,
             engineRosterReady: alternative.engineRosterReady,
+            engineRosterProjection: alternative.engineRosterProjection || null,
             simulatable: alternative.simulatable,
+            selectionBasis: alternative.selectionBasis || null,
+            sourceEventChronologyAuthenticated: alternative.sourceEventChronologyAuthenticated === true,
+            decisionEligible: alternative.decisionEligible === true,
+            compositeAcrossExchanges: alternative.compositeAcrossExchanges === true,
+            selectedLogIds: alternative.selectedLogIds || [],
+            exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
             evidenceRefs: alternative.evidenceRefs
           })
         };
@@ -2136,6 +2291,14 @@ function projectOpponentRuntimeStateFeatures(belief) {
         evidenceRefs: alternative.evidenceRefs,
         profileValues: alternative.profileValues,
         missingEngineFields: alternative.missingEngineFields,
+        alternativeKind: alternative.kind,
+        selectionBasis: alternative.selectionBasis || null,
+        compositeAcrossExchanges: alternative.compositeAcrossExchanges === true,
+        sourceEventChronologyAuthenticated: alternative.sourceEventChronologyAuthenticated === true,
+        decisionEligible: alternative.decisionEligible === true,
+        profileComplete: alternative.profileComplete,
+        engineRosterReady: alternative.engineRosterReady,
+        exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
         probability: null,
         probabilityStatus: 'uncalibrated_not_assigned'
       });

@@ -193,7 +193,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.11.0');
+  assert.equal(belief.provider.version, '1.12.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -231,8 +231,8 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric_zero');
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].resourceCost.value, 12);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].requiresFullResource.value, true);
-  assert.equal(belief.worldCoverage.theoreticalCount, 1);
-  assert.equal(belief.worldCoverage.generatedCount, 1);
+  assert.equal(belief.worldCoverage.theoreticalCount, 4);
+  assert.equal(belief.worldCoverage.generatedCount, 4);
   assert.ok(belief.worlds.every(world => world.matchId === belief.matchId
     && world.decisionCursorSha256 === belief.decisionCursorSha256
     && world.controlledActorRef === belief.controlledActor.ref
@@ -430,17 +430,38 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(e2Exchange.channels.defenseCore.value, 44);
   assert.equal(e2Exchange.channels.petDefenseRaw.value, 8);
 
-  assert.deepEqual(e1.latentAlternatives.map(row => row.kind),
-    ['unknown_current_profile']);
+  assert.deepEqual(e1.latentAlternatives.map(row => row.kind), [
+    'unknown_current_profile', 'conditional_latest_exchange_profile'
+  ]);
+  const e1Conditional = e1.latentAlternatives[1];
   assert.equal(e1.latentAlternatives[0].evidenceClass, 'unknown');
   assert.equal(e1.latentAlternatives[0].profileValues.attackCore, undefined);
   assert.ok(e1.latentAlternatives[0].missingEngineFields.includes('petAttackContribution'));
   assert.equal(e1.latentAlternatives[0].simulatable, false);
   assert.equal(e1.latentAlternatives[0].probability, null);
   assert.equal(e1.latentAlternatives[0].probabilityStatus, 'uncalibrated_not_assigned');
+  assert.equal(e1.currentPrivateProfile.channels.attackCore.knownness, 'not_observed_as_current_profile');
+  assert.equal(e1.currentPrivateProfile.channels.attackCore.value, null);
+  assert.equal(e1Conditional.evidenceClass, 'simulator_assumption');
+  assert.equal(e1Conditional.temporalScope, 'conditional_composite_exchange_profile');
+  assert.equal(e1Conditional.profileValues.attackCore, 80);
+  assert.equal(e1Conditional.profileValues.attackEquipment, 22);
+  assert.equal(e1Conditional.profileValues.petDefenseContribution, 0);
+  assert.ok(e1Conditional.missingEngineFields.includes('petAttackContribution'));
+  assert.equal(e1Conditional.profileComplete, false);
+  assert.equal(e1Conditional.engineRosterReady, false);
+  assert.equal(e1Conditional.simulatable, false);
+  assert.equal(e1Conditional.sourceEventChronologyAuthenticated, false);
+  assert.equal(e1Conditional.decisionEligible, false);
+  assert.equal(e1Conditional.probability, null);
+  assert.equal(e1Conditional.probabilityStatus, 'uncalibrated_not_assigned');
+  assert.ok(e1Conditional.exchangeFieldEvidence.petDefenseContribution.sourcePath
+    .endsWith('.defense.pet.contribution'));
+  assert.equal(e1Conditional.exchangeFieldEvidence.petDefenseContribution.logId, 4);
+  assert.equal(e1Conditional.exchangeFieldEvidence.petDefenseContribution.role, 'target');
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.5.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.6.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
@@ -452,6 +473,13 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(features.features.some(row => row.field.startsWith('exchange.')
     || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')), false,
   'formula outcomes without source-authenticated event chronology remain historical-only');
+  const conditionalFeature = features.features.find(row => row.actorRef === 'enemy:1'
+    && row.field === 'latent_profile.conditional-latest-exchange-profile');
+  assert.equal(conditionalFeature.knownness, 'conditional_hypothesis');
+  assert.equal(conditionalFeature.evidenceClass, 'simulator_assumption');
+  assert.equal(conditionalFeature.sourceEventChronologyAuthenticated, false);
+  assert.equal(conditionalFeature.decisionEligible, false);
+  assert.ok(conditionalFeature.exchangeFieldEvidence.petDefenseContribution);
   assert.equal(features.wprReady, false);
   assert.equal(features.decisionPointReady, false);
   assert.equal(features.decisionPointIdentity, null);
@@ -521,11 +549,11 @@ function makeBeliefWithoutR244SkillInventory(source) {
   }), /R244 same-response turn-owner binding/);
 
   const bounded = buildOpponentRuntimeStateBelief({
-    ...base, decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 }, maxWorlds: 2
+    ...base, decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 }, maxWorlds: 4
   });
   assert.equal(bounded.worldCoverage.status, 'complete_enumeration');
-  assert.equal(bounded.worldCoverage.generatedCount, 1);
-  assert.equal(bounded.worldCoverage.theoreticalCount, 1);
+  assert.equal(bounded.worldCoverage.generatedCount, 4);
+  assert.equal(bounded.worldCoverage.theoreticalCount, 4);
   assert.equal(bounded.worldCoverage.omittedCount, 0);
 }
 
@@ -544,10 +572,99 @@ function makeBeliefWithoutR244SkillInventory(source) {
   assert.equal(belief.coverage.responseBatchContiguous, false);
   assert.equal(belief.coverage.responseBatchStatus, 'response_batch_has_cursor_gaps');
   const enemy = belief.opponents.find(unit => unit.ref === 'enemy:1');
-  assert.equal(enemy.latentAlternatives.length, 1,
-    'a response gap cannot create an event-derived carry-forward alternative');
+  assert.equal(enemy.latentAlternatives.length, 2,
+    'the same response may support a conditional profile hypothesis despite a cursor gap');
+  assert.equal(enemy.latentAlternatives[1].kind, 'conditional_latest_exchange_profile');
+  assert.equal(enemy.latentAlternatives[1].sourceEventChronologyAuthenticated, false);
   assert.equal(enemy.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
   assert.equal(enemy.decisionTimeExchangeObservations.length, 0);
+}
+
+{
+  const source = payload();
+  const enemy = source.teams.enemy.players_by_num['1'];
+  const ally = source.teams.ally.players_by_num['1'];
+  source.new_logs.push(log(6, { ...enemy, side: 'enemy' }, { ...ally, side: 'ally' }, {
+    attack_core_effective: 99,
+    equipment_attack: 29,
+    pet_attack_contribution: 12,
+    pet_attack_raw_total: 14,
+    attacker_defense_core_effective: 78,
+    attacker_equipment_defense: 19,
+    attacker_pet_defense_raw_total: 7
+  }, 'Composite Follow-up'));
+  source.last_log_id = 6;
+  const belief = makeBelief(source);
+  const enemyOne = belief.opponents.find(row => row.ref === 'enemy:1');
+  const alternative = enemyOne.latentAlternatives.find(row =>
+    row.kind === 'conditional_latest_exchange_profile');
+  assert.ok(alternative);
+  assert.equal(alternative.profileComplete, true);
+  assert.deepEqual(alternative.missingEngineFields, []);
+  assert.deepEqual(alternative.profileValues, {
+    attackCore: 99,
+    attackEquipment: 29,
+    petAttackContribution: 12,
+    defenseCore: 78,
+    defenseEquipment: 19,
+    petDefenseContribution: 0,
+    petDefenseRaw: 7
+  });
+  assert.equal(alternative.exchangeFieldEvidence.attackCore.logId, 6);
+  assert.equal(alternative.exchangeFieldEvidence.attackCore.role, 'actor');
+  assert.equal(alternative.exchangeFieldEvidence.petAttackContribution.logId, 6);
+  assert.equal(alternative.exchangeFieldEvidence.petDefenseContribution.logId, 4);
+  assert.equal(alternative.exchangeFieldEvidence.petDefenseContribution.role, 'target');
+  assert.deepEqual(alternative.selectedLogIds, [4, 6]);
+  assert.equal(alternative.compositeAcrossExchanges, true);
+  assert.equal(alternative.selectionBasis,
+    'highest_log_id_per_missing_field_with_role_lexicographic_tiebreak_not_authenticated_event_order');
+  assert.equal(alternative.sourceEventChronologyAuthenticated, false);
+  assert.equal(alternative.decisionEligible, false);
+  assert.equal(alternative.probability, null);
+  assert.equal(alternative.probabilityStatus, 'uncalibrated_not_assigned');
+  assert.equal(alternative.engineRosterReady, false);
+  assert.equal(alternative.simulatable, false);
+  assert.equal(enemyOne.currentPrivateProfile.channels.attackCore.knownness,
+    'not_observed_as_current_profile');
+  assert.equal(enemyOne.currentPrivateProfile.profileValues.attackCore, undefined);
+  const conditionalWorld = belief.worlds.find(world =>
+    world.alternatives.some(row => row.unitRef === 'enemy:1'
+      && row.kind === 'conditional_latest_exchange_profile'));
+  assert.ok(conditionalWorld);
+  assert.equal(conditionalWorld.actorProfiles['enemy:1'].attackCore, 99);
+  assert.equal(conditionalWorld.profileComplete, false);
+  assert.equal(conditionalWorld.engineRosterReady, false);
+  assert.equal(conditionalWorld.simulatable, false);
+  assert.equal(conditionalWorld.decisionPointReady, false);
+  assert.equal(conditionalWorld.wprReady, false);
+  const feature = projectOpponentRuntimeStateFeatures(belief).features.find(row =>
+    row.actorRef === 'enemy:1' && row.field === 'latent_profile.conditional-latest-exchange-profile');
+  assert.equal(feature.knownness, 'conditional_hypothesis');
+  assert.equal(feature.compositeAcrossExchanges, true);
+  assert.deepEqual(feature.exchangeFieldEvidence, alternative.exchangeFieldEvidence);
+}
+
+// A source-present malformed profile field cannot be overwritten by a formula
+// value; absent exchange observations leave only the unknown baseline.
+{
+  const malformedSource = payload();
+  malformedSource.teams.enemy.players_by_num['1'].attack_core_effective = 'not-a-number';
+  const malformedBelief = makeBelief(malformedSource);
+  const malformedEnemy = malformedBelief.opponents.find(row => row.ref === 'enemy:1');
+  const malformedAlternative = malformedEnemy.latentAlternatives.find(row =>
+    row.kind === 'conditional_latest_exchange_profile');
+  assert.ok(malformedAlternative);
+  assert.equal(malformedEnemy.currentPrivateProfile.channels.attackCore.knownness,
+    'malformed_numeric_string_or_text');
+  assert.equal(Object.prototype.hasOwnProperty.call(malformedAlternative.profileValues, 'attackCore'), false);
+
+  const noExchangeSource = payload();
+  noExchangeSource.new_logs = [];
+  const noExchangeBelief = makeBelief(noExchangeSource);
+  const noExchangeEnemy = noExchangeBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.deepEqual(noExchangeEnemy.latentAlternatives.map(row => row.kind),
+    ['unknown_current_profile']);
 }
 
 {
@@ -1261,7 +1378,7 @@ function makeBeliefWithoutR244SkillInventory(source) {
 {
   const featureProjection = projectOpponentRuntimeStateFeatures(makeBelief(payload()));
   assert.equal(featureProjection.schema, FEATURE_SCHEMA);
-  assert.equal(featureProjection.schema, 'veyra.opponent_runtime_state_features.v1.5.0');
+  assert.equal(featureProjection.schema, 'veyra.opponent_runtime_state_features.v1.6.0');
 }
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
