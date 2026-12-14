@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 66875,
-      "sha256": "e366970db7de0402d091432952b623c2bf0b56fefe597b41362d67a13f2ef806",
+      "bytes": 68331,
+      "sha256": "d30bed8d13b3751242ba507b5dfc02026997a89dd44d98269d207dbfe7007571",
       "added": true
     },
     {
@@ -210,8 +210,8 @@
       "id": "src/actions/current_viewer_native_legal_action_provider.js",
       "oldId": "src/actions/current_viewer_native_legal_action_provider_r553.js",
       "type": "js",
-      "bytes": 3732,
-      "sha256": "8c94a63a4bc6097c2219f20253ab44fa80203e4c26c157a02429bdb00a015f19",
+      "bytes": 3822,
+      "sha256": "437d3a121c576851b99426e794d1f0920eb397feae4dfe215ec6a6e14f927ce6",
       "added": true
     },
     {
@@ -226,8 +226,8 @@
       "id": "src/actions/current_viewer_target_provider.js",
       "oldId": "src/actions/current_viewer_target_provider_r423.js",
       "type": "js",
-      "bytes": 18098,
-      "sha256": "1bae19c5825f62fa80da91fed295d4343b6d365fd9db2b3e8ef293cc6068d033",
+      "bytes": 19186,
+      "sha256": "26511580515079cb540dcb66ed64358fc0c3b70b8882faffcf8050891c8a031d",
       "added": true
     },
     {
