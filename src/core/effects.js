@@ -47,8 +47,7 @@ function assertEngineOwnedAegisParticipant(participant, label) {
   const hp = readOwnData('hp');
   const maxHP = readOwnData('maxHP');
   const alive = readOwnData('alive');
-  const aegisProtections = readOwnData('aegisProtections');
-  if (aegisProtections != null && !ENGINE_OWNED_AEGIS_LEDGERS.has(aegisProtections)) reject();
+  readOwnData('aegisProtections');
   const vacant = Object.getOwnPropertyDescriptor(participant, 'slotVacant');
   if ((vacant && !Object.prototype.hasOwnProperty.call(vacant, 'value'))
       || (vacant && vacant.value === true)
@@ -585,7 +584,7 @@ function aegisProtectionLinksMatch(left, right) {
   return true;
 }
 
-function prepareAegisProtectionStateWrite(recipient, links) {
+function inspectAegisProtectionWriteDestination(recipient) {
   const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
   if (!descriptor) {
     if ('aegisProtections' in recipient || !Object.isExtensible(recipient)) {
@@ -597,6 +596,22 @@ function prepareAegisProtectionStateWrite(recipient, links) {
     throw aegisProtectionStateError(recipient, null,
       'aegisProtections must be replaceable before its lifecycle can advance');
   }
+  return descriptor;
+}
+
+function assertEngineOwnedAegisLedger(recipient, descriptor) {
+  if (ENGINE_OWNED_AEGIS_COMBATANTS.has(recipient)
+      && descriptor && descriptor.value != null
+      && !ENGINE_OWNED_AEGIS_LEDGERS.has(descriptor.value)) {
+    const error = new TypeError('Engine-owned Aegis ledger was replaced by an untrusted value');
+    error.code = 'STRATEGY_AEGIS_TRANSACTION_PARTICIPANT_UNTRUSTED';
+    throw error;
+  }
+}
+
+function prepareAegisProtectionStateWrite(recipient, links) {
+  const descriptor = inspectAegisProtectionWriteDestination(recipient);
+  assertEngineOwnedAegisLedger(recipient, descriptor);
 
   const originalLedger = descriptor ? descriptor.value : undefined;
   const originalLinks = originalLedger == null
@@ -769,6 +784,8 @@ function prepareAegisProtectionBatch(recipients, protector, options = {}) {
       throw error;
     }
 
+    const destination = inspectAegisProtectionWriteDestination(recipient);
+    assertEngineOwnedAegisLedger(recipient, destination);
     const sourceLinks = validateAegisProtectionState(recipient);
     const links = cloneAegisProtectionLinks(sourceLinks) || [];
     const active = links.filter(link => link.actionsRemaining > 0);
@@ -960,6 +977,7 @@ function advanceAegisProtectionAction(units, protectorId) {
   for (const recipient of unitList) {
     if (!recipient || typeof recipient !== 'object') continue;
     const descriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+    assertEngineOwnedAegisLedger(recipient, descriptor);
     if (!descriptor) {
       if ('aegisProtections' in recipient) validateAegisProtectionState(recipient);
       continue;
