@@ -51,6 +51,7 @@ const riskScores = [0.9, 0.2, 0.1, 0.3];
 function actionFor(candidateIndex) {
   const targetId = 'quality-fixture-target-' + candidateIndex;
   return {
+    candidateHandle: 'candidate:' + candidateIndex,
     actionId: 'quality-fixture-action-' + candidateIndex,
     actorId: decisionPoint.actorId,
     targetId,
@@ -392,6 +393,12 @@ winningReport.action = structuredClone(mismatchedReportAction.plannerResult.repo
 assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(mismatchedReportAction),
   error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
   'the report selected by multiWorld.candidateHandle must retain its own returned action');
+
+const mismatchedActionHandle = makeFixtures();
+mismatchedActionHandle.plannerResult.reports[0].action.candidateHandle = 'candidate:1';
+assert.throws(() => Quality.evaluateStrategicMultiWorldQuality(mismatchedActionHandle),
+  error => error.code === 'STRATEGIC_MULTI_WORLD_QUALITY_ACTION_BINDING_MISMATCH',
+  'each planner report action handle must match the candidate handle whose rollout cells it summarizes');
 
 const badPlannerReport = makeFixtures();
 badPlannerReport.plannerResult.reports[0].multiWorld.worstCaseRegret += 1;
