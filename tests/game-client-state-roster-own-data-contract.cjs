@@ -891,11 +891,14 @@ for (const [field, inheritedValue] of [
       return false;
     }
   });
-  assert.throws(() => normalize(payload), error => error?.code === 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID'
-    && error.path === `me.skills[0].${field}`
-    && error.present === false
-    && error.valueType === 'inherited'),
-  `${field}: inherited data must remain invalid when Proxy has reports absent`);
+  assert.throws(
+    () => normalize(payload),
+    error => error?.code === 'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID'
+      && error.path === `me.skills[0].${field}`
+      && error.present === false
+      && error.valueType === 'inherited',
+    `${field}: inherited data must remain invalid when Proxy has reports absent`
+  );
   assert.equal(hasCalls, 0, `${field}: own-data ancestry checks must not invoke Proxy has traps`);
 }
 
