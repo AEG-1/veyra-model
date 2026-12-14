@@ -312,12 +312,31 @@ function validateOwnerStartLedgers(actor) {
       });
   }
 
-  if (typeof actor.witchHuntEnabled !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.witchHuntEnabled must be explicitly boolean`, {
-      actorId: String(actor.id), field: 'witchHuntEnabled', value: actor.witchHuntEnabled
-    });
+  // Do not read this status flag through [[Get]]. Owner-turn preparation
+  // must reject missing, inherited or accessor-backed Witch Hunt state before
+  // any getter can run or any owner-start transition can mutate the roster.
+  let witchHuntEnabledDescriptor;
+  let witchHuntEnabledFailure = null;
+  try {
+    witchHuntEnabledDescriptor = Object.getOwnPropertyDescriptor(actor, 'witchHuntEnabled');
+  } catch (_reflectionError) {
+    witchHuntEnabledFailure = 'reflection_failure';
   }
-  const hasWitchHunt = actor.witchHuntEnabled;
+  if (witchHuntEnabledFailure == null) {
+    if (!witchHuntEnabledDescriptor) witchHuntEnabledFailure = 'missing_own_data';
+    else if (!Object.prototype.hasOwnProperty.call(witchHuntEnabledDescriptor, 'value')) {
+      witchHuntEnabledFailure = 'accessor';
+    } else if (typeof witchHuntEnabledDescriptor.value !== 'boolean') {
+      witchHuntEnabledFailure = 'invalid_value';
+    }
+  }
+  if (witchHuntEnabledFailure != null) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      `${actor.id}.witchHuntEnabled must be an own data boolean`, {
+        actorId: String(actor.id), field: 'witchHuntEnabled', reason: witchHuntEnabledFailure
+      });
+  }
+  const hasWitchHunt = witchHuntEnabledDescriptor.value;
 
   if (!Array.isArray(actor.blackSkyRainQueue)) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.blackSkyRainQueue must be an explicit array`, {
