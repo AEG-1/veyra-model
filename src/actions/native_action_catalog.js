@@ -1395,13 +1395,13 @@ function validateReviveRecipientStateProjection(projection, skill) {
         || !row.reviveShieldAmountSourceState
         || typeof row.reviveShieldTurnsSourceState !== 'string'
         || !row.reviveShieldTurnsSourceState) invalid();
-    const defeated = ['boolean_false', 'number_zero'].includes(row.aliveSourceState)
-      && row.hpSourceState === 'number_zero';
-    if (defeated) {
-      for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
-        if (!['number_zero', 'number_positive'].includes(row[field])) {
-          unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
-        }
+    // These optional fields remain diagnostic inputs for every recipient.
+    // Missing living-unit state makes the projection non-receiptable, but the
+    // target provider separately blocks only a defeated candidate whose prior
+    // shield amount or recipient-owner-turn clock is not typed.
+    for (const field of ['reviveShieldAmountSourceState', 'reviveShieldTurnsSourceState']) {
+      if (!['number_zero', 'number_positive'].includes(row[field])) {
+        unresolved.push(row.targetKey + ':' + field + '=' + row[field]);
       }
     }
   }
