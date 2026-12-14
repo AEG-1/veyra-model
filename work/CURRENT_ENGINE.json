@@ -51,8 +51,8 @@
       },
       "browserDecisionKernel": {
         "path": "dist/veyra-player-decision-kernel-r508.js",
-        "bytes": 1496462,
-        "sha256": "c49de78abd0bc9f22069afa89ef284e8d57585aac7de7c9cba48fff1906a18b4",
+        "bytes": 1497733,
+        "sha256": "2e7cbda0b0cf5bb42ad6f1cc017364b13235ef6f07350e44d7e5f87570b99ebc",
         "format": "browser_iife",
         "nodeBuiltins": false,
         "trainingPipelineIncluded": false,
@@ -62,8 +62,8 @@
       },
       "headlessRuntime": {
         "path": "dist/veyra-headless-runtime-r508.cjs",
-        "bytes": 2117409,
-        "sha256": "290f41757572d974dcb9fb0b7fa499faf2437db9e8f36d5587fbadda689f6cfb",
+        "bytes": 2118680,
+        "sha256": "92d1010b0a9607b31e8ecb9eb2246275a57455b14d206c2c49eeab0749c8ad4b",
         "format": "node_commonjs",
         "trainingPipelineIncluded": true,
         "offlineSelfPlayIncluded": true
