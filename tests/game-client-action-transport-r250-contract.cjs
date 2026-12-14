@@ -4854,19 +4854,30 @@ async function main() {
   );
   assert.equal(currentViewerBreachLegalActions.some(action =>
     action.skill?.name === 'Sanctified Breach'), false,
-  'a current-viewer Support action must not use the offline party-recipient shortcut');
+  'an unresolved Party AP action envelope must not produce a submit-ready legal candidate');
   const currentViewerBreachDisposition =
     currentViewerBreachLegalActions._nativeDecisionMetadata.skillDispositionReport
       .find(row => row.skillName === 'Sanctified Breach');
   assert.equal(currentViewerBreachDisposition?.status, 'unresolved');
-  assert.equal(currentViewerBreachDisposition?.reasonCode, 'target_set_input_unknown');
+  assert.equal(currentViewerBreachDisposition?.reasonCode, 'action_envelope_input_unknown');
   assert.deepEqual(currentViewerBreachDisposition?.unresolvedInputs,
-    ['nativeSkillTargetSemantics']);
-  assert.equal(currentViewerBreachDisposition?.targetSetProbe, true);
-  assert.equal(currentViewerBreachDisposition?.targetCandidateCount, 0);
-  assert.equal(currentViewerBreachDisposition?.targetCandidateCountKnown, false);
-  assert.equal(Object.hasOwn(currentViewerBreachDisposition || {}, 'targetCoverage'), false,
-    'an unsupported current-viewer Support target mapping must not emit complete target coverage');
+    ['partyArmorPenRefreshOrStackingState'],
+    'target membership is source-bound; only the unprojected Party AP ledger remains unresolved');
+  assert.equal(currentViewerBreachDisposition?.targetSetProbe, undefined,
+    'R423 completes the exact supported 5v5 party target partition');
+  assert.equal(currentViewerBreachDisposition?.targetCandidateCount, 1,
+    'the one count-bound native support action has a complete five-recipient partition');
+  assert.equal(currentViewerBreachDisposition?.legalActionCount, 0);
+  assert.equal(currentViewerBreachDisposition?.targetCoverage.evaluatedUnitIds.length, 10);
+  assert.equal(currentViewerBreachDisposition?.targetCoverage.eligibleUnitIds.length, 5);
+  assert.equal(currentViewerBreachDisposition?.targetCoverage.eligibleUnitIds.includes(
+    currentGetBreachBridge.actorId), true,
+    'the current caster is one of the five living same-side recipients');
+  assert.equal(currentViewerBreachDisposition?.targetCoverage.excludedUnits.length, 5);
+  assert.ok(currentViewerBreachDisposition?.targetSetEvidence.includes('R443/R187'));
+  assert.ok(currentViewerBreachDisposition?.envelopeRejections.some(row =>
+    row.unresolvedInputs?.includes('partyArmorPenRefreshOrStackingState')),
+    'the action envelope separately withholds the candidate because prior Party AP state is not projected');
 
   const healProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   const healArgs = {
