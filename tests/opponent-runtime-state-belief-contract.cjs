@@ -149,7 +149,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.8.0');
+  assert.equal(belief.provider.version, '1.9.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -479,13 +479,13 @@ function makeBelief(source, options = {}) {
   assert.equal(enemyOne.latentAlternatives[0].profileComplete, true,
     'seven current combat-profile operands are complete');
   assert.equal(enemyOne.engineRosterProjection.schema,
-    'veyra.r173_engine_roster_projection.v1');
+    'veyra.r173_engine_roster_projection.v2');
   assert.equal(enemyOne.engineRosterProjection.profileCompleteness.complete, true);
   assert.equal(enemyOne.engineRosterProjection.engineRosterReady, false,
     'a complete profile is not a complete R173 combatant while required Engine state is absent');
   assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('chaosMarks'));
   assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('oathShieldLayer'));
-  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('poisonTurns'));
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.includes('poisonStatus'));
   assert.equal(enemyOne.engineRosterProjection.valueDefaultsApplied, false);
   assert.equal(enemyOne.engineRosterProjection.missingFieldsSynthesized, false);
   assert.equal(enemyOne.latentAlternatives[0].engineRosterReady, false);
@@ -696,6 +696,9 @@ function makeBelief(source, options = {}) {
   assert.ok(enemy.statusObservations.every(row => row.temporalScope === 'current_same_response_roster'
     && row.matchId === '7001' && row.turnNo === 7 && row.observedAtLogId === 5));
   assert.equal(enemy.engineRosterProjection.statusCoverage.complete, true);
+  assert.deepEqual(enemy.engineRosterProjection.engineStatusFields, {
+    poisonTurns: 0, poisoned: false, bleedStacks: 2, bleedTurns: 3
+  });
   assert.equal(enemy.engineRosterProjection.engineRosterReady, false,
     'the remaining native combatant and scheduler fields are still missing');
   const features = projectOpponentRuntimeStateFeatures(baseline);
@@ -711,6 +714,80 @@ function makeBelief(source, options = {}) {
     'a changed observed status value does not change field knownness');
   assert.equal(changed.opponents.find(row => row.ref === 'enemy:1')
     .statusObservations.find(row => row.field === 'poisonTurns').value, 2);
+
+  const legacyOnlySource = payload();
+  const legacyOnlyEnemy = legacyOnlySource.teams.enemy.players_by_num['1'];
+  Object.assign(legacyOnlyEnemy, { poisoned: true, bleedStacks: 1, bleedTurns: 2 });
+  const legacyOnlyProjection = makeBelief(legacyOnlySource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.deepEqual(legacyOnlyProjection.engineStatusFields, {
+    poisoned: true, bleedStacks: 1, bleedTurns: 2
+  }, 'a valid legacy Poison boolean is sufficient when no own counter exists');
+  assert.equal(legacyOnlyProjection.statusCoverage.poisonStatus.knownness,
+    'observed_legacy_boolean');
+  assert.equal(legacyOnlyProjection.missingRequiredFields.includes('poisonStatus'), false);
+
+  const conflictingPoisonSource = payload();
+  Object.assign(conflictingPoisonSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 0, poisoned: true, bleedStacks: 1, bleedTurns: 2
+  });
+  const conflictingPoison = makeBelief(conflictingPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(conflictingPoison.statusCoverage.poisonStatus.knownness,
+    'contradictory_source_poison_fields');
+  assert.equal(conflictingPoison.missingRequiredFields.includes('poisonStatus'), true);
+  assert.equal(conflictingPoison.engineRosterReady, false);
+
+  const malformedPoisonSource = payload();
+  Object.assign(malformedPoisonSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: '2', poisoned: true, bleedStacks: 1, bleedTurns: 2
+  });
+  const malformedPoison = makeBelief(malformedPoisonSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(malformedPoison.statusCoverage.poisonStatus.knownness,
+    'malformed_or_unusable_source_poison_field');
+  assert.equal(malformedPoison.missingRequiredFields.includes('poisonStatus'), true);
+
+  const inconsistentBleedSource = payload();
+  Object.assign(inconsistentBleedSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 2, poisoned: true, bleedStacks: 0, bleedTurns: 1
+  });
+  const inconsistentBleed = makeBelief(inconsistentBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(inconsistentBleed.statusCoverage.bleedStatus.knownness,
+    'contradictory_source_bleed_counters');
+  assert.equal(inconsistentBleed.missingRequiredFields.includes('bleedStatus'), true);
+
+  const overStackedBleedSource = payload();
+  Object.assign(overStackedBleedSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 2, poisoned: true, bleedStacks: 4, bleedTurns: 1
+  });
+  const overStackedBleed = makeBelief(overStackedBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.ok(overStackedBleed.missingRequiredFields.includes('bleedStatus'));
+  assert.equal(overStackedBleed.statusCoverage.bleedStatus.knownness,
+    'malformed_engine_bleed_stack_count');
+
+  const longClockSource = payload();
+  Object.assign(longClockSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 21, poisoned: true, bleedStacks: 3, bleedTurns: 21
+  });
+  const longClock = makeBelief(longClockSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.equal(longClock.engineStatusFields.poisonTurns, 21);
+  assert.equal(longClock.engineStatusFields.bleedTurns, 21);
+  assert.equal(longClock.engineStatusFields.bleedStacks, 3);
+  assert.equal(longClock.statusCoverage.complete, true);
+
+  const malformedBleedSource = payload();
+  Object.assign(malformedBleedSource.teams.enemy.players_by_num['1'], {
+    poisonTurns: 2, poisoned: true, bleedStacks: 1, bleedTurns: '1'
+  });
+  const malformedBleed = makeBelief(malformedBleedSource)
+    .opponents.find(row => row.ref === 'enemy:1').engineRosterProjection;
+  assert.ok(malformedBleed.missingRequiredFields.includes('bleedStatus'));
+  assert.equal(malformedBleed.statusCoverage.bleedStatus.knownness,
+    'malformed_numeric_string_or_text');
 }
 
 {

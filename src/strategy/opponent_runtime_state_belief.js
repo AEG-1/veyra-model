@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.8.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.8.0';
+const PROVIDER_VERSION = '1.9.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.9.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -18,7 +18,7 @@ const ENGINE_PROFILE_FIELDS = Object.freeze([
 ]);
 const AUXILIARY_PROFILE_FIELDS = Object.freeze(['petAttackRaw']);
 const CURRENT_STATUS_FIELDS = Object.freeze(['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']);
-const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v1';
+const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v2';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
   'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
   'hp', 'maxHP', 'shield', 'reviveShieldAmount', 'reviveShieldTurns',
@@ -628,27 +628,32 @@ function normalizeCurrentStatusObservations(unit, identity, matchId, observation
       && temporal.value === 'current_same_response_roster';
     let value = null;
     let knownness = 'malformed_or_unbound_status_observation';
-    if (identityBound && valueRead.present && valueRead.status === 'present'
-        && knownnessRead.present && knownnessRead.status === 'present'
-        && sourceStateRead.present && sourceStateRead.status === 'present') {
-      const candidate = valueRead.value;
-      const valid = name === 'poisoned' ? typeof candidate === 'boolean'
-        : typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0;
-      if (valid) {
-        value = candidate;
-        knownness = name === 'poisoned'
-          ? candidate ? 'observed_boolean_true' : 'observed_boolean_false'
-          : candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
-      } else if (candidate === null || candidate === undefined) {
-        knownness = candidate === null ? 'malformed_explicit_null' : 'malformed_explicit_undefined';
+    if (identityBound && knownnessRead.present && knownnessRead.status === 'present'
+        && sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof knownnessRead.value === 'string') {
+      if (!valueRead.present || valueRead.status !== 'present') {
+        // Preserve the adapter's descriptor-derived state even when an absent,
+        // inherited or accessor field has no transferable value.
+        knownness = knownnessRead.value;
       } else {
-        knownness = name === 'poisoned'
-          ? 'malformed_boolean_value' : 'malformed_nonnegative_safe_integer';
+        const candidate = valueRead.value;
+        const valid = name === 'poisoned' ? typeof candidate === 'boolean'
+          : typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0;
+        if (valid) {
+          value = candidate;
+          knownness = name === 'poisoned'
+            ? candidate ? 'observed_boolean_true' : 'observed_boolean_false'
+            : candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+        } else if (candidate === null || candidate === undefined) {
+          knownness = candidate === null ? 'malformed_explicit_null' : 'malformed_explicit_undefined';
+        } else {
+          knownness = name === 'poisoned'
+            ? 'malformed_boolean_value' : 'malformed_nonnegative_safe_integer';
+        }
+        if (value === null && (['absent', 'inherited', 'accessor', 'reflection_error',
+          'prototype_cycle', 'prototype_depth_limit'].includes(knownnessRead.value)
+          || knownnessRead.value.startsWith('malformed_'))) knownness = knownnessRead.value;
       }
-      if (value === null && typeof knownnessRead.value === 'string'
-          && (['absent', 'inherited', 'accessor', 'reflection_error', 'prototype_cycle',
-            'prototype_depth_limit'].includes(knownnessRead.value)
-            || knownnessRead.value.startsWith('malformed_'))) knownness = knownnessRead.value;
     }
     byField.set(name, {
       field: name, value, knownness,
@@ -710,23 +715,90 @@ function makeR173EngineRosterProjection(actor) {
     }
     return typeof value !== 'number' || !Number.isFinite(value) || value < 0;
   });
-  const missingStatusFields = CURRENT_STATUS_FIELDS.filter(field => {
+  const poisonTurnsRow = statusByField.get('poisonTurns');
+  const poisonedRow = statusByField.get('poisoned');
+  const bleedStacksRow = statusByField.get('bleedStacks');
+  const bleedTurnsRow = statusByField.get('bleedTurns');
+  const validNonnegativeClock = row => Boolean(row
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(row.knownness)
+    && Number.isSafeInteger(row.value) && row.value >= 0);
+  const validPoisonFlag = row => Boolean(row
+    && ['observed_boolean_true', 'observed_boolean_false'].includes(row.knownness)
+    && typeof row.value === 'boolean');
+  // Inherited members are not own Engine inputs. Poison may therefore use its
+  // other valid representation; own accessors and malformed members fail closed.
+  const poisonFieldAbsent = row => Boolean(row && ['absent', 'inherited'].includes(row.knownness));
+  const poisonTurnsKnown = validNonnegativeClock(poisonTurnsRow);
+  const poisonedKnown = validPoisonFlag(poisonedRow);
+  const poisonTurnsUnusable = Boolean(poisonTurnsRow && !poisonTurnsKnown
+    && !poisonFieldAbsent(poisonTurnsRow));
+  const poisonedUnusable = Boolean(poisonedRow && !poisonedKnown
+    && !poisonFieldAbsent(poisonedRow));
+  const poisonContradictory = poisonTurnsKnown && poisonedKnown
+    && ((poisonTurnsRow.value > 0) !== poisonedRow.value);
+  const poisonStatusMissing = poisonTurnsUnusable || poisonedUnusable
+    || poisonContradictory || (!poisonTurnsKnown && !poisonedKnown);
+
+  const bleedStacksKnown = Boolean(bleedStacksRow
+    && ['observed_numeric_zero', 'observed_numeric_positive'].includes(bleedStacksRow.knownness)
+    && Number.isInteger(bleedStacksRow.value) && bleedStacksRow.value >= 0
+    && bleedStacksRow.value <= 3);
+  const bleedTurnsKnown = validNonnegativeClock(bleedTurnsRow);
+  const bleedPairConsistent = bleedStacksKnown && bleedTurnsKnown
+    && ((bleedStacksRow.value === 0) === (bleedTurnsRow.value === 0));
+  const bleedStatusMissing = !bleedPairConsistent;
+
+  const engineStatusFields = {};
+  if (!poisonStatusMissing) {
+    if (poisonTurnsKnown) engineStatusFields.poisonTurns = poisonTurnsRow.value;
+    if (poisonedKnown) engineStatusFields.poisoned = poisonedRow.value;
+  }
+  if (!bleedStatusMissing) {
+    engineStatusFields.bleedStacks = bleedStacksRow.value;
+    engineStatusFields.bleedTurns = bleedTurnsRow.value;
+  }
+  const missingStatusGroups = [
+    ...(poisonStatusMissing ? ['poisonStatus'] : []),
+    ...(bleedStatusMissing ? ['bleedStatus'] : [])
+  ];
+  const rawMissingStatusFields = CURRENT_STATUS_FIELDS.filter(field => {
     const row = statusByField.get(field);
     return !row || row.value === null;
   });
-  const profileMissing = actor.currentPrivateProfile.missingEngineFields.slice();
   const statusCoverage = {
-    schema: 'veyra.r246_current_status_projection.v1',
-    observedFieldCount: CURRENT_STATUS_FIELDS.length - missingStatusFields.length,
+    schema: 'veyra.r246_current_status_projection.v2',
+    observedFieldCount: CURRENT_STATUS_FIELDS.length - rawMissingStatusFields.length,
     requiredFieldCount: CURRENT_STATUS_FIELDS.length,
-    complete: missingStatusFields.length === 0,
-    missingFields: missingStatusFields,
+    complete: missingStatusGroups.length === 0,
+    missingFields: rawMissingStatusFields,
+    missingGroups: missingStatusGroups,
+    poisonStatus: {
+      known: !poisonStatusMissing,
+      knownness: poisonContradictory ? 'contradictory_source_poison_fields'
+        : poisonTurnsUnusable || poisonedUnusable ? 'malformed_or_unusable_source_poison_field'
+          : poisonTurnsKnown && poisonedKnown ? 'observed_counter_and_legacy_boolean_consistent'
+            : poisonTurnsKnown ? 'observed_numeric_counter'
+              : poisonedKnown ? 'observed_legacy_boolean'
+                : 'poison_status_not_observed_in_current_source_contract',
+      fields: ['poisonTurns', 'poisoned']
+    },
+    bleedStatus: {
+      known: !bleedStatusMissing,
+      knownness: !bleedStacksKnown
+        ? (bleedStacksRow?.knownness === 'observed_numeric_positive'
+          && bleedStacksRow.value > 3 ? 'malformed_engine_bleed_stack_count'
+          : bleedStacksRow?.knownness || 'bleed_stacks_not_observed')
+        : !bleedTurnsKnown ? (bleedTurnsRow?.knownness || 'bleed_turns_not_observed')
+          : !bleedPairConsistent ? 'contradictory_source_bleed_counters'
+            : 'observed_consistent_stack_clock_pair',
+      fields: ['bleedStacks', 'bleedTurns']
+    },
     fields: (actor.statusObservations || []).map(row => ({
-      field: row.field, knownness: row.knownness,
+      field: row.field, value: row.value, knownness: row.knownness,
       sourceFieldState: row.sourceFieldState, sourcePath: row.sourcePath
     }))
   };
-  const missingRequiredFields = [...new Set([...missingNativeFields, ...missingStatusFields])];
+  const missingRequiredFields = [...new Set([...missingNativeFields, ...missingStatusGroups])];
   const engineRosterReady = missingRequiredFields.length === 0;
   return {
     schema: R173_ENGINE_ROSTER_SCHEMA,
@@ -740,6 +812,7 @@ function makeR173EngineRosterProjection(actor) {
       missingFields: profileMissing
     },
     statusCoverage,
+    engineStatusFields,
     nativeCombatant: {
       schema: 'veyra.native_transition.combatant_contract.v1',
       requiredFields: R173_NATIVE_REQUIRED_FIELDS.slice(),
