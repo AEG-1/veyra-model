@@ -149,7 +149,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.10.0');
+  assert.equal(belief.provider.version, '1.11.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1070,6 +1070,76 @@ function makeBelief(source, options = {}) {
   assert.equal(world.worldIdentity.worldStateSha256, world.worldStateSha256);
   assert.ok(world.worldState.engineRosterProjection.actors.every(row => row.actorRef),
     'every projected actor must retain its source roster identity');
+}
+
+// Current roster effects are an observed array, not a malformed scalar.
+// Preserve array membership/value in the world digest while keeping the
+// knownness digest stable for value-only changes to the same array shape.
+{
+  const emptyEffectsBelief = makeBelief(payload());
+  const emptyEffects = emptyEffectsBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.equal(emptyEffects.knownness, 'empty_array');
+  assert.deepEqual(emptyEffects.value, []);
+  assert.equal(emptyEffects.memberCount, 0);
+  assert.equal(emptyEffects.malformedMemberCount, 0);
+  assert.equal(emptyEffectsBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').public.effects, 'observed_array');
+
+  const firstSource = payload();
+  firstSource.teams.enemy.players_by_num['1'].effects = [{
+    key: 'poison', kind: 'debuff', label: 'Poison', turns: 0, value: 'active'
+  }];
+  const secondSource = structuredClone(firstSource);
+  secondSource.teams.enemy.players_by_num['1'].effects[0].turns = 4;
+  const firstBelief = makeBelief(firstSource);
+  const secondBelief = makeBelief(secondSource);
+  const firstEffects = firstBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  const secondEffects = secondBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+
+  assert.equal(firstEffects.knownness, 'nonempty_array');
+  assert.equal(secondEffects.knownness, 'nonempty_array');
+  assert.deepEqual(firstEffects.value, [{
+    key: 'poison', kind: 'debuff', label: 'Poison', turns: 0, value: 'active'
+  }]);
+  assert.equal(firstEffects.memberCount, 1);
+  assert.equal(firstEffects.malformedMemberCount, 0);
+  assert.notEqual(firstBelief.sourceEvidence.sha256, secondBelief.sourceEvidence.sha256,
+    'effect value changes must alter source evidence');
+  assert.notEqual(firstBelief.worlds[0].worldStateSha256, secondBelief.worlds[0].worldStateSha256,
+    'effect value changes must alter the exact actor-state world digest');
+  assert.equal(firstBelief.worlds[0].knownnessSha256, secondBelief.worlds[0].knownnessSha256,
+    'effect value-only changes must not alter field-knownness identity');
+  assert.equal(firstBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').public.effects, 'observed_array');
+
+  const malformedSource = payload();
+  malformedSource.teams.enemy.players_by_num['1'].effects = [
+    { key: 'poison', turns: 2 }, 'unexpected-member'
+  ];
+  const malformedBelief = makeBelief(malformedSource);
+  const malformedEffects = malformedBelief.opponents.find(row => row.ref === 'enemy:1').publicState.effects;
+  assert.equal(malformedEffects.knownness, 'nonempty_array_with_malformed_members');
+  assert.equal(malformedEffects.memberCount, 2);
+  assert.equal(malformedEffects.malformedMemberCount, 1);
+  assert.deepEqual(malformedEffects.value, [
+    { key: 'poison', turns: 2 }, {}
+  ]);
+  assert.equal(malformedBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').public.effects,
+  'nonempty_array_with_malformed_members');
+
+  const absentSource = payload();
+  delete absentSource.teams.enemy.players_by_num['1'].effects;
+  assert.equal(makeBelief(absentSource).opponents.find(row => row.ref === 'enemy:1')
+    .publicState.effects.knownness, 'absent');
+  const nullSource = payload();
+  nullSource.teams.enemy.players_by_num['1'].effects = null;
+  assert.equal(makeBelief(nullSource).opponents.find(row => row.ref === 'enemy:1')
+    .publicState.effects.knownness, 'explicit_null');
+  const wrongTypeSource = payload();
+  wrongTypeSource.teams.enemy.players_by_num['1'].effects = { key: 'poison' };
+  assert.equal(makeBelief(wrongTypeSource).opponents.find(row => row.ref === 'enemy:1')
+    .publicState.effects.knownness, 'malformed_array_type');
 }
 
 assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);

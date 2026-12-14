@@ -3,8 +3,8 @@
 const { sha256Hex } = __require('src/core/sha256.js');
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.10.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.10.0';
+const PROVIDER_VERSION = '1.11.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.11.0';
 const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.4.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
@@ -228,6 +228,73 @@ function safePublicValue(fieldName, value) {
   return rows;
 }
 
+function projectPublicEffects(read) {
+  if (!read.present) {
+    return {
+      value: null, knownness: read.status,
+      memberCount: null, malformedMemberCount: null
+    };
+  }
+  if (read.status !== 'present') {
+    return {
+      value: null, knownness: 'malformed_' + read.status,
+      memberCount: null, malformedMemberCount: null
+    };
+  }
+  if (read.value === null) {
+    return {
+      value: null, knownness: 'explicit_null',
+      memberCount: null, malformedMemberCount: null
+    };
+  }
+  if (!Array.isArray(read.value)) {
+    return {
+      value: null, knownness: 'malformed_array_type',
+      memberCount: null, malformedMemberCount: null
+    };
+  }
+
+  const rows = [];
+  let malformedMemberCount = 0;
+  for (const row of read.value) {
+    if (!isRecord(row)) {
+      rows.push({});
+      malformedMemberCount += 1;
+      continue;
+    }
+
+    const projected = {};
+    let malformedMember = false;
+    for (const key of ['key', 'kind', 'label', 'turns', 'value']) {
+      const member = ownField(row, key);
+      if (!member.present) {
+        if (member.status !== 'absent') malformedMember = true;
+        continue;
+      }
+      if (member.status !== 'present') {
+        malformedMember = true;
+        continue;
+      }
+      const scalar = member.value;
+      if (scalar === null || ['string', 'number', 'boolean'].includes(typeof scalar)) {
+        projected[key] = scalar;
+      } else {
+        malformedMember = true;
+      }
+    }
+    rows.push(projected);
+    if (malformedMember) malformedMemberCount += 1;
+  }
+
+  return {
+    value: rows,
+    knownness: malformedMemberCount > 0 ? 'nonempty_array_with_malformed_members'
+      : rows.length === 0 ? 'empty_array' : 'nonempty_array',
+    memberCount: rows.length,
+    malformedMemberCount
+  };
+}
+
 function projectCurrentPublicState(unit) {
   const fields = ownField(unit, 'fields');
   const source = fields.present && fields.status === 'present' && isRecord(fields.value)
@@ -240,6 +307,21 @@ function projectCurrentPublicState(unit) {
       sourceField = 'role';
       read = ownField(source, sourceField);
     }
+
+    if (spec.name === 'effects') {
+      const effects = projectPublicEffects(read);
+      projected[spec.name] = {
+        value: effects.value,
+        knownness: effects.knownness,
+        evidenceClass: 'observed_context',
+        temporalScope: 'current_same_response_roster',
+        sourcePath: 'teams.' + unit.side + '.players_by_num.' + unit.slot + '.' + sourceField,
+        memberCount: effects.memberCount,
+        malformedMemberCount: effects.malformedMemberCount
+      };
+      continue;
+    }
+
     const knownness = !read.present ? read.status
       : read.status !== 'present' ? 'malformed_' + read.status
         : classifyValue(read.value);
