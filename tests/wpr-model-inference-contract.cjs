@@ -335,23 +335,11 @@ assert.throws(() => R419.validatePopulationDomain({
 // A v7 model may be internally self-consistent and still belong to another
 // simulator implementation. R419 must compare the complete model identity to
 // the population contract before examining rollout rows or binding it.
-const foreignSimulatorIdentity = Object.freeze({
-  ...simulatorIdentity,
-  configSha256: 'e'.repeat(64)
-});
-const foreignSimulatorIdentitySha256 = digest(foreignSimulatorIdentity);
-const foreignSimulatorModel = Learning.trainWpr({
-  rollouts: boundV7A.trainingRollouts.map(row => ({
-    ...row,
-    simulatorIdentity: foreignSimulatorIdentity,
-    simulatorIdentitySha256: foreignSimulatorIdentitySha256
-  })),
-  featureNames: boundV7A.model.featureNames,
-  policyId: ownPolicy.id,
-  policyVersion: ownPolicy.version,
-  policyConfigSha256: ownPolicy.configSha256,
-  ...boundV7A.model.trainerOptions
-});
+const foreignSimulatorModel = structuredClone(boundV7A.model);
+foreignSimulatorModel.simulatorIdentity.configSha256 = 'e'.repeat(64);
+foreignSimulatorModel.simulatorIdentitySha256 = digest(foreignSimulatorModel.simulatorIdentity);
+const { modelSha256: ignoredForeignModelSha256, ...foreignSimulatorModelCore } = foreignSimulatorModel;
+foreignSimulatorModel.modelSha256 = digest(foreignSimulatorModelCore);
 assert.equal(inference.validateWprModel(foreignSimulatorModel).modelVersion, 7);
 assert.throws(() => R419.bindWprModelToPopulation({
   model: foreignSimulatorModel,
