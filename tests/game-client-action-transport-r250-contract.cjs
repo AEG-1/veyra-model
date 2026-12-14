@@ -6201,6 +6201,15 @@ async function main() {
   assert.equal(knownZeroTarget.reviveShieldTurns, 0);
   assert.equal(knownZeroTarget.sourceFieldStates.reviveShieldAmount, 'number_zero');
   assert.equal(knownZeroTarget.sourceFieldStates.reviveShieldTurns, 'number_zero');
+  const normalizedKnownZeroTarget = knownZeroRevive.state.teams.ally
+    .find(unit => unit.key === 'ally:2');
+  assert.equal(normalizedKnownZeroTarget.sourceFieldStates.reviveShieldAmount, 'number_zero');
+  assert.equal(normalizedKnownZeroTarget.sourceFieldStates.reviveShieldTurns, 'number_zero');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedKnownZeroTarget, 'reviveShieldAmount'), 'number_zero');
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(
+    normalizedKnownZeroTarget, 'reviveShieldTurns'), 'number_zero',
+    'the private response-bound source sidecar retains the exact values used by R423');
   const knownZeroDisposition = knownZeroRevive.legalActions._nativeDecisionMetadata.skillDispositionReport
     .find(row => row.skillName === 'Revive');
   assert.equal(knownZeroRevive.legalActions.filter(action => action.skill?.name === 'Revive').length, 1,
