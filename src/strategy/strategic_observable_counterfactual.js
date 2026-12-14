@@ -463,7 +463,7 @@ function scoreLiveCandidatesAcrossHypotheses({
     });
     if (!result || !Array.isArray(result.rankedActions)
         || result.rankedActions.length !== scoreableCandidateKeys.length) {
-      throw new TypeError(`live hypothesis world ${worldIndex} did not score the complete outcome-resolvable candidate set`);
+      throw new TypeError(`live hypothesis world ${worldIndex} did not score the complete current candidate set of outcome-resolvable actions`);
     }
     const seen = new Set();
     const rows = result.rankedActions.map(row => {
