@@ -230,6 +230,35 @@ const actorObservableInput = {
   }]
 };
 let policyFactoryCalls = 0;
+let expectedActorContinuationPolicyIdentity = null;
+let actorContinuationPolicyFactoryCalls = 0;
+const actorContinuationPolicyIdentity = {
+  id: 'r824-test-actor-continuation-policy',
+  version: '1',
+  configSha256: DIGEST('4')
+};
+const actorObservableContinuationPolicy = {
+  ...actorContinuationPolicyIdentity,
+  createPolicy() {
+    actorContinuationPolicyFactoryCalls += 1;
+    let selections = 0;
+    return {
+      ...actorContinuationPolicyIdentity,
+      selectAction() {
+        selections += 1;
+        return 'candidate:0';
+      },
+      snapshotState() {
+        return { selections };
+      },
+      restoreState(snapshot) {
+        assert.ok(Number.isSafeInteger(snapshot.selections));
+        selections = snapshot.selections;
+      }
+    };
+  }
+};
+expectedActorContinuationPolicyIdentity = actorContinuationPolicyIdentity;
 function makePolicy(id, version, configSha256, selection) {
   let callsSinceSnapshot = 0;
   return {
@@ -300,6 +329,23 @@ runner.runCounterfactualActionComparison = args => {
   'function',
   'the R173 selector must forward the underlying stateful policy restore hook');
   const policyBaseline = args.opponentPolicy.snapshotState();
+  if (args.continuationPolicy === 'actor_observable_policy') {
+    assert.ok(expectedActorContinuationPolicyIdentity);
+    assert.equal(args.actorObservablePolicyId, expectedActorContinuationPolicyIdentity.id);
+    assert.equal(args.actorObservablePolicyVersion, expectedActorContinuationPolicyIdentity.version);
+    assert.equal(args.actorObservablePolicyConfigHash, expectedActorContinuationPolicyIdentity.configSha256);
+    assert.equal(typeof args.actorObservablePolicy, 'function');
+    assert.equal(typeof args.actorObservablePolicy.snapshotState, 'function');
+    assert.equal(typeof args.actorObservablePolicy.restoreState, 'function');
+    const continuationBaseline = args.actorObservablePolicy.snapshotState();
+    for (let candidateIndex = 0; candidateIndex < rootActions.length; candidateIndex += 1) {
+      args.actorObservablePolicy.restoreState(continuationBaseline);
+      assert.equal(args.actorObservablePolicy({ candidateIndex }), 'candidate:0');
+      assert.deepEqual(args.actorObservablePolicy.snapshotState(), { selections: 1 });
+    }
+    args.actorObservablePolicy.restoreState(continuationBaseline);
+    assert.deepEqual(args.actorObservablePolicy.snapshotState(), continuationBaseline);
+  }
   const selectedOpponentActions = [];
   for (let candidateIndex = 0; candidateIndex < rootActions.length; candidateIndex += 1) {
     args.opponentPolicy.restoreState(policyBaseline);
@@ -703,6 +749,86 @@ try {
   assert.notEqual(alternateRollout.diagnostics.rolloutConfigurationSha256,
     result.diagnostics.rolloutConfigurationSha256,
     'changing search depth must change the per-run rollout configuration digest');
+
+  // The optional controlled-actor continuation policy is a distinct identity
+  // from the opponent response policy. Bind it into the rollout digest, every
+  // same-process receipt and resumable schedule identity.
+  omitFixtureCell = false;
+  const actorContinuationPage = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'actor_observable_policy',
+    actorObservableContinuationPolicy,
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2
+  });
+  omitFixtureCell = true;
+  assert.equal(actorContinuationPolicyFactoryCalls, 2,
+    'each scheduled world/policy cell must receive a fresh controlled-actor continuation policy instance');
+  assert.equal(actorContinuationPage.evaluation.worldCells.length, 2);
+  assert.ok(actorContinuationPage.diagnostics.performance.schedule.nextCursor,
+    'a partially scheduled actor-continuation grid must retain a resumable cursor');
+  assert.equal(
+    actorContinuationPage.diagnostics.rolloutConfiguration.continuationPolicy,
+    'actor_observable_policy'
+  );
+  assert.deepEqual(
+    actorContinuationPage.diagnostics.rolloutConfiguration.continuationPolicyIdentity,
+    actorContinuationPolicyIdentity
+  );
+  assert.equal(
+    actorContinuationPage.diagnostics.rolloutConfigurationSha256,
+    runner.hashJson(actorContinuationPage.diagnostics.rolloutConfiguration),
+    'the rollout digest must include the exact controlled-actor continuation policy identity'
+  );
+  const actorContinuationReceipts = actorContinuationPage.evaluation.worldCells.flatMap(cell =>
+    cell.candidateOutcomes.map(row => row.continuationReceipt)
+  );
+  assert.equal(actorContinuationReceipts.length, 4);
+  assert.ok(actorContinuationReceipts.every(receipt =>
+    receipt && Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
+  ));
+  for (const receipt of actorContinuationReceipts) {
+    assert.deepEqual(
+      receipt.rolloutConfiguration.continuationPolicyIdentity,
+      actorContinuationPolicyIdentity,
+      'each issued continuation receipt must retain the policy identity that governed later controlled-actor turns'
+    );
+    assert.equal(
+      receipt.rolloutConfigurationSha256,
+      runner.hashJson(receipt.rolloutConfiguration)
+    );
+    assert.ok(policies.some(policy => policy.id === receipt.opponentPolicyIdentity.id),
+      'the receipt opponent policy remains distinct from its controlled-actor continuation policy');
+  }
+  const changedActorContinuationPolicy = {
+    ...actorObservableContinuationPolicy,
+    configSha256: DIGEST('5')
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'actor_observable_policy',
+    actorObservableContinuationPolicy: changedActorContinuationPolicy,
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: actorContinuationPage.diagnostics.performance.schedule.nextCursor
+  }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a resumable schedule must reject a changed controlled-actor continuation policy identity');
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
