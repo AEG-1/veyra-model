@@ -1338,6 +1338,7 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   const worldById = new Map(worlds.map(row => [row.worldId, row]));
   const policyByKey = new Map(policies.map(row => [stable(row), row]));
   const seen = new Set();
+  const modelBindingByPolicy = new Map();
   let ownPolicyIdentity = null;
   let simulatorIdentity = null;
   let providerIdentity = null;
@@ -1374,10 +1375,26 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     if (probability < 0 || probability > 1 || rawProbability < 0 || rawProbability > 1
         || !/^[a-f0-9]{64}$/i.test(prediction.modelSha256 || '')
         || !/^[a-f0-9]{64}$/i.test(prediction.calibrationSha256 || '')
-        || !/^[a-f0-9]{64}$/i.test(prediction.populationContractSha256 || '')) {
+        || !/^[a-f0-9]{64}$/i.test(prediction.populationContractSha256 || '')
+        || !['cluster_cross_fitted_identity_fallback', 'cluster_cross_fitted_platt',
+          'cluster_cross_fitted_isotonic'].includes(prediction.calibrationKind)) {
       fail('WPR prediction values or model/calibration identities are invalid',
         'WPR_RUNTIME_PREDICTION_INVALID');
     }
+    // An opponent-policy binding is one trained model + calibration over all
+    // supplied state worlds. It must not silently swap fit artifacts mid-grid.
+    const modelBinding = {
+      modelSha256: prediction.modelSha256.toLowerCase(),
+      calibrationSha256: prediction.calibrationSha256.toLowerCase(),
+      calibrationKind: prediction.calibrationKind,
+      populationContractSha256: prediction.populationContractSha256.toLowerCase()
+    };
+    const previousModelBinding = modelBindingByPolicy.get(policyKey);
+    if (previousModelBinding && !same(previousModelBinding, modelBinding)) {
+      fail('WPR state worlds change the trained model/calibration/population binding for one opponent policy',
+        'WPR_RUNTIME_POLICY_MODEL_BINDING_MIXED');
+    }
+    modelBindingByPolicy.set(policyKey, modelBinding);
     const own = validateOwnPolicyIdentity(prediction.policyIdentity, 'prediction.policyIdentity');
     const simulator = validateSimulatorIdentity(prediction.simulatorIdentity, 'prediction.simulatorIdentity');
     const provider = validateFeatureProviderIdentity(
@@ -1409,9 +1426,11 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     worldSummary.cellCount++;
     return Object.freeze({
       worldId: world.worldId,
+      knownnessSha256: world.knownnessSha256,
       opponentPolicyIdentity: opponent,
       probability,
       rawProbability,
+      calibrationKind: prediction.calibrationKind,
       modelSha256: prediction.modelSha256,
       calibrationSha256: prediction.calibrationSha256,
       populationContractSha256: prediction.populationContractSha256
@@ -1423,8 +1442,11 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     if (row.cellCount !== policies.length) fail('WPR state world lacks a complete opponent-policy comparison',
       'WPR_RUNTIME_WORLD_GRID_INCOMPLETE');
     return Object.freeze({
-      worldId: row.worldId, minProbability: row.minProbability,
-      maxProbability: row.maxProbability, cellCount: row.cellCount
+      worldId: row.worldId,
+      knownnessSha256: worlds.find(world => world.worldId === row.worldId).knownnessSha256,
+      minProbability: row.minProbability,
+      maxProbability: row.maxProbability,
+      cellCount: row.cellCount
     });
   });
   return Object.freeze({
@@ -1443,6 +1465,10 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     weightedProbability: null,
     aggregation: 'unweighted_conditional_min_max_over_enumerated_state_worlds_and_opponent_policies',
     probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
+    worldKnownness: Object.freeze(worlds.map(world => Object.freeze({
+      worldId: world.worldId,
+      knownnessSha256: world.knownnessSha256
+    }))),
     perWorld: Object.freeze(perWorldSummary),
     predictions: Object.freeze(normalized),
     liveSubmissionAuthorized: false,
