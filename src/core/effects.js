@@ -2806,14 +2806,52 @@ function mirrorAegisCounter(options) {
       targetDamageTakenMultiplier, globalDamageMultiplier, damageInput } };
 }
 // Keraunion's observed chain amount is 10 x the supplied base x turn bonus x 0.5.
-// The trigger rate is not established; this helper resolves amount only and never rolls it.
-function keraunionThunderChain(target, { baseDamage = null, turnBonusMultiplier = null } = {}) {
-  if (!(baseDamage >= 0) || !Number.isFinite(baseDamage)
-      || !(turnBonusMultiplier >= 0) || !Number.isFinite(turnBonusMultiplier)) {
-    return { status: 'unknown_keraunion_inputs', damage: 0,
-      required: ['baseDamage', 'turnBonusMultiplier'] };
+// The trigger rate is estimate-only; this helper resolves amount only and never rolls it.
+function keraunionThunderChain(target, options = {}) {
+  const unresolved = () => ({ status: 'unknown_keraunion_inputs', damage: 0,
+    required: ['baseDamage', 'turnBonusMultiplier'] });
+
+  let isArray;
+  try {
+    isArray = Array.isArray(options);
+  } catch (_reflectionError) {
+    return unresolved();
+  }
+  if (options === null || typeof options !== 'object' || isArray) return unresolved();
+
+  // Formula operands are observations, not arbitrary property reads. Snapshot
+  // own data descriptors only; inherited/accessor or uninspectable inputs stay
+  // unresolved and cannot execute caller code before the damage transition.
+  const readOwnInput = field => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      return { valid: false };
+    }
+    if (!descriptor) {
+      // Missing and inherited operands share the same unresolved disposition.
+      // Do not issue a second reflective query: the Proxy "has" trap would add
+      // caller-controlled behavior without changing the result.
+      return { valid: true, value: null };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { valid: false };
+    return { valid: true, value: descriptor.value };
+  };
+
+  const baseInput = readOwnInput('baseDamage');
+  const turnBonusInput = readOwnInput('turnBonusMultiplier');
+  if (!baseInput.valid || !turnBonusInput.valid) return unresolved();
+  const baseDamage = baseInput.value;
+  const turnBonusMultiplier = turnBonusInput.value;
+  if (typeof baseDamage !== 'number' || !Number.isFinite(baseDamage) || baseDamage < 0
+      || typeof turnBonusMultiplier !== 'number' || !Number.isFinite(turnBonusMultiplier)
+      || turnBonusMultiplier < 0) {
+    return unresolved();
   }
   const damageInput = 10 * baseDamage * turnBonusMultiplier * 0.5;
+  if (!Number.isFinite(damageInput) || damageInput < 0) return unresolved();
+
   return { ...applyDamage(target, damageInput, { source: 'Keraunion thunder chain', tag: 'passive_chain' }),
     formula: { baseDamage, turnBonusMultiplier, fixedMultiplier: 10, globalMultiplier: 0.5, damageInput } };
 }
