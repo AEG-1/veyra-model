@@ -2969,14 +2969,33 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               if (forecast === null || typeof forecast !== 'object' || Array.isArray(forecast)) {
                 throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
               }
+              // The R824 capability authenticates the original receipt, not a
+              // caller's right to upgrade its evidence class. Preserve the exact
+              // receipt provenance and the later controlled-actor continuation
+              // identity/cursor/observation through the forecast boundary.
               const forecastIsBound = ModelInference.isValidatedCandidateContinuationForecast(forecast)
+                && receipt.syntheticOnly === false
+                && forecast.syntheticOnly === receipt.syntheticOnly
+                && forecast.target === 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
                 && forecast.candidateHandle === handle
                 && forecast.worldId === worldId
+                && forecast.knownnessSha256 === expectedSourceWorldIdentity.knownnessSha256
                 && forecast.rootActionSha256 === expectedContinuationBindings.rootActionSha256
                 && forecast.verifiedRootActionSha256 === expectedContinuationBindings.verifiedRootActionSha256
                 && stableSerialize(forecast.opponentPolicyIdentity) === stableSerialize(policy)
                 && stableSerialize(forecast.sourceWorldIdentity) === stableSerialize(expectedSourceWorldIdentity)
-                && stableSerialize(forecast.rootDecisionPointIdentity) === stableSerialize(point);
+                && stableSerialize(forecast.rootDecisionPointIdentity) === stableSerialize(point)
+                && stableSerialize(forecast.policyIdentity)
+                  === stableSerialize(receipt.rolloutConfiguration?.continuationPolicyIdentity)
+                && stableSerialize(forecast.continuationPolicyIdentity)
+                  === stableSerialize(receipt.rolloutConfiguration?.continuationPolicyIdentity)
+                && stableSerialize(forecast.simulatorIdentity) === stableSerialize(receipt.simulatorIdentity)
+                && forecast.rolloutConfigurationSha256 === receipt.rolloutConfigurationSha256
+                && stableSerialize(forecast.continuationDecisionPointIdentity)
+                  === stableSerialize(receipt.continuation?.decisionPointIdentity)
+                && stableSerialize(forecast.continuationCursor)
+                  === stableSerialize(receipt.continuation?.cursor)
+                && forecast.continuationObservationSha256 === receipt.continuation?.observationSha256;
               if (!forecastIsBound) {
                 // An arbitrary callback result, clone, or receipt-mismatched
                 // prediction is not an authenticated R419 forecast. Retain only
@@ -3227,7 +3246,13 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       } : null,
       chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
       aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
-      continuationWprUse: 'development_calibrated_diagnostic_only_until_independent_wpr_confirmation_qualification',
+      continuationWprUse: candidateContinuationWprEvaluator === null ? 'not_requested'
+        : (candidateContinuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
+          ? 'unvalidated_evaluator_output_discarded_no_decision_influence'
+          : (candidateContinuationWprRows.some(row => row.status === 'calibrated_diagnostic_only_unqualified')
+            ? 'development_calibrated_diagnostic_only_until_independent_wpr_confirmation_qualification'
+            : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
+              ? 'model_unavailable_no_decision_influence' : 'no_authentic_receipts_available'))),
       continuationWprDecisionInfluenceAuthorized: false,
       probabilitiesAssigned: false,
       worldInventoryComplete: evaluation.worldInventory.complete,
