@@ -1237,6 +1237,45 @@ cellResultCacheMaxBytes: 1048576
     maxCells: 2
   }),
   error => error && error.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH');
+  const metadataSubstitutedRootActions = rootActions.map((action, index) => index === 0
+    ? { ...action, actionId: action.actionId + ':metadata-substituted' } : action);
+  assert.equal(
+    runner.counterfactualActionExecutionKey(metadataSubstitutedRootActions[0]),
+    runner.counterfactualActionExecutionKey(rootActions[0]),
+    'the metadata-only substitution must preserve the normalized execution identity'
+  );
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: metadataSubstitutedRootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
+  'a metadata-only source substitution must fail the raw ordered candidate digest even when execution keys remain equal');
+  const duplicateRootActions = [rootActions[0], structuredClone(rootActions[0])];
+  const duplicateCandidateSetSha256 = runner.hashJson(duplicateRootActions);
+  const duplicateDecisionPointIdentity = {
+    ...decisionPointIdentity,
+    candidateSetSha256: duplicateCandidateSetSha256
+  };
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: duplicateRootActions,
+    verifiedRootCandidateSetSha256: duplicateCandidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity: duplicateDecisionPointIdentity,
+    maxCells: 2
+  }),
+  error => error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE',
+  'execution-equivalent duplicate candidates must fail even when the full ordered action-array digest matches');
   const changedOwnSide = worlds.map((world,
   index) => index === 0 ? world: ({
     ...world,
@@ -1864,6 +1903,51 @@ cellResultCacheMaxBytes: 1048576
   assert.ok(aggregateBudgetPages.every(page =>
     page.evaluation.worldCells.every(cell => cell.candidateOutcomes.length === rootActions.length)
   ), 'no cell may be partially emitted to fit the branch budget');
+
+  // The producer must bind ranked utility rows and terminal traces back to
+  // the same ordered verified root candidates before issuing a sidecar.
+  // A mutated row must never be relabelled with the unchanged candidate handle.
+  const validTestRunComparison = runner.runCounterfactualActionComparison;
+  const adversarialEnsembleOptions = {
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 1
+  };
+  omitFixtureCell = false;
+  for (const [label, corruptRankedRow] of [
+    ['ranked actionKey', row => ({ ...row, actionKey: DIGEST('9') })],
+    ['nested rootAction.actionKey', row => ({
+      ...row, rootAction: { actionKey: DIGEST('8') }
+    })],
+    ['ranked traceIndex', row => ({ ...row, traceIndex: 1 })]
+  ]) {
+    runner.runCounterfactualActionComparison = args => {
+      const comparison = validTestRunComparison(args);
+      const decision = comparison.decisions[0];
+      const rankedActions = decision.rankedActions.slice();
+      rankedActions[0] = corruptRankedRow(rankedActions[0]);
+      return {
+        ...comparison,
+        decisions: comparison.decisions.map((value, index) => index === 0
+          ? { ...value, rankedActions } : value)
+      };
+    };
+    assert.throws(
+      () => Ensemble.runOpponentPolicyEnsemble(adversarialEnsembleOptions),
+      error => error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH',
+      'the producer must reject a corrupted R173 ' + label + ' before publishing or caching its cell'
+    );
+  }
+  runner.runCounterfactualActionComparison = validTestRunComparison;
 
   process.stdout.write('R824 opponent policy ensemble contract passed (synthetic orchestration fixtures and fail-closed #823 readiness boundary; no source legality, WPR, or production qualification).\n');
 } finally {
