@@ -21,6 +21,7 @@
 const { chooseStrategicMove: defaultChooseStrategicMove } = __require("src/strategy/strategic_policy.js");
 const { composeCaptureBackedActionResolvers, assertCaptureBackedActionResolverTable } = __require("src/core/native_transition.js");
 const gameClientState = __require("runtime/adapters/game_client_state_adapter.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
 const CurrentViewerSkillDescriptorMetadataR422 = __require("src/actions/current_viewer_skill_descriptor_metadata.js");
 const { extractLiveCombatStatObservationsResearch246 } = __require("runtime/adapters/live_combat_stat_observation.js");
 const LiveHypothesisDecision = __require("src/strategy/live_hypothesis_decision.js");
@@ -412,6 +413,10 @@ const GAME_CLIENT_LIVE_ROSTER_SOURCE_FIELDS = Object.freeze([
 const GAME_CLIENT_LIVE_ROSTER_NUMERIC_FIELDS = new Set([
   'hp', 'hp_max', 'shield', 'tokens', 'advanced_resource', 'advanced_resource_max'
 ]);
+const GAME_CLIENT_NATIVE_STATUS_FIELDS = Object.freeze([
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns'
+]);
 
 // Snapshot the exact live values used for native/source roster comparison
 // before invoking the page-provided Engine-input callback. That callback gets
@@ -514,6 +519,101 @@ function snapshotGameClientLiveRosterByKey(payload) {
   }
 
   return liveUnitsByKey;
+}
+
+
+function snapshotGameClientNativeStatusByKey(normalizedStateSnapshot) {
+  objectAt(normalizedStateSnapshot, 'r244NormalizedStateSnapshot');
+  const statusByKey = new Map();
+  const teams = objectAt(normalizedStateSnapshot.teams, 'r244NormalizedStateSnapshot.teams');
+  for (const side of ['ally', 'enemy']) {
+    const rows = teams[side];
+    if (!Array.isArray(rows)) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_SNAPSHOT_INVALID',
+        'the pre-callback R244 snapshot must retain complete ' + side + ' roster rows');
+    }
+    for (const [index, unit] of rows.entries()) {
+      objectAt(unit, 'r244NormalizedStateSnapshot.teams.' + side + '[' + index + ']');
+      const key = nonEmptyString(unit.key, 'r244NormalizedStateSnapshot.' + side + '[' + index + '].key');
+      if (statusByKey.has(key)) {
+        fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_SNAPSHOT_DUPLICATE_KEY',
+          'the pre-callback Native status snapshot must have unique battle keys');
+      }
+      const fields = Object.create(null);
+      for (const field of GAME_CLIENT_NATIVE_STATUS_FIELDS) {
+        const snapshot = gameClientState.readNormalizedR244StatusFieldSnapshot(unit, field);
+        if (!snapshot || typeof snapshot.state !== 'string'
+            || typeof snapshot.hasOwnDataValue !== 'boolean') {
+          fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_SNAPSHOT_INVALID',
+            'the pre-callback R244 status snapshot is malformed', { key, field });
+        }
+        Object.defineProperty(fields, field, {
+          value: snapshot, enumerable: true, writable: false, configurable: false
+        });
+      }
+      statusByKey.set(key, Object.freeze(fields));
+    }
+  }
+  return statusByKey;
+}
+
+function reconcileGameClientNativeStatusSnapshot(unit, nativeId, mappedKey, expectedFields) {
+  const path = 'engineInput.roster[' + nativeId + ']';
+  const states = objectAt(
+    readOwnActionStateField(unit, 'sourceFieldStates', path + '.sourceFieldStates', { rejectInherited: true }),
+    path + '.sourceFieldStates'
+  );
+  for (const field of GAME_CLIENT_NATIVE_STATUS_FIELDS) {
+    const expected = expectedFields[field];
+    const expectedState = expected.state;
+    const stateValue = readOwnActionStateField(
+      states, field, path + '.sourceFieldStates.' + field, { rejectInherited: true });
+    if (stateValue !== expectedState) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH',
+        'native combatant ' + nativeId + ' ' + field
+          + ' source-state knownness differs from the pre-callback R244 snapshot', {
+          nativeId, mappedKey, field,
+          expectedSourceFieldState: expectedState,
+          nativeSourceFieldState: stateValue
+        });
+    }
+
+    let nativeDescriptor;
+    try {
+      nativeDescriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch {
+      fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_DESCRIPTOR_INVALID',
+        'native combatant ' + nativeId + ' ' + field
+          + ' descriptor could not be inspected during pre-callback reconciliation', {
+          nativeId, mappedKey, field
+        });
+    }
+    if (!expected.hasOwnDataValue) {
+      if (nativeDescriptor) {
+        fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_VALUE_MISMATCH',
+          'native combatant ' + nativeId + ' unexpectedly materialized ' + field
+            + ' when the pre-callback R244 snapshot had no own data value', {
+            nativeId, mappedKey, field, expectedSourceFieldState: expectedState
+          });
+      }
+      // Refuse inherited fields too: a page-owned prototype must not bypass
+      // the no-value branch after reconciliation.
+      readOwnActionStateField(unit, field, path + '.' + field, { rejectInherited: true });
+      continue;
+    }
+    if (!nativeDescriptor
+        || !Object.prototype.hasOwnProperty.call(nativeDescriptor, 'value')
+        || !Object.is(nativeDescriptor.value, expected.value)) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_VALUE_MISMATCH',
+        'native combatant ' + nativeId + ' ' + field
+          + ' value differs from the pre-callback R244 descriptor snapshot', {
+          nativeId, mappedKey, field,
+          expectedSourceFieldState: expectedState,
+          nativeValuePresent: Boolean(nativeDescriptor)
+            && Object.prototype.hasOwnProperty.call(nativeDescriptor, 'value')
+        });
+    }
+  }
 }
 
 function nonEmptyString(value, path) {
@@ -1675,6 +1775,23 @@ async function runGameClientEngineTurn({
     ...(Array.isArray(pageLayout?.enemy) ? { enemyLayout: pageLayout.enemy } : {}),
     ...(typeof isSoloBattle === 'boolean' ? { isSoloBattle } : {})
   });
+  // Bind the downstream Native reader to the exact raw response whose skill
+  // descriptors were captured above. Do not inherit a page/bridge-supplied
+  // identity: callbacks may mutate me.skills, but cannot replace this opaque
+  // pre-callback response capability. A missing identity remains null so the
+  // Native inventory reader continues to fail closed.
+  const descriptorSourceResponseIdentity =
+    SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(descriptorState);
+  const descriptorSkillInventoryObservation =
+    gameClientState.readNormalizedR244SkillInventoryObservation(descriptorState);
+  const descriptorNormalizedStateSnapshot =
+    gameClientState.readNormalizedR244StateSnapshot(descriptorState);
+  if (!descriptorNormalizedStateSnapshot) {
+    fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_SNAPSHOT_MISSING',
+      'R244 must issue its immutable normalized-state snapshot before the Engine callback');
+  }
+  const nativeStatusByKey =
+    snapshotGameClientNativeStatusByKey(descriptorNormalizedStateSnapshot);
   const rootConstruction = Object.freeze({
     matchId: matchIdentity.matchIdString,
     lastLogId: cursorEvidence.lastLogId,
@@ -1700,7 +1817,12 @@ async function runGameClientEngineTurn({
         descriptorMetadata: skill.descriptorMetadata
       }))
     });
-  const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
+  const engineInput = await engineInputProvider({
+    payload, turn, pageUserId, myBattleSide, matchIdentity,
+    // This exact frozen R244 snapshot was issued before the callback. Native
+    // builders must consume it instead of re-normalizing mutable payload.me.skills.
+    normalizedStateSnapshot: descriptorNormalizedStateSnapshot
+  });
   assertGameClientActionLifecycleActive(shouldContinue);
   objectAt(engineInput, 'engineInput');
   if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');
@@ -1733,6 +1855,14 @@ async function runGameClientEngineTurn({
     mappedKeys.add(mappedKey);
     const live = liveUnitsByKey.get(mappedKey);
     if (!live) fail('GAME_CLIENT_ENGINE_NATIVE_UNIT_NOT_IN_LIVE_STATE', `native combatant ${nativeId} maps to unknown live key ${mappedKey}`, { nativeId, mappedKey });
+    const expectedNativeStatuses = nativeStatusByKey.get(mappedKey);
+    if (!expectedNativeStatuses) {
+      fail('GAME_CLIENT_ENGINE_NATIVE_STATUS_SNAPSHOT_MISSING',
+        'native combatant ' + nativeId + ' maps to a battle key outside the pre-callback R244 status snapshot', {
+          nativeId, mappedKey
+        });
+    }
+    reconcileGameClientNativeStatusSnapshot(unit, nativeId, mappedKey, expectedNativeStatuses);
     if (String(unit.side) !== live.side || unit.alive !== live.alive) {
       fail('GAME_CLIENT_ENGINE_NATIVE_UNIT_STATE_MISMATCH', `native combatant ${nativeId} side/alive state differs from live key ${mappedKey}`, {
         nativeId, mappedKey, nativeSide: unit.side, liveSide: live.side, nativeAlive: unit.alive, liveAlive: live.alive
@@ -1813,11 +1943,14 @@ async function runGameClientEngineTurn({
     rootConstruction,
     currentViewerSkillDescriptorBinding,
     gameClientState: payload,
+    gameClientSourceResponseIdentity: descriptorSourceResponseIdentity,
+    gameClientSkillInventoryObservation: descriptorSkillInventoryObservation,
+    gameClientNormalizedStateSnapshot: descriptorNormalizedStateSnapshot,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
     gameClientLogCursorEvidence: cursorEvidence,
     gameClientActorId: actorId,
-    gameClientActorUserId: String(payload.me.user_id),
+    gameClientActorUserId: descriptorState.me.userId,
     gameClientActorBattleKey: actorBattleKey,
     // Preserve the validated Engine-local ID -> source battle-key bridge for
     // downstream providers. Native IDs and page keys are separate namespaces.
