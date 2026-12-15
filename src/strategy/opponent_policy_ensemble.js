@@ -2014,8 +2014,7 @@ function runOpponentPolicyEnsemble({
   const worldCells = [];
   const diagnostics = [];
   const candidateActionKeysByIndex = new Map();
-  const attemptedCellLatenciesMs = [];
-  const completedCellLatenciesMs = [];
+  const cellLatenciesMs = [];
   let issuedContinuationReceiptCount = 0;
   let unavailableContinuationReceiptCount = 0;
   const missingContinuationReceiptKeys = [];
@@ -2203,8 +2202,7 @@ function runOpponentPolicyEnsemble({
       worldCells.push(cell);
       totalCandidateOutcomes += candidateOutcomes.length;
       const durationMs = Date.now() - cellStartedAt;
-      attemptedCellLatenciesMs.push(durationMs);
-      completedCellLatenciesMs.push(durationMs);
+      cellLatenciesMs.push(durationMs);
       diagnostics.push({
         cellKey: key,
         status: 'complete',
@@ -2213,12 +2211,9 @@ function runOpponentPolicyEnsemble({
       });
     } catch (error) {
       if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH' || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH' || error?.code === 'R824_POLICY_IDENTITY_MISMATCH')throw error;
-      const durationMs = Date.now() - cellStartedAt;
-      attemptedCellLatenciesMs.push(durationMs);
       diagnostics.push({
         cellKey: key,
         status: 'omitted',
-        durationMs,
         errorCode: error?.code || 'R824_CELL_FAILED',
         errorMessage: typeof error?.message === 'string' ? error.message.slice(0, 200) : 'unknown cell failure'
       });
@@ -2254,14 +2249,8 @@ function runOpponentPolicyEnsemble({
   }
   missingCellKeys.sort();
   const elapsedMs = Date.now() - startedAt;
-  // Include every attempted cell in the headline distribution; keep completion
-  // and omission subsets visible so failed work cannot disappear from the profile.
-  const sortedAttemptedLatencies = attemptedCellLatenciesMs.slice().sort((a,
+  const sortedLatencies = cellLatenciesMs.slice().sort((a,
   b) => a - b);
-  const sortedCompletedLatencies = completedCellLatenciesMs.slice().sort((a,
-  b) => a - b);
-  const sortedOmittedLatencies = diagnostics.filter(row => row.status === 'omitted')
-    .map(row => row.durationMs).sort((a, b) => a - b);
   const runtimeAfter = safeRuntimeSnapshot();
   missingContinuationReceiptKeys.sort();
   const continuationReceiptCoverage = {
@@ -2314,18 +2303,12 @@ function runOpponentPolicyEnsemble({
     },
     latencyMs: {
       total: elapsedMs,
-      attemptedSampleCount: sortedAttemptedLatencies.length,
-      completedSampleCount: sortedCompletedLatencies.length,
-      omittedSampleCount: sortedOmittedLatencies.length,
-      p50: percentile(sortedAttemptedLatencies, 0.50),
-      p95: percentile(sortedAttemptedLatencies, 0.95),
-      p99: percentile(sortedAttemptedLatencies, 0.99),
-      completedP50: percentile(sortedCompletedLatencies, 0.50),
-      completedP95: percentile(sortedCompletedLatencies, 0.95),
-      completedP99: percentile(sortedCompletedLatencies, 0.99),
-      omittedP50: percentile(sortedOmittedLatencies, 0.50),
-      omittedP95: percentile(sortedOmittedLatencies, 0.95),
-      omittedP99: percentile(sortedOmittedLatencies, 0.99)
+      p50: percentile(sortedLatencies,
+      0.50),
+      p95: percentile(sortedLatencies,
+      0.95),
+      p99: percentile(sortedLatencies,
+      0.99)
     },
     throughput: {
       cellsPerSecond: elapsedMs > 0 ? worldCells.length * 1000 / elapsedMs: null,

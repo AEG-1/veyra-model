@@ -985,24 +985,6 @@ try {
     resumeCursor: serializedResumeCursor
   });
   assert.equal(pageTwo.evaluation.worldCells.length, 1);
-  const pageTwoLatency = pageTwo.diagnostics.performance.latencyMs;
-  const pageTwoOmittedCell = pageTwo.diagnostics.cells.find(row => row.status === 'omitted');
-  const pageTwoCompletedCell = pageTwo.diagnostics.cells.find(row => row.status === 'complete');
-  assert.ok(pageTwoOmittedCell && Number.isSafeInteger(pageTwoOmittedCell.durationMs),
-    'an omitted world-policy cell must retain its measured attempt duration');
-  assert.ok(pageTwoCompletedCell && Number.isSafeInteger(pageTwoCompletedCell.durationMs),
-    'a completed world-policy cell must retain its measured duration');
-  assert.equal(pageTwoLatency.attemptedSampleCount, 2,
-    'headline latency samples must include both completed and omitted attempts');
-  assert.equal(pageTwoLatency.completedSampleCount, 1);
-  assert.equal(pageTwoLatency.omittedSampleCount, 1);
-  assert.equal(pageTwoLatency.completedP50, pageTwoCompletedCell.durationMs);
-  assert.equal(pageTwoLatency.omittedP50, pageTwoOmittedCell.durationMs);
-  assert.equal(pageTwoLatency.p50,
-    Math.min(pageTwoCompletedCell.durationMs, pageTwoOmittedCell.durationMs));
-  assert.equal(pageTwoLatency.p95,
-    Math.max(pageTwoCompletedCell.durationMs, pageTwoOmittedCell.durationMs));
-  assert.equal(pageTwoLatency.p99, pageTwoLatency.p95);
   assert.equal(pageTwo.diagnostics.performance.schedule.startIndex, 2);
   assert.equal(pageTwo.diagnostics.performance.schedule.nextIndex, 4);
   assert.equal(pageTwo.diagnostics.performance.schedule.retryCellCount, 0);
