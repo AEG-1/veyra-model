@@ -192,7 +192,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'a world-state value cannot diverge from its worldStateSha256');
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.30.0');
+  assert.equal(belief.provider.version, '1.31.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1374,6 +1374,10 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const malformedDuration = enemyOneByLog.get(8);
 
   assert.ok(validStatus && ambiguousPassive && malformedDuration);
+  assert.equal(validStatus.participantSourcePath, 'new_logs[id=6].details.actor');
+  assert.equal(allyLogSix.participantSourcePath, 'new_logs[id=6].details.target');
+  assert.equal(ambiguousPassive.participantSourcePath, 'new_logs[id=7].details.target');
+  assert.equal(enemyTwoByLog.get(7).participantSourcePath, 'new_logs[id=7].details.actor');
   assert.equal(validStatus.participantRole, 'actor');
   assert.equal(validStatus.actorRef, 'enemy:1');
   assert.equal(validStatus.counterpartRef, 'ally:1');
@@ -1425,8 +1429,11 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.deepEqual(worldOpponent.effectEventObservations, enemyOne.effectEventObservations);
   assert.ok(belief.worlds[0].worldStateSha256 !== baseline.worlds[0].worldStateSha256,
     'historical actor event evidence must be bound by the world-state hash');
-  assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
-    .effectEvents.length > 0);
+  const enemyOneEffectKnownness = belief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').effectEvents;
+  assert.ok(enemyOneEffectKnownness.some(row => row.logId === 6
+    && row.participantSourcePath === 'new_logs[id=6].details.actor'),
+  'effect-event knownness digest projection must bind the exact participant path');
 }
 
 {
@@ -1491,6 +1498,8 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const supportActor = enemyOneByLog.get(6);
   const supportTarget = allyByLog.get(6);
   assert.equal(supportActor.participantRole, 'actor');
+  assert.equal(supportActor.participantSourcePath, 'new_logs[id=6].details.actor');
+  assert.equal(supportTarget.participantSourcePath, 'new_logs[id=6].details.target');
   assert.equal(supportActor.actorRef, 'enemy:1');
   assert.equal(supportActor.counterpartRef, 'ally:1');
   assert.equal(supportTarget.participantRole, 'target');
@@ -1546,7 +1555,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       'actorRef', 'counterpartKnownness', 'counterpartRef', 'currentStatePromotion',
       'decisionEligibilityReason', 'decisionEligible', 'evidenceRef', 'kind', 'logId',
       'matchId', 'ordering', 'outcomeKnownness', 'participantAttributionKnownness',
-      'participantRole', 'source', 'sourcePath', 'supportSemanticsKnownness',
+      'participantRole', 'participantSourcePath', 'source', 'sourcePath', 'supportSemanticsKnownness',
       'temporalScope'
     ].sort());
   }
@@ -1567,8 +1576,11 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.deepEqual(worldOpponent.supportEventObservations, enemyOne.supportEventObservations);
   assert.notEqual(belief.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256,
     'support participant event history must participate in world-state identity');
-  assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
-    .supportEvents.length > 0);
+  const enemyOneSupportKnownness = belief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').supportEvents;
+  assert.ok(enemyOneSupportKnownness.some(row => row.logId === 6
+    && row.participantSourcePath === 'new_logs[id=6].details.actor'),
+  'support-event knownness digest projection must bind the exact participant path');
 }
 
 
@@ -1699,6 +1711,22 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(statusActor.sourcePath, 'new_logs[id=7].details.skill');
   const resourceActor = byLog(ally, 8);
   assert.equal(resourceActor.kind, 'advanced_resource');
+  const resourceTransitionActor = ally.resourceTransitionObservations
+    .find(row => row.logId === 8);
+  assert.ok(resourceTransitionActor,
+    'the actor-only resource transition fixture must be projected for log 8');
+  assert.equal(resourceTransitionActor.participantSourcePath, 'new_logs[id=8].details.actor');
+  assert.equal(Object.hasOwn(resourceTransitionActor, 'participantRole'), false,
+    'resource transitions remain actor-only rather than synthesizing target participant rows');
+  assert.equal(Object.hasOwn(resourceTransitionActor, 'counterpartRef'), false);
+  const resourceKnownness = belief.worlds[0].knownnessMap.controlledActorResourceTransitions;
+  assert.ok(resourceKnownness.some(row => row.logId === 8
+    && row.participantSourcePath === 'new_logs[id=8].details.actor'),
+  'resource-transition knownness digest projection must bind the actor path');
+  const worldResourceTransitions =
+    belief.worlds[0].worldState.controlledActorObservation.resourceTransitionObservations;
+  assert.deepEqual(worldResourceTransitions, ally.resourceTransitionObservations,
+    'the exact source path must flow into the hashed world-state snapshot');
   assert.equal(resourceActor.participantRole, 'actor');
   assert.deepEqual(resourceActor.skillId, { value: 'resource-skill-7', knownness: 'observed_nonempty_text' });
   const attackActor = byLog(enemyTwo, 9);
