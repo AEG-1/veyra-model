@@ -437,14 +437,26 @@ function makeContext(domain, opponentPolicyIdentity, worldIdentity) {
 }
 let exchangeFeatureRowsDeliveredToProvider = 0;
 let decisionIneligibleFeatureRowsDeliveredToProvider = 0;
+let nonPublicOrConditionalFeatureRowsDeliveredToProvider = 0;
 let featureProviderInvocationCount = 0;
+function isNonPublicOrConditionalTestFeature(row) {
+  return ['private.', 'private_', 'skill_inventory.', 'actor_skill.',
+    'observed_combat_stat.', 'latent_profile.'].some(prefix => row.field.startsWith(prefix))
+    || ['current_same_response_actor_inventory', 'current_same_response_roster_display_only',
+      'current_profile_unresolved'].includes(row.temporalScope)
+    || row.temporalScope?.startsWith('conditional_') === true
+    || row.temporalScope?.startsWith('event_transition_') === true;
+}
 function featureProvider(observation) {
   featureProviderInvocationCount += 1;
   if (Array.isArray(observation.features)) {
     exchangeFeatureRowsDeliveredToProvider += observation.features.filter(row =>
-      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
+      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
     decisionIneligibleFeatureRowsDeliveredToProvider += observation.features.filter(row =>
       row.decisionEligible === false).length;
+    nonPublicOrConditionalFeatureRowsDeliveredToProvider += observation.features.filter(
+      isNonPublicOrConditionalTestFeature
+    ).length;
     return Object.fromEntries(observation.features.map(row => [row.field, row.value]));
   }
   return observation.features;
@@ -1840,6 +1852,147 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
 'non-Boolean decisionEligible feature flags must fail closed');
+
+// The frozen R557 WPR provider is public-state-only. R246 can also emit
+// actor-private inventory/stat rows and chronology-unverified profile
+// hypotheses; those rows must be stripped even when decisionEligible is absent.
+const nonPublicAndConditionalLeak = structuredClone(beliefProjection);
+const singleExchangeProfileRow = {
+  actorRef: 'enemy:1',
+  actorRole: 'opponent',
+  field: 'latent_profile.conditional-exchange-profile-log-4-attacker',
+  value: null,
+  knownness: 'conditional_hypothesis',
+  evidenceClass: 'simulator_assumption',
+  temporalScope: 'conditional_single_exchange_profile',
+  decisionEligible: false,
+  alternativeKind: 'conditional_exchange_snapshot_profile',
+  sourceEventChronologyAuthenticated: false,
+  probability: null,
+  probabilityStatus: 'uncalibrated_not_assigned'
+};
+const nonPublicAndConditionalRows = [
+  {
+    field: 'actor_skill.0.name',
+    value: 'Hidden Loadout Skill',
+    knownness: 'observed_text',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_actor_inventory'
+  },
+  {
+    field: 'skill_inventory.status',
+    value: 'complete',
+    knownness: 'observed_context',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_actor_inventory'
+  },
+  {
+    field: 'private.attackCore',
+    value: 999,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_decision_state'
+  },
+  {
+    field: 'private_skill_inventory.status',
+    value: 'complete',
+    knownness: 'observed_context',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_actor_inventory'
+  },
+  {
+    field: 'observed_combat_stat.pet_attack_contribution',
+    value: 200,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_roster'
+  },
+  singleExchangeProfileRow,
+  {
+    field: 'latent_profile.unresolved-build',
+    value: null,
+    knownness: 'unknown',
+    evidenceClass: 'unknown',
+    temporalScope: 'current_profile_unresolved'
+  },
+  {
+    field: 'resource_transition.after',
+    value: 50,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'event_transition_not_inferred_current_resource'
+  }
+];
+nonPublicAndConditionalLeak.worldObservations[0].features.push(...nonPublicAndConditionalRows);
+const nonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
+const nonPublicLeakMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: nonPublicAndConditionalLeak,
+  modelBundles: [
+    { id: 'public-boundary-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'public-boundary-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(nonPublicLeakMatrix.worldPolicyGridComplete, true);
+assert.equal(
+  nonPublicLeakMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded,
+  nonPublicAndConditionalRows.length,
+  'private, inventory, conditional profile, unresolved profile and event-transition rows are all excluded'
+);
+assert.equal(
+  nonPublicOrConditionalFeatureRowsDeliveredToProvider - nonPublicRowsBefore,
+  0,
+  'unflagged actor-private and conditional values never reach either trained WPR feature provider'
+);
+assert.equal(
+  nonPublicLeakMatrix.decisionEligibility.decisionIneligibleFeatureRowsIncludedInPredictions,
+  false
+);
+
+const forgedPrivateEligibility = structuredClone(beliefProjection);
+forgedPrivateEligibility.worldObservations[0].features.push({
+  field: 'private.attackCore',
+  value: 999,
+  evidenceClass: 'observed_context',
+  temporalScope: 'current_decision_state',
+  decisionEligible: true
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: forgedPrivateEligibility,
+  modelBundles: [
+    { id: 'forged-private-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'forged-private-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'actor-private stats cannot be promoted into WPR decision features with a caller Boolean');
+
+const malformedSingleExchangeProfiles = [
+  { name: 'single-exchange profile made decision eligible', alter: row => ({ ...row, decisionEligible: true }) },
+  { name: 'single-exchange profile relabelled observed', alter: row => ({ ...row, evidenceClass: 'observed_context' }) },
+  { name: 'single-exchange profile asserts chronology', alter: row => ({ ...row, sourceEventChronologyAuthenticated: true }) },
+  { name: 'single-exchange profile assigns a probability', alter: row => ({ ...row, probability: 0.5, probabilityStatus: 'calibrated' }) },
+  { name: 'single-exchange profile changes temporal scope', alter: row => ({ ...row, temporalScope: 'current_decision_state' }) }
+];
+for (const variant of malformedSingleExchangeProfiles) {
+  const malformed = structuredClone(beliefProjection);
+  malformed.worldObservations[0].features.push(variant.alter(singleExchangeProfileRow));
+  assert.throws(() => inference.evaluateWprBeliefProjection({
+    featureProjection: malformed,
+    modelBundles: [
+      { id: 'single-exchange-invalid-a', boundModel: boundA.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+      { id: 'single-exchange-invalid-b', boundModel: boundB.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+    ],
+    simulatorIdentity
+  }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  variant.name + ' must fail closed before reaching the WPR feature provider');
+}
 
 const partialWorldInventory = structuredClone(beliefProjection);
 partialWorldInventory.coverage = {
