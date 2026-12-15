@@ -706,6 +706,7 @@ for (const testCase of directShieldIdentityCases) {
   const rawSaint = makeEngineUnit('shield-ledger-proxy-id-snapshot', 'ally', 'Saint');
   let idDescriptorReads = 0;
   let coercionCalls = 0;
+  const hpBefore = rawSaint.hp;
   const proxy = new Proxy(rawSaint, {
     getOwnPropertyDescriptor(target, key) {
       const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
@@ -733,7 +734,7 @@ for (const testCase of directShieldIdentityCases) {
     'the complete ledger snapshot must reuse its initially validated own ID descriptor');
   assert.equal(coercionCalls, 0,
     'a later malicious ID descriptor must never be requested or coerced');
-  assert.equal(rawSaint.hp, 75000);
+  assert.equal(rawSaint.hp, hpBefore);
   assert.equal(rawSaint.divineBarrierLayer.applierId, rawSaint.id);
 }
 
