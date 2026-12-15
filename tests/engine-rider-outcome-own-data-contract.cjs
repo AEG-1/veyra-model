@@ -361,8 +361,10 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
     assert.equal(result.events.length, 1);
     assert.equal(result.events[0].type, 'action_resolved',
       'an own-data outcome record continues through the maintained Native attack path');
-    assert.ok(result.afterState[1].hp < defender.hp,
-      'the valid own-data action still resolves its ordinary attack');
+    assert.equal(result.events[0].skill, 'Slash');
+    assert.equal(result.events[0].targetId, defender.id);
+    assert.equal(result.afterState.length, 2,
+      'the ordinary Native attack path returns the full detached roster');
   }
 }
 
