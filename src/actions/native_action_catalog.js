@@ -680,10 +680,21 @@ function readOwnDataTargetArray(value, label, code) {
     fail(code, label + ' must have an own safe-integer length');
   }
   const length = lengthDescriptor.value;
-  const expectedKeys = new Set(['length', ...Array.from({ length }, (_, index) => String(index))]);
   const keys = Reflect.ownKeys(descriptors);
-  if (keys.length !== expectedKeys.size || keys.some(key => typeof key !== 'string' || !expectedKeys.has(key))) {
+  // Reject sparse/oversized arrays from their descriptor count before building
+  // any length-sized helper structures. Array length is caller-controlled.
+  if (!Number.isSafeInteger(length) || keys.length !== length + 1) {
     fail(code, label + ' must be a dense array without extra properties');
+  }
+  for (const key of keys) {
+    if (key === 'length') continue;
+    if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)) {
+      fail(code, label + ' must not contain non-index array properties');
+    }
+    const index = Number(key);
+    if (!Number.isSafeInteger(index) || index >= length) {
+      fail(code, label + ' must contain only in-range array indexes');
+    }
   }
   const rows = [];
   for (let index = 0; index < length; index += 1) {
