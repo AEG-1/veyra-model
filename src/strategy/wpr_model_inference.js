@@ -1238,8 +1238,8 @@ function validateCandidateContinuationReceipt(input = {}) {
 }
 
 
-function evaluateCandidateContinuation({ receipt, expectedBindings } = {}) {
-  validateCandidateContinuationReceipt({ receipt, expectedBindings });
+function evaluateCandidateContinuation(input = {}) {
+  validateCandidateContinuationReceipt(input);
   // A valid receipt binds the root action to a later exclusive pre-action
   // observation. The current R419 artifacts still predict only terminal-match
   // outcomes from the root decision point, so they cannot score this target.
@@ -1251,6 +1251,7 @@ function evaluateCandidateContinuation({ receipt, expectedBindings } = {}) {
 
 function createPopulationBoundWprEvaluator(input = {}) {
   if (!isRecord(input)
+      || Object.prototype.hasOwnProperty.call(input, 'receiptValidator')
       || Object.prototype.hasOwnProperty.call(input, 'continuationReceiptValidator')) {
     fail('population-bound WPR does not accept caller-supplied continuation receipt validators',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED');
