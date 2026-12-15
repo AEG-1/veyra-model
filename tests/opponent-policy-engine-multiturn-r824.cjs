@@ -87,6 +87,26 @@ assert.equal(pairedRandomAlternateWorldChoice, pairedRandomRootA,
 assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
   'same-key paired decisions across distinct worlds must end with identical policy state');
 
+const pairedRandomPermutedInput = structuredClone(pairedRandomInput);
+pairedRandomPermutedInput.candidates = [
+  pairedRandomInput.candidates[1],
+  pairedRandomInput.candidates[2],
+  pairedRandomInput.candidates[0]
+];
+pairedRandomPolicy.restoreState(pairedRandomBaseline);
+const pairedRandomPermutedChoice = pairedRandomPolicy.selectAction(pairedRandomPermutedInput);
+const originalSelectedTarget = pairedRandomInput.candidates.find(candidate =>
+  candidate.handle === pairedRandomRootA)?.target;
+const permutedSelectedTarget = pairedRandomPermutedInput.candidates.find(candidate =>
+  candidate.handle === pairedRandomPermutedChoice)?.target;
+assert.equal(permutedSelectedTarget, originalSelectedTarget,
+  'the same seeded R376 decision must select the same target when the same legal set is enumerated in a different order');
+assert.ok(pairedRandomPermutedInput.candidates.some(candidate =>
+  candidate.handle === pairedRandomPermutedChoice),
+  'permutation-invariant target selection must still return a handle from the current legal set');
+assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
+  'candidate enumeration order must not alter the paired policy state transition');
+
 function makeSeededRandomTargetPolicy(seed) {
   return Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-seed-effective-target-policy-' + seed,
@@ -448,29 +468,39 @@ assert.ok(lowestTargetHypothesis && highestTargetHypothesis,
   'R378 must expose both legacy target-rule alternatives for the inferred rotation');
 const lowestTargetPolicy = lowestTargetPolicySet.policies[lowestTargetHypothesis.hypothesisIndex];
 const highestTargetPolicy = highestTargetPolicySet.policies[highestTargetHypothesis.hypothesisIndex];
-assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
-assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
+assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
+assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
 
 const lowestTargetSelections = [];
 const highestTargetSelections = [];
 function trackTargetPolicy(descriptor, observations) {
+  let nextPolicyInstanceId = 0;
   return Object.freeze({
     id: descriptor.id,
     version: descriptor.version,
     configSha256: descriptor.configSha256,
     createPolicy() {
       const delegate = descriptor.createPolicy();
+      const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+      let decisionsSinceRestore = 0;
+      const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
       return {
         id: delegate.id,
         version: delegate.version,
         configSha256: delegate.configSha256,
         selectAction(input) {
+          const branchDecisionOrdinal = decisionsSinceRestore;
+          const stateBeforeSha256 = runner.hashJson(delegate.snapshotState());
           const selectedHandle = delegate.selectAction(input);
           const actorRef = input.observation.perspective.actorRef;
           const actor = input.observation.units.find(unit => unit.ref === actorRef);
           const selected = input.candidates.find(candidate => candidate.handle === selectedHandle);
           const state = delegate.snapshotState();
           observations.push({
+            policyInstanceId,
+            branchDecisionOrdinal,
+            stateBeforeSha256,
+            initialDelegateStateSha256,
             ply: input.ply,
             actorRef,
             observationSha256: runner.hashJson(input.observation),
@@ -481,13 +511,20 @@ function trackTargetPolicy(descriptor, observations) {
             selectedHandle,
             selectedTarget: selected?.target
           });
+          decisionsSinceRestore += 1;
           return selectedHandle;
         },
         snapshotState() {
-          return delegate.snapshotState();
+          return {
+            delegate: delegate.snapshotState(),
+            decisionsSinceRestore
+          };
         },
         restoreState(snapshot) {
-          return delegate.restoreState(snapshot);
+          assert.ok(snapshot && Number.isSafeInteger(snapshot.decisionsSinceRestore),
+            'R824 stateful target policy must restore its branch-local decision counter');
+          delegate.restoreState(snapshot.delegate);
+          decisionsSinceRestore = snapshot.decisionsSinceRestore;
         }
       };
     }
@@ -611,6 +648,35 @@ function findSameStateTargetSelectionDifference(lowRows, highRows) {
   }
   return null;
 }
+function assertStatefulTargetPolicyBranchIsolation(rows, label) {
+  const byPolicyInstance = new Map();
+  for (const row of rows) {
+    if (!byPolicyInstance.has(row.policyInstanceId)) {
+      byPolicyInstance.set(row.policyInstanceId, []);
+    }
+    byPolicyInstance.get(row.policyInstanceId).push(row);
+  }
+  assert.ok(byPolicyInstance.size >= 2,
+    label + ' must exercise independent stateful policy instances across opponent worlds');
+  for (const [policyInstanceId, instanceRows] of byPolicyInstance) {
+    assert.equal(instanceRows[0].branchDecisionOrdinal, 0,
+      label + ' policy instance ' + policyInstanceId + ' must start from the branch baseline');
+    const branchStarts = instanceRows.filter(row => row.branchDecisionOrdinal === 0);
+    assert.ok(branchStarts.length >= 2,
+      label + ' policy instance ' + policyInstanceId + ' must start multiple forced-root branches');
+    assert.ok(branchStarts.every(row => row.stateBeforeSha256 === row.initialDelegateStateSha256),
+      label + ' must restore the exact delegate policy snapshot before each forced-root candidate branch');
+    let expectedOrdinal = 0;
+    for (const row of instanceRows) {
+      if (row.branchDecisionOrdinal === 0) expectedOrdinal = 0;
+      assert.equal(row.branchDecisionOrdinal, expectedOrdinal,
+        label + ' policy instance ' + policyInstanceId + ' must not leak call state across candidate branches');
+      expectedOrdinal += 1;
+    }
+  }
+}
+assertStatefulTargetPolicyBranchIsolation(lowestTargetSelections, 'R378 low-target policy');
+assertStatefulTargetPolicyBranchIsolation(highestTargetSelections, 'R378 high-target policy');
 const targetSelectionDifference = findSameStateTargetSelectionDifference(
   lowestTargetSelections,
   highestTargetSelections
@@ -633,13 +699,22 @@ assert.ok(targetSelectionDifference.high.candidateTargets.includes(
 
 const engineActorRefs = [];
 const gameManagedActorRefs = [];
+const engineComponentSelections = [];
+const gameManagedComponentSelections = [];
+let nextEngineComponentInstanceId = 0;
 function engineActorPolicyFactory() {
   let selections = 0;
+  let decisionsSinceRestore = 0;
+  const policyInstanceId = 'r824-engine-controlled-actor-selector:instance:'
+    + String(++nextEngineComponentInstanceId);
+  const initialDelegateStateSha256 = runner.hashJson({ selections });
   return {
     id: 'r824-engine-controlled-actor-selector',
     version: 'synthetic-engine-policy-v1',
     configSha256: DIGEST('e'),
     selectAction(input) {
+      const branchDecisionOrdinal = decisionsSinceRestore;
+      const stateBeforeSha256 = runner.hashJson({ selections });
       const actorRef = input?.observation?.perspective?.actorRef;
       engineActorRefs.push(actorRef);
       if (actorRef !== 'self:1') {
@@ -649,40 +724,70 @@ function engineActorPolicyFactory() {
         throw new Error('R377 Engine component requires the current nonempty candidate set');
       }
       selections += 1;
+      engineComponentSelections.push({
+        policyInstanceId,
+        branchDecisionOrdinal,
+        stateBeforeSha256,
+        initialDelegateStateSha256,
+        actorRef
+      });
+      decisionsSinceRestore += 1;
       return input.candidates[input.candidates.length - 1].handle;
     },
     snapshotState() {
-      return { selections };
+      return { selections, decisionsSinceRestore };
     },
     restoreState(snapshot) {
       assert.ok(Number.isSafeInteger(snapshot.selections));
+      assert.ok(Number.isSafeInteger(snapshot.decisionsSinceRestore));
       selections = snapshot.selections;
+      decisionsSinceRestore = snapshot.decisionsSinceRestore;
     }
   };
 }
 function trackedGameManagedPolicyFactory(descriptor) {
+  let nextPolicyInstanceId = 0;
   return () => {
     const delegate = descriptor.createPolicy();
     assert.equal(typeof delegate.selectAction, 'function');
     assert.equal(typeof delegate.snapshotState, 'function');
     assert.equal(typeof delegate.restoreState, 'function');
+    const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+    let decisionsSinceRestore = 0;
+    const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
     return {
       id: delegate.id,
       version: delegate.version,
       configSha256: delegate.configSha256,
       selectAction(input) {
+        const branchDecisionOrdinal = decisionsSinceRestore;
+        const stateBeforeSha256 = runner.hashJson(delegate.snapshotState());
         const actorRef = input?.observation?.perspective?.actorRef;
         gameManagedActorRefs.push(actorRef);
         if (!actorRef || actorRef === 'self:1') {
           throw new Error('R377 game-managed component received the Engine-designated actor');
         }
-        return delegate.selectAction(input);
+        const selectedHandle = delegate.selectAction(input);
+        gameManagedComponentSelections.push({
+          policyInstanceId,
+          branchDecisionOrdinal,
+          stateBeforeSha256,
+          initialDelegateStateSha256,
+          actorRef
+        });
+        decisionsSinceRestore += 1;
+        return selectedHandle;
       },
       snapshotState() {
-        return delegate.snapshotState();
+        return {
+          delegate: delegate.snapshotState(),
+          decisionsSinceRestore
+        };
       },
       restoreState(snapshot) {
-        return delegate.restoreState(snapshot);
+        assert.ok(snapshot && Number.isSafeInteger(snapshot.decisionsSinceRestore));
+        delegate.restoreState(snapshot.delegate);
+        decisionsSinceRestore = snapshot.decisionsSinceRestore;
       }
     };
   };
@@ -744,6 +849,14 @@ assert.ok(engineActorRefs.length > 0 && engineActorRefs.every(actorRef => actorR
 assert.ok(gameManagedActorRefs.length > 0
   && gameManagedActorRefs.every(actorRef => /^self:[2-5]$/.test(actorRef)),
   'R377 must route other same-side actors through the independent game-managed component');
+assertStatefulTargetPolicyBranchIsolation(
+  engineComponentSelections,
+  'R377 Engine-controlled actor component'
+);
+assertStatefulTargetPolicyBranchIsolation(
+  gameManagedComponentSelections,
+  'R377 game-managed teammate component'
+);
 const lowHybridCell = hybridResult.evaluation.worldCells.find(cell =>
   cell.worldId === 'r824-opponent-state-standard'
     && cell.opponentPolicyIdentity.id === 'r824-r377-engine-plus-low-health-teammates');
