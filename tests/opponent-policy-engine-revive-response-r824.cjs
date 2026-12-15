@@ -563,5 +563,5 @@ assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCoun
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 console.log(
-  'R824 native Revive response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, and the cycle-frozen 5v5 scheduler grants that occupied actor its immediate action; synthetic-only.'
+  'R824 native Revive response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, and the cycle-frozen 5v5 scheduler returns that occupied actor at its natural next-cycle slot after the Reviver repeats; synthetic-only.'
 );
