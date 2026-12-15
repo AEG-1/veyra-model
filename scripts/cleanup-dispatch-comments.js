@@ -78,14 +78,21 @@ function normalizeActiveIssues(rows) {
 
 async function listOpenIssues(apiUrl, token) {
   const issues = [];
+  const seen = new Set();
   for (let page = 1; page <= MAX_PAGES; page += 1) {
+    // Creation order is stable when comments update issue.updated_at during
+    // pagination; newly opened threads append rather than reshuffle old pages.
     const url = apiUrl + '/repos/' + REPOSITORY
-      + '/issues?state=open&per_page=' + PAGE_SIZE + '&page=' + page;
+      + '/issues?state=open&sort=created&direction=asc&per_page=' + PAGE_SIZE + '&page=' + page;
     const rows = await githubRequest(url, token);
     if (!Array.isArray(rows)) {
       throw new TypeError('GitHub open-issues response must be an array');
     }
-    issues.push(...normalizeActiveIssues(rows));
+    for (const issue of normalizeActiveIssues(rows)) {
+      if (seen.has(issue.number)) continue;
+      seen.add(issue.number);
+      issues.push(issue);
+    }
     if (rows.length < PAGE_SIZE) return issues;
   }
   throw new RangeError('open-issue pagination exceeded ' + MAX_PAGES
