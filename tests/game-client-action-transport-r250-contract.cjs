@@ -8062,17 +8062,17 @@ async function main() {
   {
     const fixture = currentGetReviveCase({}, [2], payload => {
       payload.me.skills.push({
-        id: 'live-heal-inventory-boundary',
-        name: 'Heal',
-        type: 'heal',
-        target: 'ally_alive',
+        id: 'live-slash-inventory-boundary',
+        name: 'Slash',
+        type: 'atk',
+        target: 'enemy',
         cost: 10,
         resource_cost: 0,
         requires_full_resource: 0
       });
     });
     const payload = structuredClone(fixture.payload);
-    assert.deepEqual(payload.me.skills.map(skill => skill.name), ['Revive', 'Heal']);
+    assert.deepEqual(payload.me.skills.map(skill => skill.name), ['Revive', 'Slash']);
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
     await assert.doesNotReject(() => actionTransport.runGameClientEngineTurn({
       payload,
@@ -8090,7 +8090,7 @@ async function main() {
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
         const inventory = args[2].gameClientSkillInventoryObservation;
-        assert.deepEqual(inventory.skills.map(skill => skill.name), ['Revive', 'Heal'],
+        assert.deepEqual(inventory.skills.map(skill => skill.name), ['Revive', 'Slash'],
           'removing an unselected raw row cannot change the issued inventory');
         return fixture.provider(...args);
       },
