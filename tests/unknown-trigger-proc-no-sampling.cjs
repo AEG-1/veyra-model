@@ -144,8 +144,8 @@ for (const accessorField of ['effect', 'chance']) {
       }
     });
     let draws = 0;
-    const originalNext = RuntimeRandomStream.prototype.next;
-    RuntimeRandomStream.prototype.next = function countedPreviewAccessorNext() {
+    const originalNext = NativeRandomStream.prototype.next;
+    NativeRandomStream.prototype.next = function countedPreviewAccessorNext() {
       draws += 1;
       return originalNext.call(this);
     };
@@ -156,7 +156,7 @@ for (const accessorField of ['effect', 'chance']) {
       }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === field,
       'deterministic preview must reject accessor-backed ' + field + ' before classification');
     } finally {
-      RuntimeRandomStream.prototype.next = originalNext;
+      NativeRandomStream.prototype.next = originalNext;
     }
     assert.equal(getterCalls, 0, field + ' getter must not execute in deterministic preview');
     assert.equal(draws, 0, field + ' accessor rejection must precede deterministic preview RNG draws');
