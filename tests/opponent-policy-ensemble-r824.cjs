@@ -15,6 +15,118 @@ const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+
+// R380 support triage is a distinct, explicitly configured policy family. It
+// consumes only the same-side, public-health observations and Heal candidates
+// already present at the actor-observable boundary. The legacy R376 default
+// continues to use the first legal Heal candidate.
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
+function makeR380HealInput(targetRows) {
+  const units = [{
+    id: 'support-owner',
+    side: 'ally',
+    position: 1,
+    hp: 100,
+    maxHP: 100,
+    alive: true
+  }];
+  for (const row of targetRows) {
+    units.push({
+      id: row.id,
+      side: 'ally',
+      position: row.slot,
+      hp: row.hp,
+      maxHP: row.maxHP,
+      alive: true
+    });
+  }
+  units.push({
+    id: 'public-foe',
+    side: 'enemy',
+    position: 1,
+    hp: 10,
+    maxHP: 100,
+    alive: true
+  });
+  const actions = targetRows.map(row => ({
+    actionId: 'r380-heal:' + row.id,
+    actorId: 'support-owner',
+    skill: 'Heal',
+    kind: 'heal',
+    targetId: row.id
+  }));
+  actions.push({
+    actionId: 'r380-attack:fallback',
+    actorId: 'support-owner',
+    skill: 'Slash',
+    kind: 'atk',
+    targetId: 'public-foe'
+  });
+  return StrategicObservation.buildActorObservableSelectorInput({
+    roster: units,
+    actorId: 'support-owner',
+    legalActions: actions,
+    perspectiveSide: 'ally',
+    ply: 4
+  });
+}
+const r380Options = {
+  id: 'r824-r380-public-health-support-triage',
+  seed: 38024,
+  defaultProfile: {
+    rotationSlots: ['Heal', 'Slash'],
+    targetType: 'st_low'
+  }
+};
+const r380Descriptor = Ensemble.createR380SupportTriagePolicyDescriptor(r380Options);
+assert.equal(r380Descriptor.version, 'r380-public-health-support-triage-v1');
+const r380Policy = r380Descriptor.createPolicy();
+const r380Input = makeR380HealInput([
+  { id: 'ally-recipient-2', slot: 2, hp: 80, maxHP: 100 },
+  { id: 'ally-recipient-3', slot: 3, hp: 30, maxHP: 100 }
+]);
+const r380Selection = r380Policy.selectAction(r380Input);
+assert.equal(r380Selection, 'candidate:1',
+  'R380 must choose the legal Heal recipient with the lowest observed HP fraction');
+assert.ok(r380Input.candidates.some(row => row.handle === r380Selection),
+  'R380 may only return a handle from the current actor-observable legal candidate set');
+assert.equal(r380Policy.describe().qualification,
+  'explicit_simulator_assumption_policy_not_observed_behavior');
+const r380Snapshot = r380Policy.snapshotState();
+assert.equal(r380Policy.restoreState(r380Snapshot).restoredActorCount, 1,
+  'R380 must delegate the full actor-specific R376 policy snapshot/restore contract');
+const r380ReorderedInput = makeR380HealInput([
+  { id: 'ally-recipient-3', slot: 3, hp: 30, maxHP: 100 },
+  { id: 'ally-recipient-2', slot: 2, hp: 80, maxHP: 100 }
+]);
+assert.equal(r380Policy.selectAction(r380ReorderedInput), 'candidate:0',
+  'R380 must follow the observed recipient state when candidate enumeration order changes');
+const r380TieInput = makeR380HealInput([
+  { id: 'ally-recipient-3', slot: 3, hp: 50, maxHP: 100 },
+  { id: 'ally-recipient-2', slot: 2, hp: 75, maxHP: 150 }
+]);
+assert.equal(r380Policy.selectAction(r380TieInput), 'candidate:1',
+  'equal HP fractions must use the deterministic lower structural slot tie-break');
+const r376LegacyDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-first-legal-heal-control',
+  version: 'r376-native-heal-first-legal-control-v1',
+  defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'first_legal' }
+});
+assert.equal(r376LegacyDescriptor.createPolicy().selectAction(r380Input), 'candidate:0',
+  'the R380 opt-in must not change R376 legacy first-legal support selection');
+const r380BadHealthInput = structuredClone(r380Input);
+const r380Recipient = r380BadHealthInput.observation.units.find(unit => unit.ref === 'self:2');
+delete r380Recipient.public.hp;
+assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHealthInput),
+  error => error?.code === 'R380_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'R380 must fail closed when a legal Heal target lacks public HP/maxHP inputs');
+assert.throws(() => Ensemble.createR380SupportTriagePolicyDescriptor({
+  id: 'r824-r380-invalid-support-rule',
+  defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'first_legal' }
+}),
+error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
+'R380 policy identity must not silently accept a conflicting support-selection rule');
+
 assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
   ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
   'R824 and browser WPR must share the same producer-only capability registry');
