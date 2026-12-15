@@ -64,6 +64,45 @@ for (const [label, invalidPosterior] of [
   );
 }
 
+function makeR376RestoreSnapshot(policy, targetPosterior) {
+  const snapshot = policy.snapshotState();
+  return {
+    ...snapshot,
+    actors: {
+      'self:1': {
+        rotationSlots: ['Slash'],
+        targetPosterior
+      }
+    }
+  };
+}
+const descriptorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
+const descriptorTrapPosterior = new Proxy({ st_low: 1 }, {
+  getPrototypeOf(target) { return Reflect.getPrototypeOf(target); },
+  ownKeys(target) { return Reflect.ownKeys(target); },
+  getOwnPropertyDescriptor(target, key) {
+    if (key === 'st_low') throw new Error('synthetic descriptor trap');
+    return Reflect.getOwnPropertyDescriptor(target, key);
+  }
+});
+assert.throws(
+  () => descriptorTrapPolicy.restoreState(makeR376RestoreSnapshot(descriptorTrapPolicy, descriptorTrapPosterior)),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'R376 must translate a throwing per-key descriptor Proxy trap into its typed fail-closed configuration error'
+);
+const accessorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
+const accessorPosterior = {};
+Object.defineProperty(accessorPosterior, 'st_low', {
+  enumerable: true,
+  configurable: true,
+  get() { throw new Error('synthetic targetPosterior getter must not execute'); }
+});
+assert.throws(
+  () => accessorTrapPolicy.restoreState(makeR376RestoreSnapshot(accessorTrapPolicy, accessorPosterior)),
+  error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+  'R376 must reject accessor-backed target weights without invoking the getter'
+);
+
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
   actorId: 'controlled-actor',
