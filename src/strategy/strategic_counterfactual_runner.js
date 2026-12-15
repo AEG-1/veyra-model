@@ -2175,7 +2175,10 @@ function prepareNextScheduledActor(roster, order, lastActorId, initialActorId, l
     }
     validateInitialRoster(roster);
     if (prepared.skip) continue;
-    return { actorId: id, prepared };
+    // Expose the exact post-owner-start digest already computed above. Callers
+    // that need to bind this prepared state must reuse this digest rather than
+    // hashing the same roster a second time.
+    return { actorId: id, prepared, preparedStateSha256: afterHash };
   }
   return null;
 }
@@ -2441,6 +2444,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
   let next = prepareNextScheduledActor(roster, initiativeOrder, null, String(scenario.initialActorId), lifecycle,
     traceEvents, `${branchId}:schedule`);
   let currentActorId = next?.actorId || null;
+  const preparedRootDecisionStateSha256 = next?.preparedStateSha256 ?? null;
 
   while (actionCount < maxPlies && currentActorId) {
     terminal = evaluateTerminalState({ combatants: roster });
@@ -2458,7 +2462,7 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
       && Array.isArray(prevalidatedRootActionSet)
       && prevalidatedRootActionSet.length > 0
       && typeof prevalidatedRootDecisionStateSha256 === 'string'
-      && hashJson(roster) === prevalidatedRootDecisionStateSha256;
+      && preparedRootDecisionStateSha256 === prevalidatedRootDecisionStateSha256;
     const actions = canReusePrevalidatedRootActions
       ? clone(prevalidatedRootActionSet)
       : validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
@@ -2948,7 +2952,7 @@ function runCounterfactualActionComparison({
       throw error;
     }
     validateInitialRoster(rootDecisionState);
-    const rootDecisionStateHash = hashJson(rootDecisionState);
+    const rootDecisionStateHash = preparedRoot.preparedStateSha256;
     const rootProvided = legalActionsProvider(clone(rootDecisionState), rootActorId, {
       scenarioId: scenario.scenarioId,
       phase: 'counterfactual_root_preflight',
