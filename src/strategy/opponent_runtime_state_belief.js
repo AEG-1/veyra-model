@@ -3228,13 +3228,14 @@ function buildOpponentRuntimeStateBelief({
         ? opponents.filter(unit => unit.exchangeObservations.length > 0).length : 0,
       opponentsWithDecisionTimeExchangeStats: currentViewerBindingVerified
         ? opponents.filter(unit => unit.decisionTimeExchangeObservations.length > 0).length : 0,
-      currentPrivateProfilesEstablished: [controlledActor, ...teammates, ...opponents]
-        .filter(unit => Object.values(unit.currentPrivateProfile.channels)
-          .some(channel => channel.value !== null)).length,
+      currentPrivateProfilesEstablished: currentViewerBindingVerified
+        ? [controlledActor, ...teammates, ...opponents]
+          .filter(unit => Object.values(unit.currentPrivateProfile.channels)
+            .some(channel => channel.value !== null)).length : 0,
       privateProfileRevisionKnown: false,
       observedResourceTransitionCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.resourceTransitionObservations.length, 0),
-      unobservedPrivateDimensionsPerOpponent: PRIVATE_UNOBSERVED_DIMENSIONS.length,
+      unobservedPrivateDimensionsPerOpponent: currentViewerBindingVerified ? PRIVATE_UNOBSERVED_DIMENSIONS.length : 0,
       worldCount: worldCoverage.worlds.length,
       theoreticalWorldCount: worldCoverage.theoreticalCount,
       worldsComplete: worldCoverage.complete,
