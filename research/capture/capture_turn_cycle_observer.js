@@ -60,6 +60,56 @@ function getKind(row, details) {
   return kind == null ? 'untyped_or_no_details' : String(kind);
 }
 
+function manifestLoadoutEvidence(member, manifest) {
+  if (!member || !member.loadoutCoverage) return null;
+  const context = manifest?.observerContext && typeof manifest.observerContext === 'object'
+    ? manifest.observerContext : {};
+  const observerSide = ['ally', 'enemy'].includes(context.mySide) ? context.mySide : null;
+  const observerKey = typeof context.myKey === 'string' && context.myKey.trim()
+    ? context.myKey : null;
+  const allowedPerspectiveStatuses = new Set([
+    'manifest_observer_mapping_present',
+    'manifest_observer_mapping_incomplete',
+    'manifest_observer_mapping_invalid',
+    'manifest_observer_mapping_unresolved'
+  ]);
+  const observerPerspectiveStatus = allowedPerspectiveStatuses.has(context.perspectiveStatus)
+    ? context.perspectiveStatus : 'manifest_observer_mapping_unresolved';
+  const observerKeySeparator = observerKey == null ? -1 : observerKey.indexOf(':');
+  const observerKeySide = observerKeySeparator > 0
+    ? observerKey.slice(0, observerKeySeparator) : null;
+  const observerKeySuffix = observerKeySeparator > 0
+    ? observerKey.slice(observerKeySeparator + 1) : '';
+  const hasStructuralObserverKey = observerKeySide !== null && observerKeySuffix.trim() !== '';
+  const observerSideKeyCoherence = observerSide && observerKey
+    ? hasStructuralObserverKey && observerKeySide === observerSide
+      ? 'observer_side_matches_structural_key_prefix'
+      : 'observer_side_key_prefix_mismatch'
+    : 'observer_side_or_key_unavailable';
+  return {
+    schema: 'veyra.historical_actor_manifest_loadout.r247.v1',
+    values: clone(member.loadout),
+    coverage: clone(member.loadoutCoverage),
+    provenance: {
+      sourcePath: 'matches.d.roster[unitKey].loadout',
+      matchId: manifest?.matchId == null ? null : String(manifest.matchId),
+      manifestFirstSeenAtMs: manifest?.matchFirstSeenAtMs ?? null,
+      fieldTimestampStatus: member.loadoutCoverage.timestampStatus,
+      observerContext: {
+        side: observerSide,
+        unitKey: observerKey,
+        perspectiveStatus: observerPerspectiveStatus,
+        sideLabelsSemantics: typeof context.sideLabelsSemantics === 'string'
+          ? context.sideLabelsSemantics : 'observer_side_label_semantics_not_observed',
+        sideKeyCoherence: observerSideKeyCoherence
+      }
+    },
+    temporalScope: 'historical_first_seen_match_manifest_only',
+    currentStatePromotion: 'not_permitted_without_time_ordered_lifecycle_reconstruction',
+    decisionEligible: false
+  };
+}
+
 function rosterEntriesFromCapture(manifest) {
   const roster = manifest?.roster;
   if (!Array.isArray(roster)) return [];
@@ -67,7 +117,9 @@ function rosterEntriesFromCapture(manifest) {
     unitKey: member?.unitKey == null ? null : String(member.unitKey),
     side: member?.side == null ? null : String(member.side),
     slot: member?.slot ?? null,
-    name: member?.name == null ? null : String(member.name)
+    name: member?.name == null ? null : String(member.name),
+    className: member?.className == null ? null : String(member.className),
+    manifestLoadoutEvidence: manifestLoadoutEvidence(member, manifest)
   })).filter(member => member.unitKey);
 }
 
@@ -551,7 +603,15 @@ function buildTurnCycleLedgerFromRowsResearch439(rows, rosterEntries, {
     source,
     coverageStartLogId,
     terminalLogId,
-    roster: rosterEntries.map(item => ({ unitKey: item.unitKey, side: item.side, slot: item.slot, name: item.name })),
+    roster: rosterEntries.map(item => ({
+      unitKey: item.unitKey,
+      side: item.side,
+      slot: item.slot,
+      name: item.name,
+      ...(item.className == null ? {} : { className: item.className }),
+      ...(item.manifestLoadoutEvidence == null
+        ? {} : { manifestLoadoutEvidence: clone(item.manifestLoadoutEvidence) })
+    })),
     ownerTurns: order.annotatedOwnerTurns,
     observedOrderCycles: order.cycles,
     actorTimelines,
@@ -580,6 +640,7 @@ function buildTurnCycleLedgerFromRowsResearch439(rows, rosterEntries, {
       timeout: 'runs_out_of_time marker retained separately; a later action is tagged timeout_ai_action_observed without inferring backend controller identity',
       skip: 'explicit skip text / structured marker only; effect-active wording remains a candidate, not a proven rotation rule',
       resource: 'advanced_resource skill hints and before/after values are pre-action observations, not readiness/availability proof',
+      manifestLoadouts: 'typed actor-specific historical match-manifest values only; no field-specific timestamp, no current-live promotion, and no decision eligibility',
       recurrence: 'repeated executed skill/explicit skip tokens are hypotheses only; not configured AI rotations, optimal actions, or future action predictions'
     },
     qualification: {
@@ -602,7 +663,7 @@ function buildCaptureTurnCycleLedgerResearch439(bundle) {
     fail('R439_CAPTURE_BUNDLE_INVALID', 'R439 requires an R247 capture bundle with a match manifest and resolved logs');
   }
   const tickLedger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
-  const ledger = buildTurnCycleLedgerFromRowsResearch439(bundle.logRows, bundle.manifest.roster || [], {
+  const ledger = buildTurnCycleLedgerFromRowsResearch439(bundle.logRows, rosterEntriesFromCapture(bundle.manifest), {
     matchId: bundle.matchId,
     cursorGaps: bundle.cursorAudit?.gapRanges ?? [],
     conflictedLogIds: (bundle.conflicts || []).map(item => item.logId),
@@ -616,7 +677,7 @@ function buildCaptureTurnCycleLedgerResearch439(bundle) {
 function buildCaptureObservationTurnCycleBundleResearch439(records, options = {}) {
   const bundle = CaptureObservationAdapter.buildCaptureObservationBundleResearch247(records, options);
   const tickLedger = CaptureTickReconciler.buildCaptureTickLedgerResearch430(bundle);
-  const turnCycleLedger = buildTurnCycleLedgerFromRowsResearch439(bundle.logRows, bundle.manifest?.roster || [], {
+  const turnCycleLedger = buildTurnCycleLedgerFromRowsResearch439(bundle.logRows, rosterEntriesFromCapture(bundle.manifest), {
     matchId: bundle.matchId,
     cursorGaps: bundle.cursorAudit?.gapRanges ?? [],
     conflictedLogIds: (bundle.conflicts || []).map(item => item.logId),
