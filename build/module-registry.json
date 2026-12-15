@@ -242,8 +242,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 173898,
-      "sha256": "b2a132da50c283f29183eb2ce8e25b76d49bd2231c71ff6e162e2f3c389133f1"
+      "bytes": 173971,
+      "sha256": "6e4bd5ae4ef173f2dbeb774ef5706e4b49317f4ddae186b070bbfedf4b2e5db6"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
