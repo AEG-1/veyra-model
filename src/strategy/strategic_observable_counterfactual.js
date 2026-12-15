@@ -146,15 +146,33 @@ function inheritedDescriptorForBurnProvenance(target, field, groupId, optionId) 
   let prototype;
   try {
     prototype = Object.getPrototypeOf(target);
-    while (prototype !== null) {
-      const descriptor = Object.getOwnPropertyDescriptor(prototype, field);
-      if (descriptor) return descriptor;
-      prototype = Object.getPrototypeOf(prototype);
-    }
-    return null;
   } catch (_reflectionError) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable inherited Burn provenance for ${field}`);
   }
+  const seen = new Set();
+  let depth = 0;
+  while (prototype !== null) {
+    if (seen.has(prototype) || depth >= 64) {
+      throw new TypeError(
+        `hypothesis ${groupId}/${optionId} has cyclic or excessively deep inherited Burn provenance for ${field}`
+      );
+    }
+    seen.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable inherited Burn provenance for ${field}`);
+    }
+    if (descriptor) return descriptor;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable inherited Burn provenance for ${field}`);
+    }
+  }
+  return null;
 }
 
 function assertBurnProvenanceDescriptorsSafe(unit, groupId, optionId) {
