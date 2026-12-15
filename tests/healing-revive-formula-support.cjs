@@ -1742,7 +1742,11 @@ async function main() {
   // Outcome completeness is decision/actor scoped, not recipient scoped.
   // A provider that reports a complete multiplier for one target and an
   // unresolved multiplier for another must fail before exposing a partial or
-  // internally inconsistent Heal action set.
+  // internally inconsistent Heal action set. Restore the unresolved actor
+  // baseline before the provider overrides only the first target as complete.
+  for (const field of [
+    'healMultiplier', 'healMultiplierComplete', 'healMultiplierStage', 'healMultiplierEvidence'
+  ]) delete catalogRoster[0][field];
   mixedHealOutcomeForTest = true;
   assert.throws(
     () => legalActionsProvider(catalogRoster, 'catalog-healer', { mode: 'synthetic-test' }),
