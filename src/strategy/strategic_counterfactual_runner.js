@@ -1703,18 +1703,38 @@ function validateActionSet(roster, actorId, provided) {
   if (!Array.isArray(nativeActionTargetCoverage)) {
     throw new TypeError(`coverage.nativeActionTargetCoverage for ${actorId} must be an array`);
   }
-  const healCoverageRows = nativeActionTargetCoverage.filter(row => row?.skillName === 'Heal');
-  if (nativeActionNames.includes('Heal') !== (healCoverageRows.length === 1)
-      || nativeActionTargetCoverage.some(row => row?.skillName !== 'Heal') ) {
-    throw new TypeError(`coverage.nativeActionTargetCoverage for ${actorId} must contain exactly one row for active Heal and no unsupported rows`);
-  }
-  let expectedHealTargetIds = null;
-  if (nativeActionNames.includes('Heal')) {
-    const row = healCoverageRows[0];
-    if (!Array.isArray(row.evaluatedUnitIds) || !Array.isArray(row.eligibleUnitIds) || !Array.isArray(row.excludedUnits)) {
-      throw new TypeError(`Heal target coverage for ${actorId} must partition the roster`);
+  // Heal is single-target but requires exhaustive same-side target enumeration.
+  // Sanctified Breach is count-only at the action boundary, but its party
+  // recipient set must be equally complete before R173 can admit the action.
+  const expectedTargetCoverageSkills = ['Heal', 'Sanctified Breach']
+    .filter(skillName => nativeActionNames.includes(skillName));
+  const targetCoverageBySkill = new Map();
+  for (const row of nativeActionTargetCoverage) {
+    const skillName = typeof row?.skillName === 'string' ? row.skillName : '';
+    if (!expectedTargetCoverageSkills.includes(skillName) || targetCoverageBySkill.has(skillName)) {
+      throw new TypeError(
+        `coverage.nativeActionTargetCoverage for ${actorId} must contain one complete row for each active Heal/Sanctified Breach action and no unsupported or duplicate rows`
+      );
     }
-    const sortedRosterIds = roster.map(unit => String(unit.id)).sort();
+    targetCoverageBySkill.set(skillName, row);
+  }
+  if (targetCoverageBySkill.size !== expectedTargetCoverageSkills.length) {
+    throw new TypeError(
+      `coverage.nativeActionTargetCoverage for ${actorId} must contain one complete row for each active Heal/Sanctified Breach action`
+    );
+  }
+  const sortedRosterIds = roster.map(unit => String(unit.id)).sort();
+  const expectedSameSideRecipientIds = roster.filter(unit => unit.slotVacant !== true
+    && String(unit.side) === String(actor.side) && unit.alive === true && Number(unit.hp) > 0)
+    .map(unit => String(unit.id)).sort();
+  let expectedHealTargetIds = null;
+  for (const skillName of expectedTargetCoverageSkills) {
+    const row = targetCoverageBySkill.get(skillName);
+    const label = skillName + ' target coverage';
+    if (!Array.isArray(row.evaluatedUnitIds) || !Array.isArray(row.eligibleUnitIds)
+        || !Array.isArray(row.excludedUnits)) {
+      throw new TypeError(`${label} for ${actorId} must partition the roster`);
+    }
     const evaluatedIds = row.evaluatedUnitIds.map(String).sort();
     const eligibleIds = row.eligibleUnitIds.map(String).sort();
     const excludedIds = row.excludedUnits.map(item => String(item?.unitId ?? '')).sort();
@@ -1722,20 +1742,26 @@ function validateActionSet(roster, actorId, provided) {
         || [...eligibleIds, ...excludedIds].sort().join('|') !== sortedRosterIds.join('|')
         || new Set(eligibleIds).size !== eligibleIds.length
         || new Set(excludedIds).size !== excludedIds.length) {
-      throw new TypeError(`Heal target coverage for ${actorId} is not a complete, duplicate-free roster partition`);
+      throw new TypeError(`${label} for ${actorId} is not a complete, duplicate-free roster partition`);
     }
-    const expected = roster.filter(unit => unit.slotVacant !== true
-      && String(unit.side) === String(actor.side) && unit.alive === true && Number(unit.hp) > 0)
-      .map(unit => String(unit.id)).sort();
-    if (eligibleIds.join('|') !== expected.join('|')) {
-      throw new TypeError(`Heal target coverage for ${actorId} must include exactly every living same-side combatant`);
+    if (eligibleIds.join('|') !== expectedSameSideRecipientIds.join('|')) {
+      throw new TypeError(
+        `${label} for ${actorId} must include exactly every living same-side combatant`
+      );
+    }
+    if (skillName === 'Sanctified Breach'
+        && (expectedSameSideRecipientIds.length < 1 || expectedSameSideRecipientIds.length > 5
+          || !expectedSameSideRecipientIds.includes(String(actor.id)))) {
+      throw new TypeError(
+        `Sanctified Breach target coverage for ${actorId} requires 1–5 living same-side recipients including its caster`
+      );
     }
     for (const item of row.excludedUnits) {
       if (!item || !String(item.reason || '').trim() || !String(item.evidence || '').trim()) {
-        throw new TypeError(`Heal excluded target rows for ${actorId} require reason and evidence`);
+        throw new TypeError(`${label} excluded rows for ${actorId} require reason and evidence`);
       }
     }
-    expectedHealTargetIds = expected;
+    if (skillName === 'Heal') expectedHealTargetIds = expectedSameSideRecipientIds;
   }
   for (const row of excludedNativeActions) {
     if (!row || typeof row.reason !== 'string' || !row.reason.trim()
