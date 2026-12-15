@@ -29,7 +29,7 @@ const SKIP_DURATION_OWN_ACTIONS = Object.freeze({
 });
 const SKIP_FLAG_PRIOR = 0.25;
 const MAX_ROTATION_SLOTS = 6;
-const TARGET_RANDOMIZATION_PROTOCOL = 'sha256_policy_seed_actor_ply_target_type_r376_v1';
+const TARGET_RANDOMIZATION_PROTOCOL = 'sha256_policy_seed_actor_ply_target_type_canonical_slot_key_order_r376_v2';
 const TARGET_TYPES = Object.freeze([
   'dyn_low', 'st_low', 'st_rand', 'st_front', 'st_mage', 'st_cleric', 'st_high'
 ]);
@@ -422,6 +422,11 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       && getUnitSlot(unit.ref) >= 1 && getUnitSlot(unit.ref) <= 4);
     if (livingFront) candidates = candidates.filter(row => row.slot !== 5);
   }
+  // Paired branches reuse the same seed/actor/ply/type variate. Canonicalize
+  // its target-index mapping so provider enumeration order cannot change the
+  // selected target for an otherwise identical legal set.
+  candidates.sort((left, right) => left.slot - right.slot
+    || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
   return candidates;
 }
 function sampleTargetType(posterior, rng) {
@@ -514,7 +519,7 @@ function advanceProfile(profile, selected, slotIndex) {
 }
 function createGameAiBehaviorPolicy({
   id = 'veyra-game-ai-user-rotation-proxy-r376',
-  version = 'r376-user-rotation-sticky-target-v2',
+  version = 'r376-user-rotation-sticky-target-v3',
   seed = 37601,
   profiles = {},
   defaultProfile = {},

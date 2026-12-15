@@ -87,6 +87,26 @@ assert.equal(pairedRandomAlternateWorldChoice, pairedRandomRootA,
 assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
   'same-key paired decisions across distinct worlds must end with identical policy state');
 
+const pairedRandomPermutedInput = structuredClone(pairedRandomInput);
+pairedRandomPermutedInput.candidates = [
+  pairedRandomInput.candidates[1],
+  pairedRandomInput.candidates[2],
+  pairedRandomInput.candidates[0]
+];
+pairedRandomPolicy.restoreState(pairedRandomBaseline);
+const pairedRandomPermutedChoice = pairedRandomPolicy.selectAction(pairedRandomPermutedInput);
+const originalSelectedTarget = pairedRandomInput.candidates.find(candidate =>
+  candidate.handle === pairedRandomRootA)?.target;
+const permutedSelectedTarget = pairedRandomPermutedInput.candidates.find(candidate =>
+  candidate.handle === pairedRandomPermutedChoice)?.target;
+assert.equal(permutedSelectedTarget, originalSelectedTarget,
+  'the same seeded R376 decision must select the same target when the same legal set is enumerated in a different order');
+assert.ok(pairedRandomPermutedInput.candidates.some(candidate =>
+  candidate.handle === pairedRandomPermutedChoice),
+  'permutation-invariant target selection must still return a handle from the current legal set');
+assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
+  'candidate enumeration order must not alter the paired policy state transition');
+
 function makeSeededRandomTargetPolicy(seed) {
   return Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-seed-effective-target-policy-' + seed,
@@ -448,8 +468,8 @@ assert.ok(lowestTargetHypothesis && highestTargetHypothesis,
   'R378 must expose both legacy target-rule alternatives for the inferred rotation');
 const lowestTargetPolicy = lowestTargetPolicySet.policies[lowestTargetHypothesis.hypothesisIndex];
 const highestTargetPolicy = highestTargetPolicySet.policies[highestTargetHypothesis.hypothesisIndex];
-assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
-assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
+assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
+assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
 
 const lowestTargetSelections = [];
 const highestTargetSelections = [];
