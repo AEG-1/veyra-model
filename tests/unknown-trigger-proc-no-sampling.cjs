@@ -454,13 +454,16 @@ for (const row of knownNoApplicationCases) {
     assert.equal(deterministic.rankedActions[0].rankingEligible, false);
     const uncertainty = deterministic.rankedActions[0].procResolutionUncertainty;
     for (const row of unknownTriggerCases.filter(item => item.status == null)) {
-      assert.ok(uncertainty.some(item => item.includes(row.name)
+      // The shared policy collector keys its uncertainty by the stable effect
+      // ID. The Engine event separately retains the caller-readable label.
+      assert.ok(uncertainty.some(item => item.includes(row.effect)
         && item.endsWith(':trigger_eligibility_unknown_no_sample')),
-      row.name + ' must preserve its caller-readable uncertainty label and explicit unresolved status');
+      row.effect + ' must prevent deterministic one-ply ranking with its explicit unresolved status');
       const event = deterministic.rankedActions[0].deterministic.stateDelta.procEvents.find(proc =>
         proc.effect === row.effect
       );
       assert.ok(event, row.effect + ' must retain its stable Engine event identity');
+      assert.equal(event.label, row.name);
       assert.equal(event.status, 'unknown_probability');
       assert.equal(event.triggered, null);
       assert.equal(event.recipientId, null);
@@ -469,13 +472,14 @@ for (const row of knownNoApplicationCases) {
       assert.equal(event.applied.sampled, false);
       assert.equal(Object.hasOwn(event, 'probability'), false);
     }
-    assert.ok(uncertainty.some(item => item.includes('Unregistered caller proc')
+    assert.ok(uncertainty.some(item => item.includes('unregistered_passive_effect')
       && item.endsWith(':unsupported_proc_effect')),
-    'the deterministic uncertainty ledger must preserve the caller-readable proc label and unresolved status');
+    'the deterministic uncertainty ledger must preserve the stable unregistered effect ID and unresolved status');
     const unregisteredEvent = deterministic.rankedActions[0].deterministic.stateDelta.procEvents.find(proc =>
       proc.effect === 'unregistered_passive_effect'
     );
     assert.ok(unregisteredEvent, 'the deterministic Engine event must retain the stable unregistered effect ID');
+    assert.equal(unregisteredEvent.label, 'Unregistered caller proc');
     assert.equal(unregisteredEvent.status, 'unsupported_proc_effect');
     assert.equal(unregisteredEvent.triggered, null);
     assert.equal(unregisteredEvent.recipientId, null);
