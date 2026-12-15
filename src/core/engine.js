@@ -1430,7 +1430,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   if (riders.forceCrit) critChanceInput = 1;
   if (critChanceInput != null) {
     let riderCritBonus = Number(riders.critChanceBonus || 0);
-    if (riders.focusScaling) riderCritBonus += attackerResource.value / 500;
+    if (riders.focusScaling) riderCritBonus += attackerResourceState.value / 500;
     critChanceInput = Math.max(0, Math.min(1, (critChanceInput + riderCritBonus) * activeModifier(attackerRead, 'crit_chance') + activeAdditiveModifier(attackerRead, 'crit_chance_add')));
     if (riders.forceCrit) critChanceInput = 1;
   }
@@ -1443,7 +1443,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       : defender.evadeChance)
     : (resolveCombatClass(defender) ? 0 : defender.evadeChance);
   const evade = trigger(rng.fork(`${eventKey}:evade`), evadeChance, 'evasion');
-  const conditionalCritDamage = Number(riders.critDamageBonus || 0) + (poisonedTarget ? Number(riders.poisonedCritDamageBonus || 0) : 0) + (riders.focusScaling ? attackerResource.value / 100 : 0);
+  const conditionalCritDamage = Number(riders.critDamageBonus || 0) + (poisonedTarget ? Number(riders.poisonedCritDamageBonus || 0) : 0) + (riders.focusScaling ? attackerResourceState.value / 100 : 0);
   const targetCritMultiplier = Math.max(1, ((attackerRead.critMultiplier ?? 1) + conditionalCritDamage) * activeModifier(attackerRead, 'crit_damage') + activeAdditiveModifier(attackerRead, 'crit_damage_add'));
   const targetCritDamage = resolveCrit(damage.stages.preCritTarget, crit.triggered === true, targetCritMultiplier);
   const retaliationCritDamage = resolveCrit(damage.stages.preCritRetaliation,
