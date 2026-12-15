@@ -68,7 +68,7 @@
       "oldId": null,
       "type": "json",
       "bytes": 447,
-      "sha256": "fb0dbe5b095f0f17183de19fe3aca0247a71e259547154a6e658f560eac37f9d"
+      "sha256": "47e56455e5275d6e5f69417a1bd525baace87ca21e000273380a0d8e2753066c"
     },
     {
       "id": "data/skill_book.json",
@@ -424,8 +424,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 120439,
-      "sha256": "83abf56a810365e385a6ce84422415fb8d5e1c6ef766b24c23feec6ceeeb28c2"
+      "bytes": 120646,
+      "sha256": "68a0858d4ba5aa1a9a365ff511dc7042a2174d376f13fdfab793363812e6c469"
     },
     {
       "id": "src/strategy/policy_runtime.js",
@@ -438,8 +438,8 @@
       "id": "src/strategy/strategic_counterfactual_runner.js",
       "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
       "type": "js",
-      "bytes": 197080,
-      "sha256": "53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b"
+      "bytes": 198730,
+      "sha256": "9f7c3f5b5287f0a7486146793bb5ac2c7365c717af964d0e1a4cce34912ffa51"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual.js",
