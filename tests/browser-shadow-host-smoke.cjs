@@ -326,6 +326,97 @@ async function main() {
   const timerFn=()=>++timers;
   const clearTimer=()=>{};
 
+  // The browser host must thread its captured AbortController into both
+  // maintained R245 consumers: request-deadline transport and own-turn poller.
+  // Stopping the explicit read-only session must abort the in-flight state GET.
+  let pinnedAbortControllerConstructions = 0;
+  class PinnedAbortController extends AbortController {
+    constructor() {
+      super();
+      pinnedAbortControllerConstructions += 1;
+    }
+  }
+  let transportAbortControllerOption = null;
+  let autoPlayerAbortControllerOption = null;
+  const instrumentedEngineApi = Object.create(engineApi);
+  Object.defineProperties(instrumentedEngineApi, {
+    createGameClientActionTransport: {
+      value(options) {
+        transportAbortControllerOption = options.AbortControllerImpl;
+        return engineApi.createGameClientActionTransport(options);
+      }
+    },
+    createGameClientAutoPlayer: {
+      value(options) {
+        autoPlayerAbortControllerOption = options.AbortControllerImpl;
+        return engineApi.createGameClientAutoPlayer(options);
+      }
+    }
+  });
+  const fetchStarted = deferred();
+  const fetchAborted = deferred();
+  let capturedStateSignal = null;
+  const abortControllerHost = createVeyraBrowserShadowHost({
+    engineApi: instrumentedEngineApi,
+    locationRef: { href: pageHref },
+    URLCtor: URL,
+    URLSearchParamsCtor: URLSearchParams,
+    AbortControllerImpl: PinnedAbortController,
+    fetchImpl: (url, options = {}) => {
+      capturedStateSignal = options.signal;
+      fetchStarted.resolve();
+      return new Promise((resolve, reject) => {
+        const onAbort = () => {
+          fetchAborted.resolve();
+          const error = new Error('captured AbortController cancelled the read-only state GET');
+          error.name = 'AbortError';
+          reject(error);
+        };
+        if (capturedStateSignal?.aborted === true) onAbort();
+        else capturedStateSignal?.addEventListener('abort', onAbort, { once: true });
+      });
+    },
+    getStartContext: () => ({
+      matchId: 7001,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      isSoloBattle: true,
+      initialSinceLogId: 12,
+      engineInputProvider: () => { throw new Error('the pending state GET must not reach Engine input'); }
+    }),
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    onError: () => {}
+  });
+  assert.equal(abortControllerHost.startShadow(), true,
+    'the explicit read-only host session starts with the captured AbortController');
+  await fetchStarted.promise;
+  assert.strictEqual(transportAbortControllerOption, PinnedAbortController,
+    'the R245 deadline transport receives the exact captured AbortController');
+  assert.strictEqual(autoPlayerAbortControllerOption, PinnedAbortController,
+    'the R245 own-turn poller receives the exact captured AbortController');
+  assert.ok(capturedStateSignal && typeof capturedStateSignal.aborted === 'boolean',
+    'the real R245 state GET receives an AbortSignal from the injected constructor');
+  assert.ok(pinnedAbortControllerConstructions >= 2,
+    'the injected constructor creates both poller lifecycle and request-deadline controllers');
+  assert.equal(abortControllerHost.stop(), true,
+    'Stop invalidates the current read-only session');
+  await fetchAborted.promise;
+  assert.equal(capturedStateSignal.aborted, true,
+    'Stop propagates through the poller signal and aborts the R245 deadline-backed fetch');
+  assert.equal(pinnedAbortControllerConstructions >= 2, true);
+
+  assert.throws(() => createVeyraBrowserShadowHost({
+    engineApi,
+    locationRef: { href: pageHref },
+    getStartContext: () => ({ matchId: 7001, pageUserId: 'u-1', myBattleSide: 'ally' }),
+    AbortControllerImpl: null,
+    setTimeoutImpl: timerFn,
+    clearTimeoutImpl: clearTimer,
+    nowImpl: () => clock
+  }), error => error?.code === 'VEYRA_BROWSER_ABORT_CONTROLLER_REQUIRED',
+  'the host rejects missing captured AbortController support before Start');
+
   // Start context is an authorization/identity boundary. Every consumed field
   // must be captured from an own data descriptor before any network request.
   const startContextBase = () => ({
