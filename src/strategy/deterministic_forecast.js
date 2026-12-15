@@ -3,7 +3,7 @@
 
 // Deterministic-first action preview. Strategic selection is implemented in
 // strategic_policy.js; this module remains the single-action mechanics primitive.
-const { resolveAttack } = __require("src/core/engine.js");
+const { resolveAttack, requiresNonSampledProcResolution } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
@@ -186,6 +186,7 @@ function resolveDeterministicAttackPreview({
   graph.defender.evadeChance = 0;
 
   const deterministicProcs = [];
+  const engineResolutionProcs = [];
   const deferredProcs = [];
   for (const proc of procConfig) {
     if (!proc || typeof proc !== 'object' || typeof proc.name !== 'string') {
@@ -193,12 +194,21 @@ function resolveDeterministicAttackPreview({
     }
     const p = probabilityInput(proc.chance);
     if (p != null && (p < 0 || p > 1)) throw new RangeError(`proc ${proc.name} chance must be in [0,1]`);
-    if (p === 0 || p === 1) deterministicProcs.push(proc);
-    else deferredProcs.push({
-      name: proc.name,
-      probability: p,
-      reason: p == null ? 'probability_unknown' : 'non_certain_trigger'
-    });
+    if (requiresNonSampledProcResolution(proc.effect)) {
+      // The Engine owns these exact unsupported/unknown-trigger dispositions.
+      // It does not draw for them; routing them here preserves the unresolved
+      // result for deterministic Strategic Move instead of hiding it as a
+      // deferred non-certain roll.
+      engineResolutionProcs.push(proc);
+    } else if (p === 0 || p === 1) {
+      deterministicProcs.push(proc);
+    } else {
+      deferredProcs.push({
+        name: proc.name,
+        probability: p,
+        reason: p == null ? 'probability_unknown' : 'non_certain_trigger'
+      });
+    }
   }
 
   const result = resolveAttack({
@@ -209,7 +219,7 @@ function resolveDeterministicAttackPreview({
     rng: new RandomStream(0),
     eventKey,
     modifiers,
-    procConfig: deterministicProcs,
+    procConfig: [...deterministicProcs, ...engineResolutionProcs],
     combatants: graph.combatants,
     resourceTransition,
     riderOutcomes
@@ -226,6 +236,7 @@ function resolveDeterministicAttackPreview({
       retaliationCriticalRandomnessDisabled: true,
       evasionRandomnessDisabled: true,
       appliedProcNames: deterministicProcs.map(proc => proc.name),
+      engineResolutionProcNames: engineResolutionProcs.map(proc => proc.name),
       deferredProcs
     },
     luckInputs: {
