@@ -1885,7 +1885,54 @@ function chooseStrategicMove({
   const initial = scoreRoster(roster, perspectiveSide, weights, stateEvaluator, outcomeEvaluator, rootValueContext);
   const scheduledBudget = scheduledSearchRequested ? { nodes: 0, limit: nodeBudget } : null;
   const reports = normalizedActions.map((action, candidateIndex) => {
-    const resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
+    let resolved;
+    try {
+      resolved = resolveDeterministicAction(roster, action, actionResolvers, 0);
+    } catch (error) {
+      // Invalid caller-supplied proc records are rejected by the shared
+      // descriptor-safe Engine snapshot. At the public decision boundary that
+      // rejection must become an explicit no-score abstention, not escape as
+      // an exception or permit a sibling candidate to win from a partial set.
+      if (error?.code !== 'STRATEGY_PROC_CONFIG_INVALID') throw error;
+      const field = typeof error.field === 'string' ? error.field : 'unknown';
+      const uncertainty = ['invalid caller proc configuration field: ' + field];
+      const rejected = {
+        action: actionLineItem(action),
+        deterministic: {
+          rankingEligible: false,
+          procResolutionUncertainty: uncertainty,
+          unpricedFutureEffects: uncertainty
+        },
+        luck: {
+          inputs: null,
+          matchup: null,
+          sampling: {
+            status: 'not_sampled_invalid_proc_config',
+            samples: 0,
+            rankingEligible: false
+          },
+          separatedFromDeterministicUtility: true
+        },
+        inputValidation: {
+          status: 'rejected',
+          code: error.code,
+          field
+        },
+        search: null,
+        learnedActionValue: null,
+        rankingEligible: false,
+        procResolutionUncertainty: uncertainty,
+        decisionScore: null,
+        decisionBasis: 'invalid_proc_configuration_abstention'
+      };
+      Object.defineProperty(rejected, '_sourceCandidateIndex', {
+        value: candidateIndex,
+        enumerable: false,
+        configurable: false,
+        writable: false
+      });
+      return rejected;
+    }
     const report = buildActionReport(roster, perspectiveSide, action, resolved, weights, stateEvaluator, outcomeEvaluator,
       valueContextProvider, luckSamples, randomSeed >>> 0, normalizedActions, rootValueContext, publicHistoryBranchProjector);
     let search = null;
