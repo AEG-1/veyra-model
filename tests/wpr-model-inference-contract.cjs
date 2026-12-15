@@ -628,6 +628,29 @@ assert.throws(
 assert.equal(featureProviderInvocationCount, directProviderCallsBeforeForgedEvent,
   'the feature provider is not invoked for forged raw-event eligibility');
 
+const directForgedEventScopeEligibility = {
+  ...directPrivacyLeakObservation,
+  features: [
+    ...directPrivacyLeakObservation.features,
+    {
+      field: 'observed_effect_duration',
+      value: 3,
+      knownness: 'observed_numeric_positive',
+      evidenceClass: 'observed_context',
+      temporalScope: 'event_unregistered_state_projection',
+      decisionEligible: true
+    }
+  ]
+};
+const directProviderCallsBeforeForgedEventScope = featureProviderInvocationCount;
+assert.throws(
+  () => evaluatorA.evaluate(directForgedEventScopeEligibility, preparedContextA),
+  error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  'direct WPR evaluation rejects an ordinary field forged with an unregistered event scope'
+);
+assert.equal(featureProviderInvocationCount, directProviderCallsBeforeForgedEventScope,
+  'the feature provider is not invoked for forged unregistered event-scope eligibility');
+
 const sameWorldDifferentPayload = {
   ...preparedWorldA,
   features: { ...preparedWorldA.features, self_hp_fraction: 0.01 }
