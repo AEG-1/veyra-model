@@ -247,7 +247,7 @@ const result = runner.runCounterfactualActionComparison({
   perspectiveSide: 'ally',
   searchPlies: 2,
   nodeBudget: 8,
-  maxPlies: 8,
+  maxPlies: 64,
   maxCandidates: 1,
   maxTotalBranches: 1
 });
