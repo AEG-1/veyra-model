@@ -214,6 +214,7 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
           consumeAtMax: false,
           gainOnlyIfAlive: true
         };
+        action.resourceTransitionEvidence = FIXTURE_EVIDENCE;
       }
       actions.push(action);
     }
