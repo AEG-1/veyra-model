@@ -814,6 +814,11 @@ function snapshotTargetProviderResult(value, skillName) {
         const descriptor = descriptors[String(index)];
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
+          const identityCode = identityErrorCode(path + '[' + index + ']');
+          if (identityCode) {
+            fail(identityCode,
+              path + '[' + index + '] must be an own enumerable primitive identity data element');
+          }
           failResult(path + '[' + index + ']', 'must be an own enumerable data element');
         }
         rows.push(snapshot(descriptor.value, path + '[' + index + ']', depth + 1));
@@ -829,6 +834,11 @@ function snapshotTargetProviderResult(value, skillName) {
         const descriptor = descriptors[key];
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
+          const identityCode = identityErrorCode(path + '.' + key);
+          if (identityCode) {
+            fail(identityCode,
+              path + '.' + key + ' must be an own enumerable primitive identity data property');
+          }
           failResult(path + '.' + key, 'must be an own enumerable data property');
         }
         Object.defineProperty(result, key, {
