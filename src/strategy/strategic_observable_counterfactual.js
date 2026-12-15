@@ -208,6 +208,35 @@ function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
   });
 }
 
+function applyFrostfireStatePatch(unit, patch, groupId, optionId) {
+  if (patch.op !== 'set' || patch.path.length !== 1 || patch.path[0] !== 'frostfireEffects' || !Object.hasOwn(patch, 'value')) {
+    throw new TypeError('Frostfire hypothesis must set the complete effect record');
+  }
+  const current = Object.getOwnPropertyDescriptor(unit, 'frostfireEffects');
+  if (current) throw new TypeError('Frostfire hypothesis cannot overwrite source-present state');
+  const provenanceDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
+  if (provenanceDescriptor && !Object.hasOwn(provenanceDescriptor, 'value')) throw new TypeError('Frostfire provenance accessor is not allowed');
+  const provenance = provenanceDescriptor ? provenanceDescriptor.value : null;
+  if (provenance != null) {
+    if (typeof provenance !== 'object' || Array.isArray(provenance)) throw new TypeError('Frostfire provenance map is malformed');
+    const field = Object.getOwnPropertyDescriptor(provenance, 'frostfireEffects');
+    if (field && (!Object.hasOwn(field, 'value') || field.value !== 'absent')) throw new TypeError('Frostfire provenance says state is present or unavailable');
+  }
+  let isArray, length, slot;
+  try { isArray = Array.isArray(patch.value); if (isArray) { length = Object.getOwnPropertyDescriptor(patch.value, 'length'); slot = Object.getOwnPropertyDescriptor(patch.value, '0'); } }
+  catch (_error) { throw new TypeError('Frostfire effect array descriptors are unreadable'); }
+  if (!isArray || !length || length.value !== 1 || !slot || !Object.hasOwn(slot, 'value')) throw new TypeError('Frostfire patch requires exactly one own-data record');
+  const row = slot.value;
+  if (!row || typeof row !== 'object' || Array.isArray(row)) throw new TypeError('Frostfire record is malformed');
+  const descriptors = Object.getOwnPropertyDescriptors(row);
+  const expected = ['remainingDamage','totalDamage','turns','turnsRemaining'];
+  const keys = Reflect.ownKeys(descriptors);
+  if (keys.length !== 4 || keys.some(key => typeof key !== 'string' || !expected.includes(key)) || expected.some(key => !Object.hasOwn(descriptors[key], 'value'))) throw new TypeError('Frostfire record must contain exactly four own-data fields');
+  const v = Object.fromEntries(expected.map(key => [key, descriptors[key].value]));
+  if (!Number.isSafeInteger(v.remainingDamage) || v.remainingDamage <= 0 || v.totalDamage !== v.remainingDamage || v.turns !== 2 || v.turnsRemaining !== 2) throw new TypeError('Frostfire hypothesis must represent a fresh positive two-turn application');
+  Object.defineProperty(unit, 'frostfireEffects', {configurable:true,enumerable:true,writable:true,value:[{remainingDamage:v.remainingDamage,totalDamage:v.totalDamage,turns:2,turnsRemaining:2}]});
+}
+
 function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   if (!patch || typeof patch !== 'object' || Array.isArray(patch)
       || typeof patch.unitId !== 'string' || !patch.unitId.trim()
@@ -232,6 +261,7 @@ function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
     }
     throw new TypeError(`hypothesis ${groupId}/${optionId} may only set the Burn clock and both penalty latches together`);
   }
+  if (patch.path.length === 1 && patch.path[0] === 'frostfireEffects') { applyFrostfireStatePatch(units[0], patch, groupId, optionId); return; }
   if (patch.path[0] === 'bleedStacks' || patch.path[0] === 'bleedTurns') {
     if (patch.path[0] === 'bleedStacks' && patch.path.length === 2
         && patch.path[1] === 'bleedTurns' && patch.op === 'set') {
