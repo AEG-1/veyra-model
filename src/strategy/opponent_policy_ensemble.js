@@ -209,7 +209,7 @@ function createR376OpponentPolicyDescriptor(options = {
 }
 
 const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
-const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v4';
+const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v5';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
 const R378_ALLOWED_EVIDENCE_CLASSES = new Set(['historical_inference', 'simulator_assumption']);
 const R378_MAX_OBSERVED_SKILLS = 6;
@@ -1268,6 +1268,64 @@ function deepFreeze(value) {
   for (const child of Object.values(value)) deepFreeze(child);
   return Object.freeze(value);
 }
+const CELL_RESULT_CACHE_SCHEMA = 'veyra.r824.opponent_policy_ensemble_cell_result_cache.v1';
+const CELL_RESULT_CACHE = new Map();
+let CELL_RESULT_CACHE_BYTES = 0;
+
+function removeCellResultCacheEntry(key) {
+  const entry = CELL_RESULT_CACHE.get(key);
+  if (!entry) return false;
+  CELL_RESULT_CACHE.delete(key);
+  CELL_RESULT_CACHE_BYTES = Math.max(0, CELL_RESULT_CACHE_BYTES - entry.estimatedBytes);
+  return true;
+}
+
+function trimCellResultCache(maxEntries, maxBytes) {
+  let evictions = 0;
+  while (CELL_RESULT_CACHE.size > maxEntries || CELL_RESULT_CACHE_BYTES > maxBytes) {
+    const oldestKey = CELL_RESULT_CACHE.keys().next().value;
+    if (oldestKey === undefined) break;
+    removeCellResultCacheEntry(oldestKey);
+    evictions += 1;
+  }
+  return evictions;
+}
+
+function getCachedCellResult(key) {
+  const entry = CELL_RESULT_CACHE.get(key);
+  if (!entry) return null;
+  CELL_RESULT_CACHE.delete(key);
+  CELL_RESULT_CACHE.set(key, entry);
+  return entry.cell;
+}
+
+function cacheCellResult(key, cell, maxEntries, maxBytes) {
+  let serializedLength;
+  try {
+    serializedLength = JSON.stringify(cell).length;
+  } catch (_error) {
+    return { stored: false, oversized: true, evictions: 0, estimatedBytes: null };
+  }
+  const estimatedBytes = serializedLength * 2;
+  if (!Number.isSafeInteger(estimatedBytes) || estimatedBytes > maxBytes) {
+    return { stored: false, oversized: true, evictions: 0, estimatedBytes } ;
+  }
+  removeCellResultCacheEntry(key);
+  let evictions = 0;
+  while (CELL_RESULT_CACHE.size >= maxEntries || CELL_RESULT_CACHE_BYTES + estimatedBytes > maxBytes) {
+    const oldestKey = CELL_RESULT_CACHE.keys().next().value;
+    if (oldestKey === undefined) break;
+    removeCellResultCacheEntry(oldestKey);
+    evictions += 1;
+  }
+  if (CELL_RESULT_CACHE.size >= maxEntries || CELL_RESULT_CACHE_BYTES + estimatedBytes > maxBytes) {
+    return { stored: false, oversized: true, evictions, estimatedBytes };
+  }
+  const immutableCell = deepFreeze(cell);
+  CELL_RESULT_CACHE.set(key, { cell: immutableCell, estimatedBytes });
+  CELL_RESULT_CACHE_BYTES += estimatedBytes;
+  return { stored: true, oversized: false, evictions, estimatedBytes };
+}
 
 function continuationReceiptError(code, message) {
   const error = new Error(message);
@@ -1799,6 +1857,9 @@ function runOpponentPolicyEnsemble({
   maxCells = 256,
   resumeCursor = null,
   maxTotalBranches = 10000,
+  enableCellResultCache = false,
+  cellResultCacheMaxEntries = 32,
+  cellResultCacheMaxBytes = 8388608,
   weights = {
   }
 }
@@ -1879,6 +1940,19 @@ function runOpponentPolicyEnsemble({
   if (! Number.isSafeInteger(maxTotalBranches) || maxTotalBranches < 1 || maxTotalBranches > 10000) {
     throw new RangeError('maxTotalBranches must be in [1,10000]');
   }
+  if (typeof enableCellResultCache !== 'boolean') {
+    throw new TypeError('enableCellResultCache must be an explicit Boolean');
+  }
+  if (enableCellResultCache) {
+    if (!Number.isSafeInteger(cellResultCacheMaxEntries)
+        || cellResultCacheMaxEntries < 1 || cellResultCacheMaxEntries > 256) {
+      throw new RangeError('cellResultCacheMaxEntries must be in [1,256]');
+    }
+    if (!Number.isSafeInteger(cellResultCacheMaxBytes)
+        || cellResultCacheMaxBytes < 65536 || cellResultCacheMaxBytes > 67108864) {
+      throw new RangeError('cellResultCacheMaxBytes must be in [65536,67108864]');
+    }
+  }
   if (maxTotalBranches < point.candidateCount) {
     const error = new RangeError('maxTotalBranches must cover one complete world/policy cell and its fixed own-candidate set');
     error.code = 'R824_BRANCH_BUDGET_TOO_SMALL';
@@ -1956,6 +2030,13 @@ function runOpponentPolicyEnsemble({
     maxTotalBranches,
     weights
   };
+  if (enableCellResultCache) {
+    rolloutConfiguration.cellResultCache = {
+      schema: CELL_RESULT_CACHE_SCHEMA,
+      maxEntries: cellResultCacheMaxEntries,
+      maxBytes: cellResultCacheMaxBytes
+    };
+  }
   const rolloutConfigurationSha256 = R173.hashJson(rolloutConfiguration);
   const scheduleSha256 = R173.hashJson({
     schema: SCHEDULE_CURSOR_SCHEMA,
@@ -2016,6 +2097,13 @@ function runOpponentPolicyEnsemble({
   const candidateActionKeysByIndex = new Map();
   const attemptedCellLatenciesMs = [];
   const completedCellLatenciesMs = [];
+  let cellCacheHits = 0;
+  let cellCacheMisses = 0;
+  let cellCacheStores = 0;
+  let cellCacheOversizedSkips = 0;
+  let cellComputations = 0;
+  let cellCacheEvictions = enableCellResultCache
+    ? trimCellResultCache(cellResultCacheMaxEntries, cellResultCacheMaxBytes) : 0;
   let issuedContinuationReceiptCount = 0;
   let unavailableContinuationReceiptCount = 0;
   const missingContinuationReceiptKeys = [];
@@ -2036,6 +2124,43 @@ function runOpponentPolicyEnsemble({
     const key = cellKey(world.worldId,
     descriptor);
     const cellStartedAt = Date.now();
+    const cellResultCacheKey = enableCellResultCache
+      ? R173.hashJson({ schema: CELL_RESULT_CACHE_SCHEMA, scheduleSha256, cellKey: key })
+      : null;
+    const cachedCell = cellResultCacheKey ? getCachedCellResult(cellResultCacheKey) : null;
+    if (cachedCell) {
+      cellCacheHits += 1;
+      if (candidateActionKeysByIndex.size === 0) {
+        verifiedCandidateKeys.forEach((actionKey, index) => candidateActionKeysByIndex.set(index, actionKey));
+      }
+      worldCells.push(cachedCell);
+      totalCandidateOutcomes += cachedCell.candidateOutcomes.length;
+      for (let index = 0; index < cachedCell.candidateOutcomes.length; index += 1) {
+        const outcome = cachedCell.candidateOutcomes[index];
+        if (outcome.continuationReceiptStatus === 'issued') {
+          issuedContinuationReceiptCount += 1;
+        } else {
+          unavailableContinuationReceiptCount += 1;
+          missingContinuationReceiptKeys.push(JSON.stringify([
+            world.worldId, descriptor.id, descriptor.version, descriptor.configSha256,
+            'candidate:' + index, outcome.continuationReceiptUnavailableReason
+          ]));
+        }
+      }
+      const durationMs = Date.now() - cellStartedAt;
+      attemptedCellLatenciesMs.push(durationMs);
+      completedCellLatenciesMs.push(durationMs);
+      diagnostics.push({
+        cellKey: key,
+        status: 'complete',
+        candidateCount: cachedCell.candidateOutcomes.length,
+        durationMs,
+        cacheStatus: 'hit'
+      });
+      continue;
+    }
+    if (enableCellResultCache) cellCacheMisses += 1;
+    cellComputations += 1;
     try {
       const opponentInstance = policyInstance(descriptor,
       `policy ${descriptor.id}`);
@@ -2200,7 +2325,21 @@ function runOpponentPolicyEnsemble({
         horizonPlies,
         candidateOutcomes
       };
-      worldCells.push(cell);
+      let cellCacheStatus = 'disabled';
+      if (enableCellResultCache) {
+        const cacheWrite = cacheCellResult(
+          cellResultCacheKey, cell, cellResultCacheMaxEntries, cellResultCacheMaxBytes
+        );
+        cellCacheEvictions += cacheWrite.evictions;
+        if (cacheWrite.stored) {
+          cellCacheStores += 1;
+          cellCacheStatus = 'stored';
+        } else {
+          if (cacheWrite.oversized) cellCacheOversizedSkips += 1;
+          cellCacheStatus = 'not_stored';
+        }
+      }
+      worldCells.push(enableCellResultCache ? deepFreeze(cell) : cell);
       totalCandidateOutcomes += candidateOutcomes.length;
       const durationMs = Date.now() - cellStartedAt;
       attemptedCellLatenciesMs.push(durationMs);
@@ -2209,7 +2348,8 @@ function runOpponentPolicyEnsemble({
         cellKey: key,
         status: 'complete',
         candidateCount: candidateOutcomes.length,
-        durationMs
+        durationMs,
+        cacheStatus: cellCacheStatus
       });
     } catch (error) {
       if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH' || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH' || error?.code === 'R824_POLICY_IDENTITY_MISMATCH')throw error;
@@ -2331,9 +2471,31 @@ function runOpponentPolicyEnsemble({
       cellsPerSecond: elapsedMs > 0 ? worldCells.length * 1000 / elapsedMs: null,
       candidateOutcomesPerSecond: elapsedMs > 0 ? totalCandidateOutcomes * 1000 / elapsedMs: null
     },
+
     resources: runtimeDelta(runtimeBefore,
     runtimeAfter)
   };
+  if (enableCellResultCache) {
+    performance.workload.cachedCellCount = cellCacheHits;
+    performance.workload.computedCellCount = cellComputations;
+    performance.throughput.computedCellsPerSecond = elapsedMs > 0
+      ? cellComputations * 1000 / elapsedMs : null;
+    performance.cellResultCache = {
+      schema: CELL_RESULT_CACHE_SCHEMA,
+      enabled: true,
+      hits: cellCacheHits,
+      misses: cellCacheMisses,
+      stored: cellCacheStores,
+      oversizedSkips: cellCacheOversizedSkips,
+      evictions: cellCacheEvictions,
+      entryCount: CELL_RESULT_CACHE.size,
+      estimatedBytes: CELL_RESULT_CACHE_BYTES,
+      maxEntries: cellResultCacheMaxEntries,
+      maxBytes: cellResultCacheMaxBytes,
+      hitRate: cellCacheHits + cellCacheMisses > 0
+        ? cellCacheHits / (cellCacheHits + cellCacheMisses) : null
+    };
+  }
   return {
     evaluation: {
       schema: EVALUATION_SCHEMA,

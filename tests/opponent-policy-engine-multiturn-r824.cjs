@@ -87,6 +87,26 @@ assert.equal(pairedRandomAlternateWorldChoice, pairedRandomRootA,
 assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
   'same-key paired decisions across distinct worlds must end with identical policy state');
 
+const pairedRandomPermutedInput = structuredClone(pairedRandomInput);
+pairedRandomPermutedInput.candidates = [
+  pairedRandomInput.candidates[1],
+  pairedRandomInput.candidates[2],
+  pairedRandomInput.candidates[0]
+];
+pairedRandomPolicy.restoreState(pairedRandomBaseline);
+const pairedRandomPermutedChoice = pairedRandomPolicy.selectAction(pairedRandomPermutedInput);
+const originalSelectedTarget = pairedRandomInput.candidates.find(candidate =>
+  candidate.handle === pairedRandomRootA)?.target;
+const permutedSelectedTarget = pairedRandomPermutedInput.candidates.find(candidate =>
+  candidate.handle === pairedRandomPermutedChoice)?.target;
+assert.equal(permutedSelectedTarget, originalSelectedTarget,
+  'the same seeded R376 decision must select the same target when the same legal set is enumerated in a different order');
+assert.ok(pairedRandomPermutedInput.candidates.some(candidate =>
+  candidate.handle === pairedRandomPermutedChoice),
+  'permutation-invariant target selection must still return a handle from the current legal set');
+assert.deepEqual(pairedRandomPolicy.snapshotState(), pairedRandomStateAfterRootA,
+  'candidate enumeration order must not alter the paired policy state transition');
+
 function makeSeededRandomTargetPolicy(seed) {
   return Ensemble.createR376OpponentPolicyDescriptor({
     id: 'r824-seed-effective-target-policy-' + seed,
@@ -448,29 +468,42 @@ assert.ok(lowestTargetHypothesis && highestTargetHypothesis,
   'R378 must expose both legacy target-rule alternatives for the inferred rotation');
 const lowestTargetPolicy = lowestTargetPolicySet.policies[lowestTargetHypothesis.hypothesisIndex];
 const highestTargetPolicy = highestTargetPolicySet.policies[highestTargetHypothesis.hypothesisIndex];
-assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
-assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v4');
+assert.equal(lowestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
+assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
 
 const lowestTargetSelections = [];
 const highestTargetSelections = [];
-function trackTargetPolicy(descriptor, observations) {
+const lowestPolicyInstancesCreated = [];
+const highestPolicyInstancesCreated = [];
+function trackTargetPolicy(descriptor, observations, createdInstances) {
+  let nextPolicyInstanceId = 0;
   return Object.freeze({
     id: descriptor.id,
     version: descriptor.version,
     configSha256: descriptor.configSha256,
     createPolicy() {
       const delegate = descriptor.createPolicy();
+      const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+      createdInstances.push(policyInstanceId);
+      let decisionsSinceRestore = 0;
+      const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
       return {
         id: delegate.id,
         version: delegate.version,
         configSha256: delegate.configSha256,
         selectAction(input) {
+          const branchDecisionOrdinal = decisionsSinceRestore;
+          const stateBeforeSha256 = runner.hashJson(delegate.snapshotState());
           const selectedHandle = delegate.selectAction(input);
           const actorRef = input.observation.perspective.actorRef;
           const actor = input.observation.units.find(unit => unit.ref === actorRef);
           const selected = input.candidates.find(candidate => candidate.handle === selectedHandle);
           const state = delegate.snapshotState();
           observations.push({
+            policyInstanceId,
+            branchDecisionOrdinal,
+            stateBeforeSha256,
+            initialDelegateStateSha256,
             ply: input.ply,
             actorRef,
             observationSha256: runner.hashJson(input.observation),
@@ -481,20 +514,31 @@ function trackTargetPolicy(descriptor, observations) {
             selectedHandle,
             selectedTarget: selected?.target
           });
+          decisionsSinceRestore += 1;
           return selectedHandle;
         },
         snapshotState() {
-          return delegate.snapshotState();
+          return {
+            delegate: delegate.snapshotState(),
+            decisionsSinceRestore
+          };
         },
         restoreState(snapshot) {
-          return delegate.restoreState(snapshot);
+          assert.ok(snapshot && Number.isSafeInteger(snapshot.decisionsSinceRestore),
+            'R824 stateful target policy must restore its branch-local decision counter');
+          delegate.restoreState(snapshot.delegate);
+          decisionsSinceRestore = snapshot.decisionsSinceRestore;
         }
       };
     }
   });
 }
-const trackedLowestTargetPolicy = trackTargetPolicy(lowestTargetPolicy, lowestTargetSelections);
-const trackedHighestTargetPolicy = trackTargetPolicy(highestTargetPolicy, highestTargetSelections);
+const trackedLowestTargetPolicy = trackTargetPolicy(
+  lowestTargetPolicy, lowestTargetSelections, lowestPolicyInstancesCreated
+);
+const trackedHighestTargetPolicy = trackTargetPolicy(
+  highestTargetPolicy, highestTargetSelections, highestPolicyInstancesCreated
+);
 
 const result = Ensemble.runOpponentPolicyEnsemble({
   worlds,
@@ -510,8 +554,212 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   horizonPlies: 32,
   maxCandidates: 32,
   maxCells: 4,
-  maxTotalBranches: 256
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
 });
+
+assert.equal(result.diagnostics.performance.cellResultCache.enabled, true);
+assert.equal(result.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(result.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(result.diagnostics.performance.cellResultCache.stored, 4);
+assert.equal(result.diagnostics.performance.workload.computedCellCount, 4);
+
+const policySelectionCountsBeforeReplay = {
+  low: lowestTargetSelections.length,
+  high: highestTargetSelections.length
+};
+const policyFactoryCountsBeforeReplay = {
+  low: lowestPolicyInstancesCreated.length,
+  high: highestPolicyInstancesCreated.length
+};
+const cachedReplay = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.hits, 4);
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.misses, 0);
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.stored, 0);
+assert.equal(cachedReplay.diagnostics.performance.workload.cachedCellCount, 4);
+assert.equal(cachedReplay.diagnostics.performance.workload.computedCellCount, 0);
+assert.ok(cachedReplay.diagnostics.cells.every(cell => cell.cacheStatus === 'hit'));
+assert.strictEqual(cachedReplay.evaluation.worldCells[0], result.evaluation.worldCells[0],
+  'an exact repeated schedule must reuse the immutable cell and its same-process receipt identities');
+assert.deepEqual(
+  cachedReplay.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256)),
+  result.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256))
+);
+assert.deepEqual(policySelectionCountsBeforeReplay, {
+  low: lowestTargetSelections.length,
+  high: highestTargetSelections.length
+}, 'an exact cache hit must not mutate any stateful opponent policy');
+assert.deepEqual(policyFactoryCountsBeforeReplay, {
+  low: lowestPolicyInstancesCreated.length,
+  high: highestPolicyInstancesCreated.length
+}, 'an exact cache hit must not recreate stateful opponent policy instances');
+assert.equal(Object.isFrozen(result.evaluation.worldCells[0]), true,
+  'cache-backed completed cells must be immutable');
+assert.equal(Object.isFrozen(result.evaluation.worldCells[0].candidateOutcomes), true,
+  'cache-backed candidate outcome arrays must be immutable');
+
+function runCacheRevision(revisedWorlds, label) {
+  assert.equal(revisedWorlds[0].worldId, worlds[0].worldId,
+    label + ' fixture must retain worldId while revising one opponent dimension');
+  const revisionRun = Ensemble.runOpponentPolicyEnsemble({
+    worlds: revisedWorlds,
+    opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 4,
+    maxTotalBranches: 256,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 8,
+    cellResultCacheMaxBytes: 67108864
+  });
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.hits, 0,
+    label + ' revision under the same worldId must not reuse old result cells');
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.misses, 4);
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.stored, 4);
+  assert.equal(revisionRun.diagnostics.performance.workload.computedCellCount, 4);
+  assert.ok(revisionRun.diagnostics.performance.cellResultCache.entryCount <= 8,
+    label + ' must respect the configured entry bound');
+  assert.ok(revisionRun.diagnostics.performance.cellResultCache.estimatedBytes <= 67108864,
+    label + ' must respect the configured byte bound');
+  return revisionRun;
+}
+
+const changedOpponentHpWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    initialState: world.scenario.initialState.map(unit => String(unit.id) === 'enemy-paladin-1'
+      ? { ...unit, hp: unit.hp - 1 }
+      : unit)
+  }
+}) : world);
+runCacheRevision(changedOpponentHpWorlds, 'opponent HP/state');
+
+const changedOpponentEquipmentWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    initialState: world.scenario.initialState.map(unit => String(unit.id) === 'enemy-paladin-1'
+      ? { ...unit, attackEquipment: unit.attackEquipment + 1 }
+      : unit)
+  }
+}) : world);
+const equipmentRevisionRun = runCacheRevision(
+  changedOpponentEquipmentWorlds, 'opponent equipment contribution'
+);
+assert.ok(equipmentRevisionRun.diagnostics.performance.cellResultCache.evictions >= 4,
+  'the bounded LRU must evict prior completed cells when the new complete revision no longer fits');
+assert.equal(equipmentRevisionRun.diagnostics.performance.cellResultCache.entryCount, 8,
+  'the LRU must remain at or below its configured maximum entry count');
+
+const changedSourceMatchWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    sourceMatchId: world.scenario.sourceMatchId + '-cache-revision'
+  }
+}) : world);
+runCacheRevision(changedSourceMatchWorlds, 'source match identity');
+
+const transientCacheProviderIdentity = {
+  id: 'r824-cache-transient-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-cache-transient-legal-actions',
+    scenarioId: worlds[0].scenario.scenarioId,
+    transientFailure: 'first provider call only'
+  })
+};
+let failFirstCacheCell = true;
+const transientCacheLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (failFirstCacheCell && context.scenarioId === worlds[0].scenario.scenarioId) {
+    failFirstCacheCell = false;
+    throw new Error('R824 synthetic transient legal-action provider failure');
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const transientCacheFailureRun = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider: transientCacheLegalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: transientCacheProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(transientCacheFailureRun.diagnostics.performance.workload.omittedCellCount, 1,
+  'the fixture must produce one transiently failed world-policy cell');
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.stored, 3,
+  'only the three completed cells may enter the cache');
+
+const transientCacheRetryRun = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider: transientCacheLegalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: transientCacheProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(transientCacheRetryRun.diagnostics.performance.workload.omittedCellCount, 0);
+assert.equal(transientCacheRetryRun.evaluation.worldCells.length, 4);
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.hits, 3,
+  'the three previously complete cells should be reusable on retry');
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.misses, 1,
+  'the previously omitted cell must be recomputed rather than served from cache');
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.stored, 1,
+  'the retried cell should only be stored after it completes the full candidate set');
+assert.equal(transientCacheRetryRun.diagnostics.performance.workload.computedCellCount, 1);
 
 assert.equal(
   result.evaluation.worldCells.length,
@@ -611,6 +859,35 @@ function findSameStateTargetSelectionDifference(lowRows, highRows) {
   }
   return null;
 }
+function assertStatefulTargetPolicyBranchIsolation(rows, label) {
+  const byPolicyInstance = new Map();
+  for (const row of rows) {
+    if (!byPolicyInstance.has(row.policyInstanceId)) {
+      byPolicyInstance.set(row.policyInstanceId, []);
+    }
+    byPolicyInstance.get(row.policyInstanceId).push(row);
+  }
+  assert.ok(byPolicyInstance.size >= 2,
+    label + ' must exercise independent stateful policy instances across opponent worlds');
+  for (const [policyInstanceId, instanceRows] of byPolicyInstance) {
+    assert.equal(instanceRows[0].branchDecisionOrdinal, 0,
+      label + ' policy instance ' + policyInstanceId + ' must start from the branch baseline');
+    const branchStarts = instanceRows.filter(row => row.branchDecisionOrdinal === 0);
+    assert.ok(branchStarts.length >= 2,
+      label + ' policy instance ' + policyInstanceId + ' must start multiple forced-root branches');
+    assert.ok(branchStarts.every(row => row.stateBeforeSha256 === row.initialDelegateStateSha256),
+      label + ' must restore the exact delegate policy snapshot before each forced-root candidate branch');
+    let expectedOrdinal = 0;
+    for (const row of instanceRows) {
+      if (row.branchDecisionOrdinal === 0) expectedOrdinal = 0;
+      assert.equal(row.branchDecisionOrdinal, expectedOrdinal,
+        label + ' policy instance ' + policyInstanceId + ' must not leak call state across candidate branches');
+      expectedOrdinal += 1;
+    }
+  }
+}
+assertStatefulTargetPolicyBranchIsolation(lowestTargetSelections, 'R378 low-target policy');
+assertStatefulTargetPolicyBranchIsolation(highestTargetSelections, 'R378 high-target policy');
 const targetSelectionDifference = findSameStateTargetSelectionDifference(
   lowestTargetSelections,
   highestTargetSelections
@@ -633,13 +910,22 @@ assert.ok(targetSelectionDifference.high.candidateTargets.includes(
 
 const engineActorRefs = [];
 const gameManagedActorRefs = [];
+const engineComponentSelections = [];
+const gameManagedComponentSelections = [];
+let nextEngineComponentInstanceId = 0;
 function engineActorPolicyFactory() {
   let selections = 0;
+  let decisionsSinceRestore = 0;
+  const policyInstanceId = 'r824-engine-controlled-actor-selector:instance:'
+    + String(++nextEngineComponentInstanceId);
+  const initialDelegateStateSha256 = runner.hashJson({ selections });
   return {
     id: 'r824-engine-controlled-actor-selector',
     version: 'synthetic-engine-policy-v1',
     configSha256: DIGEST('e'),
     selectAction(input) {
+      const branchDecisionOrdinal = decisionsSinceRestore;
+      const stateBeforeSha256 = runner.hashJson({ selections });
       const actorRef = input?.observation?.perspective?.actorRef;
       engineActorRefs.push(actorRef);
       if (actorRef !== 'self:1') {
@@ -649,40 +935,70 @@ function engineActorPolicyFactory() {
         throw new Error('R377 Engine component requires the current nonempty candidate set');
       }
       selections += 1;
+      engineComponentSelections.push({
+        policyInstanceId,
+        branchDecisionOrdinal,
+        stateBeforeSha256,
+        initialDelegateStateSha256,
+        actorRef
+      });
+      decisionsSinceRestore += 1;
       return input.candidates[input.candidates.length - 1].handle;
     },
     snapshotState() {
-      return { selections };
+      return { selections, decisionsSinceRestore };
     },
     restoreState(snapshot) {
       assert.ok(Number.isSafeInteger(snapshot.selections));
+      assert.ok(Number.isSafeInteger(snapshot.decisionsSinceRestore));
       selections = snapshot.selections;
+      decisionsSinceRestore = snapshot.decisionsSinceRestore;
     }
   };
 }
 function trackedGameManagedPolicyFactory(descriptor) {
+  let nextPolicyInstanceId = 0;
   return () => {
     const delegate = descriptor.createPolicy();
     assert.equal(typeof delegate.selectAction, 'function');
     assert.equal(typeof delegate.snapshotState, 'function');
     assert.equal(typeof delegate.restoreState, 'function');
+    const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+    let decisionsSinceRestore = 0;
+    const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
     return {
       id: delegate.id,
       version: delegate.version,
       configSha256: delegate.configSha256,
       selectAction(input) {
+        const branchDecisionOrdinal = decisionsSinceRestore;
+        const stateBeforeSha256 = runner.hashJson(delegate.snapshotState());
         const actorRef = input?.observation?.perspective?.actorRef;
         gameManagedActorRefs.push(actorRef);
         if (!actorRef || actorRef === 'self:1') {
           throw new Error('R377 game-managed component received the Engine-designated actor');
         }
-        return delegate.selectAction(input);
+        const selectedHandle = delegate.selectAction(input);
+        gameManagedComponentSelections.push({
+          policyInstanceId,
+          branchDecisionOrdinal,
+          stateBeforeSha256,
+          initialDelegateStateSha256,
+          actorRef
+        });
+        decisionsSinceRestore += 1;
+        return selectedHandle;
       },
       snapshotState() {
-        return delegate.snapshotState();
+        return {
+          delegate: delegate.snapshotState(),
+          decisionsSinceRestore
+        };
       },
       restoreState(snapshot) {
-        return delegate.restoreState(snapshot);
+        assert.ok(snapshot && Number.isSafeInteger(snapshot.decisionsSinceRestore));
+        delegate.restoreState(snapshot.delegate);
+        decisionsSinceRestore = snapshot.decisionsSinceRestore;
       }
     };
   };
@@ -744,6 +1060,14 @@ assert.ok(engineActorRefs.length > 0 && engineActorRefs.every(actorRef => actorR
 assert.ok(gameManagedActorRefs.length > 0
   && gameManagedActorRefs.every(actorRef => /^self:[2-5]$/.test(actorRef)),
   'R377 must route other same-side actors through the independent game-managed component');
+assertStatefulTargetPolicyBranchIsolation(
+  engineComponentSelections,
+  'R377 Engine-controlled actor component'
+);
+assertStatefulTargetPolicyBranchIsolation(
+  gameManagedComponentSelections,
+  'R377 game-managed teammate component'
+);
 const lowHybridCell = hybridResult.evaluation.worldCells.find(cell =>
   cell.worldId === 'r824-opponent-state-standard'
     && cell.opponentPolicyIdentity.id === 'r824-r377-engine-plus-low-health-teammates');
