@@ -153,6 +153,12 @@ function makeActorSkillInventory() {
   };
 }
 
+function deepFreezeFixture(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) deepFreezeFixture(child);
+  return Object.freeze(value);
+}
+
 function makeBelief(source, options = {}) {
   const { includeSkillInventory = true, observationBatch: suppliedObservationBatch, ...beliefOptions } = options;
   const batch = suppliedObservationBatch
@@ -1130,9 +1136,10 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const tamperedSupport = tamperedBatch.supportObservations.find(row => row.logId === 13);
   assert.ok(tamperedSupport && tamperedSupport.actor);
   tamperedSupport.actor.key = 'enemy-key-2';
+  const immutableTamperedBatch = deepFreezeFixture(tamperedBatch);
   const belief = makeBelief(source, {
     includeSkillInventory: false,
-    observationBatch: tamperedBatch
+    observationBatch: immutableTamperedBatch
   });
   const ally = belief.controlledActor;
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
