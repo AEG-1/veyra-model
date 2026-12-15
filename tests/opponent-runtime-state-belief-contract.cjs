@@ -562,6 +562,8 @@ function makeBelief(source, options = {}) {
   assert.equal(forgedInventoryBelief.worlds.length, 0);
   assert.equal(forgedInventoryBelief.coverage.teammateCount, 0);
   assert.equal(forgedInventoryBelief.coverage.opponentCount, 0);
+  assert.equal(forgedInventoryBelief.coverage.currentPrivateProfilesEstablished, 0);
+  assert.equal(forgedInventoryBelief.coverage.unobservedPrivateDimensionsPerOpponent, 0);
   assert.equal(forgedInventoryBelief.callerAssertedDecisionContext.status,
     'unbound_current_viewer_context');
   assert.throws(() => projectOpponentRuntimeStateFeatures(forgedInventoryBelief),
