@@ -462,20 +462,25 @@ function deriveUltimateReadinessGate(actor, skill, actorId) {
   };
 }
 
-function snapshotAvailabilityOwnDataRecord(value, label, code) {
-  if (!value || typeof value !== 'object') return value;
+function snapshotAvailabilityOwnDataRecord(value, label, code, { allowMissing = false } = {}) {
+  if (value == null && allowMissing) return value;
+  if (!value || typeof value !== 'object') {
+    fail(code, label + ' must be an ordinary or null-prototype own-data record');
+  }
 
   let isArray;
   let prototype;
   try {
     isArray = Array.isArray(value);
-    if (isArray) return value;
+    if (isArray) {
+      fail(code, label + ' must be an ordinary or null-prototype own-data record');
+    }
     prototype = Object.getPrototypeOf(value);
   } catch (_reflectionError) {
     fail(code, label + ' could not be inspected without executing property access');
   }
   if (prototype !== Object.prototype && prototype !== null) {
-    fail(code, label + ' must be an ordinary or null-prototype record');
+    fail(code, label + ' must be an ordinary or null-prototype own-data record');
   }
   return { ...readOwnDataTargetRecord(value, label, code) };
 }
@@ -512,7 +517,8 @@ function snapshotAvailabilityProviderResult(value, { includeDecisionBinding = fa
     snapshot = {
       ...snapshot,
       decisionBinding: snapshotAvailabilityOwnDataRecord(
-        snapshot.decisionBinding, 'availability provider decision binding', code)
+        snapshot.decisionBinding, 'availability provider decision binding', code,
+        { allowMissing: true })
     };
   }
   return snapshot;
