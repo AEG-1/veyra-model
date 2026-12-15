@@ -1908,6 +1908,29 @@ function strategicWorldCellKey(worldId, policyIdentity) {
   return stableSerialize([worldId, policyIdentity.id, policyIdentity.version, policyIdentity.configSha256]);
 }
 
+function validateStrategicMoveRawProducerDecisionPoint(
+  producerPoint, verifiedRootActions, label = 'R824 producer decision point'
+) {
+  strategicExactKeys(producerPoint, [
+    'schema', 'actorId', 'side', 'decisionCursor',
+    'rootStateSha256', 'candidateSetSha256', 'candidateCount'
+  ], label);
+  if (producerPoint.schema !== STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA
+      || !['ally', 'enemy'].includes(producerPoint.side)
+      || typeof producerPoint.actorId !== 'string' || !producerPoint.actorId.trim()
+      || !Number.isSafeInteger(producerPoint.candidateCount)
+      || producerPoint.candidateCount < 1 || producerPoint.candidateCount > 256
+      || !Array.isArray(verifiedRootActions)
+      || verifiedRootActions.length !== producerPoint.candidateCount) {
+    failStrategicR824CandidateSetBinding(label + ' does not describe the supplied verified root actions');
+  }
+  strategicDecisionCursor(producerPoint.decisionCursor, label + '.decisionCursor');
+  if (strategicR173HashJson(verifiedRootActions) !== producerPoint.candidateSetSha256) {
+    failStrategicR824CandidateSetBinding(label + ' raw candidate digest does not reproduce the exact ordered verified root actions');
+  }
+  return producerPoint;
+}
+
 function validateStrategicMoveProducerDecisionPointPair(
   plannerPoint, producerPoint, verifiedRootActions, label = 'R824 candidate binding'
 ) {
@@ -2007,10 +2030,11 @@ function validateStrategicR824CandidateSetBindingEnvelope(envelope, {
       failStrategicR824CandidateSetBinding('candidate-binding envelope must wrap an unchanged R558 v3 evaluation');
     }
     const producerPoint = evaluation.decisionPoint;
-    const expectedPoint = validateStrategicMoveProducerDecisionPointPair(
-      decisionPointIdentity, producerPoint, verifiedRootLegalActions
+    const expectedPoint = validateStrategicMoveRawProducerDecisionPoint(
+      producerPoint, verifiedRootLegalActions
     );
-    if (stableSerialize(producerPoint) !== stableSerialize(expectedPoint)) {
+    if (stableSerialize(producerPoint) !== stableSerialize(decisionPointIdentity)
+        || stableSerialize(producerPoint) !== stableSerialize(expectedPoint)) {
       failStrategicR824CandidateSetBinding('wrapped evaluation does not match the caller decision point');
     }
     if (!Array.isArray(verifiedRootLegalActions)
