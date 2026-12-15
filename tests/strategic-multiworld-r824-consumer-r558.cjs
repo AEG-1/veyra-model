@@ -947,7 +947,7 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     malformedHypothesisContextCalls += 1;
     return null;
   }
-}), /bounded, probability-free two-option contract/);
+}), /must not assign probabilities or weights/);
 assert.equal(malformedHypothesisContextCalls, 0,
   'probability-bearing hypothesis diagnostics are rejected before any provider callback');
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
