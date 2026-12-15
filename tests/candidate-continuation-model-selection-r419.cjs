@@ -302,6 +302,41 @@ assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
   featureNames: providerFeatureNames
 }), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
 'selector itself rejects an under-supported v2 status/action basis');
+const supportedPublicStateActionRow = {
+  receiptSha256: Learning.digest({ split: 'supported-public-state-action-selection', index: publicStateActionInteractionMinimumRows - 1 }),
+  sourceMatchClusterId: (publicStateActionInteractionMinimumRows % 6 + 71).toString(16).padStart(64, '0'),
+  terminalOutcome: publicStateActionInteractionMinimumRows % 2 === 0
+    ? 'policy_side_win' : 'opponent_side_win',
+  features: Object.fromEntries(providerFeatureNames.map(name => [name, 0]))
+};
+const supportedPublicStateActionSelectionRows =
+  undersupportedPublicStateActionRows.concat(supportedPublicStateActionRow);
+const supportedPublicStateActionSelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    {
+      candidateId: 'public-state-action-supported-baseline',
+      modelFamily: 'constant_logistic',
+      featureTransform: 'constant_only_v1',
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0 },
+      coefficients: [0, 0]
+    },
+    {
+      candidateId: 'public-state-action-supported-candidate',
+      modelFamily: 'interaction_logistic',
+      featureTransform: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.1 },
+      coefficients: Array(providerFeatureNames.length
+        + ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2.length + 1).fill(0)
+    }
+  ],
+  selectionRows: supportedPublicStateActionSelectionRows,
+  featureNames: providerFeatureNames
+});
+assert.equal(supportedPublicStateActionSelection.candidateScores.length, 2);
+assert.equal(supportedPublicStateActionSelection.candidateScores.find(score =>
+  score.candidateId === 'public-state-action-supported-candidate').featureTransform,
+ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
+'v2 interaction candidates pass the direct selector once the independent row floor is met');
 assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
 assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
   'every declared action lag must be present in the maintained public feature schema');
@@ -711,6 +746,98 @@ assert.throws(() => ContinuationModel.validateCandidateContinuationModelSelectio
   validationFeatureNames
 ), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_POLICY_INVALID',
 'unknown model-selection policy versions fail closed');
+
+// Verify a complete legacy v2.4 selection artifact that actually includes the
+// v1 interaction family. This protects older selected models, not just the
+// low-support linear-only artifact above.
+const legacyInteractionCandidates = ContinuationModel.activeModelSelectionCandidates({
+  featureNames: validationFeatureNames,
+  trainingDecisiveRowCount: interactionMinimumRows,
+  selectionDecisiveRowCount: interactionMinimumRows,
+  trainingDecisiveMatchClusterCount: 5,
+  selectionDecisiveMatchClusterCount: 6,
+  candidateDefinitions: ContinuationModel.LEGACY_MODEL_SELECTION_CANDIDATES
+});
+assert.equal(legacyInteractionCandidates.filter(candidate =>
+  candidate.featureTransform === ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1).length, 2);
+assert.equal(legacyInteractionCandidates.some(candidate =>
+  candidate.featureTransform === ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2), false);
+const legacyInteractionFeatures = Object.fromEntries(validationFeatureNames.map(name => [name, 0]));
+const legacyInteractionRows = Array.from({ length: interactionMinimumRows }, (_, index) => ({
+  receiptSha256: Learning.digest({ split: 'legacy-v2.4-interaction-selection', index }),
+  sourceMatchClusterId: (index % 6 + 81).toString(16).padStart(64, '0'),
+  terminalOutcome: index % 2 === 0 ? 'policy_side_win' : 'opponent_side_win',
+  features: legacyInteractionFeatures
+}));
+const legacyInteractionFits = legacyInteractionCandidates.map(candidate => ({
+  candidateId: candidate.id,
+  modelFamily: candidate.modelFamily,
+  featureTransform: candidate.featureTransform,
+  trainerOptions: candidate.trainerOptions,
+  coefficients: Array(ContinuationModel.projectCandidateContinuationVector(
+    validationFeatureNames.map(() => 0), validationFeatureNames, candidate.featureTransform
+  ).length + 1).fill(0)
+}));
+const legacyInteractionSelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: legacyInteractionFits,
+  selectionRows: legacyInteractionRows,
+  featureNames: validationFeatureNames
+});
+const legacyInteractionCandidateSet = ContinuationModel.modelSelectionCandidateSet(
+  legacyInteractionCandidates
+);
+const legacyInteractionModelSelection = {
+  schema: ContinuationModel.MODEL_SELECTION_SCHEMA,
+  policyIdentity: ContinuationModel.modelSelectionPolicyIdentity(
+    legacyInteractionCandidateSet, ContinuationModel.LEGACY_MODEL_SELECTION_POLICY_VERSION
+  ),
+  metric: ContinuationModel.MODEL_SELECTION_METRIC,
+  candidateSet: legacyInteractionCandidateSet,
+  candidateSetSha256: Learning.digest(canonicalPolicyValue(legacyInteractionCandidateSet)),
+  partition: 'model_selection',
+  rowsSha256: legacyInteractionSelection.rowsSha256,
+  decisiveRowsSha256: legacyInteractionSelection.decisiveRowsSha256,
+  rowCount: legacyInteractionSelection.rowCount,
+  decisiveRowCount: legacyInteractionSelection.decisiveRowCount,
+  drawExcludedRowCount: legacyInteractionSelection.drawExcludedRowCount,
+  sourceMatchClusterCount: legacyInteractionSelection.sourceMatchClusterCount,
+  sourceMatchClusterIds: legacyInteractionSelection.sourceMatchClusterIds,
+  decisiveSourceMatchClusterCount: legacyInteractionSelection.decisiveSourceMatchClusterCount,
+  decisiveSourceMatchClusterIds: legacyInteractionSelection.decisiveSourceMatchClusterIds,
+  outcomeCounts: legacyInteractionSelection.outcomeCounts,
+  pairwiseComparisons: legacyInteractionSelection.pairwiseComparisons,
+  candidateScores: legacyInteractionSelection.candidateScores.map(score => ({
+    candidateId: score.candidateId,
+    modelFamily: score.modelFamily,
+    featureTransform: score.featureTransform,
+    weightedLogLoss: score.weightedLogLoss,
+    sourceMatchClusterLosses: score.sourceMatchClusterLosses,
+    betweenClusterLogLossStandardDeviation: score.betweenClusterLogLossStandardDeviation,
+    betweenClusterLogLossStandardError: score.betweenClusterLogLossStandardError,
+    betweenClusterLogLossMinimum: score.betweenClusterLogLossMinimum,
+    betweenClusterLogLossMaximum: score.betweenClusterLogLossMaximum,
+    uncertaintyMethod: score.uncertaintyMethod
+  })),
+  selectedCandidateId: legacyInteractionSelection.selectedCandidateId,
+  selectedModelFamily: legacyInteractionSelection.selectedModelFamily,
+  selectedFeatureTransform: legacyInteractionSelection.selectedFeatureTransform,
+  selectedTrainerOptions: legacyInteractionSelection.selectedTrainerOptions,
+  selectedLogLoss: legacyInteractionSelection.selectedLogLoss,
+  selectedCoefficientsSha256: Learning.digest(legacyInteractionFits.find(fit =>
+    fit.candidateId === legacyInteractionSelection.selectedCandidateId).coefficients),
+  tieBreak: ContinuationModel.MODEL_SELECTION_TIE_BREAK
+};
+assert.equal(ContinuationModel.validateCandidateContinuationModelSelection(
+  legacyInteractionModelSelection,
+  { modelSelectionClusters: legacyInteractionSelection.sourceMatchClusterIds },
+  legacyInteractionSelection.selectedTrainerOptions,
+  legacyInteractionSelection.selectedModelFamily,
+  legacyInteractionSelection.selectedFeatureTransform,
+  interactionMinimumRows,
+  5,
+  validationFeatureNames
+), undefined,
+'v2.4 selected v1 interaction models remain verifiable after the v2.5 candidate-family extension');
 const malformedUncertaintyArtifact = structuredClone(validationModelSelectionArtifact);
 malformedUncertaintyArtifact.candidateScores[0].betweenClusterLogLossStandardError = Infinity;
 assert.throws(() => ContinuationModel.validateCandidateContinuationModelSelection(
