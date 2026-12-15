@@ -187,6 +187,22 @@ delete r381MissingCostInput.candidates[0].cost;
 assert.throws(() => r381Descriptor.createPolicy().selectAction(r381MissingCostInput),
   error => error?.code === 'R381_TOKEN_COST_UNKNOWN',
   'R381 must reject a missing cost instead of interpreting it as zero');
+const r381AccessorCostInput = structuredClone(r381Input);
+let r381AccessorCostGetterCalls = 0;
+Object.defineProperty(r381AccessorCostInput.candidates[0], 'cost', {
+  configurable: true,
+  enumerable: true,
+  get() {
+    r381AccessorCostGetterCalls += 1;
+    return r381JudgmentCost;
+  }
+});
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381AccessorCostInput),
+  error => error?.code === 'R381_TOKEN_COST_UNKNOWN',
+  'R381 must reject accessor-backed candidate cost as unknown');
+assert.equal(r381AccessorCostGetterCalls, 0,
+  'R381 must reject accessor-backed candidate cost without invoking its getter');
+
 const r381InvalidCostInput = structuredClone(r381Input);
 r381InvalidCostInput.candidates[0].cost = -1;
 assert.throws(() => r381Descriptor.createPolicy().selectAction(r381InvalidCostInput),
