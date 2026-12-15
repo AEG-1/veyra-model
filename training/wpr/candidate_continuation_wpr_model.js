@@ -1332,8 +1332,14 @@ function createCandidateContinuationWprEvaluator({
   // The evaluator lives beside the training model, not in the browser-safe
   // inference module. It joins the training-only artifact to the Node-side
   // same-process R824 validator only when the caller explicitly constructs it.
+  const R824 = __require('src/strategy/opponent_policy_ensemble.js');
   const WprInference = __require('src/strategy/wpr_model_inference.js');
   const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
+  if (receiptValidator !== R824.validateSimulatorCreatedContinuationReceipt) {
+    const error = new TypeError('candidate-continuation scoring requires the canonical same-process R824 receipt validator');
+    error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID';
+    throw error;
+  }
   const immutableModel = WprInference.immutableSnapshot(model);
   const immutableCalibration = WprInference.immutableSnapshot(calibration);
   validateCandidateContinuationWprModel(immutableModel);
