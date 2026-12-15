@@ -245,6 +245,12 @@ function assertUnrelatedLedgerPrecedence({ id, shieldKind }) {
       applierId: owner.id, connectedHit: true
     });
   assert.ok(grant.shieldAdded > 0);
+  if (shieldKind === 'support_bundle') {
+    // The composite path treats an active Chaos eruption as an unsupported
+    // overlap; it must take precedence over the separately malformed Rain
+    // queue, just as before the Witch Hunt-only preflight was introduced.
+    owner.chaosMarks = 9;
+  }
   // This defect is independent of Witch Hunt and is not read by the early
   // shield phase lists. The original validation order checks it only after
   // those residual-overlap decisions have been made.
