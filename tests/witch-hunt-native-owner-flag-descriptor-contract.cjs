@@ -1,0 +1,223 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const effects = require('../src/core/effects.js');
+const { createNativeTurnLifecycle } = require('../src/core/native_turn_preparation.js');
+
+function makeOwner(id) {
+  return effects.makeCombatant({
+    id,
+    side: 'ally',
+    class: 'Inquisitor',
+    maxHP: 1000,
+    hp: 1000,
+    advancedResourceName: 'Zeal',
+    resource: 25,
+    resourceMax: 100,
+    advancedResource: 25,
+    advancedResourceMax: 100,
+    poisonTurns: 1,
+    witchHuntEnabled: true
+  });
+}
+
+function makeTarget(id) {
+  return effects.makeCombatant({
+    id,
+    side: 'enemy',
+    class: 'Warrior',
+    maxHP: 1000,
+    hp: 1000,
+    witchMarks: 3
+  });
+}
+
+function prepare(owner, target) {
+  return createNativeTurnLifecycle().prepareActorTurn([owner, target], owner.id);
+}
+
+function assertRejectedWithoutOwnerStartMutation(owner, target, expectedReason, getterCounter) {
+  assert.throws(() => prepare(owner, target), error => {
+    assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+    assert.equal(error.field, 'witchHuntEnabled');
+    assert.equal(error.reason, expectedReason);
+    return true;
+  });
+  if (getterCounter) assert.equal(getterCounter.count, 0, 'Witch Hunt flag getter must never execute');
+  assert.equal(owner.hp, 1000);
+  assert.equal(owner.poisonTurns, 1, 'Poison owner-start tick must not run after unresolved Witch Hunt flag');
+  assert.equal(owner.resource, 25, 'Zeal owner-start gain must not run after unresolved Witch Hunt flag');
+  assert.equal(owner.advancedResource, 25, 'advanced resource must remain unchanged');
+  assert.equal(target.witchMarks, 3, 'target mark counter must remain unchanged');
+  assert.equal(target.hp, 1000);
+}
+
+// An own accessor is not a trusted status flag. Descriptor preflight must
+// reject it before invoking the getter or ticking Poison / granting Zeal.
+{
+  const owner = makeOwner('witch-owner-flag-own-accessor');
+  const target = makeTarget('witch-owner-flag-own-accessor-target');
+  const getterCounter = { count: 0 };
+  Object.defineProperty(owner, 'witchHuntEnabled', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCounter.count += 1;
+      return true;
+    }
+  });
+  assertRejectedWithoutOwnerStartMutation(owner, target, 'accessor', getterCounter);
+}
+
+// An inherited accessor is missing own source state, not a usable fallback.
+{
+  const owner = makeOwner('witch-owner-flag-inherited-accessor');
+  const target = makeTarget('witch-owner-flag-inherited-accessor-target');
+  const getterCounter = { count: 0 };
+  delete owner.witchHuntEnabled;
+  const prototype = Object.create(Object.getPrototypeOf(owner));
+  Object.defineProperty(prototype, 'witchHuntEnabled', {
+    configurable: true,
+    get() {
+      getterCounter.count += 1;
+      return true;
+    }
+  });
+  Object.setPrototypeOf(owner, prototype);
+  assertRejectedWithoutOwnerStartMutation(owner, target, 'missing_own_data', getterCounter);
+}
+
+// Reflection failure from a Proxy must be translated to the same fail-closed
+// contract without falling back to ordinary [[Get]] for witchHuntEnabled.
+{
+  const owner = makeOwner('witch-owner-flag-proxy-reflection-failure');
+  const target = makeTarget('witch-owner-flag-proxy-reflection-failure-target');
+  const getCalls = { count: 0 };
+  const descriptorCalls = { count: 0 };
+  const proxyOwner = new Proxy(owner, {
+    get(targetObject, property, receiver) {
+      if (property === 'witchHuntEnabled') {
+        getCalls.count += 1;
+        throw new Error('Witch Hunt owner flag [[Get]] must not execute');
+      }
+      return Reflect.get(targetObject, property, receiver);
+    },
+    getOwnPropertyDescriptor(targetObject, property) {
+      if (property === 'witchHuntEnabled') {
+        descriptorCalls.count += 1;
+        throw new Error('Witch Hunt owner flag descriptor trap failed');
+      }
+      return Reflect.getOwnPropertyDescriptor(targetObject, property);
+    }
+  });
+  assertRejectedWithoutOwnerStartMutation(proxyOwner, target, 'reflection_failure', getCalls);
+  assert.equal(descriptorCalls.count, 1, 'the failed descriptor lookup must be observed exactly once');
+}
+
+// An own but malformed value remains distinct from missing/accessor state.
+{
+  const owner = makeOwner('witch-owner-flag-malformed');
+  const target = makeTarget('witch-owner-flag-malformed-target');
+  Object.defineProperty(owner, 'witchHuntEnabled', {
+    configurable: true,
+    enumerable: true,
+    writable: true,
+    value: 'true'
+  });
+  assertRejectedWithoutOwnerStartMutation(owner, target, 'invalid_value');
+}
+
+
+/*
+ * Shield-residual overlap checks are also behind the own-data preflight.
+ * A valid own Boolean remains readable through its descriptor while a
+ * caller Proxy [[Get]] trap for witchHuntEnabled must stay completely inert.
+ */
+function assertShieldResidualPreflightUsesCapturedWitchHunt({
+  id, shieldKind, expectedCode
+}) {
+  const owner = makeOwner(id);
+  owner.class = 'Paladin';
+  const grant = shieldKind === 'support_bundle'
+    ? effects.applyRadiantGuardSacredOathBundle(owner, {
+      applierId: owner.id, connectedHit: true
+    })
+    : effects.applySacredOathShield(owner, {
+      applierId: owner.id, connectedHit: true
+    });
+  assert.ok(grant.shieldAdded > 0);
+  assert.equal(owner.witchHuntEnabled, true);
+  const target = makeTarget(id + '-target');
+  const getCalls = { count: 0 };
+  const proxyOwner = new Proxy(owner, {
+    get(targetObject, property, receiver) {
+      if (property === 'witchHuntEnabled') {
+        getCalls.count += 1;
+        throw new Error('witchHuntEnabled must be consumed from its own data descriptor');
+      }
+      return Reflect.get(targetObject, property, receiver);
+    }
+  });
+  const before = {
+    hp: owner.hp,
+    shield: owner.shield,
+    poisonTurns: owner.poisonTurns,
+    resource: owner.resource,
+    advancedResource: owner.advancedResource,
+    stunTurns: owner.stunTurns,
+    dotOwnerStartTicksApplied: owner.dotOwnerStartTicksApplied,
+    sacredOathShieldLayer: owner.sacredOathShieldLayer
+      ? { ...owner.sacredOathShieldLayer } : null,
+    radiantGuardSacredOathBundle: owner.radiantGuardSacredOathBundle
+      ? {
+        ...owner.radiantGuardSacredOathBundle,
+        components: owner.radiantGuardSacredOathBundle.components.map(row => ({ ...row }))
+      } : null,
+    targetHp: target.hp,
+    targetWitchMarks: target.witchMarks
+  };
+
+  assert.throws(() => prepare(proxyOwner, target), error => {
+    assert.equal(error.code, expectedCode);
+    const phaseField = shieldKind === 'support_bundle'
+      ? 'pendingPhases' : 'pendingOwnerStartPhases';
+    assert.deepEqual(error[phaseField], ['witch_hunt']);
+    return true;
+  });
+  assert.equal(getCalls.count, 0,
+    'owner-start shield overlap checks must use the captured Witch Hunt Boolean');
+  assert.equal(owner.hp, before.hp);
+  assert.equal(owner.shield, before.shield);
+  assert.equal(owner.poisonTurns, before.poisonTurns,
+    'unresolved shield overlap must not tick Poison');
+  assert.equal(owner.resource, before.resource,
+    'unresolved shield overlap must not grant base resource');
+  assert.equal(owner.advancedResource, before.advancedResource,
+    'unresolved shield overlap must not grant advanced resource');
+  assert.equal(owner.stunTurns, before.stunTurns);
+  assert.equal(owner.dotOwnerStartTicksApplied, before.dotOwnerStartTicksApplied);
+  assert.deepEqual(owner.sacredOathShieldLayer, before.sacredOathShieldLayer);
+  assert.deepEqual(owner.radiantGuardSacredOathBundle, before.radiantGuardSacredOathBundle);
+  assert.equal(target.hp, before.targetHp);
+  assert.equal(target.witchMarks, before.targetWitchMarks);
+}
+
+// The composite support-bundle residual path inspects its pending phase list
+// before expiry; its Witch Hunt overlap must not execute Proxy [[Get]].
+assertShieldResidualPreflightUsesCapturedWitchHunt({
+  id: 'witch-owner-flag-support-bundle-get-trap',
+  shieldKind: 'support_bundle',
+  expectedCode: 'NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED'
+});
+
+// The standalone Sacred Oath residual path has its own pending phase list and
+// must consume the same captured own-data Boolean without Proxy [[Get]].
+assertShieldResidualPreflightUsesCapturedWitchHunt({
+  id: 'witch-owner-flag-sacred-oath-get-trap',
+  shieldKind: 'sacred_oath',
+  expectedCode: 'NATIVE_TURN_SACRED_OATH_EXPIRY_PHASE_UNRESOLVED'
+});
+
+console.log('Witch Hunt Native owner flag descriptor contract passed.');
