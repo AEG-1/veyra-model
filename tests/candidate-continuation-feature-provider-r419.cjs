@@ -12,6 +12,7 @@ const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
 const Features = require('../src/strategy/candidate_continuation_feature_provider.js');
 const RuntimeInference = global.__require('src/strategy/wpr_model_inference.js');
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
 
 const sourcePath = path.join(__dirname, '..', 'src/strategy/candidate_continuation_feature_provider.js');
 const sourceSha256 = crypto.createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
@@ -149,6 +150,92 @@ assert.equal(features.opponent_frostfire_positive_unit_fraction, 0,
   'a projected zero Frostfire total is not evidence of observed absence');
 assert.equal(features.opponent_frostfire_ratio_known_fraction, 0);
 assert.equal(features.opponent_hp_fraction_mean, 0.5);
+
+// Verify the v6 inputs through the maintained source-to-public projection, not
+// only through a hand-built public observation fixture. Raw Engine status rows
+// become the same structural public effects/Frostfire fields consumed by the
+// candidate-continuation provider; participant IDs and actor-private stats do
+// not cross this projection.
+const projectionActorId = continuationCursor.actorId;
+const projectionOpponentId = 'opponent-native-id-not-projected';
+const projectedSourceRoster = [
+  {
+    id: projectionActorId,
+    side: 'ally',
+    position: 1,
+    class: 'Knight',
+    hp: 70,
+    maxHP: 100,
+    alive: true,
+    shield: 20,
+    resource: 5,
+    resourceMax: 10,
+    damageDealt: 30,
+    poisonTurns: 2,
+    bleedStacks: 1,
+    bleedTurns: 2,
+    burnTurns: 0,
+    stunTurns: 0,
+    tauntTurnsRemaining: 0,
+    debuffCount: 1,
+    attackCore: 999999,
+    effects: [{ kind: 'poison', stacks: 1, turns: 2 }],
+    frostfireEffects: [{ remainingDamage: 12, turnsRemaining: 2 }]
+  },
+  {
+    id: projectionOpponentId,
+    side: 'enemy',
+    position: 1,
+    class: 'Mage',
+    hp: 45,
+    maxHP: 90,
+    alive: true,
+    shield: 5,
+    resource: 2,
+    resourceMax: 8,
+    damageDealt: 45,
+    poisonTurns: 0,
+    bleedStacks: 0,
+    bleedTurns: 0,
+    burnTurns: 1,
+    stunTurns: 0,
+    tauntTurnsRemaining: 1,
+    debuffCount: 2,
+    attackCore: 1,
+    effects: [{ kind: 'burn', stacks: 1, turns: 1 }],
+    frostfireEffects: []
+  }
+];
+const projectedObservation = StrategicObservation.projectVeyraDecisionObservation({
+  roster: projectedSourceRoster,
+  actorId: projectionActorId,
+  legalActions: [{
+    actorId: projectionActorId,
+    skill: 'Strike',
+    kind: 'attack',
+    targetId: projectionOpponentId
+  }],
+  publicHistory: []
+});
+assert.equal(Object.hasOwn(projectedObservation.units[0], 'id'), false);
+assert.equal(Object.hasOwn(projectedObservation.units[0], 'actorPrivate'), true);
+assert.equal(Object.hasOwn(projectedObservation.units[1], 'actorPrivate'), false);
+assert.deepEqual(projectedObservation.units[0].public.effects, [
+  { kind: 'poison', stacks: 1, turns: 2 }
+]);
+assert.equal(projectedObservation.units[0].public.frostfireRemaining, 12);
+assert.deepEqual(projectedObservation.units[1].public.effects, [
+  { kind: 'burn', stacks: 1, turns: 1 }
+]);
+assert.equal(projectedObservation.units[1].public.frostfireRemaining, 0);
+const projectedFeatures = bundle.featureProvider(
+  projectedObservation, contextFor(projectedObservation)
+);
+for (const name of Object.keys(features).filter(key =>
+  key.includes('public_effect_') || key.includes('frostfire_'))) {
+  assert.equal(projectedFeatures[name], features[name],
+    name + ' must be computed identically from the real public projector output');
+}
 assert.equal(features.recent_event_count_norm, 3 / 8);
 assert.equal(features.recent_actor_action_count_norm, 2 / 8);
 assert.equal(features.recent_opponent_action_count_norm, 1 / 8);
