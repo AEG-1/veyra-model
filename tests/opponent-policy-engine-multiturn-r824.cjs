@@ -753,7 +753,7 @@ function runCacheRevision(revisedWorlds, label) {
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
     maxCandidates: 32,
-    maxCells: 4,
+    maxCells: 6,
     maxTotalBranches: 256,
     enableCellResultCache: true,
     cellResultCacheMaxEntries: 8,
@@ -3319,7 +3319,7 @@ if (r381StrategicDecision.chosenAction) {
   'any R381 conditional robust recommendation must remain one of the verified own root candidates');
 }
 
- // R382 status-aware targeting is compared with the same R376 target rule
+ // R382 focus and R383 avoidance are compared with the same R376 target rule
  // over two cloned worlds and three unchanged own root candidates. A stunned
  // ally is higher-HP than the root actor, so status preference must diverge
  // from the R376 low-slot control without expanding the legal target set.
@@ -3394,6 +3394,14 @@ const r382StatusFocus = Ensemble.createR382StunFocusPolicyDescriptor({
   },
   defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
 });
+const r383StatusAvoidance = Ensemble.createR383StunAvoidancePolicyDescriptor({
+  id: 'r824-r383-stun-avoid-engine-response',
+  seed: 38301,
+  profiles: {
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+  },
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+});
 const r382CapturedRuns = [];
 const r382OriginalComparison = runner.runCounterfactualActionComparison;
 let r382EngineEnvelope;
@@ -3409,7 +3417,7 @@ try {
   };
   r382EngineEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
     worlds: r382Worlds,
-    opponentPolicies: [r382TargetControl, r382StatusFocus],
+    opponentPolicies: [r382TargetControl, r382StatusFocus, r383StatusAvoidance],
     legalActionsProvider: r381ResponseLegalActionsProvider,
     verifiedRootLegalActions: r382PreparedRootCandidates,
     verifiedRootCandidateSetSha256: r382RootDecisionPointIdentity.candidateSetSha256,
@@ -3427,15 +3435,15 @@ try {
   runner.runCounterfactualActionComparison = r382OriginalComparison;
 }
 const r382EngineComparison = r382EngineEnvelope.output;
-assert.equal(r382EngineComparison.evaluation.coverage.expectedCellCount, 4);
-assert.equal(r382EngineComparison.evaluation.coverage.completedCellCount, 4);
+assert.equal(r382EngineComparison.evaluation.coverage.expectedCellCount, 6);
+assert.equal(r382EngineComparison.evaluation.coverage.completedCellCount, 6);
 assert.equal(r382EngineComparison.evaluation.coverage.gridComplete, true);
 assert.ok(r382EngineComparison.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.length === r382PreparedRootCandidates.length
     && cell.candidateOutcomes.every(row => row.complete === true
       && row.completedPlies >= 2 && row.continuationReceipt)),
   'R382 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell');
-assert.equal(r382CapturedRuns.length, 4);
+assert.equal(r382CapturedRuns.length, 6);
 for (const cell of r382EngineComparison.evaluation.worldCells) {
   const scenario = r382Worlds.find(world => world.worldId === cell.worldId).scenario;
   const run = r382CapturedRuns.find(row =>
@@ -3463,8 +3471,8 @@ const r382StrategicDecision = StrategicPolicy.chooseStrategicMove({
 const r382Planner = r382StrategicDecision.multiWorldPlanner;
 assert.ok(r382Planner, 'Strategic Move must consume the R382 producer-issued status-world matrix');
 assert.equal(r382Planner.gridComplete, true);
-assert.equal(r382Planner.expectedCellCount, 4);
-assert.equal(r382Planner.completedCellCount, 4);
+assert.equal(r382Planner.expectedCellCount, 6);
+assert.equal(r382Planner.completedCellCount, 6);
 assert.equal(r382Planner.candidateSetBindingValidation.status, 'validated');
 assert.equal(r382Planner.worldInventoryComplete, false);
 assert.equal(r382Planner.probabilitiesAssigned, false);
