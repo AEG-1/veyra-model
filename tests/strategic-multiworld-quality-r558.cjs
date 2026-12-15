@@ -666,6 +666,36 @@ function aggregatePlannerCells(cells) {
     decisionPointIdentity: plannerDecisionPoint
   });
 }
+// Distinct world IDs may alias the same semantic state/knownness materialization.
+// Such a 2×2 grid must keep its conditional diagnostics but cannot qualify as
+// two state worlds for a robust recommendation.
+const aliasPlannerWorldId = 'planner-median-world-alias';
+const aliasPlannerWorldEvidenceRef = 'fixture://planner-median/' + aliasPlannerWorldId;
+const aliasedWorldCells = plannerWorldCells.map((cell, cellIndex) => cellIndex < 2 ? cell : ({
+  ...cell,
+  worldId: aliasPlannerWorldId,
+  worldStateSha256: plannerWorldCells[0].worldStateSha256,
+  evidenceRef: aliasPlannerWorldEvidenceRef,
+  evidenceSha256: sha({ evidenceRef: aliasPlannerWorldEvidenceRef })
+}));
+const aliasedStateWorlds = aggregatePlannerCells(aliasedWorldCells);
+assert.equal(aliasedStateWorlds.summary.worldIdCount, 2,
+  'the fixture retains two distinct source IDs for the aliased state');
+assert.equal(aliasedStateWorlds.summary.stateWorldCount, 1,
+  'identical state and knownness digests represent one semantic state world');
+assert.equal(aliasedStateWorlds.summary.opponentPolicyCount, 2);
+assert.equal(aliasedStateWorlds.rankedCandidates[0].candidateHandle, 'candidate:0',
+  'candidate diagnostics remain available for aliased state worlds');
+assert.equal(aliasedStateWorlds.chosenCandidateHandle, null);
+assert.equal(aliasedStateWorlds.summary.worldPolicyDiversity.stateWorldDiversitySufficient, false);
+assert.equal(aliasedStateWorlds.summary.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(aliasedStateWorlds.summary.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(aliasedStateWorlds.summary.recommendation.candidateHandle, null);
+assert.ok(aliasedStateWorlds.rankedCandidates.every(row =>
+  Number.isFinite(row.worstCaseUtility) && row.utilityRange),
+'aliased worlds must preserve per-candidate utility diagnostics');
+
 const oneWorldTwoPolicies = aggregatePlannerCells(plannerWorldCells.slice(0, 2));
 assert.equal(oneWorldTwoPolicies.summary.stateWorldCount, 1);
 assert.equal(oneWorldTwoPolicies.summary.opponentPolicyCount, 2);
@@ -780,6 +810,21 @@ assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.recommendation.reasonC
   'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
 assert.equal(twoWorldsOnePolicyDecision.rankedActions.length, plannerMoveActions.length);
 assert.ok(twoWorldsOnePolicyDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange));
+
+const aliasedStateWorldDecision = chooseFromPlannerCells(aliasedWorldCells);
+assert.equal(aliasedStateWorldDecision.chosenAction, null,
+  'different IDs with identical state/knownness must not enable outer action selection');
+assert.equal(aliasedStateWorldDecision.chosenScore, null);
+assert.equal(aliasedStateWorldDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
+assert.equal(aliasedStateWorldDecision.multiWorldPlanner.stateWorldCount, 1);
+assert.equal(aliasedStateWorldDecision.multiWorldPlanner.worldIdCount, 2);
+assert.equal(aliasedStateWorldDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(aliasedStateWorldDecision.multiWorldPlanner.rankedCandidates.length, plannerMoveActions.length,
+  'outer consumer retains the candidate diagnostic ranking when semantic world diversity is insufficient');
+assert.equal(aliasedStateWorldDecision.rankedActions.length, plannerMoveActions.length);
+assert.ok(aliasedStateWorldDecision.rankedActions.every(row =>
   Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange));
 
 // The full 2×2 grid is the positive control: only after both dimensions are

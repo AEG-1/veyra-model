@@ -2599,6 +2599,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
   const candidateContinuationWprRows = [];
   const cellKeys = new Set();
   const worldById = new Map();
+  const stateWorldIdentityKeys = new Set();
   const policies = new Map();
   let simulatorIdentity = null;
   let beliefProviderIdentity = null;
@@ -2633,6 +2634,10 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       }
       knownnessSha256 = strategicDigest(cell.knownnessSha256, `worldCells[${index}].knownnessSha256`);
     }
+    // World IDs are receipt/cell join keys, not proof of distinct state.
+    // Count the canonical state + knownness materialization instead so aliased
+    // IDs cannot satisfy the planner's multi-world recommendation gate.
+    stateWorldIdentityKeys.add(stableSerialize({ worldStateSha256, knownnessSha256 }));
     const cellCursor = strategicDecisionCursor(cell.decisionCursor, `worldCells[${index}].decisionCursor`);
     if (stableSerialize(cellCursor) !== cursorKey) {
       throw new Error(`worldCells[${index}] uses a different decision-time cutoff`);
@@ -3165,7 +3170,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     || a.candidateIndex - b.candidateIndex);
   const first = rankedCandidates[0];
   const second = rankedCandidates[1];
-  const stateWorldDiversitySufficient = worldById.size >= 2;
+  const stateWorldDiversitySufficient = stateWorldIdentityKeys.size >= 2;
   const opponentPolicyDiversitySufficient = policies.size >= 2;
   const uniqueRobustLeader = !second || first.worstCaseUtility !== second.worstCaseUtility
     || first.worstCaseRegret !== second.worstCaseRegret
@@ -3207,7 +3212,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       continuationWprDecisionInfluenceAuthorized: false,
       probabilitiesAssigned: false,
       worldInventoryComplete: evaluation.worldInventory.complete,
-      stateWorldCount: worldById.size,
+      stateWorldCount: stateWorldIdentityKeys.size,
+      worldIdCount: worldById.size,
       worldKnownness: [...worldById.entries()].map(([worldId, identity]) => ({ worldId, knownnessSha256: identity.knownnessSha256 })),
       opponentPolicyCount: policies.size,
       worldPolicyDiversity: {
