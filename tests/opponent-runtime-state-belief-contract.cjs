@@ -2058,9 +2058,9 @@ function makeHistoricalManifestLedger({
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
   assert.ok(equalComparisonWorld && differingComparisonWorld);
   const equalComparisonStatus = equalComparisonWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
-    .selectedAlternative.historicalLoadoutCurrentRosterComparison.fields.attackCoreBase.status;
+    .historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status;
   const differingComparisonStatus = differingComparisonWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
-    .selectedAlternative.historicalLoadoutCurrentRosterComparison.fields.attackCoreBase.status;
+    .historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status;
   assert.equal(equalComparisonStatus, 'numeric_values_equal');
   assert.equal(differingComparisonStatus, 'numeric_values_differ');
   assert.notEqual(differingComparisonWorld.worldStateSha256, equalComparisonWorld.worldStateSha256);
