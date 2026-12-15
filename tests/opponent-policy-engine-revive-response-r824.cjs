@@ -247,7 +247,7 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
     }
   }
 
-  for (const targetId of reviveTargetIds) {
+  for (const targetId of (nativeActionNames.includes('Revive') ? reviveTargetIds : [])) {
     const skill = skillRules.getSkill('Revive');
     const action = {
       actionId: 'r824-revive-response:' + context.scenarioId + ':'
@@ -293,6 +293,16 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
     actions
   };
 }
+
+const paladinSupportProbe = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  'r824-revive-enemy-paladin-2',
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_revive_paladin_native_inventory_preflight', ply: 0 }
+);
+assert.ok(paladinSupportProbe.coverage.declaredNativeActionNames.every(name => name !== 'Revive'),
+  'the synthetic Paladin responder inventory must not declare Cleric-only Revive');
+assert.ok(paladinSupportProbe.actions.every(action => action.skill !== 'Revive'),
+  'a defeated same-side ally must not cause a non-Cleric actor to receive an undeclared Revive action');
 
 const rootProvided = legalActionsProvider(
   structuredClone(scenarios[0].initialState),
