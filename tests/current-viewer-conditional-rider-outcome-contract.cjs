@@ -260,7 +260,7 @@ async function main() {
     skillName: 'Blessed Recovery',
     reasonCode: 'blessed_recovery_outcome_unresolved',
     outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase, recipientHeals: [{ recipientId: 'enemy:1', appliedAmount: 10 }]
+      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:enemy:1', appliedAmount: 10 }]
     } }
   });
   assertOutcomeRemainsUnresolved({
@@ -268,8 +268,8 @@ async function main() {
     reasonCode: 'blessed_recovery_outcome_unresolved',
     outcomeTargetMetadata: { blessedRecovery: {
       ...blessedBase, recipientHeals: [
-        { recipientId: 'ally:2', appliedAmount: 10 },
-        { recipientId: 'ally:2', appliedAmount: 12 }
+        { recipientId: 'game-client:ally:2', appliedAmount: 10 },
+        { recipientId: 'game-client:ally:2', appliedAmount: 12 }
       ]
     } }
   });
@@ -278,7 +278,7 @@ async function main() {
     reasonCode: 'blessed_recovery_outcome_unresolved',
     outcomeTargetMetadata: { blessedRecovery: {
       ...blessedBase,
-      cleanse: { effectName: 'Poison', recipientId: 'enemy:1' },
+      cleanse: { effectName: 'Poison', recipientId: 'game-client:enemy:1' },
       recipientHeals: []
     } }
   });
@@ -286,14 +286,14 @@ async function main() {
     skillName: 'Blessed Recovery',
     reasonCode: 'blessed_recovery_outcome_unresolved',
     outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase, recipientHeals: [{ recipientId: 'ally:2', appliedAmount: '10' }]
+      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: '10' }]
     } }
   });
   assertOutcomeRemainsUnresolved({
     skillName: 'Blessed Recovery',
     reasonCode: 'blessed_recovery_outcome_unresolved',
     outcomeTargetMetadata: { blessedRecovery: {
-      cleanse: { effectName: 'Frostfire', recipientId: 'ally:1' },
+      cleanse: { effectName: 'Frostfire', recipientId: 'game-client:ally:1' },
       evidence: blessedEvidence,
       recipientHeals: []
     } }
@@ -306,7 +306,7 @@ async function main() {
       payload.teams.ally.players_by_num['2'].hp = 0;
     },
     outcomeTargetMetadata: { blessedRecovery: {
-      ...blessedBase, recipientHeals: [{ recipientId: 'ally:2', appliedAmount: 10 }]
+      ...blessedBase, recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
     } }
   });
 
@@ -315,7 +315,7 @@ async function main() {
     reasonCode: 'heaven_mercy_outcome_unresolved',
     outcomeTargetMetadata: { heavenMercy: {
       casterHealApplied: 10,
-      recipientHeals: [{ recipientId: 'enemy:1', appliedAmount: 10 }]
+      recipientHeals: [{ recipientId: 'game-client:enemy:1', appliedAmount: 10 }]
     } }
   });
   assertOutcomeRemainsUnresolved({
@@ -324,8 +324,8 @@ async function main() {
     outcomeTargetMetadata: { heavenMercy: {
       casterHealApplied: 10,
       recipientHeals: [
-        { recipientId: 'ally:2', appliedAmount: 10 },
-        { recipientId: 'ally:2', appliedAmount: 12 }
+        { recipientId: 'game-client:ally:2', appliedAmount: 10 },
+        { recipientId: 'game-client:ally:2', appliedAmount: 12 }
       ]
     } }
   });
@@ -334,7 +334,7 @@ async function main() {
     reasonCode: 'heaven_mercy_outcome_unresolved',
     outcomeTargetMetadata: { heavenMercy: {
       casterHealApplied: 10,
-      recipientHeals: [{ recipientId: 'ally:2', appliedAmount: '10' }]
+      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: '10' }]
     } }
   });
   assertOutcomeRemainsUnresolved({
@@ -346,7 +346,7 @@ async function main() {
     },
     outcomeTargetMetadata: { heavenMercy: {
       casterHealApplied: 10,
-      recipientHeals: [{ recipientId: 'ally:2', appliedAmount: 10 }]
+      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
     } }
   });
 
@@ -359,13 +359,13 @@ async function main() {
       outcomeTargetMetadata: { blessedRecovery: {
         cleanse: null,
         evidence: 'synthetic positive control: fully typed same-side recipient',
-        recipientHeals: [{ recipientId: 'ally:2', appliedAmount: 10 }]
+        recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
       } }
     });
     const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
     assert.equal(actions.length, 5);
     assert.equal(actions.every(action => action.outcomeStatus == null), true);
-    assert.equal(actions.every(action => action.riderOutcomes?.blessedRecovery?.recipientHeals?.[0]?.recipientId === 'ally:2'), true);
+    assert.equal(actions.every(action => action.riderOutcomes?.blessedRecovery?.recipientHeals?.[0]?.recipientId === 'game-client:ally:2'), true);
   }
   {
     const fixture = currentViewerFixture({
@@ -373,7 +373,7 @@ async function main() {
       resourceName: 'Grace', resource: 100, resourceCost: 0, requiresFullResource: 1, skillCost: 15,
       outcomeTargetMetadata: { heavenMercy: {
         casterHealApplied: 10,
-        recipientHeals: [{ recipientId: 'ally:1', appliedAmount: 10 }, { recipientId: 'ally:2', appliedAmount: 8 }]
+        recipientHeals: [{ recipientId: 'game-client:ally:1', appliedAmount: 10 }, { recipientId: 'game-client:ally:2', appliedAmount: 8 }]
       } }
     });
     const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
