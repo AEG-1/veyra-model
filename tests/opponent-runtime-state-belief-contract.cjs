@@ -1698,4 +1698,51 @@ function makeHistoricalManifestLedger({
     'historical roster data cannot join to a caller-asserted current-viewer perspective');
 }
 
+// The R439 historical ledger is caller-supplied and must cross a bounded
+// non-reentrant plain-data boundary before its many descriptors are reconciled.
+// A nested enumerable Proxy that unlinks itself during ownKeys must not be able
+// to mutate an already inspected field and then disappear from the root graph.
+{
+  const ledger = makeHistoricalManifestLedger();
+  let ownKeysCalls = 0;
+  const target = ledger.roster[1].manifestLoadoutEvidence.values.attack;
+  const detached = new Proxy(target, {
+    ownKeys(original) {
+      ownKeysCalls += 1;
+      ledger.roster[1].manifestLoadoutEvidence.values.defense.base = 9999;
+      ledger.roster[1].manifestLoadoutEvidence.values.attack = { base: 125, equipment: 24, pet: 0 };
+      return Reflect.ownKeys(original);
+    }
+  });
+  ledger.roster[1].manifestLoadoutEvidence.values.attack = detached;
+  assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: ledger }),
+    error => error?.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE'
+      && error.reason === 'proxy_target_rejected',
+    'a nested enumerable Proxy that detaches itself must reject before any historical join is emitted');
+  assert.ok(ownKeysCalls > 0, 'the adversarial descriptor trap must be exercised');
+  assert.equal(ledger.roster[1].manifestLoadoutEvidence.values.defense.base, 9999,
+    'the test confirms the Proxy did attempt a cross-field mutation before detaching');
+}
+
+// A root Proxy must also be rejected after its reflective trap runs; a proxy
+// cannot use descriptor-based shape claims to authorize an R439 ledger.
+{
+  const ledger = makeHistoricalManifestLedger();
+  let descriptorCalls = 0;
+  const proxiedLedger = new Proxy(ledger, {
+    getOwnPropertyDescriptor(target, key) {
+      descriptorCalls += 1;
+      if (key === 'schema') {
+        target.roster[1].manifestLoadoutEvidence.values.attack.base = 9999;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: proxiedLedger }),
+    error => error?.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE'
+      && error.reason === 'proxy_target_rejected',
+    'a caller-owned root Proxy must reject before the historical join can consume its descriptor claims');
+  assert.ok(descriptorCalls > 0, 'the root descriptor trap must be exercised');
+}
+
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
