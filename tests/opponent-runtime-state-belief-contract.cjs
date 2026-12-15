@@ -1234,7 +1234,17 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const source = payload({ skillInventory: [] });
   source.new_logs.push(
     {
-      id: 6, datetime: 'private-status-time', content: 'private status display',
+      id: 6, datetime: 'private-passive-time', content: 'private passive display',
+      details: {
+        kind: 'passive',
+        actor: { key: 'enemy-key-2', side: 'enemy', name: 'private-passive-actor' },
+        target: { key: 'ally-key-1', side: 'ally', name: 'private-passive-target' },
+        skill: { id: 'passive-skill-6', name: 'Observed Passive Skill', cost: 500 },
+        formula: { effect: 'private-passive-effect' }
+      }
+    },
+    {
+      id: 7, datetime: 'private-status-time', content: 'private status display',
       details: {
         kind: 'status',
         actor: { key: 'enemy-key-1', side: 'enemy', name: 'private-status-actor' },
@@ -1244,7 +1254,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       }
     },
     {
-      id: 7, datetime: 'private-resource-time', content: 'private resource display',
+      id: 8, datetime: 'private-resource-time', content: 'private resource display',
       details: {
         kind: 'advanced_resource',
         actor: { key: 'ally-key-1', side: 'ally', name: 'private-resource-actor' },
@@ -1254,7 +1264,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       }
     },
     (() => {
-      const row = log(8, { key: 'enemy-key-2', side: 'enemy' }, { key: 'ally-key-1', side: 'ally' },
+      const row = log(9, { key: 'enemy-key-2', side: 'enemy' }, { key: 'ally-key-1', side: 'ally' },
         { attack_core_effective: 170, critical_triggered: false }, 'Observed Attack Skill');
       row.details.skill.id = 808;
       row.details.skill.cost = 503;
@@ -1262,7 +1272,17 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       return row;
     })(),
     {
-      id: 9, datetime: 'private-heal-time', content: 'private heal display',
+      id: 10, datetime: 'private-support-time', content: 'private support display',
+      details: {
+        kind: 'support',
+        actor: { key: 'enemy-key-1', side: 'enemy', name: 'private-support-actor' },
+        target: { key: 'ally-key-1', side: 'ally', name: 'private-support-target' },
+        skill: { id: 'support-skill-10', name: 'Observed Support Skill', cost: 504 },
+        formula: { shield_amount: 55, private_support_formula: 'must-not-enter-skill-event-history' }
+      }
+    },
+    {
+      id: 11, datetime: 'private-heal-time', content: 'private heal display',
       details: {
         kind: 'heal',
         actor: { key: 'enemy-key-1', side: 'enemy', name: 'private-heal-actor' },
@@ -1273,7 +1293,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       }
     }
   );
-  source.last_log_id = 9;
+  source.last_log_id = 11;
   const baseline = makeBelief(payload({ skillInventory: [] }), { includeSkillInventory: false });
   const belief = makeBelief(source, { includeSkillInventory: false });
   const ally = belief.controlledActor;
@@ -1281,17 +1301,21 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
   assert.equal(belief.provider.version, '1.26.0');
-  assert.equal(belief.coverage.observedSkillEventParticipantCount, 12);
+  assert.equal(belief.coverage.observedSkillEventParticipantCount, 16);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
     assert.match(actor.observedSkillEventEvidenceRevision, /^[0-9a-f]{64}$/);
   }
   assert.notEqual(belief.sourceEvidence.sha256, baseline.sourceEvidence.sha256);
-  for (const id of [6, 7, 8, 9]) {
+  for (const id of [6, 7, 8, 9, 10, 11]) {
     assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:' + id));
   }
   const byLog = (actor, id) => actor.observedSkillEvents.find(row => row.logId === id);
-  const statusActor = byLog(enemyOne, 6), statusTarget = byLog(ally, 6);
+  const passiveActor = byLog(enemyTwo, 6);
+  assert.equal(passiveActor.kind, 'passive');
+  assert.equal(passiveActor.participantRole, 'actor');
+  assert.deepEqual(passiveActor.skillId, { value: 'passive-skill-6', knownness: 'observed_nonempty_text' });
+  const statusActor = byLog(enemyOne, 7), statusTarget = byLog(ally, 7);
   assert.equal(statusActor.kind, 'status');
   assert.equal(statusActor.participantRole, 'actor');
   assert.equal(statusTarget.participantRole, 'target');
@@ -1301,15 +1325,19 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.deepEqual(statusActor.skillName, { value: 'Observed Status Skill', knownness: 'observed_nonempty_text' });
   assert.equal(statusActor.schema, 'veyra.observed_skill_event.r246.v1');
   assert.equal(statusActor.sourcePath, 'new_logs[id=6].details.skill');
-  const resourceActor = byLog(ally, 7);
+  const resourceActor = byLog(ally, 8);
   assert.equal(resourceActor.kind, 'advanced_resource');
   assert.equal(resourceActor.participantRole, 'actor');
   assert.deepEqual(resourceActor.skillId, { value: 'resource-skill-7', knownness: 'observed_nonempty_text' });
-  const attackTarget = byLog(ally, 8);
+  const attackTarget = byLog(ally, 9);
   assert.equal(attackTarget.kind, 'attack');
   assert.equal(attackTarget.participantRole, 'target');
   assert.deepEqual(attackTarget.skillId, { value: 808, knownness: 'observed_numeric_positive' });
-  const healTarget = byLog(ally, 9);
+  const supportActor = byLog(enemyOne, 10);
+  assert.equal(supportActor.kind, 'support');
+  assert.equal(supportActor.participantRole, 'actor');
+  assert.deepEqual(supportActor.skillName, { value: 'Observed Support Skill', knownness: 'observed_nonempty_text' });
+  const healTarget = byLog(ally, 11);
   assert.equal(healTarget.kind, 'heal');
   assert.equal(healTarget.skillDescriptorKnownness, 'descriptor_absent_or_null_collapsed_by_r246_projection');
   assert.deepEqual(healTarget.skillId, { value: null, knownness: 'descriptor_absent_or_null_collapsed_by_r246_projection' });
@@ -1332,10 +1360,12 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const eventHistory = JSON.stringify([ally.observedSkillEvents, enemyOne.observedSkillEvents, enemyTwo.observedSkillEvents]);
   for (const secret of [
     'private-status-source-name', 'private-resource-source-name', 'private-attack-source-name',
-    'private-status-actor', 'private-status-target', 'private-resource-actor', 'private-resource-target',
+    'private-status-actor', 'private-status-target', 'private-passive-actor', 'private-passive-target',
+    'private-resource-actor', 'private-resource-target', 'private-support-actor', 'private-support-target',
     'private-heal-actor', 'private-heal-target', 'private-event-account-id', 'private-status-effect',
-    'private_status_formula', 'private_resource_formula', 'private_heal_formula', 'heal_amount',
-    'private heal display', 'private status display', 'private resource display'
+    'private_support_formula', 'private-passive-effect', 'private_status_formula', 'private_resource_formula',
+    'private_heal_formula', 'heal_amount', 'private heal display', 'private status display',
+    'private resource display', 'private support display', 'private passive display'
   ]) assert.equal(eventHistory.includes(secret), false, 'skill event history must not expose raw details: ' + secret);
   for (const row of [...ally.observedSkillEvents, ...enemyOne.observedSkillEvents, ...enemyTwo.observedSkillEvents]) {
     assert.equal(Object.hasOwn(row, 'cost'), false);
