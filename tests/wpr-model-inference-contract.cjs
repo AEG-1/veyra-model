@@ -525,7 +525,7 @@ assert.throws(
 );
 
 // The browser entry exposes the maintained WPR surface, not the internal
-// StrategicPolicy issuer capability. External browser callers can validate
+// producer-only continuation receipt issuer capability. External browser callers can validate
 // genuine R824 objects but cannot claim the one-time issuer or mint receipts.
 const browserDecisionKernel = global.__require('src/entry/player_decision_kernel.js');
 assert.equal(browserDecisionKernel.wprModelInference, inference);
