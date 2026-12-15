@@ -1,5 +1,7 @@
 'use strict';
 
+const Effects = __require('src/core/effects.js');
+
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
@@ -199,6 +201,9 @@ function buildLiveMechanicsHypothesisSet({
   const unitsById = new Map(currentRoster.map(unit => [String(unit?.id ?? ''), unit]));
   const sourceLogById = new Map(eventEvidence.logRows.map(row => [row?.logId, row]));
   const latestAegisByRecipient = new Map();
+  // Active source-present ledgers support the allocation-policy alternatives
+  // even though their duration is already known and must not be patched.
+  const sourcePresentActiveAegisEvidenceRefs = new Set();
 
   // R246 same-response support rows bind actor, target, skill and log cursor.
   // Use only the maintained Aegis mechanic with an explicit Engine state
@@ -304,6 +309,38 @@ const seenAegisLogIds = new Set();
       };
     })
     .filter(Boolean);
+
+  // A same-response Aegis event plus either a source-present active ledger or
+  // a missing ledger with explicit duration alternatives makes the Engine's
+  // overkill allocation boundary relevant. Keep it as one global policy group:
+  // the allocation rule is Engine-wide, not a per-recipient trigger hypothesis.
+  const aegisOverkillPolicyEvidenceRefs =
+    [...sourcePresentActiveAegisEvidenceRefs].sort();
+  const aegisOverkillPolicyGroups = aegisOverkillPolicyEvidenceRefs.length > 0 ? [{
+    id: 'aegis-redirect-overkill-allocation',
+    rationale: 'The same-response Aegis actor/recipient event supports a possible active redirect, but the live simultaneous-lethal allocation rule is not established. Compare only the two bounded maintained Engine simulator policies; assign no probability and do not infer live behavior.',
+    evidenceRefs: aegisOverkillPolicyEvidenceRefs,
+    options: [
+      {
+        id: 'cap-at-each-participant-hp',
+        assumption: 'Simulator assumption: cap each Aegis participant share at that participant HP and leave any overkill as wasted damage.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs: aegisOverkillPolicyEvidenceRefs,
+        patches: [],
+        simulationPolicies: { aegisOverkillPolicy: 'cap_at_each_participant_hp' }
+      },
+      {
+        id: 'redistribute-overflow-to-other-participant',
+        assumption: 'Simulator assumption: reallocate a participant share exceeding that participant HP to the other Aegis participant, including remaining shield capacity, before any residual HP damage.',
+        evidenceClass: 'simulator_assumption',
+        confidenceBand: 'unrated',
+        evidenceRefs: aegisOverkillPolicyEvidenceRefs,
+        patches: [],
+        simulationPolicies: { aegisOverkillPolicy: 'redistribute_overflow_to_other_participant' }
+      }
+    ]
+  }] : [];
 
   // R246 status observations describe an application or refresh. The maintained
   // Engine preserves the larger existing clock for both Poison and Bleed, so
@@ -568,7 +605,10 @@ const seenAegisLogIds = new Set();
       || a.recipientId.localeCompare(b.recipientId)
       || String(a.sourceActorId ?? '').localeCompare(String(b.sourceActorId ?? '')));
 
-  const hypothesisGroups = [...aegisHypothesisGroups];
+  const hypothesisGroups = [
+    ...aegisHypothesisGroups,
+    ...aegisOverkillPolicyGroups
+  ];
 
   if (hypothesisGroups.length === 0 && unmodeledMechanics.length === 0) return null;
   if (!decisionModule || typeof decisionModule.buildLiveHypothesisSet !== 'function') {

@@ -62,9 +62,16 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
   if (!recipient || !Array.isArray(value)) {
     throw new TypeError('Aegis hypothesis patch requires an existing recipient and an explicit ledger array');
   }
-  if (Object.prototype.hasOwnProperty.call(recipient, 'aegisProtections')) {
+  let aegisDescriptor;
+  try {
+    aegisDescriptor = Object.getOwnPropertyDescriptor(recipient, 'aegisProtections');
+  } catch (_) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+      'Aegis source-ledger presence must be safely inspectable through own descriptors');
+  }
+  if (aegisDescriptor || inheritedDescriptorExists(recipient, 'aegisProtections')) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
-      'a hypothesis may not overwrite an explicitly observed Aegis ledger, including null or an empty array');
+      'a hypothesis may not overwrite an own or inherited Aegis ledger, including null or an empty array');
   }
   const ids = new Map(roster.map(unit => [String(unit.id), unit]));
   for (const [index, link] of value.entries()) {
@@ -79,6 +86,82 @@ function validateAegisPatch({ roster, unitId, path, op, value }) {
   }
 }
 
+function inheritedDescriptorExists(value, field) {
+  const visited = new Set();
+  let prototype;
+  let depth = 0;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    while (prototype !== null) {
+      if (depth >= 32 || visited.has(prototype)) {
+        fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+          'source-field prototype ancestry exceeds the bounded descriptor contract');
+      }
+      visited.add(prototype);
+      depth += 1;
+      if (Object.getOwnPropertyDescriptor(prototype, field)) return true;
+      prototype = Object.getPrototypeOf(prototype);
+    }
+  } catch (error) {
+    if (error && error.code === 'LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID') throw error;
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+      'source-field provenance descriptors must be safely inspectable');
+  }
+  return false;
+}
+
+function sourceFieldPresentForHypothesis(recipient, field) {
+  let valueDescriptor, sourceMapDescriptor;
+  try {
+    valueDescriptor = Object.getOwnPropertyDescriptor(recipient, field);
+    sourceMapDescriptor = Object.getOwnPropertyDescriptor(recipient, 'sourceFieldStates');
+  } catch (_) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+      'source-field provenance must be read through own data descriptors');
+  }
+  if (valueDescriptor) return true;
+  if (inheritedDescriptorExists(recipient, field)) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
+      'a hypothesis may not shadow an inherited status field');
+  }
+  if (!sourceMapDescriptor) {
+    if (inheritedDescriptorExists(recipient, 'sourceFieldStates')) {
+      fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+        'sourceFieldStates must be an own data property');
+    }
+    return false;
+  }
+  if (!Object.prototype.hasOwnProperty.call(sourceMapDescriptor, 'value')) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+      'sourceFieldStates must be an own data property');
+  }
+  const sourceFieldStates = sourceMapDescriptor.value;
+  if (!sourceFieldStates || typeof sourceFieldStates !== 'object' || Array.isArray(sourceFieldStates)) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+      'sourceFieldStates must be an object of own field-state data');
+  }
+  let stateDescriptor;
+  try {
+    stateDescriptor = Object.getOwnPropertyDescriptor(sourceFieldStates, field);
+  } catch (_) {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+      'source-field state must be read through an own data descriptor');
+  }
+  if (!stateDescriptor) {
+    if (inheritedDescriptorExists(sourceFieldStates, field)) {
+      fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+        'source-field state must not be inherited');
+    }
+    return false;
+  }
+  if (!Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
+      || typeof stateDescriptor.value !== 'string') {
+    fail('LIVE_HYPOTHESIS_SOURCE_FIELD_STATE_INVALID',
+      'source-field state must be an own string data value');
+  }
+  return stateDescriptor.value !== 'absent';
+}
+
 function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
   if (!Array.isArray(path) || path.length !== 1 || path[0] !== 'poisonTurns' || op !== 'set') {
     fail('LIVE_HYPOTHESIS_PATCH_FIELD_UNSUPPORTED',
@@ -86,17 +169,14 @@ function validatePoisonTurnsPatch({ roster, unitId, path, op, value }) {
   }
   const recipient = roster.find(unit => String(unit.id) === String(unitId));
   if (!recipient) throw new TypeError('Poison hypothesis patch requires an existing recipient');
-  const sourceFieldStates = recipient.sourceFieldStates;
   const poisonSourcePresent = ['poisonTurns', 'poisoned'].some(field =>
-    Object.prototype.hasOwnProperty.call(recipient, field)
-    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
-      && sourceFieldStates[field] !== 'absent'));
+    sourceFieldPresentForHypothesis(recipient, field));
   if (poisonSourcePresent) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a Poison hypothesis may not overwrite any source-present poisonTurns or legacy poisoned field');
   }
   if (!Number.isSafeInteger(value) || value < 0) {
-    throw new TypeError('Poison hypothesis poisonTurns must be a nonnegative safe integer');
+    throw new TypeError('Live hypothesis poisonTurns must be a nonnegative safe integer');
   }
 }
 
@@ -108,11 +188,8 @@ function validateBleedStatePatch({ roster, unitId, path, op, value }) {
   }
   const recipient = roster.find(unit => String(unit.id) === String(unitId));
   if (!recipient) throw new TypeError('Bleed hypothesis patch requires an existing recipient');
-  const sourceFieldStates = recipient.sourceFieldStates;
   const bleedSourcePresent = ['bleedStacks', 'bleedTurns'].some(field =>
-    Object.prototype.hasOwnProperty.call(recipient, field)
-    || (sourceFieldStates && Object.prototype.hasOwnProperty.call(sourceFieldStates, field)
-      && sourceFieldStates[field] !== 'absent'));
+    sourceFieldPresentForHypothesis(recipient, field));
   if (bleedSourcePresent) {
     fail('LIVE_HYPOTHESIS_SOURCE_FIELD_ALREADY_PRESENT',
       'a Bleed hypothesis may not overwrite either source-present bleedStacks or bleedTurns field');
@@ -165,6 +242,65 @@ function validateHypothesisPatch(patch) {
     'live hypothesis patches permit only aegisProtections, missing poisonTurns, or a paired missing Bleed state');
 }
 
+const ALLOWED_AEGIS_OVERKILL_POLICIES = new Set([
+  'cap_at_each_participant_hp',
+  'redistribute_overflow_to_other_participant'
+]);
+
+// Only the Aegis allocation sensitivity knob is accepted here. Keep this
+// allowlist narrower than a generic Engine-options bag, and read both wrapper
+// and nested values through own data descriptors before scenario cloning.
+function snapshotSimulationPolicies(source, label) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, 'simulationPolicies');
+  } catch (_) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies must be safely inspectable');
+  }
+  if (!descriptor) {
+    try {
+      if (inheritedDescriptorExists(source, 'simulationPolicies')) {
+        fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+          label + '.simulationPolicies must be an own data property');
+      }
+    } catch (_) {
+      fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+        label + '.simulationPolicies prototype must be safely inspectable');
+    }
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || descriptor.enumerable !== true) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies must be an enumerable own data property');
+  }
+  const policies = descriptor.value;
+  if (!policies || typeof policies !== 'object' || Array.isArray(policies)) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies must be a plain object');
+  }
+  let prototype, keys, policyDescriptor;
+  try {
+    prototype = Object.getPrototypeOf(policies);
+    keys = Reflect.ownKeys(policies);
+    policyDescriptor = Object.getOwnPropertyDescriptor(policies, 'aegisOverkillPolicy');
+  } catch (_) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies fields must be safely inspectable');
+  }
+  if ((prototype !== Object.prototype && prototype !== null)
+      || keys.length !== 1 || keys[0] !== 'aegisOverkillPolicy'
+      || !policyDescriptor
+      || !Object.prototype.hasOwnProperty.call(policyDescriptor, 'value')
+      || policyDescriptor.enumerable !== true
+      || !ALLOWED_AEGIS_OVERKILL_POLICIES.has(policyDescriptor.value)) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies may contain only a supported own-data aegisOverkillPolicy');
+  }
+  return Object.freeze({ aegisOverkillPolicy: policyDescriptor.value });
+}
+
 function buildLiveHypothesisSet({
   matchId,
   turnNo,
@@ -188,8 +324,10 @@ function buildLiveHypothesisSet({
       || sourceCursor.sinceLogId > sourceCursor.lastLogId) {
     throw new TypeError('live hypotheses require a contiguous same-response log cursor');
   }
-  const baseline = clone(baselineState);
-  const baselineIdentity = rosterIdentity(baseline);
+  // Validate source-field provenance against the caller's original roster
+  // before structuredClone normalizes custom prototypes. Patch application and
+  // all subsequent simulation remain isolated on cloned baseline worlds.
+  const baselineIdentity = rosterIdentity(baselineState);
   if (!baselineIdentity.some(unit => unit.id === actorId)) {
     throw new TypeError('live hypothesis actor must exist in the observed baseline roster');
   }
@@ -238,14 +376,21 @@ function buildLiveHypothesisSet({
           || !Array.isArray(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
+      const simulationPolicies = snapshotSimulationPolicies(option,
+        'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']');
       for (const patch of option.patches) {
         record(patch, 'hypothesis patch');
-        validateHypothesisPatch({ ...patch, roster: baseline });
+        validateHypothesisPatch({ ...patch, roster: baselineState });
       }
-      return clone(option);
+      const normalizedOption = clone(option);
+      if (simulationPolicies) normalizedOption.simulationPolicies = simulationPolicies;
+      return normalizedOption;
     });
     return { id: group.id, rationale: group.rationale, evidenceRefs: group.evidenceRefs.slice(), options };
   });
+  // Keep the source roster immutable and use only the detached copy for
+  // scenario construction after every patch has passed original-object checks.
+  const baseline = clone(baselineState);
   let theoreticalCount = 1;
   for (const group of groups) {
     theoreticalCount *= group.options.length;
@@ -290,6 +435,19 @@ function buildLiveHypothesisSet({
       evidenceClass: row.option.evidenceClass,
       evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs
     }));
+    const scenarioSimulationPolicies = {};
+    for (const row of selected) {
+      const policies = row.option.simulationPolicies;
+      if (!policies) continue;
+      for (const [key, value] of Object.entries(policies)) {
+        if (Object.prototype.hasOwnProperty.call(scenarioSimulationPolicies, key)
+            && scenarioSimulationPolicies[key] !== value) {
+          fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_CONFLICT',
+            'selected hypothesis options request conflicting Engine simulation policies');
+        }
+        scenarioSimulationPolicies[key] = value;
+      }
+    }
     scenarios.push({
       scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace
         .map(row => row.groupId + '=' + row.optionId).join('+'),
@@ -303,7 +461,9 @@ function buildLiveHypothesisSet({
       initialState,
       syntheticOnly: false,
       hypothesisOnly: true,
-      hypothesisTrace: trace
+      hypothesisTrace: trace,
+      ...(Object.keys(scenarioSimulationPolicies).length
+        ? { simulationPolicies: Object.freeze(scenarioSimulationPolicies) } : {})
     });
   }
   function visit(index) {
@@ -438,14 +598,18 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldBestHandles.push(null);
       continue;
     }
+    const scenarioSimulationPolicies = snapshotSimulationPolicies(scenario,
+      'scenario[' + worldIndex + ']') || Object.freeze({});
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
       legalActions: clone(scoreableActions),
       scenario: Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: clone(scenario.hypothesisTrace || []),
-        hypothesisOnly: true
+        hypothesisOnly: true,
+        simulationPolicies: scenarioSimulationPolicies
       }),
+      simulationPolicies: scenarioSimulationPolicies,
       worldIndex
     });
     if (result && typeof result.then === 'function') {
