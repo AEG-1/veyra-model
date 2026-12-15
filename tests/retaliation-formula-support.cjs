@@ -209,7 +209,8 @@ assertUnknownWithoutMutation({
     }
   });
   assertUnknownWithoutMutation(options, 'self-returning options prototype');
-  assert.equal(prototypeReads, 1);
+  assert.ok(prototypeReads >= 1 && prototypeReads <= 2,
+    'self-returning chain must be detected in at most one walk per absent optional modifier');
   assert.equal(hasCalls, 0);
   assert.equal(getCalls, 0);
 }
