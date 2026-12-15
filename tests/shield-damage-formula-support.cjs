@@ -730,7 +730,7 @@ async function main() {
       owner.reviveShieldTurns = 1;
       const before = structuredClone(owner);
       assert.throws(() => row.grant(owner), error =>
-        error.code === row.code && error.layers.includes('revive'),
+        error.code === row.code && error.unitId === owner.id,
         row.label + ' must reject the captured positive Revive amount');
       assert.deepEqual(owner, before,
         row.label + ' must not write aggregate shield or a source layer');
