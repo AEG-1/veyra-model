@@ -1779,6 +1779,120 @@ const stressPolicies = Array.from({ length: 8 }, (_unused, index) =>
     }
   })
 );
+
+// A separately constructed typical 5v5 decision workload complements the
+// larger stress grid. These eight worlds span attack-equipment and
+// resource-state variation; none is selected by truncating the stress grid.
+const typicalWorldDimensions = [
+  [0, 0],
+  [50, 25],
+  [100, 50],
+  [150, 75],
+  [200, 0],
+  [250, 25],
+  [300, 50],
+  [350, 75]
+];
+const typicalWorlds = typicalWorldDimensions.map(([attackDelta, resourceDelta], index) => {
+  const scenario = makeScenario(
+    'r824-typical-world-' + String(index + 1).padStart(2, '0'),
+    attackDelta,
+    resourceDelta
+  );
+  return {
+    worldId: 'r824-typical-opponent-world-' + String(index + 1).padStart(2, '0'),
+    scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824-typical-world-' + index,
+    evidenceSha256: DIGEST('typical-world-' + index)
+  };
+});
+const typicalPolicyTargetTypes = ['st_low', 'st_high', 'st_rand', 'st_low'];
+const typicalPolicies = typicalPolicyTargetTypes.map((targetType, index) =>
+  Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-typical-policy-' + String(index + 1).padStart(2, '0'),
+    version: 'r376-synthetic-typical-fixture-v1',
+    seed: 83100 + index,
+    defaultProfile: {
+      rotationSlots: ['Judgment Bash'],
+      targetType
+    }
+  })
+);
+const typicalResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: typicalWorlds,
+  opponentPolicies: typicalPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 16,
+  maxCandidates: 3,
+  maxCells: 32,
+  maxTotalBranches: 1000,
+  enableCellResultCache: false
+});
+const typicalWorkload = typicalResult.diagnostics.performance.workload;
+const typicalPerformance = typicalResult.diagnostics.performance;
+assert.equal(typicalWorkload.stateWorldCount, 8);
+assert.equal(typicalWorkload.opponentPolicyCount, 4);
+assert.equal(typicalWorkload.expectedCellCount, 32);
+assert.equal(typicalWorkload.scheduledCellCount, 32);
+assert.equal(typicalWorkload.completedCellCount, 32);
+assert.equal(typicalWorkload.omittedCellCount, 0);
+assert.equal(typicalWorkload.candidateCount, 3);
+assert.equal(typicalWorkload.candidateOutcomeCount, 96);
+assert.equal(typicalWorkload.horizonPlies, 16);
+assert.equal(typicalResult.evaluation.coverage.gridComplete, true);
+assert.equal(typicalResult.evaluation.worldCells.length, 32);
+assert.ok(typicalResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === hybridRootCandidates.length
+    && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
+), 'typical workload must preserve every verified root candidate to a terminal outcome in every world-policy cell');
+assert.equal(
+  typicalResult.evaluation.continuationReceiptCoverage.issuedReceiptCount
+    + typicalResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+  96,
+  'every completed typical candidate branch must have an issued or explicitly unavailable receipt'
+);
+assert.ok([
+  typicalPerformance.latencyMs.p50,
+  typicalPerformance.latencyMs.p95,
+  typicalPerformance.latencyMs.p99
+].every(value => Number.isFinite(value) && value >= 0));
+assert.ok(Number.isFinite(typicalPerformance.throughput.cellsPerSecond)
+  && typicalPerformance.throughput.cellsPerSecond > 0);
+assert.ok(Number.isFinite(typicalPerformance.resources.cpuUserMs)
+  && Number.isFinite(typicalPerformance.resources.cpuSystemMs)
+  && Number.isFinite(typicalPerformance.resources.rssDeltaBytes));
+process.stdout.write(
+  'R824 synthetic 5v5 typical profile (capacity evidence only): '
+  + JSON.stringify({
+    qualification: 'not_qualified_synthetic_only',
+    stateWorlds: typicalWorkload.stateWorldCount,
+    opponentPolicies: typicalWorkload.opponentPolicyCount,
+    completedCells: typicalWorkload.completedCellCount,
+    queuedCells: typicalWorkload.queuedCellCount,
+    omittedCells: typicalWorkload.omittedCellCount,
+    rootCandidates: typicalWorkload.candidateCount,
+    candidateOutcomes: typicalWorkload.candidateOutcomeCount,
+    horizonPlies: typicalWorkload.horizonPlies,
+    continuationReceiptsIssued: typicalResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    continuationReceiptsUnavailable: typicalResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+    latencyMs: typicalPerformance.latencyMs,
+    throughput: typicalPerformance.throughput,
+    resources: typicalPerformance.resources,
+    simulatorIdentity: typicalResult.diagnostics.simulatorIdentity,
+    rolloutConfigurationSha256: typicalResult.diagnostics.rolloutConfigurationSha256,
+    worldProbabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  }) + '\n'
+);
+
 const stressResult = Ensemble.runOpponentPolicyEnsemble({
   worlds: stressWorlds,
   opponentPolicies: stressPolicies,
