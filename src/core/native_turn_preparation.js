@@ -1314,13 +1314,39 @@ function createNativeTurnLifecycle({
     if (!Object.is(outerValues.get('shield'), ledger.aggregate)) mismatchedFields.push('shield');
     for (const [field, key] of ledgerKeys) {
       const layer = outerValues.get(field);
+      const row = ledger.layers.find(item => item.key === key);
       if (layer == null) {
-        if (ledger.layers.some(row => row.key === key)) mismatchedFields.push(field);
+        if (row) mismatchedFields.push(field);
         continue;
       }
-      const remaining = captured(layer, 'remaining');
-      const row = ledger.layers.find(item => item.key === key);
-      if (!row || !Object.is(remaining, row.remaining)) mismatchedFields.push(field + '.remaining');
+      const values = nestedValues.get(field);
+      const remaining = values && values.get('remaining');
+      if (!row || !Object.is(remaining, row.remaining)) {
+        mismatchedFields.push(field + '.remaining');
+        continue;
+      }
+      if (values) {
+        for (const [nestedField, value] of values) {
+          if (nestedField === 'componentRows') continue;
+          if (nestedField === 'components') {
+            const componentRows = values.get('componentRows') || [];
+            const ledgerRows = row.components || [];
+            if (componentRows.length !== ledgerRows.length
+                || componentRows.some((component, index) => {
+                  const ledgerComponent = ledgerRows[index];
+                  return !ledgerComponent
+                    || !Object.is(component.source, ledgerComponent.source)
+                    || !Object.is(component.rate, ledgerComponent.rate)
+                    || !Object.is(component.granted, ledgerComponent.granted);
+                })) {
+              mismatchedFields.push(field + '.components');
+            }
+          } else if (Object.prototype.hasOwnProperty.call(row, nestedField)
+              && !Object.is(value, row[nestedField])) {
+            mismatchedFields.push(field + '.' + nestedField);
+          }
+        }
+      }
     }
     const reviveAmount = ledger.layers.find(row => row.key === 'revive')?.remaining ?? 0;
     const reviveTurns = ledger.layers.find(row => row.key === 'revive')?.turnsRemaining ?? 0;
