@@ -163,25 +163,45 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(getterCalls, 0, 'a known non-trigger must not consult the invalid Stun accessor');
 }
 {
-  // Legacy/strategy snapshots may omit the optional Stun counter. Preserve
-  // the Engine's existing zero-counter formula semantics for an ordinary
-  // action, but never allow an actual Stun to write that missing destination.
-  const fixture = makeStunPreflightFixture('stun-missing-counter-nontrigger', 0);
+  // The direct Engine must not reinterpret absent defender Stun state as zero.
+  // Its typed input error occurs before any damage or Oathshield mutation.
+  const fixture = makeStunPreflightFixture('stun-missing-defender-state');
   delete fixture.target.stunTurns;
-  const result = api.engine.resolveAttack({
-    attacker: fixture.owner,
-    defender: fixture.target,
-    skill: { name: 'Slash' },
-    eventKey: 'stun-missing-counter-nontrigger',
-    rng: new api.triggers.RandomStream(55157),
-    procConfig: [fixture.proc],
-    combatants: [fixture.owner, fixture.target],
-    resourceTransition: null,
-    riderOutcomes: {}
+  assertStunPreflightNoMutation(fixture, 'missing_own_data',
+    'missing defender Stun formula input');
+}
+{
+  // The deterministic forecast boundary converts the same Engine input gap
+  // into an unresolved candidate blocker instead of a browser/runtime throw.
+  const owner = fighter('stun-forecast-owner', 'ally');
+  const target = fighter('stun-forecast-target', 'enemy');
+  for (const unit of [owner, target]) {
+    unit.petAttackContribution = 0;
+    unit.petDefenseContribution = 0;
+    unit.petDefenseRaw = 0;
+  }
+  delete target.stunTurns;
+  const before = structuredClone([owner, target]);
+  const decision = api.chooseStrategicMove({
+    state: { combatants: [owner, target] },
+    actorId: owner.id,
+    legalActions: [{
+      actorId: owner.id,
+      targetId: target.id,
+      skill: { name: 'Slash' }
+    }],
+    luckSamples: 0
   });
-  assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
-  assert.equal(fixture.owner.oathShieldCooldown, 0);
-  assert.equal(fixture.owner.oathShieldLayer, null);
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.chosenScore, null);
+  assert.equal(decision.rankedActions.length, 1);
+  assert.equal(decision.rankedActions[0].outcomeStatus, 'unresolved');
+  assert.equal(decision.rankedActions[0].outcomeReasonCode, 'stun_status_state_unknown');
+  assert.deepEqual(decision.rankedActions[0].outcomeUnresolvedInputs, ['defender.stunTurns']);
+  assert.equal(decision.rankedActions[0].inputValidation.status, 'unavailable');
+  assert.equal(decision.selectionBlockers[0].reasonCode, 'stun_status_state_unknown');
+  assert.deepEqual([owner, target], before, 'unavailable forecast must not mutate combatants');
 }
 {
   // The same omitted destination is rejected before damage when the Stun
@@ -211,4 +231,4 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(fixture.owner.oathShieldLayer.turnsRemaining, 2);
 }
 
-console.log('Status proc duration preflight passed: unsafe status clocks reject before exchange mutation; Stun/Oathshield commits require a writable destination and preserve known non-triggers.');
+console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');

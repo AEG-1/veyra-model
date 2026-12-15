@@ -270,8 +270,8 @@
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 149757,
-      "sha256": "62d9c9fb60a7850445ee1d11e813ec040bdd293bae82024255d037bb19c1d3bc"
+      "bytes": 151400,
+      "sha256": "e22b61a7a22f6fc45ae81222eeabb590c38be32a4f4bd033881fc16b6339b308"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -389,8 +389,8 @@
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js",
-      "bytes": 13063,
-      "sha256": "8e70fdc9cf9ead9c9818f5f422a69fe5f4e45144aa43f7cb87b1e3705a3a7d45"
+      "bytes": 15242,
+      "sha256": "7b5eddc69cb1f9d679c14862991502736af0c35eaaa379471246adca9a743445"
     },
     {
       "id": "src/strategy/engine_simulator_identity.js",
@@ -459,8 +459,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 114191,
-      "sha256": "e27e865070755ec3e88f7f5b041b13b9bf93c608f743557a35f8d3baf496b9c7"
+      "bytes": 258289,
+      "sha256": "d070bf557d45c425774ad71bfef4f27a749c86453f710d514198c212bd45c4b2"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
