@@ -118,6 +118,8 @@ const expectedInteractionPolicyCore = {
   minimumNonlinearTrainingMatchClusters: 5,
   minimumNonlinearSelectionMatchClusters: 5,
   clusterUncertaintyMethod: ContinuationModel.MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD,
+  pairedClusterComparisonMethod: ContinuationModel.MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD,
+  pairedClusterTieTolerance: ContinuationModel.MODEL_SELECTION_CLUSTER_COMPARISON_TOLERANCE,
   interactionBasis: {
     schema: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
     featureTransform: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
@@ -371,6 +373,25 @@ assert.equal(selected.outcomeCounts.policySideWins, 20);
 assert.equal(selected.outcomeCounts.opponentSideWins, 5);
 assert.ok(selected.candidateScores[0].weightedLogLoss < selected.candidateScores[1].weightedLogLoss);
 
+const pairedComparison = selected.pairwiseComparisons.find(
+  row => row.candidateId === 'always-positive'
+);
+assert.equal(selected.pairwiseComparisons.length, 1);
+assert.equal(pairedComparison.selectedCandidateId, 'always-negative');
+assert.equal(pairedComparison.comparisonMethod,
+  ContinuationModel.MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD);
+assert.equal(pairedComparison.sourceMatchClusterLossDifferences.length, 6);
+assert.deepEqual(pairedComparison.sourceMatchClusterLossDifferences.map(row => row.sourceMatchClusterId),
+  clusterIds.slice().sort());
+assert.equal(pairedComparison.selectedBetterClusterCount, 5);
+assert.equal(pairedComparison.equalLossClusterCount, 0);
+assert.equal(pairedComparison.selectedWorseClusterCount, 1);
+assert.ok(pairedComparison.equalClusterMeanLogLossDifference > 0,
+  'positive candidate-minus-selected loss means the selected candidate wins on average');
+assert.ok(Math.abs(pairedComparison.equalClusterMeanLogLossDifference
+  - (selected.candidateScores.find(row => row.candidateId === 'always-positive').weightedLogLoss
+    - selected.candidateScores.find(row => row.candidateId === 'always-negative').weightedLogLoss)) < 1e-12);
+
 const selectedMatchScore = selected.candidateScores.find(score => score.candidateId === 'always-negative');
 assert.equal(selectedMatchScore.uncertaintyMethod,
   ContinuationModel.MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD);
@@ -416,6 +437,16 @@ assert.ok(Math.abs(duplicatedMatchScore.weightedLogLoss - selectedMatchScore.wei
 assert.ok(Math.abs(duplicatedMatchScore.betweenClusterLogLossStandardError
   - selectedMatchScore.betweenClusterLogLossStandardError) < 1e-12,
   'duplicating one match cannot spuriously shrink the between-match standard error');
+const duplicatedPairedComparison = duplicatedSelection.pairwiseComparisons[0];
+assert.equal(duplicatedPairedComparison.selectedBetterClusterCount,
+  pairedComparison.selectedBetterClusterCount);
+assert.equal(duplicatedPairedComparison.selectedWorseClusterCount,
+  pairedComparison.selectedWorseClusterCount);
+assert.ok(Math.abs(duplicatedPairedComparison.equalClusterMeanLogLossDifference
+  - pairedComparison.equalClusterMeanLogLossDifference) < 1e-12);
+assert.ok(Math.abs(duplicatedPairedComparison.betweenClusterLogLossDifferenceStandardError
+  - pairedComparison.betweenClusterLogLossDifferenceStandardError) < 1e-12,
+'duplicating one source match cannot alter paired candidate-vs-winner comparison dispersion');
 const duplicatedHighVolumeMatch = duplicatedMatchScore.sourceMatchClusterLosses.find(
   row => row.sourceMatchClusterId === clusterIds[0]
 );
@@ -477,6 +508,7 @@ const validationModelSelectionArtifact = {
   decisiveSourceMatchClusterCount: validationSelection.decisiveSourceMatchClusterCount,
   decisiveSourceMatchClusterIds: validationSelection.decisiveSourceMatchClusterIds,
   outcomeCounts: validationSelection.outcomeCounts,
+  pairwiseComparisons: validationSelection.pairwiseComparisons,
   candidateScores: validationSelection.candidateScores.map(score => ({
     candidateId: score.candidateId,
     modelFamily: score.modelFamily,
@@ -521,6 +553,20 @@ assert.throws(() => ContinuationModel.validateCandidateContinuationModelSelectio
   validationFeatureNames
 ), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID',
 'serialized candidate selection rejects non-finite cluster uncertainty metadata');
+const malformedPairedComparisonArtifact = structuredClone(validationModelSelectionArtifact);
+malformedPairedComparisonArtifact.pairwiseComparisons[0]
+  .sourceMatchClusterLossDifferences[0].candidateMinusSelectedMeanLogLoss += 0.1;
+assert.throws(() => ContinuationModel.validateCandidateContinuationModelSelection(
+  malformedPairedComparisonArtifact,
+  { modelSelectionClusters: validationSelection.sourceMatchClusterIds },
+  validationSelection.selectedTrainerOptions,
+  validationSelection.selectedModelFamily,
+  validationSelection.selectedFeatureTransform,
+  20,
+  5,
+  validationFeatureNames
+), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SCORE_INVALID',
+'serialized paired comparisons must reconcile to the per-match losses of both candidates');
 
 const pooledSelectionFeatureNames = [
   'signal',
