@@ -1299,7 +1299,7 @@ process.stdout.write(
       resources: warmStressPerformance.resources,
       speedupRatio: warmStressPerformance.latencyMs.total > 0
         ? stressPerformance.latencyMs.total / warmStressPerformance.latencyMs.total : null
-    }
+    },
     simulatorIdentity: stressResult.diagnostics.simulatorIdentity,
     rolloutConfigurationSha256: stressResult.diagnostics.rolloutConfigurationSha256,
     worldProbabilitiesAssigned: false,
