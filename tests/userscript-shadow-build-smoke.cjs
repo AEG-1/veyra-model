@@ -1145,9 +1145,29 @@ async function runScenario({
     assert.equal(observedStatus.requestSent, false);
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(observedStatus.lastResult, null,
-      'an incomplete supported-scope set never produces a decision');
+      'an unsupported action family with no legal sibling never produces a result');
     assert.equal(observedStatus.lastError?.code, expectedErrorCode,
-      'the incomplete-set failure is the explicitly expected fixed diagnostic');
+      'the unsupported-family failure retains its fixed diagnostic');
+  } else if (expectedStatus === 'outcome_unresolved') {
+    const result = observedStatus.lastResult;
+    assert.ok(result, 'legal Heal identity remains visible for unresolved outcome diagnostics');
+    assert.equal(observedStatus.lastError, null,
+      'the missing event-time Heal outcome is represented as a typed abstention, not an internal error');
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.selectedAction.status, 'withheld_unresolved_outcome');
+    assert.equal(result.selectedAction.candidateHandle, null,
+      'no legal candidate is selected while a supported Heal outcome remains unresolved');
+    assert.equal(result.hypothesisAnalysis.recommendation.candidateHandle, null,
+      'an incomplete hypothesis set cannot recommend a candidate');
+    assert.equal(result.requestOutcome.requestSent, false,
+      'the unresolved Heal outcome must not submit any request');
+    assert.equal(result.requestOutcome.status, 'disabled');
+    assert.equal(result.turnCycleObservation.strategicDecisionAuthorized, false);
+    assert.equal(result.turnCycleObservation.serverLegalActionsEstablished, false);
+    assert.equal(result.candidateSetStatus, 'complete_for_current_viewer_inventory',
+      'current-viewer inventory completeness remains separate from Heal outcome completeness');
+    assert.ok(result.candidateSetCoverage.legalActionCount > 0,
+      'independently established legal recipient candidates remain diagnosable');
   } else {
     assert.equal(observedStatus.lastError, null,
       'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
@@ -1891,10 +1911,10 @@ async function main() {
   assert.equal(fiveVFiveZeroMeterJudgmentBashWithValidSibling.fetchCalls.length, 1,
     'the valid sibling cannot cause a second state read or hide the unresolved Judgment Bash family');
 
-  // A valid Power Slash sibling must not hide an unresolved Heal family.
-  // R189 does not supply Heal's required same-decision pre-Poison multiplier;
-  // the browser path must reject the whole incomplete set rather than select
-  // the known sibling. No request or production action is attempted.
+  // A valid Power Slash sibling must not hide an outcome-unresolved Heal family.
+  // R189 does not supply Heal's required same-decision pre-Poison multiplier.
+  // Under the merged #800 contract, the legal Heal candidate stays visible for
+  // diagnostics but global selection is withheld and no request is submitted.
   const unsupportedHealPath = await runScenario({
     meUserId: 4401,
     turnUserId: 4401,
@@ -1920,8 +1940,7 @@ async function main() {
       resource_cost: 0,
       requires_full_resource: 0
     }],
-    expectedStatus: 'candidate_family_blocked',
-    expectedErrorCode: 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+    expectedStatus: 'outcome_unresolved'
   });
   assert.ok(unsupportedHealPath.engineActorClasses.includes('Cleric'));
   assert.equal(unsupportedHealPath.engineModes.includes('team'), true);
