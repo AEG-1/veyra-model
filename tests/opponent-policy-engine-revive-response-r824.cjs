@@ -84,8 +84,11 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       side: 'enemy',
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
-      hp: position === 5 ? 0 : position === 1 ? 70000 : 30000,
-      maxHP: position === 5 ? 1000000 : position === 1 ? 70000 : 100000,
+      // Keep the Reviver alive through the restored actor's still-unpassed
+      // slot and the wrap's next root response. The captured trace shows up to
+      // 25k root damage + four 15k ally responses + 25k wrap damage (110k).
+      hp: position === 5 ? 0 : position === 1 ? 140000 : 30000,
+      maxHP: position === 5 ? 1000000 : position === 1 ? 140000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? reviverAttackEquipment : 0
     });
