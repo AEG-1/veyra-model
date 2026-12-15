@@ -1181,7 +1181,10 @@ const stressResult = Ensemble.runOpponentPolicyEnsemble({
   horizonPlies: 32,
   maxCandidates: 3,
   maxCells: 256,
-  maxTotalBranches: 10000
+  maxTotalBranches: 10000,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 256,
+  cellResultCacheMaxBytes: 67108864
 });
 const stressWorkload = stressResult.diagnostics.performance.workload;
 const stressPerformance = stressResult.diagnostics.performance;
@@ -1225,6 +1228,52 @@ assert.ok(Number.isFinite(stressPerformance.throughput.cellsPerSecond)
 assert.ok(Number.isFinite(stressPerformance.resources.cpuUserMs)
   && Number.isFinite(stressPerformance.resources.cpuSystemMs)
   && Number.isFinite(stressPerformance.resources.rssDeltaBytes));
+assert.equal(stressResult.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(stressResult.diagnostics.performance.cellResultCache.misses, 256);
+assert.equal(stressResult.diagnostics.performance.cellResultCache.stored, 256);
+assert.equal(stressResult.diagnostics.performance.cellResultCache.entryCount, 256);
+
+const warmStressResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 256,
+  maxTotalBranches: 10000,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 256,
+  cellResultCacheMaxBytes: 67108864
+});
+const warmStressCache = warmStressResult.diagnostics.performance.cellResultCache;
+const warmStressPerformance = warmStressResult.diagnostics.performance;
+assert.equal(warmStressCache.hits, 256,
+  'the full repeated 32-world × 8-policy stress grid must be served from completed cache cells');
+assert.equal(warmStressCache.misses, 0);
+assert.equal(warmStressCache.stored, 0);
+assert.equal(warmStressCache.hitRate, 1);
+assert.equal(warmStressPerformance.workload.cachedCellCount, 256);
+assert.equal(warmStressPerformance.workload.computedCellCount, 0);
+assert.equal(warmStressPerformance.workload.candidateOutcomeCount, 768);
+assert.equal(warmStressResult.evaluation.coverage.gridComplete, true);
+assert.equal(warmStressResult.evaluation.worldCells.length, 256);
+assert.ok(stressResult.evaluation.worldCells.every((cell, index) =>
+  warmStressResult.evaluation.worldCells[index] === cell),
+  'cache replay must reuse the exact immutable stress cell and same-process continuation receipt objects');
+assert.deepEqual(
+  warmStressResult.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256)),
+  stressResult.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256))
+);
+assert.ok(Number.isFinite(warmStressPerformance.latencyMs.total)
+  && warmStressPerformance.latencyMs.total >= 0);
+assert.ok(Number.isFinite(warmStressPerformance.resources.rssDeltaBytes));
 
 process.stdout.write(
   'R824 synthetic 5v5 stress profile (capacity evidence only): '
@@ -1239,9 +1288,18 @@ process.stdout.write(
     continuationReceiptsIssued: stressResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
     continuationReceiptsUnavailable: stressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
     continuationReceiptUnavailableReasonCounts: stressWorkload.continuationReceiptUnavailableReasonCounts,
+    coldCache: stressResult.diagnostics.performance.cellResultCache,
     latencyMs: stressPerformance.latencyMs,
     throughput: stressPerformance.throughput,
     resources: stressPerformance.resources,
+    warmCache: {
+      ...warmStressCache,
+      latencyMs: warmStressPerformance.latencyMs,
+      throughput: warmStressPerformance.throughput,
+      resources: warmStressPerformance.resources,
+      speedupRatio: warmStressPerformance.latencyMs.total > 0
+        ? stressPerformance.latencyMs.total / warmStressPerformance.latencyMs.total : null
+    }
     simulatorIdentity: stressResult.diagnostics.simulatorIdentity,
     rolloutConfigurationSha256: stressResult.diagnostics.rolloutConfigurationSha256,
     worldProbabilitiesAssigned: false,
