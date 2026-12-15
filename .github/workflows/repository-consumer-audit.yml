@@ -20,9 +20,17 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Generate current source manifests in the CI workspace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/refresh-source-manifests.js
 
       - name: Generate machine-readable and Markdown consumer maps
         shell: bash
@@ -65,7 +73,6 @@ jobs:
           NODE
 
       - name: Upload complete machine-readable and Markdown inventory
-        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: veyra-repository-consumer-audit-${{ github.sha }}

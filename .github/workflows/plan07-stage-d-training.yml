@@ -17,9 +17,12 @@ on:
       - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/live-combat-stat-observation-r246-contract.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
-      - tests/opponent-runtime-state-belief-contract.cjs
+      - scripts/refresh-source-manifests.js
+      - tests/source-manifest-refresh-contract.cjs
+      - config/engine-module-inventory.json
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - data/plan07_stage_d_candidate_coverage_receipt_r489.json
       - scripts/build-headless-runtime.js
@@ -54,9 +57,13 @@ on:
       - tests/opponent-policy-ensemble-r824.cjs
       - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/game-client-action-transport-r250-contract.cjs
+      - tests/live-combat-stat-observation-r246-contract.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
-      - tests/opponent-runtime-state-belief-contract.cjs
+      - scripts/refresh-source-manifests.js
+      - tests/source-manifest-refresh-contract.cjs
+      - config/engine-module-inventory.json
       - data/plan07_stage_d_training_run_lock_r557_v3.json
       - scripts/build-headless-runtime.js
       - src/entry/headless_automator_entry.js
@@ -96,51 +103,18 @@ jobs:
           cache: npm
       - name: Install exact package dependency graph
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Refresh registered source paths and deterministic targets
+      - name: Generate current source manifests in the CI workspace
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          set -euo pipefail
-          node <<'NODE'
-          const { execFileSync } = require('node:child_process');
-          const { refreshSourceManifests } = require('./scripts/refresh-source-manifests.js');
-          const registry = require('./build/module-registry.json');
-          const registered = new Set(registry.modules.map(row => row.id));
-          const isEngineModule = value => /^(?:data|research|runtime|src|training)\/.+\.(?:js|json)$/i.test(value);
-          const options = { add: [], remove: [], oldIds: {} };
-          const base = process.env.BASE_SHA;
-          if (base && !/^0+$/.test(base)) {
-            const diff = execFileSync('git', ['diff', '--find-renames', '--name-status', base, process.env.GITHUB_SHA], { encoding: 'utf8' });
-            for (const line of diff.split(/\r?\n/).filter(Boolean)) {
-              const [status, first, second] = line.split('\t');
-              if (status.startsWith('R')) {
-                const oldPath = first;
-                const newPath = second;
-                if (!isEngineModule(oldPath) || !isEngineModule(newPath)) continue;
-                if (!registered.has(newPath)) {
-                  options.add.push(newPath);
-                  options.oldIds[newPath] = oldPath;
-                }
-                if (registered.has(oldPath)) options.remove.push(oldPath);
-              } else if (status === 'A') {
-                if (isEngineModule(first) && !registered.has(first)) options.add.push(first);
-              } else if (status === 'D') {
-                if (isEngineModule(first) && registered.has(first)) options.remove.push(first);
-              }
-            }
-          }
-          for (const module of ['src/strategy/live_hypothesis_decision.js', 'src/strategy/live_mechanics_hypothesis_provider.js']) {
-            if (!registered.has(module) && !options.add.includes(module)) options.add.push(module);
-          }
-          const result = refreshSourceManifests(process.cwd(), options);
-          process.stdout.write(JSON.stringify(result) + '\n');
-          NODE
-          npm run build:refresh
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/refresh-source-manifests.js
+      - name: Generate deterministic build outputs in the CI workspace
+        run: npm run build:refresh
+      - name: Verify generated source and build outputs
+        run: npm run build:verify
       - name: Exercise live mechanics, Engine action and browser lifecycle contracts
         run: npm run test:action-runtime
-      - name: Verify generated source and build artifacts are committed
-        run: git diff --exit-code -- build/module-registry.json SHA256SUMS_SOURCE.txt build/SHA256SUMS_DIST.txt work/CURRENT_ENGINE.json
-      - name: Export generated outputs when the committed manifest is stale
+      - name: Retain CI-generated manifests on failure for diagnosis
         if: failure()
         uses: actions/upload-artifact@v4
         with:

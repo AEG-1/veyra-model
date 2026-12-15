@@ -21,9 +21,12 @@ on:
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - tests/plan07-candidate-coverage-draft-r489.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/test-group-runner-contract.cjs
       - scripts/test-groups.js
-      - tests/opponent-runtime-state-belief-contract.cjs
+      - scripts/refresh-source-manifests.js
+      - tests/source-manifest-refresh-contract.cjs
+      - config/engine-module-inventory.json
       - PLAN.md
       - package.json
       - package-lock.json
@@ -48,9 +51,12 @@ on:
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - tests/plan07-candidate-coverage-draft-r489.cjs
+      - tests/opponent-runtime-state-belief-contract.cjs
       - tests/test-group-runner-contract.cjs
       - scripts/test-groups.js
-      - tests/opponent-runtime-state-belief-contract.cjs
+      - scripts/refresh-source-manifests.js
+      - tests/source-manifest-refresh-contract.cjs
+      - config/engine-module-inventory.json
       - PLAN.md
       - package.json
       - package-lock.json
@@ -70,6 +76,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -79,16 +87,14 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
-      - name: Refresh generated runtime outputs
-        run: |
-          set -euo pipefail
-          refresh_args=()
-          for module in runtime/adapters/source_response_identity.js src/strategy/live_hypothesis_decision.js src/strategy/live_mechanics_hypothesis_provider.js src/strategy/opponent_runtime_state_belief.js; do
-            if ! node -e 'const r=require("./build/module-registry.json"); process.exit(r.modules.some(row => row.id === process.argv[1]) ? 0 : 1)' "$module"; then
-              refresh_args+=(--add "$module")
-            fi
-          done
-          npm run build:refresh -- "${refresh_args[@]}"
+      - name: Generate current source manifests in the CI workspace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: node scripts/refresh-source-manifests.js
+
+      - name: Generate deterministic runtime outputs in the CI workspace
+        run: npm run build:refresh
 
       - name: Verify generated runtime outputs
         run: npm run build:verify
