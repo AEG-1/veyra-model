@@ -307,11 +307,10 @@ function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   if (units.length !== 1) {
     throw new RangeError(`hypothesis ${groupId}/${optionId} references a missing or duplicate context unit`);
   }
-  if (patch.path[0] === 'burnTurns' || patch.path[0] === 'burnDamagePenaltyActive'
-      || patch.path[0] === 'burnActionPending') {
-    const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
-    if (patch.path.length === expectedPath.length
-        && expectedPath.every((field, index) => patch.path[index] === field)
+  const burnStateFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  if (patch.path.some(field => burnStateFields.includes(field))) {
+    if (patch.path.length === burnStateFields.length
+        && burnStateFields.every((field, index) => patch.path[index] === field)
         && patch.op === 'set') {
       applyBurnStateTuplePatch(units[0], patch, groupId, optionId);
       return;

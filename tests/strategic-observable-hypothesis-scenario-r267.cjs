@@ -1070,6 +1070,52 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(sourcePresentBurnSet.scenarios.length, 1);
   assert.equal(sourcePresentBurnSet.coverage.rejectedCombinations.length, 1);
   assert.equal(sourcePresentBurnSet.hiddenStateSet.complete, false);
+
+  // Special Burn fields may only be written as the complete top-level tuple.
+  // A nested generic extension path must not bypass the atomic-field guard.
+  for (const field of ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']) {
+    const nestedBaseline = structuredClone(baseline);
+    const nestedTarget = nestedBaseline.initialState.find(unit => unit.id === 'ally-2');
+    nestedTarget.extensionState = {};
+    const before = structuredClone(nestedBaseline.initialState);
+    const nestedPathResult = buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-burn-nested-special-path-' + field,
+      baselineScenario: nestedBaseline,
+      hypothesisGroups: [{
+        id: 'burn-nested-special-path',
+        rationale: 'Burn clock and penalty latch fields are one atomic top-level tuple and cannot be assigned through generic extension state.',
+        evidenceRefs: ['src/strategy/strategic_observable_counterfactual.js#applyHypothesisStatePatch'],
+        options: [
+          {
+            id: 'unpatched-baseline',
+            assumption: 'Retain the observed baseline without a nested Burn update.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'nested-special-state-write',
+            assumption: 'Attempt to write a Burn-only field through a generic nested extension path.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: 'ally-2',
+              path: ['extensionState', field],
+              op: 'set',
+              value: field === 'burnTurns' ? 1 : false
+            }]
+          }
+        ]
+      }]
+    });
+    assert.equal(nestedPathResult.scenarios.length, 1,
+      field + ' nested-path candidate must be rejected');
+    assert.equal(nestedPathResult.coverage.rejectedCombinations.length, 1);
+    assert.match(nestedPathResult.coverage.rejectedCombinations[0].reason,
+      /may only set the Burn clock and both penalty latches together/);
+    assert.deepEqual(nestedBaseline.initialState, before,
+      field + ' nested Burn path must not mutate the caller baseline');
+    assert.deepEqual(nestedTarget.extensionState, {},
+      field + ' nested Burn path must not mutate a generic extension object');
+  }
 }
 
 console.log('R267 hypothesis scenario contract passed');
