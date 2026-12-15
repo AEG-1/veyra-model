@@ -2667,15 +2667,95 @@ function clericPassive(defender, attacker, options) {
 // Captured Last Dawn formula: round(retaliation base × owner rate × global
 // damage multiplier × recipient damage-taken multiplier). The observed
 // retaliation_base is an explicit input; it is not the recipient's max HP.
-function kaelanHealRetaliation(target, {
-  retaliationBase = null, retaliationRate = null,
-  globalDamageMultiplier = 0.5, targetDamageTakenMultiplier = 1
-} = {}) {
-  const inputs = [retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier];
-  if (inputs.some(x => !(x >= 0) || !Number.isFinite(x))) {
-    return { status: 'unknown_retaliation_inputs', damage: 0 };
+function kaelanHealRetaliation(target, options = {}) {
+  const unknown = () => ({ status: 'unknown_retaliation_inputs', damage: 0 });
+  if (!options || typeof options !== 'object' || Array.isArray(options)) return unknown();
+
+  // Last Dawn's two event-time operands are required. Read every option through
+  // an own data descriptor so inherited values and getters cannot masquerade
+  // as same-event formula evidence. Optional modifiers retain their historical
+  // defaults only when genuinely absent (or explicitly undefined) on the input.
+  const readOwnInput = (field, { required = false, defaultValue } = {}) => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      return { valid: false };
+    }
+    if (!descriptor) {
+      // Inspect inherited property descriptors without the `in` operator,
+      // which invokes caller-controlled Proxy has traps. Reject repeated
+      // prototype objects and chains deeper than the fixed inspection budget.
+      let prototype;
+      try {
+        prototype = Object.getPrototypeOf(options);
+      } catch (_reflectionError) {
+        return { valid: false };
+      }
+      const seen = new Set([options]);
+      const maxPrototypeDepth = 64;
+      let depth = 0;
+      let inherited = false;
+      while (prototype !== null) {
+        if (seen.has(prototype) || depth >= maxPrototypeDepth) {
+          return { valid: false };
+        }
+        seen.add(prototype);
+        depth += 1;
+        let inheritedDescriptor;
+        try {
+          inheritedDescriptor = Object.getOwnPropertyDescriptor(prototype, field);
+        } catch (_reflectionError) {
+          return { valid: false };
+        }
+        if (inheritedDescriptor) {
+          inherited = true;
+          break;
+        }
+        try {
+          prototype = Object.getPrototypeOf(prototype);
+        } catch (_reflectionError) {
+          return { valid: false };
+        }
+      }
+      if (inherited || required) return { valid: false };
+      return { valid: true, value: defaultValue };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { valid: false };
+    }
+    const value = descriptor.value;
+    if (value === undefined && !required) {
+      return { valid: true, value: defaultValue };
+    }
+    return { valid: true, value };
+  };
+
+  const operands = {
+    retaliationBase: readOwnInput('retaliationBase', { required: true }),
+    retaliationRate: readOwnInput('retaliationRate', { required: true }),
+    globalDamageMultiplier: readOwnInput('globalDamageMultiplier', { defaultValue: 0.5 }),
+    targetDamageTakenMultiplier: readOwnInput('targetDamageTakenMultiplier', { defaultValue: 1 })
+  };
+  const inputs = Object.values(operands);
+  if (inputs.some(input => !input.valid)) return unknown();
+
+  const {
+    retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
+  } = Object.fromEntries(Object.entries(operands).map(([key, input]) => [key, input.value]));
+  const numericInputs = [
+    retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
+  ];
+  if (numericInputs.some(value =>
+    typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+    return unknown();
   }
-  const raw = jsRound(retaliationBase * retaliationRate * globalDamageMultiplier * targetDamageTakenMultiplier);
+
+  const raw = jsRound(
+    retaliationBase * retaliationRate * globalDamageMultiplier * targetDamageTakenMultiplier
+  );
+  if (!Number.isFinite(raw) || raw < 0) return unknown();
+
   return { ...applyDamage(target, raw, { source: "Kaelan's Last Dawn", tag: 'heal_retaliation' }),
     formula: { retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier, roundedDamage: raw } };
 }
@@ -2749,11 +2829,38 @@ function mirrorAegisCounter(options) {
     }
   };
   const isInherited = field => {
+    // Do not use `field in options`: a Proxy has trap is arbitrary caller
+    // code and can run during validation before the counter is rejected or
+    // applied. Walk prototype descriptors without reading inherited values.
+    let prototype;
     try {
-      return field in options;
+      prototype = Object.getPrototypeOf(options);
     } catch (_reflectionError) {
       rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
     }
+    const visited = new Set();
+    const maxPrototypeDepth = 64;
+    let prototypeDepth = 0;
+    while (prototype !== null) {
+      if (visited.has(prototype) || prototypeDepth >= maxPrototypeDepth) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' prototype chain is not inspectable');
+      }
+      visited.add(prototype);
+      prototypeDepth += 1;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+      }
+    }
+    return false;
   };
 
   // The counter multiplier is a required, actor/event-specific operand. Keep
@@ -2850,13 +2957,51 @@ function mirrorAegisCounter(options) {
 }
 // Keraunion's observed chain amount is 10 x the supplied base x turn bonus x 0.5.
 // The trigger rate is not established; this helper resolves amount only and never rolls it.
-function keraunionThunderChain(target, { baseDamage = null, turnBonusMultiplier = null } = {}) {
-  if (!(baseDamage >= 0) || !Number.isFinite(baseDamage)
-      || !(turnBonusMultiplier >= 0) || !Number.isFinite(turnBonusMultiplier)) {
-    return { status: 'unknown_keraunion_inputs', damage: 0,
-      required: ['baseDamage', 'turnBonusMultiplier'] };
+function keraunionThunderChain(target, options = {}) {
+  const unresolved = () => ({ status: 'unknown_keraunion_inputs', damage: 0,
+    required: ['baseDamage', 'turnBonusMultiplier'] });
+
+  let isArray;
+  try {
+    isArray = Array.isArray(options);
+  } catch (_reflectionError) {
+    return unresolved();
+  }
+  if (options === null || typeof options !== 'object' || isArray) return unresolved();
+
+  // Formula operands are observations, not arbitrary property reads. Snapshot
+  // own data descriptors only; inherited/accessor or uninspectable inputs stay
+  // unresolved and cannot execute caller code before the damage transition.
+  const readOwnInput = field => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      return { valid: false };
+    }
+    if (!descriptor) {
+      // Missing and inherited operands share the same unresolved disposition.
+      // Do not issue a second reflective query: the Proxy "has" trap would add
+      // caller-controlled behavior without changing the result.
+      return { valid: true, value: null };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { valid: false };
+    return { valid: true, value: descriptor.value };
+  };
+
+  const baseInput = readOwnInput('baseDamage');
+  const turnBonusInput = readOwnInput('turnBonusMultiplier');
+  if (!baseInput.valid || !turnBonusInput.valid) return unresolved();
+  const baseDamage = baseInput.value;
+  const turnBonusMultiplier = turnBonusInput.value;
+  if (typeof baseDamage !== 'number' || !Number.isFinite(baseDamage) || baseDamage < 0
+      || typeof turnBonusMultiplier !== 'number' || !Number.isFinite(turnBonusMultiplier)
+      || turnBonusMultiplier < 0) {
+    return unresolved();
   }
   const damageInput = 10 * baseDamage * turnBonusMultiplier * 0.5;
+  if (!Number.isFinite(damageInput) || damageInput < 0) return unresolved();
+
   return { ...applyDamage(target, damageInput, { source: 'Keraunion thunder chain', tag: 'passive_chain' }),
     formula: { baseDamage, turnBonusMultiplier, fixedMultiplier: 10, globalMultiplier: 0.5, damageInput } };
 }
@@ -5145,6 +5290,41 @@ function reviveUnit(target, options = {}) {
   return { revived: target.alive, hpAdded: target.hp, shieldAdded: target.shield,
     hpRate, shieldRate, shieldDurationFullTurns: 1, expiryClock: 'recipient_owner_turn', source };
 }
+function hasInheritedCriticalCurseOption(options, key) {
+  // Do not use `key in options` here: a Proxy has trap is arbitrary caller
+  // code. Walk the prototype chain through descriptors only, with a hard
+  // bound and cycle detection so hostile getPrototypeOf traps cannot loop.
+  const maxPrototypeDepth = 32;
+  const seenPrototypes = new Set([options]);
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(options);
+  } catch (_reflectionError) {
+    throw new TypeError('Invalid critical curse');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if (seenPrototypes.has(prototype) || depth >= maxPrototypeDepth) {
+      throw new TypeError('Invalid critical curse');
+    }
+    seenPrototypes.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+    } catch (_reflectionError) {
+      throw new TypeError('Invalid critical curse');
+    }
+    if (descriptor) return true;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      throw new TypeError('Invalid critical curse');
+    }
+  }
+  return false;
+}
+
 function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined = true } = {}) {
   let descriptor;
   try {
@@ -5153,13 +5333,9 @@ function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined
     throw new TypeError('Invalid critical curse');
   }
   if (!descriptor) {
-    let inherited;
-    try {
-      inherited = key in options;
-    } catch (_reflectionError) {
+    if (hasInheritedCriticalCurseOption(options, key)) {
       throw new TypeError('Invalid critical curse');
     }
-    if (inherited) throw new TypeError('Invalid critical curse');
     return fallback;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -5189,6 +5365,7 @@ function applyCritCurse(target, options = {}) {
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
+  if (source != null && typeof source !== 'string') throw new TypeError('Invalid critical curse');
   applyTimedModifier(target, 'crit_chance_add', -chancePenalty, turns, source);
   applyTimedModifier(target, 'crit_damage_add', -damagePenalty, turns, source);
   return { applied: true, chancePenalty, damagePenalty, turns, source };
@@ -5206,6 +5383,8 @@ function applyVarkhorynCurse(target, options = {}) {
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
+  if (curse != null && typeof curse !== 'string') throw new TypeError('Varkhoryn curse outcome must be a string or nullish');
+  if (source != null && typeof source !== 'string') throw new TypeError('Varkhoryn curse source must be a string or nullish');
   const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
     'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn']);
   if (!known.has(curse)) return { applied: false, status: 'unknown_curse_outcome', curse: curse || null };

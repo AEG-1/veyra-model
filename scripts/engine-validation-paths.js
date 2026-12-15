@@ -28,6 +28,7 @@ function isModularEngineInputPath(value) {
       || filePath === 'SHA256SUMS_SOURCE.txt'
       || filePath === 'Veyra_Headless_Automator_R508.cjs'
       || filePath === 'work/CURRENT_ENGINE.json'
+      || filePath === 'config/engine-module-inventory.json'
       || filePath === '.github/workflows/engine-validation.yml') {
     return true;
   }

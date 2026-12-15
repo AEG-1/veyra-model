@@ -34,6 +34,68 @@ const LOADOUT_FIELDS = Object.freeze({
   },
   criticalChance: 'critChance'
 });
+const LOADOUT_FIELD_SPECS = Object.freeze([
+  ...Object.entries(LOADOUT_FIELDS.attack).map(([property, sourceField]) => ({
+    group: 'attack', property, sourceField
+  })),
+  ...Object.entries(LOADOUT_FIELDS.defense).map(([property, sourceField]) => ({
+    group: 'defense', property, sourceField
+  })),
+  { group: 'criticalChance', property: 'value', sourceField: LOADOUT_FIELDS.criticalChance }
+]);
+
+function inspectManifestLoadoutContainer(member, unitKey) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(member, 'loadout');
+  } catch (_reflectionError) {
+    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect the own loadout field', {
+      unitKey: String(unitKey)
+    });
+  }
+  if (!descriptor) return { state: 'absent', value: null };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    fail('R247_LOADOUT_CONTAINER_ACCESSOR', 'loadout must be an own data property', {
+      unitKey: String(unitKey)
+    });
+  }
+  if (descriptor.value === null) return { state: 'explicit_null', value: null };
+  if (!isRecord(descriptor.value)) return { state: 'invalid_type', value: null };
+  return { state: 'present', value: descriptor.value };
+}
+
+function inspectManifestLoadoutField(loadout, containerState, sourceField, unitKey) {
+  const sourcePath = `matches.d.roster[${unitKey}].loadout.${sourceField}`;
+  if (containerState !== 'present') {
+    return { state: `container_${containerState}`, present: false, value: undefined, sourcePath };
+  }
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(loadout, sourceField);
+  } catch (_reflectionError) {
+    fail('R247_LOADOUT_REFLECTION_FAILURE', 'could not inspect a loadout field', {
+      unitKey: String(unitKey), sourceField
+    });
+  }
+  if (!descriptor) return { state: 'absent', present: false, value: undefined, sourcePath };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { state: 'accessor', present: true, value: undefined, sourcePath };
+  }
+  const value = descriptor.value;
+  if (value === null) return { state: 'explicit_null', present: true, value: undefined, sourcePath };
+  if (typeof value !== 'number') {
+    return { state: 'invalid_type', present: true, value: undefined, sourcePath };
+  }
+  if (!Number.isFinite(value)) {
+    return { state: 'non_finite', present: true, value: undefined, sourcePath };
+  }
+  return {
+    state: value === 0 ? 'numeric_zero' : 'numeric_nonzero',
+    present: true,
+    value,
+    sourcePath
+  };
+}
 
 function fail(code, message, details = {}) {
   const error = new Error(message);
@@ -113,27 +175,36 @@ function sourceRef(envelope, stream, defaults = {}) {
 function normalizeManifestMember(unitKey, value) {
   requireRecord(value, `matches.roster[${unitKey}]`);
   const raw = isRecord(value.raw) ? value.raw : {};
-  const loadout = isRecord(value.loadout) ? value.loadout : {};
+  const loadoutContainer = inspectManifestLoadoutContainer(value, unitKey);
+  const loadout = loadoutContainer.value;
   const sideFromKey = String(unitKey).split(':')[0];
   const side = value.side ?? sideFromKey;
-  const mapLoadout = mapping => {
-    const out = {};
-    for (const [destination, sourceField] of Object.entries(mapping)) {
-      if (Object.prototype.hasOwnProperty.call(loadout, sourceField) && loadout[sourceField] != null) {
-        out[destination] = loadout[sourceField];
-      }
+  const loadoutProjection = { attack: {}, defense: {} };
+  const loadoutFieldStates = { attack: {}, defense: {}, criticalChance: null };
+  let presentFieldCount = 0;
+  let validNumericFieldCount = 0;
+  let invalidFieldCount = 0;
+  for (const { group, property, sourceField } of LOADOUT_FIELD_SPECS) {
+    const field = inspectManifestLoadoutField(
+      loadout, loadoutContainer.state, sourceField, unitKey
+    );
+    if (field.present) presentFieldCount += 1;
+    const valid = field.state === 'numeric_zero' || field.state === 'numeric_nonzero';
+    if (valid) {
+      validNumericFieldCount += 1;
+      if (group === 'criticalChance') loadoutProjection.criticalChance = field.value;
+      else loadoutProjection[group][property] = field.value;
+    } else if (field.present) {
+      invalidFieldCount += 1;
     }
-    return out;
-  };
-  const loadoutProjection = {
-    attack: mapLoadout(LOADOUT_FIELDS.attack),
-    defense: mapLoadout(LOADOUT_FIELDS.defense),
-    criticalChance: Object.prototype.hasOwnProperty.call(loadout, LOADOUT_FIELDS.criticalChance)
-      ? loadout[LOADOUT_FIELDS.criticalChance] : undefined
-  };
-  const loadoutFieldCount = Object.keys(loadoutProjection.attack).length
-    + Object.keys(loadoutProjection.defense).length
-    + (loadoutProjection.criticalChance === undefined ? 0 : 1);
+    const state = {
+      state: field.state,
+      sourceField,
+      sourcePath: field.sourcePath
+    };
+    if (group === 'criticalChance') loadoutFieldStates.criticalChance = state;
+    else loadoutFieldStates[group][property] = state;
+  }
   const expectedLoadoutFieldCount = 7;
   return {
     unitKey: String(unitKey),
@@ -147,20 +218,59 @@ function normalizeManifestMember(unitKey, value) {
     advancedClassNameAtCapture: raw.advanced_class_name ?? null,
     advancedClassSlugAtCapture: raw.advanced_class_slug ?? null,
     advancedResourceNameAtCapture: raw.advanced_resource_name ?? null,
-    loadout: loadoutFieldCount ? loadoutProjection : null,
+    loadout: validNumericFieldCount ? loadoutProjection : null,
+    loadoutFieldStates,
     loadoutCoverage: {
-      observedFieldCount: loadoutFieldCount,
+      containerState: loadoutContainer.state,
+      // observedFieldCount counts finite numeric projected channels; presentFieldCount
+      // separately records all own non-missing observations.
+      observedFieldCount: validNumericFieldCount,
+      validNumericFieldCount,
+      presentFieldCount,
+      invalidFieldCount,
       expectedFieldCount: expectedLoadoutFieldCount,
-      complete: loadoutFieldCount === expectedLoadoutFieldCount,
+      complete: validNumericFieldCount === expectedLoadoutFieldCount,
+      fieldStates: loadoutFieldStates,
       provenance: 'matches.d.roster[unitKey].loadout',
       timestampStatus: 'no_field_specific_observation_timestamp'
     }
   };
 }
 
+function normalizeManifestObserverContext(data) {
+  const hasRawSide = data.mySide !== null && data.mySide !== undefined;
+  const hasRawKey = data.myKey !== null && data.myKey !== undefined;
+  const side = data.mySide === 'ally' || data.mySide === 'enemy' ? data.mySide : null;
+  const key = typeof data.myKey === 'string' && data.myKey.trim()
+    ? data.myKey : null;
+  const separator = key == null ? -1 : key.indexOf(':');
+  const keyPrefix = separator > 0 ? key.slice(0, separator) : null;
+  const keySuffix = separator > 0 ? key.slice(separator + 1) : '';
+  const coherent = side !== null && key !== null
+    && keyPrefix === side && keySuffix.trim() !== '';
+
+  let perspectiveStatus;
+  if (coherent) perspectiveStatus = 'manifest_observer_mapping_present';
+  else if (!hasRawSide && !hasRawKey) perspectiveStatus = 'manifest_observer_mapping_unresolved';
+  else if (!hasRawSide || !hasRawKey) perspectiveStatus = 'manifest_observer_mapping_incomplete';
+  else perspectiveStatus = 'manifest_observer_mapping_invalid';
+
+  let sideLabelsSemantics = 'ally_enemy_labels_are_capture_labels_not_proven_observer_relative';
+  if (coherent) {
+    sideLabelsSemantics = 'manifest_mySide_identifies_observer_side_for_this_capture_context';
+  } else if (side !== null && key !== null && keyPrefix !== side) {
+    sideLabelsSemantics = 'observer_side_key_prefix_mismatch';
+  } else if (perspectiveStatus !== 'manifest_observer_mapping_unresolved') {
+    sideLabelsSemantics = 'observer_mapping_not_established';
+  }
+
+  return { mySide: side, myKey: key, perspectiveStatus, sideLabelsSemantics };
+}
+
 function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {}) {
   const data = envelopeParts(envelope, 'matches');
   const matchId = requireId(data.matchId, 'matches.d.matchId');
+  const observerContext = normalizeManifestObserverContext(data);
   const roster = requireRecord(data.roster, 'matches.d.roster');
   const members = Object.entries(roster).map(([key, value]) => normalizeManifestMember(key, value));
   const sides = {
@@ -172,8 +282,8 @@ function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {
     sessionId: data.sessionId == null ? null : String(data.sessionId),
     mode: data.mode == null ? null : String(data.mode),
     matchFirstSeenAtMs: optionalNumber(data.firstSeen),
-    mySide: data.mySide ?? null,
-    myKey: data.myKey == null ? null : String(data.myKey),
+    mySide: observerContext.mySide,
+    myKey: observerContext.myKey,
     roster: members,
     sides,
     skillManifest: Array.isArray(data.skills) ? data.skills : null,
@@ -184,22 +294,13 @@ function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {
     provenance: sourceRef(envelope, 'matches', {
       archiveMember,
       sessionId: data.sessionId,
-      observerSide: data.mySide,
-      observerKey: data.myKey,
-      observerPerspectiveStatus: data.mySide != null && data.myKey != null
-        ? 'manifest_observer_mapping_present'
-        : 'manifest_observer_mapping_unresolved'
+      observerSide: observerContext.mySide,
+      observerKey: observerContext.myKey,
+      observerPerspectiveStatus: observerContext.perspectiveStatus
     }),
     observerContext: {
       sessionId: data.sessionId == null ? null : String(data.sessionId),
-      mySide: data.mySide ?? null,
-      myKey: data.myKey == null ? null : String(data.myKey),
-      perspectiveStatus: data.mySide != null && data.myKey != null
-        ? 'manifest_observer_mapping_present'
-        : 'manifest_observer_mapping_unresolved',
-      sideLabelsSemantics: data.mySide != null
-        ? 'manifest_mySide_identifies_observer_side_for_this_capture_context'
-        : 'ally_enemy_labels_are_capture_labels_not_proven_observer_relative'
+      ...observerContext
     },
     semantics: {
       rosterBuilds: 'present_in_match_manifest_but_field_specific_capture_time_is_not_recorded',

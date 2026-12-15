@@ -189,7 +189,9 @@ function chooseMechanicsMove(input = {}) {
   return {
     ...result,
     rankedActions,
-    chosenAction: rankedActions[0].action
+    // A candidate with unknown effect magnitude remains in the legal set but
+    // prevents a globally sound recommendation until its outcome is modeled.
+    chosenAction: result.chosenAction == null ? null : rankedActions[0].action
   };
 }
 function withPolicySelector(options = {}) {
