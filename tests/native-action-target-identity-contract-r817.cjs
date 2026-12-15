@@ -321,6 +321,19 @@ function assertCode(callback, code, label) {
   assert.equal(getterCalls, 0, 'coverage array getters must not execute');
 }
 
+// Sparse huge-length arrays reject from descriptor count without constructing
+// a length-sized expected-key array or iterating absent indexes.
+{
+  const fixture = baseRoster();
+  const sparse = new Array(2_000_000_000);
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetIds: sparse },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_TARGET_SPEC_ID_INVALID',
+  'sparse attacker-controlled targetIds length must fail before allocation');
+}
+
 // Every roster partition identity is validated before any String conversion:
 // evaluated, eligible and excluded IDs all reject objects and boxed values.
 for (const [field, value] of [
