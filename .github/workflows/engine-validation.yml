@@ -149,3 +149,16 @@ jobs:
             exit 1
           fi
           test ! -e dist/veyra-player-userscript-r508.js
+
+      - name: Upload exact generated source/build provenance
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-generated-build-provenance-${{ github.sha }}
+          path: |
+            build/module-registry.json
+            SHA256SUMS_SOURCE.txt
+            build/SHA256SUMS_DIST.txt
+            work/CURRENT_ENGINE.json
+          if-no-files-found: error
+          retention-days: 30
