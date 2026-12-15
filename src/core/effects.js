@@ -333,16 +333,70 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
       'Aegis Intervention options must be an object with an optional own boolean ignoreRecipientShield flag');
   }
-  const recipientShieldFlag = Object.getOwnPropertyDescriptor(options, 'ignoreRecipientShield');
-  const overkillPolicyDescriptor = Object.getOwnPropertyDescriptor(options, 'overkillPolicy');
-  if (!overkillPolicyDescriptor && 'overkillPolicy' in options) {
-    reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
-      'overkillPolicy must be an own data property when supplied');
+  // Options may originate in a caller-owned simulator boundary. Never use
+  // property [[Get]] / [[HasProperty]] while validating them: both operations
+  // can execute arbitrary Proxy traps. Own values and inherited presence are
+  // resolved from descriptors only, with a bounded, cycle-safe prototype walk.
+  function hasInheritedOption(field, code, label) {
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(options);
+    } catch (_reflectionError) {
+      reject(code, label + ' prototype chain could not be inspected');
+    }
+    const visited = new Set([options]);
+    const maxPrototypeDepth = 64;
+    let prototypeDepth = 0;
+    while (prototype !== null) {
+      if (visited.has(prototype) || prototypeDepth >= maxPrototypeDepth) {
+        reject(code, label + ' prototype chain is cyclic or exceeds the inspection bound');
+      }
+      visited.add(prototype);
+      prototypeDepth += 1;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        reject(code, label + ' inherited descriptor could not be inspected');
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        reject(code, label + ' prototype chain could not be inspected');
+      }
+    }
+    return false;
   }
-  if (overkillPolicyDescriptor && !Object.prototype.hasOwnProperty.call(overkillPolicyDescriptor, 'value')) {
-    reject('STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
-      'overkillPolicy must be an own data property when supplied');
+  function readOwnOptionDescriptor(field, code, label) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      reject(code, label + ' own descriptor could not be inspected');
+    }
+    if (!descriptor) {
+      if (hasInheritedOption(field, code, label)) {
+        reject(code, label + ' must be an own data property when supplied');
+      }
+      return null;
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      reject(code, label + ' must be an own data property when supplied');
+    }
+    return descriptor;
   }
+
+  const recipientShieldFlag = readOwnOptionDescriptor(
+    'ignoreRecipientShield', 'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'ignoreRecipientShield');
+  if (recipientShieldFlag && typeof recipientShieldFlag.value !== 'boolean') {
+    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+      'ignoreRecipientShield must be an own boolean option when supplied');
+  }
+  const overkillPolicyDescriptor = readOwnOptionDescriptor(
+    'overkillPolicy', 'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+    'overkillPolicy');
   const overkillPolicy = overkillPolicyDescriptor ? overkillPolicyDescriptor.value : null;
   if (overkillPolicy !== null
       && !['cap_at_each_participant_hp', 'redistribute_overflow_to_other_participant'].includes(overkillPolicy)) {
@@ -350,17 +404,11 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
       'overkillPolicy must be null, cap_at_each_participant_hp or redistribute_overflow_to_other_participant',
       { overkillPolicy });
   }
-  if (!recipientShieldFlag && 'ignoreRecipientShield' in options) {
-    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
-      'ignoreRecipientShield must be an own boolean option; inherited bypass flags are not accepted');
-  }
-  if (recipientShieldFlag && (!Object.prototype.hasOwnProperty.call(recipientShieldFlag, 'value')
-      || typeof recipientShieldFlag.value !== 'boolean')) {
-    reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
-      'ignoreRecipientShield must be an own boolean option when supplied');
-  }
+  const sourceDescriptor = readOwnOptionDescriptor(
+    'source', 'STRATEGY_AEGIS_REDIRECT_SOURCE_INVALID', 'source');
+  const source = sourceDescriptor && sourceDescriptor.value !== undefined
+    ? sourceDescriptor.value : 'Aegis Intervention';
   const ignoreRecipientShield = recipientShieldFlag ? recipientShieldFlag.value : false;
-  const { source = 'Aegis Intervention' } = options;
 
   for (const [label, unit] of [['recipient', recipient], ['protector', protector]]) {
     assertRealCombatantTarget(unit, `Aegis Intervention ${label}`);
