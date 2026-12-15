@@ -331,6 +331,16 @@ assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382AccessorInput),
   'an accessor-backed stun counter must remain unknown and must not override the configured target rule');
 assert.equal(r382AccessorGetterCalls, 0,
   'R382 must inspect the own data descriptor without invoking an accessor-backed stun getter');
+const r382InheritedInput = structuredClone(r382Input);
+const r382InheritedTarget = r382InheritedInput.observation.units.find(unit => unit.ref === 'opponent:2');
+Object.setPrototypeOf(r382InheritedTarget.public, { stunTurns: 3 });
+assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382InheritedInput), 'candidate:0',
+  'an inherited stun counter must remain unknown and must not activate the R382 preference');
+const r382FractionalStatusInput = structuredClone(r382Input);
+const r382FractionalTarget = r382FractionalStatusInput.observation.units.find(unit => unit.ref === 'opponent:2');
+r382FractionalTarget.public.stunTurns = 1.5;
+assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382FractionalStatusInput), 'candidate:0',
+  'a fractional stun counter must remain unknown and must not activate the R382 preference');
 assert.throws(() => Ensemble.createR382StunFocusPolicyDescriptor({
   id: 'r824-r382-invalid-override',
   configuration: { stunAwareTargetPreference: false }
