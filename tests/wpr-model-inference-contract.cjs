@@ -1505,6 +1505,31 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
 'v1.10 private-domain unknown rows cannot be promoted to WPR decision eligibility');
 
+const v110ForgedActorSkillEligibility = structuredClone(teammateV19BeliefProjection);
+v110ForgedActorSkillEligibility.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
+v110ForgedActorSkillEligibility.worldObservations[0].features.push({
+  field: 'actor_skill.0.descriptor.rate',
+  value: 0.75,
+  knownness: 'observed_numeric_positive',
+  evidenceClass: 'observed_context',
+  temporalScope: 'current_same_response_actor_inventory',
+  decisionEligible: true,
+  sourcePath: 'me.skills[0].rate',
+  evidenceRef: 'live-response:match-1:me.skills@last_log_id:20',
+  serverActionAcceptance: 'not_established_by_skill_descriptor'
+});
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110ForgedActorSkillEligibility,
+  modelBundles: [
+    { id: 'forged-actor-skill-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'forged-actor-skill-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'the v1.10 actor_skill namespace cannot be caller-promoted into WPR decision eligibility');
+
 
 // Unknown intermediate/forward schemas stay closed until explicitly reviewed.
 const unsupportedBeliefProjection = {
