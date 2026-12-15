@@ -1426,6 +1426,23 @@ function observedSkillEventKnownnessForDigest(rows) {
   }));
 }
 
+function historicalManifestLoadoutKnownnessForDigest(evidence) {
+  if (!isRecord(evidence)) return { status: 'not_observed_in_historical_manifest_context' };
+  return {
+    schema: evidence.schema,
+    evidenceClass: evidence.evidenceClass,
+    temporalScope: evidence.temporalScope,
+    sourceAuthentication: evidence.sourceAuthentication,
+    decisionEligible: evidence.decisionEligible,
+    fields: Object.fromEntries(Object.entries(evidence.fields || {}).map(([field, item]) => [field, {
+      knownness: item.knownness,
+      valueKnownness: item.value === null ? 'explicit_unknown_null' : 'historical_numeric_value',
+      sourceField: item.sourceField,
+      sourcePath: item.sourcePath
+    }]))
+  };
+}
+
 function validateObservationBatch(batch, matchId) {
   if (!isRecord(batch) || batch.schemaVersion !== '1.3.0'
       || batch.source !== SOURCE
@@ -3680,6 +3697,7 @@ function buildOpponentRuntimeStateBelief({
   decisionCursor,
   currentViewerBinding,
   observationBatch,
+  historicalManifestLoadoutLedger = null,
   decisionPointIdentity = null,
   eventCursorBindings = null,
   providerSourceSha256,
@@ -3831,6 +3849,24 @@ function buildOpponentRuntimeStateBelief({
       throw new TypeError('normalizer-owned R244 actorId must match the R246 roster slot');
     }
   }
+  const historicalManifestLoadoutJoin = normalizeHistoricalManifestLoadoutLedger(
+    historicalManifestLoadoutLedger,
+    {
+      matchId,
+      currentViewerIdentity: viewer.identity,
+      currentViewerSide: viewerSide,
+      rosterUnits,
+      currentViewerBindingVerified
+    });
+  const historicalManifestLoadoutForActor = identity =>
+    historicalManifestLoadoutJoin.actors[identity.ref] || null;
+  const historicalManifestLoadoutJoinSummary = {
+    status: historicalManifestLoadoutJoin.status,
+    matchId: historicalManifestLoadoutJoin.matchId,
+    observerRef: historicalManifestLoadoutJoin.observerRef,
+    matchedActorCount: historicalManifestLoadoutJoin.matchedActorCount,
+    evidenceRevision: historicalManifestLoadoutJoin.evidenceRevision || null
+  };
   const actorSkillInventoryObservation = currentViewerBindingVerified
     ? gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState) : null;
   const effectMemberObservationSnapshot = currentViewerBindingVerified
@@ -3853,7 +3889,8 @@ function buildOpponentRuntimeStateBelief({
     batchCursor,
     rosterByKey,
     effectMemberObservationSnapshot,
-    actorSkillInventory
+    actorSkillInventory,
+    historicalManifestLoadoutEvidence: historicalManifestLoadoutForActor(viewer.identity)
   });
   controlledActor.currentViewerBindingVerified = currentViewerBindingVerified;
   const teammates = rosterUnits
@@ -3867,7 +3904,8 @@ function buildOpponentRuntimeStateBelief({
       observationBatch,
       batchCursor,
       rosterByKey,
-      effectMemberObservationSnapshot
+      effectMemberObservationSnapshot,
+      historicalManifestLoadoutEvidence: historicalManifestLoadoutForActor(identity)
     }));
   const opponents = rosterUnits
     .filter(row => row.identity.side !== viewerSide)
@@ -3880,7 +3918,8 @@ function buildOpponentRuntimeStateBelief({
       observationBatch,
       batchCursor,
       rosterByKey,
-      effectMemberObservationSnapshot
+      effectMemberObservationSnapshot,
+      historicalManifestLoadoutEvidence: historicalManifestLoadoutForActor(identity)
     }));
 
   const providerIdentity = {
@@ -3898,11 +3937,14 @@ function buildOpponentRuntimeStateBelief({
     decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     responseCursor: batchCursor,
+    historicalManifestLoadoutJoin: historicalManifestLoadoutJoinSummary,
     controlledActor: currentViewerBindingVerified ? {
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
       currentViewerBindingVerified,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
+      historicalManifestLoadoutEvidence: controlledActor.historicalManifestLoadoutEvidence,
+      historicalManifestLoadoutEvidenceRevision: controlledActor.historicalManifestLoadoutEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
       statusObservations: controlledActor.statusObservations,
       effectMemberObservations: controlledActor.effectMemberObservations,
@@ -3957,7 +3999,8 @@ function buildOpponentRuntimeStateBelief({
         supportEventEvidenceRevision: runtimeStateByRef.get(identity.ref)?.supportEventEvidenceRevision || null,
         supportEventObservations: runtimeStateByRef.get(identity.ref)?.supportEventObservations || [],
         observedSkillEventEvidenceRevision: runtimeStateByRef.get(identity.ref)?.observedSkillEventEvidenceRevision || null,
-        observedSkillEvents: runtimeStateByRef.get(identity.ref)?.observedSkillEvents || []
+        observedSkillEvents: runtimeStateByRef.get(identity.ref)?.observedSkillEvents || [],
+        historicalManifestLoadoutEvidence: runtimeStateByRef.get(identity.ref)?.historicalManifestLoadoutEvidence || null
       };
     }),
     teammates: currentViewerBindingVerified ? teammates.map(unit => ({
@@ -3973,6 +4016,8 @@ function buildOpponentRuntimeStateBelief({
       supportEventObservations: unit.supportEventObservations,
       observedSkillEventEvidenceRevision: unit.observedSkillEventEvidenceRevision,
       observedSkillEvents: unit.observedSkillEvents,
+      historicalManifestLoadoutEvidence: unit.historicalManifestLoadoutEvidence,
+      historicalManifestLoadoutEvidenceRevision: unit.historicalManifestLoadoutEvidenceRevision,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -3995,6 +4040,8 @@ function buildOpponentRuntimeStateBelief({
       supportEventObservations: unit.supportEventObservations,
       observedSkillEventEvidenceRevision: unit.observedSkillEventEvidenceRevision,
       observedSkillEvents: unit.observedSkillEvents,
+      historicalManifestLoadoutEvidence: unit.historicalManifestLoadoutEvidence,
+      historicalManifestLoadoutEvidenceRevision: unit.historicalManifestLoadoutEvidenceRevision,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -4115,6 +4162,7 @@ function buildOpponentRuntimeStateBelief({
           decisionCursor: callerAssertedDecisionCursor,
           decisionPointIdentity: normalizedCallerDecisionPointIdentity
         },
+    historicalManifestLoadoutJoin: historicalManifestLoadoutJoinSummary,
     sourceEvidence: {
       source: SOURCE,
       responseRef: 'live-response:' + String(matchId) + ':logs:'
@@ -4153,6 +4201,10 @@ function buildOpponentRuntimeStateBelief({
         .reduce((sum, unit) => sum + unit.supportEventObservations.length, 0),
       observedSkillEventParticipantCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.observedSkillEvents.length, 0),
+      historicalManifestLoadoutActorCount: [controlledActor, ...teammates, ...opponents]
+        .filter(unit => isRecord(unit.historicalManifestLoadoutEvidence)).length,
+      historicalManifestLoadoutOpponentCount: opponents
+        .filter(unit => isRecord(unit.historicalManifestLoadoutEvidence)).length,
       unobservedPrivateDimensionsPerOpponent: currentViewerBindingVerified ? PRIVATE_UNOBSERVED_DIMENSIONS.length : 0,
       worldCount: worldCoverage.worlds.length,
       theoreticalWorldCount: worldCoverage.theoreticalCount,
