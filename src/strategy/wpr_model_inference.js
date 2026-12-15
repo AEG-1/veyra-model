@@ -2134,7 +2134,6 @@ module.exports = Object.freeze({
   finiteVector,
   evaluateCandidateContinuation: evaluateCandidateContinuationWithReceiptValidator,
   createCandidateContinuationWprEvaluator,
-  isValidatedCandidateContinuationForecast,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
   evaluateWprConditionalWorldMatrix,
