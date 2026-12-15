@@ -143,12 +143,23 @@ for (const accessorField of ['effect', 'chance']) {
           : field === 'chance' ? 0.3 : 'unregistered_passive_effect';
       }
     });
-    assert.throws(() => resolveDeterministicAttackPreview({
-      attacker, defender, skill: { name: 'Slash' }, procConfig: [proc],
-      combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
-    }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === field,
-    'deterministic preview must reject accessor-backed ' + field + ' before classification');
+    let draws = 0;
+    const originalNext = RuntimeRandomStream.prototype.next;
+    RuntimeRandomStream.prototype.next = function countedPreviewAccessorNext() {
+      draws += 1;
+      return originalNext.call(this);
+    };
+    try {
+      assert.throws(() => resolveDeterministicAttackPreview({
+        attacker, defender, skill: { name: 'Slash' }, procConfig: [proc],
+        combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
+      }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === field,
+      'deterministic preview must reject accessor-backed ' + field + ' before classification');
+    } finally {
+      RuntimeRandomStream.prototype.next = originalNext;
+    }
     assert.equal(getterCalls, 0, field + ' getter must not execute in deterministic preview');
+    assert.equal(draws, 0, field + ' accessor rejection must precede deterministic preview RNG draws');
     assert.deepEqual([attacker, defender], before,
       field + ' accessor rejection must precede all deterministic preview mutation');
   }
