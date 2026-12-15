@@ -2152,9 +2152,14 @@ function validateStrategicR824CandidateSetBindingEnvelope(envelope, {
         }
       }
     }
+    ReceiptVerifier.assertSimulatorCreatedCandidateSetBindingReceipt(receipt);
     return expectedBinding;
   } catch (error) {
-    if (error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH') throw error;
+    if (error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH'
+        || error?.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED'
+        || error?.code === 'R824_CANDIDATE_SET_BINDING_INTEGRITY_FAILURE') {
+      throw error;
+    }
     failStrategicR824CandidateSetBinding(String(error?.message || error));
   }
 }

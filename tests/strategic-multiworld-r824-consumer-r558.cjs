@@ -1377,6 +1377,46 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
 }), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
 'tampering with an ordered candidate-row binding is rejected even when the outer receipt is re-sealed');
 
+// A caller can recompute every public hash in a copied sidecar, so the digest
+// chain alone is not producer authentication. Even after re-sealing the cell,
+// row and outer receipt hashes, the loaded R824 module's same-process capability
+// must reject the cloned receipt before altered utility can reach ranking.
+const fullyResealedCandidateSetEnvelope = structuredClone(pageOneEnvelope);
+const forgedCell = fullyResealedCandidateSetEnvelope.output.evaluation.worldCells[0];
+const forgedOutcome = forgedCell.candidateOutcomes[0];
+forgedOutcome.utility = forgedOutcome.utility >= 0.5
+  ? forgedOutcome.utility - 0.125 : forgedOutcome.utility + 0.125;
+const forgedReceipt = fullyResealedCandidateSetEnvelope.receipt;
+forgedReceipt.cells = fullyResealedCandidateSetEnvelope.output.evaluation.worldCells.map(cell => ({
+  worldId: cell.worldId,
+  opponentPolicyIdentity: cell.opponentPolicyIdentity,
+  cellSha256: runner.hashJson(cell),
+  candidateSetBindingSha256: forgedReceipt.candidateSetBinding.bindingSha256,
+  candidateRows: cell.candidateOutcomes.map((row, candidateIndex) => ({
+    candidateIndex,
+    candidateHandle: row.candidateHandle,
+    candidateExecutionIdentitySha256:
+      forgedReceipt.candidateSetBinding.orderedCandidateExecutionIdentitySha256s[candidateIndex],
+    candidateOutcomeSha256: runner.hashJson(row)
+  }))
+}));
+const forgedReceiptPayload = {
+  schema: forgedReceipt.schema,
+  evaluationSchema: forgedReceipt.evaluationSchema,
+  decisionPointSha256: forgedReceipt.decisionPointSha256,
+  candidateSetBinding: forgedReceipt.candidateSetBinding,
+  cells: forgedReceipt.cells
+};
+forgedReceipt.envelopeSha256 = runner.hashJson(forgedReceiptPayload);
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: fullyResealedCandidateSetEnvelope
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
+'fully recomputed public sidecar hashes cannot authenticate a caller-modified producer receipt');
+
 assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(pageOneEnvelope, {
   verifiedRootLegalActions: rootCandidates.slice().reverse(),
   decisionPointIdentity: producerDecisionPointIdentity
@@ -1708,14 +1748,18 @@ function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
   rootActions = rootCandidates, expectedCodes = ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
     'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']) {
   const candidateSetBindingEnvelope = bindCandidateRowsForConsumerTest(evaluation, diagnostics);
+  const acceptedCodes = new Set([
+    ...expectedCodes,
+    'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED'
+  ]);
   assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation,
     producerDiagnostics: diagnostics,
     decisionPointIdentity,
     verifiedRootActions: rootActions,
     candidateSetBindingEnvelopes: [candidateSetBindingEnvelope]
-  }), error => expectedCodes.includes(error.code),
-  'v3 consumer must reject copied, mismatched or incomplete producer receipts after validating candidate-row/cell binding');
+  }), error => acceptedCodes.has(error.code),
+  'v3 consumer must reject copied, mismatched or incomplete producer receipts before they can affect candidate utilities');
 }
 
 const originalReceiptEntry = issuedEntries[0];

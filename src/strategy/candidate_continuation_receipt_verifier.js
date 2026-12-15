@@ -188,5 +188,9 @@ function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
 module.exports = Object.freeze({
   isSimulatorCreatedContinuationReceipt: ReceiptCapability.isSimulatorCreatedContinuationReceipt,
   assertSimulatorCreatedContinuationReceipt: ReceiptCapability.assertSimulatorCreatedContinuationReceipt,
+  isSimulatorCreatedCandidateSetBindingReceipt:
+    ReceiptCapability.isSimulatorCreatedCandidateSetBindingReceipt,
+  assertSimulatorCreatedCandidateSetBindingReceipt:
+    ReceiptCapability.assertSimulatorCreatedCandidateSetBindingReceipt,
   validateSimulatorCreatedContinuationReceipt
 });

@@ -79,8 +79,67 @@ function assertSimulatorCreatedContinuationReceipt(receipt) {
   return issuedSha256;
 }
 
+const ISSUED_CANDIDATE_SET_BINDING_RECEIPTS = new WeakMap();
+let candidateSetBindingReceiptIssuerClaimed = false;
+
+function createCandidateSetBindingReceiptIssuer() {
+  if (candidateSetBindingReceiptIssuerClaimed) {
+    throw continuationReceiptCapabilityError(
+      'R824_CANDIDATE_SET_BINDING_RECEIPT_ISSUER_ALREADY_CLAIMED',
+      'the R824 candidate-set binding receipt issuer has already been claimed'
+    );
+  }
+  candidateSetBindingReceiptIssuerClaimed = true;
+  return Object.freeze({
+    register(receipt) {
+      if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)
+          || !Object.isFrozen(receipt)) {
+        throw continuationReceiptCapabilityError(
+          'R824_CANDIDATE_SET_BINDING_RECEIPT_ISSUER_INPUT_INVALID',
+          'only a frozen R824 candidate-set binding receipt may be registered'
+        );
+      }
+      if (ISSUED_CANDIDATE_SET_BINDING_RECEIPTS.has(receipt)) {
+        throw continuationReceiptCapabilityError(
+          'R824_CANDIDATE_SET_BINDING_RECEIPT_ALREADY_ISSUED',
+          'an R824 candidate-set binding receipt object may be registered only once'
+        );
+      }
+      const receiptSha256 = sha256Hex(receipt);
+      ISSUED_CANDIDATE_SET_BINDING_RECEIPTS.set(receipt, receiptSha256);
+      return receipt;
+    }
+  });
+}
+
+function isSimulatorCreatedCandidateSetBindingReceipt(receipt) {
+  return Boolean(receipt && typeof receipt === 'object'
+    && ISSUED_CANDIDATE_SET_BINDING_RECEIPTS.has(receipt));
+}
+
+function assertSimulatorCreatedCandidateSetBindingReceipt(receipt) {
+  const issuedSha256 = receipt && typeof receipt === 'object'
+    ? ISSUED_CANDIDATE_SET_BINDING_RECEIPTS.get(receipt) : null;
+  if (!issuedSha256) {
+    throw continuationReceiptCapabilityError(
+      'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
+      'candidate-set binding receipt was not issued by the loaded R824 simulator module'
+    );
+  }
+  if (sha256Hex(receipt) !== issuedSha256) {
+    throw continuationReceiptCapabilityError(
+      'R824_CANDIDATE_SET_BINDING_INTEGRITY_FAILURE',
+      'simulator-created candidate-set binding receipt changed after issuance'
+    );
+  }
+  return issuedSha256;
+}
+
 module.exports = Object.freeze({
   createCandidateContinuationReceiptIssuer,
   isSimulatorCreatedContinuationReceipt,
-  assertSimulatorCreatedContinuationReceipt
+  assertSimulatorCreatedContinuationReceipt,
+  createCandidateSetBindingReceiptIssuer,
+  isSimulatorCreatedCandidateSetBindingReceipt,
+  assertSimulatorCreatedCandidateSetBindingReceipt
 });

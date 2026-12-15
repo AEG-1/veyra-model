@@ -3,6 +3,8 @@ const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
 const ContinuationReceiptCapability = __require('src/strategy/candidate_continuation_receipt_capability.js');
 const ContinuationReceiptVerifier = __require('src/strategy/candidate_continuation_receipt_verifier.js');
 const continuationReceiptIssuer = ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer();
+const candidateSetBindingReceiptIssuer =
+  ContinuationReceiptCapability.createCandidateSetBindingReceiptIssuer();
 const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
@@ -210,6 +212,7 @@ function runOpponentPolicyEnsembleWithCandidateSetBinding(options = {}) {
     options.verifiedRootLegalActions,
     options.decisionPointIdentity
   );
+  candidateSetBindingReceiptIssuer.register(receipt);
   return Object.freeze({
     schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
     output,
