@@ -278,7 +278,12 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(actual.draws, 0, 'safe array descriptor snapshot must consume no RNG draws');
   assert.deepEqual(actual.combatants, baseline.combatants,
     'a hostile array length get trap must not mutate participants');
+  assert.deepEqual(actual.result, baseline.result,
+    'a hostile array length get trap must preserve the direct Engine result');
 
+  const previewBaseline = runProcProxyDeterministicPreview(
+    () => [], 'preview-proc-array-proxy-length-get'
+  );
   const previewCounters = { get: 0, lengthDescriptorReads: 0 };
   const preview = runProcProxyDeterministicPreview((attacker, defender) => new Proxy([], {
     get(target, property, receiver) {
@@ -300,6 +305,8 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(previewCounters.lengthDescriptorReads, 1,
     'deterministic preview must consume the single captured length descriptor');
   assert.equal(preview.draws, 0);
+  assert.deepEqual(preview.preview.result, previewBaseline.preview.result,
+    'a hostile array length get trap must preserve the deterministic preview result');
   assert.ok(preview.preview,
     'deterministic preview must complete from the descriptor-only array snapshot');
 }
