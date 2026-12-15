@@ -2266,6 +2266,30 @@ function createNativeLegalActionProvider({
               && envelope.healMultiplier > 0)) unresolvedInputs.push('healMultiplier');
           if (envelope.healMultiplierComplete !== true) unresolvedInputs.push('healMultiplierComplete');
           if (envelope.healMultiplierStage !== 'pre_poison') unresolvedInputs.push('healMultiplierStage');
+          // The multiplier is not a usable event-time observation without its
+          // own nonblank source evidence. Inspect descriptors only: a custom
+          // envelope accessor or Proxy reflection failure is treated as
+          // missing evidence, never executed as caller code.
+          let healMultiplierEvidenceDescriptor = null;
+          try {
+            const evidenceContainerDescriptor = Object.getOwnPropertyDescriptor(envelope, 'evidence');
+            const evidenceContainer = evidenceContainerDescriptor
+              && Object.prototype.hasOwnProperty.call(evidenceContainerDescriptor, 'value')
+              ? evidenceContainerDescriptor.value : null;
+            if (evidenceContainer && typeof evidenceContainer === 'object' && !Array.isArray(evidenceContainer)) {
+              healMultiplierEvidenceDescriptor = Object.getOwnPropertyDescriptor(
+                evidenceContainer, 'healMultiplier'
+              );
+            }
+          } catch (_reflectionError) {
+            healMultiplierEvidenceDescriptor = null;
+          }
+          if (!healMultiplierEvidenceDescriptor
+              || !Object.prototype.hasOwnProperty.call(healMultiplierEvidenceDescriptor, 'value')
+              || typeof healMultiplierEvidenceDescriptor.value !== 'string'
+              || !healMultiplierEvidenceDescriptor.value.trim()) {
+            unresolvedInputs.push('healMultiplierSourceEvidence');
+          }
 
           if (envelope.outcomeStatus === 'unresolved') {
             const outcomeInputs = envelope.outcomeUnresolvedInputs;
