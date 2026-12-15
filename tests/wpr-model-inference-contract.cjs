@@ -1183,10 +1183,30 @@ const beliefProjection = {
 // R558 decision-point and world-observation contract is also present. This is
 // a synthetic adapter-boundary test, not evidence that the live producer has
 // authenticated a decision cursor or is currently WPR-ready.
-const teammateV19BeliefProjection = {
-  ...beliefProjection,
-  schema: 'veyra.opponent_runtime_state_features.v1.9.0'
-};
+const teammateV19BeliefProjection = structuredClone(beliefProjection);
+teammateV19BeliefProjection.schema = 'veyra.opponent_runtime_state_features.v1.9.0';
+const v19TeammateCombatStatFields = [
+  'attack_core', 'attack_core_base', 'attack_core_effective',
+  'equipment_attack', 'equipment_attack_base',
+  'defense_core', 'defense_core_base', 'defense_core_effective',
+  'equipment_defense', 'equipment_defense_base',
+  'pet_attack', 'pet_attack_raw_total', 'pet_attack_contribution',
+  'pet_defense', 'pet_defense_raw_total', 'pet_defense_contribution'
+];
+teammateV19BeliefProjection.worldObservations[0].features.push(
+  ...v19TeammateCombatStatFields.map(field => ({
+    actorRef: 'ally:2',
+    actorRole: 'teammate',
+    field: 'observed_combat_stat.' + field,
+    value: 10,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_roster',
+    sourcePath: 'teams.ally.players_by_num.2.' + field,
+    decisionEligible: false
+  }))
+);
+const ineligibleProviderRowsBeforeV19 = decisionIneligibleFeatureRowsDeliveredToProvider;
 const teammateV19ProjectedMatrix = inference.evaluateWprBeliefProjection({
   featureProjection: teammateV19BeliefProjection,
   modelBundles: [
@@ -1211,6 +1231,9 @@ assert.equal(teammateV19ProjectedMatrix.worldPolicyGridComplete, true);
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.eventCursorBindingsAccepted, false);
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsIncludedInPredictions, false);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 16);
+assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - ineligibleProviderRowsBeforeV19, 0,
+  'the 16 v1.9 teammate direct-stat rows remain diagnostic and never reach the R419 feature provider');
 assert.equal(teammateV19ProjectedMatrix.qualification,
   'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
 
