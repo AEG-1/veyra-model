@@ -917,9 +917,9 @@ function decisionBoundInventoryContext(fixture, skillNames) {
 }
 
 // A Proxy may return a valid complete descriptor and mutate another backing
-// field before Object.getOwnPropertyDescriptors asks for it. The result graph
-// must still be rejected rather than mixing a pre-mutation completeness flag
-// with a post-mutation candidate list.
+// field before the later per-field descriptor lookup. The whole Proxy-backed
+// graph must still be rejected rather than accepting a mixed pre/post-mutation
+// snapshot of completeness and candidate targets.
 {
   const fixture = baseRoster();
   let descriptorTrapCalls = 0;
