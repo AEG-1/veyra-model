@@ -865,22 +865,6 @@ function effectEventKnownnessForDigest(observations) {
   }));
 }
 
-function eventParticipantMatchesRawDetails(projectedParticipant, rawParticipant) {
-  const projectedIsRecord = isRecord(projectedParticipant);
-  const rawIsRecord = isRecord(rawParticipant);
-  if (projectedIsRecord !== rawIsRecord) return false;
-  if (!projectedIsRecord) return projectedParticipant === null && rawParticipant === null;
-  for (const field of ['key', 'side']) {
-    const projected = ownField(projectedParticipant, field);
-    const raw = ownField(rawParticipant, field);
-    if (!projected.present || projected.status !== 'present') return false;
-    const expected = raw.present && raw.status === 'present' && raw.value != null
-      ? raw.value : null;
-    if (projected.value !== expected) return false;
-  }
-  return true;
-}
-
 function normalizeActorSupportEventObservations({
   identity, matchId, observationBatch, batchCursor, rosterByKey
 } = {}) {
@@ -920,24 +904,13 @@ function normalizeActorSupportEventObservations({
         || sourceLogKind.value !== kind.value
         || !hasDetails.present || hasDetails.status !== 'present' || hasDetails.value !== true) continue;
 
-    const rawDetailsRead = ownField(sourceLog, 'rawDetailsSnapshot');
-    if (!rawDetailsRead.present || rawDetailsRead.status !== 'present'
-        || !isRecord(rawDetailsRead.value)) continue;
-    const rawActorRead = ownField(rawDetailsRead.value, 'actor');
-    const rawTargetRead = ownField(rawDetailsRead.value, 'target');
-    const rawActor = rawActorRead.present && rawActorRead.status === 'present'
-      ? rawActorRead.value : null;
-    const rawTarget = rawTargetRead.present && rawTargetRead.status === 'present'
-      ? rawTargetRead.value : null;
-
-    // This consumer deliberately ignores formula, skill, display text and
-    // rawDetailsSnapshot after verifying the projected participant identity.
+    // R246 publishes both support observations and detached log snapshots
+    // in one immutable, producer-issued batch. This consumer keeps only the
+    // producer's structural participant references, never its raw detail graph.
     const actorRead = ownField(row, 'actor');
     const targetRead = ownField(row, 'target');
     if (!actorRead.present || actorRead.status !== 'present'
-        || !targetRead.present || targetRead.status !== 'present'
-        || !eventParticipantMatchesRawDetails(actorRead.value, rawActor)
-        || !eventParticipantMatchesRawDetails(targetRead.value, rawTarget)) continue;
+        || !targetRead.present || targetRead.status !== 'present') continue;
     const actor = isRecord(actorRead.value) ? actorRead.value : null;
     const target = isRecord(targetRead.value) ? targetRead.value : null;
     const participants = [
