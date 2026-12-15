@@ -1378,13 +1378,10 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(JSON.stringify(ally.actorSkillInventory).includes('Observed Resource Skill'), false);
   assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
   assert.equal(ally.decisionTimeExchangeObservations.length, 0);
-  const worldAlly = belief.worlds[0].worldState.teammates.find(row => row.unitRef === 'ally:1');
+  const worldAlly = belief.worlds[0].worldState.controlledActorObservation;
   const worldEnemy = belief.worlds[0].worldState.opponents.find(row => row.unitRef === 'enemy:1');
   assert.deepEqual(worldAlly.observedSkillEvents, ally.observedSkillEvents);
   assert.deepEqual(worldEnemy.observedSkillEvents, enemyOne.observedSkillEvents);
-  assert.deepEqual(belief.worlds[0].worldState.rosterState.find(row => row.ref === 'ally:1').observedSkillEvents,
-    ally.observedSkillEvents);
-  assert.ok(belief.worlds[0].knownnessMap.teammates.find(row => row.unitRef === 'ally:1').skillEvents.length > 0);
   assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1').skillEvents.length > 0);
   assert.ok(belief.worlds[0].knownnessMap.controlledActorSkillEvents.length > 0);
   assert.notEqual(belief.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256);
