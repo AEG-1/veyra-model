@@ -19,8 +19,8 @@ const dryRun = retention.requireEnvironment({
   GITHUB_REPOSITORY: 'AEG-1/veyra-model', GITHUB_TOKEN: 'token'
 });
 assert.equal(dryRun.apply, false, 'the cleanup script defaults to dry-run');
-assert.equal(dryRun.keepLatest, 12);
-assert.equal(dryRun.keepPerAuthor, 3);
+assert.equal(dryRun.keepLatest, 6);
+assert.equal(dryRun.keepPerAuthor, 2);
 assert.equal(Object.hasOwn(dryRun, 'recentHours'), false,
   'there is no blanket recent-hours retention exception');
 
@@ -50,14 +50,16 @@ assert.deepEqual([...crossThreadLinks].sort((a, b) => a - b), [7, 8],
   'all active issue bodies protect linked comments, even when linked cross-thread');
 
 const selected = retention.selectRetentionSet(comments, {
-  keepLatest: 1, keepPerAuthor: 3, keepIds: crossThreadLinks,
+  keepLatest: 1, keepPerAuthor: 2, keepIds: crossThreadLinks,
   pinMarkers: retention.PIN_MARKERS
 });
 assert.ok(selected.keep.has(2), 'retain the newest comment from worker-a');
 assert.ok(selected.keep.has(7), 'retain the second-newest comment from worker-a');
-assert.ok(selected.keep.has(10), 'retain the third-newest comment from worker-a');
+assert.ok(selected.deleteCandidates.some(row => row.id === 10),
+  'prune the third unlinked comment from worker-a');
 assert.ok(selected.keep.has(4), 'retain recent context because it is within the per-author limit');
-assert.ok(selected.keep.has(11), 'retain the third-newest comment from worker-b');
+assert.ok(selected.deleteCandidates.some(row => row.id === 11),
+  'prune the third unlinked comment from worker-b');
 assert.ok(selected.keep.has(5), 'retain explicitly pinned decisions');
 assert.ok(selected.keep.has(6), 'retain comments whose authors are unavailable');
 assert.ok(selected.keep.has(8), 'retain old evidence comments linked from the canonical issue body');
@@ -69,12 +71,12 @@ assert.ok(selected.deleteCandidates.some(row => row.id === 12),
 assert.equal(selected.deleteCandidates.some(row => row.id === 7), false,
   'old comments linked from another active issue are preserved');
 const foreignLinkedIdOnly = retention.selectRetentionSet(comments, {
-  keepLatest: 1, keepPerAuthor: 3, keepIds: [999]
+  keepLatest: 1, keepPerAuthor: 2, keepIds: [999]
 });
 assert.equal(foreignLinkedIdOnly.keep.has(999), false,
   'links to comments in other threads do not inflate this issue retained count');
 
-// The global limit keeps 12 overall even when one author dominates a thread.
+// The global limit keeps 6 overall even when one author dominates a thread.
 const singleAuthorHistory = Array.from({ length: 20 }, (_, index) => ({
   id: 100 + index,
   user: { login: 'one-worker' },
@@ -82,10 +84,10 @@ const singleAuthorHistory = Array.from({ length: 20 }, (_, index) => ({
   body: 'comment ' + index
 }));
 const globalLimit = retention.selectRetentionSet(singleAuthorHistory, {
-  keepLatest: 12, keepPerAuthor: 3
+  keepLatest: 6, keepPerAuthor: 2
 });
-assert.equal(globalLimit.keep.size, 12);
-assert.equal(globalLimit.deleteCandidates.length, 8);
+assert.equal(globalLimit.keep.size, 6);
+assert.equal(globalLimit.deleteCandidates.length, 14);
 
 // Task-thread pin markers no longer exempt old status updates from retention.
 const markedTaskHistory = singleAuthorHistory.map((row, index) => ({
@@ -103,18 +105,18 @@ const dispatchRetention = retention.selectRetentionSet(markedTaskHistory, {
 assert.ok(dispatchRetention.keep.has(100),
   'the marked #492 dispatch snapshot remains eligible for explicit preservation');
 
-// Contributor fairness can exceed the global 12 when five authors each have
-// three recent comments: three per author takes precedence over that floor.
-const authorFairnessHistory = Array.from({ length: 15 }, (_, index) => ({
+// Contributor fairness can exceed the global 6 when five authors each have
+// two recent comments: two per author takes precedence over that floor.
+const authorFairnessHistory = Array.from({ length: 10 }, (_, index) => ({
   id: 200 + index,
-  user: { login: 'worker-' + Math.floor(index / 3) },
+  user: { login: 'worker-' + Math.floor(index / 2) },
   created_at: new Date(Date.parse('2026-01-01T00:00:00.000Z') + index * 60_000).toISOString(),
   body: 'comment ' + index
 }));
 const authorFairness = retention.selectRetentionSet(authorFairnessHistory, {
   keepLatest: 12, keepPerAuthor: 3
 });
-assert.equal(authorFairness.keep.size, 15);
+assert.equal(authorFairness.keep.size, 10);
 assert.equal(authorFairness.deleteCandidates.length, 0);
 
 assert.match(workflow, /schedule:/);
@@ -128,8 +130,8 @@ assert.match(workflow, /issues: write/);
 assert.match(workflow, /VEYRA_COMMENT_RETENTION: apply/);
 assert.match(workflow, /github\.ref == 'refs\/heads\/main'/,
   'destructive cleanup is restricted to the protected main ref even for manual dispatch');
-assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_LATEST:\s*'12'/);
-assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'3'/);
+assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_LATEST:\s*'6'/);
+assert.match(workflow, /VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR:\s*'2'/);
 assert.doesNotMatch(workflow, /VEYRA_COMMENT_RETENTION_RECENT_HOURS/,
   'the old 24-hour exception is removed');
 assert.match(workflow, /workflow_dispatch:/,
@@ -149,4 +151,4 @@ assert.ok(source.includes("const url = config.apiUrl + '/repos/' + REPOSITORY + 
 assert.match(source, /RETENTION_ISSUE_NUMBERS/);
 assert.match(source, /issuecomment-\(\\d\+\)/);
 
-console.log('Active issue comment retention contract passed: preserve latest 12 overall, latest 3 per author, body-linked evidence, the marked #492 snapshot, unknown and undated comments; prune superseded task-thread updates.');
+console.log('Active issue comment retention contract passed: preserve latest 6 overall, latest 2 per author, body-linked evidence, the marked #492 snapshot, unknown and undated comments; prune superseded task-thread updates.');
