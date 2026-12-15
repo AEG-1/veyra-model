@@ -389,6 +389,54 @@ function assertCode(callback, code, label) {
   assert.equal(getterCalls, 0, 'coverage array getters must not execute');
 }
 
+// Accessor-backed identity-array containers are rejected before invoking the
+// getter and preserve the same semantic error taxonomy as malformed elements.
+for (const field of ['evaluatedUnitIds', 'eligibleUnitIds', 'excludedUnits']) {
+  const fixture = baseRoster();
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  let getterCalls = 0;
+  Object.defineProperty(coverage, field, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return field === 'excludedUnits' ? [] : [fixture.enemyId];
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage
+  }), 'STRATEGY_TARGET_COVERAGE_ID_INVALID',
+  'accessor-backed coverage.' + field + ' must preserve the typed coverage identity error');
+  assert.equal(getterCalls, 0, 'coverage.' + field + ' accessor must not execute');
+}
+
+// Aegis recipient-container accessors retain their candidate-specific contract
+// rather than being flattened into a generic target-provider transport error.
+{
+  const fixture = baseRoster({ aegis: true });
+  let getterCalls = 0;
+  const metadata = {};
+  Object.defineProperty(metadata, 'aegisRecipientIds', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return [fixture.allyId];
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    skillName: 'Aegis Intervention',
+    targetSpec: { targetId: fixture.enemyId, metadata },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID',
+  'accessor-backed metadata.aegisRecipientIds must preserve the typed Aegis candidate error');
+  assert.equal(getterCalls, 0, 'metadata.aegisRecipientIds accessor must not execute');
+}
+
+
 // Sparse huge-length arrays reject from descriptor count without constructing
 // a length-sized expected-key array or iterating absent indexes.
 {
