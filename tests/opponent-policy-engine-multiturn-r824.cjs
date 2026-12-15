@@ -473,7 +473,9 @@ assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hyp
 
 const lowestTargetSelections = [];
 const highestTargetSelections = [];
-function trackTargetPolicy(descriptor, observations) {
+const lowestPolicyInstancesCreated = [];
+const highestPolicyInstancesCreated = [];
+function trackTargetPolicy(descriptor, observations, createdInstances) {
   let nextPolicyInstanceId = 0;
   return Object.freeze({
     id: descriptor.id,
@@ -482,6 +484,7 @@ function trackTargetPolicy(descriptor, observations) {
     createPolicy() {
       const delegate = descriptor.createPolicy();
       const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+      createdInstances.push(policyInstanceId);
       let decisionsSinceRestore = 0;
       const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
       return {
@@ -530,8 +533,12 @@ function trackTargetPolicy(descriptor, observations) {
     }
   });
 }
-const trackedLowestTargetPolicy = trackTargetPolicy(lowestTargetPolicy, lowestTargetSelections);
-const trackedHighestTargetPolicy = trackTargetPolicy(highestTargetPolicy, highestTargetSelections);
+const trackedLowestTargetPolicy = trackTargetPolicy(
+  lowestTargetPolicy, lowestTargetSelections, lowestPolicyInstancesCreated
+);
+const trackedHighestTargetPolicy = trackTargetPolicy(
+  highestTargetPolicy, highestTargetSelections, highestPolicyInstancesCreated
+);
 
 const result = Ensemble.runOpponentPolicyEnsemble({
   worlds,
@@ -562,6 +569,10 @@ assert.equal(result.diagnostics.performance.workload.computedCellCount, 4);
 const policySelectionCountsBeforeReplay = {
   low: lowestTargetSelections.length,
   high: highestTargetSelections.length
+};
+const policyFactoryCountsBeforeReplay = {
+  low: lowestPolicyInstancesCreated.length,
+  high: highestPolicyInstancesCreated.length
 };
 const cachedReplay = Ensemble.runOpponentPolicyEnsemble({
   worlds,
@@ -597,7 +608,15 @@ assert.deepEqual(
 assert.deepEqual(policySelectionCountsBeforeReplay, {
   low: lowestTargetSelections.length,
   high: highestTargetSelections.length
-}, 'an exact cache hit must not recreate or mutate any stateful opponent policy');
+}, 'an exact cache hit must not mutate any stateful opponent policy');
+assert.deepEqual(policyFactoryCountsBeforeReplay, {
+  low: lowestPolicyInstancesCreated.length,
+  high: highestPolicyInstancesCreated.length
+}, 'an exact cache hit must not recreate stateful opponent policy instances');
+assert.equal(Object.isFrozen(result.evaluation.worldCells[0]), true,
+  'cache-backed completed cells must be immutable');
+assert.equal(Object.isFrozen(result.evaluation.worldCells[0].candidateOutcomes), true,
+  'cache-backed candidate outcome arrays must be immutable');
 
 const revisedWorlds = worlds.map((world, index) => index === 0 ? ({
   ...world,
