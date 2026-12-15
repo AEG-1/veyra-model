@@ -179,6 +179,7 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
   }
   const side = context.gameClientBattleSide;
   const payload = context.gameClientState;
+  const hasBoundDescriptor = currentViewerSkillDescriptor != null;
   if (!['ally', 'enemy'].includes(side) || (!hasBoundDescriptor && !isRecord(payload))) {
     fail('R385_AVAILABILITY_CURRENT_VIEWER_CONTEXT_MISSING',
       'current-viewer state capability and explicit ally/enemy side are required');
@@ -194,7 +195,6 @@ function resolveCurrentViewerDescriptor({ roster, actor, skill, context, current
       mappedBattleKey: mappedActorBattleKey || null
     });
   }
-  const hasBoundDescriptor = currentViewerSkillDescriptor != null;
   // When R420 has supplied the detached descriptor, validate actor/turn state
   // without re-reading me.skills. Its raw page rows may be Proxies whose own
   // descriptors change after R420 captured the authoritative snapshot.
