@@ -1130,9 +1130,28 @@ assert.throws(() => inference.evaluateWprConditionalWorldMatrix({
 
 
 
+const beliefProjectionSourceResponseRef = 'fixture://r558/single-source-response';
+const beliefProjectionSourceResponseSha256 = digest({
+  responseRef: beliefProjectionSourceResponseRef,
+  matchId: decisionPointIdentity.actorId,
+  fixture: 'one-response-many-state-worlds'
+});
 const beliefProjection = {
   schema: 'veyra.opponent_runtime_state_features.v1.6.0',
   provider: beliefProviderIdentity,
+  sourceEvidence: {
+    source: 'synthetic_r558_source_response_fixture',
+    responseRef: beliefProjectionSourceResponseRef,
+    responseCursor: {
+      sinceLogId: 3,
+      lastLogId: 5,
+      status: 'contiguous_response_batch_only',
+      contiguous: true
+    },
+    evidenceClass: 'observed_context',
+    sha256: beliefProjectionSourceResponseSha256,
+    evidenceRefs: []
+  },
   decisionPointIdentity,
   decisionPointReady: true,
   wprReady: true,
@@ -1152,7 +1171,11 @@ const beliefProjection = {
     };
     return {
       schema: 'veyra.opponent_runtime_state.world_observation.r558.v1',
-      worldIdentity: world,
+      worldIdentity: {
+        ...world,
+        evidenceRef: beliefProjectionSourceResponseRef,
+        evidenceSha256: beliefProjectionSourceResponseSha256
+      },
       decisionPointIdentity,
       observationCursor: decisionPointIdentity.decisionCursor,
       featureCutoff: 'pre_action_exclusive',
@@ -1279,6 +1302,17 @@ v19ProviderMismatch.provider = {
 };
 assert.throws(() => evaluateTeammateV19Projection(v19ProviderMismatch),
   error => error.code === 'WPR_RUNTIME_BELIEF_PROVIDER_MISMATCH');
+
+const v19ResponseIdentityMismatch = structuredClone(teammateV19BeliefProjection);
+const mixedResponseRef = 'fixture://r558/another-source-response';
+v19ResponseIdentityMismatch.worldObservations[1].worldIdentity.evidenceRef = mixedResponseRef;
+v19ResponseIdentityMismatch.worldObservations[1].worldIdentity.evidenceSha256 = digest({
+  responseRef: mixedResponseRef,
+  fixture: 'different-response'
+});
+assert.throws(() => evaluateTeammateV19Projection(v19ResponseIdentityMismatch),
+  error => error.code === 'WPR_RUNTIME_SOURCE_RESPONSE_MISMATCH',
+  'a v1.9 world from a different source response cannot be mixed into this decision projection');
 
 const v19CoverageMismatch = structuredClone(teammateV19BeliefProjection);
 v19CoverageMismatch.coverage.worldCount += 1;
