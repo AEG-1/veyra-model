@@ -406,6 +406,65 @@ for (const row of knownNoApplicationCases) {
     }],
     riderOutcomes: {}
   };
+  // The deterministic one-ply consumer uses the direct Engine preview rather
+  // than Native's stochastic transition. It must preserve the same unresolved
+  // disposition for all named non-sampled procs and arbitrary unregistered
+  // effects, and must not rank a resolved sibling from an incomplete set.
+  {
+    const deterministicActor = fighter('policy-no-sample-deterministic-actor', 'ally');
+    const deterministicTarget = fighter('policy-no-sample-deterministic-target', 'enemy');
+    const deterministicAction = {
+      actionId: 'policy-no-sample-deterministic-all-unknown',
+      actorId: deterministicActor.id,
+      targetId: deterministicTarget.id,
+      targetIds: [],
+      skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+      turnBonus: 1,
+      tokenTransition: {
+        cost: 0, gain: 0, max: 10,
+        costPhase: 'before_action', gainPhase: 'after_action',
+        gainOnlyIfActorAlive: false
+      },
+      resourceTransition: null,
+      procCatalogComplete: true,
+      procConfig: [
+        ...unknownTriggerCases.map(row => ({
+          name: row.name,
+          effect: row.effect,
+          chance: row.chance
+        })),
+        {
+          name: 'Unregistered caller proc',
+          effect: 'unregistered_passive_effect',
+          chance: 0.3
+        }
+      ],
+      riderOutcomes: {}
+    };
+    const deterministic = policy.chooseStrategicMove({
+      state: { combatants: [deterministicActor, deterministicTarget] },
+      actorId: deterministicActor.id,
+      legalActions: [deterministicAction],
+      luckSamples: 0,
+      randomSeed: 81019
+    });
+    assert.equal(deterministic.selectionStatus, 'abstained_unresolved_proc_outcomes');
+    assert.equal(deterministic.chosenAction, null);
+    assert.equal(deterministic.rankedActions.length, 1);
+    assert.equal(deterministic.rankedActions[0].rankingEligible, false);
+    const uncertainty = deterministic.rankedActions[0].procResolutionUncertainty;
+    for (const row of unknownTriggerCases) {
+      assert.ok(uncertainty.some(item => item.includes(row.effect)
+        && item.includes('trigger_eligibility_unknown_no_sample')),
+      row.effect + ' must prevent deterministic one-ply ranking');
+    }
+    assert.ok(uncertainty.some(item => item.includes('unregistered_passive_effect')
+      && item.endsWith(':unsupported_proc_effect')),
+    'an arbitrary unregistered proc must prevent deterministic one-ply ranking');
+    assert.equal(deterministic.rankedActions[0].decisionScore, null);
+    assert.equal(deterministic.rankedActions[0].decisionBasis, 'unresolved_proc_outcome_abstention');
+  }
+
   await assert.rejects(policy.chooseStrategicMoveStochastic({
     state: { combatants: [actor, target] },
     actorId: actor.id,
@@ -422,8 +481,8 @@ for (const row of knownNoApplicationCases) {
     && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample'))
     && error.uncertainty.some(item => item.includes('unregistered_passive_effect')
       && item.endsWith(':unsupported_proc_effect')),
-  'strategic move policy must abstain rather than rank actions with unknown or unregistered proc effects');
-  console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis and Varkhoryn never sample caller chances, mutate combatants or invent recipients; native transition carries unresolved state and strategic move policy refuses to rank it.');
+  'stochastic strategic move policy must also abstain rather than rank unresolved proc effects');
+  console.log('Unknown-trigger proc policy passed: four named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
