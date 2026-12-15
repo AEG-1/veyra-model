@@ -951,14 +951,9 @@ assert.deepEqual(
   'an unvalidated caller forecast is diagnostic-only and cannot change strategic utility, regret, ranking or action identity'
 );
 
-// Even a same-process branded development-calibrated forecast remains
-// diagnostic-only until untouched Stage D WPR confirmation/qualification.
-// Deliberately give the robustly losing candidate a much higher probability;
-// it must not change the chosen action, robust ordering or decision metrics.
-const robustWinnerIndex = rootCandidates.findIndex(action =>
-  action.actionId === consumerDecisionWithoutContinuationWpr.chosenAction.actionId
-);
-assert.notEqual(robustWinnerIndex, -1);
+// Caller-supplied evaluator callbacks are not invoked. Without a browser-safe
+// trusted adapter, neither a source-backed-looking forecast nor callback side
+// effects may cross into the maintained Strategic Move consumer.
 let untrustedEvaluatorCalls = 0;
 const untrustedCallbackDecision = StrategicPolicy.chooseStrategicMove({
   state: rootState,
@@ -970,12 +965,6 @@ const untrustedCallbackDecision = StrategicPolicy.chooseStrategicMove({
     diagnostics: result.diagnostics,
     receiptIssuer: Ensemble
   },
-  candidateContinuationWprEvaluator: () => {
-    untrustedEvaluatorCalls += 1;
-    throw new Error('untrusted evaluator callbacks must not execute inside the strategy consumer');
-  }
-    const candidateIndex = Number(expectedBindings.candidateHandle.slice('candidate:'.length));
-    const probability = candidateIndex === robustWinnerIndex ? 0.01 : 0.99;
   candidateContinuationWprEvaluator: () => {
     untrustedEvaluatorCalls += 1;
     throw new Error('untrusted evaluator callbacks must not execute inside the strategy consumer');
@@ -1040,9 +1029,9 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     diagnostics: result.diagnostics,
     receiptIssuer: Ensemble
   },
-  candidateContinuationWprEvaluator: () => []
-}), /candidateContinuationWprEvaluator must return a structured forecast result/,
-'a forecast evaluator cannot return an array and have it treated as a structured record');
+  candidateContinuationWprEvaluator: []
+}), /candidateContinuationWprEvaluator must be an injected synchronous WPR evaluator function/,
+'non-function evaluator values are rejected before any receipt work');
 
 assert.equal(consumerDecision.chosenAction.actionId, consumerDecisionWithoutContinuationWpr.chosenAction.actionId,
   'continuation WPR model-unavailable diagnostics do not change the selected verified action');
@@ -1063,7 +1052,8 @@ assert.deepEqual(
   })),
   'continuation WPR cannot affect Strategic Move utility, regret, rank or action identity'
 );
-assert.throws(() => StrategicPolicy.chooseStrategicMove({
+let ignoredEvaluatorCalls = 0;
+const ignoredEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
   state: rootState,
   actorId,
   legalActions: rootCandidates,
@@ -1074,12 +1064,15 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
     receiptIssuer: Ensemble
   },
   candidateContinuationWprEvaluator: () => {
+    ignoredEvaluatorCalls += 1;
     const error = new Error('simulated receipt binding failure');
     error.code = 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH';
     throw error;
   }
-}), error => error.code === 'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
-'a genuine continuation receipt binding error is propagated instead of being hidden as model unavailable');
+});
+assert.equal(ignoredEvaluatorCalls, 0,
+  'caller-controlled evaluator exceptions cannot execute inside or disrupt the strategy consumer');
+assert.equal(ignoredEvaluatorDecision.multiWorldPlanner.candidateContinuationWpr.evaluatorInvoked, false);
 assert.equal(consumerDecision.multiWorldPlanner.inputEvaluationSchema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
 assert.equal(consumerDecision.multiWorldPlanner.probabilitiesAssigned, false);
