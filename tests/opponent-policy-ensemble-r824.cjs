@@ -15,6 +15,783 @@ const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+
+// R380 support triage is a distinct, explicitly configured policy family. It
+// consumes only the same-side, public-health observations and Heal candidates
+// already present at the actor-observable boundary. The legacy R376 default
+// continues to use the first legal Heal candidate.
+const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
+function makeR380HealInput(targetRows) {
+  const units = [{
+    id: 'support-owner',
+    side: 'ally',
+    position: 1,
+    hp: 100,
+    maxHP: 100,
+    alive: true
+  }];
+  for (const row of targetRows) {
+    units.push({
+      id: row.id,
+      side: 'ally',
+      position: row.slot,
+      hp: row.hp,
+      maxHP: row.maxHP,
+      alive: true
+    });
+  }
+  units.push({
+    id: 'public-foe',
+    side: 'enemy',
+    position: 1,
+    hp: 10,
+    maxHP: 100,
+    alive: true
+  });
+  const actions = targetRows.map(row => ({
+    actionId: 'r380-heal:' + row.id,
+    actorId: 'support-owner',
+    skill: 'Heal',
+    kind: 'heal',
+    targetId: row.id
+  }));
+  actions.push({
+    actionId: 'r380-attack:fallback',
+    actorId: 'support-owner',
+    skill: 'Slash',
+    kind: 'atk',
+    targetId: 'public-foe'
+  });
+  return StrategicObservation.buildActorObservableSelectorInput({
+    roster: units,
+    actorId: 'support-owner',
+    legalActions: actions,
+    perspectiveSide: 'ally',
+    ply: 4
+  });
+}
+const r380Options = {
+  id: 'r824-r380-public-health-support-triage',
+  seed: 38024,
+  defaultProfile: {
+    rotationSlots: ['Heal', 'Slash'],
+    targetType: 'st_low'
+  }
+};
+const r380Descriptor = Ensemble.createR380SupportTriagePolicyDescriptor(r380Options);
+assert.equal(r380Descriptor.version, 'r380-public-health-support-triage-v1');
+const r380Policy = r380Descriptor.createPolicy();
+const r380Input = makeR380HealInput([
+  { id: 'ally-recipient-2', slot: 2, hp: 80, maxHP: 100 },
+  { id: 'ally-recipient-3', slot: 3, hp: 30, maxHP: 100 }
+]);
+const r380Selection = r380Policy.selectAction(r380Input);
+assert.equal(r380Selection, 'candidate:1',
+  'R380 must choose the legal Heal recipient with the lowest observed HP fraction');
+const r376DirectTriageDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-direct-lowest-health-triage',
+  version: 'r376-direct-support-triage-contract-v1',
+  defaultProfile: {
+    rotationSlots: ['Heal'],
+    supportTargetRule: 'lowest_hp_fraction'
+  }
+});
+assert.equal(r376DirectTriageDescriptor.createPolicy().selectAction(r380Input), 'candidate:1',
+  'the maintained R376 profile rule itself must perform public-health Heal triage');
+assert.ok(r380Input.candidates.some(row => row.handle === r380Selection),
+  'R380 may only return a handle from the current actor-observable legal candidate set');
+assert.equal(r380Policy.describe().qualification,
+  'explicit_simulator_assumption_policy_not_observed_behavior');
+const r380Snapshot = r380Policy.snapshotState();
+const restoredR380Policy = r380Descriptor.createPolicy();
+assert.equal(restoredR380Policy.restoreState(r380Snapshot).restoredActorCount, 1,
+  'R380 must delegate the full actor-specific R376 policy snapshot/restore contract');
+assert.equal(restoredR380Policy.selectAction(r380Input), 'candidate:2',
+  'a policy restored from an R380 snapshot must continue at the same R376 rotation slot');
+const r380AttackOnlyInput = makeR380HealInput([]);
+assert.equal(r380Descriptor.createPolicy().selectAction(r380AttackOnlyInput), 'candidate:0',
+  'R380 must preserve R376 attack fallback when no current legal Heal candidate exists');
+const r380ReorderedInput = makeR380HealInput([
+  { id: 'ally-recipient-3', slot: 3, hp: 30, maxHP: 100 },
+  { id: 'ally-recipient-2', slot: 2, hp: 80, maxHP: 100 }
+]);
+assert.equal(r380Descriptor.createPolicy().selectAction(r380ReorderedInput), 'candidate:0',
+  'R380 must follow the observed recipient state when candidate enumeration order changes');
+const r380TieInput = makeR380HealInput([
+  { id: 'ally-recipient-3', slot: 3, hp: 50, maxHP: 100 },
+  { id: 'ally-recipient-2', slot: 2, hp: 75, maxHP: 150 }
+]);
+assert.equal(r380Descriptor.createPolicy().selectAction(r380TieInput), 'candidate:1',
+  'equal HP fractions must use the deterministic lower structural slot tie-break');
+
+// R381 is a separate resource-conserving response-policy archetype. It
+// ranks only the current Engine-projected legal candidates by their fixed
+// skill-book token cost; it neither generates actions nor invents missing cost.
+function makeR381Input(actionRows) {
+  const roster = [
+    { id: 'r381-owner', side: 'enemy', position: 1, hp: 100, maxHP: 100, alive: true },
+    { id: 'r381-target-a', side: 'ally', position: 1, hp: 100, maxHP: 100, alive: true },
+    { id: 'r381-target-b', side: 'ally', position: 2, hp: 90, maxHP: 100, alive: true }
+  ];
+  const legalActions = actionRows.map((row, index) => {
+    const skill = SkillRules.getSkill(row.skillName);
+    return {
+      actionId: 'r381-action:' + index,
+      actorId: 'r381-owner',
+      skill: row.skillName,
+      kind: 'atk',
+      targetId: row.targetId,
+      cost: skill.cost
+    };
+  });
+  return StrategicObservation.buildActorObservableSelectorInput({
+    roster,
+    actorId: 'r381-owner',
+    legalActions,
+    perspectiveSide: 'enemy',
+    ply: 1
+  });
+}
+const r381SlashCost = SkillRules.getSkill('Slash').cost;
+const r381JudgmentCost = SkillRules.getSkill('Judgment Bash').cost;
+assert.equal(r381SlashCost, 0, 'the canonical Paladin Slash token cost is zero');
+assert.equal(r381JudgmentCost, 5, 'the canonical Paladin Judgment Bash token cost is five');
+const r381Descriptor = Ensemble.createR381TokenConservationPolicyDescriptor({
+  id: 'r824-r381-token-conserving-response'
+});
+assert.equal(r381Descriptor.version, 'r381-token-conservation-v1');
+assert.equal(r381Descriptor.createPolicy().describe().qualification,
+  'explicit_simulator_assumption_policy_not_observed_behavior');
+const r381Input = makeR381Input([
+  { skillName: 'Judgment Bash', targetId: 'r381-target-a' },
+  { skillName: 'Slash', targetId: 'r381-target-a' }
+]);
+assert.equal(r381Descriptor.createPolicy().selectAction(r381Input), 'candidate:1',
+  'R381 must choose the lower-cost legal Slash candidate even when it appears later');
+const r376SpendingControl = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-token-spending-control',
+  version: 'r376-token-spending-control-v1',
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+});
+assert.equal(r376SpendingControl.createPolicy().selectAction(r381Input), 'candidate:0',
+  'the R376 rotation control must retain its configured Judgment Bash selection');
+const r381TieInput = makeR381Input([
+  { skillName: 'Slash', targetId: 'r381-target-a' },
+  { skillName: 'Slash', targetId: 'r381-target-b' }
+]);
+assert.equal(r381Descriptor.createPolicy().selectAction(r381TieInput), 'candidate:0',
+  'equal token costs must use the stable current candidate-order tie-break');
+const r381MissingCostInput = structuredClone(r381Input);
+delete r381MissingCostInput.candidates[0].cost;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381MissingCostInput),
+  error => error?.code === 'R381_TOKEN_COST_UNKNOWN',
+  'R381 must reject a missing cost instead of interpreting it as zero');
+const r381AccessorCostInput = structuredClone(r381Input);
+let r381AccessorGetterCalls = 0;
+Object.defineProperty(r381AccessorCostInput.candidates[0], 'cost', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    r381AccessorGetterCalls += 1;
+    return r381JudgmentCost;
+  }
+});
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381AccessorCostInput),
+  error => error?.code === 'R381_TOKEN_COST_UNKNOWN',
+  'R381 must reject an accessor-backed cost without treating the getter result as canonical data');
+assert.equal(r381AccessorGetterCalls, 0,
+  'R381 must inspect the own property descriptor without executing an accessor-backed cost getter');
+const r381InvalidCostInput = structuredClone(r381Input);
+r381InvalidCostInput.candidates[0].cost = -1;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381InvalidCostInput),
+  error => error?.code === 'R381_TOKEN_COST_INVALID',
+  'R381 must reject a negative token cost');
+const r381FractionalCostInput = structuredClone(r381Input);
+r381FractionalCostInput.candidates[0].cost = 1.5;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381FractionalCostInput),
+  error => error?.code === 'R381_TOKEN_COST_INVALID',
+  'R381 must reject a fractional token cost');
+const r381MismatchedCostInput = structuredClone(r381Input);
+r381MismatchedCostInput.candidates[0].cost = 4;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381MismatchedCostInput),
+  error => error?.code === 'R381_TOKEN_COST_MISMATCH'
+    && error.canonicalCost === r381JudgmentCost,
+  'R381 must independently verify projected candidate cost against the canonical skill book');
+
+// Re-evaluate from the next public roster after a native Heal. The first
+// recipient starts lowest, receives the maintained Heal rate, and must lose
+// priority to the now-more-injured ally on the next Heal decision.
+const r380DynamicHealRules = global.__require('src/core/skill_rules.js');
+const r380DynamicPolicyDescriptor = Ensemble.createR380SupportTriagePolicyDescriptor({
+  id: 'r824-r380-dynamic-support-triage',
+  defaultProfile: { rotationSlots: ['Heal'] }
+});
+assert.equal(r380DynamicPolicyDescriptor.version, 'r380-public-health-support-triage-v1');
+const r380DynamicPolicy = r380DynamicPolicyDescriptor.createPolicy();
+const r380DynamicBeforeHeal = makeR380HealInput([
+  { id: 'ally-recipient-2', slot: 2, hp: 48, maxHP: 100 },
+  { id: 'ally-recipient-3', slot: 3, hp: 45, maxHP: 100 }
+]);
+assert.equal(r380DynamicPolicy.selectAction(r380DynamicBeforeHeal), 'candidate:1',
+  'the initially lowest public HP fraction must receive the first Heal');
+const r380DynamicAfterHeal = makeR380HealInput([
+  { id: 'ally-recipient-2', slot: 2, hp: 48, maxHP: 100 },
+  {
+    id: 'ally-recipient-3',
+    slot: 3,
+    hp: 45 + Math.round(100 * r380DynamicHealRules.getSkill('Heal').healRate),
+    maxHP: 100
+  }
+]);
+assert.equal(r380DynamicPolicy.selectAction(r380DynamicAfterHeal), 'candidate:0',
+  'the next Heal decision must re-rank the updated public roster rather than persist the previous support target');
+
+const r376LegacyDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-first-legal-heal-control',
+  version: 'r376-native-heal-first-legal-control-v1',
+  defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'first_legal' }
+});
+assert.equal(r376LegacyDescriptor.createPolicy().selectAction(r380Input), 'candidate:0',
+  'the R380 opt-in must not change R376 legacy first-legal support selection');
+const r380BadHealthInput = structuredClone(r380Input);
+const r380Recipient = r380BadHealthInput.observation.units.find(unit => unit.ref === 'self:2');
+delete r380Recipient.public.hp;
+const r380RejectedPolicy = r380Descriptor.createPolicy();
+const r380StateBeforeRejectedDecision = r380RejectedPolicy.snapshotState();
+assert.throws(() => r380RejectedPolicy.selectAction(r380BadHealthInput),
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'R380 must fail closed when a legal Heal target lacks public HP/maxHP inputs');
+assert.deepEqual(r380RejectedPolicy.snapshotState(), r380StateBeforeRejectedDecision,
+  'a rejected R380 support decision must not advance the stateful R376 rotation');
+
+const r380UnsafeSlotInput = structuredClone(r380Input);
+const r380UnsafeTargetRef = 'self:9007199254740992';
+r380UnsafeSlotInput.observation.units.find(unit => unit.ref === 'self:2').ref = r380UnsafeTargetRef;
+r380UnsafeSlotInput.candidates[0].target = r380UnsafeTargetRef;
+const r380UnsafeSlotPolicy = r380Descriptor.createPolicy();
+const r380UnsafeSlotState = r380UnsafeSlotPolicy.snapshotState();
+assert.throws(() => r380UnsafeSlotPolicy.selectAction(r380UnsafeSlotInput),
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'R380 must reject structural target slots outside the safe-integer domain used by deterministic tie-breaking');
+assert.deepEqual(r380UnsafeSlotPolicy.snapshotState(), r380UnsafeSlotState,
+  'an unsafe structural slot must not consume rotation or target history');
+
+const r376RejectedPolicy = r376DirectTriageDescriptor.createPolicy();
+const r376StateBeforeRejectedDecision = r376RejectedPolicy.snapshotState();
+assert.throws(() => r376RejectedPolicy.selectAction(r380BadHealthInput),
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'the maintained R376 support rule must reject missing public target health');
+assert.deepEqual(r376RejectedPolicy.snapshotState(), r376StateBeforeRejectedDecision,
+  'a rejected direct R376 support decision must leave no partial actor profile or rotation advancement');
+const r380BadHandleInput = structuredClone(r380Input);
+r380BadHandleInput.candidates[1].handle = 'candidate:0';
+assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHandleInput),
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'R380 must reject a target candidate whose handle is not bound to its current legal-set index');
+assert.throws(() => Ensemble.createR380SupportTriagePolicyDescriptor({
+  id: 'r824-r380-invalid-support-rule',
+  defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'first_legal' }
+}),
+error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
+'R380 policy identity must not silently accept a conflicting support-selection rule');
+
+
+  // Exercise the new rule through the real R824 multi-world/policy producer
+  // and R173 Engine response path, not just through a selector unit fixture.
+  const r380EngineSkillRules = global.__require('src/core/skill_rules.js');
+  const R380_ENGINE_EVIDENCE =
+    'TEST-ONLY synthetic R380 Engine response fixture; not source legality or R509 evidence';
+  const r380EngineDigest = value => String(value).repeat(64);
+  const R380_ENGINE_ROOT_ID = 'r380-engine-root-paladin';
+  const R380_ENGINE_HEALER_ID = 'r380-engine-enemy-cleric';
+
+  function makeR380EngineCombatant({
+    id, side, className, position, hp, maxHP, attackCore, attackEquipment = 0
+  }) {
+    const unit = api.effects.makeCombatant({
+      id, side, class: className, position, hp, maxHP, shield: 0,
+      tokens: 100, tokensMax: 100,
+      advancedResourceName: className === 'Cleric' ? 'Grace' : 'Oath',
+      resource: 0, resourceMax: 100, armorPenBuff: 0,
+      critChance: 0, critMultiplier: 1, retaliationCritChance: 0,
+      retaliationCritMultiplier: 1, evadeChance: 0,
+      attackCore, attackEquipment, petAttackContribution: 0,
+      defenseCore: 5, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0
+    });
+    unit.position = position;
+    unit.poisonTurns = 0;
+    unit.miracleThreadHealCut = 0;
+    unit.reviveShieldAmount = 0;
+    unit.reviveShieldTurns = 0;
+    return unit;
+  }
+
+  function makeR380EngineScenario(scenarioId, alternateHealthWorld) {
+    const initialState = [];
+    const initiativeOrder = [];
+    const enemyHealth = alternateHealthWorld
+      ? [
+        null,
+        { hp: 10000, maxHP: 20000 },
+        { hp: 18000, maxHP: 40000 },
+        { hp: 12000, maxHP: 20000 },
+        { hp: 10000, maxHP: 100000 }
+      ]
+      : [
+        null,
+        { hp: 12000, maxHP: 20000 },
+        { hp: 16000, maxHP: 40000 },
+        { hp: 10000, maxHP: 20000 },
+        { hp: 19000, maxHP: 20000 }
+      ];
+    for (let position = 1; position <= 5; position += 1) {
+      const allyId = position === 1
+        ? R380_ENGINE_ROOT_ID : 'r380-engine-ally-paladin-' + position;
+      const enemyId = position === 1
+        ? R380_ENGINE_HEALER_ID : 'r380-engine-enemy-paladin-' + position;
+      const ally = makeR380EngineCombatant({
+        id: allyId, side: 'ally', className: 'Paladin', position,
+        hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 100000
+      });
+      const enemyStats = position === 1
+        ? { hp: 140000, maxHP: 140000 }
+        : enemyHealth[position - 1];
+      const enemy = makeR380EngineCombatant({
+        id: enemyId,
+        side: 'enemy',
+        className: position === 1 ? 'Cleric' : 'Paladin',
+        position,
+        hp: enemyStats.hp,
+        maxHP: enemyStats.maxHP,
+        attackCore: position === 1 ? 1000 : 1500,
+        attackEquipment: position === 1 && alternateHealthWorld ? 200 : 0
+      });
+      initialState.push(ally, enemy);
+      initiativeOrder.push(allyId, enemyId);
+    }
+    return {
+      scenarioId,
+      sourceMatchId: 'synthetic-' + scenarioId,
+      sourceMatchStartedAtMs: 100,
+      sourceMatchFinalAtMs: 3000,
+      scenarioStartedAtMs: 110,
+      randomSeed: alternateHealthWorld ? 38025 : 38024,
+      initialActorId: R380_ENGINE_ROOT_ID,
+      initiativeOrder,
+      initialStateCluster: 'r824-r380-engine-support-triage',
+      syntheticOnly: true,
+      initialState
+    };
+  }
+
+  const r380EngineScenarios = [
+    makeR380EngineScenario('r380-engine-world-standard', false),
+    makeR380EngineScenario('r380-engine-world-alternate-health', true)
+  ];
+
+  function makeR380EngineExcludedUnit(unit, actor) {
+    return {
+      unitId: String(unit.id),
+      reason: String(unit.side) === String(actor.side)
+        ? 'same_side_not_attackable' : 'defeated_or_unoccupied_target',
+      evidence: R380_ENGINE_EVIDENCE
+    };
+  }
+
+  function makeR380EngineExcludedSkill(skillName) {
+    return {
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r380_engine_fixture_skill_exclusion',
+      reason: 'This synthetic response provider declares only the explicit fixture rotation slots.',
+      evidence: R380_ENGINE_EVIDENCE
+    };
+  }
+
+  function makeR380EngineExcludedNativeAction(skillName) {
+    return {
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r380_engine_fixture_native_action_exclusion',
+      reason: 'This synthetic response provider declares only Cleric Heal.',
+      evidence: R380_ENGINE_EVIDENCE
+    };
+  }
+
+  function makeR380EngineTokenTransition(actor, skill) {
+    return {
+      cost: skill.cost,
+      gain: 0,
+      max: actor.tokensMax,
+      costPhase: 'after_action',
+      gainPhase: 'after_action',
+      gainOnlyIfActorAlive: true
+    };
+  }
+
+  function r380EngineLegalActionsProvider(roster, currentActorId, context = {}) {
+    const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+    if (!actor) throw new Error('R380 Engine fixture received an unknown actor');
+    const eligibleTargetIds = roster
+      .filter(unit => unit.slotVacant !== true && unit.side !== actor.side
+        && unit.alive === true && unit.hp > 0)
+      .map(unit => String(unit.id)).sort();
+    const eligibleTargetSet = new Set(eligibleTargetIds);
+    const excludedUnits = roster.filter(unit => !eligibleTargetSet.has(String(unit.id)))
+      .map(unit => makeR380EngineExcludedUnit(unit, actor));
+    const activeSkills = actor.class === 'Cleric' ? ['Power Slash', 'Slash'] : ['Slash'];
+    const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
+    const activeSkillSet = new Set(activeSkills);
+    const excludedSkills = declaredSkillNames
+      .filter(skillName => !activeSkillSet.has(skillName))
+      .map(makeR380EngineExcludedSkill);
+    const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
+    const nativeActionNames = declaredNativeActionNames.includes('Heal') ? ['Heal'] : [];
+    const nativeActionSet = new Set(nativeActionNames);
+    const excludedNativeActions = declaredNativeActionNames
+      .filter(skillName => !nativeActionSet.has(skillName))
+      .map(makeR380EngineExcludedNativeAction);
+    const healTargetRows = nativeActionNames.includes('Heal')
+      ? roster.filter(unit => unit.slotVacant !== true
+        && String(unit.side) === String(actor.side)
+        && unit.alive === true && Number(unit.hp) > 0)
+        // Deliberately expose a legal order that is not the lowest HP fraction:
+        // legacy first_legal and R380 must make different decisions.
+        .sort((left, right) => Number(left.hp) - Number(right.hp)
+          || Number(left.position) - Number(right.position)
+          || String(left.id).localeCompare(String(right.id)))
+      : [];
+    const nativeActionTargetCoverage = nativeActionNames.includes('Heal') ? [{
+      skillName: 'Heal',
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleUnitIds: healTargetRows.map(unit => String(unit.id)).sort(),
+      excludedUnits: roster
+        .filter(unit => !healTargetRows.some(target => String(target.id) === String(unit.id)))
+        .map(unit => ({
+          unitId: String(unit.id),
+          reason: 'not a living same-side occupied Heal recipient in this synthetic state',
+          evidence: R380_ENGINE_EVIDENCE
+        }))
+    }] : [];
+    const actions = [];
+    for (const skillName of activeSkills) {
+      const skill = r380EngineSkillRules.getSkill(skillName);
+      for (const targetId of eligibleTargetIds) {
+        const action = {
+          actionId: 'r380-engine:' + context.scenarioId + ':' + currentActorId
+            + ':' + skillName + ':' + targetId,
+          actorId: String(currentActorId),
+          skill: skillName,
+          kind: 'atk',
+          targetId,
+          turnBonus: 1
+        };
+        if (skill.cost > 0) {
+          action.tokenTransition = makeR380EngineTokenTransition(actor, skill);
+          action.tokenTransitionEvidence = R380_ENGINE_EVIDENCE;
+        }
+        actions.push(action);
+      }
+    }
+    for (const target of healTargetRows) {
+      const skill = r380EngineSkillRules.getSkill('Heal');
+      actions.push({
+        actionId: 'r380-engine:' + context.scenarioId + ':' + currentActorId + ':Heal:' + target.id,
+        actorId: String(currentActorId),
+        skill: 'Heal',
+        kind: 'heal',
+        targetId: String(target.id),
+        targetIds: [],
+        targetCount: 1,
+        turnBonus: 1,
+        resourceTransition: null,
+        tokenTransition: makeR380EngineTokenTransition(actor, skill),
+        tokenTransitionEvidence: R380_ENGINE_EVIDENCE,
+        healMultiplier: 1,
+        healMultiplierComplete: true,
+        healMultiplierStage: 'pre_poison',
+        healMultiplierEvidence: R380_ENGINE_EVIDENCE
+      });
+    }
+    return {
+      complete: true,
+      evidence: R380_ENGINE_EVIDENCE,
+      coverage: {
+        evaluatedUnitIds: roster.map(unit => String(unit.id)),
+        eligibleTargetIds,
+        excludedUnits,
+        declaredSkillNames,
+        skillNames: activeSkills,
+        excludedSkills,
+        unresolvedSkills: [],
+        declaredNativeActionNames,
+        nativeActionNames,
+        excludedNativeActions,
+        unresolvedNativeActions: [],
+        nativeActionTargetCoverage,
+        actionSetCompleteness: 'complete',
+        trainingEligible: false,
+        winProbabilityEligible: false,
+        fixtureQualification: 'synthetic_test_only'
+      },
+      actions
+    };
+  }
+
+  const r380EngineRootProvided = r380EngineLegalActionsProvider(
+    structuredClone(r380EngineScenarios[0].initialState),
+    R380_ENGINE_ROOT_ID,
+    { scenarioId: r380EngineScenarios[0].scenarioId, phase: 'r380_engine_root_preflight', ply: 0 }
+  );
+  const r380EngineRootCandidateBaseline = runner.validateActionSet(
+    r380EngineScenarios[0].initialState, R380_ENGINE_ROOT_ID, r380EngineRootProvided);
+  assert.equal(r380EngineRootCandidateBaseline.length, 5);
+  assert.ok(r380EngineRootCandidateBaseline.every(action => action.skill === 'Slash'));
+
+  const r380EngineLegalProviderIdentity = {
+    id: 'r824-r380-engine-legal-actions',
+    version: 'v1',
+    configSha256: runner.hashJson({
+      id: 'r824-r380-engine-legal-actions',
+      rootSkill: 'Slash',
+      clericSkills: ['Power Slash', 'Slash'],
+      nativeSkill: 'Heal',
+      healCost: 5,
+      healRate: 0.05,
+      healOrder: 'current-public-raw-hp-then-position',
+      fixtureEvidence: R380_ENGINE_EVIDENCE
+    })
+  };
+  // Obtain the same post-owner-start root state and legal set used by
+  // every R173 forced branch. Strategic Move must bind this exact prepared
+  // root, not the pre-preparation scenario roster.
+  const r380EngineRootPreflight = runner.runCounterfactualActionComparison({
+    scenarios: [r380EngineScenarios[0]],
+    legalActionsProvider: r380EngineLegalActionsProvider,
+    opponentPolicy: actions => actions[0],
+    opponentPolicyId: 'r824-r380-engine-root-preflight',
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: r380EngineDigest('e'),
+    legalActionProviderId: r380EngineLegalProviderIdentity.id,
+    legalActionProviderConfigHash: r380EngineLegalProviderIdentity.configSha256,
+    continuationPolicy: 'material_baseline',
+    informationMode: 'full_information_diagnostic',
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 1,
+    maxPlies: 32,
+    maxCandidates: 5,
+    maxTotalBranches: 5
+  });
+  assert.equal(r380EngineRootPreflight.decisions.length, 1);
+  const r380EngineRootDecision = r380EngineRootPreflight.decisions[0];
+  let r380EngineRootCandidates = r380EngineRootDecision.rootLegalActions;
+  assert.equal(r380EngineRootCandidates.length, 5);
+  assert.deepEqual(
+    r380EngineRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+    r380EngineRootCandidateBaseline.map(action => runner.counterfactualActionExecutionKey(action)),
+    'post-preparation root candidates must retain the exact provider execution set'
+  );
+  const r380EnginePlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+    state: { combatants: r380EngineRootDecision.rootDecisionState },
+    actorId: R380_ENGINE_ROOT_ID,
+    legalActions: r380EngineRootCandidates,
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 }
+  });
+  const r380EngineDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
+    plannerDecisionPointIdentity: r380EnginePlannerDecisionPointIdentity,
+    verifiedRootActions: r380EngineRootCandidates
+  });
+  const r380EngineBeliefProviderIdentity = {
+    id: 'r824-r380-engine-synthetic-worlds',
+    version: 'v1',
+    configSha256: r380EngineDigest('a'),
+    sourceSha256: r380EngineDigest('b')
+  };
+  const r380EnginePolicy = Ensemble.createR380SupportTriagePolicyDescriptor({
+    id: 'r824-r380-engine-lowest-health-support',
+    seed: 38024,
+    profiles: {
+      'self:1': { rotationSlots: ['Heal', 'Power Slash'], targetType: 'st_low' }
+    },
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  const r380EngineFirstLegalControl = Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r380-engine-first-legal-control',
+    version: 'r376-engine-first-legal-support-control-v1',
+    seed: 38025,
+    profiles: {
+      'self:1': {
+        rotationSlots: ['Heal', 'Power Slash'],
+        targetType: 'st_low',
+        supportTargetRule: 'first_legal'
+      }
+    },
+    defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
+  });
+  const r380EngineCapturedRuns = [];
+  const r380EngineOriginalComparison = runner.runCounterfactualActionComparison;
+  let r380EngineEnvelope;
+  let r380EngineEvaluation;
+  try {
+    runner.runCounterfactualActionComparison = function captureR380EngineComparison(args) {
+      const comparison = r380EngineOriginalComparison(args);
+      r380EngineCapturedRuns.push({
+        scenarioId: args.scenarios[0].scenarioId,
+        policyId: args.opponentPolicyId,
+        comparison
+      });
+      return comparison;
+    };
+    r380EngineEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+      worlds: r380EngineScenarios.map((scenario, index) => ({
+        worldId: index === 0 ? 'r380-engine-world-standard' : 'r380-engine-world-alternate-health',
+        scenario,
+        evidenceClass: 'simulator_assumption',
+        evidenceRef: 'fixture://r380-engine-world-' + String(index + 1),
+        evidenceSha256: r380EngineDigest(index === 0 ? 'c' : 'd')
+      })),
+      opponentPolicies: [r380EnginePolicy, r380EngineFirstLegalControl],
+      legalActionsProvider: r380EngineLegalActionsProvider,
+      verifiedRootLegalActions: r380EngineRootCandidates,
+      verifiedRootCandidateSetSha256: r380EngineDecisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity: r380EngineLegalProviderIdentity,
+      beliefProviderIdentity: r380EngineBeliefProviderIdentity,
+      decisionPointIdentity: r380EngineDecisionPointIdentity,
+      worldInventory: { complete: false },
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 32,
+      maxCandidates: 5,
+      maxCells: 4,
+      maxTotalBranches: 20
+    });
+    r380EngineEvaluation = r380EngineEnvelope.output;
+  } finally {
+    runner.runCounterfactualActionComparison = r380EngineOriginalComparison;
+  }
+
+  assert.deepEqual(r380EngineEvaluation.evaluation.coverage, {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  }, 'R380 Engine world-policy grid must execute every cell: '
+    + JSON.stringify(r380EngineEvaluation.diagnostics.cells));
+  assert.equal(r380EngineCapturedRuns.length, 4);
+  assert.ok(r380EngineEvaluation.evaluation.worldCells.every(cell =>
+    cell.candidateOutcomes.length === 5
+      && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
+  ), 'R380 Engine response cells must preserve the same five verified own candidates');
+
+  const r380EngineRunsByCell = new Map(r380EngineCapturedRuns.map(run =>
+    [run.scenarioId + '|' + run.policyId, run]));
+  let r380EngineObservedPolicyDifference = false;
+  for (const cell of r380EngineEvaluation.evaluation.worldCells) {
+    const scenarioIndex = cell.worldId === 'r380-engine-world-standard' ? 0 : 1;
+    const scenario = r380EngineScenarios[scenarioIndex];
+    const run = r380EngineRunsByCell.get(
+      scenario.scenarioId + '|' + cell.opponentPolicyIdentity.id
+    );
+    assert.ok(run, 'each R380 Engine cell must retain the underlying R173 comparison');
+    const comparison = run.comparison;
+    assert.equal(comparison.metadata.syntheticOnly, true);
+    assert.equal(comparison.traces.length, 5);
+    assert.equal(comparison.decisions.length, 1);
+    assert.deepEqual(
+      comparison.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+      r380EngineRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+      'the exact same five verified root candidates must be preserved across worlds and policies'
+    );
+
+    for (const trace of comparison.traces) {
+      const events = trace.events;
+      const healEvent = events.find(event => event.type === 'native_action'
+        && event.actorId === R380_ENGINE_HEALER_ID && event.skill === 'Heal');
+      assert.ok(healEvent, 'the Cleric R376/R380 response policy must execute native Heal through R173');
+      const healerBefore = healEvent.stateBeforeSnapshot
+        .find(unit => String(unit.id) === R380_ENGINE_HEALER_ID);
+      const livingSameSide = healEvent.stateBeforeSnapshot.filter(unit =>
+        unit.slotVacant !== true && String(unit.side) === String(healerBefore.side)
+        && unit.alive === true && Number(unit.hp) > 0);
+      const lowestFraction = livingSameSide.slice().sort((left, right) =>
+        Number(left.hp) / Number(left.maxHP) - Number(right.hp) / Number(right.maxHP)
+        || Number(left.position) - Number(right.position)
+        || String(left.id).localeCompare(String(right.id)))[0];
+      const firstLegal = livingSameSide.slice().sort((left, right) =>
+        Number(left.hp) - Number(right.hp)
+        || Number(left.position) - Number(right.position)
+        || String(left.id).localeCompare(String(right.id)))[0];
+      const expectedRecipient = cell.opponentPolicyIdentity.id === r380EnginePolicy.id
+        ? lowestFraction : firstLegal;
+      assert.equal(healEvent.targetId, String(expectedRecipient.id),
+        'the response target must follow its named R380 public-health or R376 first-legal policy');
+      assert.equal(healEvent.targetStateBefore.id, healEvent.targetId);
+      assert.equal(healEvent.targetStateAfter.id, healEvent.targetId);
+      assert.equal(healEvent.targetStateAfter.alive, true);
+      assert.equal(healEvent.tokenTransition.cost, 5);
+      assert.equal(healEvent.tokenTransition.afterCost, healEvent.tokenTransition.before - 5);
+      const expectedHealAmount = Math.round(
+        healEvent.targetStateBefore.maxHP * r380EngineSkillRules.getSkill('Heal').healRate
+      );
+      assert.equal(healEvent.targetStateAfter.hp - healEvent.targetStateBefore.hp, expectedHealAmount);
+      const nextClericTurn = events.find((event, index) =>
+        index > events.indexOf(healEvent) && event.actorId === R380_ENGINE_HEALER_ID
+          && ['attack_action', 'native_action'].includes(event.type));
+      assert.ok(nextClericTurn, 'the native Heal response must continue the Cleric rotation');
+      assert.equal(nextClericTurn.type, 'attack_action');
+      assert.equal(nextClericTurn.skill, 'Power Slash');
+      if (String(lowestFraction.id) !== String(firstLegal.id)
+          && cell.opponentPolicyIdentity.id === r380EnginePolicy.id) {
+        r380EngineObservedPolicyDifference = true;
+      }
+    }
+  }
+  assert.equal(r380EngineObservedPolicyDifference, true,
+    'the R380 rollout must diverge from first_legal when public health fraction differs from provider order');
+
+  // Route the producer-issued R380 matrix through the maintained Strategic
+  // Move consumer, preserving the exact verified root candidates and evidence
+  // limits rather than stopping at the ensemble output.
+  const r380EngineStrategicDecision = StrategicPolicy.chooseStrategicMove({
+    state: { combatants: r380EngineRootDecision.rootDecisionState },
+    actorId: R380_ENGINE_ROOT_ID,
+    legalActions: r380EngineRootCandidates,
+    luckSamples: 0,
+    multiWorldEvaluation: r380EngineEnvelope
+  });
+  const r380EnginePlanner = r380EngineStrategicDecision.multiWorldPlanner;
+  assert.ok(r380EnginePlanner, 'Strategic Move must consume the R380 producer result');
+  assert.equal(r380EnginePlanner.gridComplete, true);
+  assert.equal(r380EnginePlanner.completedCellCount, 4);
+  assert.equal(r380EnginePlanner.expectedCellCount, 4);
+  assert.equal(r380EnginePlanner.stateWorldCount, 2);
+  assert.equal(r380EnginePlanner.opponentPolicyCount, 2);
+  assert.equal(r380EnginePlanner.candidateSetBindingValidation.status, 'validated',
+    'Strategic Move must validate the producer-issued exact ordered own-candidate envelope');
+  assert.equal(r380EnginePlanner.candidateSetBindingValidation.envelopeCount, 1);
+  assert.equal(r380EnginePlanner.worldInventoryComplete, false);
+  assert.equal(r380EnginePlanner.probabilitiesAssigned, false,
+    'synthetic world/policy counts must not become likelihood weights');
+  assert.equal(r380EnginePlanner.continuationWprDecisionInfluenceAuthorized, false);
+  assert.equal(r380EnginePlanner.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(r380EnginePlanner.recommendation.qualification,
+    'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation');
+  assert.equal(r380EngineStrategicDecision.rankedActions.length, r380EngineRootCandidates.length);
+  assert.deepEqual(
+    r380EngineStrategicDecision.rankedActions
+      .map(row => row._sourceCandidateIndex).sort((left, right) => left - right),
+    r380EngineRootCandidates.map((_, index) => index),
+    'Strategic Move must retain every original own candidate exactly once'
+  );
+  if (r380EngineStrategicDecision.chosenAction) {
+    assert.ok(r380EngineRootCandidates.some(action =>
+      action.actionId === r380EngineStrategicDecision.chosenAction.actionId
+        && action.skill === r380EngineStrategicDecision.chosenAction.skill
+        && action.targetId === r380EngineStrategicDecision.chosenAction.targetId),
+    'any conditional robust recommendation must be one of the verified root candidates');
+  }
+
 assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
   ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
   'R824 and browser WPR must share the same producer-only capability registry');
