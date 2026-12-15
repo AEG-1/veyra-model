@@ -82,7 +82,7 @@ const foreignLinkedIdOnly = retention.selectRetentionSet(comments, {
 assert.equal(foreignLinkedIdOnly.keep.has(999), false,
   'links to comments in other threads do not inflate this issue retained count');
 
-// The global limit keeps 6 overall even when one author dominates a thread.
+// The per-author ceiling can keep fewer than six when one author dominates a thread.
 const singleAuthorHistory = Array.from({ length: 20 }, (_, index) => ({
   id: 100 + index,
   user: { login: 'one-worker' },
@@ -125,6 +125,12 @@ const authorFairness = retention.selectRetentionSet(authorFairnessHistory, {
 });
 assert.equal(authorFairness.keep.size, 6);
 assert.equal(authorFairness.deleteCandidates.length, 4);
+const retainedAuthorCounts = new Map();
+for (const row of authorFairnessHistory.filter(row => authorFairness.keep.has(row.id))) {
+  retainedAuthorCounts.set(row.user.login, (retainedAuthorCounts.get(row.user.login) || 0) + 1);
+}
+assert.ok([...retainedAuthorCounts.values()].every(count => count <= 2),
+  'the hard global cap is also balanced to at most two ordinary comments per contributor');
 
 assert.match(workflow, /schedule:/);
 const triggerBlock = workflow.split(/^on:\s*$/m)[1]?.split(/^[A-Za-z][A-Za-z0-9_-]*:/m)[0] || '';
