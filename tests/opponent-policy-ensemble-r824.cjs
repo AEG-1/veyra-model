@@ -99,13 +99,13 @@ const r380ReorderedInput = makeR380HealInput([
   { id: 'ally-recipient-3', slot: 3, hp: 30, maxHP: 100 },
   { id: 'ally-recipient-2', slot: 2, hp: 80, maxHP: 100 }
 ]);
-assert.equal(r380Policy.selectAction(r380ReorderedInput), 'candidate:0',
+assert.equal(r380Descriptor.createPolicy().selectAction(r380ReorderedInput), 'candidate:0',
   'R380 must follow the observed recipient state when candidate enumeration order changes');
 const r380TieInput = makeR380HealInput([
   { id: 'ally-recipient-3', slot: 3, hp: 50, maxHP: 100 },
   { id: 'ally-recipient-2', slot: 2, hp: 75, maxHP: 150 }
 ]);
-assert.equal(r380Policy.selectAction(r380TieInput), 'candidate:1',
+assert.equal(r380Descriptor.createPolicy().selectAction(r380TieInput), 'candidate:1',
   'equal HP fractions must use the deterministic lower structural slot tie-break');
 const r376LegacyDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
   id: 'r824-r376-first-legal-heal-control',
