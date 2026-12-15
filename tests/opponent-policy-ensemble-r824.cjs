@@ -34,6 +34,17 @@ function makeR376TargetPosteriorPolicy(targetPosterior) {
 }
 assert.doesNotThrow(() => makeR376TargetPosteriorPolicy({ st_low: 0.7, st_high: 0.3 }),
   'a finite sparse weight override remains supported and unspecified target types retain the documented legacy prior');
+const inferredR376Posterior = GameAI.inferTargetBehavior([{
+  candidates: [
+    { key: 'r376-target-front', hp: 750, slot: 1, role: 'Warrior' },
+    { key: 'r376-target-back', hp: 1000, slot: 5, role: 'Mage' }
+  ],
+  targetKey: 'r376-target-front'
+}]).posterior;
+assert.deepEqual(Object.keys(inferredR376Posterior).sort(), R376_TARGET_TYPES.slice().sort());
+assert.ok(Object.values(inferredR376Posterior).every(weight => Number.isFinite(weight) && weight > 0));
+assert.doesNotThrow(() => makeR376TargetPosteriorPolicy(inferredR376Posterior),
+  'the maintained R376 inference producer must continue to feed a valid plain targetPosterior into policy creation');
 for (const [label, invalidPosterior] of [
   ['NaN', { st_low: Number.NaN }],
   ['positive infinity', { st_low: Number.POSITIVE_INFINITY }],
