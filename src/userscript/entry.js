@@ -22,6 +22,28 @@
     return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
       ? descriptor.value : undefined;
   };
+  // Fetch may live on a Window prototype rather than as an own global
+  // property. Walk only data descriptors with bounded, cycle-safe reflection.
+  // Accessors and reflection failures are unavailable; never use [[Get]].
+  const dataGlobal = name => {
+    let current = root;
+    const visited = new WeakSet();
+    for (let depth = 0; current && depth < 64; depth += 1) {
+      if (visited.has(current)) return undefined;
+      visited.add(current);
+      let descriptor;
+      try { descriptor = Object.getOwnPropertyDescriptor(current, name); }
+      catch (_) { return undefined; }
+      if (descriptor) {
+        return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          ? descriptor.value : undefined;
+      }
+      try { current = Object.getPrototypeOf(current); }
+      catch (_) { return undefined; }
+    }
+    return undefined;
+  };
+  const reflectApply = Reflect.apply;
   if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
 
   const doc = root.document;
@@ -93,6 +115,9 @@
   // the session must keep using the constructors validated at installation.
   const URLCtor = ownDataGlobal('URL');
   const URLSearchParamsCtor = ownDataGlobal('URLSearchParams');
+  const fetchFunction = dataGlobal('fetch');
+  const fetchImpl = typeof fetchFunction === 'function'
+    ? (...args) => reflectApply(fetchFunction, root, args) : null;
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
@@ -101,7 +126,9 @@
     // Never defer URL resolution to a page-controlled getter after install.
     : typeof URLCtor !== 'function' || typeof URLSearchParamsCtor !== 'function'
       ? 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE'
-      : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
+      : typeof fetchImpl !== 'function'
+        ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
+        : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
         : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
           : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
 
@@ -248,6 +275,7 @@
     host = browserHostApi.createVeyraBrowserShadowHost({
       engineApi,
       locationRef,
+      fetchImpl,
       URLCtor,
       URLSearchParamsCtor,
       getStartContext: readExplicitStartContext

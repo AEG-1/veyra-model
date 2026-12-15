@@ -316,6 +316,53 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
 }
 exerciseUrlApiAccessorRejectedAtBootstrap('URL');
 exerciseUrlApiAccessorRejectedAtBootstrap('URLSearchParams');
+exerciseInjectedGlobalAccessor('fetch', 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
+
+function exerciseInheritedFetchAccessorRejected() {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  const context = vm.createContext({
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL,
+    URLSearchParams,
+    VEYRA_DECISION_KERNEL_R508: {},
+    __VEYRA_BROWSER_SHADOW_HOST_R508: {
+      createVeyraBrowserShadowHost() {
+        throw new Error('host must not be created when inherited fetch is an accessor');
+      }
+    },
+    __VEYRA_STATUS_PANEL_R508: {
+      mountVeyraStatusPanel() {
+        throw new Error('panel must not be mounted when inherited fetch is an accessor');
+      }
+    }
+  });
+  vm.runInContext(`
+    Object.defineProperty(Object.getPrototypeOf(globalThis), 'fetch', {
+      configurable: true,
+      get() {
+        globalThis.__VEYRA_INHERITED_FETCH_GETS =
+          (globalThis.__VEYRA_INHERITED_FETCH_GETS || 0) + 1;
+        throw new Error('inherited fetch accessor must not execute');
+      }
+    });
+  `, context);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(context.__VEYRA_INHERITED_FETCH_GETS, undefined,
+    'the descriptor walk rejects an inherited fetch accessor without invoking it');
+  assert.equal(body.children.length, 1,
+    'an inherited fetch accessor produces a static bootstrap failure');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseInheritedFetchAccessorRejected();
+
 
 // Run the maintained entry module with a minimal host seam. The fake host
 // invokes the actual getStartContext engine-input provider, so these canaries
@@ -476,6 +523,21 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
   });
+  // Model WindowOrWorkerGlobalScope.fetch as an inherited data method.
+  vm.runInContext(`
+    Object.defineProperty(Object.getPrototypeOf(globalThis), 'fetch', {
+      configurable: true,
+      value: function(url, init) {
+        globalThis.__VEYRA_PINNED_FETCH_CALLS =
+          (globalThis.__VEYRA_PINNED_FETCH_CALLS || 0) + 1;
+        globalThis.__VEYRA_PINNED_FETCH_RECEIVER_OK = this === globalThis;
+        globalThis.__VEYRA_PINNED_FETCH_ARGUMENTS_OK =
+          url === '/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1'
+          && init && init.method === 'GET';
+        return Promise.resolve({ ok: true });
+      }
+    });
+  `, context);
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
   assert.ok(client, 'the maintained entry mounts a client after capturing its URL APIs');
@@ -483,6 +545,8 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     'the browser host receives the exact URL constructor captured during bootstrap');
   assert.strictEqual(hostOptions.URLSearchParamsCtor, URLSearchParams,
     'the browser host receives the exact URLSearchParams constructor captured during bootstrap');
+  assert.equal(typeof hostOptions.fetchImpl, 'function',
+    'the browser host receives the data-descriptor fetch implementation captured at bootstrap');
 
   vm.runInContext(`
     Object.defineProperty(globalThis, 'URL', {
@@ -501,6 +565,14 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
         throw new Error('page URLSearchParams accessor must not execute after bootstrap');
       }
     });
+    Object.defineProperty(globalThis, 'fetch', {
+      configurable: true,
+      get() {
+        globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS =
+          (globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS || 0) + 1;
+        throw new Error('page fetch accessor must not execute after bootstrap');
+      }
+    });
   `, context);
   assert.equal(client.startShadow({ pageUserId: '4401', myBattleSide: 'ally' }), true,
     'explicit Start uses the constructors pinned at bootstrap');
@@ -510,6 +582,20 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
     'Start never reads the page-replaced URL accessor');
   assert.equal(context.__VEYRA_TEST_REPLACED_URL_SEARCH_PARAMS_GETS, undefined,
     'Start never reads the page-replaced URLSearchParams accessor');
+  const fetchPromise = hostOptions.fetchImpl(
+    '/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
+    { method: 'GET' }
+  );
+  assert.equal(typeof fetchPromise?.then, 'function',
+    'the bootstrap-pinned fetch implementation remains callable after replacement');
+  assert.equal(context.__VEYRA_PINNED_FETCH_CALLS, 1,
+    'the original inherited fetch implementation is called exactly once');
+  assert.equal(context.__VEYRA_PINNED_FETCH_RECEIVER_OK, true,
+    'the inherited fetch implementation receives the userscript global as its receiver');
+  assert.equal(context.__VEYRA_PINNED_FETCH_ARGUMENTS_OK, true,
+    'the pinned fetch implementation receives the exact same-origin GET shape');
+  assert.equal(context.__VEYRA_TEST_REPLACED_FETCH_GETS, undefined,
+    'the page-replaced fetch accessor is never invoked after bootstrap');
   context.__VEYRA_SHADOW_CONTROLLER_R508__?.destroy();
 }
 exerciseUrlConstructorsPinnedAtBootstrap();
