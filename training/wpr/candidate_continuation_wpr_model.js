@@ -499,12 +499,8 @@ function selectCandidateContinuationTrainer({
   }
 
   const decisiveRows = normalizedRows.filter(row => row.terminalOutcome !== 'draw');
-  const clusterCounts = new Map();
   const allClusters = [...new Set(normalizedRows.map(row => row.sourceMatchClusterId))].sort();
   const decisiveClusters = [...new Set(decisiveRows.map(row => row.sourceMatchClusterId))].sort();
-  for (const row of decisiveRows) {
-    clusterCounts.set(row.sourceMatchClusterId, (clusterCounts.get(row.sourceMatchClusterId) || 0) + 1);
-  }
   const outcomeCounts = {
     totalRows: normalizedRows.length,
     decisiveRows: decisiveRows.length,
