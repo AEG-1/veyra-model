@@ -410,8 +410,8 @@ const callerAuthoredForecast = Object.freeze({
 });
 assert.equal(typeof ContinuationModel.brandValidatedCandidateContinuationForecast, 'undefined',
   'no public helper may mint the forecast capability');
-assert.equal(ContinuationModel.isValidatedCandidateContinuationForecast(callerAuthoredForecast), false,
-  'a frozen source-backed-looking payload with caller-chosen probability and digests is not a trusted forecast');
+assert.equal(typeof ContinuationModel.isValidatedCandidateContinuationForecast, 'undefined',
+  'the training module exposes no forecast-verification API to caller-injected evaluators');
 
 const reversedCalibration = ContinuationModel.fitSourceMatchWeightedPlatt(
   calibrationPredictions.map(row => ({
