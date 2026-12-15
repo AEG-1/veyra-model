@@ -821,6 +821,45 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   'target-provider result graphs beyond the node limit must fail closed');
 }
 
+// The aggregate property budget spans many individually valid records,
+// not just the per-record cap. This fixture is below the node and scalar limits
+// but exceeds the total number of graph properties.
+{
+  const fixture = baseRoster();
+  const extension = Array.from({ length: 2048 }, () => ({
+    a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8
+  }));
+  const wideGraph = {
+    complete: true,
+    evidence: 'aggregate property budget fixture',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: wideGraph
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'many narrow records must still respect the aggregate property-count budget');
+}
+
+// A revoked root Proxy throws from Array.isArray before descriptors are
+// available. Normalize that reflection failure to the fixed provider contract.
+{
+  const fixture = baseRoster();
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: revocable.proxy
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'revoked root proxies must fail with the normalized target-provider error');
+}
+
 // Inherited fields and reflection failures are rejected without using ordinary
 // property reads. The same fixed transport error is returned for a descriptor
 // Proxy that throws; no target or action callback is reached.
