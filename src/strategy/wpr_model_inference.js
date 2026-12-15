@@ -1,6 +1,10 @@
 'use strict';
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
+const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
+const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.createCandidateContinuationFeatureProvider({
+  sourceSha256: 'adeb61f616cd1a885b80a3a2424c48429a64400712d8b555a52947a007c1a82c'
+});
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
@@ -2021,6 +2025,8 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
 }
 
 module.exports = Object.freeze({
+  CANDIDATE_CONTINUATION_FEATURE_PROVIDER,
+  buildCandidateContinuationFeatures: CandidateContinuationFeatures.buildCandidateContinuationFeatures,
   WPR_MODEL_OUTCOME_TARGET,
   WPR_MODEL_DRAW_TREATMENT,
   WPR_DECISION_CONTEXT_SCHEMA,

@@ -10,9 +10,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const R419 = require('../training/wpr/engine_selfplay_wpr_population.js');
-const Features = require('../training/wpr/candidate_continuation_feature_provider.js');
+const Features = require('../src/strategy/candidate_continuation_feature_provider.js');
+const RuntimeInference = global.__require('src/strategy/wpr_model_inference.js');
 
-const sourcePath = path.join(__dirname, '..', 'training/wpr/candidate_continuation_feature_provider.js');
+const sourcePath = path.join(__dirname, '..', 'src/strategy/candidate_continuation_feature_provider.js');
 const sourceSha256 = crypto.createHash('sha256').update(fs.readFileSync(sourcePath)).digest('hex');
 const bundle = R419.createCandidateContinuationFeatureProvider({ sourceSha256 });
 assert.equal(bundle.schema, Features.FEATURE_SCHEMA);
@@ -20,6 +21,10 @@ assert.deepEqual(bundle.featureNames, Features.FEATURE_NAMES);
 assert.equal(bundle.identity.sourceSha256, sourceSha256);
 assert.equal(bundle.identitySha256, Learning.digest(bundle.identity));
 assert.equal(bundle.identity.id, 'veyra-candidate-continuation-public-sequence-features');
+assert.equal(RuntimeInference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.sourceSha256, sourceSha256,
+  'browser WPR runtime pins exact shared provider bytes');
+assert.equal(RuntimeInference.buildCandidateContinuationFeatures, Features.buildCandidateContinuationFeatures,
+  'training and browser WPR share the same feature implementation');
 assert.equal(Object.isFrozen(bundle.identity), true);
 
 const decisionCursor = { turnNo: 7, actionIndex: 2, eventOrder: 9 };

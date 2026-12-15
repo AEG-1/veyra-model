@@ -10,7 +10,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const ContinuationRows = global.__require('training/wpr/candidate_continuation_training_rows.js');
-const ContinuationFeatures = global.__require('training/wpr/candidate_continuation_feature_provider.js');
+const ContinuationFeatures = global.__require('src/strategy/candidate_continuation_feature_provider.js');
 const SelfPlayRunner = global.__require('training/pipeline/engine_selfplay_runner.js');
 const R419Population = global.__require('training/wpr/engine_selfplay_wpr_population.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
@@ -466,7 +466,7 @@ const normalizedCandidatePopulationBase = WprInference.validatePopulationContrac
 const registeredContinuationFeatureProvider =
   SelfPlayRunner.resolveRegisteredCandidateContinuationFeatureProvider();
 const continuationFeatureProviderPath = path.join(
-  __dirname, '..', 'training', 'wpr', 'candidate_continuation_feature_provider.js'
+  __dirname, '..', 'src', 'strategy', 'candidate_continuation_feature_provider.js'
 );
 const continuationFeatureProviderSourceSha256 = crypto.createHash('sha256')
   .update(fs.readFileSync(continuationFeatureProviderPath)).digest('hex');

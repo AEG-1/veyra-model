@@ -1,6 +1,6 @@
 'use strict';
 
-const Learning = __require('training/pipeline/engine_selfplay_learning.js');
+const { sha256Hex } = __require('src/core/sha256.js');
 
 const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v5';
 const FEATURE_PROVIDER_IDENTITY_SCHEMA =
@@ -253,7 +253,7 @@ function validateContext(observation, context) {
     fail('candidate-continuation feature context must be exclusive pre-action information',
       'WPR_CONTINUATION_FEATURE_CUTOFF_INVALID');
   }
-  const observationSha256 = Learning.digest(observation);
+  const observationSha256 = sha256Hex(observation);
   if (context.continuationObservationSha256 !== observationSha256) {
     fail('feature context does not bind the exact immutable continuation observation',
       'WPR_CONTINUATION_FEATURE_OBSERVATION_MISMATCH');
@@ -269,7 +269,7 @@ function validateContext(observation, context) {
       || cursor.side !== root.side
       || point.actorId !== cursor.actorId
       || point.side !== cursor.side
-      || Learning.digest(point.cursor) !== Learning.digest(cursor)
+      || sha256Hex(point.cursor) !== sha256Hex(cursor)
       || point.observationSha256 !== observationSha256
       || typeof cursor.actorId !== 'string' || !cursor.actorId.trim()
       || !Number.isSafeInteger(cursor.exclusiveEventOrder) || cursor.exclusiveEventOrder < 0
@@ -651,7 +651,7 @@ function createCandidateContinuationFeatureProviderIdentity({ sourceSha256 } = {
     schema: FEATURE_PROVIDER_IDENTITY_SCHEMA,
     id: FEATURE_PROVIDER_ID,
     version: FEATURE_PROVIDER_VERSION,
-    configSha256: Learning.digest(FEATURE_CONFIG),
+    configSha256: sha256Hex(FEATURE_CONFIG),
     sourceSha256: sourceSha256.toLowerCase()
   });
 }
@@ -661,7 +661,7 @@ function createCandidateContinuationFeatureProvider({ sourceSha256 } = {}) {
   return Object.freeze({
     schema: FEATURE_SCHEMA,
     identity,
-    identitySha256: Learning.digest(identity),
+    identitySha256: sha256Hex(identity),
     featureNames: FEATURE_NAMES,
     featureProvider: buildCandidateContinuationFeatures
   });

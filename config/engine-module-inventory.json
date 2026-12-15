@@ -27,17 +27,17 @@
       "type": "json"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json"
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json"
     },
     {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v3.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
       "oldId": null,
       "type": "json"
     },
@@ -257,6 +257,11 @@
       "type": "js"
     },
     {
+      "id": "src/strategy/candidate_continuation_feature_provider.js",
+      "oldId": "training/wpr/candidate_continuation_feature_provider.js",
+      "type": "js"
+    },
+    {
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js"
@@ -389,11 +394,6 @@
     {
       "id": "training/pipeline/engine_stage1_candidate_wpr.js",
       "oldId": "training/pipeline/engine_stage1_candidate_wpr_research274.js",
-      "type": "js"
-    },
-    {
-      "id": "training/wpr/candidate_continuation_feature_provider.js",
-      "oldId": null,
       "type": "js"
     },
     {

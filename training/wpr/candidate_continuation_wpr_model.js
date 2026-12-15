@@ -3,7 +3,7 @@
 const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
-const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
+const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
 
 
 const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
@@ -1421,7 +1421,7 @@ function createCandidateContinuationWprEvaluator({
   // same-process R824 validator only when the caller explicitly constructs it.
   const R824 = __require('src/strategy/opponent_policy_ensemble.js');
   const WprInference = __require('src/strategy/wpr_model_inference.js');
-  const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
+  const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
   if (receiptValidator !== R824.validateSimulatorCreatedContinuationReceipt) {
     const error = new TypeError('candidate-continuation scoring requires the canonical same-process R824 receipt validator');
     error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID';

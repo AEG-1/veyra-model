@@ -24,7 +24,7 @@ if (typeof global.__require !== 'function') {
 }
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
-const ContinuationFeatures = require('../training/wpr/candidate_continuation_feature_provider.js');
+const ContinuationFeatures = require('../src/strategy/candidate_continuation_feature_provider.js');
 
 const featureNames = ['signal'];
 

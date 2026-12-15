@@ -12,6 +12,9 @@ const inference = global.__require('src/strategy/wpr_model_inference.js');
 
 assert.equal(typeof inference.createPopulationBoundWprEvaluator, 'function');
 assert.equal(typeof inference.evaluateWprConditionalWorldMatrix, 'function');
+assert.equal(typeof inference.buildCandidateContinuationFeatures, 'function');
+assert.equal(inference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.featureProvider, inference.buildCandidateContinuationFeatures);
+assert.equal(inference.CANDIDATE_CONTINUATION_FEATURE_PROVIDER.identity.sourceSha256.length, 64);
 
 const digest = Learning.digest;
 function rehashBoundCalibration(boundModel) {

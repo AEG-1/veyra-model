@@ -2,7 +2,7 @@
 
 const WprInference = __require('src/strategy/wpr_model_inference.js');
 const SelfPlay = __require('training/pipeline/engine_selfplay_runner.js');
-const CandidateContinuationFeatures = __require('training/wpr/candidate_continuation_feature_provider.js');
+const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
 const R824 = __require('src/strategy/opponent_policy_ensemble.js');
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 

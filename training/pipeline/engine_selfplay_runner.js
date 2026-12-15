@@ -23,11 +23,11 @@ const REGISTERED_ROLLOUT_FEATURE_PROVIDERS = Object.freeze({
 });
 
 const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER = Object.freeze({
-  moduleId: 'training/wpr/candidate_continuation_feature_provider.js',
+  moduleId: 'src/strategy/candidate_continuation_feature_provider.js',
   exportName: 'buildCandidateContinuationFeatures',
   id: 'veyra-candidate-continuation-public-sequence-features',
   version: '5.0.0',
-  sourceSha256: '08911281674b5939afa5e5f2803f0fb6079fbc0ce8552cfcfb2d64568899148f'
+  sourceSha256: 'adeb61f616cd1a885b80a3a2424c48429a64400712d8b555a52947a007c1a82c'
 });
 
 const clone = value => structuredClone(value);

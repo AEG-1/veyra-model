@@ -31,7 +31,7 @@ function trainingModules() {
   const RootSource = require(path.join(ROOT, 'training/pipeline/engine_simulator_root_source.js'));
   const SelfPlay = require(path.join(ROOT, 'training/pipeline/engine_selfplay_runner.js'));
   const CandidateWpr = require(path.join(ROOT, 'training/pipeline/engine_stage1_candidate_wpr.js'));
-  const CandidateContinuationFeatures = require(path.join(ROOT, 'training/wpr/candidate_continuation_feature_provider.js'));
+  const CandidateContinuationFeatures = require(path.join(ROOT, 'src/strategy/candidate_continuation_feature_provider.js'));
   const CandidateContinuationRows = require(path.join(ROOT, 'training/wpr/candidate_continuation_training_rows.js'));
   const CandidateContinuationModel = require(path.join(ROOT, 'training/wpr/candidate_continuation_wpr_model.js'));
   const Counterfactual = require(path.join(ROOT, 'src/strategy/strategic_counterfactual_runner.js'));
@@ -366,7 +366,7 @@ const LOCKED_SOURCE_PATHS = Object.freeze([
   'training/pipeline/engine_selfplay_learning.js',
   'training/pipeline/engine_stage1_candidate_wpr.js',
   'training/wpr/engine_selfplay_wpr_population.js',
-  'training/wpr/candidate_continuation_feature_provider.js',
+  'src/strategy/candidate_continuation_feature_provider.js',
   'training/wpr/candidate_continuation_training_rows.js',
   'training/wpr/candidate_continuation_wpr_model.js',
   'tests/candidate-continuation-feature-provider-r419.cjs',
