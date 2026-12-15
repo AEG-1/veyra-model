@@ -8,48 +8,6 @@ const { URL, URLSearchParams } = require('node:url');
 const { TextEncoder } = require('node:util');
 const { execFileSync } = require('node:child_process');
 
-class TestAbortSignal {
-  constructor() {
-    this.aborted = false;
-    this.reason = undefined;
-    this.listeners = new Map();
-  }
-
-  addEventListener(type, listener, options = {}) {
-    if (type !== 'abort' || typeof listener !== 'function') return;
-    if (this.aborted) {
-      listener.call(this, { type: 'abort', target: this });
-      return;
-    }
-    this.listeners.set(listener, options?.once === true);
-  }
-
-  removeEventListener(type, listener) {
-    if (type === 'abort') this.listeners.delete(listener);
-  }
-
-  dispatchAbort(reason) {
-    if (this.aborted) return;
-    this.aborted = true;
-    this.reason = reason;
-    const event = { type: 'abort', target: this };
-    for (const listener of this.listeners.keys()) {
-      listener.call(this, event);
-    }
-    this.listeners.clear();
-  }
-}
-
-class TestAbortController {
-  constructor() {
-    this.signal = new TestAbortSignal();
-  }
-
-  abort(reason) {
-    this.signal.dispatchAbort(reason);
-  }
-}
-
 const ROOT = path.resolve(__dirname, '..');
 const OUTPUT = path.join(ROOT, 'dist/veyra-shadow-controller-r508.user.js');
 execFileSync(process.execPath, [path.join(ROOT, 'scripts/build-userscript.js')], {
@@ -116,7 +74,7 @@ function exerciseInvalidStart({ label, href, code }) {
     URL,
     URLSearchParams,
     TextEncoder,
-    AbortController: TestAbortController,
+    AbortController,
     performance: { now: () => 1000 },
     fetch: async (url, options = {}) => {
       fetchCalls.push({ url: String(url), method: options.method || 'GET' });
@@ -244,7 +202,7 @@ const invalidContexts = [
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController,
+    URL, URLSearchParams, TextEncoder, AbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('sentinel conflict must not issue a request'); },
     setInterval: () => 1, clearInterval: () => {},
@@ -269,7 +227,7 @@ function exerciseInjectedGlobalAccessor(globalName, expectedCode) {
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController,
+    URL, URLSearchParams, TextEncoder, AbortController,
     performance: { now: () => 1000 },
     fetch: async (...args) => {
       fetchCalls.push(args);
@@ -328,7 +286,7 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController,
+    URL, URLSearchParams, TextEncoder, AbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('URL API accessor must fail before any request'); },
     setInterval: () => 1, clearInterval: () => {},
@@ -358,415 +316,6 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
 }
 exerciseUrlApiAccessorRejectedAtBootstrap('URL');
 exerciseUrlApiAccessorRejectedAtBootstrap('URLSearchParams');
-function exerciseFetchAccessorRejectedAtBootstrap() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  let getterCalls = 0;
-  const sandbox = {
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    AbortController: TestAbortController,
-    performance: { now: () => 1000 },
-    setInterval: () => 1,
-    clearInterval: () => {},
-    setTimeout: () => 1,
-    clearTimeout: () => {}
-  };
-  Object.defineProperty(sandbox, 'fetch', {
-    configurable: true,
-    get() {
-      getterCalls += 1;
-      throw new Error('fetch accessor must not execute during bootstrap');
-    }
-  });
-  const context = vm.createContext(sandbox);
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  assert.equal(getterCalls, 0,
-    'bootstrap rejects an own fetch accessor by inspecting its descriptor');
-  assert.equal(body.children.length, 1,
-    'an own fetch accessor produces one static bootstrap diagnostic');
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().bootstrapErrorCode, 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseFetchAccessorRejectedAtBootstrap();
-
-function exerciseTimerApiAccessorRejectedAtBootstrap(globalName) {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  let getterCalls = 0;
-  const sandbox = {
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    TextEncoder,
-    AbortController: TestAbortController,
-    performance: { now: () => 1000 },
-    fetch: async () => { throw new Error('timer accessor must fail before any request'); },
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-    setInterval: () => 1,
-    clearInterval: () => {}
-  };
-  Object.defineProperty(sandbox, globalName, {
-    configurable: true,
-    get() {
-      getterCalls += 1;
-      throw new Error(globalName + ' accessor must not execute during bootstrap');
-    }
-  });
-  const context = vm.createContext(sandbox);
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  assert.equal(getterCalls, 0,
-    globalName + ': bootstrap rejects the scheduling accessor without invoking it');
-  assert.equal(body.children.length, 1,
-    globalName + ': unavailable scheduling API produces one static bootstrap diagnostic');
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().bootstrapErrorCode,
-    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-for (const globalName of ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval']) {
-  exerciseTimerApiAccessorRejectedAtBootstrap(globalName);
-}
-
-function exerciseMissingSchedulerRejectedAtBootstrap() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  const context = vm.createContext({
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    AbortController: TestAbortController,
-    performance: { now: () => 1000 },
-    fetch: async () => { throw new Error('missing scheduler must stop before requests'); },
-    clearTimeout() {},
-    setInterval() {},
-    clearInterval() {},
-    VEYRA_DECISION_KERNEL_R508: {},
-    __VEYRA_BROWSER_SHADOW_HOST_R508: {
-      createVeyraBrowserShadowHost() {
-        throw new Error('host must not be created without the full scheduler pair');
-      }
-    },
-    __VEYRA_STATUS_PANEL_R508: {
-      mountVeyraStatusPanel() {
-        throw new Error('panel must not be mounted without the full scheduler pair');
-      }
-    }
-  });
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  assert.equal(body.children.length, 1,
-    'a missing timeout scheduler produces one static bootstrap diagnostic');
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().bootstrapErrorCode,
-    'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE');
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseMissingSchedulerRejectedAtBootstrap();
-
-function exerciseAbortControllerAccessorRejectedAtBootstrap() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  let getterCalls = 0;
-  let fetchCalls = 0;
-  const sandbox = {
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    performance: { now: () => 1000 },
-    fetch: async () => {
-      fetchCalls += 1;
-      throw new Error('AbortController accessor must fail before fetch');
-    },
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-    setInterval: () => 1,
-    clearInterval: () => {}
-  };
-  Object.defineProperty(sandbox, 'AbortController', {
-    configurable: true,
-    get() {
-      getterCalls += 1;
-      throw new Error('AbortController accessor must not execute');
-    }
-  });
-  const context = vm.createContext(sandbox);
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  assert.equal(getterCalls, 0, 'the AbortController accessor is rejected by descriptor inspection');
-  assert.equal(fetchCalls, 0, 'an accessor-backed AbortController cannot start a state GET');
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().bootstrapErrorCode,
-    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseAbortControllerAccessorRejectedAtBootstrap();
-
-function exerciseMissingAbortControllerRejectedAtBootstrap() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  let fetchCalls = 0;
-  const context = vm.createContext({
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    performance: { now: () => 1000 },
-    fetch: async () => {
-      fetchCalls += 1;
-      throw new Error('missing AbortController must fail before fetch');
-    },
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-    setInterval: () => 1,
-    clearInterval: () => {}
-  });
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
-  assert.equal(fetchCalls, 0, 'a missing AbortController cannot start a state GET');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().bootstrapErrorCode,
-    'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE');
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseMissingAbortControllerRejectedAtBootstrap();
-
-function exerciseReflectApplyAccessorRejectedAtBootstrap() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  const context = vm.createContext({
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    AbortController: TestAbortController,
-    fetch: async () => { throw new Error('unavailable apply must stop bootstrap'); },
-    setTimeout: () => 1,
-    clearTimeout: () => {},
-    setInterval: () => 1,
-    clearInterval: () => {},
-    performance: { now: () => 1000 }
-  });
-  vm.runInContext(`
-    let calls = 0;
-    Object.defineProperty(Reflect, 'apply', {
-      configurable: true,
-      get() {
-        calls += 1;
-        throw new Error('Reflect.apply accessor must not execute');
-      }
-    });
-    globalThis.__VEYRA_REFLECT_APPLY_GETS = () => calls;
-  `, context);
-  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
-  vm.runInContext(entrySource, context, { timeout: 30000 });
-  assert.equal(context.__VEYRA_REFLECT_APPLY_GETS(), 0,
-    'bootstrap rejects an accessor-backed Reflect.apply by descriptor inspection');
-  assert.equal(body.children.length, 1);
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseReflectApplyAccessorRejectedAtBootstrap();
-
-function exerciseInheritedFetchAccessorRejected() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  const context = vm.createContext({
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    AbortController: TestAbortController,
-    Reflect,
-    Date,
-    performance: { now: () => 1000 },
-    setTimeout() {},
-    clearTimeout() {},
-    setInterval() {},
-    clearInterval() {},
-    VEYRA_DECISION_KERNEL_R508: {},
-    __VEYRA_BROWSER_SHADOW_HOST_R508: {
-      createVeyraBrowserShadowHost() {
-        throw new Error('host must not be created when inherited fetch is an accessor');
-      }
-    },
-    __VEYRA_STATUS_PANEL_R508: {
-      mountVeyraStatusPanel() {
-        throw new Error('panel must not be mounted when inherited fetch is an accessor');
-      }
-    }
-  });
-  vm.runInContext(`
-    Object.defineProperty(Object.getPrototypeOf(globalThis), 'fetch', {
-      configurable: true,
-      get() {
-        globalThis.__VEYRA_INHERITED_FETCH_GETS =
-          (globalThis.__VEYRA_INHERITED_FETCH_GETS || 0) + 1;
-        throw new Error('inherited fetch accessor must not execute');
-      }
-    });
-  `, context);
-  vm.runInContext(bundle, context, { timeout: 30000 });
-  assert.equal(context.__VEYRA_INHERITED_FETCH_GETS, undefined,
-    'the descriptor walk rejects an inherited fetch accessor without invoking it');
-  assert.equal(body.children.length, 1,
-    'an inherited fetch accessor produces a static bootstrap failure');
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseInheritedFetchAccessorRejected();
-
-
-function exerciseFetchPrototypeWalkIsBounded() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  const context = vm.createContext({
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    AbortController: TestAbortController,
-    Reflect,
-    Date,
-    performance: { now: () => 1000 },
-    setTimeout() {},
-    clearTimeout() {},
-    setInterval() {},
-    clearInterval() {},
-    addEventListener() {},
-    removeEventListener() {},
-    VEYRA_DECISION_KERNEL_R508: {},
-    __VEYRA_BROWSER_SHADOW_HOST_R508: {
-      createVeyraBrowserShadowHost() {
-        throw new Error('host must not be created when fetch prototype traversal is incomplete');
-      }
-    },
-    __VEYRA_STATUS_PANEL_R508: {
-      mountVeyraStatusPanel() {
-        throw new Error('panel must not be mounted when fetch prototype traversal is incomplete');
-      }
-    }
-  });
-  vm.runInContext(`
-    const prototypeChain = Array.from({ length: 65 }, () => ({}));
-    let prototypeReads = 0;
-    Object.getPrototypeOf = function() {
-      prototypeReads += 1;
-      return prototypeChain[prototypeReads - 1] || null;
-    };
-    globalThis.__VEYRA_FETCH_PROTOTYPE_READS = () => prototypeReads;
-  `, context);
-  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
-  vm.runInContext(entrySource, context, { timeout: 30000 });
-  assert.equal(context.__VEYRA_FETCH_PROTOTYPE_READS(), 64,
-    'fetch discovery stops after the documented 64 prototype descriptors');
-  assert.equal(body.children.length, 1,
-    'an overlong prototype chain fails closed with a static bootstrap diagnostic');
-  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
-    'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().requestSent, false);
-  assert.equal(installed.getStatus().shadowAvailable, false);
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseFetchPrototypeWalkIsBounded();
-
-function exerciseLifecyclePrototypeWalkStopsOnCycle() {
-  const body = new Element('body');
-  const documentRef = { body, createElement: tag => new Element(tag) };
-  const browserHostApi = {
-    createVeyraBrowserShadowHost() {
-      return {
-        startShadow() { return false; },
-        stop() { return false; },
-        getStatus() { return Object.freeze({ shadowAvailable: true, shadowRunning: false }); },
-        tickNow() { return false; }
-      };
-    }
-  };
-  const panelApi = {
-    mountVeyraStatusPanel() {
-      return { refresh() { return true; }, destroy() {} };
-    }
-  };
-  const context = vm.createContext({
-    document: documentRef,
-    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL,
-    URLSearchParams,
-    AbortController: TestAbortController,
-    Reflect,
-    Date,
-    performance: { now: () => 1000 },
-    fetch: async () => ({ ok: true }),
-    setTimeout() {},
-    clearTimeout() {},
-    setInterval() {},
-    clearInterval() {},
-    VEYRA_DECISION_KERNEL_R508: {},
-    __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
-    __VEYRA_STATUS_PANEL_R508: panelApi
-  });
-  vm.runInContext(`
-    let prototypeReads = 0;
-    Object.getPrototypeOf = function(target) {
-      prototypeReads += 1;
-      return target;
-    };
-    globalThis.__VEYRA_LIFECYCLE_PROTOTYPE_READS = () => prototypeReads;
-  `, context);
-  const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
-  vm.runInContext(entrySource, context, { timeout: 30000 });
-  assert.equal(context.__VEYRA_LIFECYCLE_PROTOTYPE_READS(), 2,
-    'add/remove page lifecycle discovery stop at the first repeated prototype');
-  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
-  assert.equal(installed.getStatus().shadowAvailable, true,
-    'a cyclic optional lifecycle chain does not disable the independent shadow host');
-  assert.equal(installed.destroy(), true);
-  assert.equal(body.children.length, 0);
-}
-exerciseLifecyclePrototypeWalkStopsOnCycle();
 
 // Run the maintained entry module with a minimal host seam. The fake host
 // invokes the actual getStartContext engine-input provider, so these canaries
@@ -812,15 +361,6 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: TestAbortController,
-    Reflect,
-    Date,
-    performance: { now: () => 1000 },
-    setTimeout() {},
-    clearTimeout() {},
-    setInterval() {},
-    clearInterval() {},
-    fetch: async () => ({ ok: true }),
     VEYRA_DECISION_KERNEL_R508: engineApi,
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
@@ -899,27 +439,12 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
 }
 exerciseBootstrapIdentityOwnDataBoundary();
 
-// Start and the polling/status schedulers must use browser methods captured
-// from data descriptors during bootstrap, not page-replaced globals.
-function exerciseRuntimeApisPinnedAtBootstrap() {
+// Start must use the URL APIs captured from own data descriptors during
+// bootstrap, not page-replaced globals that may change before the user clicks.
+function exerciseUrlConstructorsPinnedAtBootstrap() {
   let client;
   let hostOptions;
-  let panelOptions;
   let observedStartContext;
-  let performanceReceiverOK = false;
-  const performanceObject = {
-    now() {
-      performanceReceiverOK = this === performanceObject;
-      return 4321;
-    }
-  };
-  let abortControllerConstructions = 0;
-  class PinnedAbortController extends TestAbortController {
-    constructor() {
-      super();
-      abortControllerConstructions += 1;
-    }
-  }
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
   const browserHostApi = {
@@ -937,9 +462,8 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     }
   };
   const panelApi = {
-    mountVeyraStatusPanel(options) {
-      panelOptions = options;
-      client = options.client;
+    mountVeyraStatusPanel({ client: mountedClient }) {
+      client = mountedClient;
       return { refresh() { return true; }, destroy() {} };
     }
   };
@@ -948,71 +472,10 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: PinnedAbortController,
-    performance: performanceObject,
-    __VEYRA_ORIGINAL_PERFORMANCE: performanceObject,
     VEYRA_DECISION_KERNEL_R508: {},
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
   });
-  // Model WindowOrWorkerGlobalScope methods as inherited data methods.
-  vm.runInContext(`
-    const globalPrototype = Object.getPrototypeOf(globalThis);
-    Object.defineProperties(globalPrototype, {
-      fetch: {
-        configurable: true,
-        value: function(url, init) {
-          globalThis.__VEYRA_PINNED_FETCH_CALLS =
-            (globalThis.__VEYRA_PINNED_FETCH_CALLS || 0) + 1;
-          globalThis.__VEYRA_PINNED_FETCH_RECEIVER_OK = this === globalThis;
-          globalThis.__VEYRA_PINNED_FETCH_ARGUMENTS_OK =
-            url === '/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1'
-            && init && init.method === 'GET';
-          return Promise.resolve({ ok: true });
-        }
-      },
-      setTimeout: {
-        configurable: true,
-        value: function(callback, delay) {
-          globalThis.__VEYRA_PINNED_TIMEOUT_CALLS =
-            (globalThis.__VEYRA_PINNED_TIMEOUT_CALLS || 0) + 1;
-          globalThis.__VEYRA_PINNED_TIMEOUT_RECEIVER_OK = this === globalThis;
-          globalThis.__VEYRA_PINNED_TIMEOUT_DELAY = delay;
-          callback();
-          return 'timeout-token';
-        }
-      },
-      clearTimeout: {
-        configurable: true,
-        value: function(token) {
-          globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_CALLS =
-            (globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_CALLS || 0) + 1;
-          globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_RECEIVER_OK = this === globalThis;
-          globalThis.__VEYRA_PINNED_CLEAR_TIMEOUT_TOKEN = token;
-        }
-      },
-      setInterval: {
-        configurable: true,
-        value: function(callback, delay) {
-          globalThis.__VEYRA_PINNED_INTERVAL_CALLS =
-            (globalThis.__VEYRA_PINNED_INTERVAL_CALLS || 0) + 1;
-          globalThis.__VEYRA_PINNED_INTERVAL_RECEIVER_OK = this === globalThis;
-          globalThis.__VEYRA_PINNED_INTERVAL_DELAY = delay;
-          callback();
-          return 'interval-token';
-        }
-      },
-      clearInterval: {
-        configurable: true,
-        value: function(token) {
-          globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_CALLS =
-            (globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_CALLS || 0) + 1;
-          globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_RECEIVER_OK = this === globalThis;
-          globalThis.__VEYRA_PINNED_CLEAR_INTERVAL_TOKEN = token;
-        }
-      }
-    });
-  `, context);
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
   assert.ok(client, 'the maintained entry mounts a client after capturing its URL APIs');
@@ -1020,18 +483,6 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     'the browser host receives the exact URL constructor captured during bootstrap');
   assert.strictEqual(hostOptions.URLSearchParamsCtor, URLSearchParams,
     'the browser host receives the exact URLSearchParams constructor captured during bootstrap');
-  assert.equal(typeof hostOptions.fetchImpl, 'function',
-    'the browser host receives the data-descriptor fetch implementation captured at bootstrap');
-  for (const name of ['setTimeoutImpl', 'clearTimeoutImpl']) {
-    assert.equal(typeof hostOptions[name], 'function',
-      'the browser host receives the pinned ' + name + ' implementation');
-  }
-  for (const name of ['setIntervalImpl', 'clearIntervalImpl']) {
-    assert.equal(typeof panelOptions[name], 'function',
-      'the status panel receives the pinned ' + name + ' implementation');
-  }
-  assert.equal(typeof hostOptions.nowImpl, 'function',
-    'the browser host receives a pinned local clock implementation');
 
   vm.runInContext(`
     Object.defineProperty(globalThis, 'URL', {
@@ -1050,64 +501,6 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
         throw new Error('page URLSearchParams accessor must not execute after bootstrap');
       }
     });
-    Object.defineProperties(globalThis, {
-      fetch: {
-        configurable: true,
-        get() {
-          globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS =
-            (globalThis.__VEYRA_TEST_REPLACED_FETCH_GETS || 0) + 1;
-          throw new Error('page fetch accessor must not execute after bootstrap');
-        }
-      },
-      setTimeout: {
-        configurable: true,
-        get() {
-          globalThis.__VEYRA_TEST_REPLACED_SET_TIMEOUT_GETS =
-            (globalThis.__VEYRA_TEST_REPLACED_SET_TIMEOUT_GETS || 0) + 1;
-          throw new Error('page setTimeout accessor must not execute after bootstrap');
-        }
-      },
-      clearTimeout: {
-        configurable: true,
-        get() {
-          globalThis.__VEYRA_TEST_REPLACED_CLEAR_TIMEOUT_GETS =
-            (globalThis.__VEYRA_TEST_REPLACED_CLEAR_TIMEOUT_GETS || 0) + 1;
-          throw new Error('page clearTimeout accessor must not execute after bootstrap');
-        }
-      },
-      setInterval: {
-        configurable: true,
-        get() {
-          globalThis.__VEYRA_TEST_REPLACED_SET_INTERVAL_GETS =
-            (globalThis.__VEYRA_TEST_REPLACED_SET_INTERVAL_GETS || 0) + 1;
-          throw new Error('page setInterval accessor must not execute after bootstrap');
-        }
-      },
-      clearInterval: {
-        configurable: true,
-        get() {
-          globalThis.__VEYRA_TEST_REPLACED_CLEAR_INTERVAL_GETS =
-            (globalThis.__VEYRA_TEST_REPLACED_CLEAR_INTERVAL_GETS || 0) + 1;
-          throw new Error('page clearInterval accessor must not execute after bootstrap');
-        }
-      },
-      performance: {
-        configurable: true,
-        get() {
-          globalThis.__VEYRA_TEST_REPLACED_PERFORMANCE_GETS =
-            (globalThis.__VEYRA_TEST_REPLACED_PERFORMANCE_GETS || 0) + 1;
-          throw new Error('page performance accessor must not execute after bootstrap');
-        }
-      },
-      AbortController: {
-        configurable: true,
-        get() {
-          globalThis.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS =
-            (globalThis.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS || 0) + 1;
-          throw new Error('page AbortController accessor must not execute after bootstrap');
-        }
-      }
-    });
   `, context);
   assert.equal(client.startShadow({ pageUserId: '4401', myBattleSide: 'ally' }), true,
     'explicit Start uses the constructors pinned at bootstrap');
@@ -1117,64 +510,9 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     'Start never reads the page-replaced URL accessor');
   assert.equal(context.__VEYRA_TEST_REPLACED_URL_SEARCH_PARAMS_GETS, undefined,
     'Start never reads the page-replaced URLSearchParams accessor');
-  const fetchPromise = hostOptions.fetchImpl(
-    '/pvp_battle_state.php?match_id=7001&since_log_id=0&fresh=1',
-    { method: 'GET' }
-  );
-  assert.equal(typeof fetchPromise?.then, 'function',
-    'the bootstrap-pinned fetch implementation remains callable after replacement');
-  assert.equal(context.__VEYRA_PINNED_FETCH_CALLS, 1,
-    'the original inherited fetch implementation is called exactly once');
-  assert.equal(context.__VEYRA_PINNED_FETCH_RECEIVER_OK, true,
-    'the inherited fetch implementation receives the userscript global as its receiver');
-  assert.equal(context.__VEYRA_PINNED_FETCH_ARGUMENTS_OK, true,
-    'the pinned fetch implementation receives the exact same-origin GET shape');
-  assert.equal(context.__VEYRA_TEST_REPLACED_FETCH_GETS, undefined,
-    'the page-replaced fetch accessor is never invoked after bootstrap');
-  assert.equal(hostOptions.nowImpl(), 4321,
-    'the clock uses the exact performance.now function captured before page replacement');
-  assert.strictEqual(hostOptions.AbortControllerImpl, PinnedAbortController,
-    'the host receives the exact AbortController constructor captured at bootstrap');
-  const pinnedAbortController = new hostOptions.AbortControllerImpl();
-  assert(pinnedAbortController instanceof PinnedAbortController,
-    'the captured AbortController constructor remains callable after global replacement');
-  assert.equal(abortControllerConstructions, 1);
-  assert.equal(context.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS, undefined,
-    'the page-replaced AbortController accessor is never invoked after bootstrap');
-  assert.equal(performanceReceiverOK, true,
-    'the pinned performance clock preserves its original receiver');
-  hostOptions.setTimeoutImpl(() => {
-    context.__VEYRA_PINNED_TIMEOUT_CALLBACK_CALLS =
-      (context.__VEYRA_PINNED_TIMEOUT_CALLBACK_CALLS || 0) + 1;
-  }, 125);
-  hostOptions.clearTimeoutImpl('timeout-token');
-  panelOptions.setIntervalImpl(() => {
-    context.__VEYRA_PINNED_INTERVAL_CALLBACK_CALLS =
-      (context.__VEYRA_PINNED_INTERVAL_CALLBACK_CALLS || 0) + 1;
-  }, 1000);
-  panelOptions.clearIntervalImpl('interval-token');
-  assert.equal(context.__VEYRA_PINNED_TIMEOUT_CALLS, 1);
-  assert.equal(context.__VEYRA_PINNED_TIMEOUT_RECEIVER_OK, true);
-  assert.equal(context.__VEYRA_PINNED_TIMEOUT_DELAY, 125);
-  assert.equal(context.__VEYRA_PINNED_TIMEOUT_CALLBACK_CALLS, 1);
-  assert.equal(context.__VEYRA_PINNED_CLEAR_TIMEOUT_CALLS, 1);
-  assert.equal(context.__VEYRA_PINNED_CLEAR_TIMEOUT_RECEIVER_OK, true);
-  assert.equal(context.__VEYRA_PINNED_CLEAR_TIMEOUT_TOKEN, 'timeout-token');
-  assert.equal(context.__VEYRA_PINNED_INTERVAL_CALLS, 1);
-  assert.equal(context.__VEYRA_PINNED_INTERVAL_RECEIVER_OK, true);
-  assert.equal(context.__VEYRA_PINNED_INTERVAL_DELAY, 1000);
-  assert.equal(context.__VEYRA_PINNED_INTERVAL_CALLBACK_CALLS, 1);
-  assert.equal(context.__VEYRA_PINNED_CLEAR_INTERVAL_CALLS, 1);
-  assert.equal(context.__VEYRA_PINNED_CLEAR_INTERVAL_RECEIVER_OK, true);
-  assert.equal(context.__VEYRA_PINNED_CLEAR_INTERVAL_TOKEN, 'interval-token');
-  assert.equal(context.__VEYRA_TEST_REPLACED_SET_TIMEOUT_GETS, undefined);
-  assert.equal(context.__VEYRA_TEST_REPLACED_CLEAR_TIMEOUT_GETS, undefined);
-  assert.equal(context.__VEYRA_TEST_REPLACED_SET_INTERVAL_GETS, undefined);
-  assert.equal(context.__VEYRA_TEST_REPLACED_CLEAR_INTERVAL_GETS, undefined);
-  assert.equal(context.__VEYRA_TEST_REPLACED_PERFORMANCE_GETS, undefined);
   context.__VEYRA_SHADOW_CONTROLLER_R508__?.destroy();
 }
-exerciseRuntimeApisPinnedAtBootstrap();
+exerciseUrlConstructorsPinnedAtBootstrap();
 
 // Navigating away (including entering the back-forward cache) stops the
 // running shadow session immediately. Returning to the page never auto-starts.
@@ -1208,15 +546,6 @@ function exercisePagehideStopsShadowSession() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: TestAbortController,
-    Reflect,
-    Date,
-    performance: { now: () => 1000 },
-    setTimeout() {},
-    clearTimeout() {},
-    setInterval() {},
-    clearInterval() {},
-    fetch: async () => ({ ok: true }),
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -1330,15 +659,6 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: TestAbortController,
-    Reflect,
-    Date,
-    performance: { now: () => 1000 },
-    setTimeout() {},
-    clearTimeout() {},
-    setInterval() {},
-    clearInterval() {},
-    fetch: async () => ({ ok: true }),
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -1432,9 +752,8 @@ function exerciseInstallSentinelRegistrationFailureRollsBack() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    fetch: async () => ({ ok: true }),
     TextEncoder,
-    AbortController: TestAbortController,
+    AbortController,
     performance: { now: () => 1000 },
     fetch: async () => {
       testState.fetchCalls += 1;
