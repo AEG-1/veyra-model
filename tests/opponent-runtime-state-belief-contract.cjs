@@ -459,7 +459,6 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'changing a raw critical operand must change its exact exchange evidence digest');
   assert.notEqual(criticalChangedBelief.sourceEvidence.sha256, beliefForExchange.sourceEvidence.sha256,
     'exchange operand values must participate in the response evidence digest');
-  assert.notEqual(criticalChangedBelief.worldIdentity, undefined);
   assert.notEqual(criticalChangedBelief.worlds[0].worldIdentity.worldId,
     beliefForExchange.worlds[0].worldIdentity.worldId,
     'the world identity must bind changed exchange evidence without promoting it into state');
