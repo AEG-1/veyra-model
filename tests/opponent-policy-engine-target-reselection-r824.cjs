@@ -79,7 +79,7 @@ function makeScenario(scenarioId, enemyAttackEquipment) {
       id: FRONT_ID,
       side: 'ally',
       position: 1,
-      hp: 500,
+      hp: 1,
       attackCore: 100
     }),
     makeCombatant({
