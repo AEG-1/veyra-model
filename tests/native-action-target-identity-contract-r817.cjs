@@ -747,6 +747,142 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   );
 }
 
+// The configured decision-bound reader result is a separate source trust
+// boundary from caller context.actorSkillInventory. Snapshot it with own
+// descriptors only, including the nested dense skillNames array.
+function runtimeInventoryReaderProvider(fixture, reader) {
+  const options = inventoryReconciliationProviderOptions(fixture);
+  options.runtimeSkillInventoryProvider = reader;
+  options.runtimeSkillInventoryProviderId = 'r817-synthetic-runtime-inventory-reader';
+  options.runtimeSkillInventoryProviderConfigHash = 'a'.repeat(64);
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  return provider(fixture.roster, fixture.actorId);
+}
+
+function expectRuntimeInventoryReaderRejected(label, result, expectedCode, getterCount = () => 0) {
+  const fixture = baseRoster();
+  const before = structuredClone(fixture.roster);
+  assertCode(() => runtimeInventoryReaderProvider(fixture, () => result), expectedCode, label);
+  assert.equal(getterCount(), 0, label + ': no caller accessor may execute');
+  assert.deepEqual(fixture.roster, before, label + ': rejection must precede candidate/roster mutation');
+}
+
+{
+  let getterReads = 0;
+  const result = { complete: true, skillNames: ['Slash'] };
+  Object.defineProperty(result, 'evidence', {
+    enumerable: true,
+    configurable: true,
+    get() { getterReads += 1; return 'synthetic evidence'; }
+  });
+  expectRuntimeInventoryReaderRejected('reader evidence accessor',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID', () => getterReads);
+}
+{
+  let getterReads = 0;
+  const result = { complete: true, evidence: 'synthetic evidence' };
+  Object.defineProperty(result, 'skillNames', {
+    enumerable: true,
+    configurable: true,
+    get() { getterReads += 1; return ['Slash']; }
+  });
+  expectRuntimeInventoryReaderRejected('reader skillNames accessor',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID', () => getterReads);
+}
+{
+  let getterReads = 0;
+  const names = new Array(1);
+  Object.defineProperty(names, '0', {
+    enumerable: true, configurable: true,
+    get() { getterReads += 1; return 'Slash'; }
+  });
+  expectRuntimeInventoryReaderRejected('reader skillNames element accessor', {
+    complete: true, evidence: 'synthetic evidence', skillNames: names
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID', () => getterReads);
+}
+{
+  expectRuntimeInventoryReaderRejected('reader sparse skillNames array', {
+    complete: true, evidence: 'synthetic evidence', skillNames: new Array(1)
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+}
+{
+  const result = { complete: true, evidence: 'synthetic evidence', skillNames: ['Slash'] };
+  result[Symbol('unexpected-reader-field')] = true;
+  expectRuntimeInventoryReaderRejected('reader symbol field', result,
+    'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID');
+}
+{
+  const names = ['Slash'];
+  names.extra = 'not a skill';
+  expectRuntimeInventoryReaderRejected('reader extra skillNames property', {
+    complete: true, evidence: 'synthetic evidence', skillNames: names
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+}
+{
+  let getterReads = 0;
+  const result = { complete: true, evidence: 'synthetic evidence', skillNames: ['Slash'] };
+  Object.defineProperty(result, 'then', {
+    enumerable: true,
+    configurable: true,
+    get() { getterReads += 1; return () => {}; }
+  });
+  expectRuntimeInventoryReaderRejected('reader then accessor',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID', () => getterReads);
+}
+{
+  let reflectionCalls = 0;
+  const result = new Proxy({
+    complete: true, evidence: 'synthetic evidence', skillNames: ['Slash']
+  }, {
+    ownKeys(target) {
+      reflectionCalls += 1;
+      throw new Error('synthetic reader ownKeys failure');
+    }
+  });
+  expectRuntimeInventoryReaderRejected('reader reflection failure',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID');
+  assert.equal(reflectionCalls, 1);
+}
+{
+  const names = Object.freeze(['Slash']);
+  const result = Object.freeze(Object.assign(Object.create(null), {
+    complete: true, evidence: 'synthetic frozen null-prototype reader result', skillNames: names
+  }));
+  const fixture = baseRoster();
+  const actions = runtimeInventoryReaderProvider(fixture, () => result);
+  assert.equal(actions.length, 1,
+    'frozen null-prototype own-data reader results remain valid');
+  assert.equal(actions[0].skill.name, 'Slash');
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.skillNames, ['Slash']);
+  assert.deepEqual(result.skillNames, ['Slash'],
+    'snapshotting must not mutate the frozen source inventory');
+}
+{
+  const fixture = baseRoster();
+  let getTrapCalls = 0;
+  const result = new Proxy({
+    complete: true, evidence: 'synthetic proxy descriptor snapshot', skillNames: ['Slash']
+  }, {
+    get() {
+      getTrapCalls += 1;
+      throw new Error('unexpected reader [[Get]]');
+    },
+    getOwnPropertyDescriptor(target, key) {
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    ownKeys(target) {
+      return Reflect.ownKeys(target);
+    },
+    getPrototypeOf(target) {
+      return Reflect.getPrototypeOf(target);
+    }
+  });
+  const actions = runtimeInventoryReaderProvider(fixture, () => result);
+  assert.equal(actions.length, 1);
+  assert.equal(getTrapCalls, 0,
+    'reader result validation must not execute Proxy [[Get]] traps');
+}
+
 // A fully reconciled inventory retains existing behavior across the provider,
 // value-observation and native multi-turn search consumers.
 {
