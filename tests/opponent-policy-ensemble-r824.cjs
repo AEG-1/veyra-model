@@ -351,6 +351,66 @@ assert.throws(() => Ensemble.createR382StunFocusPolicyDescriptor({
 }), error => error?.code === 'R382_STUN_FOCUS_CONFIGURATION_INVALID',
 'R382 must not permit callers to disable its version-pinned target rule');
 
+// R383 is the complementary, version-pinned target-allocation hypothesis:
+// avoid only targets known to be actively stunned, and only when another
+// current legal candidate remains. Unknown status is preserved as unknown.
+const r383AvoidanceDescriptor = Ensemble.createR383StunAvoidancePolicyDescriptor({
+  id: 'r824-r383-public-stun-avoidance',
+  seed: 38301,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_cleric' }
+});
+assert.equal(r383AvoidanceDescriptor.version, 'r383-stun-avoidance-v1');
+const r383Description = r383AvoidanceDescriptor.createPolicy().describe();
+assert.equal(r383Description.targetStatusField, 'actor_observable_public.stunTurns');
+assert.equal(r383Description.unknownStatus, 'retained_as_unresolved_candidate_not_assumed_inactive');
+const r383KnownAlternativesInput = makeR382Input({
+  targetRows: [
+    { id: 'r383-stunned', position: 1, hp: 100, maxHP: 100, stunTurns: 3 },
+    { id: 'r383-clear', position: 2, hp: 70, maxHP: 100, stunTurns: 0 },
+    { id: 'r383-unknown', position: 3, hp: 80, maxHP: 100 }
+  ]
+});
+assert.equal(r382BaselineDescriptor.createPolicy().selectAction(r383KnownAlternativesInput), 'candidate:0',
+  'R376 control must retain current lowest-slot targeting before the R383 assumption');
+assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383KnownAlternativesInput), 'candidate:1',
+  'R383 must avoid a known active stun when a known inactive legal target remains');
+const r383UnknownAlternativeInput = makeR382Input({
+  targetRows: [
+    { id: 'r383-stunned', position: 1, hp: 100, maxHP: 100, stunTurns: 3 },
+    { id: 'r383-unknown', position: 2, hp: 80, maxHP: 100 },
+    { id: 'r383-clear', position: 3, hp: 70, maxHP: 100, stunTurns: 0 }
+  ]
+});
+assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383UnknownAlternativeInput), 'candidate:1',
+  'R383 must retain an unknown-status alternative rather than treating missing status as zero or active');
+const r383AllStunnedInput = makeR382Input({
+  targetRows: [
+    { id: 'r383-stunned-a', position: 1, hp: 100, maxHP: 100, stunTurns: 3 },
+    { id: 'r383-stunned-b', position: 2, hp: 80, maxHP: 100, stunTurns: 1 }
+  ]
+});
+assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383AllStunnedInput), 'candidate:0',
+  'R383 must fall back to the existing legal candidate set rather than return no action when all targets are known stunned');
+assert.throws(() => Ensemble.createR383StunAvoidancePolicyDescriptor({
+  id: 'r824-r383-disabled',
+  configuration: { stunAvoidanceTargetPreference: false }
+}), error => error?.code === 'R383_STUN_AVOIDANCE_CONFIGURATION_INVALID',
+'R383 must not permit callers to disable its version-pinned target rule');
+assert.throws(() => Ensemble.createR383StunAvoidancePolicyDescriptor({
+  id: 'r824-r383-conflict',
+  configuration: { stunAwareTargetPreference: true }
+}), error => error?.code === 'R383_STUN_TARGET_PREFERENCE_CONFLICT',
+'R383 and R382 target filters must not be combined into one ambiguous policy');
+assert.throws(() => Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-conflicting-stun-filters',
+  configuration: {
+    stunAwareTargetPreference: true,
+    stunAvoidanceTargetPreference: true
+  }
+}), error => error?.code === 'R376_STUN_TARGET_PREFERENCE_CONFLICT',
+'the maintained R376 selector must reject mutually exclusive focus/avoid filters');
+
+
 // Re-evaluate from the next public roster after a native Heal. The first
 // recipient starts lowest, receives the maintained Heal rate, and must lose
 // priority to the now-more-injured ally on the next Heal decision.
