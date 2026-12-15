@@ -407,20 +407,11 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     R380_ENGINE_ROOT_ID,
     { scenarioId: r380EngineScenarios[0].scenarioId, phase: 'r380_engine_root_preflight', ply: 0 }
   );
-  const r380EngineRootCandidates = runner.validateActionSet(
+  const r380EngineRootCandidateBaseline = runner.validateActionSet(
     r380EngineScenarios[0].initialState, R380_ENGINE_ROOT_ID, r380EngineRootProvided);
-  assert.equal(r380EngineRootCandidates.length, 5);
-  assert.ok(r380EngineRootCandidates.every(action => action.skill === 'Slash'));
+  assert.equal(r380EngineRootCandidateBaseline.length, 5);
+  assert.ok(r380EngineRootCandidateBaseline.every(action => action.skill === 'Slash'));
 
-  const r380EngineDecisionPointIdentity = {
-    schema: Ensemble.DECISION_POINT_SCHEMA,
-    actorId: R380_ENGINE_ROOT_ID,
-    side: 'ally',
-    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
-    rootStateSha256: runner.hashJson(r380EngineScenarios[0].initialState),
-    candidateSetSha256: runner.hashJson(r380EngineRootCandidates),
-    candidateCount: r380EngineRootCandidates.length
-  };
   const r380EngineLegalProviderIdentity = {
     id: 'r824-r380-engine-legal-actions',
     version: 'v1',
@@ -435,6 +426,46 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
       fixtureEvidence: R380_ENGINE_EVIDENCE
     })
   };
+  // Obtain the same post-owner-start root state and legal set used by
+  // every R173 forced branch. Strategic Move must bind this exact prepared
+  // root, not the pre-preparation scenario roster.
+  const r380EngineRootPreflight = runner.runCounterfactualActionComparison({
+    scenarios: [r380EngineScenarios[0]],
+    legalActionsProvider: r380EngineLegalActionsProvider,
+    opponentPolicy: actions => actions[0],
+    opponentPolicyId: 'r824-r380-engine-root-preflight',
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: r380EngineDigest('e'),
+    legalActionProviderId: r380EngineLegalProviderIdentity.id,
+    legalActionProviderConfigHash: r380EngineLegalProviderIdentity.configSha256,
+    continuationPolicy: 'material_baseline',
+    informationMode: 'full_information_diagnostic',
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 1,
+    maxPlies: 32,
+    maxCandidates: 5,
+    maxTotalBranches: 5
+  });
+  assert.equal(r380EngineRootPreflight.decisions.length, 1);
+  const r380EngineRootDecision = r380EngineRootPreflight.decisions[0];
+  let r380EngineRootCandidates = r380EngineRootDecision.rootLegalActions;
+  assert.equal(r380EngineRootCandidates.length, 5);
+  assert.deepEqual(
+    r380EngineRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+    r380EngineRootCandidateBaseline.map(action => runner.counterfactualActionExecutionKey(action)),
+    'post-preparation root candidates must retain the exact provider execution set'
+  );
+  const r380EnginePlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+    state: { combatants: r380EngineRootDecision.rootDecisionState },
+    actorId: R380_ENGINE_ROOT_ID,
+    legalActions: r380EngineRootCandidates,
+    decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 }
+  });
+  const r380EngineDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
+    plannerDecisionPointIdentity: r380EnginePlannerDecisionPointIdentity,
+    verifiedRootActions: r380EngineRootCandidates
+  });
   const r380EngineBeliefProviderIdentity = {
     id: 'r824-r380-engine-synthetic-worlds',
     version: 'v1',
@@ -464,6 +495,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   });
   const r380EngineCapturedRuns = [];
   const r380EngineOriginalComparison = runner.runCounterfactualActionComparison;
+  let r380EngineEnvelope;
   let r380EngineEvaluation;
   try {
     runner.runCounterfactualActionComparison = function captureR380EngineComparison(args) {
@@ -475,7 +507,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
       });
       return comparison;
     };
-    r380EngineEvaluation = Ensemble.runOpponentPolicyEnsemble({
+    r380EngineEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
       worlds: r380EngineScenarios.map((scenario, index) => ({
         worldId: index === 0 ? 'r380-engine-world-standard' : 'r380-engine-world-alternate-health',
         scenario,
@@ -497,6 +529,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
       maxCells: 4,
       maxTotalBranches: 20
     });
+    r380EngineEvaluation = r380EngineEnvelope.output;
   } finally {
     runner.runCounterfactualActionComparison = r380EngineOriginalComparison;
   }
@@ -579,6 +612,45 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
   }
   assert.equal(r380EngineObservedPolicyDifference, true,
     'the R380 rollout must diverge from first_legal when public health fraction differs from provider order');
+
+  // Route the producer-issued R380 matrix through the maintained Strategic
+  // Move consumer, preserving the exact verified root candidates and evidence
+  // limits rather than stopping at the ensemble output.
+  const r380EngineStrategicDecision = StrategicPolicy.chooseStrategicMove({
+    state: { combatants: r380EngineRootDecision.rootDecisionState },
+    actorId: R380_ENGINE_ROOT_ID,
+    legalActions: r380EngineRootCandidates,
+    luckSamples: 0,
+    multiWorldEvaluation: r380EngineEnvelope
+  });
+  const r380EnginePlanner = r380EngineStrategicDecision.multiWorldPlanner;
+  assert.ok(r380EnginePlanner, 'Strategic Move must consume the R380 producer result');
+  assert.equal(r380EnginePlanner.gridComplete, true);
+  assert.equal(r380EnginePlanner.completedCellCount, 4);
+  assert.equal(r380EnginePlanner.expectedCellCount, 4);
+  assert.equal(r380EnginePlanner.stateWorldCount, 2);
+  assert.equal(r380EnginePlanner.opponentPolicyCount, 2);
+  assert.equal(r380EnginePlanner.worldInventoryComplete, false);
+  assert.equal(r380EnginePlanner.probabilitiesAssigned, false,
+    'synthetic world/policy counts must not become likelihood weights');
+  assert.equal(r380EnginePlanner.continuationWprDecisionInfluenceAuthorized, false);
+  assert.equal(r380EnginePlanner.recommendation.liveSubmissionAuthorized, false);
+  assert.equal(r380EnginePlanner.recommendation.qualification,
+    'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation');
+  assert.equal(r380EngineStrategicDecision.rankedActions.length, r380EngineRootCandidates.length);
+  assert.deepEqual(
+    r380EngineStrategicDecision.rankedActions
+      .map(row => row._sourceCandidateIndex).sort((left, right) => left - right),
+    r380EngineRootCandidates.map((_, index) => index),
+    'Strategic Move must retain every original own candidate exactly once'
+  );
+  if (r380EngineStrategicDecision.chosenAction) {
+    assert.ok(r380EngineRootCandidates.some(action =>
+      action.actionId === r380EngineStrategicDecision.chosenAction.actionId
+        && action.skill === r380EngineStrategicDecision.chosenAction.skill
+        && action.targetId === r380EngineStrategicDecision.chosenAction.targetId),
+    'any conditional robust recommendation must be one of the verified root candidates');
+  }
 
 assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
   ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
