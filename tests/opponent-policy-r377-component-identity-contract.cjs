@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 global.__nativeRequire = require;
 global.nativeRequire = require;
 const Hybrid = require('../training/opponents/engine_hybrid_policy_r377.js');
@@ -53,6 +54,30 @@ function compose(enginePolicy, gameManagedPolicy) {
   const engine = makePolicy('engine');
   const managed = makePolicy('managed', 'candidate:1');
   const hybrid = compose(engine.policy, managed.policy);
+  const expectedIdentity = {
+    schema: 'veyra.engine_plus_game_managed_side_policy_r377_v1',
+    id: 'r377-component-identity-fixture',
+    version: 'r377-component-identity-fixture-v1',
+    engineActorRef: 'self:1',
+    rosterSize: 1,
+    enginePolicy: {
+      id: 'engine',
+      version: 'r377-identity-fixture-v1',
+      configSha256: digest('a'),
+      stateful: true
+    },
+    gameManagedPolicy: {
+      id: 'managed',
+      version: 'r377-identity-fixture-v1',
+      configSha256: digest('b'),
+      stateful: true
+    }
+  };
+  const expectedConfigSha256 = crypto.createHash('sha256')
+    .update(JSON.stringify(expectedIdentity), 'utf8')
+    .digest('hex');
+  assert.equal(hybrid.configSha256, expectedConfigSha256,
+    'captured callback references must not change the established R377 config digest');
   const baseline = hybrid.snapshotState();
   assert.equal(hybrid.selectAction(input), 'candidate:0');
   assert.equal(engine.selections, 1);
