@@ -1427,6 +1427,8 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
     fail('GAME_CLIENT_ENGINE_LEGAL_ACTOR_MISMATCH', 'native legal-action metadata actor does not match decision actor');
   }
   const runtimeInventory = objectAt(metadata.runtimeInventory, 'legalActions._nativeDecisionMetadata.runtimeInventory');
+  const unrecognizedRuntimeSkillNames = Array.isArray(runtimeInventory.unrecognizedSkillNames)
+    ? runtimeInventory.unrecognizedSkillNames.filter(name => typeof name === 'string') : [];
   const dispositions = metadata.skillDispositionReport;
   const runtimeSkillNames = runtimeInventory.skillNames;
   // The catalog may retain class-kit diagnostics outside the exact
@@ -1483,6 +1485,7 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       || new Set(runtimeSkillNames).size !== runtimeSkillNames.length
       || !Array.isArray(dispositions) || dispositions.length === 0
       || duplicateDispositionNames.length > 0 || missingInventoryDispositions.length > 0
+      || unrecognizedRuntimeSkillNames.length > 0
       || actionsOutsideInventory.length > 0
       || unresolvedDispositions.length > 0 || malformedTargetCoverage.length > 0) {
     fail('GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET', 'live move decisions require a complete, decision-bound current skill inventory, explicit dispositions, exhaustive target partitions and full action-envelope materialization for every declared candidate; partial candidate sets are diagnostic-only and class-kit fallback is not authoritative', {
@@ -1492,6 +1495,7 @@ function assertCompleteNativeDecisionSet(legalActions, actorId, { requireDecisio
       skillDispositionCount: Array.isArray(dispositions) ? dispositions.length : null,
       duplicateDispositionNames,
       missingInventoryDispositions,
+      unrecognizedRuntimeSkillNames,
       actionsOutsideInventoryCount: actionsOutsideInventory.length,
       unresolvedSkillNames: unresolvedDispositions.map(row => row?.skillName ?? null),
       partialCandidateSkillNames,

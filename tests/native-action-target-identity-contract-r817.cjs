@@ -5,6 +5,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 const assert = require('node:assert/strict');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
 const { skillBook } = require('../src/core/skill_rules.js');
+const { assertCompleteNativeDecisionSet } = require('../runtime/adapters/game_client_action_transport.js');
 
 const AVAILABILITY_GATES = [
   'cooldown',
@@ -464,4 +465,171 @@ for (const [field, value] of [
   assert.equal(coercions, 0);
 }
 
-console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays and independent Aegis target/envelope recipient validation.');
+
+// A complete actor-bound source inventory can contain a skill that is not
+// represented by the canonical kit for this actor class. Preserve known
+// siblings as diagnostics, but quarantine the unmapped skill and keep every
+// decision/search completeness boundary closed.
+function inventoryReconciliationProviderOptions(fixture) {
+  const catalog = structuredClone(skillBook());
+  catalog.kits.IdentityFixture = ['Slash'];
+  return {
+    catalog,
+    requireRuntimeSkillInventory: true,
+    availabilityProvider() {
+      return {
+        status: 'available',
+        evidence: 'synthetic availability fixture; not server legality evidence',
+        gates: Object.fromEntries(AVAILABILITY_GATES.map(gate => [gate, {
+          status: gate === 'ultimateReadiness' ? 'not_applicable' : 'satisfied',
+          evidence: 'synthetic explicit gate fixture'
+        }]))
+      };
+    },
+    targetProvider() {
+      return {
+        complete: true,
+        evidence: 'synthetic target fixture; not source legality evidence',
+        targets: [{ targetId: fixture.enemyId }],
+        coverage: coverageFor(fixture.roster, [fixture.enemyId])
+      };
+    },
+    actionEnvelopeProvider({ actor, skill }) {
+      return {
+        turnBonus: 0,
+        resourceTransition: null,
+        tokenTransition: {
+          cost: skill.cost,
+          gain: 0,
+          max: actor.tokensMax,
+          costPhase: 'before_action',
+          gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        },
+        procConfig: [],
+        procCatalogComplete: true,
+        evidence: {
+          turnBonus: 'synthetic envelope fixture',
+          resourceTransition: 'synthetic envelope fixture',
+          tokenTransition: 'synthetic envelope fixture'
+        }
+      };
+    }
+  };
+}
+
+function decisionBoundInventoryContext(fixture, skillNames) {
+  const decisionKey = 'r817-inventory-reconciliation-fixture';
+  return {
+    decisionKey,
+    actorSkillInventory: {
+      complete: true,
+      evidence: 'synthetic exact decision-bound inventory contract fixture only',
+      actorId: String(fixture.actorId),
+      decisionKey,
+      skillNames: skillNames.slice()
+    }
+  };
+}
+
+{
+  const fixture = baseRoster();
+  const options = inventoryReconciliationProviderOptions(fixture);
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  const inventoryNames = ['Slash', 'Fireball', 'UncataloguedSkill'];
+  const context = decisionBoundInventoryContext(fixture, inventoryNames);
+
+  const actions = provider(fixture.roster, fixture.actorId, context);
+  assert.equal(actions.length, 1,
+    'the canonical sibling remains materialized for diagnostics');
+  assert.equal(actions[0].skill.name, 'Slash',
+    'the unmapped inventory skill never becomes a candidate');
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.skillNames, inventoryNames,
+    'the exact complete source inventory remains intact');
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.candidateSkillNames, ['Slash']);
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.unrecognizedSkillNames,
+    ['Fireball', 'UncataloguedSkill']);
+  assert.deepEqual(actions._nativeDecisionMetadata.skillDispositionReport.map(row => row.skillName),
+    ['Slash'],
+    'the canonical class-kit report remains separate for R550 parity consumers');
+  for (const skillName of ['Fireball', 'UncataloguedSkill']) {
+    const disposition = actions._nativeDecisionMetadata.runtimeInventory
+      .unrecognizedSkillDispositions.find(row => row.skillName === skillName);
+    assert.equal(disposition.status, 'unresolved');
+    assert.equal(disposition.reasonCode, 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT');
+    assert.ok(disposition.reason);
+  }
+
+  assert.throws(
+    () => assertCompleteNativeDecisionSet(actions, fixture.actorId),
+    error => error?.code === 'GAME_CLIENT_ENGINE_INCOMPLETE_LEGAL_SET'
+      && error.unrecognizedRuntimeSkillNames?.includes('Fireball')
+      && error.unrecognizedRuntimeSkillNames?.includes('UncataloguedSkill')
+      && error.missingInventoryDispositions?.includes('Fireball')
+      && error.missingInventoryDispositions?.includes('UncataloguedSkill'),
+    'R245 must reject the full decision when any exact inventory skill lacks a class-kit mapping'
+  );
+
+  const valueObservation = provider.forValueObservation(
+    fixture.roster, fixture.actorId, 'ally', context, inventoryNames
+  );
+  assert.equal(valueObservation.complete, false);
+  assert.equal(valueObservation.evidence.completeActionSet, false);
+  assert.equal(valueObservation.evidence.actionSetCompleteness,
+    'known_candidates_with_unrecognized_runtime_skills');
+  assert.equal(valueObservation.legalActions.length, 1,
+    'value diagnostics preserve the independently materialized Slash sibling');
+  assert.deepEqual(valueObservation.evidence.unresolvedActionDispositions
+    .filter(row => row.reasonCode === 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT')
+    .map(row => row.skillName).sort(), ['Fireball', 'UncataloguedSkill']);
+  assert.equal(valueObservation.evidence.unrecognizedRuntimeSkillDispositions.length, 2);
+
+  const searchRuntime = NativeActionCatalog.createNativeCatalogStochasticSearchRuntime({
+    ...options,
+    combatants: fixture.roster,
+    sideOrder: ['ally', 'enemy'],
+    initialActorId: fixture.actorId,
+    cycleEligibility: 'dynamic',
+    advanceState: state => state
+  });
+  assert.throws(
+    () => searchRuntime.turnProvider(fixture.roster, context),
+    error => error?.code === 'STRATEGY_RUNTIME_SKILL_INVENTORY_OUTSIDE_CLASS_KIT'
+      && error.unrecognizedSkillNames?.includes('Fireball')
+      && error.unrecognizedSkillNames?.includes('UncataloguedSkill'),
+    'the multi-turn search runtime must not rank a partial action set'
+  );
+}
+
+// A fully reconciled inventory retains existing behavior across the provider,
+// value-observation and native multi-turn search consumers.
+{
+  const fixture = baseRoster();
+  const options = inventoryReconciliationProviderOptions(fixture);
+  const provider = NativeActionCatalog.createNativeLegalActionProvider(options);
+  const inventoryNames = ['Slash'];
+  const context = decisionBoundInventoryContext(fixture, inventoryNames);
+  const actions = provider(fixture.roster, fixture.actorId, context);
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions._nativeDecisionMetadata.runtimeInventory.unrecognizedSkillNames, []);
+  assert.doesNotThrow(() =>
+    assertCompleteNativeDecisionSet(actions, fixture.actorId, { requireDecisionBindingEcho: false })
+  );
+  const valueObservation = provider.forValueObservation(
+    fixture.roster, fixture.actorId, 'ally', context, inventoryNames
+  );
+  assert.equal(valueObservation.complete, true);
+  const searchRuntime = NativeActionCatalog.createNativeCatalogStochasticSearchRuntime({
+    ...options,
+    combatants: fixture.roster,
+    sideOrder: ['ally', 'enemy'],
+    initialActorId: fixture.actorId,
+    cycleEligibility: 'dynamic',
+    advanceState: state => state
+  });
+  const scheduledTurn = searchRuntime.turnProvider(fixture.roster, context);
+  assert.equal(scheduledTurn.actorId, fixture.actorId);
+  assert.equal(scheduledTurn.legalActions.length, 1);
+}
+
+console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
