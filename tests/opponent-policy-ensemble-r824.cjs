@@ -333,7 +333,11 @@ assert.equal(r382AccessorGetterCalls, 0,
   'R382 must inspect the own data descriptor without invoking an accessor-backed stun getter');
 const r382InheritedInput = structuredClone(r382Input);
 const r382InheritedTarget = r382InheritedInput.observation.units.find(unit => unit.ref === 'opponent:2');
+assert.equal(delete r382InheritedTarget.public.stunTurns, true,
+  'the inherited-counter fixture must remove the original own stun data property first');
 Object.setPrototypeOf(r382InheritedTarget.public, { stunTurns: 3 });
+assert.equal(Object.getOwnPropertyDescriptor(r382InheritedTarget.public, 'stunTurns'), undefined,
+  'the inherited-counter fixture must expose no own stun descriptor');
 assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382InheritedInput), 'candidate:0',
   'an inherited stun counter must remain unknown and must not activate the R382 preference');
 const r382FractionalStatusInput = structuredClone(r382Input);
