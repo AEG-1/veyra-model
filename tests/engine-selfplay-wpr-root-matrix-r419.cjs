@@ -1459,6 +1459,19 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   }), error => error.code === 'WPR_CONTINUATION_MODEL_INVALID');
   assert.equal(heldOutTouches, 0,
     'fit and calibration reject held-out artifacts without reading their row properties');
+  const heldOutRowSentinel = new Proxy({}, {
+    get(_target, property) {
+      if (property === 'sourceMatchClusterId') return finalTestClusterId;
+      heldOutTouches += 1;
+      throw new Error('held-out row outcome/feature property was inspected: ' + String(property));
+    }
+  });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    developmentRows.concat(heldOutRowSentinel), contract,
+    { splitManifest, allowSyntheticFixtures: true }
+  ), error => error.code === 'WPR_CONTINUATION_DEVELOPMENT_CLUSTER_COVERAGE_MISMATCH');
+  assert.equal(heldOutTouches, 0,
+    'the development validator rejects a final-test cluster after reading only its cluster ID, before outcome/feature access');
 
   const overlappingSplitCore = {
     ...splitManifestCore,
@@ -1538,7 +1551,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   // Synthetic fixture receipts can validate cohort/split mechanics, but never
   // cross the actual candidate-continuation model-fit boundary.
   assert.throws(() => ContinuationModel.fitCandidateContinuationWprModel({
-    rows, populationContract: contract, splitManifest
+    developmentRows, populationContract: contract, splitManifest
   }), error => error.code === 'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
 
 
