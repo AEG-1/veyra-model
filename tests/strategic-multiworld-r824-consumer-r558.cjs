@@ -1989,6 +1989,37 @@ const changedMaterialization = {
 expectConsumerRejects(result.evaluation, changedMaterialization, rootCandidates,
   ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
 
+// Keep the original producer-issued candidate-set capability and every bound
+// world-policy cell/outcome unchanged, but corrupt only the top-level receipt
+// coverage summary. This must pass sidecar authentication and reach the
+// consumer's independent grid/receipt-count reconciliation check.
+const incompleteDirectCoverage = {
+  ...result.evaluation,
+  continuationReceiptCoverage: {
+    ...result.evaluation.continuationReceiptCoverage,
+    issuedReceiptCount: result.evaluation.continuationReceiptCoverage.issuedReceiptCount + 1
+  }
+};
+const incompleteDirectCoverageEnvelope = {
+  ...resultEnvelope,
+  output: {
+    ...resultEnvelope.output,
+    evaluation: incompleteDirectCoverage
+  }
+};
+assert.equal(incompleteDirectCoverageEnvelope.receipt, resultEnvelope.receipt,
+  'the direct coverage regression retains the authentic simulator-issued candidate-set capability');
+assert.equal(incompleteDirectCoverage.worldCells, result.evaluation.worldCells,
+  'the direct coverage regression leaves all producer-bound cells and candidate rows unchanged');
+assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation: incompleteDirectCoverage,
+  producerDiagnostics: result.diagnostics,
+  decisionPointIdentity,
+  verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [incompleteDirectCoverageEnvelope]
+}), /continuation receipt coverage does not reconcile/,
+'direct evaluation rejects a malformed aggregate receipt count after authentic candidate-set verification');
+
 // Retain both original producer-issued page envelopes while altering only
 // aggregate coverage. The consumer must validate those capabilities, then
 // independently reject malformed receipt counts before ranking.
