@@ -439,7 +439,17 @@ function normalizeTargetPosterior(value) {
   if (!isRecord(value)) {
     throw targetPosteriorError('targetPosterior must be an object keyed by supported target types');
   }
-  const keys = Reflect.ownKeys(value);
+  let prototype;
+  let keys;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    throw targetPosteriorError('targetPosterior could not be safely inspected');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw targetPosteriorError('targetPosterior must be a plain own-data record');
+  }
   if (keys.some(key => typeof key !== 'string' || !TARGET_TYPES.includes(key))) {
     throw targetPosteriorError('targetPosterior contains an unsupported target type key');
   }
