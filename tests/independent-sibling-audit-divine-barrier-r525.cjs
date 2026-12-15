@@ -586,6 +586,183 @@ function makeEngineUnit(id, side, className) {
   }));
 }
 
+  
+// Direct shield grant identities must be validated before any caller-owned
+// coercion. Cover the three reviewed direct helpers and the Runic co-grant
+// consumer, preserving the recipient's complete state on rejection.
+const directShieldIdentityCases = [
+  {
+    name: 'Divine Barrier',
+    createOwner: () => makeEngineUnit('identity-divine-saint', 'ally', 'Saint'),
+    apply: (owner, applierId) => api.effects.applyDivineBarrierShield(owner, 100, { applierId })
+  },
+  {
+    name: 'Runic Momentum',
+    createOwner: () => makeEngineUnit('identity-runic-knight', 'ally', 'Magic Knight'),
+    apply: (owner, applierId) => api.effects.applyRunicMomentumShield(owner, 100, {
+      applierId, fullRunicEnergyConsumed: true, connectedHit: true
+    })
+  },
+  {
+    name: 'Runebound Slash',
+    createOwner: () => makeEngineUnit('identity-runebound-knight', 'ally', 'Magic Knight'),
+    apply: (owner, applierId) => api.effects.applyRuneboundSlashShield(owner, 100, {
+      applierId, connectedHit: true
+    })
+  },
+  {
+    name: 'Runic skill co-grant',
+    createOwner: () => makeEngineUnit('identity-runic-cogrant-knight', 'ally', 'Magic Knight'),
+    apply: (owner, applierId) => api.effects.applyRunicSkillShieldCoGrantBundle(owner, 100, {
+      skillName: 'Eclipse Sever', applierId,
+      fullRunicEnergyConsumed: true, connectedHit: true
+    })
+  }
+];
+for (const testCase of directShieldIdentityCases) {
+  {
+    const owner = testCase.createOwner();
+    const before = descriptorRosterSnapshot([owner]);
+    let coercionCalls = 0;
+    const applierId = {
+      [Symbol.toPrimitive]() {
+        coercionCalls += 1;
+        owner.hp = 1;
+        return owner.id;
+      }
+    };
+    assert.throws(
+      () => testCase.apply(owner, applierId),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'applierId'
+        && error.reason === 'invalid_identity',
+      testCase.name + ' must reject an object applier identity before coercion'
+    );
+    assert.equal(coercionCalls, 0,
+      testCase.name + ' must not execute caller Symbol.toPrimitive');
+    assert.deepEqual(descriptorRosterSnapshot([owner]), before,
+      testCase.name + ' must leave the owner unchanged after hostile applier identity rejection');
+  }
+  {
+    const owner = testCase.createOwner();
+    const before = descriptorRosterSnapshot([owner]);
+    delete owner.id;
+    const beforeAfterDelete = descriptorRosterSnapshot([owner]);
+    assert.throws(
+      () => testCase.apply(owner, 'undefined'),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'id'
+        && error.reason === 'invalid_identity',
+      testCase.name + ' must not allow a missing recipient ID to be spoofed as "undefined"'
+    );
+    assert.deepEqual(descriptorRosterSnapshot([owner]), beforeAfterDelete,
+      testCase.name + ' must leave a missing-ID owner unchanged');
+    assert.notDeepEqual(before, beforeAfterDelete,
+      testCase.name + ' fixture must actually remove the own identity field');
+  }
+  {
+    const owner = testCase.createOwner();
+    const sentinel = makeEngineUnit('identity-sentinel-' + testCase.name.replace(/\W+/g, '-'), 'enemy', 'Warrior');
+    const ownerHp = owner.hp;
+    const ownerShield = Object.getOwnPropertyDescriptor(owner, 'shield');
+    const layerField = testCase.name === 'Divine Barrier' ? 'divineBarrierLayer'
+      : testCase.name === 'Runic Momentum' ? 'runicMomentumLayer'
+      : testCase.name === 'Runebound Slash' ? 'runeboundSlashLayer' : 'coGrantShieldBundle';
+    const layerBefore = Object.getOwnPropertyDescriptor(owner, layerField);
+    const sentinelHp = sentinel.hp;
+    let coercionCalls = 0;
+    Object.defineProperty(owner, 'id', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: {
+        [Symbol.toPrimitive]() {
+          coercionCalls += 1;
+          sentinel.hp = 1;
+          return 'forged-recipient-id';
+        }
+      }
+    });
+    assert.throws(
+      () => testCase.apply(owner, undefined),
+      error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+        && error.field === 'id'
+        && error.reason === 'invalid_identity',
+      testCase.name + ' must reject an object recipient ID before coercion'
+    );
+    assert.equal(coercionCalls, 0,
+      testCase.name + ' must not execute the recipient ID Symbol.toPrimitive');
+    assert.equal(owner.hp, ownerHp);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(owner, 'shield'), ownerShield);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(owner, layerField), layerBefore);
+    assert.equal(sentinel.hp, sentinelHp,
+      testCase.name + ' must not allow recipient ID coercion to mutate another combatant');
+  }
+}
+
+// The complete shield-ledger snapshot must detect both absent and inherited
+// Revive fields through descriptors, without executing a hostile Proxy has trap.
+{
+  const rawSaint = makeEngineUnit('shield-ledger-proxy-has-absent', 'ally', 'Saint');
+  delete rawSaint.reviveShieldAmount;
+  delete rawSaint.reviveShieldTurns;
+  let hasTrapCalls = 0;
+  const proxy = new Proxy(rawSaint, {
+    has() {
+      hasTrapCalls += 1;
+      throw new Error('shield-ledger capture must not invoke Proxy has');
+    },
+    getOwnPropertyDescriptor(target, key) {
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    set(target, key, value) {
+      return Reflect.set(target, key, value);
+    }
+  });
+  const result = api.effects.applyDivineBarrierShield(proxy, 100);
+  assert.equal(result.shieldAdded, 20);
+  assert.equal(rawSaint.shield, 20);
+  assert.equal(rawSaint.divineBarrierLayer.remaining, 20);
+  assert.equal(hasTrapCalls, 0,
+    'absent optional Revive fields must be handled without Proxy has');
+}
+
+for (const inheritedField of ['reviveShieldAmount', 'reviveShieldTurns']) {
+  const rawSaint = makeEngineUnit('shield-ledger-proxy-has-inherited-' + inheritedField, 'ally', 'Saint');
+  delete rawSaint[inheritedField];
+  const prototype = Object.create(Object.getPrototypeOf(rawSaint));
+  Object.defineProperty(prototype, inheritedField, {
+    value: 0, enumerable: true, configurable: true, writable: true
+  });
+  Object.setPrototypeOf(rawSaint, prototype);
+  let hasTrapCalls = 0;
+  const proxy = new Proxy(rawSaint, {
+    has() {
+      hasTrapCalls += 1;
+      throw new Error('shield-ledger capture must not invoke Proxy has');
+    },
+    getOwnPropertyDescriptor(target, key) {
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    set(target, key, value) {
+      return Reflect.set(target, key, value);
+    }
+  });
+  const before = descriptorRosterSnapshot([rawSaint]);
+  assert.throws(
+    () => api.effects.applyDivineBarrierShield(proxy, 100),
+    error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.field === inheritedField
+      && error.reason === 'inherited',
+    'inherited ' + inheritedField + ' must remain rejected'
+  );
+  assert.equal(hasTrapCalls, 0,
+    'inherited ' + inheritedField + ' must be detected without Proxy has');
+  assert.deepEqual(descriptorRosterSnapshot([rawSaint]), before,
+    'inherited ' + inheritedField + ' rejection must not mutate the recipient');
+}
+
+
 // Direct readiness and the direct grant primitive must use the same
  // descriptor-captured snapshot. The Proxy descriptor trap returns the real
  // own data descriptors; an ordinary get of identity or shield fields throws.
