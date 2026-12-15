@@ -743,6 +743,20 @@ function snapshotTargetProviderResult(value, skillName) {
   const maxNodes = 4096;
   const maxDepth = 32;
   const maxArrayLength = 10000;
+  const maxStringLength = 8192;
+  const maxTotalStringLength = 1024 * 1024;
+  let totalStringLength = 0;
+
+  function snapshotText(text, path) {
+    if (text.length > maxStringLength) {
+      failResult(path, 'exceeds the per-string length limit');
+    }
+    totalStringLength += text.length;
+    if (totalStringLength > maxTotalStringLength) {
+      failResult(path, 'exceeds the aggregate string budget');
+    }
+    return text;
+  }
 
   function identityErrorCode(path) {
     if (path.endsWith('.targetId')
@@ -764,12 +778,16 @@ function snapshotTargetProviderResult(value, skillName) {
     const identityCode = identityErrorCode(path);
     if (identityCode) {
       if (node == null || node === undefined) return node;
-      if (typeof node === 'string' && node.trim()) return node;
+      if (typeof node === 'string') {
+        const text = snapshotText(node, path);
+        if (text.trim()) return text;
+      }
       if (typeof node === 'number' && Number.isSafeInteger(node)) return node;
       fail(identityCode,
         path + ' must be a nonempty primitive string or safe-integer numeric identity');
     }
-    if (node === null || typeof node === 'string' || typeof node === 'boolean') return node;
+    if (node === null || typeof node === 'boolean') return node;
+    if (typeof node === 'string') return snapshotText(node, path);
     if (typeof node === 'number' && Number.isFinite(node)) return node;
     if (typeof node !== 'object') failResult(path, 'must contain only JSON-safe primitive values and own-data records/arrays');
     if (depth > maxDepth) failResult(path, 'exceeds the descriptor-graph depth limit');
@@ -831,6 +849,7 @@ function snapshotTargetProviderResult(value, skillName) {
       result = Object.create(null);
       for (const key of keys) {
         if (typeof key !== 'string') failResult(path, 'record may not contain symbol-keyed fields');
+        const boundedKey = snapshotText(key, path + '.<property>');
         const descriptor = descriptors[key];
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
@@ -839,15 +858,15 @@ function snapshotTargetProviderResult(value, skillName) {
           // when an accessor is rejected before validateTargetSpec runs.
           const identityCode = key === 'targetId' || key === 'targetIds'
             ? 'STRATEGY_TARGET_SPEC_ID_INVALID'
-            : identityErrorCode(path + '.' + key);
+            : identityErrorCode(path + '.' + boundedKey);
           if (identityCode) {
             fail(identityCode,
-              path + '.' + key + ' must be an own enumerable primitive identity data property');
+              path + '.' + boundedKey + ' must be an own enumerable primitive identity data property');
           }
-          failResult(path + '.' + key, 'must be an own enumerable data property');
+          failResult(path + '.' + boundedKey, 'must be an own enumerable data property');
         }
-        Object.defineProperty(result, key, {
-          value: snapshot(descriptor.value, path + '.' + key, depth + 1),
+        Object.defineProperty(result, boundedKey, {
+          value: snapshot(descriptor.value, path + '.' + boundedKey, depth + 1),
           enumerable: true,
           writable: false,
           configurable: false
