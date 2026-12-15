@@ -78,7 +78,11 @@ const aegisLedgers = set.scenarios.map(scenario => {
     .map(link => [link.actionsRemaining, link.sacredOathExtended]);
 });
 assert.deepEqual(aegisLedgers, [[], [[1, false]], [[2, true]]]);
-const extendedAegisWorld = structuredClone(set.scenarios[2].initialState);
+const extendedAegisRecipient = effects.makeCombatant({
+  ...set.scenarios[2].initialState.find(unit => unit.id === 'warrior-2'),
+  maxHP: 100
+});
+const extendedAegisWorld = [extendedAegisRecipient];
 effects.advanceAegisProtectionAction(extendedAegisWorld, 'paladin-1');
 const afterOneExtendedAction = extendedAegisWorld.find(unit => unit.id === 'warrior-2');
 assert.deepEqual(effects.validateAegisProtectionState(afterOneExtendedAction)
@@ -615,9 +619,10 @@ assert.equal(buildLiveMechanicsHypothesisSet({
 }
 
 
-// The current event projection only proves that Poison/Bleed/Burn was applied or
-// refreshed. The Engine preserves a prior longer clock, so event duration is
-// not a finite bound on the recipient's current state.
+// The current event projection proves Poison/Bleed/Burn status rows were
+// applied or refreshed. A Judgment Seal attack/skill row is weaker evidence:
+// it is only a candidate application event and does not prove the modifier landed
+// or establish its source-owned clock / applier-death expiry behavior.
 const poisonObservation = {
   matchId: 7001,
   logId: 41,
@@ -647,6 +652,17 @@ const burnObservation = {
   logId: 43,
   effect: 'Burn'
 };
+const judgmentSealAttackObservation = {
+  matchId: 7001,
+  logId: 44,
+  source: 'pvp_battle_state.php',
+  observationKind: 'attack_exchange_formula_snapshot',
+  actor: { unitKey: 'enemy:1', side: 'enemy' },
+  target: { unitKey: 'ally:2', side: 'ally' },
+  skill: { name: 'Judgment Seal' },
+  formulaFieldsPresent: ['damage', 'skill'],
+  temporalScope: 'this_exchange_only'
+};
 const poisonEvidence = {
   ...eventEvidence,
   logRows: [{ logId: 41, kind: 'status', hasDetails: true, hasFormula: true }],
@@ -666,6 +682,19 @@ const burnEvidence = {
   logRows: [{ logId: 43, kind: 'status', hasDetails: true, hasFormula: true }],
   supportObservations: [],
   effectObservations: [burnObservation]
+};
+const judgmentSealEvidence = {
+  ...eventEvidence,
+  cursor: { ...eventEvidence.cursor, lastLogId: 45 },
+  logRows: [44, 45].map(logId => ({
+    logId, kind: 'attack', hasDetails: true, hasFormula: true
+  })),
+  supportObservations: [],
+  effectObservations: [],
+  attackObservations: [
+    judgmentSealAttackObservation,
+    { ...judgmentSealAttackObservation, logId: 45 }
+  ]
 };
 const poisonOnly = buildLiveMechanicsHypothesisSet({ ...input, eventEvidence: poisonEvidence });
 assert.equal(poisonOnly.coverage.hypothesisGroupCount, 0);
@@ -692,6 +721,195 @@ assert.deepEqual(burnOnly.coverage.unmodeledMechanics.map(row => [
 assert.equal(poisonOnly.scenarios[0].hypothesisTrace.length, 0);
 assert.equal(bleedOnly.scenarios[0].hypothesisTrace.length, 0);
 assert.equal(burnOnly.scenarios[0].hypothesisTrace.length, 0);
+const malformedJudgmentSealAttack = {
+  ...judgmentSealEvidence,
+  attackObservations: [{
+    ...judgmentSealAttackObservation,
+    source: null
+  }]
+};
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: malformedJudgmentSealAttack
+}), null, 'unbound attack rows must not create a Judgment Seal candidate event');
+
+const judgmentSealOnly = buildLiveMechanicsHypothesisSet({
+  ...input, eventEvidence: judgmentSealEvidence
+});
+assert.equal(judgmentSealOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(judgmentSealOnly.coverage.generatedScenarioCount, 1);
+assert.equal(judgmentSealOnly.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(judgmentSealOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.recipientId, row.sourceActorId, row.disposition, row.eventLogIds, row.evidenceRefs
+]), [[
+  'Judgment Seal', 'warrior-2', 'rogue-1',
+  'application_and_source_owned_clock_unresolved', [44, 45],
+  ['live-response:7001:log:44', 'live-response:7001:log:45']
+]], 'candidate Judgment Seal attack events preserve the source identity as unresolved evidence, not proof of application or a finite effect patch');
+assert.equal(judgmentSealOnly.scenarios[0].hypothesisTrace.length, 0,
+  'Judgment Seal event duration must not fabricate post-applier-death cleanup or a finite candidate state');
+
+// R246 attack snapshots expose actor.unitKey/target.unitKey, not the event
+// actor.key/target.key shape used by support/status observations. The live
+// provider records candidate shield events without pretending the attack row
+// proves passive activation, rider application or residual expiry.
+const magicKnightRoster = structuredClone(roster);
+magicKnightRoster[0].advanced_class_name = 'Magic Knight';
+const runicAttackObservation = {
+  matchId: 7001,
+  logId: 46,
+  source: 'pvp_battle_state.php',
+  sourcePath: 'new_logs[id=46].details.formula',
+  observationKind: 'attack_exchange_formula_snapshot',
+  temporalScope: 'this_exchange_only',
+  actor: { unitKey: 'ally:1', side: 'ally' },
+  target: { unitKey: 'enemy:1', side: 'enemy' },
+  skill: { name: 'Power Slash' },
+  formulaFieldsPresent: ['target_damage_dealt']
+};
+const runicAttackEvidence = {
+  ...eventEvidence,
+  cursor: { sinceLogId: 40, lastLogId: 46, status: 'contiguous_response_batch_only' },
+  logRows: [{ logId: 46, kind: 'attack', hasDetails: true, hasFormula: true }],
+  supportObservations: [],
+  effectObservations: [],
+  attackObservations: [runicAttackObservation]
+};
+const magicKnightBaseline = structuredClone(magicKnightRoster);
+const runicMomentumOnly = buildLiveMechanicsHypothesisSet({
+  ...input, currentRoster: magicKnightRoster, eventEvidence: runicAttackEvidence
+});
+assert.equal(runicMomentumOnly.coverage.hypothesisGroupCount, 0);
+assert.equal(runicMomentumOnly.coverage.generatedScenarioCount, 1);
+assert.equal(runicMomentumOnly.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(runicMomentumOnly.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.recipientId, row.sourceActorId, row.disposition, row.eventLogIds, row.evidenceRefs
+]), [[
+  'Runic Momentum', 'paladin-1', 'paladin-1',
+  'trigger_and_recipient_owner_turn_expiry_unresolved', [46],
+  ['live-response:7001:log:46']
+]], 'a Magic Knight attack remains a source-bound candidate, not proof of full-resource passive activation');
+assert.equal(runicMomentumOnly.scenarios[0].hypothesisTrace.length, 0);
+assert.equal(Object.hasOwn(runicMomentumOnly.scenarios[0].initialState[0], 'runicMomentumLayer'), false,
+  'candidate attack evidence must not synthesize a Runic Momentum layer');
+assert.deepEqual(magicKnightRoster, magicKnightBaseline,
+  'candidate attack handling must not mutate the baseline roster');
+
+const runicDiagnosticActions = [
+  { actionId: 'slash', actorId: 'paladin-1', skill: { name: 'Slash' }, kind: 'atk', targetId: 'rogue-1' },
+  { actionId: 'power-slash', actorId: 'paladin-1', skill: { name: 'Power Slash' }, kind: 'atk', targetId: 'rogue-1' }
+];
+const runicDiagnosticRanking = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet: runicMomentumOnly,
+  actorId: 'paladin-1',
+  legalActions: runicDiagnosticActions,
+  scoreScenario({ legalActions }) {
+    return { rankedActions: legalActions.map((action, index) => ({
+      action, decisionScore: index === 0 ? 0.8 : 0.2
+    })) };
+  }
+});
+assert.equal(runicDiagnosticRanking.recommendation.status, 'baseline_diagnostic_only_unmodeled_mechanics');
+assert.equal(runicDiagnosticRanking.recommendation.candidateHandle, null,
+  'a single baseline scenario with Runic state unmodeled cannot produce a candidate recommendation');
+assert.equal(runicDiagnosticRanking.rankedCandidates.every(row => row.worstCaseScore === null), true);
+assert.equal(runicDiagnosticRanking.liveSubmissionAuthorized, false);
+assert.equal(runicDiagnosticRanking.recommendation.liveSubmissionAuthorized, false);
+
+const runeboundSlashObservation = {
+  ...runicAttackObservation,
+  skill: { name: 'Runebound Slash' }
+};
+const runeboundSlashSet = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: magicKnightRoster,
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
+});
+assert.equal(runeboundSlashSet.coverage.hypothesisGroupCount, 0);
+assert.equal(runeboundSlashSet.coverage.generatedScenarioCount, 1);
+assert.deepEqual(
+  runeboundSlashSet.coverage.unmodeledMechanics.map(row => row.mechanic).sort(),
+  ['Runebound Slash', 'Runic Momentum', 'Runic/skill co-grant'].sort(),
+  'a Magic Knight Runebound Slash may have both the rider and Runic co-grant paths; none is assumed applied'
+);
+assert.equal(runeboundSlashSet.scenarios[0].hypothesisTrace.length, 0,
+  'unresolved shield candidates must not become finite hypothesis patches');
+
+const runeboundUnknownClass = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: structuredClone(roster),
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
+});
+assert.deepEqual(runeboundUnknownClass.coverage.unmodeledMechanics.map(row => [
+  row.mechanic, row.recipientId, row.disposition, row.eventLogIds
+]), [[
+  'Runebound Slash', 'paladin-1',
+  'class_eligibility_application_and_recipient_owner_turn_expiry_unresolved', [46]
+]], 'missing class evidence preserves only the unresolved Runebound eligibility/application event, not a Runic passive claim');
+assert.equal(runeboundUnknownClass.scenarios[0].hypothesisTrace.length, 0);
+
+// The Runic event must coexist with an independently modeled Aegis clock:
+// the exact same caller-verified candidate objects are ranked in every
+// bounded world, while the unmodeled shield gap prevents a global worst case.
+const runicPlusAegisEvidence = {
+  ...runicAttackEvidence,
+  logRows: [
+    { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
+    { logId: 46, kind: 'attack', hasDetails: true, hasFormula: true }
+  ],
+  supportObservations: eventEvidence.supportObservations
+};
+const runicPlusAegisSet = buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: magicKnightRoster,
+  eventEvidence: runicPlusAegisEvidence
+});
+assert.equal(runicPlusAegisSet.coverage.hypothesisGroupCount, 1);
+assert.equal(runicPlusAegisSet.coverage.generatedScenarioCount, 3);
+assert.equal(runicPlusAegisSet.coverage.mechanicCoverageComplete, false);
+assert.deepEqual(runicPlusAegisSet.coverage.unmodeledMechanics.map(row => row.mechanic),
+  ['Runic Momentum']);
+const runicPlusAegisDecision = LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet: runicPlusAegisSet,
+  actorId: 'paladin-1',
+  legalActions: runicDiagnosticActions,
+  scoreScenario({ scenario, legalActions }) {
+    assert.deepEqual(legalActions, runicDiagnosticActions,
+      'the same verified candidate objects must be scored in every Runic/Aegis world');
+    const option = scenario.hypothesisTrace[0].optionId;
+    const scores = option === 'no-active-protection-at-current-cursor' ? [0.2, 0.5]
+      : option === 'protector-action-duration-1' ? [1, 0.4] : [0.2, 0.8];
+    return { rankedActions: legalActions.map((action, index) => ({
+      action, decisionScore: scores[index]
+    })) };
+  }
+});
+assert.equal(runicPlusAegisDecision.candidateSetUnchangedAcrossWorlds, true);
+assert.equal(runicPlusAegisDecision.worldCount, 3);
+assert.equal(runicPlusAegisDecision.recommendation.status, 'conditional_candidate_with_unmodeled_mechanics');
+assert.equal(runicPlusAegisDecision.recommendation.candidateHandle, 'candidate:1');
+assert.equal(runicPlusAegisDecision.recommendation.mechanicCoverageComplete, false);
+assert.deepEqual(runicPlusAegisDecision.recommendation.unmodeledMechanics.map(row => row.mechanic),
+  ['Runic Momentum']);
+assert.equal(runicPlusAegisDecision.rankedCandidates.every(row => row.worstCaseScore === null), true);
+assert.equal(runicPlusAegisDecision.liveSubmissionAuthorized, false);
+assert.equal(runicPlusAegisDecision.recommendation.liveSubmissionAuthorized, false);
+const nonMagicKnightRoster = structuredClone(roster);
+nonMagicKnightRoster[0].advanced_class_name = 'Archer';
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: nonMagicKnightRoster,
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [runeboundSlashObservation] }
+}), null, 'a known non-Magic-Knight cannot be labeled as an eligible Runebound shield candidate');
+const conflictingAttackIdentity = {
+  ...runeboundSlashObservation,
+  actor: { unitKey: 'ally:1', key: 'enemy:1', side: 'ally' }
+};
+assert.equal(buildLiveMechanicsHypothesisSet({
+  ...input,
+  currentRoster: magicKnightRoster,
+  eventEvidence: { ...runicAttackEvidence, attackObservations: [conflictingAttackIdentity] }
+}), null, 'conflicting attack actor identities must not create a shield candidate');
+
 
 // Regression against the maintained Engine transition: a shorter refresh
 // preserves the pre-existing eight-turn counter for all three mechanics.
@@ -958,22 +1176,27 @@ for (const configure of [
     assert.equal(builderCalls, 0, 'the session may not ask the decision builder to score an incomplete recipient subset');
   }
 
-// Poison, Bleed and Burn refresh uncertainty must not erase independent
-// Aegis alternatives, but they must withhold any purported worst-case recommendation.
+// Poison/Bleed/Burn refresh and the Judgment Seal candidate-application
+// event must not erase independent Aegis alternatives, but they withhold a
+// worst-case recommendation until each missing lifecycle rule is sourced.
 {
   const combinedEvidence = {
     ...eventEvidence,
-    cursor: { sinceLogId: 40, lastLogId: 44, status: 'contiguous_response_batch_only' },
+    cursor: { sinceLogId: 40, lastLogId: 45, status: 'contiguous_response_batch_only' },
     logRows: [
       { logId: 41, kind: 'support', hasDetails: true, hasFormula: true },
       { logId: 42, kind: 'status', hasDetails: true, hasFormula: true },
       { logId: 43, kind: 'status', hasDetails: true, hasFormula: true },
-      { logId: 44, kind: 'status', hasDetails: true, hasFormula: true }
+      { logId: 44, kind: 'status', hasDetails: true, hasFormula: true },
+      { logId: 45, kind: 'attack', hasDetails: true, hasFormula: true }
     ],
     effectObservations: [
       { ...poisonObservation, logId: 42 },
       { ...bleedObservation, logId: 43 },
       { ...burnObservation, logId: 44 }
+    ],
+    attackObservations: [
+      { ...judgmentSealAttackObservation, logId: 45 }
     ]
   };
   const combined = buildLiveMechanicsHypothesisSet({
@@ -989,11 +1212,13 @@ for (const configure of [
   ]), [
     ['Bleed', 'warrior-2', 'unbounded_application_or_refresh_clock', [43]],
     ['Burn', 'warrior-2', 'unbounded_application_or_refresh_clock', [44]],
+    ['Judgment Seal', 'warrior-2', 'application_and_source_owned_clock_unresolved', [45]],
     ['Poison', 'warrior-2', 'unbounded_application_or_refresh_clock', [42]]
   ]);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:42'), true);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:43'), true);
   assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:44'), true);
+  assert.equal(combined.hiddenStateSet.evidenceRefs.includes('live-response:7001:log:45'), true);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'poisonTurns'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedStacks'), false);
   assert.equal(Object.hasOwn(input.currentRoster[1], 'bleedTurns'), false);
@@ -1083,4 +1308,4 @@ for (const configure of [
   ]], 'repeated Burn rows for one recipient coalesce without selecting either event duration');
 }
 
-console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available while Poison/Bleed/Burn refresh clocks fail closed.');
+console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
