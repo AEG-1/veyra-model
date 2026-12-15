@@ -492,7 +492,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
       decisionPointIdentity: r380EngineDecisionPointIdentity,
       worldInventory: { complete: false },
       continuationPolicy: 'material_baseline',
-      horizonPlies: 48,
+      horizonPlies: 32,
       maxCandidates: 5,
       maxCells: 4,
       maxTotalBranches: 20
