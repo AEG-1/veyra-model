@@ -32,190 +32,13 @@ const REQUIRED_NATIVE_DEFENDER_STAT_FIELDS = Object.freeze([
   'defenseCore', 'defenseEquipment', 'petDefenseContribution', 'petDefenseRaw'
 ]);
 
-function nativeMechanicStateFailure(label, field, reason, role) {
-  const error = new TypeError(label + '.' + field + ' is not a valid Native mechanic-state input');
-  error.code = 'STRATEGY_NATIVE_MECHANIC_STATE_INVALID';
-  error.field = field;
-  error.reason = reason;
-  error.role = role;
-  throw error;
-}
-
-function nativeOwnDataDescriptor(target, field, label, role, sourceState = null) {
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(target, field);
-  } catch (_reflectionError) {
-    nativeMechanicStateFailure(label, field, 'reflection_failure', role);
-  }
-  if (descriptor) {
-    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      nativeMechanicStateFailure(label, field, 'accessor', role);
-    }
-    return descriptor;
-  }
-  if (sourceState === 'inherited') {
-    nativeMechanicStateFailure(label, field, 'inherited', role);
-  }
-  if (sourceState === 'accessor') {
-    nativeMechanicStateFailure(label, field, 'accessor', role);
-  }
-  if (sourceState === 'reflection_error' || sourceState === 'prototype_cycle'
-      || sourceState === 'prototype_depth_limit') {
-    nativeMechanicStateFailure(label, field, 'reflection_failure', role);
-  }
-  // Non-R244 callers have no source sidecar. Inspect prototypes by descriptors
-  // only; no [[HasProperty]], ordinary property access or getter execution.
-  let prototype;
-  try {
-    prototype = Object.getPrototypeOf(target);
-  } catch (_reflectionError) {
-    nativeMechanicStateFailure(label, field, 'reflection_failure', role);
-  }
-  const seen = new Set([target]);
-  for (let depth = 0; prototype !== null; depth += 1) {
-    if (depth >= 64 || seen.has(prototype)) {
-      nativeMechanicStateFailure(label, field, 'reflection_failure', role);
-    }
-    seen.add(prototype);
-    let inheritedDescriptor;
-    try {
-      inheritedDescriptor = Object.getOwnPropertyDescriptor(prototype, field);
-    } catch (_reflectionError) {
-      nativeMechanicStateFailure(label, field, 'reflection_failure', role);
-    }
-    if (inheritedDescriptor) nativeMechanicStateFailure(label, field, 'inherited', role);
-    try {
-      prototype = Object.getPrototypeOf(prototype);
-    } catch (_reflectionError) {
-      nativeMechanicStateFailure(label, field, 'reflection_failure', role);
-    }
-  }
-  nativeMechanicStateFailure(label, field, sourceState === 'absent'
-    ? 'absent' : 'missing_own_data', role);
-}
-
-function nativeSourceFieldState(unit, field, label, role) {
-  let descriptor;
-  try {
-    descriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
-  } catch (_reflectionError) {
-    nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
-  }
-  if (!descriptor) {
-    // An inherited sidecar is not R244 authority and must not shadow the absence
-    // of a same-response descriptor snapshot.
-    let prototype;
-    try {
-      prototype = Object.getPrototypeOf(unit);
-    } catch (_reflectionError) {
-      nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
-    }
-    const seen = new Set([unit]);
-    for (let depth = 0; prototype !== null; depth += 1) {
-      if (depth >= 64 || seen.has(prototype)) {
-        nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
-      }
-      seen.add(prototype);
-      let inherited;
-      try {
-        inherited = Object.getOwnPropertyDescriptor(prototype, 'sourceFieldStates');
-      } catch (_reflectionError) {
-        nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
-      }
-      if (inherited) nativeMechanicStateFailure(label, field, 'inherited_source_state', role);
-      try {
-        prototype = Object.getPrototypeOf(prototype);
-      } catch (_reflectionError) {
-        nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
-      }
-    }
-    return { present: false, value: null };
-  }
-  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-    nativeMechanicStateFailure(label, field, 'source_state_accessor', role);
-  }
-  const states = descriptor.value;
-  let statesAreArray;
-  try {
-    statesAreArray = Array.isArray(states);
-  } catch (_reflectionError) {
-    nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
-  }
-  if (!states || typeof states !== 'object' || statesAreArray) {
-    nativeMechanicStateFailure(label, field, 'source_state_map_invalid', role);
-  }
-  let stateDescriptor;
-  try {
-    stateDescriptor = Object.getOwnPropertyDescriptor(states, field);
-  } catch (_reflectionError) {
-    nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
-  }
-  if (!stateDescriptor) {
-    nativeMechanicStateFailure(label, field, 'source_state_missing', role);
-  }
-  if (!Object.prototype.hasOwnProperty.call(stateDescriptor, 'value')
-      || typeof stateDescriptor.value !== 'string') {
-    nativeMechanicStateFailure(label, field, 'source_state_accessor_or_invalid', role);
-  }
-  return { present: true, value: stateDescriptor.value };
-}
-
-function validateNativeMechanicStateField(unit, field, kind, label, role) {
-  const source = nativeSourceFieldState(unit, field, label, role);
-  const descriptor = nativeOwnDataDescriptor(unit, field, label, role,
-    source.present ? source.value : null);
-  const value = descriptor.value;
-  let expectedState;
-  if (kind === 'boolean') {
-    if (typeof value !== 'boolean') nativeMechanicStateFailure(label, field, 'invalid_boolean', role);
-    expectedState = value ? 'boolean_true' : 'boolean_false';
-  } else {
-    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
-      nativeMechanicStateFailure(label, field, 'invalid_nonnegative_safe_integer', role);
-    }
-    expectedState = value === 0 ? 'number_zero' : 'number_positive';
-  }
-  if (source.present && source.value !== expectedState) {
-    nativeMechanicStateFailure(label, field, 'source_state_value_mismatch', role);
-  }
-  return value;
-}
-
-function validateNativeMechanicState(unit, label, role) {
-  const values = Object.create(null);
-  if (role !== 'attacker') {
-    values.stunTurns = validateNativeMechanicStateField(
-      unit, 'stunTurns', 'integer', label, role);
-  }
-  values.burnTurns = validateNativeMechanicStateField(
-    unit, 'burnTurns', 'integer', label, role);
-  values.burnDamagePenaltyActive = validateNativeMechanicStateField(
-    unit, 'burnDamagePenaltyActive', 'boolean', label, role);
-  values.burnActionPending = validateNativeMechanicStateField(
-    unit, 'burnActionPending', 'boolean', label, role);
-
-  // A zero Burn clock has no active-duration penalty. The one explicitly
-  // supported terminal handoff is (0, false, true): the final action latch.
-  // A positive clock may be active, cleansed, or at its pre-owner-end final
-  // action, but a pending action cannot have a cleared penalty with time left.
-  if ((values.burnTurns === 0 && values.burnDamagePenaltyActive === true)
-      || (values.burnTurns > 0 && values.burnDamagePenaltyActive === false
-        && values.burnActionPending === true)) {
-    nativeMechanicStateFailure(label, 'burnTurns/burnDamagePenaltyActive/burnActionPending',
-      'inconsistent_burn_tuple', role);
-  }
-  return values;
-}
-
 /**
  * Validate only the channels consumed in this exchange role.
  *
- * A target supplies defense, Stun/retaliation and Burn state; its own attack
- * channels and attacker-owned Chaos counter are not read by this exchange.
- * The attacker supplies its own Burn state and Chaos counter. Stun is checked
- * when the unit is the defender whose retaliation is being resolved. The
- * default `both` role validates the union of these role-specific inputs.
+ * A target supplies defense channels and shield/retaliation state; its own
+ * attack channels and attacker-owned Chaos counter are not read by this
+ * exchange. They remain mandatory when that unit later acts as the attacker.
+ * The default `both` role preserves the older strict public contract.
  */
 function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   if (!['attacker', 'defender', 'both'].includes(role)) {
@@ -227,7 +50,6 @@ function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
     error.code = 'STRATEGY_COMBAT_CLASS_MISSING';
     throw error;
   }
-  validateNativeMechanicState(unit, label, role);
   if (role !== 'defender' && (!Object.prototype.hasOwnProperty.call(unit, 'chaosMarks')
       || typeof unit.chaosMarks !== 'number' || !Number.isSafeInteger(unit.chaosMarks)
       || unit.chaosMarks < 0)) {
@@ -973,19 +795,6 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       error.code = 'STRATEGY_RESOURCE_TRANSITION_UNDECLARED';
       throw error;
     }
-    let attackDefender = null;
-    if (action.skill.kind === 'atk') {
-      attackDefender = byId(roster, action.targetId, 'target');
-      validateNativeCombatant(actor, `attacker ${actor.id}`, { role: 'attacker' });
-      validateNativeCombatant(attackDefender, `defender ${attackDefender.id}`, { role: 'defender' });
-      if (attackDefender.alive !== true || !(attackDefender.hp > 0)) {
-        throw new RangeError(`target ${attackDefender.id} is not alive`);
-      }
-      if (String(attackDefender.side) === String(actor.side)) {
-        throw new TypeError('attack target must be on the opposing side');
-      }
-    }
-
     const token = validateTokenTransition(actor, action.tokenTransition, action.skill.name);
     if (token.costPhase === 'before_action') actor.tokens = token.afterCost;
 
@@ -993,7 +802,11 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     let uncertainty = [];
     let lifecycleUncertainty = [];
     if (action.skill.kind === 'atk') {
-      const defender = attackDefender;
+      const defender = byId(roster, action.targetId, 'target');
+      validateNativeCombatant(actor, `attacker ${actor.id}`, { role: 'attacker' });
+      validateNativeCombatant(defender, `defender ${defender.id}`, { role: 'defender' });
+      if (defender.alive !== true || !(defender.hp > 0)) throw new RangeError(`target ${defender.id} is not alive`);
+      if (String(defender.side) === String(actor.side)) throw new TypeError('attack target must be on the opposing side');
       result = resolveAttack({
         attacker: actor,
         defender,
