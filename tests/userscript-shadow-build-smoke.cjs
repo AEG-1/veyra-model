@@ -1096,12 +1096,15 @@ async function runScenario({
   assert.equal(installed.getStatus().productionSubmissionEnabled, false);
   assert.equal(installed.getStatus().activationAuthorized, false);
   if (expectedStatus === 'missing_profile') {
-    assert.equal(installed.getStatus().lastResult, null,
-      'missing source-backed profile inputs never produce a selected or candidate result');
-    assert.ok(['DETERMINISTIC_INPUT_INCOMPLETE', 'STRATEGY_CHAOS_MARK_STATE_INVALID']
-      .includes(installed.getStatus().lastError?.code));
-    assert.deepEqual(Object.keys(installed.getStatus().lastError || {}).sort(), ['code'],
-      'the surfaced profileless failure contains only its fixed symbolic code');
+    const result = installed.getStatus().lastResult;
+    assert.equal(installed.getStatus().lastError, null,
+      'profileless state is represented as a structured abstention, not a browser runtime error');
+    assert.equal(result?.status, 'shadow_only',
+      'profileless state remains observation-only');
+    assert.equal(result?.selectedAction?.status, 'withheld_incomplete_engine_state',
+      'missing profile inputs cannot produce an action recommendation');
+    assert.equal(result?.selectedAction?.candidateHandle, null);
+    assert.deepEqual({ ...result?.requestOutcome }, { status: 'disabled', requestSent: false });
     assert.equal(JSON.stringify(installed.getStatus()).includes('attackCore'), false,
       'missing model field names are not surfaced in the installed status');
     assert.equal(installed.getStatus().requestSent, false);
