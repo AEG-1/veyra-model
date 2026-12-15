@@ -24,6 +24,7 @@ const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
 // adapter that later supplies a separate Engine roster.
 const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
+const R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES = new WeakMap();
 // Preserve the exact first own-descriptor observation for optional fields that
 // are later projected into the Native Engine roster. This prevents a mutable
 // Proxy descriptor trap from changing the value after its source-state proof
@@ -87,6 +88,14 @@ function readNormalizedR244StatusFieldSnapshot(unit, field) {
 function readNormalizedR244SourceFieldState(unit, field) {
   if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
   const states = R244_NORMALIZED_SOURCE_STATES.get(unit);
+  if (!states || !Object.prototype.hasOwnProperty.call(states, field)) return 'uninspectable';
+  const state = states[field];
+  return typeof state === 'string' && state.length ? state : 'uninspectable';
+}
+
+function readNormalizedR244NativeEngineSourceFieldState(unit, field) {
+  if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
+  const states = R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.get(unit);
   if (!states || !Object.prototype.hasOwnProperty.call(states, field)) return 'uninspectable';
   const state = states[field];
   return typeof state === 'string' && state.length ? state : 'uninspectable';
@@ -898,13 +907,24 @@ function normalizeClientUnitMap(rawMap, side) {
         value: roleSourceField.value, enumerable: true, writable: true, configurable: true
       });
     }
-    const sourceFieldStates = Object.create(null);
+    const nativeEngineSourceFieldStates = Object.create(null);
     for (const field of NATIVE_ENGINE_SOURCE_FIELDS) {
-      sourceFieldStates[field] = field === 'role' && !roleConsumed
+      nativeEngineSourceFieldStates[field] = field === 'role' && !roleConsumed
         ? 'not_consumed'
         : classifySourceFieldState(nativeSourceValues, field);
     }
+    nativeEngineSourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    Object.freeze(nativeEngineSourceFieldStates);
+
+    // Preserve the stable public R244 source-state contract consumed by
+    // Revive qualification. Native-only fields have a separate opaque
+    // normalizer-owned map so extending the Engine bridge cannot silently
+    // widen R244's public normalized-row projection.
+    const sourceFieldStates = Object.create(null);
+    sourceFieldStates.hp = classifySourceFieldState(nativeSourceValues, 'hp');
     sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    sourceFieldStates.hp_max = classifySourceFieldState(nativeSourceValues, 'hp_max');
+    sourceFieldStates.shield = classifySourceFieldState(nativeSourceValues, 'shield');
     sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
     sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
     Object.freeze(sourceFieldStates);
@@ -943,6 +963,7 @@ function normalizeClientUnitMap(rawMap, side) {
       effectsFieldState
     };
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
+    R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
     R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze({
       reviveShieldAmount: Object.freeze({ ...reviveShieldAmountSource }),
       reviveShieldTurns: Object.freeze({ ...reviveShieldTurnsSource })
@@ -1526,7 +1547,7 @@ function buildGameClientNativeEngineInput({
         ? observedFields.filter(([rawField]) => rawField !== 'role')
         : observedFields;
       const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => {
-        const state = readNormalizedR244SourceFieldState(unit, rawField);
+        const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
         if (state === 'uninspectable' || state === 'not_consumed') {
           fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
             'native source field has no matching R244 descriptor snapshot', {
