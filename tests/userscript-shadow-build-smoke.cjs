@@ -142,7 +142,7 @@ class Element {
 function testBootstrapFailureVisibility() {
   const entrySource = fs.readFileSync(path.join(root, 'src/userscript/entry.js'), 'utf8');
 
-  function exercise({ expectedCode, kernel = {}, hostFactory, panelMount }) {
+  function exercise({ expectedCode, kernel = {}, hostFactory, panelMount, schedulersAvailable = true }) {
     const body = new Element('body');
     const doc = { body, createElement: tag => new Element(tag) };
     let requests = 0;
@@ -159,6 +159,7 @@ function testBootstrapFailureVisibility() {
       clearInterval: () => {},
       fetch: () => { requests += 1; throw new Error('unexpected bootstrap network request'); }
     });
+    if (!schedulersAvailable) context.setInterval = undefined;
     context.VEYRA_DECISION_KERNEL_R508 = kernel;
     context.__VEYRA_BROWSER_SHADOW_HOST_R508 = expectedCode === 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
       ? null : {
@@ -206,6 +207,10 @@ function testBootstrapFailureVisibility() {
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE',
     kernel: null
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE',
+    schedulersAvailable: false
   });
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE',
