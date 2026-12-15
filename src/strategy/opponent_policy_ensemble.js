@@ -503,7 +503,7 @@ function selectR380HealRecipient(input, selected) {
     const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
     const handleBoundToCurrentSet = Number.isSafeInteger(candidateIndex)
       && candidateIndex >= 0 && candidateIndex < input.candidates.length
-      && input.candidates[candidateIndex]?.handle === row.handle;
+      && input.candidates[candidateIndex] === row;
     const targetRef = String(row.target || '');
     const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
     const target = byRef.get(targetRef);
