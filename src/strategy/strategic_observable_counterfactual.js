@@ -134,6 +134,77 @@ function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
 }
 
 
+function ownDescriptorForBurnProvenance(target, field, groupId, optionId) {
+  try {
+    return Object.getOwnPropertyDescriptor(target, field);
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Burn provenance descriptors for ${field}`);
+  }
+}
+
+function inheritedDescriptorForBurnProvenance(target, field, groupId, optionId) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(target);
+    while (prototype !== null) {
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      if (descriptor) return descriptor;
+      prototype = Object.getPrototypeOf(prototype);
+    }
+    return null;
+  } catch (_reflectionError) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable inherited Burn provenance for ${field}`);
+  }
+}
+
+function validateBurnSourceProvenance(unit, groupId, optionId) {
+  const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  for (const field of expectedPath) {
+    const ownDescriptor = ownDescriptorForBurnProvenance(unit, field, groupId, optionId);
+    if (ownDescriptor) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn state ${field}`);
+    }
+    if (inheritedDescriptorForBurnProvenance(unit, field, groupId, optionId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite inherited Burn state ${field}`);
+    }
+  }
+
+  const sourceStatesDescriptor = ownDescriptorForBurnProvenance(unit, 'sourceFieldStates', groupId, optionId);
+  if (!sourceStatesDescriptor) {
+    if (inheritedDescriptorForBurnProvenance(unit, 'sourceFieldStates', groupId, optionId)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited sourceFieldStates provenance`);
+    }
+    // Synthetic baselines with no source-field ledger remain eligible for
+    // explicit simulator alternatives. A present ledger is stricter: every
+    // Burn field must carry an own-data "absent" receipt before it is writable.
+    return;
+  }
+  if (!Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')
+      || !sourceStatesDescriptor.enumerable) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable sourceFieldStates provenance`);
+  }
+  const sourceFieldStates = sourceStatesDescriptor.value;
+  if (!sourceFieldStates || typeof sourceFieldStates !== 'object' || Array.isArray(sourceFieldStates)) {
+    throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed source-field provenance`);
+  }
+
+  for (const field of expectedPath) {
+    const descriptor = ownDescriptorForBurnProvenance(sourceFieldStates, field, groupId, optionId);
+    if (!descriptor) {
+      if (inheritedDescriptorForBurnProvenance(sourceFieldStates, field, groupId, optionId)) {
+        throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Burn provenance for ${field}`);
+      }
+      throw new TypeError(`hypothesis ${groupId}/${optionId} requires own-data absent provenance for ${field}`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value') || !descriptor.enumerable) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed Burn provenance for ${field}`);
+    }
+    if (descriptor.value !== 'absent') {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn provenance for ${field}`);
+    }
+  }
+}
+
 function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
   const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   if (patch.op !== 'set' || patch.path.length !== expectedPath.length
@@ -141,33 +212,7 @@ function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
       || !Object.prototype.hasOwnProperty.call(patch, 'value')) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} must set the Burn clock and both penalty latches atomically`);
   }
-  if (expectedPath.some(field => Object.prototype.hasOwnProperty.call(unit, field))) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn state`);
-  }
-
-  const sourceStatesDescriptor = Object.getOwnPropertyDescriptor(unit, 'sourceFieldStates');
-  if (sourceStatesDescriptor && !Object.prototype.hasOwnProperty.call(sourceStatesDescriptor, 'value')) {
-    throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed Burn provenance`);
-  }
-  const sourceFieldStates = sourceStatesDescriptor?.value;
-  if (sourceFieldStates != null) {
-    if (typeof sourceFieldStates !== 'object' || Array.isArray(sourceFieldStates)) {
-      throw new TypeError(`hypothesis ${groupId}/${optionId} has malformed source-field provenance`);
-    }
-    let stateDescriptors;
-    try {
-      stateDescriptors = Object.getOwnPropertyDescriptors(sourceFieldStates);
-    } catch (_reflectionError) {
-      throw new TypeError(`hypothesis ${groupId}/${optionId} has unreadable Burn provenance descriptors`);
-    }
-    for (const field of expectedPath) {
-      const descriptor = stateDescriptors[field];
-      if (descriptor && (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
-          || descriptor.value !== 'absent')) {
-        throw new TypeError(`hypothesis ${groupId}/${optionId} cannot overwrite source-present Burn provenance for ${field}`);
-      }
-    }
-  }
+  validateBurnSourceProvenance(unit, groupId, optionId);
 
   let valueDescriptors;
   let isArray;
@@ -197,8 +242,8 @@ function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
   const actionPending = valueDescriptors.burnActionPending.value;
   if (!Number.isSafeInteger(turns) || turns < 0
       || typeof penaltyActive !== 'boolean' || typeof actionPending !== 'boolean'
-      || (turns === 0 && (penaltyActive || actionPending))
-      || (actionPending && (turns !== 1 || penaltyActive !== true))) {
+      || (turns === 0 && penaltyActive)
+      || (actionPending && turns > 0 && (turns !== 1 || penaltyActive !== true))) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} has an incoherent Burn state tuple`);
   }
   Object.defineProperties(unit, {
