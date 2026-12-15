@@ -324,7 +324,7 @@ function makeBelief(source, options = {}) {
     row.actorRef === actorRef && row.field === 'observed_combat_stat.' + field);
   const observedAttackFeature = directFeature('enemy:1', 'attack_core_effective');
   assert.equal(observedAttackFeature.value, 135);
-  assert.equal(observedAttackFeature.knownness, 'observed_numeric');
+  assert.equal(observedAttackFeature.knownness, 'observed_numeric_positive');
   assert.equal(observedAttackFeature.presenceKnownness, 'source_field_present');
   assert.equal(observedAttackFeature.sourceFieldState, 'number_positive');
   assert.equal(observedAttackFeature.sourcePath,
