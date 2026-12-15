@@ -33,7 +33,7 @@ const DOMAIN_PAIRWISE_INTERACTION_PAIRS = Object.freeze([
   Object.freeze(['opponent_stun_turns_mean', 'sequence_lag_1_actor_is_self']),
   Object.freeze(['recent_incoming_damage_recency_weighted_norm', 'sequence_lag_1_target_is_self']),
   Object.freeze(['recent_outgoing_damage_recency_weighted_norm', 'sequence_lag_1_target_is_opponent']),
-  Object.freeze(['legal_attack_action_fraction', 'opponent_hp_fraction_mean'])
+  Object.freeze(['legal_attack_action_fraction', 'sequence_lag_1_type_attack'])
 ]);
 const MODEL_SELECTION_CANDIDATES = Object.freeze([
   Object.freeze({ id: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic', featureTransform: 'constant_only_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0 }) }),

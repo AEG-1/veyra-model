@@ -61,7 +61,12 @@ assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
 assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   [0.4], ['self_hp_fraction'], 'identity_plus_domain_pairwise_interactions_v1'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
-'a partial state/sequence interaction pair cannot silently disappear');
+'a reduced schema with no complete declared interaction pair is rejected');
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  [Number.MAX_VALUE, Number.MAX_VALUE], pairwiseFeatureNames,
+  'identity_plus_domain_pairwise_interactions_v1'
+), error => error.code === 'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW',
+'non-finite pairwise products are rejected rather than entering model fitting');
 assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   [1], ['signal'], 'unversioned_transform'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
@@ -141,6 +146,20 @@ assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
 assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
 assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
   'every declared action lag must be present in the maintained public feature schema');
+const interactionInput = providerFeatureNames.map((_, index) => (index + 1) / 1000);
+const interactionProjection = ContinuationModel.projectCandidateContinuationVector(
+  interactionInput, providerFeatureNames, 'identity_plus_domain_pairwise_interactions_v1'
+);
+const featureIndex = new Map(providerFeatureNames.map((name, index) => [name, index]));
+const expectedInteractionTerms = ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS.map(
+  ([leftName, rightName]) => interactionInput[featureIndex.get(leftName)]
+    * interactionInput[featureIndex.get(rightName)]
+);
+assert.equal(interactionProjection.length,
+  providerFeatureNames.length + expectedInteractionTerms.length,
+  'the complete production feature schema activates every declared bounded interaction');
+assert.deepEqual(interactionProjection.slice(providerFeatureNames.length), expectedInteractionTerms,
+  'interaction coefficients follow the frozen state/sequence pair order exactly');
 
 const recencyInput = providerFeatureNames.map(() => 0);
 const lagFeatureIndex = (step, suffix) => providerFeatureNames.indexOf(
