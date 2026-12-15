@@ -298,7 +298,7 @@ function assertCode(callback, code, label) {
     ...fixture,
     targetSpec,
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_SPEC_FIELDS_INVALID', 'target spec accessors are not source IDs');
+  }), 'STRATEGY_TARGET_SPEC_ID_INVALID', 'accessor-backed targetId is an invalid source identity');
   assert.equal(getterCalls, 0);
 }
 {
