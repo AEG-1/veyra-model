@@ -1431,7 +1431,7 @@ try {
     'candidate:judgment-bash', 'candidate:judgment-bash', 'candidate:slash'
   ], 'a policy built from the inferred duplicate-slot rotation must retain its six-action cycle');
   assert.ok(repeatedPolicySet.policies.every(policy =>
-    policy.version === 'r378-observed-timeout-ai-behavior-hypotheses-v4'
+    policy.version === 'r378-observed-timeout-ai-behavior-hypotheses-v5'
   ));
   assert.equal(repeatedPolicySet.worldProbabilitiesAssigned, false);
   assert.ok(observedPolicySet.inference.hypothesisCount > 0);
