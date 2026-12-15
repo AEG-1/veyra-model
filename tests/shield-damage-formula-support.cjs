@@ -731,6 +731,7 @@ async function main() {
     const cases = [
       {
         label: 'Runic Momentum / accessor-backed shield ledger',
+        field: 'radiantGuardShieldLayer',
         grant(owner) {
           return api.effects.applyRunicMomentumShield(owner, 100, {
             applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
@@ -739,6 +740,16 @@ async function main() {
       },
       {
         label: 'Runebound Slash / accessor-backed shield ledger',
+        field: 'radiantGuardShieldLayer',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / accessor-backed aggregate shield',
+        field: 'shield',
         grant(owner) {
           return api.effects.applyRuneboundSlashShield(owner, 100, {
             applierId: owner.id, connectedHit: true
@@ -756,7 +767,7 @@ async function main() {
         owner.shield = 1000;
         return null;
       };
-      Object.defineProperty(owner, 'radiantGuardShieldLayer', {
+      Object.defineProperty(owner, row.field, {
         configurable: true,
         enumerable: true,
         get: hostileGetter
@@ -772,7 +783,7 @@ async function main() {
       assert.throws(() => row.grant(owner), error =>
         error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
           && error.unitId === owner.id
-          && error.field === 'radiantGuardShieldLayer'
+          && error.field === row.field
           && error.reason === 'own_accessor',
         row.label + ' must reject the accessor before executing it');
       assert.equal(getterCalls, 0, row.label + ' must not execute page-controlled accessors');
