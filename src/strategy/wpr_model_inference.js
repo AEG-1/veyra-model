@@ -27,11 +27,13 @@ const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
 const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
 const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v2';
 // v1.6 is retained for already-shaped R558 projections; v1.9 adds the
-// same-response teammate feature rows. Both remain subject to the exact same
+// same-response teammate feature rows; v1.10 adds typed, null-valued private
+// unknown-domain rows. All accepted versions remain subject to the exact same
 // exclusive decision-cursor, readiness, world identity and privacy validation.
 const R558_BELIEF_FEATURE_PROJECTION_SCHEMAS = Object.freeze([
   'veyra.opponent_runtime_state_features.v1.6.0',
-  'veyra.opponent_runtime_state_features.v1.9.0'
+  'veyra.opponent_runtime_state_features.v1.9.0',
+  'veyra.opponent_runtime_state_features.v1.10.0'
 ]);
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
