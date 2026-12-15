@@ -5,7 +5,7 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.28.0';
+const PROVIDER_VERSION = '1.29.0';
 const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.27.0';
 const OBSERVED_SKILL_EVENT_SCHEMA = 'veyra.observed_skill_event.r246.v1';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
@@ -51,16 +51,17 @@ const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.11.0';
 // Keep the exact normalizer-issued object and a digest so copied or mutated
 // inventories cannot suppress the controlled actor's private-unknown dimension.
 const NORMALIZED_CURRENT_ACTOR_SKILL_INVENTORY_CAPABILITIES = new WeakMap();
+const ISSUED_OPPONENT_RUNTIME_STATE_BELIEF_CAPABILITIES = new WeakMap();
 
-function freezeOwnDataGraph(value, seen = new WeakSet()) {
+function freezeOwnDataGraph(value, seen = new WeakSet(), label = 'normalized actor skill inventory') {
   if (value === null || typeof value !== 'object' || seen.has(value)) return value;
   seen.add(value);
   for (const key of Reflect.ownKeys(value)) {
     const descriptor = Object.getOwnPropertyDescriptor(value, key);
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      throw new TypeError('normalized actor skill inventory must contain only own data properties');
+      throw new TypeError(label + ' must contain only own data properties');
     }
-    freezeOwnDataGraph(descriptor.value, seen);
+    freezeOwnDataGraph(descriptor.value, seen, label);
   }
   return Object.freeze(value);
 }
@@ -4856,7 +4857,7 @@ function buildOpponentRuntimeStateBelief({
       .filter(ref => typeof ref === 'string' && ref.length > 0)
   ])].sort();
 
-  return {
+  const belief = {
     schema: BELIEF_SCHEMA,
     provider: { ...providerIdentity },
     matchId: String(matchId),
@@ -4974,6 +4975,11 @@ function buildOpponentRuntimeStateBelief({
       liveActionPermissionChanged: false
     }
   };
+  const immutableBelief = freezeOwnDataGraph(
+    belief, new WeakSet(), 'issued opponent runtime-state belief');
+  ISSUED_OPPONENT_RUNTIME_STATE_BELIEF_CAPABILITIES.set(
+    immutableBelief, sha256(immutableBelief));
+  return immutableBelief;
 }
 
 function projectCurrentStatusFeatureRows(actor, actorRole, belief, responseLastLogId) {
@@ -5567,6 +5573,13 @@ function projectOpponentRuntimeStateFeatures(belief) {
           || !Array.isArray(inventory.skills) || inventory.skills.length !== 0) {
         throw new TypeError('controlled actor unavailable skill inventory must remain explicitly unknown');
     }
+  }
+
+  const issuedBeliefSha256 = ISSUED_OPPONENT_RUNTIME_STATE_BELIEF_CAPABILITIES.get(belief);
+  if (typeof issuedBeliefSha256 !== 'string'
+      || !Object.isFrozen(belief)
+      || issuedBeliefSha256 !== sha256(belief)) {
+    throw new TypeError('belief must retain exact source-issued immutable R246 actor-world snapshot');
   }
 
   return {
