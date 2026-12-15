@@ -3071,3 +3071,122 @@ assert.equal(shieldLedgerBefore.aggregate, 5);
 assert.equal(shieldLedgerBefore.layers.find(layer => layer.key === 'oathshield').remaining, 5);
 assert.equal(shieldLedgerAfter.aggregate, 0);
 assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').remaining, 0);
+
+// R381 compares a token-conserving opponent with the existing R376 rotation
+// on the same worlds and the exact same verified own root candidate set.
+const r381ResponseLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  const base = legalActionsProvider(roster, currentActorId, context);
+  if (String(currentActorId) === actorId) {
+    // The controlled actor's original verified root actions remain byte-for-byte
+    // the provider output used to create the decision-point candidate digest.
+    return base;
+  }
+  const responseSkills = [opponentSkill, rootSkill];
+  const excludedSkills = runner.listCatalogAttackSkills('Paladin')
+    .filter(skillName => !responseSkills.includes(skillName))
+    .map(skillName => ({
+      skillName,
+      status: 'excluded',
+      reasonCode: 'r381_fixture_inventory_exclusion',
+      reason: 'The bounded R381 comparison exposes only its two declared synthetic response choices.',
+      evidence: FIXTURE_EVIDENCE
+    }));
+  const actions = [];
+  for (const targetId of base.coverage.eligibleTargetIds) {
+    for (const skillName of responseSkills) {
+      const skill = skillRules.getSkill(skillName);
+      const action = {
+        actionId: 'r381-test-only:' + context.scenarioId + ':' + currentActorId + ':' + skillName + ':' + targetId,
+        actorId: String(currentActorId),
+        skill: skillName,
+        kind: 'atk',
+        targetId,
+        turnBonus: 1,
+        cost: skill.cost
+      };
+      if (skill.cost > 0) {
+        action.tokenTransition = {
+          cost: skill.cost,
+          gain: 0,
+          max: roster.find(unit => String(unit.id) === String(currentActorId)).tokensMax,
+          costPhase: 'after_action',
+          gainPhase: 'after_action',
+          gainOnlyIfActorAlive: true
+        };
+        action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+      }
+      actions.push(action);
+    }
+  }
+  return {
+    ...base,
+    coverage: {
+      ...base.coverage,
+      skillNames: responseSkills.slice(),
+      excludedSkills
+    },
+    actions
+  };
+};
+const r381ProviderIdentity = {
+  id: 'r824-r381-token-conservation-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-r381-token-conservation-legal-actions',
+    responseSkills: [opponentSkill, rootSkill],
+    canonicalTokenCosts: {
+      [opponentSkill]: skillRules.getSkill(opponentSkill).cost,
+      [rootSkill]: skillRules.getSkill(rootSkill).cost
+    }
+  })
+};
+const r381R376Control = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-token-spending-control',
+  version: 'r376-token-spending-control-v1',
+  seed: 38101,
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_low' }
+});
+const r381ConservationPolicy = Ensemble.createR381TokenConservationPolicyDescriptor({
+  id: 'r824-r381-token-conserving-response'
+});
+assert.equal(skillRules.getSkill(rootSkill).cost, 0);
+assert.equal(skillRules.getSkill(opponentSkill).cost, 5);
+const r381EngineComparison = Ensemble.runOpponentPolicyEnsemble({
+  worlds: hybridWorlds,
+  opponentPolicies: [r381R376Control, r381ConservationPolicy],
+  legalActionsProvider: r381ResponseLegalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: r381ProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256
+});
+assert.equal(r381EngineComparison.evaluation.coverage.expectedCellCount, 4);
+assert.equal(r381EngineComparison.evaluation.coverage.completedCellCount, 4);
+assert.equal(r381EngineComparison.evaluation.coverage.gridComplete, true);
+assert.ok(r381EngineComparison.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === hybridRootCandidates.length
+    && cell.candidateOutcomes.every(row => row.complete === true && row.continuationReceipt)),
+  'R381 must evaluate every unchanged verified own candidate in each world-policy cell');
+const r381StandardControlCell = r381EngineComparison.evaluation.worldCells.find(cell =>
+  cell.worldId === 'r824-opponent-state-standard'
+    && cell.opponentPolicyIdentity.id === r381R376Control.id);
+const r381StandardConservationCell = r381EngineComparison.evaluation.worldCells.find(cell =>
+  cell.worldId === 'r824-opponent-state-standard'
+    && cell.opponentPolicyIdentity.id === r381ConservationPolicy.id);
+assert.ok(r381StandardControlCell && r381StandardConservationCell);
+assert.notEqual(
+  r381StandardControlCell.candidateOutcomes[0].trajectorySha256,
+  r381StandardConservationCell.candidateOutcomes[0].trajectorySha256,
+  'the R381 cheapest-legal-action response must produce a distinct multi-turn Engine trajectory from the R376 spender control'
+);
+assert.ok(r381EngineComparison.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.every(row => row.continuationReceipt
+    && Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt))),
+  'R381 multi-turn outcomes must retain simulator-issued continuation receipts');

@@ -545,6 +545,116 @@ function createR380SupportTriagePolicyDescriptor(options = {}) {
   });
 }
 
+
+const R381_TOKEN_CONSERVATION_POLICY_VERSION = 'r381-token-conservation-v1';
+
+/**
+ * A resource-conserving opponent archetype. It chooses the lowest fixed token
+ * cost among the exact actor-observable candidates supplied by the Engine.
+ * Costs must be projected as own data properties by a provider that has
+ * already validated them against the canonical skill book; this policy never
+ * treats an absent/invalid cost as zero and never creates a candidate.
+ */
+function createR381TokenConservationPolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R381 descriptor options must be an object');
+  const optionKeys = Object.keys(options);
+  if (optionKeys.some(key => key !== 'id')) {
+    throw new TypeError('R381 descriptor accepts only its stable id');
+  }
+  const id = requiredText(options.id, 'R381 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R381 descriptor id must be a short stable identifier');
+  }
+  const version = R381_TOKEN_CONSERVATION_POLICY_VERSION;
+  const identity = Object.freeze({
+    schema: 'veyra.r381.token_conservation_policy.v1',
+    id,
+    version,
+    selectionRule: 'minimum_nonnegative_safe_integer_token_cost',
+    candidateCostField: 'cost',
+    costAuthority: 'caller_must_validate_against_data_skill_book_json',
+    tieBreak: 'lowest_current_candidate_index',
+    missingOrInvalidCost: 'reject',
+    evidenceClass: 'simulator_assumption'
+  });
+  const configSha256 = R173.hashJson(identity);
+
+  function selectAction(input) {
+    if (!isRecord(input) || !Array.isArray(input.candidates) || input.candidates.length === 0) {
+      const error = new TypeError('R381 requires a nonempty actor-observable legal candidate set');
+      error.code = 'R381_CANDIDATE_SET_INVALID';
+      throw error;
+    }
+    let selected = null;
+    for (let index = 0; index < input.candidates.length; index += 1) {
+      const candidate = input.candidates[index];
+      if (!isRecord(candidate)) {
+        const error = new TypeError('R381 candidate ' + index + ' must be an own-data record');
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      let handleDescriptor;
+      let costDescriptor;
+      try {
+        handleDescriptor = Object.getOwnPropertyDescriptor(candidate, 'handle');
+        costDescriptor = Object.getOwnPropertyDescriptor(candidate, 'cost');
+      } catch (_error) {
+        const error = new TypeError('R381 could not inspect candidate ' + index);
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      const expectedHandle = 'candidate:' + index;
+      if (!handleDescriptor || !Object.hasOwn(handleDescriptor, 'value')
+          || handleDescriptor.value !== expectedHandle) {
+        const error = new TypeError('R381 candidate handles must bind to the exact current ordered candidate set');
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      if (!costDescriptor || !Object.hasOwn(costDescriptor, 'value')) {
+        const error = new Error('R381 requires an explicit own-data token cost for every candidate');
+        error.code = 'R381_TOKEN_COST_UNKNOWN';
+        error.candidateHandle = expectedHandle;
+        throw error;
+      }
+      const cost = costDescriptor.value;
+      if (!Number.isSafeInteger(cost) || cost < 0) {
+        const error = new TypeError('R381 candidate token cost must be a nonnegative safe integer');
+        error.code = 'R381_TOKEN_COST_INVALID';
+        error.candidateHandle = expectedHandle;
+        throw error;
+      }
+      if (selected === null || cost < selected.cost) {
+        selected = { handle: expectedHandle, cost, index };
+      }
+    }
+    return selected.handle;
+  }
+
+  const createPolicy = () => Object.freeze({
+    id,
+    version,
+    configSha256,
+    selectAction,
+    describe() {
+      return {
+        schema: identity.schema,
+        id,
+        version,
+        configSha256,
+        policyFamily: 'r381_token_conservation',
+        selectionRule: identity.selectionRule,
+        candidateCostField: identity.candidateCostField,
+        costAuthority: identity.costAuthority,
+        tieBreak: identity.tieBreak,
+        missingOrInvalidCost: identity.missingOrInvalidCost,
+        worldProbabilitiesAssigned: false,
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      };
+    }
+  });
+  return Object.freeze({ id, version, configSha256, createPolicy });
+}
+
 const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
 const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v5';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
@@ -2801,6 +2911,7 @@ module.exports = Object.freeze({
   DECISION_POINT_SCHEMA,
   createR376OpponentPolicyDescriptor,
   createR380SupportTriagePolicyDescriptor,
+  createR381TokenConservationPolicyDescriptor,
   createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,

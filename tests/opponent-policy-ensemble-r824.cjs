@@ -21,6 +21,7 @@ const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 // already present at the actor-observable boundary. The legacy R376 default
 // continues to use the first legal Heal candidate.
 const StrategicObservation = global.__require('src/strategy/strategic_observation.js');
+const SkillRules = global.__require('src/core/skill_rules.js');
 function makeR380HealInput(targetRows) {
   const units = [{
     id: 'support-owner',
@@ -123,6 +124,79 @@ const r380TieInput = makeR380HealInput([
 ]);
 assert.equal(r380Descriptor.createPolicy().selectAction(r380TieInput), 'candidate:1',
   'equal HP fractions must use the deterministic lower structural slot tie-break');
+
+// R381 is a separate resource-conserving response-policy archetype. It
+// ranks only the current Engine-projected legal candidates by their fixed
+// skill-book token cost; it neither generates actions nor invents missing cost.
+function makeR381Input(actionRows) {
+  const roster = [
+    { id: 'r381-owner', side: 'enemy', position: 1, hp: 100, maxHP: 100, alive: true },
+    { id: 'r381-target-a', side: 'ally', position: 1, hp: 100, maxHP: 100, alive: true },
+    { id: 'r381-target-b', side: 'ally', position: 2, hp: 90, maxHP: 100, alive: true }
+  ];
+  const legalActions = actionRows.map((row, index) => {
+    const skill = SkillRules.getSkill(row.skillName);
+    return {
+      actionId: 'r381-action:' + index,
+      actorId: 'r381-owner',
+      skill: row.skillName,
+      kind: 'atk',
+      targetId: row.targetId,
+      cost: skill.cost
+    };
+  });
+  return StrategicObservation.buildActorObservableSelectorInput({
+    roster,
+    actorId: 'r381-owner',
+    legalActions,
+    perspectiveSide: 'enemy',
+    ply: 1
+  });
+}
+const r381SlashCost = SkillRules.getSkill('Slash').cost;
+const r381JudgmentCost = SkillRules.getSkill('Judgment Bash').cost;
+assert.equal(r381SlashCost, 0, 'the canonical Paladin Slash token cost is zero');
+assert.equal(r381JudgmentCost, 5, 'the canonical Paladin Judgment Bash token cost is five');
+const r381Descriptor = Ensemble.createR381TokenConservationPolicyDescriptor({
+  id: 'r824-r381-token-conserving-response'
+});
+assert.equal(r381Descriptor.version, 'r381-token-conservation-v1');
+assert.equal(r381Descriptor.createPolicy().describe().qualification,
+  'explicit_simulator_assumption_policy_not_observed_behavior');
+const r381Input = makeR381Input([
+  { skillName: 'Judgment Bash', targetId: 'r381-target-a' },
+  { skillName: 'Slash', targetId: 'r381-target-a' }
+]);
+assert.equal(r381Descriptor.createPolicy().selectAction(r381Input), 'candidate:1',
+  'R381 must choose the lower-cost legal Slash candidate even when it appears later');
+const r376SpendingControl = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-token-spending-control',
+  version: 'r376-token-spending-control-v1',
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+});
+assert.equal(r376SpendingControl.createPolicy().selectAction(r381Input), 'candidate:0',
+  'the R376 rotation control must retain its configured Judgment Bash selection');
+const r381TieInput = makeR381Input([
+  { skillName: 'Slash', targetId: 'r381-target-a' },
+  { skillName: 'Slash', targetId: 'r381-target-b' }
+]);
+assert.equal(r381Descriptor.createPolicy().selectAction(r381TieInput), 'candidate:0',
+  'equal token costs must use the stable current candidate-order tie-break');
+const r381MissingCostInput = structuredClone(r381Input);
+delete r381MissingCostInput.candidates[0].cost;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381MissingCostInput),
+  error => error?.code === 'R381_TOKEN_COST_UNKNOWN',
+  'R381 must reject a missing cost instead of interpreting it as zero');
+const r381InvalidCostInput = structuredClone(r381Input);
+r381InvalidCostInput.candidates[0].cost = -1;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381InvalidCostInput),
+  error => error?.code === 'R381_TOKEN_COST_INVALID',
+  'R381 must reject a negative token cost');
+const r381FractionalCostInput = structuredClone(r381Input);
+r381FractionalCostInput.candidates[0].cost = 1.5;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381FractionalCostInput),
+  error => error?.code === 'R381_TOKEN_COST_INVALID',
+  'R381 must reject a fractional token cost');
 
 // Re-evaluate from the next public roster after a native Heal. The first
 // recipient starts lowest, receives the maintained Heal rate, and must lose
