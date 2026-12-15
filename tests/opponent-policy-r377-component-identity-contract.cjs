@@ -239,13 +239,74 @@ function compose(enginePolicy, gameManagedPolicy) {
   const managed = makePolicy('managed');
   assert.throws(() => compose(proxied, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
-      && /inherited callbacks/.test(error.message));
+      && /inherited|prototype/.test(error.message));
   assert.equal(hasTrapCalls, 0,
     'callback discovery must not consult the Proxy has trap');
   assert.equal(selectionCalls, 0,
     'the hidden inherited stateful pair must be rejected before selection');
   assert.equal(stateMutations, 0,
     'the rejected component must not mutate policy state');
+}
+
+// An extensible Proxy can also lie about its prototype. First make the
+// component target non-extensible so Proxy invariants anchor getPrototypeOf;
+// then the false null result must fail before the component can be treated as
+// stateless or selected.
+{
+  let selectionCalls = 0;
+  let stateMutations = 0;
+  let hasTrapCalls = 0;
+  let getPrototypeOfCalls = 0;
+  const prototype = {
+    snapshotState() {
+      stateMutations += 1;
+      return { stateMutations };
+    },
+    restoreState(snapshot) {
+      stateMutations = snapshot.stateMutations;
+    }
+  };
+  const target = Object.create(prototype);
+  Object.defineProperties(target, {
+    id: { value: 'engine', enumerable: true },
+    version: { value: 'r377-identity-fixture-v1', enumerable: true },
+    configSha256: { value: digest('a'), enumerable: true },
+    selectAction: {
+      enumerable: true,
+      value() {
+        selectionCalls += 1;
+        stateMutations += 1;
+        return 'candidate:0';
+      }
+    }
+  });
+  assert.equal(Object.isExtensible(target), true);
+  const proxied = new Proxy(target, {
+    has(object, property) {
+      if (property === 'snapshotState' || property === 'restoreState') {
+        hasTrapCalls += 1;
+        return false;
+      }
+      return Reflect.has(object, property);
+    },
+    getPrototypeOf() {
+      getPrototypeOfCalls += 1;
+      return null;
+    }
+  });
+  const managed = makePolicy('managed');
+  assert.throws(() => compose(proxied, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
+      && /stable non-extensible object and prototype/.test(error.message));
+  assert.equal(Object.isExtensible(target), false,
+    'the policy reflection boundary must anchor the Proxy target before prototype inspection');
+  assert.ok(getPrototypeOfCalls > 0);
+  assert.equal(hasTrapCalls, 0,
+    'the state-hook classification must never rely on the Proxy has trap');
+  assert.equal(selectionCalls, 0,
+    'a Proxy that lies about its prototype must be rejected before selection');
+  assert.equal(stateMutations, 0,
+    'the rejected Proxy must not snapshot, restore or mutate component state');
 }
 
 // Prototype inspection failures must fail closed rather than treating an
