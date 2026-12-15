@@ -159,7 +159,7 @@ async function main() {
   );
   assert.equal(nonAttack.attackObservations.length, 0);
   assert.equal(nonAttack.logRows[0].hasFormula, true);
-  assert.equal(nonAttack.logRows[0].rawDetails.formula.heal_rate, 0.05);
+  assert.equal(nonAttack.logRows[0].rawDetailsSnapshot.formula.heal_rate, 0.05);
 
   // Current native Heal resolver consumes the canonical 5% skill rate and a
   // caller-supplied complete pre-Poison multiplier. This is a model contract,
