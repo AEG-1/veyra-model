@@ -742,6 +742,29 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   'many individually bounded strings must still respect the aggregate string budget');
 }
 
+// A flat record with thousands of primitive fields must be rejected by
+// the per-record property cap before the descriptor walker builds a snapshot.
+{
+  const fixture = baseRoster();
+  const extension = Object.fromEntries(
+    Array.from({ length: 4097 }, (_, index) => ['field_' + index, index])
+  );
+  const wide = {
+    complete: true,
+    evidence: 'wide record fixture',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: wide
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'wide own-data records must fail the property-count limit');
+}
+
 // Cycle, depth and node-count limits are applied to the detached graph before
 // any target mapping or action-envelope callback can consume a partial result.
 {
@@ -796,6 +819,45 @@ function decisionBoundInventoryContext(fixture, skillNames) {
     targetSetOverride: tooManyNodes
   }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
   'target-provider result graphs beyond the node limit must fail closed');
+}
+
+// The aggregate property budget spans many individually valid records,
+// not just the per-record cap. This fixture is below the node and scalar limits
+// but exceeds the total number of graph properties.
+{
+  const fixture = baseRoster();
+  const extension = Array.from({ length: 2048 }, () => ({
+    a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8
+  }));
+  const wideGraph = {
+    complete: true,
+    evidence: 'aggregate property budget fixture',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: wideGraph
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'many narrow records must still respect the aggregate property-count budget');
+}
+
+// A revoked root Proxy throws from Array.isArray before descriptors are
+// available. Normalize that reflection failure to the fixed provider contract.
+{
+  const fixture = baseRoster();
+  const revocable = Proxy.revocable({}, {});
+  revocable.revoke();
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: revocable.proxy
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'revoked root proxies must fail with the normalized target-provider error');
 }
 
 // Inherited fields and reflection failures are rejected without using ordinary
