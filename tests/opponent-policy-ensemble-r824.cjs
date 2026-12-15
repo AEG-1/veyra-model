@@ -140,6 +140,13 @@ assert.throws(() => r380RejectedPolicy.selectAction(r380BadHealthInput),
   'R380 must fail closed when a legal Heal target lacks public HP/maxHP inputs');
 assert.deepEqual(r380RejectedPolicy.snapshotState(), r380StateBeforeRejectedDecision,
   'a rejected R380 support decision must not advance the stateful R376 rotation');
+const r376RejectedPolicy = r376DirectTriageDescriptor.createPolicy();
+const r376StateBeforeRejectedDecision = r376RejectedPolicy.snapshotState();
+assert.throws(() => r376RejectedPolicy.selectAction(r380BadHealthInput),
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
+  'the maintained R376 support rule must reject missing public target health');
+assert.deepEqual(r376RejectedPolicy.snapshotState(), r376StateBeforeRejectedDecision,
+  'a rejected direct R376 support decision must leave no partial actor profile or rotation advancement');
 const r380BadHandleInput = structuredClone(r380Input);
 r380BadHandleInput.candidates[1].handle = 'candidate:0';
 assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHandleInput),
