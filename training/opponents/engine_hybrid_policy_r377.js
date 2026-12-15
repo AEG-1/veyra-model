@@ -83,10 +83,33 @@ function ownDataProperty(value, field, label, optional = false) {
   return descriptor.value;
 }
 
+function anchorPolicyReflection(value, label) {
+  let prototype;
+  try {
+    // Close the Proxy reflection boundary before trusting an absent optional
+    // hook. A Proxy cannot claim a false prototype once its target is
+    // non-extensible; if it cannot be sealed, fail closed.
+    if (Object.isExtensible(value)) Object.preventExtensions(value);
+    if (Object.isExtensible(value)) {
+      throw new TypeError('policy object remained extensible');
+    }
+    prototype = Object.getPrototypeOf(value);
+  } catch (_error) {
+    throw descriptorError(label, 'policy', 'must expose a stable non-extensible object and prototype');
+  }
+  // Component callbacks are own-data properties. Accept only ordinary object
+  // roots; custom/proxy prototype layers are not a trusted policy factory
+  // boundary and cannot be used to hide inherited state hooks.
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw descriptorError(label, 'policy', 'must use Object.prototype or null; inherited policy surfaces are not accepted');
+  }
+}
+
 function policyDescriptor(policy, label) {
   if (!isRecord(policy)) {
     throw new TypeError(label + ' must be an ordinary policy object');
   }
+  anchorPolicyReflection(policy, label);
   const id = ownDataProperty(policy, 'id', label);
   const version = ownDataProperty(policy, 'version', label);
   const configSha256 = ownDataProperty(policy, 'configSha256', label);
