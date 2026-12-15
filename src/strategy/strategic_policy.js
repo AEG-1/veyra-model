@@ -2973,7 +2973,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               // caller's right to upgrade its evidence class. Preserve the exact
               // receipt provenance and the later controlled-actor continuation
               // identity/cursor/observation through the forecast boundary.
-              const forecastIsBound = ModelInference.isValidatedCandidateContinuationForecast(forecast)
+              const forecastIsBound = __require('training/wpr/candidate_continuation_wpr_model.js')
+                .isValidatedCandidateContinuationForecast(forecast)
                 && receipt.syntheticOnly === false
                 && forecast.syntheticOnly === receipt.syntheticOnly
                 && forecast.target === 'policy_side_win_conditional_on_non_draw_at_candidate_continuation'
