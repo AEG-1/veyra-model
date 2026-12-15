@@ -323,7 +323,8 @@ function unitMap(roster) {
     if (!unit || typeof unit !== 'object' || unit.id == null || unit.side == null) {
       throw new TypeError(`roster unit ${index} requires id and side`);
     }
-    const id = String(unit.id);
+    const id = normalizeNativeTargetIdentity(
+      unit.id, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
     if (map.has(id)) throw new TypeError(`duplicate combatant id ${id}`);
     if (Object.prototype.hasOwnProperty.call(unit, 'slotVacant') && typeof unit.slotVacant !== 'boolean') {
       fail('STRATEGY_ROSTER_VACANCY_FLAG_INVALID', `roster unit ${id} slotVacant must be boolean when supplied`, { unitId: id });
@@ -1739,6 +1740,7 @@ function createNativeLegalActionProvider({
   let runtimeProviderCallbackInvocation = 0;
 
   const legalActionsProvider = function legalActionsProvider(rosterInput, actorId, context = {}, actionResolversOverride = null) {
+    actorId = normalizeNativeTargetIdentity(actorId, 'native action actorId', 'STRATEGY_ACTOR_ID_INVALID');
     const decisionActionResolvers = actionResolversOverride == null
       ? configuredActionResolvers
       : (resolvedActionResolverTables.has(actionResolversOverride)
