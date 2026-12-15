@@ -559,7 +559,6 @@ assert.equal(featureProviderInvocationCount, directProviderCallsBeforeForgedElig
   'the direct WPR feature provider is not invoked for a forged private eligibility claim');
 
 const sameWorldDifferentPayload = {
-const sameWorldDifferentPayload = {
   ...preparedWorldA,
   features: { ...preparedWorldA.features, self_hp_fraction: 0.01 }
 };
