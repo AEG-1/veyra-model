@@ -5,7 +5,7 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.27.0';
+const PROVIDER_VERSION = '1.28.0';
 const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.27.0';
 const OBSERVED_SKILL_EVENT_SCHEMA = 'veyra.observed_skill_event.r246.v1';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
@@ -45,7 +45,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.10.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.11.0';
 
 // A current-viewer inventory is an observation capability, not a status label.
 // Keep the exact normalizer-issued object and a digest so copied or mutated
@@ -244,6 +244,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
   directStatFeatureScope: 'exact_same_response_actor_roster_observations_only_no_exchange_or_profile_promotion',
+  currentStatusFeatureScope: 'exact_same_response_actor_status_observations_only_diagnostic_and_non_decision_eligible',
   decisionTimeCutoff: 'same_response_roster_and_authorized_viewer_skills_only_until_event_cursor_producer_exists',
   currentActorSkillInventorySource: 'r244_normalized_me_skills_same_response_actor_bound',
   currentActorSkillDescriptorSource: 'r422_same_response_rich_skill_descriptor_projection',
@@ -4975,6 +4976,117 @@ function buildOpponentRuntimeStateBelief({
   };
 }
 
+function projectCurrentStatusFeatureRows(actor, actorRole, belief, responseLastLogId) {
+  const observationsRead = ownField(actor, 'statusObservations');
+  if (!observationsRead.present || observationsRead.status !== 'present'
+      || !Array.isArray(observationsRead.value)) {
+    throw new TypeError('actor runtime features require the complete current status observation vector');
+  }
+
+  const side = actor.side;
+  const slot = actor.slot;
+  const expectedMatchId = String(belief.matchId);
+  const expectedTurnNo = belief.decisionCursor.turnNo;
+  const byField = new Map();
+  for (const row of observationsRead.value) {
+    if (!isRecord(row)) {
+      throw new TypeError('current status feature observations must be records');
+    }
+    const fieldRead = ownField(row, 'field');
+    if (!fieldRead.present || fieldRead.status !== 'present'
+        || typeof fieldRead.value !== 'string'
+        || !CURRENT_STATUS_FIELDS.includes(fieldRead.value)
+        || byField.has(fieldRead.value)) {
+      throw new TypeError('current status feature observations must contain unique declared fields');
+    }
+    byField.set(fieldRead.value, row);
+  }
+  if (byField.size !== CURRENT_STATUS_FIELDS.length
+      || CURRENT_STATUS_FIELDS.some(field => !byField.has(field))) {
+    throw new TypeError('current status feature observations must contain the complete fixed-width status vector');
+  }
+
+  const features = [];
+  for (const field of CURRENT_STATUS_FIELDS) {
+    const row = byField.get(field);
+    const valueRead = ownField(row, 'value');
+    const knownnessRead = ownField(row, 'knownness');
+    const sourceStateRead = ownField(row, 'sourceFieldState');
+    const evidenceClassRead = ownField(row, 'evidenceClass');
+    const temporalScopeRead = ownField(row, 'temporalScope');
+    const sourcePathRead = ownField(row, 'sourcePath');
+    const matchIdRead = ownField(row, 'matchId');
+    const turnNoRead = ownField(row, 'turnNo');
+    const observedAtLogIdRead = ownField(row, 'observedAtLogId');
+    const expectedSourcePath = 'teams.' + side + '.players_by_num.' + slot + '.' + field;
+    if (!valueRead.present || valueRead.status !== 'present'
+        || !knownnessRead.present || knownnessRead.status !== 'present'
+        || typeof knownnessRead.value !== 'string' || !knownnessRead.value
+        || !sourceStateRead.present || sourceStateRead.status !== 'present'
+        || typeof sourceStateRead.value !== 'string' || !sourceStateRead.value
+        || !evidenceClassRead.present || evidenceClassRead.status !== 'present'
+        || !['observed_context', 'unknown'].includes(evidenceClassRead.value)
+        || !temporalScopeRead.present || temporalScopeRead.status !== 'present'
+        || temporalScopeRead.value !== 'current_same_response_roster'
+        || !sourcePathRead.present || sourcePathRead.status !== 'present'
+        || sourcePathRead.value !== expectedSourcePath
+        || !matchIdRead.present || matchIdRead.status !== 'present'
+        || String(matchIdRead.value) !== expectedMatchId
+        || !turnNoRead.present || turnNoRead.status !== 'present'
+        || turnNoRead.value !== expectedTurnNo
+        || !observedAtLogIdRead.present || observedAtLogIdRead.status !== 'present'
+        || observedAtLogIdRead.value !== responseLastLogId) {
+      throw new TypeError('current status feature row is not bound to the exact actor, match, response, turn and source path');
+    }
+
+    const value = valueRead.value;
+    const knownness = knownnessRead.value;
+    const sourceFieldState = sourceStateRead.value;
+    const evidenceClass = evidenceClassRead.value;
+    const valueType = CURRENT_STATUS_VALUE_TYPES[field];
+    const validObservedValue = valueType === 'boolean'
+      ? typeof value === 'boolean'
+      : valueType === 'nonnegative_finite_number'
+        ? typeof value === 'number' && Number.isFinite(value) && value >= 0
+        : typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+    if (value === null) {
+      if (evidenceClass !== 'unknown'
+          || ['observed_numeric_zero', 'observed_numeric_positive',
+            'observed_boolean_true', 'observed_boolean_false'].includes(knownness)) {
+        throw new TypeError('unknown current status values must retain unknown evidence and non-observed knownness');
+      }
+    } else {
+      const expectedKnownness = valueType === 'boolean'
+        ? value ? 'observed_boolean_true' : 'observed_boolean_false'
+        : value === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+      const expectedSourceState = valueType === 'boolean'
+        ? value ? 'boolean_true' : 'boolean_false'
+        : value === 0 ? 'number_zero' : 'number_positive';
+      if (!validObservedValue || evidenceClass !== 'observed_context'
+          || knownness !== expectedKnownness || sourceFieldState !== expectedSourceState) {
+        throw new TypeError('observed current status value does not match its declared type and source-field state');
+      }
+    }
+
+    features.push({
+      actorRef: actor.ref,
+      actorRole,
+      field: 'current_status.' + field,
+      value,
+      knownness,
+      sourceFieldState,
+      evidenceClass,
+      temporalScope: 'current_same_response_roster',
+      sourcePath: expectedSourcePath,
+      matchId: expectedMatchId,
+      turnNo: expectedTurnNo,
+      observedAtLogId: responseLastLogId,
+      decisionEligible: false
+    });
+  }
+  return features;
+}
+
 function projectOpponentRuntimeStateFeatures(belief) {
   if (!isRecord(belief) || belief.schema !== BELIEF_SCHEMA
       || !isRecord(belief.provider) || !isRecord(belief.decisionCursor)
@@ -5051,6 +5163,8 @@ function projectOpponentRuntimeStateFeatures(belief) {
     if (directStatsByField.size !== DIRECT_COMBAT_STAT_FIELDS.length) {
       throw new TypeError('direct combat-stat observation set is incomplete');
     }
+    features.push(...projectCurrentStatusFeatureRows(
+      actor, actorRole, belief, responseLastLogId));
     for (const field of DIRECT_COMBAT_STAT_FIELDS) {
       const row = directStatsByField.get(field);
       features.push({
