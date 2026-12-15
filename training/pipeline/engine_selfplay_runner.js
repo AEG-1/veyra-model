@@ -26,8 +26,8 @@ const REGISTERED_CANDIDATE_CONTINUATION_FEATURE_PROVIDER = Object.freeze({
   moduleId: 'src/strategy/candidate_continuation_feature_provider.js',
   exportName: 'buildCandidateContinuationFeatures',
   id: 'veyra-candidate-continuation-public-sequence-features',
-  version: '5.0.0',
-  sourceSha256: 'adeb61f616cd1a885b80a3a2424c48429a64400712d8b555a52947a007c1a82c'
+  version: '6.0.0',
+  sourceSha256: 'da7b8581ac50d2a4046e1d3fa74364997957dd9531fb95fe2f77d07f3534578a'
 });
 
 const clone = value => structuredClone(value);
@@ -94,7 +94,7 @@ function resolveRegisteredCandidateContinuationFeatureProvider() {
   if (typeof provider !== 'function'
       || providerModule.FEATURE_PROVIDER_ID !== registered.id
       || providerModule.FEATURE_PROVIDER_VERSION !== registered.version
-      || providerModule.FEATURE_SCHEMA !== 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v5'
+      || providerModule.FEATURE_SCHEMA !== 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v6'
       || !Array.isArray(providerModule.FEATURE_NAMES)
       || !providerModule.FEATURE_NAMES.length
       || typeof configSha256 !== 'string'
