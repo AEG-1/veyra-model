@@ -462,6 +462,62 @@ function deriveUltimateReadinessGate(actor, skill, actorId) {
   };
 }
 
+function snapshotAvailabilityOwnDataRecord(value, label, code) {
+  if (!value || typeof value !== 'object') return value;
+
+  let isArray;
+  let prototype;
+  try {
+    isArray = Array.isArray(value);
+    if (isArray) return value;
+    prototype = Object.getPrototypeOf(value);
+  } catch (_reflectionError) {
+    fail(code, label + ' could not be inspected without executing property access');
+  }
+  if (prototype !== Object.prototype && prototype !== null) {
+    fail(code, label + ' must be an ordinary or null-prototype record');
+  }
+  return { ...readOwnDataTargetRecord(value, label, code) };
+}
+
+// Availability callback output is read by both the strict decision-binding
+// verifier and the seven-gate validator. Snapshot every record they consume
+// before either path reads it; otherwise an accessor/Proxy can return different
+// status, gate or binding values to each consumer.
+function snapshotAvailabilityProviderResult(value, { includeDecisionBinding = false } = {}) {
+  const code = 'STRATEGY_SKILL_AVAILABILITY_RESULT_INVALID';
+  const result = snapshotAvailabilityOwnDataRecord(
+    value, 'availability provider result', code);
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result;
+
+  let snapshot = result;
+  if (Object.prototype.hasOwnProperty.call(result, 'gates')) {
+    const gates = snapshotAvailabilityOwnDataRecord(
+      result.gates, 'availability provider gates', code);
+    if (gates && typeof gates === 'object' && !Array.isArray(gates)) {
+      const gateSnapshot = { ...gates };
+      for (const gateName of AVAILABILITY_GATES) {
+        if (!Object.prototype.hasOwnProperty.call(gates, gateName)) continue;
+        gateSnapshot[gateName] = snapshotAvailabilityOwnDataRecord(
+          gates[gateName], 'availability provider gate ' + gateName, code);
+      }
+      snapshot = { ...snapshot, gates: gateSnapshot };
+    } else {
+      snapshot = { ...snapshot, gates };
+    }
+  }
+
+  if (includeDecisionBinding
+      && Object.prototype.hasOwnProperty.call(snapshot, 'decisionBinding')) {
+    snapshot = {
+      ...snapshot,
+      decisionBinding: snapshotAvailabilityOwnDataRecord(
+        snapshot.decisionBinding, 'availability provider decision binding', code)
+    };
+  }
+  return snapshot;
+}
+
 function validateStatus(result, skill, actorId, actor, context = {}, roster = [], unresolvedAvailabilityPolicy = 'error') {
   if (!['error', 'exclude_skill'].includes(unresolvedAvailabilityPolicy)) {
     throw new TypeError("unresolvedAvailabilityPolicy must be 'error' or 'exclude_skill'");
@@ -2345,12 +2401,14 @@ function createNativeLegalActionProvider({
         ? buildProviderCallbackBinding(decisionBinding, 'availabilityProvider', availabilityRequest,
           ++runtimeProviderCallbackInvocation)
         : null;
-      const availabilityResult = availabilityProvider({
+      const availabilityResultRaw = availabilityProvider({
         ...availabilityRequest,
         context: availabilityCallbackBinding
           ? providerCallbackContext(decisionContext, availabilityCallbackBinding)
           : structuredClone(decisionContext)
       });
+      const availabilityResult = snapshotAvailabilityProviderResult(
+        availabilityResultRaw, { includeDecisionBinding: requireDecisionBindingEcho });
       if (requireDecisionBindingEcho) {
         assertDecisionBindingEcho(availabilityResult, availabilityCallbackBinding, 'availabilityProvider', actorId, skillName);
       }
