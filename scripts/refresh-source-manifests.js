@@ -75,6 +75,10 @@ function isEngineModulePath(value) {
   if (typeof value !== 'string') return false;
   const separator = value.indexOf('/');
   if (separator < 1 || !ALLOWED_ROOTS.includes(value.slice(0, separator))) return false;
+  // The browser userscript entry is packaged by build-userscript.js and is
+  // covered by its own provenance manifest. It is not an Engine/headless
+  // module and must not be forced into the durable Engine module inventory.
+  if (value.startsWith('src/userscript/')) return false;
   const lower = value.toLowerCase();
   return lower.endsWith('.js') || lower.endsWith('.json');
 }

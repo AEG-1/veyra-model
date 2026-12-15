@@ -155,6 +155,25 @@ try {
     require('../scripts/refresh-source-manifests.js').readModulePathInventory(root)
   ), /missing from durable inventory/);
 
+  // The separately packaged userscript browser entry is covered by the
+  // userscript provenance manifest, not the Engine/headless module inventory.
+  const browserEntryDiff = ['M', 'src/userscript/entry.js'].join(String.fromCharCode(9));
+  assert.equal(validateModuleInventoryDiff(browserEntryDiff,
+    require('../scripts/refresh-source-manifests.js').readModulePathInventory(root)), true,
+  'editing the browser userscript entry does not require an Engine inventory row');
+
+  const missingCoreModification = ['M', 'src/core/engine.js'].join(String.fromCharCode(9));
+  assert.throws(() => validateModuleInventoryDiff(missingCoreModification,
+    require('../scripts/refresh-source-manifests.js').readModulePathInventory(root)),
+  /Changed Engine module is missing from durable inventory/,
+  'modified bundled Engine modules still require durable inventory registration');
+
+  const missingCoreAddition = ['A', 'src/core/new-engine-module.js'].join(String.fromCharCode(9));
+  assert.throws(() => validateModuleInventoryDiff(missingCoreAddition,
+    require('../scripts/refresh-source-manifests.js').readModulePathInventory(root)),
+  /New Engine module is missing from durable inventory/,
+  'new bundled Engine modules still require durable inventory registration');
+
 
 } finally {
   fs.rmSync(root, { recursive: true, force: true });

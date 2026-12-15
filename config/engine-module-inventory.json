@@ -332,11 +332,6 @@
       "type": "js"
     },
     {
-      "id": "src/userscript/entry.js",
-      "oldId": null,
-      "type": "js"
-    },
-    {
       "id": "training/evaluation/engine_selfplay_elo.js",
       "oldId": "src/engine_selfplay_elo.js",
       "type": "js"
