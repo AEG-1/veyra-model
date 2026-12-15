@@ -170,7 +170,13 @@ assert.throws(() => buildR550NativeTargetCoverage({
   rosterIds: healRosterIds
 }), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE',
 'Heal duplicate candidates must not masquerade as a complete unique recipient set');
-
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Heal',
+  skillActions: null,
+  disposition: { targetCoverage: healTargetCoverage },
+  rosterIds: healRosterIds
+}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INVALID',
+'Heal must reject a malformed candidate collection with a typed fail-closed result');
 
 
 function makeRoot({ scenarioId, cluster, seed, allySkills, actorId = 'ally-paladin', enemyId = 'enemy-paladin' }) {
