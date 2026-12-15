@@ -560,6 +560,137 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   console.log('R267 Burn sensitivity passed: bounded first-application owner-turn and cleansed-penalty alternatives run through the maintained Engine lifecycle; longer refresh history remains unmodeled, no probabilities or completeness claim.');
 }
 
+// Burn hypotheses are an atomic three-field state tuple. Invalid candidates
+// must reject as a whole, preserve the source baseline and never invoke
+// accessors while inspecting caller-supplied tuple values.
+{
+  const baselineBefore = JSON.stringify(baseline);
+  let burnTupleGetterCalls = 0;
+  const accessorBurnTuple = {
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  };
+  Object.defineProperty(accessorBurnTuple, 'burnTurns', {
+    enumerable: true,
+    get() {
+      burnTupleGetterCalls += 1;
+      return 2;
+    }
+  });
+
+  const invalidBurnOptions = [
+    {
+      id: 'unsafe-duration',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: 21, burnDamagePenaltyActive: true, burnActionPending: false }
+      }
+    },
+    {
+      id: 'pending-with-multiple-turns',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true }
+      }
+    },
+    {
+      id: 'zero-clock-with-active-penalty',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: 0, burnDamagePenaltyActive: true, burnActionPending: false }
+      }
+    },
+    {
+      id: 'accessor-backed-tuple',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: accessorBurnTuple
+      }
+    },
+    {
+      id: 'partial-clock-only-write',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns'],
+        op: 'set',
+        value: 2
+      }
+    }
+  ];
+  const invalidBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-invalid-tuple-contract',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'burn-atomic-tuple',
+      rationale: 'The Burn clock and penalty latches must be a coherent atomic tuple; incomplete or malformed alternatives are not modeled.',
+      evidenceRefs: ['src/core/effects.js#addBurn', 'tests/burn-counter-own-data-contract.cjs'],
+      options: [{
+        id: 'unpatched-baseline',
+        assumption: 'Preserve the unobserved Burn state without inventing a zero or active clock.',
+        evidenceClass: 'observed_context',
+        patches: []
+      }, ...invalidBurnOptions.map(({ id, patch }) => ({
+        id,
+        assumption: 'This malformed tuple must be rejected in full.',
+        evidenceClass: 'simulator_assumption',
+        patches: [patch]
+      }))]
+    }]
+  });
+  assert.equal(invalidBurnSet.scenarios.length, 1,
+    'only the unpatched baseline may survive malformed Burn alternatives');
+  assert.equal(invalidBurnSet.coverage.rejectedCombinations.length, invalidBurnOptions.length,
+    'every malformed or partial Burn tuple must be reported as a rejected combination');
+  assert.equal(invalidBurnSet.hiddenStateSet.complete, false);
+  assert.equal(burnTupleGetterCalls, 0,
+    'an accessor-backed Burn tuple must be rejected without invoking its getter');
+  assert.equal(JSON.stringify(baseline), baselineBefore,
+    'rejected Burn hypotheses must not mutate the caller source baseline');
+
+  const sourcePresentBurnBaseline = structuredClone(baseline);
+  const sourcePresentBurnTarget = sourcePresentBurnBaseline.initialState.find(unit => unit.id === 'ally-2');
+  sourcePresentBurnTarget.burnTurns = 1;
+  const sourcePresentBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-source-present-overwrite-contract',
+    baselineScenario: sourcePresentBurnBaseline,
+    hypothesisGroups: [{
+      id: 'burn-source-present',
+      rationale: 'A hypothesis cannot replace a Burn clock already present in the source state.',
+      evidenceRefs: ['src/core/effects.js#addBurn', 'tests/burn-counter-own-data-contract.cjs'],
+      options: [
+        {
+          id: 'retain-source-present-clock',
+          assumption: 'Keep the already present Burn clock unchanged.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'attempt-source-overwrite',
+          assumption: 'A caller cannot overwrite the source-present Burn clock with a different tuple.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(sourcePresentBurnSet.scenarios.length, 1);
+  assert.equal(sourcePresentBurnSet.coverage.rejectedCombinations.length, 1);
+  assert.equal(sourcePresentBurnSet.hiddenStateSet.complete, false);
+}
+
 console.log('R267 hypothesis scenario contract passed');
 
 
