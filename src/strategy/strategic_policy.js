@@ -17,6 +17,7 @@ const ModelInference = __require("src/strategy/model_inference.js");
 const { predictActionValue } = ModelInference;
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { sha256Hex } = __require("src/core/sha256.js");
+const ReceiptVerifier = __require('src/strategy/candidate_continuation_receipt_verifier.js');
 
 const DEFAULT_WEIGHTS = Object.freeze({
   hpFraction: 1.0,
@@ -2079,18 +2080,17 @@ function failStrategicR824Schedule(message) {
  * their WeakMap issuance capability must survive from the producer module to
  * the final Strategic Move planner call.
  */
-function assembleStrategicMovePolicyWorldEvaluationPages({
-  pages, decisionPointIdentity, verifiedRootActions, receiptIssuer
-} = {}) {
+function assembleStrategicMovePolicyWorldEvaluationPages(input = {}) {
+  if (!isRecord(input) || Object.hasOwn(input, 'receiptIssuer')) {
+    const error = new TypeError('Strategic Move page assembly does not accept caller-supplied receipt validators');
+    error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED';
+    throw error;
+  }
+  strategicExactKeys(input, ['pages', 'decisionPointIdentity', 'verifiedRootActions'],
+    'R824 page assembly input');
+  const { pages, decisionPointIdentity, verifiedRootActions } = input;
   if (!Array.isArray(pages) || pages.length < 1 || pages.length > 1024) {
     throw new TypeError('R824 pages must contain from 1 through 1024 producer results');
-  }
-  if (!receiptIssuer
-      || typeof receiptIssuer.isSimulatorCreatedContinuationReceipt !== 'function'
-      || typeof receiptIssuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
-    const error = new Error('the exact loaded R824 producer module is required to assemble same-process continuation receipts');
-    error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
-    throw error;
   }
   const point = decisionPointIdentity;
   strategicExactKeys(point, [
@@ -2380,7 +2380,7 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
     const policy = cell.opponentPolicyIdentity;
     for (const outcome of cell.candidateOutcomes) {
       if (outcome.continuationReceiptStatus === 'issued') {
-        if (!receiptIssuer.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt)) {
+        if (!ReceiptVerifier.isSimulatorCreatedContinuationReceipt(outcome.continuationReceipt)) {
           const error = new Error('assembled R824 pages contain a copied or non-issued receipt object');
           error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
           throw error;
@@ -2445,7 +2445,7 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
     },
     cells: allPageDiagnostics.flatMap(page => page.cells)
   };
-  const assembled = { evaluation, diagnostics, receiptIssuer };
+  const assembled = { evaluation, diagnostics };
   // Full source/evidence/receipt binding and candidate ranking run once in
   // chooseStrategicMove/evaluateStrategicMoveAcrossPolicyWorlds. Running the
   // planner here and discarding its result would repeat the O(cells × candidates)
@@ -2453,10 +2453,16 @@ function assembleStrategicMovePolicyWorldEvaluationPages({
   return assembled;
 }
 
-function evaluateStrategicMoveAcrossPolicyWorlds({
-  evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions,
-  receiptIssuer = null, candidateContinuationWprEvaluator = null
-} = {}) {
+function evaluateStrategicMoveAcrossPolicyWorlds(input = {}) {
+  if (!isRecord(input) || Object.hasOwn(input, 'receiptIssuer')) {
+    const error = new TypeError('Strategic Move evaluation does not accept caller-supplied receipt validators');
+    error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED';
+    throw error;
+  }
+  const {
+    evaluation, producerDiagnostics = null, decisionPointIdentity, verifiedRootActions,
+    candidateContinuationWprEvaluator = null
+  } = input;
   if (candidateContinuationWprEvaluator !== null
       && typeof candidateContinuationWprEvaluator !== 'function') {
     throw new TypeError('candidateContinuationWprEvaluator must be an injected synchronous WPR evaluator function');
@@ -2795,14 +2801,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             ? strategicR173HashJson(receiptRootAction) : null;
           const receiptRootActionExecutionKey = receiptRootAction
             ? strategicR173ActionExecutionKey(receiptRootAction) : null;
-          if (!receiptIssuer
-              || typeof receiptIssuer.isSimulatorCreatedContinuationReceipt !== 'function'
-              || typeof receiptIssuer.validateSimulatorCreatedContinuationReceipt !== 'function') {
-            const error = new Error('the original loaded R824 producer module must be supplied in-process to validate issued receipts');
-            error.code = 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_UNAVAILABLE';
-            throw error;
-          }
-          if (!receiptIssuer.isSimulatorCreatedContinuationReceipt(receipt)) {
+          if (!ReceiptVerifier.isSimulatorCreatedContinuationReceipt(receipt)) {
             const error = new Error('candidate continuation receipt is not the original object issued by this loaded R824 module instance');
             error.code = 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED';
             throw error;
@@ -2933,7 +2932,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             rolloutConfigurationSha256: receiptContext.rolloutConfigurationSha256,
             utilityEvaluatorIdentity: evaluator
           };
-          receiptIssuer.validateSimulatorCreatedContinuationReceipt(receipt, {
+          ReceiptVerifier.validateSimulatorCreatedContinuationReceipt(receipt, {
             ...expectedContinuationBindings,
             rootActionExecutionEventSha256: rootExecutionEvent.eventSha256,
             sourceWorldId: worldId,
@@ -3689,17 +3688,15 @@ function chooseStrategicMove({
   let multiWorldDecisionPointIdentity = null;
   let multiWorldEvaluationPayload = multiWorldEvaluation;
   let multiWorldProducerDiagnostics = null;
-  let multiWorldReceiptIssuer = null;
   if (multiWorldEvaluation != null
       && multiWorldEvaluation !== null
       && typeof multiWorldEvaluation === 'object'
       && !Array.isArray(multiWorldEvaluation)
       && Object.hasOwn(multiWorldEvaluation, 'evaluation')) {
-    strategicExactKeys(multiWorldEvaluation, ['evaluation', 'diagnostics', 'receiptIssuer'],
+    strategicExactKeys(multiWorldEvaluation, ['evaluation', 'diagnostics'],
       'multiWorldEvaluation.producerResult');
     multiWorldEvaluationPayload = multiWorldEvaluation.evaluation;
     multiWorldProducerDiagnostics = multiWorldEvaluation.diagnostics;
-    multiWorldReceiptIssuer = multiWorldEvaluation.receiptIssuer;
   }
   if (multiWorldEvaluationPayload?.schema === STRATEGIC_MULTI_WORLD_EVALUATION_V3_SCHEMA
       && multiWorldProducerDiagnostics == null) {
@@ -3724,7 +3721,6 @@ function chooseStrategicMove({
       producerDiagnostics: multiWorldProducerDiagnostics,
       decisionPointIdentity: multiWorldDecisionPointIdentity,
       verifiedRootActions: legalActions,
-      receiptIssuer: multiWorldReceiptIssuer,
       candidateContinuationWprEvaluator
     });
   }
