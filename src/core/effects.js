@@ -2587,10 +2587,51 @@ function clericPassive(defender, attacker, options) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
       'Cleric Passive context must be an object with own mirror and incomingDamage values');
   }
+  const hasInheritedContextField = field => {
+    // Do not use `field in options`: it invokes caller Proxy [[HasProperty]].
+    // Walk the prototype chain with descriptor reflection so inherited values
+    // remain rejected without reading properties or executing accessors.
+    let prototype;
+    try {
+      prototype = Object.getPrototypeOf(options);
+    } catch (_reflectionError) {
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+        `Cleric Passive ${field} prototype chain is not inspectable`, field);
+    }
+    const visited = new Set();
+    while (prototype !== null) {
+      if (visited.has(prototype)) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype chain is cyclic`, field);
+      }
+      visited.add(prototype);
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype descriptor is not inspectable`, field);
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+          `Cleric Passive ${field} prototype chain is not inspectable`, field);
+      }
+    }
+    return false;
+  };
   const readOwnData = field => {
-    const descriptor = Object.getOwnPropertyDescriptor(options, field);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+        `Cleric Passive ${field} descriptor is not inspectable`, field);
+    }
     if (!descriptor) {
-      if (field in options) {
+      if (hasInheritedContextField(field)) {
         failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
           `Cleric Passive ${field} must be an own data property; inherited values are not accepted`, field);
       }
