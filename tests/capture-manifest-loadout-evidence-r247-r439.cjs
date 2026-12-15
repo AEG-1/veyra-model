@@ -177,4 +177,38 @@ assert.deepEqual(integrated.tickLedger.unitProfiles['ally:1'].manifestReference.
 assert.equal(integrated.turnCycleLedger.qualification.trainingEligible, false);
 assert.equal(integrated.turnCycleLedger.qualification.realMatchQualified, false);
 
-console.log('R247/R430/R439 historical actor loadout evidence contract passed: finite own numeric fields, source states, actor binding and no live-state promotion');
+// Historical manifest evidence must not cross into the live R439 roster,
+// even if a caller combines the static capture object with live roster input.
+const liveLedger = CaptureTurnCycleObserver.createLiveTurnCycleObservationLedgerResearch439({
+  matchId: '777001'
+});
+const liveResult = liveLedger.ingest({
+  matchId: '777001',
+  cursor: {
+    sinceLogId: 0,
+    lastLogId: 0,
+    status: 'contiguous_response_batch_only',
+    assessed: true
+  },
+  logRows: []
+}, {
+  roster: [{
+    unitKey: 'enemy:1',
+    side: 'enemy',
+    slot: 1,
+    name: 'Beta',
+    className: 'Warrior',
+    manifestLoadoutEvidence: betaCycle.manifestLoadoutEvidence
+  }]
+});
+assert.equal(liveResult.accepted, true);
+assert.equal(liveResult.snapshot.roster.length, 1);
+assert.equal(liveResult.snapshot.roster[0].unitKey, 'enemy:1');
+assert.equal(Object.prototype.hasOwnProperty.call(
+  liveResult.snapshot.roster[0], 'manifestLoadoutEvidence'), false,
+  'R439 live roster must not ingest historical first-seen loadout evidence');
+assert.equal(Object.prototype.hasOwnProperty.call(
+  liveResult.snapshot.roster[0], 'className'), false,
+  'R439 live roster projection remains limited to its live identity schema');
+
+console.log('R247/R430/R439 historical actor loadout evidence contract passed: typed source states, actor binding, offline-only manifest bridge and live-path isolation');
