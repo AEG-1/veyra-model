@@ -384,6 +384,11 @@ assert.throws(() => ContinuationModel.fitSourceMatchWeightedPlatt(
   calibrationPredictions.map(row => ({ ...row, outcome: 'policy_side_win' }))
 ), error => error.code === 'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT',
 'calibration requires both decisive terminal outcomes');
+assert.throws(() => ContinuationModel.createCandidateContinuationWprEvaluator({
+  receiptValidator: () => ({})
+}), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID',
+'candidate-continuation runtime refuses a caller-created validator even when it is callable');
+
 const reversedCalibration = ContinuationModel.fitSourceMatchWeightedPlatt(
   calibrationPredictions.map(row => ({
     ...row,
