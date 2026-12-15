@@ -128,11 +128,12 @@ assert.equal(r380Descriptor.createPolicy().selectAction(r380TieInput), 'candidat
 // recipient starts lowest, receives the maintained Heal rate, and must lose
 // priority to the now-more-injured ally on the next Heal decision.
 const r380DynamicHealRules = global.__require('src/core/skill_rules.js');
-const r380DynamicPolicy = Ensemble.createR376OpponentPolicyDescriptor({
-  id: 'r824-r376-dynamic-support-triage',
-  version: 'r376-dynamic-support-triage-v1',
-  defaultProfile: { rotationSlots: ['Heal'], supportTargetRule: 'lowest_hp_fraction' }
-}).createPolicy();
+const r380DynamicPolicyDescriptor = Ensemble.createR380SupportTriagePolicyDescriptor({
+  id: 'r824-r380-dynamic-support-triage',
+  defaultProfile: { rotationSlots: ['Heal'] }
+});
+assert.equal(r380DynamicPolicyDescriptor.version, 'r380-public-health-support-triage-v1');
+const r380DynamicPolicy = r380DynamicPolicyDescriptor.createPolicy();
 const r380DynamicBeforeHeal = makeR380HealInput([
   { id: 'ally-recipient-2', slot: 2, hp: 48, maxHP: 100 },
   { id: 'ally-recipient-3', slot: 3, hp: 45, maxHP: 100 }
