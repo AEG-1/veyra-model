@@ -1203,12 +1203,8 @@ function createNativeTurnLifecycle({
       requireWritable: aggregateShieldWillChange
     });
     const unitId = captureOwnData(actor, 'id', 'id', { required: true });
-    const reviveShieldAmount = captureOwnData(actor, 'reviveShieldAmount', 'reviveShieldAmount', {
-      required: false
-    });
-    const reviveShieldTurns = captureOwnData(actor, 'reviveShieldTurns', 'reviveShieldTurns', {
-      required: false
-    });
+    let reviveShieldAmount;
+    let reviveShieldTurns;
 
     const sourceSpecs = [
       {
@@ -1355,6 +1351,18 @@ function createNativeTurnLifecycle({
       detachedSources[spec.field] = detachedLayer;
       detachedLedgerInput[spec.field] = detachedLayer;
     }
+
+    // Keep the clock/Revive descriptors after every nested source descriptor.
+    // A later Proxy reflection trap can therefore run after the source
+    // operands have already been checked in a verification sweep.
+    reviveShieldAmount = captureOwnData(actor, 'reviveShieldAmount', 'reviveShieldAmount', {
+      required: false
+    });
+    reviveShieldTurns = captureOwnData(actor, 'reviveShieldTurns', 'reviveShieldTurns', {
+      required: false
+    });
+    detachedLedgerInput.reviveShieldAmount = reviveShieldAmount == null ? 0 : reviveShieldAmount;
+    detachedLedgerInput.reviveShieldTurns = reviveShieldTurns == null ? 0 : reviveShieldTurns;
 
     // The canonical shield-ledger validator now runs only over detached
     // snapshots. No accessor or later branch read can replace the operands
