@@ -501,6 +501,41 @@ const preparedPredictionA = evaluatorA.evaluateWithPreparedFeatures(
 const ordinaryPredictionA = evaluatorA.evaluate(preparedWorldA, preparedContextA);
 assert.equal(preparedPredictionA.probability, ordinaryPredictionA.probability,
   'exact immutable prepared-observation reuse preserves WPR prediction parity');
+
+// The low-level evaluator is independently callable, so it must not rely on
+// the belief-projection adapter to strip private or exchange-only feature rows.
+const directPrivacyLeakObservation = {
+  ...preparedWorldA,
+  features: [
+    ...Object.entries(preparedWorldA.features).map(([field, value]) => ({ field, value })),
+    {
+      field: 'private.attackCore',
+      value: 999,
+      knownness: 'observed_numeric_positive',
+      evidenceClass: 'observed_context',
+      temporalScope: 'current_decision_state'
+    },
+    {
+      field: 'exchange.damage_formula_value',
+      value: 123,
+      knownness: 'observed_value',
+      evidenceClass: 'observed_context'
+    }
+  ]
+};
+const directPrivateRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
+const directExchangeRowsBefore = exchangeFeatureRowsDeliveredToProvider;
+const directSanitizedPrediction = evaluatorA.evaluate(
+  directPrivacyLeakObservation, preparedContextA
+);
+assert.equal(directSanitizedPrediction.probability, ordinaryPredictionA.probability,
+  'direct WPR evaluation must preserve the public feature vector when non-public rows are appended');
+assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - directPrivateRowsBefore, 0,
+  'direct WPR evaluation strips unflagged private rows before the feature provider');
+assert.equal(exchangeFeatureRowsDeliveredToProvider - directExchangeRowsBefore, 0,
+  'direct WPR evaluation strips field-only exchange rows before the feature provider');
+
+const sameWorldDifferentPayload = {
 const sameWorldDifferentPayload = {
   ...preparedWorldA,
   features: { ...preparedWorldA.features, self_hp_fraction: 0.01 }
