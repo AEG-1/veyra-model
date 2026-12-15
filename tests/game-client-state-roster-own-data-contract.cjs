@@ -248,6 +248,7 @@ function coercionSentinel(counter, label) {
     'disabling optional private skill projection preserves the independent exact viewer-turn capability');
 }
 
+
 // R245 must use the same descriptor/value observation made by R244. A
 // mutable Proxy descriptor cannot change a source field's knownness between
 // normalization and Native projection, and the Native bridge must not invoke
@@ -353,6 +354,70 @@ for (const [rawField, normalizedField, nativeField, sourceValue, expectedState] 
   assert.equal(gameClientState.readNormalizedR244SourceFieldState(actor, 'tokens'),
     'uninspectable',
     'Native-only token provenance stays outside the public R244 status capability');
+}
+
+// Native Poison/Bleed status values and source states must use the exact R244
+// descriptor snapshot. A second raw-row inspection could otherwise read a
+// changed descriptor and split the value from its knownness.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const sourceValues = {
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 8
+  };
+  const laterValues = {
+    poisonTurns: 9,
+    poisoned: false,
+    bleedStacks: 1,
+    bleedTurns: 3
+  };
+  Object.assign(enemyRow, sourceValues);
+  const descriptorReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  const getterReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        descriptorReads[key] += 1;
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: descriptorReads[key] === 1 ? sourceValues[key] : laterValues[key]
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        getterReads[key] += 1;
+        throw new Error('Native status projection must not read the raw row');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual(descriptorReads,
+    { poisonTurns: 1, poisoned: 1, bleedStacks: 1, bleedTurns: 1 },
+    'R244 captures each Native Poison/Bleed status descriptor exactly once');
+  assert.deepEqual(getterReads,
+    { poisonTurns: 0, poisoned: 0, bleedStacks: 0, bleedTurns: 0 },
+    'Native status projection does not invoke raw-row getters');
+  for (const [field, value] of Object.entries(sourceValues)) {
+    assert.equal(nativeEnemy[field], value,
+      field + ' Native value comes from the first descriptor snapshot');
+    assert.equal(nativeEnemy.sourceFieldStates[field],
+      field === 'poisoned' ? 'boolean_true' : 'number_positive',
+      field + ' Native knownness comes from the same descriptor snapshot');
+  }
 }
 
 // The native bridge uses role only as a fallback when no advanced class
@@ -1282,68 +1347,27 @@ for (const [field, inheritedValue] of [
   assert.equal(hasCalls, 0, `${field}: own-data ancestry checks must not invoke Proxy has traps`);
 }
 
-
- // Native Poison/Bleed status values and source states must use the exact R244
-// descriptor snapshot. A second raw-row inspection could otherwise read a
-// changed descriptor and split the value from its knownness.
+// Native Poison/Bleed inputs live only in the opaque Native sidecar.
+// Preserve the public R244 six-field source-state contract for Revive and
+// existing consumers; private Engine state does not widen this object.
 {
   const payload = battlePayload();
   const enemyRow = payload.teams.enemy.players_by_num['1'];
-  const sourceValues = {
-    poisonTurns: 2,
-    poisoned: true,
-    bleedStacks: 2,
-    bleedTurns: 8
-  };
-  const laterValues = {
-    poisonTurns: 9,
-    poisoned: false,
-    bleedStacks: 1,
-    bleedTurns: 3
-  };
-  Object.assign(enemyRow, sourceValues);
-  const descriptorReads = Object.fromEntries(
-    Object.keys(sourceValues).map(field => [field, 0]));
-  const getterReads = Object.fromEntries(
-    Object.keys(sourceValues).map(field => [field, 0]));
-  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
-    getOwnPropertyDescriptor(target, key) {
-      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
-        descriptorReads[key] += 1;
-        return {
-          configurable: true,
-          enumerable: true,
-          writable: true,
-          value: descriptorReads[key] === 1 ? sourceValues[key] : laterValues[key]
-        };
-      }
-      return Reflect.getOwnPropertyDescriptor(target, key);
-    },
-    get(target, key, receiver) {
-      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
-        getterReads[key] += 1;
-        throw new Error('Native status projection must not read the raw row');
-      }
-      return Reflect.get(target, key, receiver);
-    }
-  });
-  const engineInput = gameClientState.buildGameClientNativeEngineInput({
-    payload, pageUserId: 'u-1', myBattleSide: 'ally'
-  });
-  const nativeEnemy = engineInput.roster.find(unit =>
-    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
-  assert.deepEqual(descriptorReads,
-    { poisonTurns: 1, poisoned: 1, bleedStacks: 1, bleedTurns: 1 },
-    'R244 captures each Native Poison/Bleed status descriptor exactly once');
-  assert.deepEqual(getterReads,
-    { poisonTurns: 0, poisoned: 0, bleedStacks: 0, bleedTurns: 0 },
-    'Native status projection does not invoke raw-row getters');
-  for (const [field, value] of Object.entries(sourceValues)) {
-    assert.equal(nativeEnemy[field], value,
-      field + ' Native value comes from the first descriptor snapshot');
-    assert.equal(nativeEnemy.sourceFieldStates[field], value === true
-      ? 'boolean_true' : 'number_positive',
-    field + ' Native knownness comes from the same descriptor snapshot');
+  enemyRow.poisonTurns = 2;
+  enemyRow.poisoned = true;
+  enemyRow.bleedStacks = 2;
+  enemyRow.bleedTurns = 8;
+  const normalized = normalize(payload);
+  const normalizedEnemy = normalized.teams.enemy.find(unit => unit.key === 'enemy:1');
+  assert.deepEqual(Object.keys(normalizedEnemy.sourceFieldStates).sort(), [
+    'alive', 'hp', 'hp_max', 'reviveShieldAmount', 'reviveShieldTurns', 'shield'
+  ], 'Native status evidence must not widen the public R244 source-state object');
+  for (const field of ['poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns']) {
+    assert.equal(Object.hasOwn(normalizedEnemy.sourceFieldStates, field), false,
+      field + ' remains outside public R244 sourceFieldStates');
+    assert.equal(gameClientState.readNormalizedR244SourceFieldState(normalizedEnemy, field),
+      'uninspectable',
+      field + ' private Native evidence must not be exposed by the public R244 reader');
   }
 }
 
@@ -1679,6 +1703,54 @@ for (const [field, inheritedValue] of [
   assert.deepEqual(targetSet.unresolvedInputs, [
     'sameSideRoster.reviveShieldAmount', 'sameSideRoster.reviveShieldTurns'
   ], 'a defeated target preserves both missing prior-state blockers');
+}
+
+
+// Object-valued Native status inputs are malformed primitive-schema values.
+// Do not enumerate or coerce them: a nested Proxy must not execute traps and
+// its mutable object reference must not be copied into the Engine roster.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const traps = { get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0 };
+  const malformedStatus = new Proxy({}, {
+    get() { traps.get += 1; throw new Error('malformed status get trap'); },
+    getPrototypeOf() { traps.getPrototypeOf += 1; throw new Error('malformed status prototype trap'); },
+    ownKeys() { traps.ownKeys += 1; throw new Error('malformed status ownKeys trap'); },
+    getOwnPropertyDescriptor() { traps.getOwnPropertyDescriptor += 1; throw new Error('malformed status descriptor trap'); },
+    has() { traps.has += 1; throw new Error('malformed status has trap'); }
+  });
+  enemyRow.bleedStacks = malformedStatus;
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.equal(nativeEnemy.sourceFieldStates.bleedStacks, 'malformed_object');
+  assert.equal(Object.hasOwn(nativeEnemy, 'bleedStacks'), false,
+    'an untrusted object value must not be retained on the Native roster');
+  assert.deepEqual(traps, {
+    get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0
+  }, 'malformed status object classification must not inspect the nested value');
+}
+
+// An issued normalized snapshot cannot be paired with a different raw
+// response object. This prevents the optional fast path from becoming a
+// caller-mintable bypass around R244 source-response identity.
+{
+  const sourcePayload = battlePayload();
+  const normalized = normalize(sourcePayload);
+  const snapshot = gameClientState.readNormalizedR244StateSnapshot(normalized);
+  assert.ok(snapshot);
+  assert.equal(Object.isFrozen(snapshot), true);
+  const foreignPayload = battlePayload();
+  assert.throws(() => gameClientState.buildGameClientNativeEngineInput({
+    payload: foreignPayload,
+    pageUserId: 'u-1',
+    myBattleSide: 'ally',
+    normalizedStateSnapshot: snapshot
+  }), error => error?.code === 'GAME_CLIENT_NATIVE_ENGINE_INPUT_NORMALIZED_SNAPSHOT_INVALID',
+  'the frozen R244 snapshot must remain bound to the exact raw response object that issued it');
 }
 
 console.log('R244 roster own-data projection contract passed: slot/row/effect accessors and object coercions reject without execution; valid JSON state semantics remain intact.');
