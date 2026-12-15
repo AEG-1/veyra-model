@@ -1357,7 +1357,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     row.unitRef === 'ally:2').mechanicState.length, 5);
   assert.equal(belief.worlds[0].knownnessMap.opponents.find(row =>
     row.unitRef === 'enemy:1').mechanicState.length, 5);
-  const worldEnemy = belief.worlds[0].worldState.opponentObservations.find(row => row.unitRef === 'enemy:1');
+  const worldEnemy = belief.worlds[0].worldState.opponents.find(row => row.unitRef === 'enemy:1');
   assert.deepEqual(worldEnemy.mechanicStateObservations, enemyActor.mechanicStateObservations);
   assert.ok(belief.sourceEvidence.evidenceRefs.some(ref =>
     ref.includes(':roster-mechanic-state:ally:1:')));
