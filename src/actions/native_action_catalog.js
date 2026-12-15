@@ -813,9 +813,10 @@ function snapshotTargetProviderResult(value, skillName) {
     let keys;
     try {
       prototype = Object.getPrototypeOf(node);
-      // Bound key enumeration before allocating a descriptor map for the
-      // entire provider-owned object. Reflect.ownKeys returns only present
-      // keys; sparse arrays are rejected below by comparing against length.
+      // Collect the own-key inventory and enforce count budgets before
+      // requesting individual descriptors. Reflect.ownKeys necessarily
+      // returns a key array; defer descriptor materialization until after its
+      // length is checked. Sparse arrays are rejected against their length.
       keys = Reflect.ownKeys(node);
     } catch (_reflectionError) {
       failResult(path, 'own keys or prototype could not be inspected');
