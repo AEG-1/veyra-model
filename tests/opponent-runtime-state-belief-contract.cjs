@@ -446,9 +446,9 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(e1Exchange.exchangeContext.attackerScore.sourcePath,
     'new_logs[id=4].details.formula.exchange.exchange_attacker_score');
 
-  // Exchange operands remain outside the materialized decision-world state,
-  // but their exact source/value digest still participates in the world
-  // identity and provenance envelope.
+  // Exchange operands remain historical-only and are not copied into current
+  // profile values. Their digest still contributes to profile evidence
+  // revision, response provenance and the resulting world identity.
   const criticalChangedSource = payload();
   criticalChangedSource.new_logs[0].details.formula.critical_chance = 0.35;
   const criticalChangedBelief = makeBelief(criticalChangedSource);
@@ -459,12 +459,22 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'changing a raw critical operand must change its exact exchange evidence digest');
   assert.notEqual(criticalChangedBelief.sourceEvidence.sha256, beliefForExchange.sourceEvidence.sha256,
     'exchange operand values must participate in the response evidence digest');
+  assert.notEqual(criticalChangedBelief.controlledActor.currentPrivateProfile.profileEvidenceRevision,
+    beliefForExchange.controlledActor.currentPrivateProfile.profileEvidenceRevision,
+    'exchange evidence must change the actor evidence revision');
+  assert.deepEqual(criticalChangedBelief.controlledActor.currentPrivateProfile.profileValues,
+    beliefForExchange.controlledActor.currentPrivateProfile.profileValues,
+    'exchange operands must not be promoted into persistent current profile values');
+  assert.equal(criticalChangedBelief.controlledActor.decisionTimeExchangeObservations.length, 0);
+  assert.equal(criticalChangedBelief.decisionPointReady, false);
   assert.notEqual(criticalChangedBelief.worlds[0].worldIdentity.worldId,
     beliefForExchange.worlds[0].worldIdentity.worldId,
-    'the world identity must bind changed exchange evidence without promoting it into state');
-  assert.equal(criticalChangedBelief.worlds[0].worldStateSha256,
+    'world identity must bind changed exchange evidence');
+  assert.notEqual(criticalChangedBelief.worlds[0].worldStateSha256,
     beliefForExchange.worlds[0].worldStateSha256,
-    'historical exchange operands stay out of the decision-time world-state materialization');
+    'the world snapshot retains the changed evidence revision while current profile values stay unchanged');
+  assert.equal(criticalChangedBelief.worlds[0].worldState.controlledActorProfile.profileValues.attackCore,
+    beliefForExchange.worlds[0].worldState.controlledActorProfile.profileValues.attackCore);
   assert.equal(e2Exchange.channels.attackCore.value, 170);
   assert.equal(e2Exchange.channels.attackEquipment.value, 55);
   assert.equal(e2Exchange.channels.petAttackContribution.value, 25);
