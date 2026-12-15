@@ -411,4 +411,71 @@ function compose(enginePolicy, gameManagedPolicy) {
     'the now-mutated component must fail closed on the next operation');
 }
 
+// The same immutable callback identity applies to the separately routed
+// game-managed component, not only the Engine-controlled actor.
+{
+  const makeHybrid = (enginePolicy, gameManagedPolicy) =>
+    Hybrid.createEnginePlusGameManagedSidePolicy({
+      id: 'r377-managed-component-identity-fixture',
+      version: 'r377-managed-component-identity-fixture-v1',
+      engineActorRef: 'self:1',
+      rosterSize: 5,
+      enginePolicy,
+      gameManagedPolicy
+    });
+  const managedInput = {
+    ...input,
+    observation: { perspective: { actorRef: 'self:2' } }
+  };
+
+  {
+    const engine = makePolicy('engine');
+    const managed = makePolicy('managed');
+    const hybrid = makeHybrid(engine.policy, managed.policy);
+    let replacementCalls = 0;
+    managed.policy.selectAction = function replacementManagedSelectAction() {
+      replacementCalls += 1;
+      return 'candidate:1';
+    };
+    assert.throws(() => hybrid.selectAction(managedInput),
+      error => error.code === 'R377_COMPONENT_POLICY_IDENTITY_CHANGED'
+        && error.changedCallbacks.selectAction === true);
+    assert.equal(replacementCalls, 0,
+      'replacement game-managed selector must fail before invocation');
+    assert.equal(managed.selections, 0);
+  }
+
+  {
+    const engine = makePolicy('engine');
+    const managed = makePolicy('managed');
+    const hybrid = makeHybrid(engine.policy, managed.policy);
+    let replacementCalls = 0;
+    managed.policy.snapshotState = function replacementManagedSnapshotState() {
+      replacementCalls += 1;
+      return { selections: 999 };
+    };
+    assert.throws(() => hybrid.snapshotState(),
+      error => error.code === 'R377_COMPONENT_POLICY_IDENTITY_CHANGED'
+        && error.changedCallbacks.snapshotState === true);
+    assert.equal(replacementCalls, 0,
+      'replacement game-managed snapshot must fail before invocation');
+  }
+
+  {
+    const engine = makePolicy('engine');
+    const managed = makePolicy('managed');
+    const hybrid = makeHybrid(engine.policy, managed.policy);
+    const baseline = hybrid.snapshotState();
+    let replacementCalls = 0;
+    managed.policy.restoreState = function replacementManagedRestoreState() {
+      replacementCalls += 1;
+    };
+    assert.throws(() => hybrid.restoreState(baseline),
+      error => error.code === 'R377_COMPONENT_POLICY_IDENTITY_CHANGED'
+        && error.changedCallbacks.restoreState === true);
+    assert.equal(replacementCalls, 0,
+      'replacement game-managed restore must fail before invocation');
+  }
+}
+
 process.stdout.write('R377 component callback identity contract passed.\n');
