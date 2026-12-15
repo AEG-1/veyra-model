@@ -1318,8 +1318,8 @@ assert.throws(() => StrategicPolicy.chooseStrategicMove({
   legalActions: rootCandidates,
   luckSamples: 0,
   multiWorldEvaluation: pageOneEnvelope.output
-}), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
-'a raw producer result whose candidate digest differs from the planner identity is not consumable without its sidecar');
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_REQUIRED',
+'a raw producer result cannot bypass the mandatory R824 candidate-row/cell binding sidecar');
 const extraOutputKeyEnvelope = structuredClone(pageOneEnvelope);
 extraOutputKeyEnvelope.output.unboundConsumerMetadata = { accepted: true };
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
@@ -1669,16 +1669,52 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
 }), error => error.code === 'R824_CANDIDATE_SET_BINDING_REQUIRED',
 'R824 v3 page assembly rejects producer pages when their candidate binding envelopes are omitted');
 
+function bindCandidateRowsForConsumerTest(evaluation, diagnostics = result.diagnostics) {
+  // This fixture helper recomputes the public content digests only. The
+  // consumer must still validate private simulator-issued receipt capabilities
+  // and their action/world/policy/source/rollout bindings independently.
+  const sourceReceipt = resultEnvelope.receipt;
+  const receiptPayload = {
+    schema: sourceReceipt.schema,
+    evaluationSchema: sourceReceipt.evaluationSchema,
+    decisionPointSha256: sourceReceipt.decisionPointSha256,
+    candidateSetBinding: sourceReceipt.candidateSetBinding,
+    cells: evaluation.worldCells.map(cell => ({
+      worldId: cell.worldId,
+      opponentPolicyIdentity: cell.opponentPolicyIdentity,
+      cellSha256: runner.hashJson(cell),
+      candidateSetBindingSha256: sourceReceipt.candidateSetBinding.bindingSha256,
+      candidateRows: cell.candidateOutcomes.map((row, candidateIndex) => ({
+        candidateIndex,
+        candidateHandle: row.candidateHandle,
+        candidateExecutionIdentitySha256:
+          sourceReceipt.candidateSetBinding.orderedCandidateExecutionIdentitySha256s[candidateIndex],
+        candidateOutcomeSha256: runner.hashJson(row)
+      }))
+    }))
+  };
+  return {
+    schema: resultEnvelope.schema,
+    output: { evaluation, diagnostics },
+    receipt: {
+      ...receiptPayload,
+      envelopeSha256: runner.hashJson(receiptPayload)
+    }
+  };
+}
+
 function expectConsumerRejects(evaluation, diagnostics = result.diagnostics,
   rootActions = rootCandidates, expectedCodes = ['R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
     'R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']) {
+  const candidateSetBindingEnvelope = bindCandidateRowsForConsumerTest(evaluation, diagnostics);
   assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation,
     producerDiagnostics: diagnostics,
     decisionPointIdentity,
-    verifiedRootActions: rootActions
+    verifiedRootActions: rootActions,
+    candidateSetBindingEnvelopes: [candidateSetBindingEnvelope]
   }), error => expectedCodes.includes(error.code),
-  'v3 consumer must reject copied, mismatched or incomplete producer receipts');
+  'v3 consumer must reject copied, mismatched or incomplete producer receipts after validating candidate-row/cell binding');
 }
 
 const originalReceiptEntry = issuedEntries[0];
@@ -1761,6 +1797,7 @@ assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
   producerDiagnostics: result.diagnostics,
   decisionPointIdentity,
   verifiedRootActions: alteredVerifiedRootActions,
+  candidateSetBindingEnvelopes: [resultEnvelope]
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
 'stale decision-point identity must not authorize a substituted same-key candidate');
 
@@ -1945,6 +1982,7 @@ assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
   producerDiagnostics: result.diagnostics,
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [bindCandidateRowsForConsumerTest(incompleteCoverage)]
 }), /continuation receipt coverage does not reconcile/,
 'incomplete issued/unavailable coverage must fail before candidate ranking');
 
