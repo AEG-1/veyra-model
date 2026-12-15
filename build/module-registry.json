@@ -47,32 +47,28 @@
       "oldId": null,
       "type": "json",
       "bytes": 4013,
-      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd",
-      "added": true
+      "sha256": "0550dd3b0906c5703de6c51798c2b0ad0fccc8273612d5dbd01d8d38ad3feccd"
     },
     {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json",
       "bytes": 5981,
-      "sha256": "769069a8dc77d83ab1fb6910022191accbf4b67d4e74cea16cab3afd02b07465",
-      "added": true
+      "sha256": "769069a8dc77d83ab1fb6910022191accbf4b67d4e74cea16cab3afd02b07465"
     },
     {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v3.json",
       "oldId": null,
       "type": "json",
       "bytes": 5981,
-      "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196",
-      "added": true
+      "sha256": "46dc192e06921300c9436ff395f87046c83758929c7ebb259b4668836329b196"
     },
     {
       "id": "data/r173_simulator_identity.json",
       "oldId": null,
       "type": "json",
       "bytes": 447,
-      "sha256": "fb0dbe5b095f0f17183de19fe3aca0247a71e259547154a6e658f560eac37f9d",
-      "added": true
+      "sha256": "fb0dbe5b095f0f17183de19fe3aca0247a71e259547154a6e658f560eac37f9d"
     },
     {
       "id": "data/skill_book.json",
@@ -107,136 +103,119 @@
       "oldId": "research/capture/capture_observation_adapter_research247.js",
       "type": "js",
       "bytes": 27436,
-      "sha256": "819fff7f329007d5f4595680acd99800690cce8fabc73685153ecb975cb61fb1",
-      "added": true
+      "sha256": "819fff7f329007d5f4595680acd99800690cce8fabc73685153ecb975cb61fb1"
     },
     {
       "id": "research/capture/capture_tick_reconciler.js",
       "oldId": "research/capture/capture_tick_reconciler_r430.js",
       "type": "js",
       "bytes": 20961,
-      "sha256": "d4fbea092d116ce8da0586d7c50cf06b6552ecfc18b145b96070c38ab1b4c42a",
-      "added": true
+      "sha256": "d4fbea092d116ce8da0586d7c50cf06b6552ecfc18b145b96070c38ab1b4c42a"
     },
     {
       "id": "research/capture/capture_turn_cycle_observer.js",
       "oldId": "research/capture/capture_turn_cycle_observer_r439.js",
       "type": "js",
       "bytes": 37995,
-      "sha256": "be20391f247a0254c752244a05e55b7560a1253d3b15138b1ff55af27f6aaaa0",
-      "added": true
+      "sha256": "be20391f247a0254c752244a05e55b7560a1253d3b15138b1ff55af27f6aaaa0"
     },
     {
       "id": "research/counterfactual/native_counterfactual_adapter.js",
       "oldId": "research/counterfactual/native_counterfactual_adapter_research236.js",
       "type": "js",
       "bytes": 24824,
-      "sha256": "c483c4dcd5a080fd942af8732383787aa5773dd7d7505d2b6d3f75824596a58a",
-      "added": true
+      "sha256": "c483c4dcd5a080fd942af8732383787aa5773dd7d7505d2b6d3f75824596a58a"
     },
     {
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
       "bytes": 115172,
-      "sha256": "2d35746f86cb09a2bb6ee70a0906b8eba58a88115d7766e6d36b4ea749250fea",
-      "added": true
+      "sha256": "2d35746f86cb09a2bb6ee70a0906b8eba58a88115d7766e6d36b4ea749250fea"
     },
     {
       "id": "runtime/adapters/game_client_log_observation.js",
       "oldId": "runtime/adapters/game_client_log_observation_research246.js",
       "type": "js",
       "bytes": 11986,
-      "sha256": "2285bc26ed2f0550e72b4e4ac1d219c42d67cc5b3ce10cc378c26efa498fd5da",
-      "added": true
+      "sha256": "2285bc26ed2f0550e72b4e4ac1d219c42d67cc5b3ce10cc378c26efa498fd5da"
     },
     {
       "id": "runtime/adapters/game_client_observation_transport.js",
       "oldId": "runtime/adapters/game_client_observation_transport_research249.js",
       "type": "js",
       "bytes": 12465,
-      "sha256": "46776c704c85173e6f3522971a794078c81c534f4f639d0422f707d695992a24",
-      "added": true
+      "sha256": "46776c704c85173e6f3522971a794078c81c534f4f639d0422f707d695992a24"
     },
     {
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
       "bytes": 71248,
-      "sha256": "cb35211e2b3de5ce7cffd0dd398b172b1836706df29942260c34dbc8f1e66473",
-      "added": true
+      "sha256": "cb35211e2b3de5ce7cffd0dd398b172b1836706df29942260c34dbc8f1e66473"
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
       "bytes": 32512,
-      "sha256": "a42b3a5199bc4ebc9937847d1ebe6ca31582883bd64e8b4b04dec3746cc90892",
-      "added": true
+      "sha256": "a42b3a5199bc4ebc9937847d1ebe6ca31582883bd64e8b4b04dec3746cc90892"
     },
     {
       "id": "runtime/adapters/live_decision_observation.js",
       "oldId": "runtime/adapters/live_decision_observation_research248.js",
       "type": "js",
       "bytes": 14872,
-      "sha256": "3b70a882bf2f443746c4b323c8f4bf145e002472898dfc8ed4d317296044bdf7",
-      "added": true
+      "sha256": "3b70a882bf2f443746c4b323c8f4bf145e002472898dfc8ed4d317296044bdf7"
     },
     {
       "id": "runtime/adapters/source_field_state.js",
       "oldId": null,
       "type": "js",
       "bytes": 914,
-      "sha256": "f69454b39300f9cada2f88f03957fbeb3eaafb544e4a77f5a3a23fedfc83e09d",
-      "added": true
+      "sha256": "f69454b39300f9cada2f88f03957fbeb3eaafb544e4a77f5a3a23fedfc83e09d"
     },
     {
       "id": "runtime/safety/production_runtime_controls.js",
       "oldId": "runtime/safety/production_runtime_controls_r459.js",
       "type": "js",
       "bytes": 36179,
-      "sha256": "b28fda9ffc333fb0382fc6b6a10671fe834c07e7147c0387e12a1123e03bffe1",
-      "added": true
+      "sha256": "b28fda9ffc333fb0382fc6b6a10671fe834c07e7147c0387e12a1123e03bffe1"
     },
     {
       "id": "src/actions/aegis_recipient_sets_shared.js",
       "oldId": "src/actions/aegis_recipient_sets_shared_r448.js",
       "type": "js",
       "bytes": 2628,
-      "sha256": "2182265e47f22370035e05f2df9f26735a0787c158b328324a0ac8bf2fa6d437",
-      "added": true
+      "sha256": "2182265e47f22370035e05f2df9f26735a0787c158b328324a0ac8bf2fa6d437"
     },
     {
       "id": "src/actions/current_viewer_action_envelope_provider.js",
       "oldId": "src/actions/current_viewer_action_envelope_provider_r445.js",
       "type": "js",
       "bytes": 32765,
-      "sha256": "c3bf1c91f330fa03313944d4b8e3ac9d38d5fb8a57b9843f7bd6d6e45a929028",
-      "added": true
+      "sha256": "c3bf1c91f330fa03313944d4b8e3ac9d38d5fb8a57b9843f7bd6d6e45a929028"
     },
     {
       "id": "src/actions/current_viewer_native_legal_action_provider.js",
       "oldId": "src/actions/current_viewer_native_legal_action_provider_r553.js",
       "type": "js",
       "bytes": 3822,
-      "sha256": "437d3a121c576851b99426e794d1f0920eb397feae4dfe215ec6a6e14f927ce6",
-      "added": true
+      "sha256": "437d3a121c576851b99426e794d1f0920eb397feae4dfe215ec6a6e14f927ce6"
     },
     {
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
       "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
       "bytes": 28640,
-      "sha256": "4609c0efd958291bb44ec7f4c2f3d9c65021e7e06f5a464affe9fdd7bc690688",
-      "added": true
+      "sha256": "4609c0efd958291bb44ec7f4c2f3d9c65021e7e06f5a464affe9fdd7bc690688"
     },
     {
       "id": "src/actions/current_viewer_target_provider.js",
       "oldId": "src/actions/current_viewer_target_provider_r423.js",
       "type": "js",
       "bytes": 23375,
-      "sha256": "062c22051ecf7eb68b9bf56d29d66beb9a4d05a80e76e0581f971280cadf3566",
-      "added": true
+      "sha256": "062c22051ecf7eb68b9bf56d29d66beb9a4d05a80e76e0581f971280cadf3566"
     },
     {
       "id": "src/actions/native_action_catalog.js",
@@ -250,16 +229,14 @@
       "oldId": "src/actions/native_availability_evidence_adapter_r385.js",
       "type": "js",
       "bytes": 27377,
-      "sha256": "05f869bd89e0436055118a9aaea2c2fdfe660b15cc69fa2b221da4f8c4ef203b",
-      "added": true
+      "sha256": "05f869bd89e0436055118a9aaea2c2fdfe660b15cc69fa2b221da4f8c4ef203b"
     },
     {
       "id": "src/actions/native_availability_evidence_instrumentation.js",
       "oldId": "src/actions/native_availability_evidence_instrumentation_r386.js",
       "type": "js",
       "bytes": 12164,
-      "sha256": "138027f89582127015264fbab4fd73286efb22cb9293ea1156bbb0f924251cc5",
-      "added": true
+      "sha256": "138027f89582127015264fbab4fd73286efb22cb9293ea1156bbb0f924251cc5"
     },
     {
       "id": "src/core/advanced_resource.js",
@@ -378,16 +355,14 @@
       "oldId": "src/entry/player_decision_kernel_r508.js",
       "type": "js",
       "bytes": 3849,
-      "sha256": "0926f2a1265b04f056823c45378de4768a3321e306e3e78d90f2cc47465dc683",
-      "added": true
+      "sha256": "0926f2a1265b04f056823c45378de4768a3321e306e3e78d90f2cc47465dc683"
     },
     {
       "id": "src/runtime/headless_policy_binding.js",
       "oldId": "src/runtime/r455_policy_binding_r508.js",
       "type": "js",
       "bytes": 1371,
-      "sha256": "8d2efb5350fd5497573d343ede35eadc2f99ec41cff7ba41eac07fc09b8e0d35",
-      "added": true
+      "sha256": "8d2efb5350fd5497573d343ede35eadc2f99ec41cff7ba41eac07fc09b8e0d35"
     },
     {
       "id": "src/strategy/deterministic_forecast.js",
@@ -401,63 +376,56 @@
       "oldId": null,
       "type": "js",
       "bytes": 3203,
-      "sha256": "3ca5c6fa74db7efc29436849a7f2cf839869c0dd37d08ba58b682836c737dcab",
-      "added": true
+      "sha256": "3ca5c6fa74db7efc29436849a7f2cf839869c0dd37d08ba58b682836c737dcab"
     },
     {
       "id": "src/strategy/live_hypothesis_decision.js",
       "oldId": null,
       "type": "js",
       "bytes": 26734,
-      "sha256": "dd3d329199cda3e4a81f2c474b502ebe404cde07fe5831a900eae4c2303e5679",
-      "added": true
+      "sha256": "dd3d329199cda3e4a81f2c474b502ebe404cde07fe5831a900eae4c2303e5679"
     },
     {
       "id": "src/strategy/live_mechanics_hypothesis_provider.js",
       "oldId": null,
       "type": "js",
       "bytes": 40389,
-      "sha256": "a0fc0b449122cecf2feef38976d18fe27ca0938bf3b3d935095909a7e1959307",
-      "added": true
+      "sha256": "a0fc0b449122cecf2feef38976d18fe27ca0938bf3b3d935095909a7e1959307"
     },
     {
       "id": "src/strategy/model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 5206,
-      "sha256": "0571ad52e8ec47f53409d0f855af456e9642cdb8e7cdaf9293b2657bddaee0d7"
+      "bytes": 5208,
+      "sha256": "a05a6e7dbde75673d31219049a55af80f96816624c75c8b7c392fe18933a3c6f"
     },
     {
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
       "bytes": 110693,
-      "sha256": "0630616fabcb7a96500fcbcf8f851202d74d2d0c327023b45d3fccc847f69722",
-      "added": true
+      "sha256": "0630616fabcb7a96500fcbcf8f851202d74d2d0c327023b45d3fccc847f69722"
     },
     {
       "id": "src/strategy/policy_runtime.js",
       "oldId": "src/strategy/r455_policy_runtime.js",
       "type": "js",
       "bytes": 11518,
-      "sha256": "ef15a91494c63ea9ef82929feda64949b20891a76d6f4406cc6733d08c9201b7",
-      "added": true
+      "sha256": "ef15a91494c63ea9ef82929feda64949b20891a76d6f4406cc6733d08c9201b7"
     },
     {
       "id": "src/strategy/strategic_counterfactual_runner.js",
       "oldId": "src/strategy/strategic_counterfactual_runner_research173.js",
       "type": "js",
       "bytes": 197080,
-      "sha256": "53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b",
-      "added": true
+      "sha256": "53f8a59e443c1d589f09f2b12e6c9599de56c3caddb163c1daef05f105360a4b"
     },
     {
       "id": "src/strategy/strategic_observable_counterfactual.js",
       "oldId": "src/strategy/strategic_observable_counterfactual_research267.js",
       "type": "js",
       "bytes": 39762,
-      "sha256": "1aa7e4f211f38a882cfdf76a35c173bdc7bd20dae083aeeb8f0bf61e6a234e3e",
-      "added": true
+      "sha256": "1aa7e4f211f38a882cfdf76a35c173bdc7bd20dae083aeeb8f0bf61e6a234e3e"
     },
     {
       "id": "src/strategy/strategic_observation.js",
@@ -470,8 +438,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 108504,
-      "sha256": "f74dc3b52cd2aa0f3be4fc8ba06ae5f70fc7fffc3bef0cd651bc36536e02b4a4"
+      "bytes": 218057,
+      "sha256": "39e7b82ba94cbdb4ea52c9e46a5a2e7de56d742a17ca3d9dfb0d6c0dab5eaa6c"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -498,9 +466,8 @@
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 77181,
-      "sha256": "c1af2cfb80f4d89b5dfa2a2ccceebddbea60af215491b470a7fae2ee9a089316",
-      "added": true
+      "bytes": 110113,
+      "sha256": "5ff1c60d2a06664e7594e7fa4e57e39a85d4866b3f3bd228cde743189cefaad7"
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",
@@ -514,8 +481,7 @@
       "oldId": "training/evaluation/strategic_decision_benchmark_research186.js",
       "type": "js",
       "bytes": 23123,
-      "sha256": "c4f9926da8c750425bb6802648c58625dd38d7fc154daf8f56ac2eda2b876fa8",
-      "added": true
+      "sha256": "c4f9926da8c750425bb6802648c58625dd38d7fc154daf8f56ac2eda2b876fa8"
     },
     {
       "id": "training/evaluation/strategic_move_elo.js",
@@ -529,16 +495,14 @@
       "oldId": null,
       "type": "js",
       "bytes": 51728,
-      "sha256": "e02026f916e7502cb2083f8c3cb464aa573b45e5bc0aea22e33c774362368166",
-      "added": true
+      "sha256": "e02026f916e7502cb2083f8c3cb464aa573b45e5bc0aea22e33c774362368166"
     },
     {
       "id": "training/models/r455/model.json",
       "oldId": null,
       "type": "json",
       "bytes": 7102,
-      "sha256": "d20f86408e7ab13ac4831bab8702cba027d14168f4cef7f7c3e8c366dd5bc5d4",
-      "added": true
+      "sha256": "d20f86408e7ab13ac4831bab8702cba027d14168f4cef7f7c3e8c366dd5bc5d4"
     },
     {
       "id": "training/opponents/engine_hybrid_policy_r377.js",
@@ -558,47 +522,64 @@
       "id": "training/pipeline/engine_learning_pipeline.js",
       "oldId": "src/engine_learning_pipeline.js",
       "type": "js",
-      "bytes": 197144,
-      "sha256": "4a12a9c75c06e764f83018723d8579c514f58344775be6f0dd30f5429e1965e5"
+      "bytes": 200275,
+      "sha256": "9e682fdc1e13d669153252fc10bdb809c2fa57806a52f963622b9618f6e20a9e"
     },
     {
       "id": "training/pipeline/engine_selfplay_learning.js",
       "oldId": "src/engine_selfplay_learning.js",
       "type": "js",
-      "bytes": 78604,
-      "sha256": "53fe9d89491e447e13c05e0511754d0c5c171e791608ef5a99e915322f69a817"
+      "bytes": 83362,
+      "sha256": "fafadfabfab69cc47f51e1410e45ba818c23efa9b162c974a67f9080ea5c52f0"
     },
     {
       "id": "training/pipeline/engine_selfplay_runner.js",
       "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
       "type": "js",
-      "bytes": 73979,
-      "sha256": "fdb71c7170f971863d97dfb47eabf7aaeb3fe98bb7dde631dac9ab8479c02059",
-      "added": true
+      "bytes": 76463,
+      "sha256": "10e88baaefff0b67c85abc7db7f96e5d1b44e84126a9a00d2aacf674c1a8850c"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source.js",
       "oldId": "training/pipeline/engine_simulator_root_source_r557.js",
       "type": "js",
       "bytes": 40198,
-      "sha256": "71fb4d7aa10f7c411d6c3f1c62c693f2b0137d2f2dd1ce8cbc9f0c71b500283d",
-      "added": true
+      "sha256": "71fb4d7aa10f7c411d6c3f1c62c693f2b0137d2f2dd1ce8cbc9f0c71b500283d"
     },
     {
       "id": "training/pipeline/engine_stage1_candidate_wpr.js",
       "oldId": "training/pipeline/engine_stage1_candidate_wpr_research274.js",
       "type": "js",
       "bytes": 31694,
-      "sha256": "a999e1597dcf6cecf3962c990749d62c212f263b75a32e0b06595f4a5072d3b1",
-      "added": true
+      "sha256": "a999e1597dcf6cecf3962c990749d62c212f263b75a32e0b06595f4a5072d3b1"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_feature_provider.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 33177,
+      "sha256": "08911281674b5939afa5e5f2803f0fb6079fbc0ce8552cfcfb2d64568899148f"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_training_rows.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 14832,
+      "sha256": "2d13e8171fc2d4ec41421124061394b9c3c30af733b5f46005d85e015be72174"
+    },
+    {
+      "id": "training/wpr/candidate_continuation_wpr_model.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 81951,
+      "sha256": "d8ba5ee7ae8ea0df1ce069f6ded3e84c406959d6c836798c06d46685730f74c2"
     },
     {
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
-      "bytes": 123033,
-      "sha256": "2bfa717b5597065c58d13ad55809e932e4ac97f27161b6f49a4a1e13322c086a",
-      "added": true
+      "bytes": 179586,
+      "sha256": "2d077d8bdce0d7365e15e8d9edbf95b2e468ffd283e7f8870904622d8305ee2c"
     },
     {
       "id": "training/wpr/policy_win_features.js",
