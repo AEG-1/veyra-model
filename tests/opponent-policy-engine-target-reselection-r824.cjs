@@ -86,7 +86,7 @@ function makeScenario(scenarioId, enemyAttackEquipment) {
       id: LOW_HP_ID,
       side: 'ally',
       position: 3,
-      hp: 2000,
+      hp: 10000,
       attackCore: 100
     })
   ];
@@ -348,7 +348,14 @@ for (let index = 0; index < capturedComparisons.length; index += 1) {
   const firstTargetAfter = firstResponse.stateAfterSnapshot.find(unit =>
     String(unit.id) === FRONT_ID);
   assert.ok(firstTargetAfter && firstTargetAfter.hp <= 0 && firstTargetAfter.alive === false,
-    'the first selected target must be defeated by the actual Engine response');
+    'the first selected target must be defeated by the actual Engine response: '
+      + JSON.stringify({
+        skill: firstResponse.skill,
+        targetDamage: firstResponse.targetDamage,
+        hpBefore: firstResponse.stateBeforeSnapshot.find(unit => String(unit.id) === FRONT_ID)?.hp,
+        hpAfter: firstTargetAfter?.hp,
+        aliveAfter: firstTargetAfter?.alive
+      }));
 
   const previousTargetBeforeNextDecision = secondResponse.stateBeforeSnapshot.find(unit =>
     String(unit.id) === FRONT_ID);
