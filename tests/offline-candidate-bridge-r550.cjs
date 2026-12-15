@@ -101,6 +101,77 @@ for (const malformed of malformedTargetPartitions) {
   );
 }
 
+// Heal's descriptor-bound R501 target source must survive the R550 bridge
+// only when its source target coverage partitions the complete roster and
+// every emitted single-target action names exactly one eligible recipient.
+const healRosterIds = ['ally-cleric-1', 'ally-cleric-2', 'enemy-paladin-1', 'enemy-paladin-2'];
+const healTargetCoverage = {
+  evaluatedUnitIds: healRosterIds.slice(),
+  eligibleUnitIds: ['ally-cleric-2'],
+  excludedUnits: [
+    { unitId: 'ally-cleric-1', reason: 'actor', evidence: 'R501 descriptor-bound Heal target source' },
+    { unitId: 'enemy-paladin-1', reason: 'wrong_side', evidence: 'R501 descriptor-bound Heal target source' },
+    { unitId: 'enemy-paladin-2', reason: 'wrong_side', evidence: 'R501 descriptor-bound Heal target source' }
+  ]
+};
+const healCoverage = buildR550NativeTargetCoverage({
+  skillName: 'Heal',
+  skillActions: [{ targetId: 'ally-cleric-2', targetIds: [], targetCount: 1 }],
+  disposition: { targetCoverage: healTargetCoverage },
+  rosterIds: healRosterIds
+});
+assert.deepEqual(healCoverage.evaluatedUnitIds, healRosterIds.slice().sort());
+assert.deepEqual(healCoverage.eligibleUnitIds, ['ally-cleric-2']);
+assert.equal(healCoverage.excludedUnits.length, 3);
+assert.deepEqual(
+  [...healCoverage.eligibleUnitIds, ...healCoverage.excludedUnits.map(row => row.unitId)].sort(),
+  healRosterIds.slice().sort(),
+  'Heal must expose a unique/disjoint evaluated/eligible/excluded full-roster partition'
+);
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Heal',
+  skillActions: [{ targetId: 'enemy-paladin-1', targetIds: [], targetCount: 1 }],
+  disposition: { targetCoverage: healTargetCoverage },
+  rosterIds: healRosterIds
+}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE',
+'Heal candidate identities must equal the descriptor-bound eligible target set');
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Heal',
+  skillActions: [{ targetId: 'ally-cleric-2', targetIds: [], targetCount: 1 }],
+  disposition: {
+    targetCoverage: {
+      ...healTargetCoverage,
+      excludedUnits: healTargetCoverage.excludedUnits.slice(0, 2)
+    }
+  },
+  rosterIds: healRosterIds
+}), error => error.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID',
+'Heal may not promote a descriptor-bound target set with an omitted roster identity');
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Heal',
+  skillActions: [{ targetId: 'ally-cleric-2', targetIds: [], targetCount: 1 }],
+  disposition: {
+    targetCoverage: {
+      ...healTargetCoverage,
+      excludedUnits: [
+        ...healTargetCoverage.excludedUnits,
+        { unitId: 'ally-cleric-2', reason: 'overlap', evidence: 'malformed partition' }
+      ]
+    }
+  },
+  rosterIds: healRosterIds
+}), error => error.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID',
+'Heal may not overlap eligible and excluded recipients');
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Heal',
+  skillActions: [{ targetId: 'ally-cleric-2', targetIds: [], targetCount: 1 },
+    { targetId: 'ally-cleric-2', targetIds: [], targetCount: 1 }],
+  disposition: { targetCoverage: healTargetCoverage },
+  rosterIds: healRosterIds
+}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INVALID',
+'Heal candidate recipients must be unique and one target per action');
+
+
 
 function makeRoot({ scenarioId, cluster, seed, allySkills, actorId = 'ally-paladin', enemyId = 'enemy-paladin' }) {
   const roster = [
@@ -696,6 +767,63 @@ assert.equal(unresolvedHeal.reasonCode, 'target_set_input_unknown');
 assert.equal(unresolvedHeal.targetSetProbe, true);
 assert.equal(unresolvedHeal.targetCandidateCountKnown, false);
 assert.equal(clericCandidates.coverage.candidateAudit.schedulerBoundary.matchSchedulerCursorParityEstablished, false);
+
+// Direct Revive target-partition cases exercise the exact same maintained
+// recipient rule used during promotion: defeated, living-state-known, same-side,
+// non-caster recipients only, with all other roster identities excluded.
+const reviveRoster = [
+  { id: 'ally-revive-actor', side: 'ally', alive: true, hp: 100 },
+  { id: 'ally-revive-target', side: 'ally', alive: false, hp: 0 },
+  { id: 'ally-revive-living', side: 'ally', alive: true, hp: 50 },
+  { id: 'enemy-revive-living', side: 'enemy', alive: true, hp: 100 },
+  { id: 'enemy-revive-defeated', side: 'enemy', alive: false, hp: 0 }
+];
+const reviveRosterIds = reviveRoster.map(unit => unit.id);
+const reviveTargetAction = { targetId: 'ally-revive-target', targetIds: [], targetCount: 1 };
+const reviveCoverage = buildR550NativeTargetCoverage({
+  skillName: 'Revive',
+  skillActions: [reviveTargetAction],
+  actor: reviveRoster[0],
+  roster: reviveRoster,
+  rosterIds: reviveRosterIds,
+  mode: '5v5'
+});
+assert.deepEqual(reviveCoverage.eligibleUnitIds, ['ally-revive-target']);
+assert.equal(reviveCoverage.excludedUnits.length, reviveRoster.length - 1);
+assert.deepEqual(
+  [...reviveCoverage.eligibleUnitIds, ...reviveCoverage.excludedUnits.map(row => row.unitId)].sort(),
+  reviveRosterIds.slice().sort(),
+  'Revive recipient and exclusion sets must partition every same-decision roster identity'
+);
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Revive',
+  skillActions: [{ targetId: 'enemy-revive-defeated', targetIds: [], targetCount: 1 }],
+  actor: reviveRoster[0],
+  roster: reviveRoster,
+  rosterIds: reviveRosterIds,
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE',
+'Revive candidates may not target defeated opponents or other non-recipient identities');
+const incompleteReviveRoster = reviveRoster.map(unit => ({ ...unit }));
+incompleteReviveRoster[2].alive = null;
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Revive',
+  skillActions: [reviveTargetAction],
+  actor: incompleteReviveRoster[0],
+  roster: incompleteReviveRoster,
+  rosterIds: reviveRosterIds,
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE',
+'Revive must abstain when any same-side recipient life-state operand is unknown');
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Revive',
+  skillActions: null,
+  actor: reviveRoster[0],
+  roster: reviveRoster,
+  rosterIds: reviveRosterIds,
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INVALID',
+'Revive must reject malformed candidate collections with a typed fail-closed result');
 
 // Sanctified Breach is a party-target action. Its exact domain is all
 // living occupied allies including the caster, but only after the full 5+5

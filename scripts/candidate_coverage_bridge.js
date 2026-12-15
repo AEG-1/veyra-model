@@ -176,6 +176,9 @@ function normalizeR550TargetCoveragePartition(coverage, rosterIds, skillName) {
   return { evaluatedUnitIds, eligibleUnitIds, excludedUnits };
 }
 function assertR550SingleTargetCandidates(skillName, skillActions, eligibleUnitIds) {
+  if (!Array.isArray(skillActions)) {
+    fail(skillName + ' candidates must be an array', 'R550_NATIVE_TARGET_CANDIDATES_INVALID');
+  }
   const targetIds = skillActions.map(action => {
     if (!isRecord(action) || typeof action.targetId !== 'string' || !action.targetId.trim()
         || !Array.isArray(action.targetIds) || action.targetIds.length !== 0
