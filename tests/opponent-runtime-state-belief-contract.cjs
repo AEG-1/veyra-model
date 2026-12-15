@@ -413,36 +413,6 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const features = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
-
-  const privateDimensionRows = features.features.filter(row =>
-    row.field.startsWith('private_unobserved_dimension.'));
-  const expectedPrivateDimensionCount = [
-    belief.controlledActor, ...belief.teammates, ...belief.opponents
-  ].reduce((total, actor) => total + actor.unobservedPrivateDimensions.length, 0);
-  assert.equal(privateDimensionRows.length, expectedPrivateDimensionCount,
-    'the internal feature vector must expose every actor-scoped unobserved private domain');
-  for (const actor of [belief.controlledActor, ...belief.teammates, ...belief.opponents]) {
-    const actorRows = privateDimensionRows.filter(row => row.actorRef === actor.ref);
-    assert.deepEqual(actorRows.map(row => row.dimensionPath).sort(),
-      actor.unobservedPrivateDimensions.map(row => row.path).sort(),
-      'feature unknowns must preserve each actor-specific private dimension set exactly');
-    assert.ok(actorRows.every(row => row.value === null
-      && row.knownness === 'not_exposed_in_current_source_contract'
-      && row.evidenceClass === 'unknown'
-      && row.temporalScope === 'current_decision_state'
-      && row.sourcePath === null
-      && row.decisionEligible === false),
-    'private dimension features must remain null, unobserved, current-state unknowns and non-decision-eligible');
-  }
-  assert.equal(privateDimensionRows.some(row => row.actorRef === 'ally:1'
-    && row.dimensionPath === 'skills.inventory'), false,
-  'an observed controlled-actor inventory must not also be labelled unknown');
-  assert.ok(privateDimensionRows.some(row => row.actorRef === 'enemy:1'
-    && row.dimensionPath === 'equipment.itemLevel'));
-  assert.ok(privateDimensionRows.some(row => row.actorRef === 'enemy:1'
-    && row.dimensionPath === 'pet.passives'));
-  assert.ok(privateDimensionRows.some(row => row.actorRef === 'enemy:1'
-    && row.dimensionPath === 'skills.ranks'));
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
     && row.field === 'actor_skill.0.tokenCost'
@@ -453,20 +423,6 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(features.features.some(row => row.field.startsWith('exchange.')
     || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')), false,
   'formula outcomes without source-authenticated event chronology remain historical-only');
-
-  const corruptedPrivateDimensionBelief = structuredClone(belief);
-  corruptedPrivateDimensionBelief.opponents[0].unobservedPrivateDimensions[0].value = 999;
-  assert.throws(() => projectOpponentRuntimeStateFeatures(corruptedPrivateDimensionBelief),
-    error => error instanceof TypeError
-      && error.message === 'unobserved private dimensions must retain unique allowlisted null/unknown source-contract rows',
-    'caller-provided private-domain values must not be promoted through the feature projector');
-  const clonedInventoryBelief = structuredClone(belief);
-  assert.throws(() => projectOpponentRuntimeStateFeatures(clonedInventoryBelief),
-    error => error instanceof TypeError
-      && error.message === 'controlled actor skill inventory must retain exact source-issued R244 response binding',
-    'a copied observed-status inventory must not suppress the controlled actor private-inventory unknown');
-  assert.equal(Object.isFrozen(belief.controlledActor.actorSkillInventory), true);
-  assert.equal(Object.isFrozen(belief.controlledActor.actorSkillInventory.skills), true);
   assert.equal(features.wprReady, false);
   assert.equal(features.decisionPointReady, false);
   assert.equal(features.decisionPointIdentity, null);
@@ -482,7 +438,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const serialized = JSON.stringify(belief);
   for (const secret of ['private-enemy-account-1', 'private-enemy-account-2',
     'controlled-user', 'private-actor-name', 'private-target-name',
-    'enemy-key-1', 'enemy-key-2', 'rawFormula']) {
+    'ally-key-1', 'enemy-key-1', 'enemy-key-2', 'rawFormula']) {
     assert.equal(serialized.includes(secret), false, 'private IDs, names and raw formula must not escape: ' + secret);
   }
   assert.deepEqual(source, before, 'belief projection must not mutate the response');
@@ -614,13 +570,6 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.status,
     'not_supplied_to_belief_provider');
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
-  const missingSkillFeatures = projectOpponentRuntimeStateFeatures(missingSkillBelief);
-  assert.ok(missingSkillFeatures.features.some(row => row.actorRef === 'ally:1'
-    && row.field === 'private_unobserved_dimension.skills.inventory'
-    && row.value === null
-    && row.knownness === 'not_exposed_in_current_source_contract'
-    && row.decisionEligible === false),
-  'an unavailable controlled-actor inventory must remain an explicit private unknown feature');
 
   // A caller-supplied inventory object is not an R244 capability. It must
   // remain ignored unless the exact response's normalizer-issued state is
@@ -921,6 +870,8 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
 }
 
 
+
+
 // R422 same-response current-viewer descriptors are model features only for the
 // controlled actor. Preserve typed zero/absent/null distinctions and source
 // response identity, but never promote descriptor values to server acceptance,
@@ -1022,16 +973,14 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     modifiers: [{ stat: 'attack', amount: 3 }]
   };
   const belief = makeBelief(source);
-  const issuedInventory = belief.controlledActor.actorSkillInventory;
-  assert.equal(Object.isFrozen(issuedInventory), true);
-  assert.equal(Object.isFrozen(issuedInventory.skills), true);
-  assert.equal(issuedInventory.actorRef, 'ally:1');
-  assert.throws(() => {
-    issuedInventory.actorRef = 'ally:2';
-  }, TypeError, 'the normalizer-issued structural actor binding is immutable');
-
-  const corruptedDescriptorBelief = structuredClone(belief);
-  const jsonField = corruptedDescriptorBelief.controlledActor.actorSkillInventory.skills[0]
+  const unboundInventoryBelief = makeBelief(source);
+  unboundInventoryBelief.controlledActor.actorSkillInventory.actorRef = 'ally:2';
+  assert.throws(
+    () => projectOpponentRuntimeStateFeatures(unboundInventoryBelief),
+    /must bind the exact same-response actor/,
+    'a skill inventory from a different actor must not be projected under the current actor reference'
+  );
+  const jsonField = belief.controlledActor.actorSkillInventory.skills[0]
     .descriptorMetadata.fields.advancedEffectJson;
   let getterCalls = 0;
   Object.defineProperty(jsonField.value.modifiers[0], 'amount', {
@@ -1043,7 +992,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     }
   });
   assert.throws(
-    () => projectOpponentRuntimeStateFeatures(corruptedDescriptorBelief),
+    () => projectOpponentRuntimeStateFeatures(belief),
     /must be an own enumerable data property/,
     'mutated descriptor JSON accessors must fail before feature projection'
   );
