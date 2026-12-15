@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -13,6 +14,7 @@ assert.ok(fs.existsSync(apiPath), 'build:verify must produce the maintained head
 
 const api = require(apiPath);
 const Runner = require('../scripts/run_stage_d_training.js');
+const CandidateWpr = require('../training/pipeline/engine_stage1_candidate_wpr.js');
 assert.equal(Runner.runPreparedCell, undefined,
   'the internal self-play/fit helper must not be exported as an alternate production entrypoint around Gate 0 and #489 validation');
 assert.equal(Runner.runPreparedCellForIntegrationTest, undefined,
@@ -123,6 +125,36 @@ assert.match(proposedLock.r557.seedManifestSha256, /^[a-f0-9]{64}$/);
 assert.equal(proposedLock.r557.trainingRootCount, 12);
 assert.equal(proposedLock.r557.trainingSeedIds.length, 12);
 assert.equal(proposedLock.cells.length, 6);
+
+// Every Stage D population cell must use R419 v2 and the canonical maintained
+// R173 identity. The Stage D source lock must cover both the identity helper
+// and its pinned manifest, not only the simulator version string.
+const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+const { sha256Hex } = require('../src/core/sha256.js');
+const expectedSimulatorIdentity = EngineSimulatorIdentity.getSimulatorIdentity();
+const expectedSimulatorIdentitySha256 = sha256Hex(expectedSimulatorIdentity);
+assert.match(expectedSimulatorIdentitySha256, /^[a-f0-9]{64}$/);
+assert.equal(proposedLock.sourceSha256['src/strategy/engine_simulator_identity.js']?.length, 64);
+assert.equal(proposedLock.sourceSha256['data/r173_simulator_identity.json']?.length, 64);
+assert.equal(proposedLock.sourceSha256['tests/candidate-continuation-model-selection-r419.cjs']?.length, 64,
+  'the registered continuation-WPR model-selection regression must be part of the Gate 0 source identity');
+assert.equal(proposedLock.sourceSha256['tests/strategic-multiworld-r824-consumer-r558.cjs']?.length, 64,
+  'the registered R558/R419 receipt-to-training-row integration regression must be part of the Gate 0 source identity');
+const r173SimulatorIdentityManifest = require('../data/r173_simulator_identity.json');
+assert.equal(
+  proposedLock.sourceSha256['src/strategy/strategic_counterfactual_runner.js'],
+  r173SimulatorIdentityManifest.sourceSha256,
+  'the locked R173 runner bytes must match the source SHA pinned by the simulator identity manifest'
+);
+for (const cell of proposedLock.cells) {
+  assert.equal(cell.populationContract.schema, 'veyra.wpr.population_domain.r419.v2',
+    cell.cellKey + ' must use the identity-bound R419 v2 domain');
+  assert.equal(cell.populationContract.simulatorVersion, expectedSimulatorIdentity.version);
+  assert.deepEqual(cell.populationContract.simulatorIdentity, expectedSimulatorIdentity);
+  assert.equal(cell.populationContract.simulatorIdentitySha256, expectedSimulatorIdentitySha256);
+  assert.equal(cell.populationContractSha256, sha256Hex(cell.populationContract));
+}
+
 assert.equal(proposedLock.dataAccess.training, true);
 assert.equal(proposedLock.dataAccess.modelSelection, false);
 assert.equal(proposedLock.dataAccess.calibration, false);
@@ -151,8 +183,46 @@ for (const login of ['independent-reviewer', 'outsider', ' dusk-wolf ']) {
 }
 assert.equal(proposedLock.budgets.selfPlay.maxPairs, 12);
 assert.equal(proposedLock.budgets.selfPlay.maxPlies, 160);
-assert.equal(proposedLock.budgets.candidateWpr, undefined,
-  'the current Gate 0 draft does not authorize an additional candidate-vs-baseline tournament');
+const expectedCandidateWprBudget = {
+  maxPairs: 12,
+  maxPlies: 160,
+  maxMatches: 24,
+  maxRolloutRowsPerPolicy: 3840,
+  maxRolloutRowsTotal: 7680,
+  maxWprFits: 1,
+  wprTrainerOptionsRef: 'wprFit'
+};
+assert.deepEqual(proposedLock.budgets.candidateWpr, expectedCandidateWprBudget,
+  'the Gate 0 lock must source-bind the bounded per-cell R274 candidate-WPR tournament ceiling');
+assert.deepEqual(
+  CandidateWpr.validateCandidateWprBudget(
+    proposedLock.budgets.candidateWpr, proposedLock.r557.trainingRootCount
+  ),
+  {
+    schema: 'veyra.plan07.stage1_candidate_wpr_budget.r274.v1',
+    ...expectedCandidateWprBudget
+  },
+  'the exact lock budget must pass the maintained R274 ceiling reconciliation'
+);
+const identityCore = structuredClone(proposedLock);
+for (const key of ['identitySha256', 'status', 'executionAuthorized', 'lockSha256']) {
+  delete identityCore[key];
+}
+assert.equal(Runner.digest(identityCore), proposedLock.identitySha256,
+  'the immutable Gate 0 identity must include the candidate-WPR budget');
+const changedBudgetCore = structuredClone(identityCore);
+changedBudgetCore.budgets.candidateWpr.maxPairs = 11;
+assert.notEqual(Runner.digest(changedBudgetCore), proposedLock.identitySha256,
+  'changing the candidate-WPR pair ceiling must change the Gate 0 identity');
+for (const sourcePath of [
+  'training/pipeline/engine_stage1_candidate_wpr.js',
+  'tests/candidate-wpr-budget-contract-r274.cjs'
+]) {
+  const actualSha256 = crypto.createHash('sha256')
+    .update(fs.readFileSync(path.join(ROOT, sourcePath))).digest('hex');
+  assert.equal(proposedLock.sourceSha256[sourcePath], actualSha256,
+    'Gate 0 must bind the exact R274 implementation and budget regression source: ' + sourcePath);
+}
 assert.equal(proposedLock.budgets.actionValue.searchPlies, 4);
 assert.equal(proposedLock.budgets.actionValue.nodeBudget, 1500);
 assert.equal(proposedLock.budgets.actionValue.maxCandidates, 128);

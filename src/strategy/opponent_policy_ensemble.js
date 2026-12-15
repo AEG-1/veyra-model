@@ -1,5 +1,10 @@
 'use strict';
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
+const ContinuationReceiptCapability = __require('src/strategy/candidate_continuation_receipt_capability.js');
+const ContinuationReceiptVerifier = __require('src/strategy/candidate_continuation_receipt_verifier.js');
+const continuationReceiptIssuer = ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer();
+const candidateSetBindingReceiptIssuer =
+  ContinuationReceiptCapability.createCandidateSetBindingReceiptIssuer();
 const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
@@ -207,6 +212,7 @@ function runOpponentPolicyEnsembleWithCandidateSetBinding(options = {}) {
     options.verifiedRootLegalActions,
     options.decisionPointIdentity
   );
+  candidateSetBindingReceiptIssuer.register(receipt);
   return Object.freeze({
     schema: CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
     output,
@@ -340,6 +346,7 @@ function validateCandidateSetBindingEnvelope(envelope, {
         }
       }
     }
+    ContinuationReceiptCapability.assertSimulatorCreatedCandidateSetBindingReceipt(receipt);
     return receipt.candidateSetBinding;
   } catch (error) {
     if (error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH') throw error;
@@ -1509,7 +1516,6 @@ const CONTINUATION_RECEIPT_SCHEMA = 'veyra.strategic_move.candidate_continuation
 const CONTINUATION_TERMINAL_OUTCOME_SCHEMA = 'veyra.strategic_move.candidate_continuation_terminal_outcome.r824.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
 const ACTION_EVENT_TYPES = new Set(['attack_action', 'native_action']);
-const ISSUED_CONTINUATION_RECEIPTS = new WeakMap();
 
 function deepFreeze(value) {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
@@ -1949,138 +1955,12 @@ function createCandidateContinuationReceipt({
 
   const receiptSha256 = R173.hashJson(payload);
   const receipt = deepFreeze({ ...payload, receiptSha256 });
-  ISSUED_CONTINUATION_RECEIPTS.set(receipt, receiptSha256);
+  continuationReceiptIssuer.register(receipt, receiptSha256);
   return { receipt, unavailableReason: null };
 }
 
-function isSimulatorCreatedContinuationReceipt(receipt) {
-  return Boolean(receipt && typeof receipt === 'object'
-    && ISSUED_CONTINUATION_RECEIPTS.has(receipt));
-}
-
 function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
-  const issuedSha256 = receipt && typeof receipt === 'object'
-    ? ISSUED_CONTINUATION_RECEIPTS.get(receipt) : null;
-  if (!issuedSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
-      'candidate continuation receipt was not issued by this loaded R824 simulator module');
-  }
-  const expectedFields = new Set([
-    'candidateHandle',
-    'rootActionSha256',
-    'verifiedRootActionSha256',
-    'rootActionExecutionKey',
-    'rootActionExecutionEventSha256',
-    'rootCandidateSetIdentity',
-    'sourceWorldId',
-    'sourceWorldStateSha256',
-    'knownnessSha256',
-    'sourceWorldIdentity',
-    'beliefProviderIdentity',
-    'scenarioMaterializationIdentity',
-    'rootDecisionPointIdentity',
-    'rootDecisionPointSha256',
-    'opponentPolicyIdentity',
-    'simulatorIdentity',
-    'rolloutConfiguration',
-    'rolloutConfigurationSha256',
-    'utilityEvaluatorIdentity',
-    'trajectorySha256',
-    'trajectoryEventCount',
-    'terminalStateSha256',
-    'terminalOutcome',
-    'continuationDecisionPointIdentity',
-    'continuationCursor',
-    'continuationStateSha256',
-    'continuationObservationSha256',
-    'continuationObservation',
-    'continuationLegalCandidateSetSha256',
-    'continuationLegalCandidateCount',
-    'continuationPrefixEventCount',
-    'continuationPrefixSha256',
-    'featureCutoff',
-    'postDecisionOutcomeIncluded'
-  ]);
-  if (!isRecord(expected) || Object.keys(expected).some(key => !expectedFields.has(key))) {
-    throw new TypeError('continuation receipt expected bindings contain unsupported fields');
-  }
-  const payload = { ...receipt };
-  delete payload.receiptSha256;
-  if (receipt.receiptSha256 !== issuedSha256 || R173.hashJson(payload) !== issuedSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
-      'simulator-created continuation receipt failed its immutable content digest');
-  }
-  if (receipt.schema !== CONTINUATION_RECEIPT_SCHEMA) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_SCHEMA_UNSUPPORTED',
-      'simulator-created continuation receipt must use the full-verified-action-bound v3 schema');
-  }
-  validateCandidateTerminalOutcome(
-    receipt.terminalOutcome, receipt.rootDecisionPointIdentity, receipt.terminalStateSha256
-  );
-  const receiptRootActionSha256 = receipt.rootCandidate?.action
-    ? R173.hashJson(receipt.rootCandidate.action) : null;
-  if (receipt.rootCandidate?.actionSha256 !== receiptRootActionSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
-      'simulator-created continuation receipt root-action digest does not match its stored action');
-  }
-  let receiptVerifiedRootActionSha256 = null;
-  try {
-    if (isRecord(receipt.rootCandidate?.verifiedRootAction)
-        && R173.counterfactualActionExecutionKey(receipt.rootCandidate.verifiedRootAction)
-          === receipt.rootCandidate.executionKey) {
-      receiptVerifiedRootActionSha256 = R173.hashJson(receipt.rootCandidate.verifiedRootAction);
-    }
-  } catch (_error) {
-    receiptVerifiedRootActionSha256 = null;
-  }
-  if (!receiptVerifiedRootActionSha256
-      || receipt.rootCandidate?.verifiedRootActionSha256 !== receiptVerifiedRootActionSha256) {
-    throw continuationReceiptError('R824_CONTINUATION_RECEIPT_INTEGRITY_FAILURE',
-      'simulator-created continuation receipt original verified-action digest is invalid');
-  }
-  const actual = {
-    candidateHandle: receipt.rootCandidate?.candidateHandle,
-    rootActionSha256: receiptRootActionSha256,
-    verifiedRootActionSha256: receiptVerifiedRootActionSha256,
-    rootActionExecutionKey: receipt.rootCandidate?.executionKey,
-    rootActionExecutionEventSha256: receipt.rootCandidate?.executionEvent?.eventSha256,
-    rootCandidateSetIdentity: receipt.rootCandidateSetIdentity,
-    sourceWorldId: receipt.sourceWorldIdentity?.worldId,
-    sourceWorldStateSha256: receipt.sourceWorldIdentity?.worldStateSha256,
-    knownnessSha256: receipt.sourceWorldIdentity?.knownnessSha256,
-    sourceWorldIdentity: receipt.sourceWorldIdentity,
-    beliefProviderIdentity: receipt.sourceWorldIdentity?.beliefProviderIdentity,
-    scenarioMaterializationIdentity: receipt.sourceWorldIdentity?.scenarioMaterializationIdentity,
-    rootDecisionPointIdentity: receipt.rootDecisionPointIdentity,
-    rootDecisionPointSha256: R173.hashJson(receipt.rootDecisionPointIdentity),
-    opponentPolicyIdentity: receipt.opponentPolicyIdentity,
-    simulatorIdentity: receipt.simulatorIdentity,
-    rolloutConfiguration: receipt.rolloutConfiguration,
-    rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
-    utilityEvaluatorIdentity: receipt.utilityEvaluatorIdentity,
-    trajectorySha256: receipt.trajectorySha256,
-    trajectoryEventCount: receipt.trajectoryEventCount,
-    terminalStateSha256: receipt.terminalStateSha256,
-    terminalOutcome: receipt.terminalOutcome,
-    continuationDecisionPointIdentity: receipt.continuation?.decisionPointIdentity,
-    continuationCursor: receipt.continuation?.cursor,
-    continuationStateSha256: receipt.continuation?.stateSha256,
-    continuationObservationSha256: receipt.continuation?.observationSha256,
-    continuationObservation: receipt.continuation?.observation,
-    continuationLegalCandidateSetSha256: receipt.continuation?.legalCandidateSetSha256,
-    continuationLegalCandidateCount: receipt.continuation?.legalCandidateCount,
-    continuationPrefixEventCount: receipt.continuation?.prefixEventCount,
-    continuationPrefixSha256: receipt.continuation?.prefixSha256,
-    featureCutoff: receipt.continuation?.featureCutoff,
-    postDecisionOutcomeIncluded: receipt.continuation?.postDecisionOutcomeIncluded
-  };
-  for (const [key, value] of Object.entries(expected)) {
-    if (R173.hashJson(actual[key]) !== R173.hashJson(value)) {
-      throw continuationReceiptError('R824_CONTINUATION_RECEIPT_BINDING_MISMATCH',
-        'simulator-created continuation receipt does not match expected ' + key);
-    }
-  }
-  return receipt;
+  return ContinuationReceiptVerifier.validateSimulatorCreatedContinuationReceipt(receipt, expected);
 }
 
 function runOpponentPolicyEnsemble({
@@ -2109,7 +1989,8 @@ function runOpponentPolicyEnsemble({
   cellResultCacheMaxEntries = 32,
   cellResultCacheMaxBytes = 8388608,
   weights = {
-  }
+  },
+  reusePrevalidatedRootActionSet = false
 }
 = {
 }) {
@@ -2119,6 +2000,9 @@ function runOpponentPolicyEnsemble({
     throw new TypeError('opponentPolicies must contain at least two independently identified policies');
   }
   if (typeof legalActionsProvider !== 'function')throw new TypeError('legalActionsProvider is required');
+  if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
+    throw new TypeError('reusePrevalidatedRootActionSet must be a boolean caller opt-in');
+  }
   if (! Array.isArray(verifiedRootLegalActions) || verifiedRootLegalActions.length !== point.candidateCount) {
     throw new TypeError('verifiedRootLegalActions must be the exact nonempty independently verified current-viewer candidate set');
   }
@@ -2283,6 +2167,7 @@ function runOpponentPolicyEnsemble({
     maxCandidates,
     maxCells,
     maxTotalBranches,
+    reusePrevalidatedRootActionSet,
     weights
   };
   if (enableCellResultCache) {
@@ -2449,6 +2334,7 @@ function runOpponentPolicyEnsemble({
         maxPlies: horizonPlies,
         maxCandidates,
         maxTotalBranches: remainingBranchBudget,
+        reusePrevalidatedRootActionSet,
         weights
       });
       if (! Array.isArray(result.decisions) || result.decisions.length !== 1) {
@@ -2800,21 +2686,20 @@ function runOpponentPolicyEnsemble({
         ? cellCacheHits / (cellCacheHits + cellCacheMisses) : null
     };
   }
-  const evaluation = {
-    schema: EVALUATION_SCHEMA,
-    decisionPoint: point,
-    worldInventory: inventory,
-    coverage: {
-      expectedCellCount,
-      completedCellCount: worldCells.length,
-      missingCellKeys,
-      gridComplete: missingCellKeys.length === 0
-    },
-    continuationReceiptCoverage,
-    worldCells
-  };
   return {
-    evaluation,
+    evaluation: {
+      schema: EVALUATION_SCHEMA,
+      decisionPoint: point,
+      worldInventory: inventory,
+      coverage: {
+        expectedCellCount,
+        completedCellCount: worldCells.length,
+        missingCellKeys,
+        gridComplete: missingCellKeys.length === 0
+      },
+      continuationReceiptCoverage,
+      worldCells
+    },
     diagnostics: {
       simulatorIdentity,
       rolloutConfiguration,
@@ -2832,16 +2717,17 @@ module.exports = Object.freeze({
   EVALUATION_SCHEMA,
   SCHEDULE_CURSOR_SCHEMA,
   DECISION_POINT_SCHEMA,
-  ROOT_CANDIDATE_SET_BINDING_SCHEMA,
-  CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
-  runOpponentPolicyEnsembleWithCandidateSetBinding,
-  validateCandidateSetBindingEnvelope,
   createR376OpponentPolicyDescriptor,
   createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,
+  ROOT_CANDIDATE_SET_BINDING_SCHEMA,
+  ROOT_CANDIDATE_EXECUTION_IDENTITY_SCHEMA,
+  CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA,
+  runOpponentPolicyEnsembleWithCandidateSetBinding,
+  validateCandidateSetBindingEnvelope,
   CONTINUATION_RECEIPT_SCHEMA,
   CONTINUATION_TERMINAL_OUTCOME_SCHEMA,
-  isSimulatorCreatedContinuationReceipt,
+  isSimulatorCreatedContinuationReceipt: ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
   validateSimulatorCreatedContinuationReceipt
 });
