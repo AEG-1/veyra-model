@@ -2,11 +2,11 @@
 
 const { sha256Hex } = __require('src/core/sha256.js');
 
-const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v5';
+const FEATURE_SCHEMA = 'veyra.wpr.candidate_continuation_public_sequence_features.r419.v6';
 const FEATURE_PROVIDER_IDENTITY_SCHEMA =
   'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1';
 const FEATURE_PROVIDER_ID = 'veyra-candidate-continuation-public-sequence-features';
-const FEATURE_PROVIDER_VERSION = '5.0.0';
+const FEATURE_PROVIDER_VERSION = '6.0.0';
 const OBSERVATION_SCHEMA = 'veyra_decision_observation_v1';
 const FEATURE_CONTEXT_SCHEMA = 'veyra.wpr.candidate_continuation_feature_context.r419.v1';
 const CONTINUATION_POINT_SCHEMA = 'veyra.r824.simulated_continuation_decision_point.v1';
@@ -39,6 +39,11 @@ const SIDE_FEATURES = Object.freeze([
   'hp_fraction_mean', 'hp_fraction_min', 'hp_known_fraction',
   'shield_fraction_mean', 'shield_known_fraction',
   'resource_fraction_mean', 'resource_known_fraction',
+  'public_effect_count_mean_norm', 'public_effect_observed_unit_fraction',
+  'public_effect_stack_mean_norm', 'public_effect_stack_known_fraction',
+  'public_effect_turns_mean_norm', 'public_effect_turns_known_fraction',
+  'frostfire_remaining_over_max_hp_mean_norm', 'frostfire_positive_unit_fraction',
+  'frostfire_ratio_known_fraction',
   ...COUNTERS.flatMap(([name]) => [name + '_mean', name + '_known_fraction'])
 ]);
 
@@ -116,6 +121,8 @@ const FEATURE_CONFIG = Object.freeze({
     health: 'current_hp_divided_by_positive_max_hp',
     shield: 'current_shield_divided_by_positive_max_hp',
     resource: 'current_resource_divided_by_positive_resource_max',
+    publicEffects: 'generic nonempty public effect rows only; empty or missing arrays do not prove absence; stack and turn summaries use explicitly numeric per-row values clipped at ten',
+    frostfire: 'positive public remaining damage divided by positive max HP and clipped to one; zero or missing values do not prove absence',
     counters: 'mean_known_nonnegative_counter_clipped_to_five_then_divided_by_five',
     damageAndHeal: 'sum_of_last_eight_public_event_amounts_divided_by_actor_max_hp',
     sequenceDynamics: 'ordered_last_eight_action_events_with_linear_recency_weights_and_newer_minus_older_half_delta',
@@ -209,6 +216,84 @@ function summarizeRatio(units, numeratorField, denominatorField) {
   };
 }
 
+function summarizePublicEffects(units) {
+  const observedEffectCounts = [];
+  const effectStackValues = [];
+  const effectTurnValues = [];
+  let observedEffectUnitCount = 0;
+  let effectRowCount = 0;
+  let effectStackKnownCount = 0;
+  let effectTurnKnownCount = 0;
+  let frostfirePositiveUnitCount = 0;
+  const frostfireRatios = [];
+
+  for (let unitIndex = 0; unitIndex < units.length; unitIndex += 1) {
+    const publicState = units[unitIndex].public;
+    if (Object.prototype.hasOwnProperty.call(publicState, 'effects')) {
+      const effects = publicState.effects;
+      if (!Array.isArray(effects) || effects.length > 128) {
+        fail('units[].public.effects must be a bounded projected array when present');
+      }
+      if (effects.length > 0) {
+        observedEffectUnitCount += 1;
+        observedEffectCounts.push(clamp01(effects.length / 10));
+      }
+      for (let effectIndex = 0; effectIndex < effects.length; effectIndex += 1) {
+        const effect = effects[effectIndex];
+        const label = 'units[].public.effects[' + effectIndex + ']';
+        let stacks = null;
+        let turns = null;
+        effectRowCount += 1;
+        if (typeof effect === 'string') {
+          if (!effect.trim()) fail(label + ' must be a nonempty projected effect kind');
+        } else if (isRecord(effect)) {
+          const keys = Object.keys(effect);
+          if (keys.length === 0 || keys.some(key => !['kind', 'stacks', 'turns'].includes(key))) {
+            fail(label + ' contains fields outside the public effect projection');
+          }
+          if (Object.prototype.hasOwnProperty.call(effect, 'kind')
+              && (typeof effect.kind !== 'string' || !effect.kind.trim())) {
+            fail(label + '.kind must be a nonempty projected string when present');
+          }
+          stacks = optionalNonnegative(effect, 'stacks', label);
+          turns = optionalNonnegative(effect, 'turns', label);
+        } else {
+          fail(label + ' must be a string or projected public effect record');
+        }
+        if (stacks !== null) {
+          effectStackKnownCount += 1;
+          effectStackValues.push(clamp01(stacks / 10));
+        }
+        if (turns !== null) {
+          effectTurnKnownCount += 1;
+          effectTurnValues.push(clamp01(turns / 10));
+        }
+      }
+    }
+
+    const remaining = optionalNonnegative(publicState, 'frostfireRemaining', 'units[].public');
+    if (remaining !== null && remaining > 0) {
+      frostfirePositiveUnitCount += 1;
+      const maxHP = optionalNonnegative(publicState, 'maxHP', 'units[].public');
+      if (maxHP !== null && maxHP > 0) {
+        frostfireRatios.push(clamp01(remaining / maxHP));
+      }
+    }
+  }
+
+  return {
+    public_effect_count_mean_norm: mean(observedEffectCounts),
+    public_effect_observed_unit_fraction: units.length ? observedEffectUnitCount / units.length : 0,
+    public_effect_stack_mean_norm: mean(effectStackValues),
+    public_effect_stack_known_fraction: effectRowCount ? effectStackKnownCount / effectRowCount : 0,
+    public_effect_turns_mean_norm: mean(effectTurnValues),
+    public_effect_turns_known_fraction: effectRowCount ? effectTurnKnownCount / effectRowCount : 0,
+    frostfire_remaining_over_max_hp_mean_norm: mean(frostfireRatios),
+    frostfire_positive_unit_fraction: units.length ? frostfirePositiveUnitCount / units.length : 0,
+    frostfire_ratio_known_fraction: units.length ? frostfireRatios.length / units.length : 0
+  };
+}
+
 function summarizeSide(units) {
   const alive = units.filter(unit => typeof unit.public.alive === 'boolean');
   const health = [];
@@ -221,6 +306,7 @@ function summarizeSide(units) {
   }
   const shield = summarizeRatio(units, 'shield', 'maxHP');
   const resource = summarizeRatio(units, 'resource', 'resourceMax');
+  const publicEffects = summarizePublicEffects(units);
   const result = {
     alive_fraction: alive.length ? alive.filter(unit => unit.public.alive).length / alive.length : 0,
     alive_known_fraction: units.length ? alive.length / units.length : 0,
@@ -230,7 +316,8 @@ function summarizeSide(units) {
     shield_fraction_mean: shield.value,
     shield_known_fraction: shield.knownFraction,
     resource_fraction_mean: resource.value,
-    resource_known_fraction: resource.knownFraction
+    resource_known_fraction: resource.knownFraction,
+    ...publicEffects
   };
   for (const [name, field] of COUNTERS) {
     const summary = summarizeOptionalUnits(units, field, value => Math.min(5, value) / 5);
