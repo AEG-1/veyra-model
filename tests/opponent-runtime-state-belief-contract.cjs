@@ -9,6 +9,7 @@ const path = require('node:path');
 const { extractLiveCombatStatObservationsResearch246 } =
   require('../runtime/adapters/live_combat_stat_observation.js');
 const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const CaptureTurnCycleObserver = require('../research/capture/capture_turn_cycle_observer.js');
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   BELIEF_SCHEMA,
@@ -1560,6 +1561,60 @@ function makeHistoricalManifestLedger({
       }
     ]
   };
+}
+
+{
+  const actualCaptureManifest = {
+    s: 'matches',
+    d: {
+      matchId: '7001',
+      firstSeen: 1730000000123,
+      sessionId: 'synthetic-r247-r439-session',
+      mode: 'pvp',
+      mySide: 'ally',
+      myKey: 'ally:1',
+      roster: {
+        'ally:1': {
+          side: 'ally', slot: 1, name: 'Controlled', cls: 'Warrior', raw: {},
+          loadout: { atkBase: 100, eqAtk: 20, petAtk: 2, defBase: 100, eqDef: 20, petDef: 2, critChance: 0.1 }
+        },
+        'enemy:1': {
+          side: 'enemy', slot: 1, name: 'Historical enemy one', cls: 'Mage', raw: {},
+          loadout: { atkBase: 125, eqAtk: 24, petAtk: 0, defBase: 90, eqDef: 12, petDef: 6, critChance: 0.25 }
+        },
+        'enemy:2': {
+          side: 'enemy', slot: 2, name: 'Historical enemy two', cls: 'Ranger', raw: {},
+          loadout: { atkBase: 80, eqAtk: 10, petAtk: 5, defBase: 110, eqDef: 18, petDef: 2, critChance: 0 }
+        }
+      }
+    },
+    _source: { archiveMember: 'synthetic/matches.ndjson' }
+  };
+  const actualCapture = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(
+    [actualCaptureManifest],
+    { archiveSha256: 'd'.repeat(64) }
+  );
+  assert.equal(actualCapture.turnCycleLedger.schema, 'veyra.capture_turn_cycle_ledger.r439.v1');
+  assert.equal(actualCapture.turnCycleLedger.matchId, '7001');
+  assert.equal(actualCapture.turnCycleLedger.roster.length, 3);
+  assert.equal(actualCapture.turnCycleLedger.roster.find(row => row.unitKey === 'enemy:1')
+    .manifestLoadoutEvidence.provenance.observerContext.perspectiveStatus,
+  'manifest_observer_mapping_present');
+  const actualBelief = makeBelief(payload(), {
+    historicalManifestLoadoutLedger: actualCapture.turnCycleLedger
+  });
+  assert.equal(actualBelief.historicalManifestLoadoutJoin.status,
+    'joined_by_manifest_observer_and_exact_structural_actor_identity');
+  assert.equal(actualBelief.coverage.historicalManifestLoadoutOpponentCount, 2);
+  const actualEnemy = actualBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.fields.attackCoreBase.value, 125);
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.fields.petAttackBase.value, 0);
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.fields.petAttackBase.knownness,
+    'historical_numeric_zero');
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.currentProfilePromotion,
+    'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction');
+  assert.equal(actualEnemy.latentAlternatives.some(row =>
+    row.kind === 'historical_manifest_loadout_context'), true);
 }
 
 {
