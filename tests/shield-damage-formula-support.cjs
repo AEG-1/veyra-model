@@ -883,6 +883,174 @@ async function main() {
     }), before, 'Runic skill co-grant must reject before any owner mutation');
   }
 
+
+  // Own data descriptors are not enough if later decisions read the original
+  // Proxy through its get trap. Every shared shield preflight/grant path must
+  // decide from the detached snapshot and use the original only for writes.
+  {
+    const protectedReads = new Set([
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+      'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+    ]);
+    const wrap = target => {
+      let getTrapExecutions = 0;
+      const proxy = new Proxy(target, {
+        get(inner, property, receiver) {
+          if (protectedReads.has(property)) {
+            getTrapExecutions += 1;
+            throw new Error('unexpected post-snapshot shield read: ' + String(property));
+          }
+          return Reflect.get(inner, property, receiver);
+        },
+        getOwnPropertyDescriptor(inner, property) {
+          return Reflect.getOwnPropertyDescriptor(inner, property);
+        },
+        set(inner, property, value) {
+          return Reflect.set(inner, property, value);
+        }
+      });
+      return { proxy, getTrapExecutions: () => getTrapExecutions };
+    };
+    const cases = [
+      {
+        label: 'Divine Barrier direct grant',
+        className: 'Saint',
+        grant(proxy, id) {
+          return api.effects.applyDivineBarrierShield(proxy, 100, { applierId: id });
+        },
+        expectedAmount: 20,
+        layerKey: 'divineBarrierLayer'
+      },
+      {
+        label: 'Runic Momentum direct grant',
+        className: 'Magic Knight',
+        grant(proxy, id) {
+          return api.effects.applyRunicMomentumShield(proxy, 100, {
+            applierId: id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        },
+        expectedAmount: 30,
+        layerKey: 'runicMomentumLayer'
+      },
+      {
+        label: 'Runebound Slash direct grant',
+        className: 'Magic Knight',
+        grant(proxy, id) {
+          return api.effects.applyRuneboundSlashShield(proxy, 100, {
+            applierId: id, connectedHit: true
+          });
+        },
+        expectedAmount: 25,
+        layerKey: 'runeboundSlashLayer'
+      },
+      {
+        label: 'Runic skill co-grant direct grant',
+        className: 'Magic Knight',
+        grant(proxy, id) {
+          return api.effects.applyRunicSkillShieldCoGrantBundle(proxy, 100, {
+            skillName: 'Eclipse Sever', applierId: id,
+            fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        },
+        expectedAmount: 60,
+        layerKey: 'coGrantShieldBundle'
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('proxy-snapshot-' + row.label, {
+        className: row.className, hp: 100, maxHP: 100, shield: 0
+      });
+      const ownerId = owner.id;
+      const wrapped = wrap(owner);
+      const result = row.grant(wrapped.proxy, ownerId);
+      assert.equal(wrapped.getTrapExecutions(), 0,
+        row.label + ' must not re-read source ledgers/aggregate through the original Proxy after descriptor capture');
+      assert.equal(owner.shield, row.expectedAmount,
+        row.label + ' must commit only the expected aggregate shield amount');
+      assert.ok(owner[row.layerKey], row.label + ' must commit its own source layer');
+      assert.equal(result.shieldAdded, row.expectedAmount);
+    }
+  }
+
+  // Divine Barrier readiness is also a read-only snapshot consumer.
+  {
+    const owner = makeCombatant('proxy-divine-readiness', {
+      className: 'Saint', hp: 100, maxHP: 100, shield: 0
+    });
+    const protectedReads = new Set([
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+      'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+    ]);
+    let getTrapExecutions = 0;
+    const proxy = new Proxy(owner, {
+      get(target, property, receiver) {
+        if (protectedReads.has(property)) {
+          getTrapExecutions += 1;
+          throw new Error('unexpected readiness get trap: ' + String(property));
+        }
+        return Reflect.get(target, property, receiver);
+      },
+      getOwnPropertyDescriptor(target, property) {
+        return Reflect.getOwnPropertyDescriptor(target, property);
+      }
+    });
+    assert.equal(api.effects.assertDivineBarrierGrantReady(proxy), true);
+    assert.equal(getTrapExecutions, 0,
+      'Divine Barrier direct readiness must use its descriptor snapshot without Proxy get reads');
+    assert.equal(owner.shield, 0);
+  }
+
+  // The team batch API preflights a Proxy recipient and commits only after every
+  // recipient has been validated against its own detached source snapshot.
+  {
+    const owner = makeCombatant('proxy-batch-actor', {
+      className: 'Saint', side: 'ally', hp: 100, maxHP: 100, shield: 0
+    });
+    const recipients = [owner];
+    for (let index = 1; index < 5; index += 1) {
+      recipients.push(makeCombatant('proxy-batch-ally-' + index, {
+        className: 'Paladin', side: 'ally', hp: 100, maxHP: 100, shield: 0
+      }));
+    }
+    const target = recipients[1];
+    let getTrapExecutions = 0;
+    const protectedReads = new Set([
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+      'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+    ]);
+    const proxy = new Proxy(target, {
+      get(inner, property, receiver) {
+        if (protectedReads.has(property)) {
+          getTrapExecutions += 1;
+          throw new Error('unexpected batch preflight get trap: ' + String(property));
+        }
+        return Reflect.get(inner, property, receiver);
+      },
+      getOwnPropertyDescriptor(inner, property) {
+        return Reflect.getOwnPropertyDescriptor(inner, property);
+      },
+      set(inner, property, value) {
+        return Reflect.set(inner, property, value);
+      }
+    });
+    recipients[1] = proxy;
+    const result = api.effects.applyDivineBarrierShieldToRecipients(recipients, 100, {
+      applier: owner, minimumOne: false, zeroDamageBlocked: false
+    });
+    assert.equal(getTrapExecutions, 0,
+      'batch readiness must not read the Proxy recipient after its descriptor snapshot');
+    assert.equal(owner.shield, 20);
+    assert.equal(target.shield, 20);
+    assert.equal(target.divineBarrierLayer.remaining, 20);
+    assert.equal(result.recipients[1].recipientId, 'proxy-batch-ally-1');
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
