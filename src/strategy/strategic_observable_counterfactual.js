@@ -484,20 +484,22 @@ function applyHypothesisStatePatch(initialState, patch, groupId, optionId) {
   if (units.length !== 1) {
     throw new RangeError(`hypothesis ${groupId}/${optionId} references a missing or duplicate context unit`);
   }
-  if (patch.path[0] === 'burnTurns' || patch.path[0] === 'burnDamagePenaltyActive'
-      || patch.path[0] === 'burnActionPending') {
-    const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
-    if (patch.path.length === expectedPath.length
-        && expectedPath.every((field, index) => patch.path[index] === field)
+  const burnStateFields = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
+  if (patch.path.some(field => burnStateFields.includes(field))) {
+    if (patch.path.length === burnStateFields.length
+        && burnStateFields.every((field, index) => patch.path[index] === field)
         && patch.op === 'set') {
       applyBurnStateTuplePatch(units[0], patch, groupId, optionId);
       return;
     }
     throw new TypeError(`hypothesis ${groupId}/${optionId} may only set the Burn clock and both penalty latches together`);
   }
-  if (patch.path.length === 1 && patch.path[0] === 'frostfireEffects') {
-    applyFrostfireStatePatch(units[0], patch, groupId, optionId);
-    return;
+  if (patch.path.includes('frostfireEffects')) {
+    if (patch.path.length === 1 && patch.path[0] === 'frostfireEffects' && patch.op === 'set') {
+      applyFrostfireStatePatch(units[0], patch, groupId, optionId);
+      return;
+    }
+    throw new TypeError(`hypothesis ${groupId}/${optionId} may only set the complete top-level Frostfire effect record`);
   }
   if (patch.path[0] === 'bleedStacks' || patch.path[0] === 'bleedTurns') {
     if (patch.path[0] === 'bleedStacks' && patch.path.length === 2
