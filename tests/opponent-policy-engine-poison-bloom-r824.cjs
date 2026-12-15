@@ -412,6 +412,9 @@ for (const comparison of capturedComparisons) {
       const actorActions = events.filter(event =>
         event.type === 'attack_action' && event.actorId === enemyId
       );
+      const ownerEnds = events.filter(event =>
+        event.type === 'owner_turn_end' && event.actorId === enemyId
+      );
       assert.ok(poisonOwnerStarts.length >= 2 && poisonOwnerStarts.length <= 3,
         enemyId + ' must receive repeated recipient-owned Poison ticks until its death');
       assert.equal(ownerEnds.length, actorActions.length,
