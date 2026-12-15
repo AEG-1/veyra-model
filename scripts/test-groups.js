@@ -11,6 +11,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/cost-resource-formula-support.cjs',
     'tests/engine-resource-transition-own-data-contract.cjs',
     'tests/native-turn-counter-own-data-contract.cjs',
+    'tests/native-turn-support-shield-transaction-contract.cjs',
     'tests/bleed-counter-own-data-contract.cjs',
     'tests/burn-counter-own-data-contract.cjs',
     'tests/miracle-thread-owner-turn-counter-contract.cjs',
@@ -28,6 +29,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/status-proc-duration-preflight.cjs',
     'tests/unknown-trigger-proc-no-sampling.cjs',
     'tests/witch-hunt-mark-own-data-contract.cjs',
+    'tests/witch-hunt-native-owner-flag-descriptor-contract.cjs',
+    'tests/witch-hunt-live-source-noninference-contract.cjs',
     'tests/timed-curse-safe-integer-duration.cjs',
     'tests/timed-modifier-safe-integer-consumption.cjs',
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
@@ -110,6 +113,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-ensemble-r824.cjs',
     'tests/opponent-policy-engine-multiturn-r824.cjs',
     'tests/opponent-policy-engine-revive-response-r824.cjs',
+    'tests/opponent-policy-engine-poison-bloom-r824.cjs',
     'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
@@ -122,7 +126,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/plan07-model-selection-readiness-r494.cjs'
   ]),
   'historical-data': Object.freeze([
-    'tests/raw-event-actor-target-skill-crosswalk.cjs'
+    'tests/raw-event-actor-target-skill-crosswalk.cjs',
+    'tests/capture-manifest-loadout-evidence-r247-r439.cjs'
   ]),
   'repository-build-integrity': Object.freeze([
     'tests/repository-structure-audit.cjs',
