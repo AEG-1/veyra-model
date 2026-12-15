@@ -391,6 +391,14 @@ const r383AllStunnedInput = makeR382Input({
 });
 assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383AllStunnedInput), 'candidate:0',
   'R383 must fall back to the existing legal candidate set rather than return no action when all targets are known stunned');
+const r383TauntPriorityInput = makeR382Input({
+  targetRows: [
+    { id: 'r383-taunt-stunned', position: 1, hp: 100, maxHP: 100, stunTurns: 3, tauntTurnsRemaining: 2 },
+    { id: 'r383-clear', position: 2, hp: 80, maxHP: 100, stunTurns: 0 }
+  ]
+});
+assert.equal(r383AvoidanceDescriptor.createPolicy().selectAction(r383TauntPriorityInput), 'candidate:0',
+  'R383 must preserve the configured taunt-target preference when its preferred target subset is entirely known stunned');
 assert.throws(() => Ensemble.createR383StunAvoidancePolicyDescriptor({
   id: 'r824-r383-disabled',
   configuration: { stunAvoidanceTargetPreference: false }
