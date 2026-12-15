@@ -119,7 +119,7 @@ function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
   const stacks = descriptors.bleedStacks.value;
   const turns = descriptors.bleedTurns.value;
   if (!Number.isSafeInteger(stacks) || stacks < 0 || stacks > 3
-      || !Number.isSafeInteger(turns) || turns < 0
+      || !Number.isSafeInteger(turns) || turns < 0 || turns > 20
       || !((stacks === 0 && turns === 0) || (stacks > 0 && turns > 0))) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} has an incoherent Bleed state pair`);
   }
@@ -195,7 +195,7 @@ function applyBurnStateTuplePatch(unit, patch, groupId, optionId) {
   const turns = valueDescriptors.burnTurns.value;
   const penaltyActive = valueDescriptors.burnDamagePenaltyActive.value;
   const actionPending = valueDescriptors.burnActionPending.value;
-  if (!Number.isSafeInteger(turns) || turns < 0 || turns > 20
+  if (!Number.isSafeInteger(turns) || turns < 0
       || typeof penaltyActive !== 'boolean' || typeof actionPending !== 'boolean'
       || (turns === 0 && (penaltyActive || actionPending))
       || (actionPending && (turns !== 1 || penaltyActive !== true))) {
