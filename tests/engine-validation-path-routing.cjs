@@ -33,6 +33,7 @@ const maintainedInputs = [
   'SHA256SUMS_SOURCE.txt',
   'Veyra_Headless_Automator_R508.cjs',
   'work/CURRENT_ENGINE.json',
+  'config/engine-module-inventory.json',
   '.github/workflows/engine-validation.yml'
 ];
 for (const filePath of maintainedInputs) {
