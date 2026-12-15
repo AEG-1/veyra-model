@@ -1644,19 +1644,17 @@ function snapshotRuntimeSkillInventoryNames(value) {
       'runtimeSkillInventoryProvider.skillNames must be an array');
   }
 
-  let prototype;
   let lengthDescriptor;
   try {
-    prototype = Object.getPrototypeOf(value);
-    // Bound the declared length before Reflect.ownKeys materializes the key
-    // list. Ordinary over-limit arrays can then be rejected in constant space
-    // instead of allocating one key per supplied skill before the limit check.
+    // Read and bound the own length descriptor before prototype/key reflection.
+    // Over-limit arrays can be rejected without invoking either remaining
+    // caller-controlled Proxy reflection trap or materializing a key list.
     lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
   } catch (_error) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
-      'runtimeSkillInventoryProvider.skillNames descriptors must be inspectable');
+      'runtimeSkillInventoryProvider.skillNames length must be inspectable');
   }
-  if (prototype !== Array.prototype || !lengthDescriptor
+  if (!lengthDescriptor
       || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
       || !Number.isSafeInteger(lengthDescriptor.value)
       || lengthDescriptor.value < 0
@@ -1667,7 +1665,19 @@ function snapshotRuntimeSkillInventoryNames(value) {
   }
 
   const length = lengthDescriptor.value;
+  let prototype;
   let keys;
+  try {
+    prototype = Object.getPrototypeOf(value);
+    keys = Reflect.ownKeys(value);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames prototype and keys must be inspectable');
+  }
+  if (prototype !== Array.prototype) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+      'runtimeSkillInventoryProvider.skillNames must be an ordinary dense array');
+  }
   try {
     keys = Reflect.ownKeys(value);
   } catch (_error) {
