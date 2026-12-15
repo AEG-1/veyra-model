@@ -2016,10 +2016,17 @@ function runOpponentPolicyEnsemble({
     }
     return deepFreeze(snapshot);
   });
+  if (R173.hashJson(verifiedRootActions) !== point.candidateSetSha256) {
+    const error = new Error('decision-point candidate digest does not match the exact ordered verified root action objects');
+    error.code = 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH';
+    throw error;
+  }
   const verifiedCandidateKeys = verifiedRootActions.map(action =>
     R173.counterfactualActionExecutionKey(action));
   if (new Set(verifiedCandidateKeys).size !== verifiedCandidateKeys.length) {
-    throw new TypeError('verifiedRootLegalActions contains duplicate execution-equivalent candidates');
+    const error = new Error('verifiedRootLegalActions contains duplicate execution-equivalent candidates');
+    error.code = 'R824_ROOT_CANDIDATE_SET_DUPLICATE';
+    throw error;
   }
   const legalProvider = validateIdentity(legalActionProviderIdentity,
   ['id',
@@ -2523,7 +2530,12 @@ function runOpponentPolicyEnsemble({
         ...(enableCellResultCache ? { cacheStatus: cellCacheStatus } : {})
       });
     } catch (error) {
-      if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH' || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH' || error?.code === 'R824_POLICY_IDENTITY_MISMATCH')throw error;
+      if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH'
+          || error?.code === 'R824_ROOT_CANDIDATE_SET_DUPLICATE'
+          || error?.code === 'R824_ROOT_ACTOR_MISMATCH'
+          || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH'
+          || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH'
+          || error?.code === 'R824_POLICY_IDENTITY_MISMATCH') throw error;
       const durationMs = Date.now() - cellStartedAt;
       attemptedCellLatenciesMs.push(durationMs);
       diagnostics.push({
