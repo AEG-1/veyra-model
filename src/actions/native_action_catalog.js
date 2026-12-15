@@ -167,6 +167,71 @@ function inspectInheritedDataDescriptor(value, field) {
   return { status: 'absent' };
 }
 
+/**
+ * Snapshot action-envelope evidence without evaluating accessor-backed fields.
+ * Evidence is descriptive metadata, not permission to execute caller getters.
+ * Heal's source-evidence marker must be an own, nonempty string before its
+ * effect outcome can be treated as complete.
+ */
+function snapshotActionEnvelopeEvidence(envelope) {
+  const empty = status => ({
+    value: {},
+    healMultiplierStatus: status,
+    healMultiplier: null
+  });
+  let evidenceDescriptor;
+  try {
+    evidenceDescriptor = Object.getOwnPropertyDescriptor(envelope, 'evidence');
+  } catch (_reflectionError) {
+    return empty('reflection_failure');
+  }
+  if (!evidenceDescriptor) return empty('missing');
+  if (!Object.prototype.hasOwnProperty.call(evidenceDescriptor, 'value')) {
+    return empty('non_data');
+  }
+  const source = evidenceDescriptor.value;
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return empty('malformed');
+
+  const value = {};
+  let keys;
+  try {
+    keys = Reflect.ownKeys(source);
+  } catch (_reflectionError) {
+    return empty('reflection_failure');
+  }
+  for (const key of keys) {
+    if (typeof key !== 'string') continue;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(source, key);
+    } catch (_reflectionError) {
+      continue;
+    }
+    if (!descriptor || !descriptor.enumerable
+        || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) continue;
+    const fieldValue = descriptor.value;
+    if (fieldValue === null || ['string', 'number', 'boolean'].includes(typeof fieldValue)) {
+      value[key] = fieldValue;
+    }
+  }
+
+  let healDescriptor;
+  try {
+    healDescriptor = Object.getOwnPropertyDescriptor(source, 'healMultiplier');
+  } catch (_reflectionError) {
+    return { value, healMultiplierStatus: 'reflection_failure', healMultiplier: null };
+  }
+  if (!healDescriptor) return { value, healMultiplierStatus: 'missing', healMultiplier: null };
+  if (!Object.prototype.hasOwnProperty.call(healDescriptor, 'value')) {
+    return { value, healMultiplierStatus: 'non_data', healMultiplier: null };
+  }
+  if (typeof healDescriptor.value !== 'string' || !healDescriptor.value.trim()) {
+    return { value, healMultiplierStatus: 'blank_or_malformed', healMultiplier: null };
+  }
+  value.healMultiplier = healDescriptor.value;
+  return { value, healMultiplierStatus: 'valid', healMultiplier: healDescriptor.value };
+}
+
 // A prior Revive shield clock is an optional native-state observation. Read
 // only own/inherited descriptors: never invoke a getter or Proxy has trap.
 // Missing remains unobserved and is not synthesized as zero.
@@ -2170,6 +2235,7 @@ function createNativeLegalActionProvider({
       const envelopeRejections = [];
       const envelopeCallbackBindings = [];
       let unresolvedActionEnvelope = false;
+      let healOutcomeState = null;
       for (const spec of validatedSpecs) {
         const targetSignature = JSON.stringify([spec.targetId, spec.targetIds, spec.targetCount ?? null,
           skillName === 'Aegis Intervention' ? spec.targetMetadata?.aegisRecipientIds || null : null]);
@@ -2259,30 +2325,75 @@ function createNativeLegalActionProvider({
           continue;
         }
 
+        const envelopeEvidenceSnapshot = snapshotActionEnvelopeEvidence(envelope);
         if (skillName === 'Heal') {
           const unresolvedInputs = [];
           if (!(typeof envelope.healMultiplier === 'number' && Number.isFinite(envelope.healMultiplier)
               && envelope.healMultiplier > 0)) unresolvedInputs.push('healMultiplier');
           if (envelope.healMultiplierComplete !== true) unresolvedInputs.push('healMultiplierComplete');
           if (envelope.healMultiplierStage !== 'pre_poison') unresolvedInputs.push('healMultiplierStage');
-          if (unresolvedInputs.length) {
-            const rejection = {
-              targetId: spec.targetId == null ? null : String(spec.targetId),
-              targetIds: spec.targetIds.map(String),
-              targetCount: spec.targetCount ?? null,
+          if (envelopeEvidenceSnapshot.healMultiplierStatus !== 'valid') {
+            unresolvedInputs.push('healMultiplierSourceEvidence');
+          }
+
+          if (envelope.outcomeStatus === 'unresolved') {
+            const outcomeInputs = envelope.outcomeUnresolvedInputs;
+            const allowedOutcomeInputs = new Set([
+              'eventTimeHealMultiplier',
+              'healMultiplierCompleteness',
+              'healMultiplierSourceEvidence',
+              'healMultiplierStagePrePoison'
+            ]);
+            if (envelope.outcomeReasonCode !== 'heal_multiplier_incomplete'
+                || !Array.isArray(outcomeInputs) || outcomeInputs.length === 0
+                || outcomeInputs.some(value => typeof value !== 'string' || !allowedOutcomeInputs.has(value))
+                || new Set(outcomeInputs).size !== outcomeInputs.length
+                || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()
+                || unresolvedInputs.length === 0) {
+              fail('STRATEGY_HEAL_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
+                'Heal outcome-unresolved metadata must identify the exact missing pre-Poison multiplier inputs');
+            }
+            const normalizedInputs = outcomeInputs.slice().sort();
+            const outcomeRecord = {
+              status: 'unresolved',
               reasonCode: 'heal_multiplier_incomplete',
-              unresolvedInputs,
-              evidence: typeof envelope.evidence?.healMultiplier === 'string' && envelope.evidence.healMultiplier.trim()
-                ? envelope.evidence.healMultiplier
-                : 'actionEnvelopeProvider did not supply the complete event-time state-derived pre_poison Heal multiplier'
+              unresolvedInputs: normalizedInputs,
+              evidence: envelope.outcomeEvidence
             };
-            envelopeRejections.push(rejection);
-            unresolvedActionEnvelope = true;
-            // Heal is target-partitioned across every living same-side unit.
-            // A partial Heal set would silently make a subset of allies the
-            // only selectable recipients, so quarantine the entire Heal skill
-            // while preserving independently generated sibling actions.
-            break;
+            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(outcomeRecord)) {
+              fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
+                'every target in one Heal action set must carry the same actor-bound outcome completeness state');
+            }
+            healOutcomeState = outcomeRecord;
+          } else {
+            if (envelope.outcomeStatus != null || envelope.outcomeReasonCode != null
+                || envelope.outcomeUnresolvedInputs != null || envelope.outcomeEvidence != null) {
+              fail('STRATEGY_HEAL_OUTCOME_STATUS_INVALID',
+                'Heal outcome metadata must use the exact unresolved status schema or be absent for a fully resolved envelope');
+            }
+            const completeOutcomeState = { status: 'complete' };
+            if (healOutcomeState && JSON.stringify(healOutcomeState) !== JSON.stringify(completeOutcomeState)) {
+              fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
+                'every target in one Heal action set must carry the same actor-bound outcome completeness state');
+            }
+            healOutcomeState = completeOutcomeState;
+            if (unresolvedInputs.length) {
+              const rejection = {
+                targetId: spec.targetId == null ? null : String(spec.targetId),
+                targetIds: spec.targetIds.map(String),
+                targetCount: spec.targetCount ?? null,
+                reasonCode: 'heal_multiplier_incomplete',
+                unresolvedInputs,
+                evidence: envelopeEvidenceSnapshot.healMultiplierStatus === 'valid'
+                  ? envelopeEvidenceSnapshot.healMultiplier
+                  : 'actionEnvelopeProvider did not supply the complete event-time state-derived pre_poison Heal multiplier'
+              };
+              envelopeRejections.push(rejection);
+              unresolvedActionEnvelope = true;
+              // Legacy/custom envelope providers that do not separate outcome
+              // and legality retain the former fail-closed behavior.
+              break;
+            }
           }
         }
         if (skillName === 'Sanctified Breach') {
@@ -2294,9 +2405,10 @@ function createNativeLegalActionProvider({
           }
         }
 
-        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig']);
+        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'evidence']);
         const extra = {};
         for (const [key, value] of Object.entries(envelope)) if (!reserved.has(key)) extra[key] = structuredClone(value);
+        extra.evidence = envelopeEvidenceSnapshot.value;
         const action = {
           ...extra,
           actorId: actor.id,
@@ -2316,9 +2428,9 @@ function createNativeLegalActionProvider({
             availabilityGates: structuredClone(availability.gates),
             targets: spec.targetEvidence,
             targetCoverage: structuredClone(targetCoverage),
-            turnBonus: envelope.evidence.turnBonus,
-            resourceTransition: envelope.evidence.resourceTransition,
-            tokenTransition: envelope.evidence.tokenTransition,
+            turnBonus: envelopeEvidenceSnapshot.value.turnBonus,
+            resourceTransition: envelopeEvidenceSnapshot.value.resourceTransition,
+            tokenTransition: envelopeEvidenceSnapshot.value.tokenTransition,
             catalogSkill: 'data/skill_book.json',
             ...(currentViewerSkillDescriptor ? { currentViewerSkillDescriptor: {
               source: currentViewerSkillDescriptor.source, identity: structuredClone(currentViewerSkillDescriptor.identity),
@@ -2328,6 +2440,7 @@ function createNativeLegalActionProvider({
             tokenCost: { source: 'data/skill_book.json', authority: 'canonical_fixed_game_rule',
               historicalCaptureDiagnostics: skill.costEvidence ? { observations: skill.costEvidence.observations ?? null, baseCost: skill.costEvidence.baseCost ?? null, effectiveCost: skill.costEvidence.effectiveCost ?? null } : null,
               readiness: structuredClone(tokenReadiness) },
+            ...(healOutcomeState?.status === 'unresolved' ? { outcome: structuredClone(healOutcomeState) } : {}),
             ...(runtimeInventory.evidence ? { runtimeSkillInventory: structuredClone(runtimeInventory.evidence) } : {}),
             ...(runtimeInventory.sourceBinding ? {
               runtimeSkillInventoryDecisionBinding: structuredClone(runtimeInventory.sourceBinding)
@@ -2381,19 +2494,40 @@ function createNativeLegalActionProvider({
         continue;
       }
       const generatedCount = legal.length - actionStartIndex;
+      const unresolvedHealOutcome = healOutcomeState?.status === 'unresolved'
+        ? healOutcomeState : null;
+      if (unresolvedHealOutcome && generatedCount !== validatedSpecs.length) {
+        fail('STRATEGY_HEAL_OUTCOME_CANDIDATE_SET_PARTIAL',
+          'an outcome-unresolved Heal action set must retain every independently validated eligible target');
+      }
+      const outcomeUnresolved = unresolvedHealOutcome !== null;
       const disposition = {
         skillName, kind: skill.kind,
-        status: generatedCount === 0 ? 'excluded'
-          : generatedCount === validatedSpecs.length ? 'legal_candidates' : 'partial_candidates',
-        reasonCode: generatedCount === 0
-          ? (validatedSpecs.length === 0 ? 'no_target_candidates' : 'no_affordable_action_envelopes')
-          : generatedCount === validatedSpecs.length ? null : 'partial_action_candidate_set',
-        reason: generatedCount === 0
-          ? (validatedSpecs.length === 0 ? 'the exhaustive target provider returned no candidates' : 'no target candidate passed the action envelope')
-          : generatedCount === validatedSpecs.length ? 'all declared target candidates produced native legal actions'
-            : 'only a strict subset of declared target candidates produced native legal actions',
+        status: outcomeUnresolved && generatedCount === validatedSpecs.length ? 'legal_candidates_outcome_unresolved'
+          : generatedCount === 0 ? 'excluded'
+            : generatedCount === validatedSpecs.length ? 'legal_candidates' : 'partial_candidates',
+        reasonCode: outcomeUnresolved ? 'heal_multiplier_incomplete'
+          : generatedCount === 0
+            ? (validatedSpecs.length === 0 ? 'no_target_candidates' : 'no_affordable_action_envelopes')
+            : generatedCount === validatedSpecs.length ? null : 'partial_action_candidate_set',
+        reason: outcomeUnresolved
+          ? 'every target has an independently validated legal Heal candidate; its HP outcome is unrankable until the source-backed pre-Poison multiplier is available'
+          : generatedCount === 0
+            ? (validatedSpecs.length === 0 ? 'the exhaustive target provider returned no candidates' : 'no target candidate passed the action envelope')
+            : generatedCount === validatedSpecs.length ? 'all declared target candidates produced native legal actions'
+              : 'only a strict subset of declared target candidates produced native legal actions',
         legalActionCount: generatedCount,
         targetCandidateCount: validatedSpecs.length,
+        ...(outcomeUnresolved ? {
+          outcomeStatus: 'unresolved',
+          outcomeReasonCode: unresolvedHealOutcome.reasonCode,
+          outcomeUnresolvedInputs: unresolvedHealOutcome.unresolvedInputs.slice(),
+          outcomeEvidence: unresolvedHealOutcome.evidence,
+          evidence: {
+            targetSetEvidence: targetSet.evidence,
+            policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_multiplier_is_source_backed'
+          }
+        } : {}),
         targetSetEvidence: targetSet.evidence,
         targetCoverage: structuredClone(targetCoverage),
         ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
@@ -2502,7 +2636,13 @@ function createNativeLegalActionProvider({
           ...(action.targetId != null ? { targetId: String(action.targetId) } : {}),
           ...(targetIds ? { targetIds } : {}),
           ...(typeof action.mode === 'string' ? { mode: action.mode } : {}),
-          ...(typeof action.variant === 'string' ? { variant: action.variant } : {})
+          ...(typeof action.variant === 'string' ? { variant: action.variant } : {}),
+          ...(action.outcomeStatus === 'unresolved' ? {
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: typeof action.outcomeReasonCode === 'string' ? action.outcomeReasonCode : null,
+            outcomeUnresolvedInputs: Array.isArray(action.outcomeUnresolvedInputs)
+              ? action.outcomeUnresolvedInputs.slice() : []
+          } : {})
         };
         if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
         return projected;
