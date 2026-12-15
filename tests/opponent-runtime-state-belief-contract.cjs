@@ -614,6 +614,13 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.status,
     'not_supplied_to_belief_provider');
   assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+  const missingSkillFeatures = projectOpponentRuntimeStateFeatures(missingSkillBelief);
+  assert.ok(missingSkillFeatures.features.some(row => row.actorRef === 'ally:1'
+    && row.field === 'private_unobserved_dimension.skills.inventory'
+    && row.value === null
+    && row.knownness === 'not_exposed_in_current_source_contract'
+    && row.decisionEligible === false),
+  'an unavailable controlled-actor inventory must remain an explicit private unknown feature');
 
   // A caller-supplied inventory object is not an R244 capability. It must
   // remain ignored unless the exact response's normalizer-issued state is

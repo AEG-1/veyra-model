@@ -4862,7 +4862,7 @@ function projectOpponentRuntimeStateFeatures(belief) {
             || !/^[0-9a-f]{64}$/i.test(inventory.inventoryRevision)
             || inventory.evidenceRef !== expectedEvidenceRef
             || !Array.isArray(inventory.skills)
-            || inventory.skills.length !== (inventory.status === 'observed_empty' ? 0 : inventory.skills.length)
+            || (inventory.status === 'observed_empty' && inventory.skills.length !== 0)
             || (inventory.status === 'observed_nonempty' && inventory.skills.length === 0)) {
           throw new TypeError('controlled actor skill inventory must retain exact source-issued R244 response binding');
         }
