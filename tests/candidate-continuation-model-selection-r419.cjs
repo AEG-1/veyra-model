@@ -337,4 +337,60 @@ assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
   featureNames
 }), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_RECEIPT_DUPLICATE');
 
-process.stdout.write('R419 continuation model-selection partition and cluster-weighted scoring contract passed\n');
+// Candidate-continuation calibration is fitted only from the separately
+// declared calibration partition. This pure optimizer probe uses synthetic
+// numbers only; it cannot create R824 receipts, model artifacts or predictions.
+const calibrationPredictions = [];
+for (let clusterIndex = 0; clusterIndex < 6; clusterIndex += 1) {
+  const cluster = (clusterIndex + 41).toString(16).padStart(64, '0');
+  for (const row of [
+    { rawProbability: 0.08, outcome: 'opponent_side_win' },
+    { rawProbability: 0.18, outcome: 'opponent_side_win' },
+    { rawProbability: 0.82, outcome: 'policy_side_win' },
+    { rawProbability: 0.94, outcome: 'policy_side_win' }
+  ]) {
+    const clipped = Math.max(1e-6, Math.min(1 - 1e-6, row.rawProbability));
+    calibrationPredictions.push({
+      ...row,
+      logit: Math.log(clipped / (1 - clipped)),
+      sourceMatchClusterId: cluster
+    });
+  }
+}
+const platt = ContinuationModel.fitSourceMatchWeightedPlatt(calibrationPredictions);
+assert.equal(platt.kind, 'cluster_weighted_platt');
+assert.ok(platt.coefficients.slope >= 0);
+assert.equal(platt.clusterCount, 6);
+const lowCalibrated = ContinuationModel.applyCandidateContinuationWprCalibration(0.2, platt);
+const highCalibrated = ContinuationModel.applyCandidateContinuationWprCalibration(0.8, platt);
+assert.ok(lowCalibrated < highCalibrated,
+  'held-out Platt calibration preserves the selected model ranking');
+assert.ok(Number.isFinite(lowCalibrated) && lowCalibrated >= 0 && lowCalibrated <= 1);
+assert.ok(Number.isFinite(highCalibrated) && highCalibrated >= 0 && highCalibrated <= 1);
+const duplicatedOneMatch = calibrationPredictions.concat(
+  calibrationPredictions.filter(row => row.sourceMatchClusterId === calibrationPredictions[0].sourceMatchClusterId)
+);
+const sameMatchWeighting = ContinuationModel.fitSourceMatchWeightedPlatt(duplicatedOneMatch);
+assert.deepEqual(sameMatchWeighting, platt,
+  'duplicating all rows from one match cannot increase that match total calibration weight');
+assert.throws(() => ContinuationModel.fitSourceMatchWeightedPlatt(
+  calibrationPredictions.slice(0, 19)
+), error => error.code === 'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT',
+'calibration requires its independent decisive-row floor');
+assert.throws(() => ContinuationModel.fitSourceMatchWeightedPlatt(
+  calibrationPredictions.map(row => ({ ...row, outcome: 'policy_side_win' }))
+), error => error.code === 'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT',
+'calibration requires both decisive terminal outcomes');
+const reversedCalibration = ContinuationModel.fitSourceMatchWeightedPlatt(
+  calibrationPredictions.map(row => ({
+    ...row,
+    outcome: row.outcome === 'policy_side_win' ? 'opponent_side_win' : 'policy_side_win'
+  }))
+);
+assert.equal(reversedCalibration.kind, 'identity_fallback',
+  'a negative held-out calibration slope must not reverse the trained model ranking');
+assert.equal(ContinuationModel.applyCandidateContinuationWprCalibration(0.73, reversedCalibration), 0.73);
+assert.throws(() => ContinuationModel.applyCandidateContinuationWprCalibration(1.2, platt),
+  error => error.code === 'WPR_CONTINUATION_CALIBRATION_PROBABILITY_INVALID');
+
+process.stdout.write('R419 continuation model-selection and held-out calibration contracts passed\n');
