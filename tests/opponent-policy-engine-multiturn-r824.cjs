@@ -1730,6 +1730,29 @@ assert.ok(tauntShieldPairEvents.indexOf(tauntShieldPairResponseEvent) > tauntShi
   'the shielded opponent response must follow the exact Taunt root action');
 const shieldedResponseDamage = tauntShieldPairResponseEvent.targetDamageTransaction;
 const unshieldedResponseDamage = tauntShieldPairBaselineResponse.targetDamageTransaction;
+const shieldedResponseBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+const shieldedResponseAttackerBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
+  String(unit.id) === 'enemy-paladin-1');
+const shieldedResponseLedgerBefore = tauntShieldPairResponseEvent.shieldLedgersBefore.find(row =>
+  row.unitId === 'ally-paladin-2');
+assert.ok(shieldedResponseDamage.input > 0,
+  'opponent response must have positive incoming damage before shield absorption: ' + JSON.stringify({
+    damage: shieldedResponseDamage,
+    recipient: shieldedResponseBefore && {
+      hp: shieldedResponseBefore.hp, alive: shieldedResponseBefore.alive, shield: shieldedResponseBefore.shield,
+      oathShieldLayer: shieldedResponseBefore.oathShieldLayer, stunTurns: shieldedResponseBefore.stunTurns
+    },
+    attacker: shieldedResponseAttackerBefore && {
+      hp: shieldedResponseAttackerBefore.hp, alive: shieldedResponseAttackerBefore.alive,
+      attackCore: shieldedResponseAttackerBefore.attackCore, attackEquipment: shieldedResponseAttackerBefore.attackEquipment,
+      tokens: shieldedResponseAttackerBefore.tokens, resource: shieldedResponseAttackerBefore.resource,
+      stunTurns: shieldedResponseAttackerBefore.stunTurns,
+      skill: tauntShieldPairResponseEvent.skill, targetId: tauntShieldPairResponseEvent.targetId
+    },
+    shieldLedger: shieldedResponseLedgerBefore,
+    damageStages: tauntShieldPairResponseEvent.damage
+  }));
 assert.equal(unshieldedResponseDamage.blocked, 0,
   'the paired baseline must have no active shield source');
 assert.equal(shieldedResponseDamage.input, unshieldedResponseDamage.input,
