@@ -3473,6 +3473,8 @@ assert.ok(r382Planner, 'Strategic Move must consume the R382 producer-issued sta
 assert.equal(r382Planner.gridComplete, true);
 assert.equal(r382Planner.expectedCellCount, 6);
 assert.equal(r382Planner.completedCellCount, 6);
+assert.equal(r382Planner.stateWorldCount, 2);
+assert.equal(r382Planner.opponentPolicyCount, 3);
 assert.equal(r382Planner.candidateSetBindingValidation.status, 'validated');
 assert.equal(r382Planner.worldInventoryComplete, false);
 assert.equal(r382Planner.probabilitiesAssigned, false);
