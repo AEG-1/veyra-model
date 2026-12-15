@@ -1,7 +1,14 @@
 'use strict';
 
+require('../scripts/test-support/register-source-loader.cjs');
+global.nativeRequire = require;
+global.__nativeRequire = require;
+
 const assert = require('node:assert/strict');
 const Quality = require('../training/evaluation/strategic_multiworld_quality.js');
+const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
+const WprInference = global.__require('src/strategy/wpr_model_inference.js');
+const WprLearning = require('../training/pipeline/engine_selfplay_learning.js');
 
 const sha = value => require('node:crypto').createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const digest = character => character.repeat(64);
@@ -485,5 +492,509 @@ assert.equal(tieResult.selectedCandidate.candidateHandle, null);
 assert.equal(tieResult.selectedCandidate.normalizedRegret, null);
 assert.equal(tieResult.selectedCandidate.tacticalRisk, null);
 assert.equal(tieFixtures.plannerResult.chosenAction, null);
+
+// Exercise the maintained Strategic Move world-policy aggregator directly.
+// The reference medians below are computed independently from ordinary arrays;
+// this protects scratch-buffer reuse from changing the public ranking contract.
+const plannerCursor = { turnNo: 7, actionIndex: 2, eventOrder: 19 };
+const plannerMoveState = {
+  combatants: [
+    {
+      id: 'planner-median-fixture-actor',
+      side: 'ally',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      shield: 0,
+      resource: 0,
+      resourceMax: 100,
+      tokens: 100,
+      tokensMax: 100,
+      effects: [],
+      targetMarks: []
+    },
+    {
+      id: 'planner-median-fixture-target',
+      side: 'enemy',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      shield: 0,
+      resource: 0,
+      resourceMax: 100,
+      tokens: 100,
+      tokensMax: 100,
+      effects: [],
+      targetMarks: []
+    }
+  ]
+};
+const plannerMoveActions = [0, 1, 2].map(index => ({
+  actionId: 'planner-median-fixture-action-' + index,
+  actorId: 'planner-median-fixture-actor',
+  skill: 'Slash',
+  kind: 'atk',
+  targetId: 'planner-median-fixture-target',
+  turnBonus: 1
+}));
+const plannerDecisionPoint = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+  state: plannerMoveState,
+  actorId: 'planner-median-fixture-actor',
+  legalActions: plannerMoveActions,
+  decisionCursor: plannerCursor
+});
+const plannerBeliefIdentity = {
+  id: 'planner-median-fixture-belief', version: '1.0.0',
+  configSha256: digest('a'), sourceSha256: digest('b')
+};
+const plannerSimulatorIdentity = {
+  id: 'planner-median-fixture-simulator', version: '1.0.0',
+  configSha256: digest('c'), sourceSha256: digest('d')
+};
+const plannerEvaluatorIdentity = {
+  id: 'planner-median-fixture-utility', version: '1.0.0',
+  configSha256: digest('e')
+};
+const plannerPolicies = [
+  { id: 'planner-policy-aggressive', version: '1.0.0', configSha256: digest('f') },
+  { id: 'planner-policy-defensive', version: '1.0.0', configSha256: digest('1') }
+];
+const plannerUtilityMatrix = [
+  [10, 8, 5],
+  [9, 10, 6],
+  [8, 6, 9],
+  [10, 7, 9]
+];
+const plannerWorldCells = [];
+for (let worldIndex = 0; worldIndex < 2; worldIndex += 1) {
+  const worldId = 'planner-median-world-' + worldIndex;
+  const worldStateSha256 = sha({ worldId, state: 'synthetic' });
+  for (let policyIndex = 0; policyIndex < 2; policyIndex += 1) {
+    const cellIndex = worldIndex * 2 + policyIndex;
+    const evidenceRef = 'fixture://planner-median/' + worldId;
+    const candidateOutcomes = plannerUtilityMatrix[cellIndex].map((utility, candidateIndex) => ({
+      candidateHandle: 'candidate:' + candidateIndex,
+      utility,
+      complete: true,
+      completedPlies: 4,
+      terminal: true,
+      finalStateSha256: sha({ worldId, policyIndex, candidateIndex, final: true }),
+      trajectorySha256: sha({ worldId, policyIndex, candidateIndex, trajectory: true })
+    }));
+    plannerWorldCells.push({
+      worldId,
+      worldStateSha256,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef,
+      evidenceSha256: sha({ evidenceRef }),
+      knownnessSha256: null,
+      beliefProviderIdentity: plannerBeliefIdentity,
+      decisionCursor: plannerCursor,
+      opponentPolicyIdentity: plannerPolicies[policyIndex],
+      simulatorIdentity: plannerSimulatorIdentity,
+      utilityEvaluatorIdentity: plannerEvaluatorIdentity,
+      horizonPlies: 4,
+      candidateOutcomes
+    });
+  }
+}
+const plannerEvaluation = {
+  schema: StrategicPolicy.STRATEGIC_MULTI_WORLD_EVALUATION_SCHEMA,
+  decisionPoint: plannerDecisionPoint,
+  worldInventory: { complete: false },
+  coverage: {
+    expectedCellCount: 4,
+    completedCellCount: 4,
+    missingCellKeys: [],
+    gridComplete: true
+  },
+  worldCells: plannerWorldCells
+};
+const plannerAggregation = () => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+  evaluation: plannerEvaluation,
+  decisionPointIdentity: plannerDecisionPoint
+});
+function independentMedian(values) {
+  const sorted = values.slice().sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2
+    ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+const plannerAggregateResult = plannerAggregation();
+assert.equal(plannerAggregateResult.chosenCandidateHandle, 'candidate:0');
+assert.equal(plannerAggregateResult.summary.completedCellCount, 4);
+assert.equal(plannerAggregateResult.summary.candidateOutcomeCount, 12);
+assert.equal(plannerAggregateResult.summary.probabilitiesAssigned, false);
+for (let candidateIndex = 0; candidateIndex < plannerDecisionPoint.candidateCount; candidateIndex += 1) {
+  const candidate = plannerAggregateResult.rankedCandidates.find(row => row.candidateIndex === candidateIndex);
+  const cellUtilities = [];
+  const cellRanks = [];
+  for (const cell of plannerWorldCells) {
+    const utility = cell.candidateOutcomes[candidateIndex].utility;
+    const rank = 1 + cell.candidateOutcomes.filter(row => row.utility > utility).length;
+    cellUtilities.push(utility);
+    cellRanks.push(rank);
+  }
+  assert.equal(candidate.medianUtilityAcrossEnumeratedCells, independentMedian(cellUtilities),
+    'reused scratch storage must preserve independently computed utility medians');
+  assert.equal(candidate.medianRankAcrossEnumeratedCells, independentMedian(cellRanks),
+    'reused scratch storage must preserve independently computed competition-rank medians');
+}
+assert.deepEqual(plannerAggregation(), plannerAggregateResult,
+  'a second evaluation must not observe sorted scratch data from the prior call');
+assert.deepEqual(plannerAggregateResult.summary.worldPolicyDiversity, {
+  minimumStateWorldCount: 2,
+  minimumOpponentPolicyCount: 2,
+  stateWorldDiversitySufficient: true,
+  opponentPolicyDiversitySufficient: true,
+  recommendationWithheldReasonCode: null
+});
+
+// A pair of cells is not automatically a multi-world comparison. One state
+// world × two policies and two state worlds × one policy both retain their
+// diagnostic ranking but must withhold a chosen action.
+function aggregatePlannerCells(cells) {
+  return StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+    evaluation: {
+      ...plannerEvaluation,
+      coverage: {
+        expectedCellCount: cells.length,
+        completedCellCount: cells.length,
+        missingCellKeys: [],
+        gridComplete: true
+      },
+      worldCells: cells
+    },
+    decisionPointIdentity: plannerDecisionPoint
+  });
+}
+// Distinct world IDs may alias the same semantic state/knownness materialization.
+// Such a 2×2 grid must keep its conditional diagnostics but cannot qualify as
+// two state worlds for a robust recommendation.
+const aliasPlannerWorldId = 'planner-median-world-alias';
+const aliasPlannerWorldEvidenceRef = 'fixture://planner-median/' + aliasPlannerWorldId;
+const aliasedWorldCells = plannerWorldCells.map((cell, cellIndex) => cellIndex < 2 ? cell : ({
+  ...cell,
+  worldId: aliasPlannerWorldId,
+  worldStateSha256: plannerWorldCells[0].worldStateSha256,
+  evidenceRef: aliasPlannerWorldEvidenceRef,
+  evidenceSha256: sha({ evidenceRef: aliasPlannerWorldEvidenceRef })
+}));
+const aliasedStateWorlds = aggregatePlannerCells(aliasedWorldCells);
+assert.equal(aliasedStateWorlds.summary.worldIdCount, 2,
+  'the fixture retains two distinct source IDs for the aliased state');
+assert.equal(aliasedStateWorlds.summary.stateWorldCount, 1,
+  'identical state and knownness digests represent one semantic state world');
+assert.equal(aliasedStateWorlds.summary.opponentPolicyCount, 2);
+assert.equal(aliasedStateWorlds.rankedCandidates[0].candidateHandle, 'candidate:0',
+  'candidate diagnostics remain available for aliased state worlds');
+assert.equal(aliasedStateWorlds.chosenCandidateHandle, null);
+assert.equal(aliasedStateWorlds.summary.worldPolicyDiversity.stateWorldDiversitySufficient, false);
+assert.equal(aliasedStateWorlds.summary.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(aliasedStateWorlds.summary.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(aliasedStateWorlds.summary.recommendation.candidateHandle, null);
+assert.ok(aliasedStateWorlds.rankedCandidates.every(row =>
+  Number.isFinite(row.worstCaseUtility) && row.utilityRange),
+'aliased worlds must preserve per-candidate utility diagnostics');
+
+const oneWorldTwoPolicies = aggregatePlannerCells(plannerWorldCells.slice(0, 2));
+assert.equal(oneWorldTwoPolicies.summary.stateWorldCount, 1);
+assert.equal(oneWorldTwoPolicies.summary.opponentPolicyCount, 2);
+assert.equal(oneWorldTwoPolicies.rankedCandidates[0].candidateHandle, 'candidate:0',
+  'candidate rankings remain available as diagnostics when state-world diversity is insufficient');
+assert.equal(oneWorldTwoPolicies.chosenCandidateHandle, null);
+assert.equal(oneWorldTwoPolicies.summary.worldPolicyDiversity.stateWorldDiversitySufficient, false);
+assert.equal(oneWorldTwoPolicies.summary.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(oneWorldTwoPolicies.summary.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(oneWorldTwoPolicies.summary.recommendation.status,
+  'withheld_insufficient_state_policy_diversity');
+assert.equal(oneWorldTwoPolicies.summary.recommendation.reasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(oneWorldTwoPolicies.summary.recommendation.candidateHandle, null);
+
+const twoWorldsOnePolicy = aggregatePlannerCells(plannerWorldCells.filter((_, index) => index % 2 === 0));
+assert.equal(twoWorldsOnePolicy.summary.stateWorldCount, 2);
+assert.equal(twoWorldsOnePolicy.summary.opponentPolicyCount, 1);
+assert.equal(twoWorldsOnePolicy.rankedCandidates[0].candidateHandle, 'candidate:0',
+  'candidate rankings remain available as diagnostics when policy diversity is insufficient');
+assert.equal(twoWorldsOnePolicy.chosenCandidateHandle, null);
+assert.equal(twoWorldsOnePolicy.summary.worldPolicyDiversity.stateWorldDiversitySufficient, true);
+assert.equal(twoWorldsOnePolicy.summary.worldPolicyDiversity.opponentPolicyDiversitySufficient, false);
+assert.equal(twoWorldsOnePolicy.summary.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
+assert.equal(twoWorldsOnePolicy.summary.recommendation.status,
+  'withheld_insufficient_state_policy_diversity');
+assert.equal(twoWorldsOnePolicy.summary.recommendation.reasonCode,
+  'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
+assert.equal(twoWorldsOnePolicy.summary.recommendation.candidateHandle, null);
+
+// A single world-policy cell remains a useful diagnostic record, but it can
+// never satisfy either diversity dimension or create a recommendation.
+const oneWorldOnePolicy = aggregatePlannerCells(plannerWorldCells.slice(0, 1));
+assert.equal(oneWorldOnePolicy.summary.stateWorldCount, 1);
+assert.equal(oneWorldOnePolicy.summary.opponentPolicyCount, 1);
+assert.equal(oneWorldOnePolicy.rankedCandidates[0].candidateHandle, 'candidate:0');
+assert.equal(oneWorldOnePolicy.chosenCandidateHandle, null);
+assert.deepEqual(oneWorldOnePolicy.summary.worldPolicyDiversity, {
+  minimumStateWorldCount: 2,
+  minimumOpponentPolicyCount: 2,
+  stateWorldDiversitySufficient: false,
+  opponentPolicyDiversitySufficient: false,
+  recommendationWithheldReasonCode: 'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY'
+});
+assert.equal(oneWorldOnePolicy.summary.recommendation.status,
+  'withheld_insufficient_state_policy_diversity');
+assert.equal(oneWorldOnePolicy.summary.recommendation.reasonCode,
+  'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY');
+assert.equal(oneWorldOnePolicy.summary.recommendation.candidateHandle, null);
+
+// Exercise the maintained outer Strategic Move consumer, not only its
+// aggregation helper. The same exact verified candidate set is presented to
+// two incomplete world-policy grids; both must preserve ranked diagnostics but
+// withhold chosenAction and chosenScore.
+function chooseFromPlannerCells(cells, stateWprEvaluation = null) {
+  const input = {
+    state: plannerMoveState,
+    actorId: 'planner-median-fixture-actor',
+    legalActions: plannerMoveActions,
+    luckSamples: 0,
+    multiWorldEvaluation: {
+      ...plannerEvaluation,
+      coverage: {
+        expectedCellCount: cells.length,
+        completedCellCount: cells.length,
+        missingCellKeys: [],
+        gridComplete: true
+      },
+      worldCells: cells
+    }
+  };
+  if (stateWprEvaluation !== null) input.stateWprEvaluation = stateWprEvaluation;
+  return StrategicPolicy.chooseStrategicMove(input);
+}
+const oneWorldTwoPoliciesDecision = chooseFromPlannerCells(plannerWorldCells.slice(0, 2));
+assert.equal(oneWorldTwoPoliciesDecision.chosenAction, null,
+  'the outer Strategic Move consumer must not select an action from one opponent state');
+assert.equal(oneWorldTwoPoliciesDecision.chosenScore, null);
+assert.equal(oneWorldTwoPoliciesDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.chosenCandidateHandle, null);
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, false);
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.recommendation.reasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(oneWorldTwoPoliciesDecision.rankedActions.length, plannerMoveActions.length,
+  'per-candidate utility and ranking diagnostics remain available when action selection is withheld');
+assert.ok(oneWorldTwoPoliciesDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange),
+'withheld recommendations must retain conditional candidate diagnostics');
+
+const oneWorldOnePolicyDecision = chooseFromPlannerCells(plannerWorldCells.slice(0, 1));
+assert.equal(oneWorldOnePolicyDecision.chosenAction, null);
+assert.equal(oneWorldOnePolicyDecision.chosenScore, null);
+assert.equal(oneWorldOnePolicyDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
+assert.equal(oneWorldOnePolicyDecision.multiWorldPlanner.chosenCandidateHandle, null);
+assert.equal(oneWorldOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY');
+assert.equal(oneWorldOnePolicyDecision.rankedActions.length, plannerMoveActions.length,
+  'a single cell still supplies diagnostic candidate utilities without enabling selection');
+assert.ok(oneWorldOnePolicyDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange));
+
+const twoWorldsOnePolicyDecision = chooseFromPlannerCells(plannerWorldCells.filter((_, index) => index % 2 === 0));
+assert.equal(twoWorldsOnePolicyDecision.chosenAction, null,
+  'the outer Strategic Move consumer must not select an action from one response policy');
+assert.equal(twoWorldsOnePolicyDecision.chosenScore, null);
+assert.equal(twoWorldsOnePolicyDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.chosenCandidateHandle, null);
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, true);
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, false);
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.recommendation.reasonCode,
+  'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
+assert.equal(twoWorldsOnePolicyDecision.rankedActions.length, plannerMoveActions.length);
+assert.ok(twoWorldsOnePolicyDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange));
+
+const aliasedStateWorldDecision = chooseFromPlannerCells(aliasedWorldCells);
+assert.equal(aliasedStateWorldDecision.chosenAction, null,
+  'different IDs with identical state/knownness must not enable outer action selection');
+assert.equal(aliasedStateWorldDecision.chosenScore, null);
+assert.equal(aliasedStateWorldDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
+assert.equal(aliasedStateWorldDecision.multiWorldPlanner.stateWorldCount, 1);
+assert.equal(aliasedStateWorldDecision.multiWorldPlanner.worldIdCount, 2);
+assert.equal(aliasedStateWorldDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(aliasedStateWorldDecision.rankedActions.length, plannerMoveActions.length,
+  'outer consumer retains the candidate diagnostic ranking when semantic world diversity is insufficient');
+assert.equal(aliasedStateWorldDecision.rankedActions.length, plannerMoveActions.length);
+assert.ok(aliasedStateWorldDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange));
+
+// The full 2×2 grid is the positive control: only after both dimensions are
+// diverse and a strict robust leader exists may the actual consumer select.
+const diversePlannerDecision = chooseFromPlannerCells(plannerWorldCells);
+assert.ok(diversePlannerDecision.chosenAction,
+  'a complete 2×2 world-policy grid with a unique robust leader may select');
+assert.ok(diversePlannerDecision.chosenScore !== null);
+assert.equal(diversePlannerDecision.chosenDecisionBasis, 'robust_maximin_across_state_policy_worlds');
+assert.equal(diversePlannerDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, true);
+assert.equal(diversePlannerDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(diversePlannerDecision.multiWorldPlanner.recommendation.reasonCode, null);
+
+
+/*
+ * Exercise the actual R558 WPR-to-Strategic-Move join on semantic aliases.
+ * The WPR inference constructor receives four source-ID × policy predictions,
+ * while both IDs deliberately share one state/knownness materialization.
+ * This is a synthetic structural fixture only: these rows are not trained
+ * forecasts, do not assign world likelihoods and cannot influence action
+ * selection.
+ */
+const joinedAliasKnownnessSha256 = digest('c');
+const joinedAliasPlannerCells = aliasedWorldCells.map(cell => ({
+  ...cell,
+  evidenceClass: 'cross_source_inference',
+  evidenceRef: 'synthetic-source://wpr-join/' + cell.worldId,
+  evidenceSha256: sha({ source: 'wpr-join-fixture', worldId: cell.worldId }),
+  knownnessSha256: joinedAliasKnownnessSha256
+}));
+const joinedAliasWorldsById = new Map();
+for (const cell of joinedAliasPlannerCells) {
+  if (!joinedAliasWorldsById.has(cell.worldId)) {
+    joinedAliasWorldsById.set(cell.worldId, {
+      worldId: cell.worldId,
+      worldStateSha256: cell.worldStateSha256,
+      evidenceClass: cell.evidenceClass,
+      evidenceRef: cell.evidenceRef,
+      evidenceSha256: cell.evidenceSha256,
+      beliefProviderIdentity: cell.beliefProviderIdentity,
+      knownnessSha256: cell.knownnessSha256
+    });
+  }
+}
+const joinedAliasWprWorlds = [...joinedAliasWorldsById.values()];
+assert.equal(joinedAliasWprWorlds.length, 2);
+assert.equal(joinedAliasWprWorlds[0].worldStateSha256, joinedAliasWprWorlds[1].worldStateSha256);
+assert.equal(joinedAliasWprWorlds[0].knownnessSha256, joinedAliasWprWorlds[1].knownnessSha256);
+const joinedAliasFeatureProviderIdentity = {
+  schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
+  id: 'r558-semantic-join-fixture-provider',
+  version: '1.0.0',
+  configSha256: digest('d'),
+  sourceSha256: digest('e')
+};
+const joinedAliasFeatureProviderIdentitySha256 = WprLearning.digest(joinedAliasFeatureProviderIdentity);
+const joinedAliasOwnPolicyIdentity = {
+  id: 'r558-semantic-join-fixture-own-policy',
+  version: '1.0.0',
+  configSha256: digest('f')
+};
+const joinedAliasModelBindings = new Map(plannerPolicies.map((policy, index) => [policy.id, {
+  modelSha256: digest(index === 0 ? '1' : '2'),
+  calibrationSha256: digest(index === 0 ? '3' : '4'),
+  populationContractSha256: digest(index === 0 ? '5' : '6')
+}]));
+const joinedAliasPredictionRows = joinedAliasPlannerCells.map((cell, index) => {
+  const modelBinding = joinedAliasModelBindings.get(cell.opponentPolicyIdentity.id);
+  const probability = 0.2 + index * 0.15;
+  return {
+    worldId: cell.worldId,
+    opponentPolicyIdentity: cell.opponentPolicyIdentity,
+    prediction: {
+      schema: 'veyra.wpr.conditional_prediction.r558.v1',
+      probability,
+      rawProbability: probability,
+      calibrationKind: 'cluster_cross_fitted_identity_fallback',
+      calibrationSha256: modelBinding.calibrationSha256,
+      modelSha256: modelBinding.modelSha256,
+      populationContractSha256: modelBinding.populationContractSha256,
+      policyIdentity: joinedAliasOwnPolicyIdentity,
+      opponentPolicyIdentity: cell.opponentPolicyIdentity,
+      simulatorIdentity: plannerSimulatorIdentity,
+      featureProviderIdentity: joinedAliasFeatureProviderIdentity,
+      featureProviderIdentitySha256: joinedAliasFeatureProviderIdentitySha256,
+      decisionPointIdentity: plannerDecisionPoint,
+      worldIdentity: joinedAliasWprWorlds.find(world => world.worldId === cell.worldId),
+      outcomeTarget: WprInference.WPR_MODEL_OUTCOME_TARGET,
+      drawTreatment: WprInference.WPR_MODEL_DRAW_TREATMENT,
+      forecast: 'terminal_match_outcome_from_exclusive_pre_action_state'
+    }
+  };
+});
+const joinedAliasWprMatrix = WprInference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity: plannerDecisionPoint,
+  stateWorlds: joinedAliasWprWorlds,
+  opponentPolicies: plannerPolicies,
+  predictions: joinedAliasPredictionRows
+});
+assert.equal(joinedAliasWprMatrix.stateWorldCount, 1);
+assert.equal(joinedAliasWprMatrix.worldIdCount, 2);
+assert.equal(joinedAliasWprMatrix.opponentPolicyCount, 2);
+assert.equal(joinedAliasWprMatrix.expectedCellCount, 4);
+assert.equal(joinedAliasWprMatrix.completedCellCount, 4);
+const joinedAliasStateWprEvaluation = {
+  ...joinedAliasWprMatrix,
+  worldPolicyGridComplete: true,
+  beliefProviderIdentity: plannerBeliefIdentity,
+  worldInventory: {
+    status: 'synthetic_incomplete_world_enumeration',
+    generatedWorldCount: joinedAliasWprMatrix.worldIdCount,
+    theoreticalWorldCount: joinedAliasWprMatrix.worldIdCount + 1,
+    omittedWorldCount: 1,
+    complete: false,
+    likelihoodsAssigned: false
+  },
+  decisionEligibility: {
+    eventCursorBindingsAccepted: false,
+    exchangeScopedFeatureRowsExcluded: 0,
+    exchangeScopedFeatureRowsIncludedInPredictions: false,
+    decisionIneligibleFeatureRowsExcluded: 0,
+    decisionIneligibleFeatureRowsIncludedInPredictions: false
+  },
+  simulatorTrainingBinding: {
+    modelVersion: 6,
+    trainingBoundField: 'simulatorVersion',
+    runtimeDescriptorFieldsCompared: ['id', 'version', 'configSha256', 'sourceSha256'],
+    exactSimulatorSourceIdentityBoundToTraining: false
+  },
+  qualification: 'synthetic_contract_fixture_not_a_forecast_or_model_qualification'
+};
+const joinedAliasDecision = chooseFromPlannerCells(
+  joinedAliasPlannerCells, joinedAliasStateWprEvaluation
+);
+assert.equal(joinedAliasDecision.stateWpr.status, 'aligned_conditional_world_wpr');
+assert.equal(joinedAliasDecision.stateWpr.stateWorldCount, 1,
+  'the WPR join reports semantic materializations, not source-ID count');
+assert.equal(joinedAliasDecision.stateWpr.worldIdCount, 2,
+  'the WPR join retains both source IDs for provenance and policy-cell joins');
+assert.equal(joinedAliasDecision.stateWpr.opponentPolicyCount, 2);
+assert.equal(joinedAliasDecision.stateWpr.expectedCellCount, 4);
+assert.equal(joinedAliasDecision.stateWpr.completedCellCount, 4);
+assert.equal(joinedAliasDecision.stateWpr.worldKnownness.length, 2);
+assert.equal(joinedAliasDecision.stateWpr.predictions.length, 4);
+assert.equal(joinedAliasDecision.multiWorldPlanner.stateWorldCount,
+  joinedAliasDecision.stateWpr.stateWorldCount);
+assert.equal(joinedAliasDecision.multiWorldPlanner.worldIdCount,
+  joinedAliasDecision.stateWpr.worldIdCount);
+assert.equal(joinedAliasDecision.multiWorldPlanner.expectedCellCount,
+  joinedAliasDecision.stateWpr.expectedCellCount);
+assert.equal(joinedAliasDecision.stateWpr.probability, null);
+assert.equal(joinedAliasDecision.stateWpr.probabilitiesAssigned, false);
+assert.equal(joinedAliasDecision.stateWpr.worldLikelihoodsAssigned, false);
+assert.equal(joinedAliasDecision.stateWpr.liveSubmissionAuthorized, false);
+assert.equal(joinedAliasDecision.chosenAction, null,
+  'a successfully joined one-semantic-world matrix still cannot pass the multi-world selection gate');
+assert.equal(joinedAliasDecision.chosenScore, null);
+assert.equal(joinedAliasDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+
+// The original defect was an exact-count join failure. Deliberately claiming
+// two semantic worlds for the one-materialization WPR matrix must still fail.
+assert.throws(() => chooseFromPlannerCells(joinedAliasPlannerCells, {
+  ...joinedAliasStateWprEvaluation,
+  stateWorldCount: 2
+}), /coverage or probability semantics do not match/,
+'semantic count mismatch is rejected rather than silently joined by world ID');
 
 console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');

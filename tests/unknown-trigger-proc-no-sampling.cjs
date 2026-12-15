@@ -55,6 +55,13 @@ const unknownTriggerCases = [
     reason: 'trigger_eligibility_unknown'
   },
   {
+    name: 'Mana Shield actor trigger profile required',
+    effect: 'mana_shield',
+    chance: 1,
+    reason: 'actor_trigger_profile_required_no_sample',
+    payload: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 }
+  },
+  {
     name: 'Cleric Passive',
     effect: 'cleric_passive',
     chance: 1,
@@ -198,9 +205,9 @@ function makeHasTrapProc(target, attacker, defender, counters) {
     'deterministic preview must complete using the descriptor-only proc snapshot');
 }
 
-// Mana Shield's optional flatBonus preserves its established unresolved
-// disposition when inherited. Descriptor inspection must recognize that
-// inheritance without invoking a Proxy has/get trap or applying a shield.
+// The Mana Shield profile gate precedes amount validation. Inherited fields
+// remain descriptor-only: caller Proxy traps are never invoked and the
+// chance-1 proc remains explicitly unresolved without a shield grant.
 {
   const baseline = runProcProxyEngineAttack(() => [], 'proc-proxy-mana-inherited-flat-bonus');
   const counters = { has: 0, get: 0 };
@@ -222,7 +229,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
     'inherited Mana Shield flatBonus remains unresolved and must not mutate combatants');
   const row = actual.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row);
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  });
 }
 
 // The same inherited optional payload remains unresolved through deterministic
@@ -245,8 +261,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(actual.draws, 0);
   const row = actual.preview.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row, 'deterministic preview must retain the Mana Shield proc result');
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus',
-    'inherited Mana Shield flatBonus must remain unresolved in deterministic preview');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  });
 }
 
 // Proxy-wrapped arrays still satisfy Array.isArray. The proc snapshot must
@@ -811,6 +835,65 @@ for (const row of knownNoApplicationCases) {
   assert.equal(decision.rankedActions[0].procResolutionUncertainty.length, 0);
 }
 
+// An invalid own-accessor proc operand is rejected by the descriptor-safe
+// Engine snapshot without invoking caller code. The exported Strategic Move
+// consumer must surface that rejection and suppress selection across the
+// entire candidate set rather than allowing a valid sibling to win alone.
+{
+  const policy = global.__require('src/strategy/strategic_policy.js');
+  const actor = fighter('policy-invalid-proc-actor', 'ally');
+  const target = fighter('policy-invalid-proc-target', 'enemy');
+  let chanceGetterCalls = 0;
+  const invalidProc = { name: 'Accessor Poison', effect: 'poison' };
+  Object.defineProperty(invalidProc, 'chance', {
+    enumerable: true,
+    configurable: false,
+    get() {
+      chanceGetterCalls += 1;
+      throw new Error('caller accessor must not execute');
+    }
+  });
+  const invalidAction = createKnownNoApplicationAction(actor, target, 'invalid-proc-config');
+  invalidAction.actionId = 'invalid-proc-config-action';
+  invalidAction.procConfig = [invalidProc];
+  const validSiblingAction = createKnownNoApplicationAction(actor, target, 'valid-sibling');
+  validSiblingAction.actionId = 'valid-sibling-action';
+  validSiblingAction.procConfig = [];
+
+  const decision = policy.chooseStrategicMove({
+    state: { combatants: [actor, target] },
+    actorId: actor.id,
+    legalActions: [invalidAction, validSiblingAction],
+    luckSamples: 0,
+    randomSeed: 81019
+  });
+
+  assert.equal(chanceGetterCalls, 0,
+    'descriptor validation must reject the proc accessor without executing it');
+  assert.equal(decision.chosenAction, null,
+    'a rejected candidate must suppress selection across the whole candidate set');
+  assert.equal(decision.chosenScore, null);
+  assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
+  assert.equal(decision.rankedActions.length, 2);
+
+  const rejected = decision.rankedActions.find(row => row.action.actionId === invalidAction.actionId);
+  const sibling = decision.rankedActions.find(row => row.action.actionId === validSiblingAction.actionId);
+  assert.ok(rejected);
+  assert.equal(rejected.rankingEligible, false);
+  assert.equal(rejected.decisionScore, null);
+  assert.equal(rejected.decisionBasis, 'invalid_proc_configuration_abstention');
+  assert.deepEqual(rejected.inputValidation, {
+    status: 'rejected',
+    code: 'STRATEGY_PROC_CONFIG_INVALID',
+    field: 'chance'
+  });
+  assert.equal(rejected.luck.sampling.status, 'not_sampled_invalid_proc_config');
+  assert.equal(rejected.luck.sampling.samples, 0);
+  assert.ok(sibling);
+  assert.equal(sibling.rankingEligible, true,
+    'the valid sibling remains diagnostic-only; it must not become a partial-set recommendation');
+}
+
 // The native strategy transition must carry the unresolved result into its
 // decision uncertainty ledger rather than price it as a harmless no-op.
 {
@@ -954,7 +1037,8 @@ for (const row of knownNoApplicationCases) {
       procConfig: unknownTriggerCases.map(row => ({
         name: row.name,
         effect: row.effect,
-        chance: row.chance
+        chance: row.chance,
+        ...(row.payload || {})
       })),
       riderOutcomes: {}
     };
@@ -1024,7 +1108,7 @@ for (const row of knownNoApplicationCases) {
     && error.uncertainty.some(item => item.includes('unregistered_passive_effect')
       && item.endsWith(':unsupported_proc_effect')),
   'stochastic strategic move policy must also abstain rather than rank unresolved proc effects');
-  console.log('Unknown-trigger proc policy passed: five named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
+  console.log('Unknown-trigger proc policy passed: six named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
