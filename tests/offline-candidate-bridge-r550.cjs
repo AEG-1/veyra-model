@@ -320,6 +320,50 @@ assert.throws(() => createR173LegalActionSetFromR514({
 }), error => error.code === 'R550_AUDIT_CANDIDATE_SET_MISMATCH',
 'R550 rejects a digest-valid R514 audit whose expected rows diverge from both actual rows and the R511 candidate set');
 
+// R511/R514 skill names are identities, not values to be normalized with
+// String(). Boxed strings can stringify to an otherwise valid catalog name,
+// so the digest-valid receipts below must be rejected for their wrong type.
+{
+  const boxedReceipt = structuredClone(exactReceipt);
+  const row = boxedReceipt.skillDispositionReport.find(item => item.skillName === 'Judgment Bash');
+  row.skillName = new String('Judgment Bash');
+  delete boxedReceipt.receiptSha256;
+  boxedReceipt.receiptSha256 = hashOfflineSelfPlayValueR500(boxedReceipt);
+  assert.throws(() => createR173LegalActionSetFromR514({
+    runtimeApi: api,
+    roster: completeRoot.roster,
+    actorId: 'ally-paladin',
+    mode: completeRoot.binding.mode,
+    scenarioId: completeRoot.binding.scenarioId,
+    initialStateCluster: completeRoot.binding.initialStateCluster,
+    seed: completeRoot.binding.seed,
+    receipt: boxedReceipt,
+    audit: exactAudit,
+    offlineActorLoadoutManifests: completeRoot.manifests
+  }), error => error.code === 'R550_SKILL_NAME_INVALID',
+  'R550 rejects a digest-valid boxed R511 skill name rather than accepting String(skillName) identity coercion');
+}
+{
+  const boxedAudit = structuredClone(exactAudit);
+  const row = boxedAudit.perSkill.find(item => item.skillName === 'Judgment Bash');
+  row.skillName = new String('Judgment Bash');
+  delete boxedAudit.auditSha256;
+  boxedAudit.auditSha256 = hashOfflineSelfPlayValueR500(boxedAudit);
+  assert.throws(() => createR173LegalActionSetFromR514({
+    runtimeApi: api,
+    roster: completeRoot.roster,
+    actorId: 'ally-paladin',
+    mode: completeRoot.binding.mode,
+    scenarioId: completeRoot.binding.scenarioId,
+    initialStateCluster: completeRoot.binding.initialStateCluster,
+    seed: completeRoot.binding.seed,
+    receipt: exactReceipt,
+    audit: boxedAudit,
+    offlineActorLoadoutManifests: completeRoot.manifests
+  }), error => error.code === 'R550_AUDIT_SKILL_NAME_INVALID',
+  'R550 rejects a digest-valid boxed R514 skill name rather than accepting String(skillName) identity coercion');
+}
+
 // Actor, roster and manifest identities must preserve exact source types.
 const typedActorIdentityRoot = makeRoot({
   scenarioId: 'r550-wrong-typed-actor-id',
