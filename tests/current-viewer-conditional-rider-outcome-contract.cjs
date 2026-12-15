@@ -8,10 +8,11 @@ const R420 = require('../src/actions/current_viewer_skill_descriptor_metadata.js
 const CurrentViewerActionProvider = require('../src/actions/current_viewer_native_legal_action_provider.js');
 const ActionTransport = require('../runtime/adapters/game_client_action_transport.js');
 const PolicyRuntime = require('../src/strategy/policy_runtime.js');
+const TargetProviderR423 = require('../src/actions/current_viewer_target_provider.js');
 
 function currentViewerFixture({
   skillName, className, role, resourceName, resource, resourceCost = 0, requiresFullResource = 0,
-  skillCost
+  skillCost, outcomeTargetMetadata = null, mutatePayload = null
 }) {
   const payload = {
     ok: true,
@@ -63,6 +64,8 @@ function currentViewerFixture({
     };
   }
 
+  if (typeof mutatePayload === 'function') mutatePayload(payload);
+
   const state = gameClientState.normalizeGameClientBattleState(payload, {
     pageUserId: 'u-1', myBattleSide: 'ally'
   });
@@ -83,7 +86,25 @@ function currentViewerFixture({
     pageUserIdType: state.decision.pageUserIdType,
     skills: state.me.skills
   });
-  const legalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const baseTargetProvider = TargetProviderR423.createCurrentViewerR244TargetProviderR423({
+    normalizeGameClientBattleState: gameClientState.normalizeGameClientBattleState,
+    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
+    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
+  });
+  const targetProvider = args => {
+    const result = baseTargetProvider(args);
+    if (outcomeTargetMetadata == null) return result;
+    return {
+      ...result,
+      targets: result.targets.map(spec => ({
+        ...spec,
+        targetMetadata: structuredClone(outcomeTargetMetadata)
+      }))
+    };
+  };
+  const legalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider({
+    targetProvider
+  });
   const providerContext = {
     ...bridge.context,
     gameClientState: payload,
@@ -207,6 +228,158 @@ async function main() {
     assert.equal(transportResult.chosenAction, null);
     assert.equal(transportResult.submission.requestSent, false);
     assert.equal(submitCalls, 0);
+  }
+
+  // Positive-shaped event payloads must still satisfy the exact Engine
+  // recipient contract before the Native envelope may call them complete.
+  // Malformed rows stay outcome-unresolved while all five legal target
+  // candidates remain visible; they never reach policy ranking or transport.
+  const assertOutcomeRemainsUnresolved = ({ skillName, outcomeTargetMetadata, mutatePayload, reasonCode }) => {
+    const row = skillName === 'Blessed Recovery'
+      ? { skillName, className: 'Saint', role: 'Cleric', resourceName: 'Grace', resource: 0, skillCost: 8 }
+      : { skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric', resourceName: 'Grace', resource: 100,
+          resourceCost: 0, requiresFullResource: 1, skillCost: 15 };
+    const fixture = currentViewerFixture({ ...row, outcomeTargetMetadata, mutatePayload });
+    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
+    assert.equal(actions.length, 5, skillName + ': invalid event-time heal recipients must not erase legal target candidates');
+    assert.equal(actions.every(action => action.outcomeStatus === 'unresolved'), true,
+      skillName + ': invalid event-time recipient rows remain outcome-unresolved');
+    assert.equal(actions.every(action => action.outcomeReasonCode === reasonCode), true);
+    assert.equal(actions.every(action => action.riderOutcomes == null), true,
+      skillName + ': malformed recipient information must not reach the Engine as a resolved rider outcome');
+    const disposition = actions._nativeDecisionMetadata.skillDispositionReport
+      .find(item => item.skillName === skillName);
+    assert.equal(disposition.status, 'legal_candidates_outcome_unresolved');
+    assert.equal(disposition.legalActionCount, 5);
+    assert.equal(disposition.outcomeStatus, 'unresolved');
+  };
+
+  const blessedEvidence = 'synthetic test evidence: recipient row is intentionally invalid';
+  const blessedBase = { cleanse: null, evidence: blessedEvidence };
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [{ recipientId: 'enemy:1', appliedAmount: 10 }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [
+        { recipientId: 'ally:2', appliedAmount: 10 },
+        { recipientId: 'ally:2', appliedAmount: 12 }
+      ]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase,
+      cleanse: { effectName: 'Poison', recipientId: 'enemy:1' },
+      recipientHeals: []
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [{ recipientId: 'ally:2', appliedAmount: '10' }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    outcomeTargetMetadata: { blessedRecovery: {
+      cleanse: { effectName: 'Frostfire', recipientId: 'ally:1' },
+      evidence: blessedEvidence,
+      recipientHeals: []
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Blessed Recovery',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    mutatePayload(payload) {
+      payload.teams.ally.players_by_num['2'].alive = false;
+      payload.teams.ally.players_by_num['2'].hp = 0;
+    },
+    outcomeTargetMetadata: { blessedRecovery: {
+      ...blessedBase, recipientHeals: [{ recipientId: 'ally:2', appliedAmount: 10 }]
+    } }
+  });
+
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [{ recipientId: 'enemy:1', appliedAmount: 10 }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [
+        { recipientId: 'ally:2', appliedAmount: 10 },
+        { recipientId: 'ally:2', appliedAmount: 12 }
+      ]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [{ recipientId: 'ally:2', appliedAmount: '10' }]
+    } }
+  });
+  assertOutcomeRemainsUnresolved({
+    skillName: 'Heaven Mercy',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    mutatePayload(payload) {
+      payload.teams.ally.players_by_num['2'].alive = false;
+      payload.teams.ally.players_by_num['2'].hp = 0;
+    },
+    outcomeTargetMetadata: { heavenMercy: {
+      casterHealApplied: 10,
+      recipientHeals: [{ recipientId: 'ally:2', appliedAmount: 10 }]
+    } }
+  });
+
+  // A fully well-formed team record remains accepted; the new validation
+  // narrows malformed outcome handling rather than disabling conditional rows.
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Blessed Recovery', className: 'Saint', role: 'Cleric',
+      resourceName: 'Grace', resource: 0, skillCost: 8,
+      outcomeTargetMetadata: { blessedRecovery: {
+        cleanse: null,
+        evidence: 'synthetic positive control: fully typed same-side recipient',
+        recipientHeals: [{ recipientId: 'ally:2', appliedAmount: 10 }]
+      } }
+    });
+    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
+    assert.equal(actions.length, 5);
+    assert.equal(actions.every(action => action.outcomeStatus == null), true);
+    assert.equal(actions.every(action => action.riderOutcomes?.blessedRecovery?.recipientHeals?.[0]?.recipientId === 'ally:2'), true);
+  }
+  {
+    const fixture = currentViewerFixture({
+      skillName: 'Heaven Mercy', className: 'Saint', role: 'Cleric',
+      resourceName: 'Grace', resource: 100, resourceCost: 0, requiresFullResource: 1, skillCost: 15,
+      outcomeTargetMetadata: { heavenMercy: {
+        casterHealApplied: 10,
+        recipientHeals: [{ recipientId: 'ally:1', appliedAmount: 10 }, { recipientId: 'ally:2', appliedAmount: 8 }]
+      } }
+    });
+    const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
+    assert.equal(actions.length, 5);
+    assert.equal(actions.every(action => action.outcomeStatus == null), true);
+    assert.equal(actions.every(action => action.riderOutcomes?.heavenMercy?.recipientHeals?.length === 2), true);
   }
 
   console.log('R445 conditional rider outcome contract passed: Spellbreaker Cut, Blessed Recovery and Heaven Mercy retain all independently legal targets but never rank or submit with missing event-time outcome evidence.');
