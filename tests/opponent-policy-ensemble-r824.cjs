@@ -524,6 +524,12 @@ try {
   }
   assert.throws(() => Ensemble.validateEvaluationCandidateSetBinding({
     evaluation: result.evaluation,
+    verifiedRootLegalActions: [rootActions[0], rootActions[0]],
+    decisionPointIdentity
+  }), error => error && error.code === 'R824_EVALUATION_CANDIDATE_SET_MISMATCH',
+  'the consumer must reject duplicate execution-equivalent candidates');
+  assert.throws(() => Ensemble.validateEvaluationCandidateSetBinding({
+    evaluation: result.evaluation,
     verifiedRootLegalActions: rootActions.slice().reverse(),
     decisionPointIdentity
   }), error => error && error.code === 'R824_EVALUATION_CANDIDATE_SET_MISMATCH',
@@ -1126,6 +1132,39 @@ cellResultCacheMaxBytes: 1048576
   assertResumeCursorRejectsWorldRevision(
     changedMatchIdentityWorlds,
     'a checkpoint must reject a changed source match identity under the same worldId');
+
+  // Execution-equivalent actions can still carry different source/legal
+  // evidence. The schedule/cache identity therefore binds each full action
+  // digest as well as the simulator execution key.
+  const changedCandidateMetadata = rootActions.map((action, index) => index === 0 ? ({
+    ...action,
+    actionId: action.actionId + ':metadata-revision',
+    legalityEvidence: { ...action.legalityEvidence, sourceRef: 'changed-root-source' }
+  }) : action);
+  assert.equal(
+    runner.counterfactualActionExecutionKey(changedCandidateMetadata[0]),
+    runner.counterfactualActionExecutionKey(rootActions[0]),
+    'the cursor regression changes source metadata without changing Engine execution identity'
+  );
+  assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: changedCandidateMetadata,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
+  }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a resume/cache schedule must reject execution-equivalent candidates with changed original source metadata');
 
   const pageTwo = Ensemble.runOpponentPolicyEnsemble({
     worlds,
