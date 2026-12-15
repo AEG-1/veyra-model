@@ -420,9 +420,10 @@ const duplicatedHighVolumeMatch = duplicatedMatchScore.sourceMatchClusterLosses.
   row => row.sourceMatchClusterId === clusterIds[0]
 );
 assert.equal(duplicatedHighVolumeMatch.decisiveRowCount, 40);
-assert.equal(duplicatedHighVolumeMatch.meanLogLoss,
-  selectedMatchScore.sourceMatchClusterLosses.find(row =>
-    row.sourceMatchClusterId === clusterIds[0]).meanLogLoss);
+assert.ok(Math.abs(duplicatedHighVolumeMatch.meanLogLoss
+  - selectedMatchScore.sourceMatchClusterLosses.find(row =>
+    row.sourceMatchClusterId === clusterIds[0]).meanLogLoss) < 1e-12,
+'floating-point accumulation order cannot change the duplicated cluster mean');
 
 // Validate the serialized selection contract independently of any trained
 // model artifact. Non-finite uncertainty metadata must fail closed even when
