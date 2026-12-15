@@ -4,6 +4,7 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const NativeActionCatalog = require('../src/actions/native_action_catalog.js');
+const CurrentViewerSkillDescriptorMetadataR422 = require('../src/actions/current_viewer_skill_descriptor_metadata.js');
 const { skillBook } = require('../src/core/skill_rules.js');
 const { assertCompleteNativeDecisionSet } = require('../runtime/adapters/game_client_action_transport.js');
 
@@ -130,6 +131,55 @@ function targetSetFor(roster, targetSpec, eligibleIds, excludedReason) {
     targetSpec,
     coverage: coverageFor(roster, eligibleIds, excludedReason)
   });
+}
+
+function currentViewerDecisionContext(fixture, skillName) {
+  const identity = {
+    matchId: 'r817-synthetic-match',
+    lastLogId: 12,
+    turnNo: 4,
+    actorBattleKey: String(fixture.actorId),
+    viewerUserId: 'r817-synthetic-viewer',
+    viewerSide: 'ally',
+    pageUserId: 'r817-synthetic-viewer',
+    pageUserIdType: 'string'
+  };
+  const sourceSkill = {
+    id: 'r817-synthetic-skill-' + skillName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+    name: skillName
+  };
+  const gameClientState = {
+    ok: true,
+    match_id: identity.matchId,
+    match: { match_id: identity.matchId, turn_no: identity.turnNo, ended: false },
+    last_log_id: identity.lastLogId,
+    me: {
+      user_id: identity.viewerUserId,
+      in_match: true,
+      alive: true,
+      skills: [sourceSkill]
+    },
+    turn: {
+      user_id: identity.viewerUserId,
+      side: identity.viewerSide,
+      key: identity.actorBattleKey
+    }
+  };
+  return {
+    rootConstruction: { ...identity },
+    gameClientState,
+    gameClientNativeIdToBattleKey: { [fixture.actorId]: identity.actorBattleKey },
+    currentViewerSkillDescriptorBinding:
+      CurrentViewerSkillDescriptorMetadataR422.createCurrentViewerSkillDescriptorBinding({
+        ...identity,
+        skills: [sourceSkill]
+      }),
+    gameClientActorId: String(fixture.actorId),
+    gameClientActorBattleKey: identity.actorBattleKey,
+    gameClientActorUserId: identity.viewerUserId,
+    gameClientBattleSide: identity.viewerSide,
+    gameClientPageUserId: identity.pageUserId
+  };
 }
 
 function assertCode(callback, code, label) {
@@ -1007,15 +1057,7 @@ for (const skillName of ['Revive', 'Sanctified Breach']) {
     get() { getterCalls += 1; return true; }
   });
 
-  const currentViewerContext = {
-    // These three bindings are the branch predicate for the maintained
-    // current-viewer Revive and Sanctified Breach target-provider paths.
-    // The callback below is deliberately synthetic: the regression checks
-    // the Native catalog trust boundary, not R244 evidence or legal targets.
-    gameClientState: {},
-    gameClientNativeIdToBattleKey: {},
-    currentViewerSkillDescriptorBinding: {}
-  };
+  const currentViewerContext = currentViewerDecisionContext(fixture, skillName);
 
   assertCode(() => makeProvider({
     ...fixture,
