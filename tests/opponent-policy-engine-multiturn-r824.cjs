@@ -394,6 +394,118 @@ const legalActionProviderIdentity = {
   version: 'v1',
   configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
 };
+// A paired seat swap holds fighter identities, statistics, initiative,
+// random-policy seed and the exact own root-action set constant. Only literal
+// ally/enemy labels are inverted; perspective follows the same root actor.
+// R173's combat resolution is deterministic/no-luck, so common random numbers
+// apply here to the seeded R376 st_rand continuation policy, not combat RNG.
+const seatSwapBaseScenario = makeScenario('r824-seat-swap-paired-world', 0, 0);
+const seatSwapDescriptor = makeSeededRandomTargetPolicy(82477);
+
+function createSeatSwapRun(perspectiveSide) {
+  const scenario = structuredClone(seatSwapBaseScenario);
+  if (perspectiveSide === 'enemy') {
+    for (const unit of scenario.initialState) {
+      unit.side = unit.side === 'ally' ? 'enemy' : 'ally';
+    }
+  }
+  assert.equal(
+    scenario.initialState.find(unit => String(unit.id) === actorId).side,
+    perspectiveSide,
+    'the same controlled root actor must follow the swapped perspective'
+  );
+  assert.equal(scenario.randomSeed, seatSwapBaseScenario.randomSeed,
+    'paired seat swaps must retain the same scenario seed metadata');
+
+  const policy = seatSwapDescriptor.createPolicy();
+  const policyChoices = [];
+  const opponentPolicy = (actions, context) => {
+    const input = context.actorObservableInput;
+    assert.ok(input && Array.isArray(input.candidates),
+      'R173 must pass the actor-observable response candidates to the opponent policy');
+    const selectedHandle = policy.selectAction(input);
+    const selectedCandidate = input.candidates.find(candidate =>
+      candidate.handle === selectedHandle);
+    assert.ok(selectedCandidate,
+      'the seeded R376 response must choose a candidate from this branch legal set');
+    const selectedAction = actions.find(action =>
+      String(action.targetId) === String(selectedCandidate.target)
+        && String(action.skill) === String(selectedCandidate.skill));
+    assert.ok(selectedAction,
+      'the selected R376 candidate must map back to one exact provider action');
+    policyChoices.push({
+      ply: input.ply,
+      actorRef: input.observation.perspective.actorRef,
+      candidateTargets: input.candidates.map(candidate => String(candidate.target)).sort(),
+      selectedTarget: String(selectedCandidate.target)
+    });
+    return selectedAction;
+  };
+  opponentPolicy.snapshotState = () => policy.snapshotState();
+  opponentPolicy.restoreState = snapshot => policy.restoreState(snapshot);
+
+  const result = runner.runCounterfactualActionComparison({
+    scenarios: [scenario],
+    legalActionsProvider,
+    opponentPolicy,
+    opponentPolicyId: seatSwapDescriptor.id,
+    opponentPolicyVersion: seatSwapDescriptor.version,
+    opponentPolicyConfigHash: seatSwapDescriptor.configSha256,
+    legalActionProviderId: legalActionProviderIdentity.id,
+    legalActionProviderConfigHash: legalActionProviderIdentity.configSha256,
+    continuationPolicy: 'material_baseline',
+    informationMode: 'full_information_diagnostic',
+    perspectiveSide,
+    searchPlies: 2,
+    nodeBudget: 16,
+    maxPlies: 32,
+    maxCandidates: 3,
+    maxTotalBranches: 3
+  });
+  return { result, policyChoices };
+}
+
+const allyPerspectiveSeatSwap = createSeatSwapRun('ally');
+const enemyPerspectiveSeatSwap = createSeatSwapRun('enemy');
+assert.deepEqual(
+  allyPerspectiveSeatSwap.result.decisions[0].rootLegalActions,
+  enemyPerspectiveSeatSwap.result.decisions[0].rootLegalActions,
+  'literal side inversion must preserve the exact verified own root-action set'
+);
+assert.deepEqual(
+  allyPerspectiveSeatSwap.result.decisions[0].rootActionSet.actionKeys,
+  enemyPerspectiveSeatSwap.result.decisions[0].rootActionSet.actionKeys,
+  'paired seat swaps must preserve every root action execution key'
+);
+assert.deepEqual(
+  allyPerspectiveSeatSwap.policyChoices,
+  enemyPerspectiveSeatSwap.policyChoices,
+  'the same seeded R376 actor/ply/target decision keys must reuse the same target draws after the seat swap'
+);
+function comparableSeatSwapOutcome(result, perspectiveSide) {
+  return result.decisions[0].rankedActions.map(row => ({
+    actionKey: row.actionKey,
+    terminalUtility: row.terminalUtility,
+    perspectiveWinner: row.winnerSide === 'draw'
+      ? 'draw'
+      : row.winnerSide === perspectiveSide ? 'self' : 'opponent',
+    draw: row.draw,
+    outcomeKnown: row.outcomeKnown,
+    terminalReason: row.terminalReason,
+    actionCount: row.actionCount,
+    branchTraceComplete: row.branchTraceComplete
+  }));
+}
+assert.deepEqual(
+  comparableSeatSwapOutcome(allyPerspectiveSeatSwap.result, 'ally'),
+  comparableSeatSwapOutcome(enemyPerspectiveSeatSwap.result, 'enemy'),
+  'each forced root candidate must retain the same perspective-relative multi-turn outcome under seat swap'
+);
+assert.equal(allyPerspectiveSeatSwap.result.decisions[0].perspectiveSide, 'ally');
+assert.equal(enemyPerspectiveSeatSwap.result.decisions[0].perspectiveSide, 'enemy');
+assert.equal(allyPerspectiveSeatSwap.result.decisions[0].rankedActions.length, 3);
+assert.equal(enemyPerspectiveSeatSwap.result.decisions[0].rankedActions.length, 3);
+
 const observedTargetCandidates = [
   { key: 'ally-paladin-1', hp: 75000, slot: 1, role: 'Paladin' },
   { key: 'ally-paladin-2', hp: 100, slot: 2, role: 'Paladin' }
