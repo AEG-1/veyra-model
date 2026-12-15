@@ -286,8 +286,8 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 262619,
-      "sha256": "92c2624ee9be82b42271386f213788ffb33215f1ac29155fc771b55f394023f6"
+      "bytes": 264135,
+      "sha256": "fd3bbb4f752130865053be6d36437f507819bda678a301190aa035d6df7a48bf"
     },
     {
       "id": "src/core/engine.js",
@@ -431,8 +431,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 104239,
-      "sha256": "159be4b498843a9b8360529c2ac59c08c382e530471564c22dab3492d48eeaea",
+      "bytes": 110693,
+      "sha256": "0630616fabcb7a96500fcbcf8f851202d74d2d0c327023b45d3fccc847f69722",
       "added": true
     },
     {
@@ -455,8 +455,8 @@
       "id": "src/strategy/strategic_observable_counterfactual.js",
       "oldId": "src/strategy/strategic_observable_counterfactual_research267.js",
       "type": "js",
-      "bytes": 47185,
-      "sha256": "e48260da27fd3b555150a2788c08b8414ca91f90f440376726d78e7cbdfffcc3",
+      "bytes": 44251,
+      "sha256": "fa1485101ae35aedfebb0b40f873061985b3c9a38fa75b4a5a2cae3aa93861ed",
       "added": true
     },
     {
@@ -551,8 +551,8 @@
       "id": "training/opponents/game_ai_behavior_policy_r376.js",
       "oldId": "src/game_ai_behavior_policy_r376.js",
       "type": "js",
-      "bytes": 38947,
-      "sha256": "f05b08446fd9443b887bcf3be604f06f8dd7a4b68c7b8f333768199843ad922a"
+      "bytes": 39313,
+      "sha256": "2115353c64714499a658a7a99d4d4b3a2b886af2d844883f47d01799a8f87a39"
     },
     {
       "id": "training/pipeline/engine_learning_pipeline.js",
