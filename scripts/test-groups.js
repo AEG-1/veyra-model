@@ -28,6 +28,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/status-proc-duration-preflight.cjs',
     'tests/unknown-trigger-proc-no-sampling.cjs',
     'tests/witch-hunt-mark-own-data-contract.cjs',
+    'tests/witch-hunt-native-owner-flag-descriptor-contract.cjs',
+    'tests/witch-hunt-live-source-noninference-contract.cjs',
     'tests/timed-curse-safe-integer-duration.cjs',
     'tests/timed-modifier-safe-integer-consumption.cjs',
     'tests/frostfire-profile-current-loadout-gate-r549.cjs',
