@@ -1592,6 +1592,7 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: alteredAssemblyActions,
+  candidateSetBindingEnvelopes: [pageOneEnvelope, pageTwoEnvelope]
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
 'page assembly must reject an altered ordered root-candidate set before any receipt evaluation');
 
