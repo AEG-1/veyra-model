@@ -1513,7 +1513,8 @@ const WPR_NON_PUBLIC_FEATURE_FIELD_PREFIXES = Object.freeze([
   'skill_inventory.',
   'actor_skill.',
   'observed_combat_stat.',
-  'latent_profile.'
+  'latent_profile.',
+  'current_status.'
 ]);
 
 function isWprNonPublicFeatureField(field) {
