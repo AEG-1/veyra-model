@@ -5445,8 +5445,8 @@ async function main() {
       ...currentGetHealProviderContext,
       gameClientState: foreignSameWatermarkPayload
     }
-  ), error => error?.code === 'GAME_CLIENT_SKILL_INVENTORY_RESPONSE_IDENTITY_MISMATCH',
-  'separate source polls with equal cursor/actor labels cannot be cross-paired in Native inventory evidence');
+  ), error => error?.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+  'separate source polls with equal cursor/actor labels must fail the exact response identity check');
 
   assert.throws(() => currentViewerLegalProvider(
     currentGetHealBridge.roster,
