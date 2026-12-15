@@ -1846,7 +1846,10 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
-  let chosen = objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
+  const explicitDecisionAbstention = decision.selectionStatus === 'abstained_unresolved_proc_outcomes'
+    && decision.chosenAction == null;
+  let chosen = explicitDecisionAbstention
+    ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
   if (hypothesisAnalysisProvider != null) {
     if (typeof hypothesisAnalysisProvider !== 'function') {
@@ -2032,6 +2035,30 @@ async function runGameClientEngineTurn({
       if (liveEventSummary) decision = { ...decision, liveHypothesisEvidence: liveEventSummary };
     }
     decision = { ...decision, liveHypothesisAnalysisStatus };
+  }
+  if (chosen == null) {
+    if (decision.selectionStatus !== 'abstained_unresolved_proc_outcomes') {
+      fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
+        'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
+    }
+    return {
+      status: 'decision_abstained',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
+      turnNo: turn.turnNo,
+      actorId,
+      actorBattleKey,
+      legalActionCount: legalActions.length,
+      candidateSetCoverage,
+      legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+      chosenAction: null,
+      submission: {
+        status: 'not_attempted',
+        code: 'STRATEGY_UNRESOLVED_MECHANICS',
+        requestSent: false
+      },
+      decision
+    };
   }
   const fingerprint = actionFingerprint(chosen);
   const candidateAction = legalActions.find(action => actionFingerprint(action) === fingerprint);
@@ -2243,7 +2270,8 @@ function createGameClientAutoPlayer({
           || result.status === 'server_rejected_this_turn'
           || result.status === 'outcome_unknown_requires_fresh_state'
           || result.status === 'reconciliation_blocked' || result.status === 'already_pending'
-          || result.status === 'already_accepted_this_turn' || result.status === 'shadow_only') {
+          || result.status === 'already_accepted_this_turn' || result.status === 'shadow_only'
+          || result.status === 'decision_abstained') {
         // A shadow decision is intentionally one observation per viewer turn;
         // do not recompute it every poll unless retryCurrentTurn() is explicit.
         // The cursor policy above preserves the original request cursor for

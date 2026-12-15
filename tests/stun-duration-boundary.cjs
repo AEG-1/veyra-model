@@ -375,7 +375,7 @@ for (const [name, overrides, expectedCode] of [
   const proc = outcome.result.procs.find(row => row.effect === 'stun');
   assert.equal(outcome.result.damage.evasion.triggered, true);
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_evaded' });
   assert.equal(outcome.defender.stunTurns, 0);
   assert.equal(outcome.ally.oathShieldLayer, null);
   assert.equal(outcome.attacker.oathShieldCooldown, 0);
@@ -391,7 +391,7 @@ for (const [name, overrides, expectedCode] of [
   const proc = outcome.result.procs.find(row => row.effect === 'stun');
   assert.equal(outcome.defender.alive, false);
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_recipient_unavailable' });
   assert.equal(outcome.ally.oathShieldLayer, null);
   assert.equal(outcome.attacker.oathShieldCooldown, 0);
 }
@@ -636,7 +636,7 @@ for (const [name, overrides, expectedCode] of [
   assert.equal(defender.alive, false,
     'immediate Black Sky rain kills the target before the Stun proc consumer');
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_recipient_unavailable' });
   assert.equal(defender.stunTurns, 0);
   assert.deepEqual(ally.manaShieldLayer, manaBefore);
   assert.equal(ally.oathShieldLayer, null);
@@ -705,7 +705,7 @@ for (const [name, overrides, expectedCode] of [
   assert.equal(candidate.defender.alive, false,
     'Final Wish poison burst must kill before the Stun proc consumer');
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_recipient_unavailable' });
   assert.equal(candidate.defender.stunTurns, control.defender.stunTurns);
   assert.deepEqual(
     [candidate.attacker, candidate.defender, candidate.ally],
