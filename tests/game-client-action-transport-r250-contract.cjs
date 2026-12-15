@@ -1986,18 +1986,18 @@ async function main() {
   // R244 must preserve identity types at both edges of the same-response
   // viewer binding. The existing string/string fixture above is the textual
   // positive control; verify the JSON-number pair and mixed-type rejection.
-  const numericIdentityPayload = battlePayload();
-  numericIdentityPayload.me.user_id = 4401;
-  numericIdentityPayload.turn.user_id = 4401;
-  numericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
+  const normalizedNumericIdentityPayload = battlePayload();
+  normalizedNumericIdentityPayload.me.user_id = 4401;
+  normalizedNumericIdentityPayload.turn.user_id = 4401;
+  normalizedNumericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
   const normalizeNumericIdentityState = payload =>
     gameClientState.normalizeGameClientBattleState(payload, { ...actorOptions, pageUserId: 4401 });
-  const normalizedNumericIdentity = normalizeNumericIdentityState(numericIdentityPayload);
+  const normalizedNumericIdentity = normalizeNumericIdentityState(normalizedNumericIdentityPayload);
   assert.equal(normalizedNumericIdentity.decision.meUserIdMatchesPageUserId, true);
   assert.equal(normalizedNumericIdentity.decision.isViewerTurn, true);
   assert.equal(normalizedNumericIdentity.decision.canSubmitServerRequest, true);
 
-  const mixedTypeMeIdentityPayload = structuredClone(numericIdentityPayload);
+  const mixedTypeMeIdentityPayload = structuredClone(normalizedNumericIdentityPayload);
   mixedTypeMeIdentityPayload.me.user_id = '4401';
   const normalizedMixedTypeMeIdentity = normalizeNumericIdentityState(mixedTypeMeIdentityPayload);
   assert.equal(normalizedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true,
