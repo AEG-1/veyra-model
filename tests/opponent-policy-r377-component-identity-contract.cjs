@@ -330,39 +330,43 @@ function compose(enginePolicy, gameManagedPolicy) {
   const managed = makePolicy('managed');
   assert.throws(() => compose(proxied, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
-      && /prototype chain could not be inspected safely/.test(error.message));
+      && /stable non-extensible object and prototype/.test(error.message));
   assert.equal(selectionCalls, 0);
 }
 
 {
   let selectionCalls = 0;
-  const prototypeTarget = {};
-  const proxiedPrototype = new Proxy(prototypeTarget, {
+  let stateMutations = 0;
+  const target = {
+    id: 'engine',
+    version: 'r377-identity-fixture-v1',
+    configSha256: digest('a'),
+    selectAction() {
+      selectionCalls += 1;
+      return 'candidate:0';
+    },
+    snapshotState() {
+      stateMutations += 1;
+      return { stateMutations };
+    },
+    restoreState(snapshot) {
+      stateMutations = snapshot.stateMutations;
+    }
+  };
+  const proxied = new Proxy(target, {
     getOwnPropertyDescriptor(object, property) {
-      if (property === 'snapshotState' || property === 'restoreState') {
-        throw new Error('prototype descriptor reflection blocked');
+      if (property === 'snapshotState') {
+        throw new Error('own callback descriptor reflection blocked');
       }
       return Reflect.getOwnPropertyDescriptor(object, property);
     }
   });
-  const target = Object.create(proxiedPrototype);
-  Object.defineProperties(target, {
-    id: { value: 'engine', enumerable: true },
-    version: { value: 'r377-identity-fixture-v1', enumerable: true },
-    configSha256: { value: digest('a'), enumerable: true },
-    selectAction: {
-      enumerable: true,
-      value() {
-        selectionCalls += 1;
-        return 'candidate:0';
-      }
-    }
-  });
   const managed = makePolicy('managed');
-  assert.throws(() => compose(target, managed.policy),
+  assert.throws(() => compose(proxied, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
-      && /prototype property could not be inspected safely/.test(error.message));
+      && /could not be inspected safely/.test(error.message));
   assert.equal(selectionCalls, 0);
+  assert.equal(stateMutations, 0);
 }
 
 // A failing restore may mutate the public callback property before throwing.
