@@ -4698,6 +4698,7 @@ function projectOpponentRuntimeStateFeatures(belief) {
     throw new TypeError('a bound opponent runtime-state belief requires controlled actor, teammate and opponent rows');
   }
   const features = [];
+  let controlledActorInventoryValidation = null;
   const actorRows = [
     { actor: belief.controlledActor, actorRole: 'controlled_actor' },
     ...belief.teammates.map(actor => ({ actor, actorRole: 'teammate' })),
@@ -4822,59 +4823,12 @@ function projectOpponentRuntimeStateFeatures(belief) {
       throw new TypeError('unobserved private dimensions do not match the actor role and authorized inventory coverage');
     }
 
-    // Only the exact immutable object issued by the R244-backed normalizer may
-    // turn skills.inventory into observed state. A copied record or a status
-    // string supplied by a caller is not sufficient source evidence.
     if (actorRole === 'controlled_actor') {
-      const inventory = inventoryRead.present && inventoryRead.status === 'present'
-        ? inventoryRead.value : null;
-      if (!isRecord(inventory)) {
-        throw new TypeError('controlled actor skill inventory must retain exact source-issued R244 response binding');
-      }
-      if (currentSkillInventoryObserved) {
-        const issuedInventorySha256 =
-          NORMALIZED_CURRENT_ACTOR_SKILL_INVENTORY_CAPABILITIES.get(inventory);
-        const expectedKnownness = inventory.status === 'observed_empty'
-          ? 'observed_empty' : 'observed_inventory';
-        const expectedFieldState = inventory.status === 'observed_empty'
-          ? 'empty_array' : 'nonempty_array';
-        const expectedEvidenceRef = 'live-response:' + String(belief.matchId)
-          + ':me.skills@last_log_id:' + responseLastLogId;
-        if (!issuedInventorySha256 || issuedInventorySha256 !== sha256(inventory)
-            || !Object.isFrozen(inventory) || !Array.isArray(inventory.skills)
-            || !Object.isFrozen(inventory.skills)
-            || inventory.evidenceClass !== 'observed_context'
-            || inventory.knownness !== expectedKnownness
-            || inventory.source !== 'pvp_battle_state.php'
-            || inventory.sourcePath !== 'me.skills'
-            || inventory.temporalScope !== 'current_same_response_actor_inventory'
-            || inventory.sourceFieldState !== expectedFieldState
-            || inventory.descriptorProjectionSchema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
-            || inventory.matchId !== String(belief.matchId)
-            || inventory.turnNo !== belief.decisionCursor.turnNo
-            || inventory.observedAtLogId !== responseLastLogId
-            || typeof inventory.actorRef !== 'string'
-            || !inventory.actorRef.startsWith(actor.side + ':')
-            || inventory.actorRef.length <= actor.side.length + 1
-            || inventory.decisionEligible !== false
-            || inventory.serverActionAcceptance !== 'not_established_by_skill_descriptor'
-            || typeof inventory.inventoryRevision !== 'string'
-            || !/^[0-9a-f]{64}$/i.test(inventory.inventoryRevision)
-            || inventory.evidenceRef !== expectedEvidenceRef
-            || !Array.isArray(inventory.skills)
-            || (inventory.status === 'observed_empty' && inventory.skills.length !== 0)
-            || (inventory.status === 'observed_nonempty' && inventory.skills.length === 0)) {
-          throw new TypeError('controlled actor skill inventory must retain exact source-issued R244 response binding');
-        }
-      } else if (inventory.status !== 'not_supplied_to_belief_provider'
-          || inventory.knownness !== 'unknown'
-          || inventory.evidenceClass !== 'unknown'
-          || inventory.source !== null
-          || inventory.sourcePath !== null
-          || inventory.inventoryRevision !== null
-          || !Array.isArray(inventory.skills) || inventory.skills.length !== 0) {
-        throw new TypeError('controlled actor unavailable skill inventory must remain explicitly unknown');
-      }
+      controlledActorInventoryValidation = {
+        inventory: inventoryRead.present && inventoryRead.status === 'present'
+          ? inventoryRead.value : null,
+        currentSkillInventoryObserved
+      };
     }
 
     for (const dimensionPath of expectedPrivateDimensionPaths) {
@@ -5035,6 +4989,66 @@ function projectOpponentRuntimeStateFeatures(belief) {
       });
     }
   }
+
+  // Check this capability after validating every actor's unknown-domain vector.
+  // This preserves precise diagnostics for a corrupted teammate/opponent row
+  // while still withholding the entire projection for a forged own inventory.
+  if (!controlledActorInventoryValidation
+      || !isRecord(controlledActorInventoryValidation.inventory)) {
+    throw new TypeError('controlled actor skill inventory must retain exact source-issued R244 response binding');
+  }
+  {
+    const inventory = controlledActorInventoryValidation.inventory;
+    const currentSkillInventoryObserved = controlledActorInventoryValidation.currentSkillInventoryObserved;
+    // Only the exact immutable object issued by the R244-backed normalizer may
+    // turn skills.inventory into observed state. A copied record or a status
+    // string supplied by a caller is not sufficient source evidence.
+    if (currentSkillInventoryObserved) {
+        const issuedInventorySha256 =
+          NORMALIZED_CURRENT_ACTOR_SKILL_INVENTORY_CAPABILITIES.get(inventory);
+        const expectedKnownness = inventory.status === 'observed_empty'
+          ? 'observed_empty' : 'observed_inventory';
+        const expectedFieldState = inventory.status === 'observed_empty'
+          ? 'empty_array' : 'nonempty_array';
+        const expectedEvidenceRef = 'live-response:' + String(belief.matchId)
+          + ':me.skills@last_log_id:' + responseLastLogId;
+        if (!issuedInventorySha256 || issuedInventorySha256 !== sha256(inventory)
+            || !Object.isFrozen(inventory) || !Array.isArray(inventory.skills)
+            || !Object.isFrozen(inventory.skills)
+            || inventory.evidenceClass !== 'observed_context'
+            || inventory.knownness !== expectedKnownness
+            || inventory.source !== 'pvp_battle_state.php'
+            || inventory.sourcePath !== 'me.skills'
+            || inventory.temporalScope !== 'current_same_response_actor_inventory'
+            || inventory.sourceFieldState !== expectedFieldState
+            || inventory.descriptorProjectionSchema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
+            || inventory.matchId !== String(belief.matchId)
+            || inventory.turnNo !== belief.decisionCursor.turnNo
+            || inventory.observedAtLogId !== responseLastLogId
+            || typeof inventory.actorRef !== 'string'
+            || !inventory.actorRef.startsWith(actor.side + ':')
+            || inventory.actorRef.length <= actor.side.length + 1
+            || inventory.decisionEligible !== false
+            || inventory.serverActionAcceptance !== 'not_established_by_skill_descriptor'
+            || typeof inventory.inventoryRevision !== 'string'
+            || !/^[0-9a-f]{64}$/i.test(inventory.inventoryRevision)
+            || inventory.evidenceRef !== expectedEvidenceRef
+            || !Array.isArray(inventory.skills)
+            || (inventory.status === 'observed_empty' && inventory.skills.length !== 0)
+            || (inventory.status === 'observed_nonempty' && inventory.skills.length === 0)) {
+          throw new TypeError('controlled actor skill inventory must retain exact source-issued R244 response binding');
+        }
+      } else if (inventory.status !== 'not_supplied_to_belief_provider'
+          || inventory.knownness !== 'unknown'
+          || inventory.evidenceClass !== 'unknown'
+          || inventory.source !== null
+          || inventory.sourcePath !== null
+          || inventory.inventoryRevision !== null
+          || !Array.isArray(inventory.skills) || inventory.skills.length !== 0) {
+        throw new TypeError('controlled actor unavailable skill inventory must remain explicitly unknown');
+    }
+  }
+
   return {
     schema: FEATURE_SCHEMA,
     provider: { ...belief.provider },
