@@ -236,6 +236,109 @@ for (const name of Object.keys(features).filter(key =>
   assert.equal(projectedFeatures[name], features[name],
     name + ' must be computed identically from the real public projector output');
 }
+
+// The same maintained public projection must preserve the v6 effect/Frostfire
+// contract for a complete 5v5 roster, not only the 1v1 source fixture above.
+// These are structural projection fixtures, not real-match or model-quality
+// evidence.
+const projectedFiveVFiveSourceRoster = [];
+const allyEffectInputs = [
+  [{ kind: 'poison', stacks: 1, turns: 2 }],
+  [{ kind: 'burn', stacks: 2, turns: 3 }, { kind: 'stun' }],
+  [], [], []
+];
+const allyFrostfireInputs = [
+  [{ remainingDamage: 12, turnsRemaining: 2 }],
+  [{ remainingDamage: 5, turnsRemaining: 1 }, { remainingDamage: 3, turnsRemaining: 1 }],
+  [], [], []
+];
+const enemyEffectInputs = [
+  [{ kind: 'burn', stacks: 1, turns: 1 }],
+  [],
+  ['poison'],
+  [], []
+];
+const enemyFrostfireInputs = [
+  [],
+  [{ remainingDamage: 9, turnsRemaining: 2 }, { remainingDamage: 9, turnsRemaining: 1 }],
+  [], [], []
+];
+for (let position = 1; position <= 5; position += 1) {
+  const allySource = structuredClone(projectedSourceRoster[0]);
+  allySource.id = position === 1 ? projectionActorId : 'ally-native-' + position;
+  allySource.position = position;
+  allySource.maxHP = 100;
+  allySource.effects = allyEffectInputs[position - 1];
+  allySource.frostfireEffects = allyFrostfireInputs[position - 1];
+  allySource.attackCore = 1000 + position;
+  projectedFiveVFiveSourceRoster.push(allySource);
+
+  const enemySource = structuredClone(projectedSourceRoster[1]);
+  enemySource.id = position === 1 ? projectionOpponentId : 'enemy-native-' + position;
+  enemySource.position = position;
+  enemySource.maxHP = 90;
+  enemySource.effects = enemyEffectInputs[position - 1];
+  enemySource.frostfireEffects = enemyFrostfireInputs[position - 1];
+  enemySource.attackCore = 2000 + position;
+  projectedFiveVFiveSourceRoster.push(enemySource);
+}
+const projectedFiveVFiveObservation = StrategicObservation.projectVeyraDecisionObservation({
+  roster: projectedFiveVFiveSourceRoster,
+  actorId: projectionActorId,
+  legalActions: [{
+    actorId: projectionActorId,
+    skill: 'Strike',
+    kind: 'attack',
+    targetId: projectionOpponentId
+  }],
+  publicHistory: []
+});
+assert.equal(projectedFiveVFiveObservation.units.length, 10);
+assert.deepEqual(projectedFiveVFiveObservation.units.map(unit => unit.ref), [
+  'ally:1', 'enemy:1', 'ally:2', 'enemy:2', 'ally:3',
+  'enemy:3', 'ally:4', 'enemy:4', 'ally:5', 'enemy:5'
+]);
+assert.ok(projectedFiveVFiveObservation.units.every(unit =>
+  !Object.hasOwn(unit, 'id') && !Object.hasOwn(unit.public, 'attackCore')),
+'5v5 source participant IDs and private attack stats stay outside the public projection');
+assert.ok(projectedFiveVFiveObservation.units.every(unit =>
+  Object.hasOwn(unit, 'actorPrivate') === (unit.ref === 'ally:1')),
+'only the controlled actor receives its private feature block');
+const projectedFiveVFiveByRef = new Map(
+  projectedFiveVFiveObservation.units.map(unit => [unit.ref, unit])
+);
+assert.equal(projectedFiveVFiveByRef.get('ally:2').public.frostfireRemaining, 8,
+  'multiple public Frostfire rows are aggregated before feature extraction');
+assert.equal(projectedFiveVFiveByRef.get('enemy:2').public.frostfireRemaining, 18);
+const projectedFiveVFiveFeatures = bundle.featureProvider(
+  projectedFiveVFiveObservation, contextFor(projectedFiveVFiveObservation)
+);
+const closeTo = (actual, expected, label) => assert.ok(
+  Math.abs(actual - expected) < 1e-12,
+  label + ': expected ' + expected + ', received ' + actual
+);
+closeTo(projectedFiveVFiveFeatures.self_public_effect_count_mean_norm, 0.15,
+  '5v5 self public effect count mean');
+assert.equal(projectedFiveVFiveFeatures.self_public_effect_observed_unit_fraction, 2 / 5);
+closeTo(projectedFiveVFiveFeatures.self_public_effect_stack_mean_norm, 0.15,
+  '5v5 self known effect stack mean');
+assert.equal(projectedFiveVFiveFeatures.self_public_effect_stack_known_fraction, 2 / 3);
+assert.equal(projectedFiveVFiveFeatures.self_public_effect_turns_mean_norm, 0.25);
+assert.equal(projectedFiveVFiveFeatures.self_public_effect_turns_known_fraction, 2 / 3);
+closeTo(projectedFiveVFiveFeatures.self_frostfire_remaining_over_max_hp_mean_norm, 0.1,
+  '5v5 self Frostfire remaining/maxHP mean');
+assert.equal(projectedFiveVFiveFeatures.self_frostfire_positive_unit_fraction, 2 / 5);
+assert.equal(projectedFiveVFiveFeatures.self_frostfire_ratio_known_fraction, 2 / 5);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_count_mean_norm, 0.1);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_observed_unit_fraction, 2 / 5);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_stack_mean_norm, 0.1);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_stack_known_fraction, 1 / 2);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_turns_mean_norm, 0.1);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_turns_known_fraction, 1 / 2);
+assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_remaining_over_max_hp_mean_norm, 0.2);
+assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_positive_unit_fraction, 1 / 5);
+assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_ratio_known_fraction, 1 / 5);
+
 assert.equal(features.recent_event_count_norm, 3 / 8);
 assert.equal(features.recent_actor_action_count_norm, 2 / 8);
 assert.equal(features.recent_opponent_action_count_norm, 1 / 8);
