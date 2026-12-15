@@ -1204,11 +1204,19 @@ teammateV19BeliefProjection.worldObservations[0].features.push(
     temporalScope: 'current_same_response_roster',
     sourcePath: 'teams.ally.players_by_num.2.' + field,
     decisionEligible: false
-  }))
+  })),
+  {
+    actorRef: 'ally:2',
+    actorRole: 'teammate',
+    field: 'exchange.teammate_formula_operand',
+    value: 42,
+    knownness: 'observed_value',
+    evidenceClass: 'observed_context',
+    temporalScope: 'this_exchange_only'
+  }
 );
-const ineligibleProviderRowsBeforeV19 = decisionIneligibleFeatureRowsDeliveredToProvider;
-const teammateV19ProjectedMatrix = inference.evaluateWprBeliefProjection({
-  featureProjection: teammateV19BeliefProjection,
+const evaluateTeammateV19Projection = featureProjection => inference.evaluateWprBeliefProjection({
+  featureProjection,
   modelBundles: [
     {
       id: 'teammate-v1.9-opponent-a',
@@ -1227,6 +1235,9 @@ const teammateV19ProjectedMatrix = inference.evaluateWprBeliefProjection({
   ],
   simulatorIdentity
 });
+const ineligibleProviderRowsBeforeV19 = decisionIneligibleFeatureRowsDeliveredToProvider;
+const exchangeProviderRowsBeforeV19 = exchangeFeatureRowsDeliveredToProvider;
+const teammateV19ProjectedMatrix = evaluateTeammateV19Projection(teammateV19BeliefProjection);
 assert.equal(teammateV19ProjectedMatrix.worldPolicyGridComplete, true);
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.eventCursorBindingsAccepted, false);
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
@@ -1234,6 +1245,45 @@ assert.equal(teammateV19ProjectedMatrix.decisionEligibility.decisionIneligibleFe
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 16);
 assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - ineligibleProviderRowsBeforeV19, 0,
   'the 16 v1.9 teammate direct-stat rows remain diagnostic and never reach the R419 feature provider');
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.exchangeScopedFeatureRowsExcluded, 1);
+assert.equal(exchangeFeatureRowsDeliveredToProvider - exchangeProviderRowsBeforeV19, 0,
+  'v1.9 exchange-only teammate operands are stripped before the R419 feature provider');
+
+// The expanded allowlist does not bypass any R558 ready/cursor/actor/provider
+// or source-world coverage checks. Reuse the v1.9 schema on each invalid case.
+const v19DecisionNotReady = structuredClone(teammateV19BeliefProjection);
+v19DecisionNotReady.decisionPointReady = false;
+assert.throws(() => evaluateTeammateV19Projection(v19DecisionNotReady),
+  error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY');
+
+const v19CursorMismatch = structuredClone(teammateV19BeliefProjection);
+v19CursorMismatch.decisionCursor = {
+  ...v19CursorMismatch.decisionCursor,
+  eventOrder: v19CursorMismatch.decisionCursor.eventOrder + 1
+};
+assert.throws(() => evaluateTeammateV19Projection(v19CursorMismatch),
+  error => error.code === 'WPR_RUNTIME_DECISION_CURSOR_MISMATCH');
+
+const v19ActorMismatch = structuredClone(teammateV19BeliefProjection);
+v19ActorMismatch.decisionPointIdentity = {
+  ...v19ActorMismatch.decisionPointIdentity,
+  actorId: 'r558-other-actor'
+};
+assert.throws(() => evaluateTeammateV19Projection(v19ActorMismatch),
+  error => error.code === 'WPR_RUNTIME_DECISION_POINT_MISMATCH');
+
+const v19ProviderMismatch = structuredClone(teammateV19BeliefProjection);
+v19ProviderMismatch.provider = {
+  ...v19ProviderMismatch.provider,
+  sourceSha256: 'a'.repeat(64)
+};
+assert.throws(() => evaluateTeammateV19Projection(v19ProviderMismatch),
+  error => error.code === 'WPR_RUNTIME_BELIEF_PROVIDER_MISMATCH');
+
+const v19CoverageMismatch = structuredClone(teammateV19BeliefProjection);
+v19CoverageMismatch.coverage.worldCount += 1;
+assert.throws(() => evaluateTeammateV19Projection(v19CoverageMismatch),
+  error => error.code === 'WPR_RUNTIME_BELIEF_WORLD_COVERAGE_INVALID');
 assert.equal(teammateV19ProjectedMatrix.qualification,
   'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
 
