@@ -165,27 +165,54 @@ assertUnknownCost('Slash', null, {}, 'null cost');
 assertUnknownCost('Slash', false, {}, 'boolean cost');
 assertUnknownCost('Slash', undefined, { omitCost: true }, 'absent cost');
 
-// Direct exported R385 callers without a catalog-supplied R420 snapshot keep
-// the earlier own-data fallback. A Proxy [[Get]] trap must not replace a
-// value already returned by getOwnPropertyDescriptor on that direct call.
+// Direct exported R385 callers without a catalog-supplied R420 snapshot
+// must reuse the detached R244/R422 normalized skill snapshot. No raw me,
+// me.skills array or skill-row property read may escape into page Proxies.
 {
-  let aliasGetCalls = 0;
+  const rawGetCalls = {
+    meSkills: 0, arrayLength: 0, arrayIndex: 0, arrayFilter: 0,
+    skillName: 0, skillId: 0, resourceCost: 0, fullResource: 0
+  };
   const result = assess('Slash', 0, {
     useBoundDescriptorSnapshot: false,
     configureAfterBridge(descriptor, payload) {
-      payload.me.skills[0] = new Proxy(descriptor, {
+      const skillRow = new Proxy(descriptor, {
         get(target, key, receiver) {
-          if (key === 'resource_cost' || key === 'requires_full_resource') {
-            aliasGetCalls += 1;
-            return key === 'resource_cost' ? 25 : true;
-          }
+          if (key === 'name') rawGetCalls.skillName += 1;
+          if (key === 'id') rawGetCalls.skillId += 1;
+          if (key === 'resource_cost' || key === 'resCost') rawGetCalls.resourceCost += 1;
+          if (key === 'requires_full_resource' || key === 'full') rawGetCalls.fullResource += 1;
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      const skillsArray = new Proxy([skillRow], {
+        get(target, key, receiver) {
+          if (key === 'length') rawGetCalls.arrayLength += 1;
+          if (key === '0') rawGetCalls.arrayIndex += 1;
+          if (key === 'filter') rawGetCalls.arrayFilter += 1;
+          return Reflect.get(target, key, receiver);
+        }
+      });
+      const me = payload.me;
+      Object.defineProperty(me, 'skills', {
+        value: skillsArray, enumerable: true, configurable: true, writable: true
+      });
+      payload.me = new Proxy(me, {
+        get(target, key, receiver) {
+          if (key === 'skills') rawGetCalls.meSkills += 1;
           return Reflect.get(target, key, receiver);
         }
       });
     }
   });
-  assert.equal(result.gates.resourceReadiness.status, 'not_applicable');
-  assert.equal(aliasGetCalls, 0, 'direct R385 own-data fallback must never invoke resource alias [[Get]] traps');
+  assert.equal(result.gates.resourceReadiness.status, 'not_applicable',
+    'direct R385 compatibility must preserve the normalized same-response resource facts');
+  assert.equal(result.gates.skillSpecificRestrictions.status, 'satisfied');
+  assert.equal(result.status, 'available');
+  assert.deepEqual(rawGetCalls, {
+    meSkills: 0, arrayLength: 0, arrayIndex: 0, arrayFilter: 0,
+    skillName: 0, skillId: 0, resourceCost: 0, fullResource: 0
+  }, 'R385 compatibility must consume normalized R244/R422 data without raw page-object [[Get]] traps');
 }
 
 // R244 consumes the page row through own descriptors, and the native catalog
