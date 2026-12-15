@@ -1641,7 +1641,9 @@ const tauntShieldedCaster = tauntShieldScenario.initialState.find(unit =>
   String(unit.id) === 'ally-paladin-1');
 assert.ok(tauntShieldedCaster);
 tauntShieldedCaster.shield = 5;
-tauntShieldedCaster.oathShieldLayer = { remaining: 5, capacity: 5, turnsRemaining: 1 };
+// Oathshield expires at the recipient's owner-turn end; duration two
+// survives the Taunt caster's root action and the following foe response.
+tauntShieldedCaster.oathShieldLayer = { remaining: 5, capacity: 5, turnsRemaining: 2 };
 const tauntShieldRootProvided = tauntTargetLegalActionsProvider(
   structuredClone(tauntShieldScenario.initialState),
   actorId,
@@ -1702,6 +1704,12 @@ assert.equal(tauntBaselineResponseEvent.targetId, tauntShieldResponseEvent.targe
   'the shielded and unshielded controls must retain the same response target');
 assert.ok(tauntShieldEvents.indexOf(tauntShieldResponseEvent) > tauntShieldEvents.indexOf(tauntShieldRootEvent),
   'the shield absorption must occur after the exact Taunt root action');
+const shieldOwnerTurnEnd = tauntShieldTrace.traces[0].events.find(event =>
+  event.type === 'owner_turn_end' && event.actorId === 'ally-paladin-1');
+assert.ok(shieldOwnerTurnEnd, 'the Taunt caster owner-turn end must be recorded before the foe response');
+assert.equal(shieldOwnerTurnEnd.stateAfterSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-1').oathShieldLayer.turnsRemaining, 1,
+  'the two-turn Oathshield must retain one recipient-owner turn through the opposing response');
 const shieldedResponseDamage = tauntShieldResponseEvent.targetDamageTransaction;
 const unshieldedResponseDamage = tauntBaselineResponseEvent.targetDamageTransaction;
 assert.equal(unshieldedResponseDamage.blocked, 0,
