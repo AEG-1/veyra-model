@@ -518,12 +518,18 @@ for (const cell of evaluation.evaluation.worldCells) {
       assert.equal(nextReviverTurn.tokenTransition.afterCost,
         nextReviverTurn.tokenTransition.before - responseCost);
 
+      const revivedActorTurnStart = events.find((event, index) =>
+        index > events.indexOf(reviveEvent)
+          && event.type === 'owner_turn_start'
+          && event.actorId === FALLEN_ID);
+      assert.ok(revivedActorTurnStart,
+        'the restored actor must reach its next unpassed owner-turn slot in the frozen initiative order');
       const revivedActorAction = events.find((event, index) =>
-        index > events.indexOf(nextReviverTurn)
+        index > events.indexOf(revivedActorTurnStart)
           && event.type === 'attack_action'
           && event.actorId === FALLEN_ID);
       assert.ok(revivedActorAction,
-        'enemy-side Revive must restore the occupied target into the next frozen cycle at its natural initiative slot: '
+        'the restored actor must execute an attack at its next unpassed natural initiative slot: '
           + JSON.stringify(events.map((event, index) => ({
             index,
             type: event.type,
@@ -533,8 +539,10 @@ for (const cell of evaluation.evaluation.worldCells) {
             fallenHpAfter: event.stateAfterSnapshot?.find(unit => String(unit.id) === FALLEN_ID)?.hp ?? null,
             fallenAliveAfter: event.stateAfterSnapshot?.find(unit => String(unit.id) === FALLEN_ID)?.alive ?? null
           })).filter(row => row.actorId === REVIVER_ID || row.actorId === FALLEN_ID || row.type === 'terminal')));
-      assert.ok(events.indexOf(nextReviverTurn) < events.indexOf(revivedActorAction),
-        'the restored enemy actor must not receive an immediate or forward-slot action before the Reviver repeats');
+      assert.ok(events.indexOf(reviveEvent) < events.indexOf(revivedActorTurnStart)
+        && events.indexOf(revivedActorTurnStart) < events.indexOf(revivedActorAction)
+        && events.indexOf(revivedActorAction) < events.indexOf(nextReviverTurn),
+      'the revived actor must take its remaining natural initiative slot before the frozen cycle wraps to the Reviver again');
     } else {
       assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
       assert.ok(clericAttack,
