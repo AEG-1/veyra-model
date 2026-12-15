@@ -312,10 +312,8 @@ const seenAegisLogIds = new Set();
   // a missing ledger with explicit duration alternatives makes the Engine's
   // overkill allocation boundary relevant. Keep it as one global policy group:
   // the allocation rule is Engine-wide, not a per-recipient trigger hypothesis.
-  const aegisOverkillPolicyEvidenceRefs = [...new Set([
-    ...sourcePresentActiveAegisEvidenceRefs,
-    ...[...latestAegisByRecipient.values()].map(row => liveRef(matchId, row.logId))
-  ])].sort();
+  const aegisOverkillPolicyEvidenceRefs =
+    [...sourcePresentActiveAegisEvidenceRefs].sort();
   const aegisOverkillPolicyGroups = aegisOverkillPolicyEvidenceRefs.length > 0 ? [{
     id: 'aegis-redirect-overkill-allocation',
     rationale: 'The same-response Aegis actor/recipient event supports a possible active redirect, but the live simultaneous-lethal allocation rule is not established. Compare only the two bounded maintained Engine simulator policies; assign no probability and do not infer live behavior.',
