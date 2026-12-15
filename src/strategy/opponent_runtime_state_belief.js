@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.23.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.23.0';
+const PROVIDER_VERSION = '1.24.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.24.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
@@ -173,6 +173,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   exchangeCombatStatBreakdownSchema: EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA,
   exchangeCombatStatBreakdownScope: 'allow_listed_r246_components_typed_actor_target_bound_exchange_only_no_current_profile_promotion',
   resourceTransitionScope: 'same_response_actor_bound_event_transition_not_current_resource_or_decision_time',
+  effectEventScope: 'same_response_actor_bound_historical_participant_events_no_lifecycle_or_decision_promotion',
   persistentProfilePromotion: 'forbidden_without_same_actor_current_profile_or_explicit_state_rule',
   worldLikelihoods: 'uncalibrated_not_assigned',
   engineProfileFields: ENGINE_PROFILE_FIELDS,
