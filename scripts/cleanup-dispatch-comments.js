@@ -24,7 +24,7 @@ function requireEnvironment(environment = process.env) {
   }
   return {
     token,
-    apiUrl: String(environment.GITHUB_API_URL || 'https://api.github.com').replace(/\\/$/, ''),
+    apiUrl: String(environment.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, ''),
     keepLatest: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_LATEST, 6,
       'VEYRA_COMMENT_RETENTION_KEEP_LATEST', 100),
     keepPerAuthor: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR, 2,
@@ -118,7 +118,7 @@ async function mapInBatches(items, batchSize, worker) {
 }
 
 function referencedCommentIds(issueBody) {
-  return new Set([...String(issueBody || '').matchAll(/issuecomment-(\\d+)/g)]
+  return new Set([...String(issueBody || '').matchAll(/issuecomment-(\d+)/g)]
     .map(match => Number(match[1])));
 }
 
@@ -147,7 +147,7 @@ function selectRetentionSet(comments, {
   }
 
   // Linked evidence, the unique #492 snapshot, and ambiguous metadata are
-  // never deleted. Protected rows are counted against the author's allowance.
+  // never deleted. Protected rows count against the author's allowance.
   const validAuthor = row => typeof row.user?.login === 'string' && row.user.login.length > 0;
   const validTimestamp = row => Number.isFinite(Date.parse(row.created_at));
   for (const row of ordered) {
@@ -237,12 +237,12 @@ async function main(environment = process.env) {
     issues: summaries,
     keepLatest: config.keepLatest,
     keepPerAuthor: config.keepPerAuthor
-  }) + '\\n');
+  }) + '\n');
 }
 
 if (require.main === module) {
   main().catch(error => {
-    process.stderr.write(String(error?.message || error) + '\\n');
+    process.stderr.write(String(error?.message || error) + '\n');
     process.exitCode = 1;
   });
 }
