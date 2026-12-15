@@ -9,7 +9,7 @@ const RETENTION_ISSUE_NUMBERS = Object.freeze([
   815, 816, 817, 818, 821, 823, 824, 825, 829,
   1088, 1133, 1158, 1205
 ]);
-const PIN_MARKERS = ['<!-- veyra-dispatch-keep -->', '<!-- keep -->'];
+const PIN_MARKERS = ['<!-- veyra-current-state -->', '<!-- veyra-dispatch-keep -->'];
 
 function positiveInteger(value, fallback, label, maximum) {
   const parsed = value == null || value === '' ? fallback : Number(value);
