@@ -4,23 +4,6 @@ const Learning = __require('training/pipeline/engine_selfplay_learning.js');
 const R419 = __require('training/wpr/engine_selfplay_wpr_population.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 
-// Forecast issuance is private to this maintained path. Consumers may query
-// WeakSet membership, but injected evaluators cannot mint the capability.
-const VALIDATED_CANDIDATE_CONTINUATION_FORECASTS = new WeakSet();
-
-function isValidatedCandidateContinuationForecast(forecast) {
-  return Boolean(forecast && typeof forecast === 'object'
-    && VALIDATED_CANDIDATE_CONTINUATION_FORECASTS.has(forecast)
-    && Object.isFrozen(forecast)
-    && forecast.schema === 'veyra.wpr.candidate_continuation_forecast.r419.v1'
-    && forecast.syntheticOnly === false
-    && forecast.liveSubmissionAuthorized === false
-    && forecast.decisionInfluenceAuthorized === false
-    && Number.isFinite(forecast.probability) && forecast.probability >= 0 && forecast.probability <= 1
-    && Number.isFinite(forecast.rawProbability) && forecast.rawProbability >= 0 && forecast.rawProbability <= 1
-    && /^[a-f0-9]{64}$/i.test(forecast.modelSha256 || '')
-    && /^[a-f0-9]{64}$/i.test(forecast.calibrationSha256 || ''));
-}
 
 const MODEL_SCHEMA = 'veyra.wpr.candidate_continuation_model.r419.v2';
 const MODEL_TARGET = 'policy_side_win_conditional_on_non_draw_at_candidate_continuation';
@@ -1468,9 +1451,6 @@ function createCandidateContinuationWprEvaluator({
       decisionInfluenceAuthorized: false,
       qualification: 'development_calibration_only_not_qualified'
     });
-    // Mint only after this factory authenticates the source receipt and validates
-    // the exact model, calibration, population and registered feature provider.
-    VALIDATED_CANDIDATE_CONTINUATION_FORECASTS.add(forecast);
     return forecast;
   };
 }
@@ -1491,6 +1471,5 @@ module.exports = Object.freeze({
   fitCandidateContinuationWprCalibration,
   validateCandidateContinuationWprCalibration,
   predictCandidateContinuationWpr,
-  isValidatedCandidateContinuationForecast,
   createCandidateContinuationWprEvaluator
 });
