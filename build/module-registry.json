@@ -222,7 +222,7 @@
       "oldId": "src/native_action_catalog.js",
       "type": "js",
       "bytes": 151395,
-      "sha256": "59bf375de0b4c4c2927ccbcb878eb35745a9ca7ce06cd36623b5728ccb0ad3c5"
+      "sha256": "59bf375de0b4c4c2927bcccb878eb35745a9ca7ce06cd36623b5728ccb0ad3c5"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -263,15 +263,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 264135,
-      "sha256": "fd3bbb4f752130865053be6d36437f507819bda678a301190aa035d6df7a48bf"
+      "bytes": 286195,
+      "sha256": "326dcbfccae721366ecab6f3869edda83b401fd4394af4dd663b00c6849b1de7"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 146769,
-      "sha256": "f38babb6582cf10c3cfc816f6ac920443996e184941f332d29c42165931ee62d"
+      "bytes": 154593,
+      "sha256": "0e6d76746beef6b9230d7e36468dbf3325ea0ddcc040a32a01d4767b5932d74f"
     },
     {
       "id": "src/core/frostfire_profiles.js",
@@ -320,7 +320,7 @@
       "oldId": "src/shield_ledger.js",
       "type": "js",
       "bytes": 11030,
-      "sha256": "0a7088eeae2e1d2850a233de82803a58ea93c08d75c67bce1ef4f8a93b1d4"
+      "sha256": "0a7088eeae2e1d2850a233de82803a58ea93c08d75c67bce1ef13dd7b4d5ccd5"
     },
     {
       "id": "src/core/skill_rules.js",
