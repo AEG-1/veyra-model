@@ -441,8 +441,9 @@ let nonPublicOrConditionalFeatureRowsDeliveredToProvider = 0;
 let featureProviderInvocationCount = 0;
 function isNonPublicOrConditionalTestFeature(row) {
   return ['private.', 'private_', 'skill_inventory.', 'actor_skill.',
-    'observed_combat_stat.', 'latent_profile.'].some(prefix => row.field.startsWith(prefix))
-    || ['current_same_response_actor_inventory', 'current_same_response_roster_display_only',
+    'observed_combat_stat.', 'latent_profile.', 'current_status.'].some(prefix => row.field.startsWith(prefix))
+    || ['current_same_response_actor_inventory', 'current_same_response_roster',
+      'current_same_response_roster_display_only',
       'current_profile_unresolved'].includes(row.temporalScope)
     || row.temporalScope?.startsWith('conditional_') === true
     || row.temporalScope?.startsWith('event_transition_') === true;
@@ -1595,6 +1596,29 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
   simulatorIdentity
 }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
 'caller-forged decision eligibility on current_same_response_roster must be rejected');
+
+for (const [label, mutate] of [
+  ['decision-time-scope substitution', row => { row.temporalScope = 'current_decision_state'; }],
+  ['removed temporal scope', row => { delete row.temporalScope; }]
+]) {
+  const forged = structuredClone(v111CurrentStatusProjection);
+  const row = forged.worldObservations[0].features
+    .find(feature => feature.field === 'current_status.poisonTurns');
+  assert.ok(row, label + ': expected the v1.11 status row');
+  row.decisionEligible = true;
+  mutate(row);
+  assert.throws(() => inference.evaluateWprBeliefProjection({
+    featureProjection: forged,
+    modelBundles: [
+      { id: 'forged-current-status-scope-v1.11-a', boundModel: boundA.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+      { id: 'forged-current-status-scope-v1.11-b', boundModel: boundB.boundModel, featureProvider,
+        featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+    ],
+    simulatorIdentity
+  }), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  'current_status namespace must remain non-public when temporal scope is forged/removed');
+}
 
 const v111DecisionNotReady = structuredClone(v111CurrentStatusProjection);
 v111DecisionNotReady.decisionPointReady = false;
