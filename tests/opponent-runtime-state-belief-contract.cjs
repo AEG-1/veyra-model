@@ -214,7 +214,7 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.controlledActor.actorSkillInventory.status, 'observed_nonempty');
   assert.equal(belief.controlledActor.actorSkillInventory.skills.length, 2);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.value, 0);
-  assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric');
+  assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric_zero');
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].resourceCost.value, 12);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].requiresFullResource.value, true);
   assert.equal(belief.worldCoverage.theoreticalCount, 4);
