@@ -1683,6 +1683,8 @@ async function runGameClientEngineTurn({
   // Native inventory reader continues to fail closed.
   const descriptorSourceResponseIdentity =
     SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(descriptorState);
+  const descriptorSkillInventoryObservation =
+    gameClientState.readNormalizedR244SkillInventoryObservation(descriptorState);
   const rootConstruction = Object.freeze({
     matchId: matchIdentity.matchIdString,
     lastLogId: cursorEvidence.lastLogId,
@@ -1822,11 +1824,12 @@ async function runGameClientEngineTurn({
     currentViewerSkillDescriptorBinding,
     gameClientState: payload,
     gameClientSourceResponseIdentity: descriptorSourceResponseIdentity,
+    gameClientSkillInventoryObservation: descriptorSkillInventoryObservation,
     gameClientMatchId: matchIdentity.matchId,
     gameClientMatchIdentity: matchIdentity,
     gameClientLogCursorEvidence: cursorEvidence,
     gameClientActorId: actorId,
-    gameClientActorUserId: String(payload.me.user_id),
+    gameClientActorUserId: descriptorState.me.userId,
     gameClientActorBattleKey: actorBattleKey,
     // Preserve the validated Engine-local ID -> source battle-key bridge for
     // downstream providers. Native IDs and page keys are separate namespaces.
