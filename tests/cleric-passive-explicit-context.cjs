@@ -80,6 +80,205 @@ expectContextError(
 );
 assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invoking its getter');
 
+// An inherited accessor is rejected by prototype descriptor inspection and
+// must not invoke its getter or mutate the Cleric recipient.
+{
+ let inheritedGetterCalls = 0;
+ const prototype = {};
+ Object.defineProperty(prototype, 'incomingDamage', {
+  configurable: true,
+  get() {
+   inheritedGetterCalls += 1;
+   return 10;
+  }
+ });
+ const options = Object.assign(Object.create(prototype), { mirror: false });
+ const defender = makeCombatant('passive-inherited-accessor', 'ally', 'Cleric');
+ const before = { hp: defender.hp, alive: defender.alive };
+ expectContextError(defender, attacker, options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID', 'incomingDamage');
+ assert.equal(inheritedGetterCalls, 0,
+  'inherited context accessors must not execute during Cleric Passive validation');
+ assert.deepEqual({ hp: defender.hp, alive: defender.alive }, before,
+  'inherited accessor rejection must leave the Cleric recipient unchanged');
+}
+
+// A missing required context field must not invoke caller-controlled Proxy
+// has/get traps while deciding whether the field is inherited.
+{
+ const defender = makeCombatant('passive-proxy-missing', 'ally', 'Cleric');
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ const options = new Proxy({ mirror: false }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
+  get() {
+   getTrapCalls += 1;
+   throw new Error('Cleric Passive must not read Proxy values');
+  }
+ });
+ expectContextError(defender, attacker, options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INCOMPLETE', 'incomingDamage');
+ assert.equal(hasTrapCalls, 0);
+ assert.equal(getTrapCalls, 0);
+}
+
+// Reflection failures on the options Proxy and on a nested prototype Proxy
+// are normalized as input errors and leave the recipient untouched.
+{
+ const options = new Proxy({}, {
+  getOwnPropertyDescriptor() {
+   throw new Error('Cleric Passive own descriptor reflection unavailable');
+  }
+ });
+ expectContextError(
+  makeCombatant('passive-proxy-own-descriptor', 'ally', 'Cleric'),
+  attacker,
+  options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+  'mirror'
+);
+}
+{
+ const defender = makeCombatant('passive-proxy-prototype-descriptor', 'ally', 'Cleric');
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ const prototype = new Proxy({}, {
+  getOwnPropertyDescriptor() {
+   throw new Error('Cleric Passive prototype descriptor reflection unavailable');
+  }
+ });
+ const options = new Proxy({ mirror: false }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
+  get() {
+   getTrapCalls += 1;
+   throw new Error('Cleric Passive must not read Proxy values');
+  },
+  getPrototypeOf() {
+   return prototype;
+  }
+ });
+ expectContextError(defender, attacker, options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID', 'incomingDamage');
+ assert.equal(hasTrapCalls, 0);
+ assert.equal(getTrapCalls, 0);
+}
+
+// Proxies can report a cyclic prototype chain; reject it without invoking
+// [[HasProperty]] or walking the same prototype repeatedly.
+{
+ let prototypeReads = 0;
+ let hasTrapCalls = 0;
+ const cycle = new Proxy({}, {
+  getPrototypeOf() {
+   prototypeReads += 1;
+   return cycle;
+  }
+ });
+ const options = new Proxy({ mirror: false }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
+  getPrototypeOf() {
+   return cycle;
+  }
+ });
+ expectContextError(
+  makeCombatant('passive-proxy-cycle', 'ally', 'Cleric'),
+  attacker,
+  options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+  'incomingDamage'
+ );
+ assert.equal(prototypeReads, 1,
+  'the repeated prototype identity should be rejected before a second read');
+ assert.equal(hasTrapCalls, 0,
+  'cycle validation must not invoke the options Proxy has trap');
+}
+
+// A non-cyclic Proxy can return a fresh prototype on every walk. Bound the
+// descriptor traversal so malformed options cannot hang validation forever.
+{
+ const defender = makeCombatant('passive-proxy-unbounded-prototype', 'ally', 'Cleric');
+ let optionsPrototypeReads = 0;
+ let prototypeReads = 0;
+ let prototypeDescriptorReads = 0;
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ const makeFreshPrototype = depth => new Proxy({}, {
+  getOwnPropertyDescriptor() {
+   prototypeDescriptorReads += 1;
+   return undefined;
+  },
+  getPrototypeOf() {
+   prototypeReads += 1;
+   return depth < 79 ? makeFreshPrototype(depth + 1) : null;
+  }
+ });
+ const options = new Proxy({ mirror: false }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
+  get() {
+   getTrapCalls += 1;
+   throw new Error('Cleric Passive must not read Proxy values');
+  },
+  getPrototypeOf() {
+   optionsPrototypeReads += 1;
+   return makeFreshPrototype(0);
+  }
+ });
+ expectContextError(
+  defender,
+  attacker,
+  options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+  'incomingDamage'
+ );
+ assert.equal(optionsPrototypeReads, 1);
+ assert.equal(prototypeDescriptorReads, 64);
+ assert.equal(prototypeReads, 64);
+ assert.equal(hasTrapCalls, 0);
+ assert.equal(getTrapCalls, 0);
+}
+
+// A Proxy that cannot reveal the options object's prototype must fail
+// closed with a typed context error before the Cleric recipient can be healed.
+{
+ const defender = makeCombatant('passive-proxy-prototype-failure', 'ally', 'Cleric');
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ const options = new Proxy({ incomingDamage: 10 }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
+  get() {
+   getTrapCalls += 1;
+   throw new Error('Cleric Passive must not read Proxy values');
+  },
+  getPrototypeOf() {
+   throw new Error('Cleric Passive prototype reflection unavailable');
+  }
+ });
+ expectContextError(
+  defender,
+  attacker,
+  options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+  'mirror'
+ );
+ assert.equal(hasTrapCalls, 0);
+ assert.equal(getTrapCalls, 0);
+}
+
 // Explicit negative trigger contexts are valid observations, but do not heal.
 for (const [index, options] of [
   { mirror: true, incomingDamage: 10 },
