@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+global.__nativeRequire = require;
+global.nativeRequire = require;
 const Hybrid = require('../training/opponents/engine_hybrid_policy_r377.js');
 
 const digest = value => String(value).repeat(64);
