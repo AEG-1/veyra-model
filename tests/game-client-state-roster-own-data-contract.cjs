@@ -338,6 +338,24 @@ for (const [rawField, normalizedField, nativeField, sourceValue, expectedState] 
   assert.equal(getterReads, 0, 'fallback role getter must not execute');
 }
 
+// Native-only state evidence must not widen the stable R244 public status map.
+{
+  const normalized = normalize(battlePayload());
+  const actor = normalized.teams.ally.find(unit => unit.key === 'ally:1');
+  assert.ok(actor && actor.sourceFieldStates);
+  assert.deepEqual({ ...actor.sourceFieldStates }, {
+    hp: 'number_positive',
+    alive: 'boolean_true',
+    hp_max: 'number_positive',
+    shield: 'absent',
+    reviveShieldAmount: 'absent',
+    reviveShieldTurns: 'absent'
+  });
+  assert.equal(gameClientState.readNormalizedR244SourceFieldState(actor, 'tokens'),
+    'uninspectable',
+    'Native-only token provenance stays outside the public R244 status capability');
+}
+
 // The native bridge uses role only as a fallback when no advanced class
 // is available. A populated advanced_class_name must prevent role reads in
 // both normalization and source-field provenance construction.
