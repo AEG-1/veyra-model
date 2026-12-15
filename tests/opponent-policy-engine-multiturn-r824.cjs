@@ -618,25 +618,101 @@ assert.equal(Object.isFrozen(result.evaluation.worldCells[0]), true,
 assert.equal(Object.isFrozen(result.evaluation.worldCells[0].candidateOutcomes), true,
   'cache-backed candidate outcome arrays must be immutable');
 
-const revisedWorlds = worlds.map((world, index) => index === 0 ? ({
+function runCacheRevision(revisedWorlds, label) {
+  assert.equal(revisedWorlds[0].worldId, worlds[0].worldId,
+    label + ' fixture must retain worldId while revising one opponent dimension');
+  const revisionRun = Ensemble.runOpponentPolicyEnsemble({
+    worlds: revisedWorlds,
+    opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 4,
+    maxTotalBranches: 256,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 8,
+    cellResultCacheMaxBytes: 67108864
+  });
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.hits, 0,
+    label + ' revision under the same worldId must not reuse old result cells');
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.misses, 4);
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.stored, 4);
+  assert.equal(revisionRun.diagnostics.performance.workload.computedCellCount, 4);
+  assert.ok(revisionRun.diagnostics.performance.cellResultCache.entryCount <= 8,
+    label + ' must respect the configured entry bound');
+  assert.ok(revisionRun.diagnostics.performance.cellResultCache.estimatedBytes <= 67108864,
+    label + ' must respect the configured byte bound');
+  return revisionRun;
+}
+
+const changedOpponentHpWorlds = worlds.map((world, index) => index === 0 ? ({
   ...world,
   scenario: {
     ...world.scenario,
-    sourceMatchId: world.scenario.sourceMatchId + '-cache-revision',
     initialState: world.scenario.initialState.map(unit => String(unit.id) === 'enemy-paladin-1'
       ? { ...unit, hp: unit.hp - 1 }
       : unit)
   }
 }) : world);
-assert.equal(revisedWorlds[0].worldId, worlds[0].worldId,
-  'the cache invalidation fixture must retain worldId while revising opponent state and match identity');
-const invalidatedCacheRun = Ensemble.runOpponentPolicyEnsemble({
-  worlds: revisedWorlds,
+runCacheRevision(changedOpponentHpWorlds, 'opponent HP/state');
+
+const changedOpponentEquipmentWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    initialState: world.scenario.initialState.map(unit => String(unit.id) === 'enemy-paladin-1'
+      ? { ...unit, attackEquipment: unit.attackEquipment + 1 }
+      : unit)
+  }
+}) : world);
+const equipmentRevisionRun = runCacheRevision(
+  changedOpponentEquipmentWorlds, 'opponent equipment contribution'
+);
+assert.ok(equipmentRevisionRun.diagnostics.performance.cellResultCache.evictions >= 4,
+  'the bounded LRU must evict prior completed cells when the new complete revision no longer fits');
+assert.equal(equipmentRevisionRun.diagnostics.performance.cellResultCache.entryCount, 8,
+  'the LRU must remain at or below its configured maximum entry count');
+
+const changedSourceMatchWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    sourceMatchId: world.scenario.sourceMatchId + '-cache-revision'
+  }
+}) : world);
+runCacheRevision(changedSourceMatchWorlds, 'source match identity');
+
+const transientCacheProviderIdentity = {
+  id: 'r824-cache-transient-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-cache-transient-legal-actions',
+    scenarioId: worlds[0].scenario.scenarioId,
+    transientFailure: 'first provider call only'
+  })
+};
+let failFirstCacheCell = true;
+const transientCacheLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (failFirstCacheCell && context.scenarioId === worlds[0].scenario.scenarioId) {
+    failFirstCacheCell = false;
+    throw new Error('R824 synthetic transient legal-action provider failure');
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const transientCacheFailureRun = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
   opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
-  legalActionsProvider,
+  legalActionsProvider: transientCacheLegalActionsProvider,
   verifiedRootLegalActions: rootCandidates,
   verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
-  legalActionProviderIdentity,
+  legalActionProviderIdentity: transientCacheProviderIdentity,
   beliefProviderIdentity,
   decisionPointIdentity,
   worldInventory: { complete: false },
@@ -649,10 +725,41 @@ const invalidatedCacheRun = Ensemble.runOpponentPolicyEnsemble({
   cellResultCacheMaxEntries: 8,
   cellResultCacheMaxBytes: 67108864
 });
-assert.equal(invalidatedCacheRun.diagnostics.performance.cellResultCache.hits, 0,
-  'same-worldId opponent-state and match revisions must not reuse old result cells');
-assert.equal(invalidatedCacheRun.diagnostics.performance.cellResultCache.misses, 4);
-assert.equal(invalidatedCacheRun.diagnostics.performance.workload.computedCellCount, 4);
+assert.equal(transientCacheFailureRun.diagnostics.performance.workload.omittedCellCount, 1,
+  'the fixture must produce one transiently failed world-policy cell');
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.stored, 3,
+  'only the three completed cells may enter the cache');
+
+const transientCacheRetryRun = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider: transientCacheLegalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: transientCacheProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(transientCacheRetryRun.diagnostics.performance.workload.omittedCellCount, 0);
+assert.equal(transientCacheRetryRun.evaluation.worldCells.length, 4);
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.hits, 3,
+  'the three previously complete cells should be reusable on retry');
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.misses, 1,
+  'the previously omitted cell must be recomputed rather than served from cache');
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.stored, 1,
+  'the retried cell should only be stored after it completes the full candidate set');
+assert.equal(transientCacheRetryRun.diagnostics.performance.workload.computedCellCount, 1);
 
 assert.equal(
   result.evaluation.worldCells.length,
