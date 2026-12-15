@@ -365,7 +365,14 @@ async function main() {
     const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
     assert.equal(actions.length, 5);
     assert.equal(actions.every(action => action.outcomeStatus == null), true);
-    assert.equal(actions.every(action => action.riderOutcomes?.blessedRecovery?.recipientHeals?.[0]?.recipientId === 'game-client:ally:2'), true);
+    const expectedOutcome = {
+      cleanse: null,
+      evidence: 'synthetic positive control: fully typed same-side recipient',
+      recipientHeals: [{ recipientId: 'game-client:ally:2', appliedAmount: 10 }]
+    };
+    assert.deepEqual(actions.map(action => action.riderOutcomes?.blessedRecovery),
+      Array.from({ length: 5 }, () => structuredClone(expectedOutcome)),
+      'the complete event-time Blessed Recovery outcome must be preserved for every legal target');
   }
   {
     const fixture = currentViewerFixture({
@@ -379,7 +386,16 @@ async function main() {
     const actions = fixture.legalProvider(fixture.bridge.roster, fixture.bridge.actorId, fixture.providerContext);
     assert.equal(actions.length, 5);
     assert.equal(actions.every(action => action.outcomeStatus == null), true);
-    assert.equal(actions.every(action => action.riderOutcomes?.heavenMercy?.recipientHeals?.length === 2), true);
+    const expectedOutcome = {
+      casterHealApplied: 10,
+      recipientHeals: [
+        { recipientId: 'game-client:ally:1', appliedAmount: 10 },
+        { recipientId: 'game-client:ally:2', appliedAmount: 8 }
+      ]
+    };
+    assert.deepEqual(actions.map(action => action.riderOutcomes?.heavenMercy),
+      Array.from({ length: 5 }, () => structuredClone(expectedOutcome)),
+      'the complete event-time Heaven Mercy outcome must be preserved for every legal target');
   }
 
   console.log('R445 conditional rider outcome contract passed: Spellbreaker Cut, Blessed Recovery and Heaven Mercy retain all independently legal targets but never rank or submit with missing event-time outcome evidence.');
