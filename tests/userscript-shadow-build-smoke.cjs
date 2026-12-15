@@ -185,17 +185,23 @@ class Element {
 function testBootstrapFailureVisibility() {
   const entrySource = fs.readFileSync(path.join(root, 'src/userscript/entry.js'), 'utf8');
 
-  function exercise({ expectedCode, kernel = {}, hostFactory, panelMount, schedulersAvailable = true, abortControllerAvailable = true, abortControllerAccessor = false }) {
+  function exercise({
+    expectedCode, kernel = {}, hostFactory, panelMount,
+    schedulersAvailable = true, abortControllerAvailable = true, abortControllerAccessor = false,
+    fetchAvailable = true, fetchAccessor = false, clockAvailable = true
+  }) {
     const body = new Element('body');
     const doc = { body, createElement: tag => new Element(tag) };
     let requests = 0;
     let stopCalls = 0;
     let abortControllerGetterCalls = 0;
+    let fetchGetterCalls = 0;
     const sandbox = {
       document: doc,
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL,
       URLSearchParams,
+      Date,
       AbortController: TestAbortController,
       performance: { now: () => 1000 },
       setTimeout: () => 1,
@@ -205,6 +211,20 @@ function testBootstrapFailureVisibility() {
       fetch: () => { requests += 1; throw new Error('unexpected bootstrap network request'); }
     };
     if (!abortControllerAvailable) delete sandbox.AbortController;
+    if (!fetchAvailable) delete sandbox.fetch;
+    if (fetchAccessor) {
+      Object.defineProperty(sandbox, 'fetch', {
+        configurable: true,
+        get() {
+          fetchGetterCalls += 1;
+          throw new Error('fetch accessor must not execute during bootstrap');
+        }
+      });
+    }
+    if (!clockAvailable) {
+      sandbox.performance = undefined;
+      sandbox.Date = undefined;
+    }
     if (abortControllerAccessor) {
       Object.defineProperty(sandbox, 'AbortController', {
         configurable: true,
@@ -257,7 +277,7 @@ function testBootstrapFailureVisibility() {
     assert.equal(installed.destroy(), false, 'fallback teardown is idempotent');
     assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
       'fallback teardown releases the duplicate-install guard');
-    return { stopCalls, abortControllerGetterCalls };
+    return { stopCalls, abortControllerGetterCalls, fetchGetterCalls };
   }
 
   exercise({
@@ -267,6 +287,20 @@ function testBootstrapFailureVisibility() {
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE',
     schedulersAvailable: false
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE',
+    fetchAvailable: false
+  });
+  const fetchAccessorFailure = exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE',
+    fetchAccessor: true
+  });
+  assert.equal(fetchAccessorFailure.fetchGetterCalls, 0,
+    'the fetch accessor is rejected from its descriptor without invoking the getter');
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE',
+    clockAvailable: false
   });
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE',
