@@ -2883,17 +2883,21 @@ function validateOathShieldLayerState(unit, { allowAbsent = true } = {}) {
 }
 
 function assertOathShieldAbsorptionResolvable(unit, state = validateOathShieldLayerState(unit)) {
-  if (!state || state.remaining <= 0) return true;
-  if (state.otherShield > SHIELD_EPSILON) {
-    const error = new Error(`${unit.id || 'unit'} has Oathshield and another shield layer; absorption priority is not established`);
-    error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED';
-    error.unitId = unit.id;
-    error.layers = ['oathshield', 'other'];
-    error.oathShieldRemaining = state.remaining;
-    error.otherShieldRemaining = state.otherShield;
-    throw error;
-  }
-  return true;
+  const oathShieldRemaining = state ? state.remaining : 0;
+  // With no Oathshield ledger, the existing aggregate is wholly unattributed
+  // here. Do not treat "no current Oathshield" as proof that a new layer can
+  // safely be stacked over a generic shield source.
+  const otherShieldRemaining = state
+    ? state.otherShield
+    : Math.max(0, Number(unit?.shield) || 0);
+  if (otherShieldRemaining <= SHIELD_EPSILON) return true;
+  const error = new Error(`${unit.id || 'unit'} has an unattributed shield source; Oathshield absorption priority is not established`);
+  error.code = 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED';
+  error.unitId = unit.id;
+  error.layers = ['oathshield', 'other'];
+  error.oathShieldRemaining = oathShieldRemaining;
+  error.otherShieldRemaining = otherShieldRemaining;
+  throw error;
 }
 
 function validateManaShieldLayerState(unit, { allowAbsent = true } = {}) {
@@ -4028,6 +4032,9 @@ function oathshieldOnStun(owner, recipient, rate, cooldownOwnerTurns = 3, option
   if (typeof recipient.shield !== 'number' || !Number.isFinite(recipient.shield) || recipient.shield < 0) {
     throw new TypeError('Oathshield recipient requires an explicit finite nonnegative aggregate shield');
   }
+  // A generic pre-existing shield has no source priority relative to Oathshield.
+  // Reject before either the aggregate/layer or owner cooldown can be changed.
+  assertOathShieldAbsorptionResolvable(recipient, prior);
   const capacity = jsRound(recipient.maxHP * effectiveRate);
   if (!(capacity > 0) || !Number.isFinite(capacity)) throw new RangeError('Oathshield capacity must round to a positive finite amount');
   const previousRemaining = prior ? prior.remaining : 0;

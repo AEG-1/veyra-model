@@ -2,7 +2,7 @@ name: VEYRA repository consumer audit evidence
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
   push:
     branches: [main, 'feature/**']
 
