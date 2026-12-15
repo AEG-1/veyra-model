@@ -164,26 +164,27 @@ for (const accessorField of ['effect', 'chance']) {
   const before = structuredClone([attacker, defender]);
   let getterCalls = 0;
   const proc = {
-    name: 'Stun with accessor duration',
+    name: 'Stun with accessor Oathshield rate',
     effect: 'stun',
     chance: 1,
-    duration: 1
+    duration: 1,
+    oathshieldRate: 0.12
   };
-  Object.defineProperty(proc, 'duration', {
+  Object.defineProperty(proc, 'oathshieldRate', {
     configurable: true,
     enumerable: true,
     get() {
       getterCalls += 1;
-      return 1;
+      return 0.12;
     }
   });
   assert.throws(() => resolveDeterministicAttackPreview({
     attacker, defender, skill: { name: 'Slash' }, procConfig: [proc],
     combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
   }), error => error.code === 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID'
-    && error.field === 'duration',
+    && error.field === 'oathshieldRate',
   'deterministic proc filtering must preserve the Engine Stun/Oathshield invalid-field marker');
-  assert.equal(getterCalls, 0, 'the Stun duration getter must not execute in deterministic preview');
+  assert.equal(getterCalls, 0, 'the Stun Oathshield-rate getter must not execute in deterministic preview');
   assert.deepEqual([attacker, defender], before,
     'invalid Stun duration must reject before deterministic preview mutation');
 }
