@@ -162,16 +162,16 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 71248,
-      "sha256": "cb35211e2b3de5ce7cffd0dd398b172b1836706df29942260c34dbc8f1e66473",
+      "bytes": 76422,
+      "sha256": "411b515cf699dbfa88d05c3ef30acc5199957727f0d991dacb89b85bb3de3734",
       "added": true
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 32512,
-      "sha256": "a42b3a5199bc4ebc9937847d1ebe6ca31582883bd64e8b4b04dec3746cc90892",
+      "bytes": 56633,
+      "sha256": "bd76a804c57aaa1be8691b9eca82519afc1abe76fc90cf513d97c1125cd1b07a",
       "added": true
     },
     {
@@ -188,6 +188,14 @@
       "type": "js",
       "bytes": 914,
       "sha256": "f69454b39300f9cada2f88f03957fbeb3eaafb544e4a77f5a3a23fedfc83e09d",
+      "added": true
+    },
+    {
+      "id": "runtime/adapters/source_response_identity.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 1502,
+      "sha256": "5ca60ca2a098329c3c203ef61684d38778ba0224ec33a889dd8436b3b104033f",
       "added": true
     },
     {
@@ -436,6 +444,14 @@
       "added": true
     },
     {
+      "id": "src/strategy/opponent_runtime_state_belief.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 169251,
+      "sha256": "29be906889abb8dd7b11ac0661c40116f1de998f745388d808a409629b4164d6",
+      "added": true
+    },
+    {
       "id": "src/strategy/policy_runtime.js",
       "oldId": "src/strategy/r455_policy_runtime.js",
       "type": "js",
@@ -463,8 +479,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 32764,
-      "sha256": "ecfe8c900f5798122eda0ae752644b7cecf24b130c263f7237f888080dd46d96"
+      "bytes": 32980,
+      "sha256": "3250319f43ccae2c232a5a052ac4e1d675ce6f1c4b178ebc746cee0cf81344a9"
     },
     {
       "id": "src/strategy/strategic_policy.js",
