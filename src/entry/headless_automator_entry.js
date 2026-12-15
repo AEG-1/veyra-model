@@ -728,7 +728,8 @@ function createVeyraOfflineSelfPlayNativeLegalActionProviderR501({ unresolvedAva
       if (row.className != null && row.className !== actor.class) {
         return offlineSelfPlayUnresolvedR500(binding, [`targetTypeClassScope:${skill.name}`], evidence);
       }
-      if (row.modes != null && (!Array.isArray(row.modes) || !row.modes.includes(mode))) {
+      if (row.modes != null && (!Array.isArray(row.modes)
+          || !row.modes.includes(offlineSelfPlayModeLabelR510(mode)))) {
         return offlineSelfPlayUnresolvedR500(binding, [`targetTypeModeScope:${skill.name}`], evidence);
       }
       targetType = row.targetType;
