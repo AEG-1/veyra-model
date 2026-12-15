@@ -1,6 +1,21 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const path = require('node:path');
+
+// Engine source modules use the bundler's module-ID resolver. Provide the same
+// repository-root mapping in this standalone Node contract test so the exact
+// maintained sources can be exercised without requiring a generated bundle.
+if (typeof global.__require !== 'function') {
+  const repositoryRoot = path.resolve(__dirname, '..');
+  global.__require = moduleId => {
+    if (typeof moduleId !== 'string' || !moduleId.trim()
+        || path.isAbsolute(moduleId) || moduleId.split(/[\\/]/).includes('..')) {
+      throw new TypeError('Engine module IDs must be repository-relative paths');
+    }
+    return require(path.join(repositoryRoot, moduleId));
+  };
+}
 const Learning = require('../training/pipeline/engine_selfplay_learning.js');
 const ContinuationModel = require('../training/wpr/candidate_continuation_wpr_model.js');
 const ContinuationFeatures = require('../training/wpr/candidate_continuation_feature_provider.js');
