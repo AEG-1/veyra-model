@@ -348,8 +348,39 @@ function assertCode(callback, code, label) {
     ...fixture,
     targetSpec: { targetIds: sparse },
     coverage: coverageFor(fixture.roster, [fixture.enemyId])
-  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
-  'sparse attacker-controlled targetIds length must fail at the bounded graph snapshot before allocation');
+  }), 'STRATEGY_TARGET_SPEC_ID_INVALID',
+  'sparse attacker-controlled targetIds length must fail at the bounded graph snapshot without losing the typed identity error');
+}
+// Malformed coverage identity arrays retain their coverage-specific error
+// when the outer snapshot, rather than the coverage validator, detects them.
+{
+  const fixture = baseRoster();
+  const sparse = new Array(2);
+  sparse[0] = fixture.actorId;
+  const coverage = coverageFor(fixture.roster, [fixture.enemyId]);
+  coverage.evaluatedUnitIds = sparse;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage
+  }), 'STRATEGY_TARGET_COVERAGE_ID_INVALID',
+  'sparse evaluatedUnitIds must retain the typed coverage error at the snapshot boundary');
+}
+// Aegis recipient arrays keep their candidate-specific error on structural
+// failures detected before the native target-metadata validator runs.
+{
+  const fixture = baseRoster({ aegis: true });
+  const sparse = new Array(2);
+  sparse[0] = fixture.allyId;
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: {
+      targetId: fixture.enemyId,
+      metadata: { aegisRecipientIds: sparse }
+    },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  }), 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID',
+  'sparse aegisRecipientIds must retain the typed candidate identity error');
 }
 
 // Every roster partition identity is validated before any String conversion:
