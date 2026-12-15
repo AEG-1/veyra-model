@@ -506,4 +506,97 @@ assert.equal(recoveryButtons.Stop.disabled, false);
 assert.equal(recoveryPanel.destroy(), true);
 assert.equal(recoveryPanel.destroy(), false);
 
+// A failed first diagnostic render must not strand an attached panel or
+// return a handle that the caller never had the chance to receive.
+{
+  const failedRenderRoot = new Element('root');
+  const failedRenderClient = {
+    getStatus: () => ({
+      status: 'shadow_running',
+      shadowAvailable: true,
+      productionSubmissionEnabled: false,
+      activationAuthorized: false,
+      lastResult: 1n
+    }),
+    stop() {}
+  };
+  assert.throws(() => context.mountVeyraStatusPanel({
+    root: failedRenderRoot,
+    client: failedRenderClient,
+    documentRef: doc,
+    setIntervalImpl() { throw new Error('the timer should not be reached'); },
+    clearIntervalImpl() {}
+  }), /BigInt/,
+  'a failed initial status serialization is propagated to the mounting caller');
+  assert.equal(failedRenderRoot.children.length, 1);
+  assert.equal(failedRenderRoot.children[0].removed, true,
+    'a failed initial render detaches the partial panel mount');
+}
+
+// Timer registration is part of mounting. A scheduler error must roll back
+// the already-rendered host instead of leaving an inert panel with no handle.
+{
+  const failedTimerRoot = new Element('root');
+  let timerRegistrationCalls = 0;
+  const failedTimerClient = {
+    getStatus: () => ({
+      status: 'shadow_stopped',
+      shadowAvailable: true,
+      productionSubmissionEnabled: false,
+      activationAuthorized: false,
+      killSwitchEngaged: true,
+      requestSent: false
+    })
+  };
+  assert.throws(() => context.mountVeyraStatusPanel({
+    root: failedTimerRoot,
+    client: failedTimerClient,
+    documentRef: doc,
+    setIntervalImpl() {
+      timerRegistrationCalls += 1;
+      throw new Error('synthetic refresh scheduler failure');
+    },
+    clearIntervalImpl() {}
+  }), /synthetic refresh scheduler failure/,
+  'refresh scheduler failures remain visible to the bootstrap owner');
+  assert.equal(timerRegistrationCalls, 1);
+  assert.equal(failedTimerRoot.children.length, 1);
+  assert.equal(failedTimerRoot.children[0].removed, true,
+    'a scheduler failure removes the rendered host before mount throws');
+}
+
+// Teardown must still remove the DOM host and become inert when the supplied
+// timer-clearing function itself fails.
+{
+  const teardownRoot = new Element('root');
+  let clearFailureCalls = 0;
+  const teardownPanel = context.mountVeyraStatusPanel({
+    root: teardownRoot,
+    client: {
+      getStatus: () => ({
+        status: 'shadow_stopped',
+        shadowAvailable: true,
+        productionSubmissionEnabled: false,
+        activationAuthorized: false
+      })
+    },
+    documentRef: doc,
+    setIntervalImpl: () => ({ id: 'teardown-failure' }),
+    clearIntervalImpl() {
+      clearFailureCalls += 1;
+      throw new Error('synthetic timer clear failure');
+    }
+  });
+  const teardownHost = teardownRoot.children[0];
+  assert.equal(teardownPanel.destroy(), true,
+    'best-effort timer cleanup does not make panel teardown fail');
+  assert.equal(clearFailureCalls, 1);
+  assert.equal(teardownHost.removed, true,
+    'the host is detached even when clearing its timer throws');
+  assert.equal(teardownPanel.refresh(), false,
+    'a panel remains inert after teardown cleanup failures');
+  assert.equal(teardownPanel.destroy(), false,
+    'teardown remains idempotent after a cleanup failure');
+}
+
 console.log('UI panel smoke passed; live status refresh cleans up on destroy; production remains locked');

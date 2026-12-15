@@ -375,7 +375,7 @@ for (const [name, overrides, expectedCode] of [
   const proc = outcome.result.procs.find(row => row.effect === 'stun');
   assert.equal(outcome.result.damage.evasion.triggered, true);
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_evaded' });
   assert.equal(outcome.defender.stunTurns, 0);
   assert.equal(outcome.ally.oathShieldLayer, null);
   assert.equal(outcome.attacker.oathShieldCooldown, 0);
@@ -391,7 +391,7 @@ for (const [name, overrides, expectedCode] of [
   const proc = outcome.result.procs.find(row => row.effect === 'stun');
   assert.equal(outcome.defender.alive, false);
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_recipient_unavailable' });
   assert.equal(outcome.ally.oathShieldLayer, null);
   assert.equal(outcome.attacker.oathShieldCooldown, 0);
 }
@@ -506,6 +506,84 @@ for (const [name, overrides, expectedCode] of [
     'active Mana Shield overlap must fail during preflight before any exchange participant mutates');
 }
 
+// A generic shield has no source ledger from which Oathshield absorption
+// priority can be derived. Reject the direct helper before changing either
+// the recipient aggregate/layer or the owner's cooldown.
+{
+  const owner = fighter('oathshield-generic-overlap-owner', 'ally');
+  const recipient = fighter('oathshield-generic-overlap-recipient', 'ally');
+  recipient.shield = 25;
+  const before = structuredClone([owner, recipient]);
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+      && error.unitId === recipient.id
+      && error.layers.includes('oathshield')
+      && error.layers.includes('other')
+      && error.otherShieldRemaining === 25);
+  assert.deepEqual([owner, recipient], before,
+    'generic overlap rejection must not mutate the owner cooldown or recipient shield ledger');
+}
+
+// A generic remainder must also be rejected when a previously tracked
+// Oathshield layer already exists. A fresh applier owner proves that the
+// decision is based on recipient layer attribution, not the first owner's
+// cooldown. The failed top-up must preserve both the old layer and all clocks.
+{
+  const priorOwner = fighter('oathshield-prior-layer-owner', 'ally');
+  const owner = fighter('oathshield-prior-layer-second-owner', 'ally');
+  const recipient = fighter('oathshield-prior-layer-generic-recipient', 'ally');
+  const firstGrant = effects.oathshieldOnStun(priorOwner, recipient, 0.12);
+  assert.equal(firstGrant.activated, true);
+  assert.equal(recipient.oathShieldLayer.remaining, 12000);
+  recipient.shield += 25;
+  const before = structuredClone([priorOwner, owner, recipient]);
+  assert.throws(() => effects.oathshieldOnStun(owner, recipient, 0.12), error =>
+    error.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+      && error.unitId === recipient.id
+      && error.layers.includes('oathshield')
+      && error.layers.includes('other')
+      && error.oathShieldRemaining === 12000
+      && error.otherShieldRemaining === 25);
+  assert.deepEqual([priorOwner, owner, recipient], before,
+    'generic overlap must not refresh the tracked layer or mutate either owner cooldown');
+}
+
+// Exercise the real resolveAttack -> Oathshield preflight path. A named ally
+// recipient with generic shield must not receive a new source-owned layer and
+// must not leave the target Stunned when the shield priority is unresolved.
+{
+  const eventKey = 'stun-oathshield-generic-overlap-engine';
+  const attacker = fighter(eventKey + '-attacker', 'ally');
+  const defender = fighter(eventKey + '-defender', 'enemy');
+  const ally = fighter(eventKey + '-recipient', 'ally');
+  ally.shield = 25;
+  const before = structuredClone([attacker, defender, ally]);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker,
+    defender,
+    skill: { name: 'Slash' },
+    eventKey,
+    rng: new api.triggers.RandomStream(55010),
+    procConfig: [{
+      name: 'stun-oathshield-generic-overlap',
+      chance: 1,
+      effect: 'stun',
+      duration: 2,
+      oathshieldRate: 0.12,
+      oathshieldRecipientId: ally.id
+    }],
+    combatants: [attacker, defender, ally],
+    resourceTransition: null,
+    riderOutcomes: {}
+  }), error => error.code === 'STRATEGY_SHIELD_LAYER_ABSORPTION_UNRESOLVED'
+    && error.unitId === ally.id
+    && error.layers.includes('oathshield')
+    && error.layers.includes('other')
+    && error.otherShieldRemaining === 25);
+  assert.deepEqual([attacker, defender, ally], before,
+    'the Engine owner-turn preview must reject generic Oathshield overlap before any exchange participant mutates');
+}
+
 
 {
   const eventKey = 'stun-oathshield-black-sky-immediate-rain';
@@ -558,7 +636,7 @@ for (const [name, overrides, expectedCode] of [
   assert.equal(defender.alive, false,
     'immediate Black Sky rain kills the target before the Stun proc consumer');
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_recipient_unavailable' });
   assert.equal(defender.stunTurns, 0);
   assert.deepEqual(ally.manaShieldLayer, manaBefore);
   assert.equal(ally.oathShieldLayer, null);
@@ -627,7 +705,7 @@ for (const [name, overrides, expectedCode] of [
   assert.equal(candidate.defender.alive, false,
     'Final Wish poison burst must kill before the Stun proc consumer');
   assert.equal(proc.triggered, true);
-  assert.equal(proc.applied, null);
+  assert.deepEqual(proc.applied, { status: 'not_applied_recipient_unavailable' });
   assert.equal(candidate.defender.stunTurns, control.defender.stunTurns);
   assert.deepEqual(
     [candidate.attacker, candidate.defender, candidate.ally],

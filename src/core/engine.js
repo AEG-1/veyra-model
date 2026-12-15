@@ -101,6 +101,83 @@ const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   varkhoryn_crit_curse: Object.freeze([])
 });
 
+// Keep proc-outcome interpretation shared by Native and deterministic policy
+// consumers. A missing or unknown applied status is not a resolved no-op.
+const PROC_RESOLUTION_UNRESOLVED_STATUSES = Object.freeze([
+  'unknown_frostfire_rate_or_amount',
+  'unknown_shield_rate',
+  'unknown_shield_core_attack_used',
+  'unknown_shield_flat_bonus',
+  'varkhoryn_outcome_required',
+  'mana_shield_refresh_lower_grant_unresolved',
+  'mana_shield_generic_overlap_unresolved',
+  'unsupported_proc_effect',
+  'trigger_eligibility_unknown_no_sample'
+]);
+const PROC_RESOLUTION_SUCCESS_STATUSES = Object.freeze([
+  'resolved', 'applied', 'activated', 'refreshed', 'no_frostfire_damage'
+]);
+const PROC_RESOLUTION_KNOWN_NO_APPLICATION_STATUSES = Object.freeze([
+  'not_applied_evaded',
+  'not_applied_recipient_unavailable'
+]);
+
+function collectProcResolutionUncertainty(procResults) {
+  if (!Array.isArray(procResults)) return [];
+  const uncertainty = [];
+  const ownData = (record, key) => {
+    if (!record || typeof record !== 'object') return { kind: 'invalid' };
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(record, key);
+    } catch (_reflectionError) {
+      return { kind: 'invalid' };
+    }
+    if (!descriptor) return { kind: 'missing' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { kind: 'invalid' };
+    return { kind: 'value', value: descriptor.value };
+  };
+  const safeLabel = record => {
+    const name = ownData(record, 'name');
+    if (name.kind === 'value' && typeof name.value === 'string' && name.value.trim()) return name.value;
+    const effect = ownData(record, 'effect');
+    if (effect.kind === 'value' && typeof effect.value === 'string' && effect.value.trim()) return effect.value;
+    return 'unnamed';
+  };
+  for (const procResult of procResults) {
+    const label = safeLabel(procResult);
+    // trigger() and forcedTrigger() produce an explicit boolean. A false
+    // result is a known non-trigger, not missing applied-outcome evidence.
+    const triggered = ownData(procResult, 'triggered');
+    if (triggered.kind === 'value' && triggered.value === false) continue;
+
+    const applied = ownData(procResult, 'applied');
+    if (applied.kind === 'missing') {
+      uncertainty.push(`proc resolution status missing:${label}:applied`);
+      continue;
+    }
+    if (applied.kind !== 'value' || !applied.value || typeof applied.value !== 'object') {
+      uncertainty.push(`proc resolution status invalid:${label}:applied`);
+      continue;
+    }
+    const status = ownData(applied.value, 'status');
+    if (status.kind === 'missing') {
+      uncertainty.push(`proc resolution status missing:${label}:status`);
+      continue;
+    }
+    if (status.kind !== 'value' || typeof status.value !== 'string' || !status.value.trim()) {
+      uncertainty.push(`proc resolution status invalid:${label}:status`);
+      continue;
+    }
+    if (PROC_RESOLUTION_SUCCESS_STATUSES.includes(status.value)
+        || PROC_RESOLUTION_KNOWN_NO_APPLICATION_STATUSES.includes(status.value)) continue;
+    const disposition = PROC_RESOLUTION_UNRESOLVED_STATUSES.includes(status.value)
+      ? 'unresolved' : 'status unrecognized';
+    uncertainty.push(`proc resolution ${disposition}:${label}:${status.value}`);
+  }
+  return uncertainty;
+}
+
 function snapshotStatusProcConfig(procConfig) {
   if (!Array.isArray(procConfig) || Object.getPrototypeOf(procConfig) !== Array.prototype) {
     const error = new TypeError('procConfig must be a plain array of observed proc records');
@@ -2111,8 +2188,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     let applied = null;
     if (nonSampledReason != null) {
       applied = { status: 'trigger_eligibility_unknown_no_sample', reason: nonSampledReason, sampled: false };
-    } else if (out.triggered === true && !evaded && procTarget.alive) {
-      if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { turns: procTarget.poisonTurns }; }
+    } else if (out.triggered === true && evaded) {
+      applied = { status: 'not_applied_evaded' };
+    } else if (out.triggered === true && procTarget.alive !== true) {
+      applied = { status: 'not_applied_recipient_unavailable' };
+    } else if (out.triggered === true) {
+      if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { status: 'applied', turns: procTarget.poisonTurns }; }
       else if (proc.effect === 'frostfire') {
         let rate = proc.rate;
         let rateProfile = null;
@@ -2136,6 +2217,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         else if (!(totalDamage > 0)) applied = { status: 'no_frostfire_damage', damageBasis,
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
         else applied = { ...addFrostfire(procTarget, totalDamage, proc.duration ?? 2),
+          status: 'applied',
           rate: rate ?? null,
           rateSource: proc.totalDamage != null ? 'explicit_total' : (proc.rate != null ? 'explicit' : 'current_loadout_confirmed_unit_profile'),
           damageBasis: proc.totalDamage != null ? 'explicit_total' : damageBasis,
@@ -2161,9 +2243,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Apply Oathshield before Stun so a rejected shield transition cannot
         // leave a partially applied Stun status.
         addStun(procTarget, stunInput.duration);
-        applied = { turns: procTarget.stunTurns };
+        applied = { status: 'applied', turns: procTarget.stunTurns };
         if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
-      } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
+      } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { status: 'applied', stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {
         // Mana Shield's amount helper requires an explicitly supplied
         // coreAttackUsed operand. Do not replace that event-time input with the
@@ -2198,11 +2280,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           applied = activateManaShield(procTarget, coreAttackUsed, rate, flatBonus);
         }
       } else if (proc.effect === 'crit_curse') {
-        applied = applyCritCurse(procTarget, { chancePenalty: proc.chancePenalty ?? 0.30,
-          damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse' });
+        applied = { status: 'applied', ...applyCritCurse(procTarget, {
+          chancePenalty: proc.chancePenalty ?? 0.30,
+          damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse'
+        }) };
       } else if (proc.effect === 'varkhoryn_curse') {
-        applied = applyVarkhorynCurse(procTarget, { curse: proc.curse ?? null,
+        const curseOutcome = applyVarkhorynCurse(procTarget, { curse: proc.curse ?? null,
           turns: proc.duration ?? 1, source: proc.source || 'Varkhoryn' });
+        applied = curseOutcome.applied === true
+          ? { status: 'applied', ...curseOutcome } : curseOutcome;
       } else if (proc.effect === 'varkhoryn_crit_curse') {
         applied = { status: 'varkhoryn_outcome_required', effect: proc.effect };
       } else applied = { status: 'unsupported_proc_effect', effect: proc.effect || null };
@@ -2362,5 +2448,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty };
 
