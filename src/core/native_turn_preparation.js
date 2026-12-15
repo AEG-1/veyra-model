@@ -1101,6 +1101,387 @@ function createNativeTurnLifecycle({
     };
   }
 
+  function preflightSupportShieldOwnerStartMutations(actor, {
+    radiantGuard = null,
+    supportBundle = null,
+    sacredOath = null,
+    divineBarrier = null
+  } = {}) {
+    const aggregateShieldWillChange = Boolean(
+      radiantGuard?.remaining > 0 || supportBundle?.remaining > 0
+        || sacredOath?.remaining > 0
+        || (divineBarrier?.remaining > 0 && divineBarrier.recipientOwnerTurnsRemaining <= 1)
+    );
+    const activeExpiries = Boolean(
+      aggregateShieldWillChange || divineBarrier?.remaining > 0
+    );
+    if (!activeExpiries) return null;
+
+    const snapshots = [];
+    const seen = new Map();
+
+    function captureOwnData(target, field, label, {
+      required = true,
+      requireWritable = false
+    } = {}) {
+      if (!target || (typeof target !== 'object' && typeof target !== 'function')) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start operand must be an inspectable own data property', {
+            field: label, reason: 'target_not_object'
+          });
+      }
+      let byField = seen.get(target);
+      if (!byField) {
+        byField = new Map();
+        seen.set(target, byField);
+      }
+      const existing = byField.get(field);
+      if (existing) {
+        if (requireWritable && (!existing.present || existing.writable !== true)) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Every support-shield owner-start write destination must be writable before any ledger mutation', {
+              field: label, reason: existing.present ? 'not_writable' : 'missing_own_data'
+            });
+        }
+        return existing.present ? existing.value : undefined;
+      }
+
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(target, field);
+      } catch (_reflectionError) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start operand must be an inspectable own data property', {
+            field: label, reason: 'reflection_failure'
+          });
+      }
+      if (!descriptor) {
+        if (required) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Support-shield owner-start operand must be an inspectable own data property', {
+              field: label, reason: 'missing_own_data'
+            });
+        }
+        const missing = {
+          target, field, label, present: false, writable: false,
+          enumerable: false, configurable: false, requireWritable
+        };
+        byField.set(field, missing);
+        snapshots.push(missing);
+        return undefined;
+      }
+      if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start operand must be an own data property, not an accessor', {
+            field: label, reason: 'accessor'
+          });
+      }
+      if (requireWritable && descriptor.writable !== true) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Every support-shield owner-start write destination must be writable before any ledger mutation', {
+            field: label, reason: 'not_writable'
+          });
+      }
+      const snapshot = {
+        target,
+        field,
+        label,
+        present: true,
+        value: descriptor.value,
+        writable: descriptor.writable === true,
+        enumerable: descriptor.enumerable === true,
+        configurable: descriptor.configurable === true,
+        requireWritable
+      };
+      byField.set(field, snapshot);
+      snapshots.push(snapshot);
+      return descriptor.value;
+    }
+
+    const shield = captureOwnData(actor, 'shield', 'shield', {
+      required: true,
+      requireWritable: aggregateShieldWillChange
+    });
+    const unitId = captureOwnData(actor, 'id', 'id', { required: true });
+    const reviveShieldAmount = captureOwnData(actor, 'reviveShieldAmount', 'reviveShieldAmount', {
+      required: false
+    });
+    const reviveShieldTurns = captureOwnData(actor, 'reviveShieldTurns', 'reviveShieldTurns', {
+      required: false
+    });
+
+    const sourceSpecs = [
+      {
+        field: 'oathShieldLayer',
+        required: false,
+        ledgerKey: 'oathshield',
+        nested: ['remaining', 'turnsRemaining', 'capacity']
+      },
+      {
+        field: 'manaShieldLayer',
+        required: false,
+        ledgerKey: 'mana_shield',
+        nested: ['remaining', 'grantedTotal', 'turnsRemaining']
+      },
+      {
+        field: 'divineBarrierLayer',
+        required: true,
+        ledgerKey: 'divine_barrier',
+        requireWritable: Boolean(divineBarrier?.remaining > 0
+          && divineBarrier.recipientOwnerTurnsRemaining <= 1),
+        nested: ['remaining', 'grantedTotal', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']
+      },
+      {
+        field: 'runicMomentumLayer',
+        required: false,
+        ledgerKey: 'runic_momentum',
+        nested: ['remaining', 'grantedTotal', 'applierId', 'expiryClock']
+      },
+      {
+        field: 'runeboundSlashLayer',
+        required: false,
+        ledgerKey: 'runebound_slash',
+        nested: ['remaining', 'grantedTotal', 'applierId', 'expiryClock']
+      },
+      {
+        field: 'radiantGuardShieldLayer',
+        required: true,
+        ledgerKey: 'radiant_guard',
+        requireWritable: Boolean(radiantGuard?.remaining > 0),
+        nested: ['remaining', 'grantedTotal', 'rate', 'applierId', 'expiryClock']
+      },
+      {
+        field: 'sacredOathShieldLayer',
+        required: true,
+        ledgerKey: 'sacred_oath',
+        requireWritable: Boolean(sacredOath?.remaining > 0),
+        nested: ['remaining', 'grantedTotal', 'rate', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']
+      },
+      {
+        field: 'radiantGuardSacredOathBundle',
+        required: true,
+        ledgerKey: 'radiant_guard_sacred_oath_bundle',
+        requireWritable: Boolean(supportBundle?.remaining > 0),
+        nested: ['remaining', 'grantedTotal', 'applierId', 'componentAllocation', 'expiryClock', 'components']
+      },
+      {
+        field: 'coGrantShieldBundle',
+        required: false,
+        ledgerKey: 'runic_skill_cogrant_bundle',
+        nested: ['remaining', 'grantedTotal', 'applierId', 'kind', 'componentAllocation', 'expiryClock', 'components']
+      }
+    ];
+
+    const sourceRefs = Object.create(null);
+    const detachedSources = Object.create(null);
+    const detachedLedgerInput = {
+      id: unitId,
+      shield,
+      reviveShieldAmount: reviveShieldAmount == null ? 0 : reviveShieldAmount,
+      reviveShieldTurns: reviveShieldTurns == null ? 0 : reviveShieldTurns
+    };
+
+    for (const spec of sourceSpecs) {
+      const layer = captureOwnData(actor, spec.field, spec.field, {
+        required: spec.required,
+        requireWritable: spec.requireWritable === true
+      });
+      sourceRefs[spec.field] = layer;
+      if (layer == null) {
+        detachedSources[spec.field] = layer;
+        if (spec.required && layer === undefined) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Support-shield owner-start source ledger must be explicitly present', {
+              field: spec.field, reason: 'missing_own_data'
+            });
+        }
+        detachedLedgerInput[spec.field] = layer;
+        continue;
+      }
+      if (typeof layer !== 'object' || Array.isArray(layer)) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start source ledger must be a record', {
+            field: spec.field, reason: 'not_record'
+          });
+      }
+      const detachedLayer = {};
+      for (const nestedField of spec.nested) {
+        const requireClockWrite = spec.field === 'divineBarrierLayer'
+          && nestedField === 'recipientOwnerTurnsRemaining'
+          && divineBarrier?.remaining > 0
+          && divineBarrier.recipientOwnerTurnsRemaining > 1;
+        const value = captureOwnData(layer, nestedField, spec.field + '.' + nestedField, {
+          required: true,
+          requireWritable: requireClockWrite
+        });
+        detachedLayer[nestedField] = value;
+      }
+
+      if (spec.field === 'radiantGuardSacredOathBundle' || spec.field === 'coGrantShieldBundle') {
+        const components = detachedLayer.components;
+        if (!Array.isArray(components)) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Support-shield owner-start composite components must be an own array', {
+              field: spec.field + '.components', reason: 'not_array'
+            });
+        }
+        const componentLength = captureOwnData(components, 'length', spec.field + '.components.length', {
+          required: true
+        });
+        if (componentLength !== 2) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Support-shield owner-start composite requires its exact two captured components', {
+              field: spec.field + '.components.length', reason: 'component_count_mismatch'
+            });
+        }
+        const detachedComponents = [];
+        for (let index = 0; index < 2; index += 1) {
+          const component = captureOwnData(components, String(index),
+            spec.field + '.components[' + index + ']', { required: true });
+          if (!component || typeof component !== 'object' || Array.isArray(component)) {
+            fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+              'Support-shield owner-start component must be an own data record', {
+                field: spec.field + '.components[' + index + ']', reason: 'not_record'
+              });
+          }
+          detachedComponents.push({
+            source: captureOwnData(component, 'source', spec.field + '.components[' + index + '].source', { required: true }),
+            rate: captureOwnData(component, 'rate', spec.field + '.components[' + index + '].rate', { required: true }),
+            granted: captureOwnData(component, 'granted', spec.field + '.components[' + index + '].granted', { required: true })
+          });
+        }
+        detachedLayer.components = detachedComponents;
+      }
+      detachedSources[spec.field] = detachedLayer;
+      detachedLedgerInput[spec.field] = detachedLayer;
+    }
+
+    // The canonical shield-ledger validator now runs only over detached
+    // snapshots. No accessor or later branch read can replace the operands
+    // that determine the owner-start expiry result.
+    let ledger;
+    try {
+      ledger = effects.inspectShieldLedger(detachedLedgerInput);
+    } catch (_ledgerError) {
+      fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+        'Support-shield owner-start ledger changed or is incomplete before its write plan was committed', {
+          field: 'shieldLedger', reason: 'detached_ledger_invalid'
+        });
+    }
+
+    function snapshotValidatedState(spec, state, requiredFields) {
+      const layer = sourceRefs[spec.field];
+      const captured = detachedSources[spec.field];
+      if (state == null) {
+        if (layer != null) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Support-shield owner-start source differs from its validated owner-start state', {
+              field: spec.field, reason: 'source_changed_after_validation'
+            });
+        }
+        return null;
+      }
+      if (!layer || layer !== state.layer || !captured) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start source identity changed after lifecycle validation', {
+            field: spec.field, reason: 'source_identity_changed'
+          });
+      }
+      for (const field of requiredFields) {
+        if (captured[field] !== state[field]) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Support-shield owner-start nested operand changed after lifecycle validation', {
+              field: spec.field + '.' + field, reason: 'operand_changed_after_validation'
+            });
+        }
+      }
+      return {
+        layer,
+        ...Object.fromEntries(requiredFields.map(field => [field, captured[field]]))
+      };
+    }
+
+    const radiantGuardSnapshot = snapshotValidatedState(
+      sourceSpecs.find(spec => spec.field === 'radiantGuardShieldLayer'),
+      radiantGuard,
+      ['remaining', 'grantedTotal', 'rate', 'applierId', 'expiryClock']
+    );
+    const supportBundleSnapshot = snapshotValidatedState(
+      sourceSpecs.find(spec => spec.field === 'radiantGuardSacredOathBundle'),
+      supportBundle,
+      ['remaining', 'grantedTotal', 'applierId', 'componentAllocation', 'expiryClock']
+    );
+    const sacredOathSnapshot = snapshotValidatedState(
+      sourceSpecs.find(spec => spec.field === 'sacredOathShieldLayer'),
+      sacredOath,
+      ['remaining', 'grantedTotal', 'rate', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']
+    );
+    const divineBarrierSnapshot = snapshotValidatedState(
+      sourceSpecs.find(spec => spec.field === 'divineBarrierLayer'),
+      divineBarrier,
+      ['remaining', 'grantedTotal', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']
+    );
+
+    const expiryPlan = effects.createSupportShieldOwnerStartExpiryPlan(actor, {
+      unitId,
+      shield,
+      reviveShieldAmount,
+      reviveShieldTurns,
+      ledger,
+      radiantGuard: radiantGuardSnapshot,
+      supportBundle: supportBundleSnapshot,
+      sacredOath: sacredOathSnapshot,
+      divineBarrier: divineBarrierSnapshot
+    });
+
+    function verifyDescriptorSnapshot(snapshot) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(snapshot.target, snapshot.field);
+      } catch (_reflectionError) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start destination changed during revalidation', {
+            field: snapshot.label, reason: 'reflection_failure_on_revalidation'
+          });
+      }
+      if (!snapshot.present) {
+        if (descriptor) {
+          fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+            'Support-shield owner-start destination appeared during revalidation', {
+              field: snapshot.label, reason: 'destination_added_after_preflight'
+            });
+        }
+        return;
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.value !== snapshot.value
+          || (descriptor.writable === true) !== snapshot.writable
+          || (descriptor.enumerable === true) !== snapshot.enumerable
+          || (descriptor.configurable === true) !== snapshot.configurable) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start destination changed during revalidation', {
+            field: snapshot.label, reason: 'destination_changed_after_preflight'
+          });
+      }
+      if (snapshot.requireWritable && descriptor.writable !== true) {
+        fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED',
+          'Support-shield owner-start destination became non-writable during revalidation', {
+            field: snapshot.label, reason: 'not_writable_after_revalidation'
+          });
+      }
+    }
+
+    // Descriptor traps may re-enter and mutate an earlier nested operand
+    // after its descriptor was visited. Sweep in both orders, then confirm
+    // once more so a later lookup cannot invalidate an already-checked field.
+    const reverseSnapshots = snapshots.slice().reverse();
+    for (const order of [snapshots, reverseSnapshots, snapshots]) {
+      for (const snapshot of order) verifyDescriptorSnapshot(snapshot);
+    }
+
+    return expiryPlan;
+  }
+
   function prepareActorTurn(roster, actorId, context = {}) {
     if (!Array.isArray(roster)) throw new TypeError('native turn preparation requires a roster array');
     const ids = roster.map(unit => String(unit?.id));
@@ -1409,8 +1790,14 @@ function createNativeTurnLifecycle({
       }
     );
 
+    const supportShieldExpiryPlan = preflightSupportShieldOwnerStartMutations(actor, {
+      radiantGuard: radiantGuardAtStart,
+      supportBundle: supportBundleAtStart,
+      sacredOath: sacredOathAtStart,
+      divineBarrier: divineBarrierAtStart
+    });
     const radiantGuardExpiry = radiantGuardAtStart && radiantGuardAtStart.remaining > 0
-      ? effects.expireRadiantGuardShieldAtOwnerTurnStart(actor)
+      ? effects.expireRadiantGuardShieldAtOwnerTurnStart(actor, supportShieldExpiryPlan)
       : { expired: false, shieldRemoved: 0, shieldAfter: Number(actor.shield) || 0 };
     const radiantGuardEvents = radiantGuardExpiry.expired ? [{
       type: 'shield_expiry', phase: 'radiant_guard_shield_owner_turn_start_expiry',
@@ -1419,7 +1806,7 @@ function createNativeTurnLifecycle({
       expiryClock: radiantGuardExpiry.expiryClock
     }] : [];
     const supportBundleExpiry = supportBundleAtStart && supportBundleAtStart.remaining > 0
-      ? effects.expireRadiantGuardSacredOathBundleAtOwnerTurnStart(actor)
+      ? effects.expireRadiantGuardSacredOathBundleAtOwnerTurnStart(actor, supportShieldExpiryPlan)
       : { expired: false, shieldRemoved: 0, shieldAfter: Number(actor.shield) || 0 };
     const supportBundleEvents = supportBundleExpiry.expired ? [{
       type: 'shield_expiry', phase: 'radiant_guard_sacred_oath_bundle_owner_turn_start_expiry',
@@ -1429,7 +1816,7 @@ function createNativeTurnLifecycle({
       expiryClock: supportBundleExpiry.expiryClock
     }] : [];
     const sacredOathExpiry = sacredOathAtStart && sacredOathAtStart.remaining > 0
-      ? effects.expireSacredOathAtOwnerTurnStart(actor)
+      ? effects.expireSacredOathAtOwnerTurnStart(actor, supportShieldExpiryPlan)
       : { expired: false, shieldRemoved: 0, shieldAfter: Number(actor.shield) || 0 };
     const sacredOathEvents = sacredOathExpiry.expired ? [{
       type: 'shield_expiry', phase: 'sacred_oath_recipient_owner_turn_start_expiry',
@@ -1437,7 +1824,7 @@ function createNativeTurnLifecycle({
       shieldRemoved: sacredOathExpiry.shieldRemoved, shieldAfter: sacredOathExpiry.shieldAfter,
       expiryClock: sacredOathExpiry.expiryClock
     }] : [];
-    const divineBarrierExpiry = effects.expireDivineBarrierAtOwnerTurnStart(actor);
+    const divineBarrierExpiry = effects.expireDivineBarrierAtOwnerTurnStart(actor, supportShieldExpiryPlan);
     const divineBarrierEvents = divineBarrierExpiry.expired ? [{
       type: 'shield_expiry', phase: 'divine_barrier_owner_turn_start_expiry',
       actorId: String(actor.id), applierId: divineBarrierExpiry.applierId,
