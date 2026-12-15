@@ -444,6 +444,13 @@ function makeActorProfile(profile = {}) {
   const targetType = profile.targetType == null ? null : String(profile.targetType);
   if (targetType && !TARGET_TYPES.includes(targetType)) throw new TypeError(`invalid targetType: ${targetType}`);
   if (profile.targetPosterior != null && !isRecord(profile.targetPosterior)) throw new TypeError('targetPosterior must be an object');
+  const supportTargetRule = profile.supportTargetRule == null
+    ? 'first_legal' : String(profile.supportTargetRule);
+  if (!['first_legal', 'lowest_hp_fraction'].includes(supportTargetRule)) {
+    const error = new TypeError(`unsupported supportTargetRule: ${supportTargetRule}`);
+    error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
   return {
     rotationSlots: slots,
     skipIfEffectActive: skip,
@@ -453,7 +460,7 @@ function makeActorProfile(profile = {}) {
     targetType,
     targetPosterior: profile.targetPosterior ? { ...profile.targetPosterior } : null,
     targetLast: profile.targetLast == null ? null : String(profile.targetLast),
-    supportTargetRule: profile.supportTargetRule || 'first_legal',
+    supportTargetRule,
     rotationInference: profile.rotationInference || null,
     status: profile.rotationInference ? 'inferred_rotation_profile' : (slots && slots.length ? 'explicit_user_rotation' : 'unresolved_rotation')
   };
@@ -507,6 +514,77 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
   profile.targetLast = target.key;
   return input.candidates.find(row => row.skill === selected.skill && row.target === target.key && ['attack', 'atk'].includes(String(row.kind).toLowerCase())) || selected;
 }
+function applySupportTargetPreference(profile, input, selected) {
+  if (!selected || String(selected.kind).toLowerCase() !== 'heal'
+      || profile.supportTargetRule === 'first_legal') return selected;
+  if (profile.supportTargetRule !== 'lowest_hp_fraction') {
+    const error = new TypeError('unsupported support target rule in normalized actor profile');
+    error.code = 'R376_SUPPORT_TARGET_RULE_INVALID';
+    throw error;
+  }
+
+  const units = input?.observation?.units;
+  if (!Array.isArray(units)) {
+    const error = new TypeError('support triage requires the actor-observable unit projection');
+    error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+    throw error;
+  }
+  const byRef = new Map();
+  for (const unit of units) {
+    if (!unit || typeof unit.ref !== 'string' || byRef.has(unit.ref)) {
+      const error = new TypeError('support triage requires unique structural observation references');
+      error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+      throw error;
+    }
+    byRef.set(unit.ref, unit);
+  }
+
+  const rows = input.candidates.filter(row => row?.skill === selected.skill
+    && String(row.kind).toLowerCase() === 'heal');
+  if (!rows.length) {
+    const error = new Error('selected Heal action has no current legal support-target candidates');
+    error.code = 'R376_SUPPORT_TARGET_CANDIDATES_MISSING';
+    throw error;
+  }
+
+  const ranked = rows.map(row => {
+    const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(String(row.handle || ''));
+    const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
+    const handleBoundToCurrentSet = Number.isSafeInteger(candidateIndex)
+      && candidateIndex >= 0 && candidateIndex < input.candidates.length
+      && input.candidates[candidateIndex] === row;
+    const targetRef = String(row.target || '');
+    const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
+    const targetSlot = targetMatch ? Number(targetMatch[1]) : NaN;
+    const target = byRef.get(targetRef);
+    const health = target?.public;
+    const hp = health?.hp;
+    const maxHP = health?.maxHP;
+    if (!handleMatch || !handleBoundToCurrentSet
+        || !targetMatch || !Number.isSafeInteger(targetSlot) || targetSlot < 1
+        || !target || target.side !== 'self'
+        || !isRecord(health) || health.alive !== true
+        || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
+        || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
+        || hp > maxHP) {
+      const error = new TypeError('Heal candidate must bind to a living same-side public HP/maxHP observation');
+      error.code = 'R376_SUPPORT_TARGET_OBSERVATION_INVALID';
+      error.candidateHandle = row?.handle ?? null;
+      error.targetRef = row?.target ?? null;
+      throw error;
+    }
+    return {
+      candidate: row,
+      healthFraction: hp / maxHP,
+      slot: targetSlot,
+      index: candidateIndex
+    };
+  });
+  ranked.sort((left, right) => left.healthFraction - right.healthFraction
+    || left.slot - right.slot
+    || left.index - right.index);
+  return ranked[0].candidate;
+}
 function advanceProfile(profile, selected, slotIndex) {
   const currentIndex = profile.ownActionIndex;
   if (slotIndex >= 0 && profile.rotationSlots?.length) {
@@ -557,12 +635,23 @@ function createGameAiBehaviorPolicy({
     if (!actorRef) throw new TypeError('selector input is missing structural actorRef');
     const active = input.observation.units.find(unit => unit.ref === actorRef);
     if (!active || active.side !== 'self' || !isRecord(active.public)) throw new TypeError('active actor public observation is missing');
+    const hadProfile = states.has(actorRef);
     const profile = profileFor(actorRef);
-    const chosen = selectRotationSkill(profile, input.candidates, active.public);
-    if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
-    const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
-    advanceProfile(profile, targeted, chosen.slotIndex);
-    return targeted.handle;
+    const profileBefore = hadProfile ? structuredClone(profile) : null;
+    try {
+      const chosen = selectRotationSkill(profile, input.candidates, active.public);
+      if (!chosen.candidate || typeof chosen.candidate.handle !== 'string') throw new Error('no legal candidate was selected');
+      const targeted = applyTargetPreference(profile, input, chosen.candidate, configuration, normalizedSeed);
+      const supportTargeted = applySupportTargetPreference(profile, input, targeted);
+      advanceProfile(profile, supportTargeted, chosen.slotIndex);
+      return supportTargeted.handle;
+    } catch (error) {
+      // Invalid support observations/candidate identities must not consume an
+      // actor's rotation slot, sticky target or even create a partial actor row.
+      if (hadProfile) states.set(actorRef, profileBefore);
+      else states.delete(actorRef);
+      throw error;
+    }
   }
   return Object.freeze({
     id, version, configSha256, selectAction,
