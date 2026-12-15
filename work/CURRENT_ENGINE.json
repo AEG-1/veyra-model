@@ -315,24 +315,6 @@
     "continuity": "after each milestone or blocker, select the next highest-value unfulfilled, unowned, actionable need or help another contributor",
     "exclusiveAssignments": false
   },
-  "activeWork": {
-    "sharedBacklog": 492,
-    "sourceOfTruth": "live GitHub ownership and canonical issue/PR state",
-    "allThreadsOpenToAllAgents": true
-  },
-  "automation": {
-    "codeChangeValidation": "run relevant source/build/test jobs only when relevant paths change",
-    "docsOnly": "light repository preflight only; skip expensive engine, privacy and data jobs",
-    "planHashing": "not used",
-    "sourceHashes": "retain only for immutable source/data, registered module integrity and final release outputs",
-    "rerunPolicy": "never rerun successful unchanged inputs; retry failed jobs/partitions only",
-    "privacyScan": "run when privacy tooling or a new relevant data artifact changes, not on documentation-only PRs",
-    "machineTimeoutAppliesToAgents": false,
-    "preferredJobDurationMinutes": 15,
-    "jobDurationPolicy": "Prefer short jobs when naturally partitionable; longer runs are valid when splitting adds overhead or risks semantic correctness",
-    "runningJobsBlockIndependentWork": false,
-    "agentBehaviorWhileJobsRun": "continue independent implementation, research, tests, reviews and integration; reuse artifacts; retry only corrected failed work"
-  },
   "release": {
     "productionSubmissionEnabled": false,
     "productionActivationEnabled": false,
