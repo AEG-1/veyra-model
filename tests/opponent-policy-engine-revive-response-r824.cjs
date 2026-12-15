@@ -509,11 +509,12 @@ for (const cell of evaluation.evaluation.worldCells) {
       assert.equal(fallenAfterResponse.hp, 0);
     }
 
-    const terminal = events.filter(event => event.type === 'terminal').at(-1);
-  assert.ok(terminal, 'the native Revive response rollout must reconcile a terminal Engine result');
-  assert.equal(terminal.winnerSide, 'ally');
-
-  for (const row of cell.candidateOutcomes) {
+      const terminal = events.filter(event => event.type === 'terminal').at(-1);
+      assert.ok(terminal, 'the native Revive response rollout must reconcile a terminal Engine result');
+      assert.equal(terminal.winnerSide, 'ally');
+    }
+ 
+    for (const row of cell.candidateOutcomes) {
     assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
     assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(row.continuationReceipt, {
       rootDecisionPointSha256: runner.hashJson(row.continuationReceipt.rootDecisionPointIdentity),
