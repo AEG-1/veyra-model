@@ -672,16 +672,8 @@ exerciseLifecycleMethodAccessorBoundary();
 function exerciseLifecycleMethodPrototypeWalkBounded() {
   const body = new Element('body');
   const documentRef = { body, createElement: tag => new Element(tag) };
-  let addCalls = 0;
-  let removeCalls = 0;
-  let prototype = {
-    addEventListener() { addCalls += 1; },
-    removeEventListener() { removeCalls += 1; }
-  };
-  for (let depth = 0; depth < 70; depth += 1) {
-    prototype = Object.create(prototype);
-  }
-  const sandbox = Object.assign(Object.create(prototype), {
+  const counters = { addCalls: 0, removeCalls: 0 };
+  const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
@@ -707,17 +699,36 @@ function exerciseLifecycleMethodPrototypeWalkBounded() {
     },
     __VEYRA_STATUS_PANEL_R508: {
       mountVeyraStatusPanel() { return { refresh() { return true; }, destroy() {} }; }
-    }
-  });
+    },
+    __VEYRA_LIFECYCLE_COUNTERS: counters
+  };
   const context = vm.createContext(sandbox);
+  // Build the chain from inside the VM so the globalThis prototype walk
+  // genuinely encounters 70 inherited layers before the event methods.
+  vm.runInContext(`
+    const originalGlobalPrototype = Object.getPrototypeOf(globalThis);
+    let prototype = Object.create(originalGlobalPrototype);
+    Object.defineProperties(prototype, {
+      addEventListener: {
+        value() { globalThis.__VEYRA_LIFECYCLE_COUNTERS.addCalls += 1; }
+      },
+      removeEventListener: {
+        value() { globalThis.__VEYRA_LIFECYCLE_COUNTERS.removeCalls += 1; }
+      }
+    });
+    for (let depth = 0; depth < 70; depth += 1) {
+      prototype = Object.create(prototype);
+    }
+    Object.setPrototypeOf(globalThis, prototype);
+  `, context, { timeout: 30000 });
   const entrySource = fs.readFileSync(path.join(ROOT, 'src/userscript/entry.js'), 'utf8');
   vm.runInContext(entrySource, context, { timeout: 30000 });
   assert.ok(context.__VEYRA_SHADOW_CONTROLLER_R508__,
     'bounded lookup does not prevent installation of the safe shadow panel');
-  assert.equal(addCalls, 0,
+  assert.equal(counters.addCalls, 0,
     'lifecycle methods beyond the 64-level descriptor bound are not discovered');
   context.__VEYRA_SHADOW_CONTROLLER_R508__.destroy();
-  assert.equal(removeCalls, 0,
+  assert.equal(counters.removeCalls, 0,
     'teardown never invokes a lifecycle method outside the bounded prototype walk');
 }
 exerciseLifecycleMethodPrototypeWalkBounded();
