@@ -147,18 +147,22 @@ function createReviveRecipientStateProjection({
 }
 
 function createCurrentViewerR244TargetProviderR423({
-  normalizeGameClientBattleState,
   readNormalizedSourceFieldState,
-  resolveCurrentViewerSkillDescriptorBinding
+  resolveCurrentViewerSkillDescriptorBinding,
+  readNormalizedStateSnapshotCapability =
+    gameClientStateAdapter.readIssuedNormalizedR244StateSnapshotCapability,
+  readNormalizedSkillInventoryCapability =
+    SourceResponseIdentity.readNormalizedR244SkillInventoryCapability
 } = {}) {
-  if (typeof normalizeGameClientBattleState !== 'function') {
-    throw new TypeError('normalizeGameClientBattleState is required');
-  }
   if (typeof readNormalizedSourceFieldState !== 'function') {
     throw new TypeError('readNormalizedSourceFieldState is required');
   }
   if (typeof resolveCurrentViewerSkillDescriptorBinding !== 'function') {
     throw new TypeError('resolveCurrentViewerSkillDescriptorBinding is required');
+  }
+  if (typeof readNormalizedStateSnapshotCapability !== 'function'
+      || typeof readNormalizedSkillInventoryCapability !== 'function') {
+    throw new TypeError('R244 issued snapshot capability readers are required');
   }
 
   return function currentViewerR244TargetProviderR423({ roster, actor, skill, context = {} } = {}) {
@@ -173,10 +177,9 @@ function createCurrentViewerR244TargetProviderR423({
     }
     const side = context.gameClientBattleSide;
     const normalized = context.gameClientNormalizedStateSnapshot;
-    const stateCapability = gameClientStateAdapter.readIssuedNormalizedR244StateSnapshotCapability(normalized);
+    const stateCapability = readNormalizedStateSnapshotCapability(normalized);
     const inventoryObservation = context.gameClientSkillInventoryObservation;
-    const inventoryCapability = SourceResponseIdentity.readNormalizedR244SkillInventoryCapability(
-      inventoryObservation);
+    const inventoryCapability = readNormalizedSkillInventoryCapability(inventoryObservation);
     if (!normalized || !stateCapability || !inventoryCapability
         || stateCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
         || inventoryCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity

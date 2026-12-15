@@ -3185,28 +3185,7 @@ async function main() {
   assert.deepEqual(Object.keys(mismappedTargetError), ['code'],
     'the integrity error exposes only its fixed symbolic code as enumerable data');
 
-  const duplicateRosterKeyTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
-    normalizeGameClientBattleState(payload, options) {
-      const normalized = structuredClone(gameClientState.normalizeGameClientBattleState(payload, options));
-      normalized.teams.enemy[0].key = normalized.teams.ally[0].key;
-      return normalized;
-    },
-    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
-    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
-  });
-  let duplicateRosterKeyError;
-  assert.throws(() => duplicateRosterKeyTargetProvider({
-    roster: bridged.roster,
-    actor: bridgedActor,
-    skill: { name: 'Slash', kind: 'atk' },
-    context: targetContext
-  }), error => {
-    duplicateRosterKeyError = error;
-    return error && error.code === 'R423_TARGET_CLIENT_ROSTER_DUPLICATE';
-  }, 'duplicate same-response roster keys fail closed');
-  assert.equal(duplicateRosterKeyError.message, 'R423 source roster contains duplicate keys');
-  assert.deepEqual(Object.keys(duplicateRosterKeyError), ['code'],
-    'duplicate-key diagnostics expose only their fixed symbolic code');
+
 
 
   // Unknown source HP is neither a numeric zero nor an ordinary exclusion.
@@ -3217,7 +3196,8 @@ async function main() {
     allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true, allyExtraAliveSourceState = null,
     allyExtraReviveAmountState = 'absent', allyExtraReviveTurnsState = 'absent',
     actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
-    skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride
+    skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride,
+    duplicateRosterKeys = false
   } = {}) {
     const normalizedSourceStates = new WeakMap();
     const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
@@ -3264,8 +3244,8 @@ async function main() {
       ));
     }
     rows.push(sourceUnit(
-      'native-enemy', 'enemy', 'enemy:1', enemyHpState, enemyHp,
-      enemyAlive, enemyAliveSourceState
+      'native-enemy', 'enemy', duplicateRosterKeys ? 'ally:1' : 'enemy:1',
+      enemyHpState, enemyHp, enemyAlive, enemyAliveSourceState
     ));
     const roster = rows.map(row => row.native);
     const teams = {
@@ -3273,8 +3253,42 @@ async function main() {
       enemy: rows.filter(row => row.live.side === 'enemy').map(row => row.live)
     };
     const nativeIdToBattleKey = Object.fromEntries(rows.map(row => [row.native.id, row.live.key]));
+    const normalizedSnapshot = {
+      decision: { canSubmitServerRequest: true },
+      match: { matchId: 7001, turnNo: 4 },
+      stream: { lastLogId: 12 },
+      me: {
+        userId: 'u-1',
+        alive: true,
+        skills: [{ id: 'live-skill-0', name: skill.name, targetType }]
+      },
+      turn: { key: 'ally:1', side: 'ally' },
+      teams
+    };
+    const sourceResponseIdentity = Object.freeze({ fixture: true });
+    const inventoryObservation = Object.freeze({ fixture: true });
+    const currentViewerBinding = Object.freeze({
+      source: 'r244_same_response_turn_binding',
+      currentViewerTurnVerified: true,
+      matchId: 7001,
+      turnNo: 4,
+      lastLogId: 12,
+      unitKey: 'ally:1',
+      side: 'ally'
+    });
+    const stateCapability = Object.freeze({
+      sourceResponseIdentity,
+      currentViewerBinding
+    });
+    const inventoryCapability = Object.freeze({
+      sourceResponseIdentity,
+      currentViewerBinding
+    });
     const context = {
       gameClientState: { fixture: 'same-response-roster' },
+      gameClientSourceResponseIdentity: sourceResponseIdentity,
+      gameClientSkillInventoryObservation: inventoryObservation,
+      gameClientNormalizedStateSnapshot: normalizedSnapshot,
       gameClientBattleSide: 'ally',
       gameClientPageUserId: 'u-1',
       gameClientActorId: 'native-ally',
@@ -3283,16 +3297,11 @@ async function main() {
       runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
     };
     const provider = R423.createCurrentViewerR244TargetProviderR423({
-      normalizeGameClientBattleState() {
-        return {
-          decision: { canSubmitServerRequest: true },
-          me: {
-            alive: true,
-            skills: [{ id: 'live-skill-0', name: skill.name, targetType }]
-          },
-          turn: { key: 'ally:1' },
-          teams
-        };
+      readNormalizedStateSnapshotCapability(snapshot) {
+        return snapshot === normalizedSnapshot ? stateCapability : null;
+      },
+      readNormalizedSkillInventoryCapability(observation) {
+        return observation === inventoryObservation ? inventoryCapability : null;
       },
       readNormalizedSourceFieldState(unit, field) {
         const states = normalizedSourceStates.get(unit);
@@ -3309,8 +3318,17 @@ async function main() {
       skill,
       context
     });
-    return { result, roster };
+    return { result, roster, resolve: () => provider({ roster, actor: roster[0], skill, context }) };
   }
+
+  let duplicateRosterKeyError;
+  assert.throws(() => makeTargetDomainFixture({ duplicateRosterKeys: true }), error => {
+    duplicateRosterKeyError = error;
+    return error && error.code === 'R423_TARGET_CLIENT_ROSTER_DUPLICATE';
+  }, 'duplicate same-response roster keys fail closed from the immutable normalized snapshot');
+  assert.equal(duplicateRosterKeyError.message, 'R423 source roster contains duplicate keys');
+  assert.deepEqual(Object.keys(duplicateRosterKeyError), ['code'],
+    'duplicate-key diagnostics expose only their fixed symbolic code');
 
   // Unsupported current-viewer families must remain explicit unresolved
   // evidence, not complete-but-empty candidate sets. These descriptors are
