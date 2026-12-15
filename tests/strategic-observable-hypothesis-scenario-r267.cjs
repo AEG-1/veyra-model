@@ -1685,7 +1685,6 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     multiWorldEvaluation: {
       evaluation: v3Evaluation,
       diagnostics: v3ProducerDiagnostics,
-      receiptIssuer: null
     }
   });
   assert.equal(plannedV3.multiWorldPlanner.inputEvaluationSchema,
