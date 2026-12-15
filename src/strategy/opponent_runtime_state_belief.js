@@ -3161,7 +3161,8 @@ function normalizeCurrentActorSkillInventory(observation, {
   turnNo,
   lastLogId,
   actorUnitKey,
-  actorSide
+  actorSide,
+  actorRef
 }) {
   if (observation == null) {
     return {
@@ -3173,6 +3174,10 @@ function normalizeCurrentActorSkillInventory(observation, {
       inventoryRevision: null,
       skills: []
     };
+  }
+  if (typeof actorRef !== 'string' || !actorRef.startsWith(actorSide + ':')
+      || !actorRef.slice(actorSide.length + 1).trim()) {
+    throw new TypeError('controlled actor skill inventory requires the exact normalized structural actor reference');
   }
   if (!isRecord(observation)
       || observation.schemaVersion !== '1.0.0'
@@ -3306,6 +3311,7 @@ function normalizeCurrentActorSkillInventory(observation, {
     lastLogId,
     actorUnitKey,
     actorSide,
+    actorRef,
     descriptorProjectionSchema: SKILL_DESCRIPTOR_PROJECTION_SCHEMA,
     decisionEligible: false,
     serverActionAcceptance: 'not_established_by_skill_descriptor',
@@ -3323,7 +3329,7 @@ function normalizeCurrentActorSkillInventory(observation, {
     matchId: String(matchId),
     turnNo,
     observedAtLogId: lastLogId,
-    actorRef: actorSide + ':' + actorUnitKey,
+    actorRef,
     decisionEligible: false,
     serverActionAcceptance: 'not_established_by_skill_descriptor',
     inventoryRevision: sha256(safeEnvelope),
@@ -4384,7 +4390,8 @@ function buildOpponentRuntimeStateBelief({
       turnNo: observationBatch.turnNo,
       lastLogId: observationBatch.lastLogId,
       actorUnitKey: viewerKey,
-      actorSide: viewerSide
+      actorSide: viewerSide,
+      actorRef: viewer.identity.ref
     });
   const controlledActor = buildActorRuntimeState({
     unit: viewer.unit,

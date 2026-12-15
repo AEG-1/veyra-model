@@ -917,6 +917,8 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(rate.temporalScope, 'current_same_response_actor_inventory');
   assert.equal(rate.evidenceRef, belief.controlledActor.actorSkillInventory.evidenceRef);
   assert.equal(rate.inventoryRevision, belief.controlledActor.actorSkillInventory.inventoryRevision);
+  assert.equal(belief.controlledActor.actorSkillInventory.actorRef, 'ally:1',
+    'the inventory actor identity uses the exact normalized structural roster reference');
   assert.equal(rate.inventoryRevisionMeaning,
     'sha256_of_exact_same_response_skill_inventory_values_not_a_server_loadout_revision');
   assert.equal(rate.decisionEligible, false);
