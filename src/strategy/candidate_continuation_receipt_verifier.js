@@ -1,6 +1,6 @@
 'use strict';
 
-const { sha256Hex, stable } = __require('src/core/sha256.js');
+const { sha256Hex } = __require('src/core/sha256.js');
 
 // Browser-facing validation facade. The mint capability is deliberately
 // absent: only the Node R824 producer imports the issuer factory.
