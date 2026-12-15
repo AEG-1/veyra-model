@@ -3,7 +3,7 @@
 
 const { effectivePenetration, armorChannels, exchangeBase, deterministicDamage, resolveCrit, clashScore, barFactor, jsRound } = __require("src/core/combat_math.js");
 const { RandomStream, trigger } = __require("src/core/random_triggers.js");
-const { applyDamage, applyAegisInterventionRedirect, applyAegisProtection, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
+const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
   assertNoActiveReviveShieldLayer, assertDivineBarrierGrantReady, applyDivineBarrierShield,
   applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
   applyRuneboundSlashShield, validateRuneboundSlashLayerState, assertRuneboundSlashGrantReady,
@@ -100,6 +100,83 @@ const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   varkhoryn_curse: Object.freeze(['curse', 'duration', 'source']),
   varkhoryn_crit_curse: Object.freeze([])
 });
+
+// Keep proc-outcome interpretation shared by Native and deterministic policy
+// consumers. A missing or unknown applied status is not a resolved no-op.
+const PROC_RESOLUTION_UNRESOLVED_STATUSES = Object.freeze([
+  'unknown_frostfire_rate_or_amount',
+  'unknown_shield_rate',
+  'unknown_shield_core_attack_used',
+  'unknown_shield_flat_bonus',
+  'varkhoryn_outcome_required',
+  'mana_shield_refresh_lower_grant_unresolved',
+  'mana_shield_generic_overlap_unresolved',
+  'unsupported_proc_effect',
+  'trigger_eligibility_unknown_no_sample'
+]);
+const PROC_RESOLUTION_SUCCESS_STATUSES = Object.freeze([
+  'resolved', 'applied', 'activated', 'refreshed', 'no_frostfire_damage'
+]);
+const PROC_RESOLUTION_KNOWN_NO_APPLICATION_STATUSES = Object.freeze([
+  'not_applied_evaded',
+  'not_applied_recipient_unavailable'
+]);
+
+function collectProcResolutionUncertainty(procResults) {
+  if (!Array.isArray(procResults)) return [];
+  const uncertainty = [];
+  const ownData = (record, key) => {
+    if (!record || typeof record !== 'object') return { kind: 'invalid' };
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(record, key);
+    } catch (_reflectionError) {
+      return { kind: 'invalid' };
+    }
+    if (!descriptor) return { kind: 'missing' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) return { kind: 'invalid' };
+    return { kind: 'value', value: descriptor.value };
+  };
+  const safeLabel = record => {
+    const name = ownData(record, 'name');
+    if (name.kind === 'value' && typeof name.value === 'string' && name.value.trim()) return name.value;
+    const effect = ownData(record, 'effect');
+    if (effect.kind === 'value' && typeof effect.value === 'string' && effect.value.trim()) return effect.value;
+    return 'unnamed';
+  };
+  for (const procResult of procResults) {
+    const label = safeLabel(procResult);
+    // trigger() and forcedTrigger() produce an explicit boolean. A false
+    // result is a known non-trigger, not missing applied-outcome evidence.
+    const triggered = ownData(procResult, 'triggered');
+    if (triggered.kind === 'value' && triggered.value === false) continue;
+
+    const applied = ownData(procResult, 'applied');
+    if (applied.kind === 'missing') {
+      uncertainty.push(`proc resolution status missing:${label}:applied`);
+      continue;
+    }
+    if (applied.kind !== 'value' || !applied.value || typeof applied.value !== 'object') {
+      uncertainty.push(`proc resolution status invalid:${label}:applied`);
+      continue;
+    }
+    const status = ownData(applied.value, 'status');
+    if (status.kind === 'missing') {
+      uncertainty.push(`proc resolution status missing:${label}:status`);
+      continue;
+    }
+    if (status.kind !== 'value' || typeof status.value !== 'string' || !status.value.trim()) {
+      uncertainty.push(`proc resolution status invalid:${label}:status`);
+      continue;
+    }
+    if (PROC_RESOLUTION_SUCCESS_STATUSES.includes(status.value)
+        || PROC_RESOLUTION_KNOWN_NO_APPLICATION_STATUSES.includes(status.value)) continue;
+    const disposition = PROC_RESOLUTION_UNRESOLVED_STATUSES.includes(status.value)
+      ? 'unresolved' : 'status unrecognized';
+    uncertainty.push(`proc resolution ${disposition}:${label}:${status.value}`);
+  }
+  return uncertainty;
+}
 
 function snapshotStatusProcConfig(procConfig) {
   if (!Array.isArray(procConfig) || Object.getPrototypeOf(procConfig) !== Array.prototype) {
@@ -985,6 +1062,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     }
   }
   let aegisRecipients = null;
+  let aegisProtectionBatchPlan = null;
   if (sk.name === 'Aegis Intervention' || aegisProtection != null) {
     const keys = aegisProtection && typeof aegisProtection === 'object' && !Array.isArray(aegisProtection)
       ? Object.keys(aegisProtection).sort() : [];
@@ -1011,14 +1089,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const error = new Error('Every Aegis recipient must be a living member of the Paladin caster team in the supplied roster');
       error.code = 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'; throw error;
     }
-    for (const recipient of aegisRecipients) {
-      const links = validateAegisProtectionState(recipient).filter(link => link.actionsRemaining > 0);
-      if (links.some(link => String(link.protectorId) !== String(attacker.id))) {
-        const error = new Error(`Aegis recipient ${recipient.id} already has a different active protector; replacement priority is unresolved`);
-        error.code = 'STRATEGY_AEGIS_MULTIPLE_PROTECTORS_UNRESOLVED';
-        error.recipientId = String(recipient.id); error.protectorIds = links.map(link => String(link.protectorId)); throw error;
-      }
-    }
+    // Preflight original recipient ledgers and write destinations before this
+    // exchange can mutate HP, shields, resources or recipient state.
+    aegisProtectionBatchPlan = prepareAegisProtectionBatch(aegisRecipients, attacker, {
+      sacredOathExtended: sacredOathShield != null
+    });
   }
   const attackerCurrent = { ...attacker,
     attackCore: (attacker.attackCore || 0) * activeModifier(attacker, 'attack_core'),
@@ -1325,8 +1400,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Preview the primary split on retained clones. Final Wish's separate
         // post-hit split is then preflighted against the post-primary states,
         // before any live participant can be mutated.
-        const previewRecipient = structuredClone(targetBeforeHitPreview);
-        const previewProtector = structuredClone(protector);
+        const previewRecipient = cloneAegisEngineOwnedCombatants(targetBeforeHitPreview);
+        const previewProtector = cloneAegisEngineOwnedCombatants(protector);
         incomingAegisPreviewTarget = previewRecipient;
         incomingAegisPreviewProtector = previewProtector;
         incomingAegisPreview = applyAegisInterventionRedirect(
@@ -1470,9 +1545,18 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     && !evaded && defender.alive === true
     && (predictedPrimaryDamageDealt > 0 || predictedPrimaryDamageBlocked > 0);
 
+  // Aegis expiry advances every recipient ledger on each protector action,
+  // not only the ledger on the directly hit target. Validate the complete
+  // source graph and retain Engine ownership across every replacement in the
+  // preview graph whenever any Aegis ledger is present.
+  const hasAegisLifecycle = (Array.isArray(aegisRecipients) && aegisRecipients.length > 0)
+    || allCombatants.some(unit => validateAegisProtectionState(unit).length > 0);
   // Preview the proc target through the complete pre-proc HP timeline. Aegis
   // uses the retained recipient/protector clones from the primary split.
-  const previewDefender = incomingAegisPreviewTarget || structuredClone(targetBeforeHitPreview);
+  const previewDefender = incomingAegisPreviewTarget
+    || (hasAegisLifecycle
+      ? cloneAegisEngineOwnedCombatants(targetBeforeHitPreview)
+      : structuredClone(targetBeforeHitPreview));
   const previewProtector = incomingAegisPreviewProtector;
   if (!incomingAegisPreviewTarget) {
     applyDamage(previewDefender, evaded ? 0 : targetCritDamage, {
@@ -1481,9 +1565,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       tag: sk.name || 'attack_preflight'
     });
   }
-  const previewAttackerAfterExchange = structuredClone(attacker);
+  const previewAttackerAfterExchange = hasAegisLifecycle
+    ? cloneAegisEngineOwnedCombatants(attacker)
+    : structuredClone(attacker);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
-  const previewCombatants = structuredClone(allCombatants);
+  const previewCombatants = hasAegisLifecycle
+    ? cloneAegisEngineOwnedCombatants(allCombatants)
+    : structuredClone(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
   const replacePreviewUnit = (unit, replacement) => {
     const index = previewIndexById.get(String(unit.id));
@@ -1749,11 +1837,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // grants themselves were replayed earlier in their real action order.
   advanceApplierAction(previewCombatants, attacker.id);
   if (aegisRecipients && previewAttackerAfterExchange.alive === true) {
-    const sacredOathExtended = sacredOathShield != null;
-    for (const recipient of aegisRecipients) {
-      applyAegisProtection(previewById.get(String(recipient.id)), previewAttackerAfterExchange,
-        { sacredOathExtended });
-    }
+    applyAegisProtectionToRecipients(
+      aegisRecipients.map(recipient => previewById.get(String(recipient.id))),
+      previewAttackerAfterExchange,
+      { sacredOathExtended: sacredOathShield != null }
+    );
   }
   if (sk.name === 'Heaven Mercy' && !evaded) {
     applyLoggedHeal(previewAttackerAfterExchange, {
@@ -1972,11 +2060,10 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   // Any mark placed by this attacker expires after this action; newly created marks are added below.
   // Consume every applier-owned duration after this action, before adding any new riders.
   const expiredSourceEffects = advanceApplierAction(allCombatants, attacker.id);
-  if (aegisRecipients && attacker.alive === true) {
-    const sacredOathExtended = sacredOathShield != null;
-    for (const recipient of aegisRecipients) {
-      riderEvents.push(applyAegisProtection(recipient, attacker, { sacredOathExtended }));
-    }
+  if (aegisProtectionBatchPlan && attacker.alive === true) {
+    // advanceApplierAction() consumes the protector's prior Aegis link first.
+    // Rebuild from that post-clock state, retaining the early destination check.
+    riderEvents.push(...aegisProtectionBatchPlan.reprepare().commit());
   }
   for (const u of allCombatants) if (Array.isArray(u.targetMarks)) u.targetMarks = u.targetMarks.filter(m => m.applierId !== attacker.id);
   const applyNextActionEffect = (unit, key, multiplier, turns, source = sk.name) => applyTimedModifier(unit, key, multiplier, turns, source, attacker.id);
@@ -2101,8 +2188,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     let applied = null;
     if (nonSampledReason != null) {
       applied = { status: 'trigger_eligibility_unknown_no_sample', reason: nonSampledReason, sampled: false };
-    } else if (out.triggered === true && !evaded && procTarget.alive) {
-      if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { turns: procTarget.poisonTurns }; }
+    } else if (out.triggered === true && evaded) {
+      applied = { status: 'not_applied_evaded' };
+    } else if (out.triggered === true && procTarget.alive !== true) {
+      applied = { status: 'not_applied_recipient_unavailable' };
+    } else if (out.triggered === true) {
+      if (proc.effect === 'poison') { addPoison(procTarget, proc.duration || 3); applied = { status: 'applied', turns: procTarget.poisonTurns }; }
       else if (proc.effect === 'frostfire') {
         let rate = proc.rate;
         let rateProfile = null;
@@ -2126,6 +2217,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         else if (!(totalDamage > 0)) applied = { status: 'no_frostfire_damage', damageBasis,
           damageBasisAmount: proc.totalDamage != null ? null : damageBasisAmount };
         else applied = { ...addFrostfire(procTarget, totalDamage, proc.duration ?? 2),
+          status: 'applied',
           rate: rate ?? null,
           rateSource: proc.totalDamage != null ? 'explicit_total' : (proc.rate != null ? 'explicit' : 'current_loadout_confirmed_unit_profile'),
           damageBasis: proc.totalDamage != null ? 'explicit_total' : damageBasis,
@@ -2151,9 +2243,9 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
         // Apply Oathshield before Stun so a rejected shield transition cannot
         // leave a partially applied Stun status.
         addStun(procTarget, stunInput.duration);
-        applied = { turns: procTarget.stunTurns };
+        applied = { status: 'applied', turns: procTarget.stunTurns };
         if (oathshieldOutcome) applied.oathshield = oathshieldOutcome;
-      } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
+      } else if (proc.effect === 'bleed') { addBleed(procTarget, proc.stacks || 1, proc.duration || 2); applied = { status: 'applied', stacks: procTarget.bleedStacks, turns: procTarget.bleedTurns }; }
       else if (proc.effect === 'mana_shield') {
         // Mana Shield's amount helper requires an explicitly supplied
         // coreAttackUsed operand. Do not replace that event-time input with the
@@ -2188,11 +2280,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
           applied = activateManaShield(procTarget, coreAttackUsed, rate, flatBonus);
         }
       } else if (proc.effect === 'crit_curse') {
-        applied = applyCritCurse(procTarget, { chancePenalty: proc.chancePenalty ?? 0.30,
-          damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse' });
+        applied = { status: 'applied', ...applyCritCurse(procTarget, {
+          chancePenalty: proc.chancePenalty ?? 0.30,
+          damagePenalty: proc.damagePenalty ?? 0.60, turns: proc.duration || 1, source: proc.source || 'critical curse'
+        }) };
       } else if (proc.effect === 'varkhoryn_curse') {
-        applied = applyVarkhorynCurse(procTarget, { curse: proc.curse ?? null,
+        const curseOutcome = applyVarkhorynCurse(procTarget, { curse: proc.curse ?? null,
           turns: proc.duration ?? 1, source: proc.source || 'Varkhoryn' });
+        applied = curseOutcome.applied === true
+          ? { status: 'applied', ...curseOutcome } : curseOutcome;
       } else if (proc.effect === 'varkhoryn_crit_curse') {
         applied = { status: 'varkhoryn_outcome_required', effect: proc.effect };
       } else applied = { status: 'unsupported_proc_effect', effect: proc.effect || null };
@@ -2352,5 +2448,5 @@ function snapshotRiderOutcomes(value) {
   }
 }
 
-module.exports = { resolveAttack, clashScore };
+module.exports = { resolveAttack, clashScore, collectProcResolutionUncertainty };
 

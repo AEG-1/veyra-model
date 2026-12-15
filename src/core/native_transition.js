@@ -5,7 +5,7 @@
 // combat kernel for attacks and insists on explicit token/resource ledgers.
 // It deliberately does not import the legacy 2.9.21 damage or turn simulator.
 
-const { resolveAttack } = __require("src/core/engine.js");
+const { resolveAttack, collectProcResolutionUncertainty } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { isDeepStrictEqual } = __require("src/core/deep_equal.js");
 const { readAdvancedResource } = __require("src/core/advanced_resource.js");
@@ -14,7 +14,8 @@ const { applySkillHeal, reviveUnit, partyArmorPenetration, validateOathShieldLay
   validateManaShieldLayerState, validateDivineBarrierLayerState, validateRunicMomentumLayerState,
   validateRuneboundSlashLayerState, validateRunicSkillCoGrantBundleState,
   validateRadiantGuardShieldLayerState, validateSacredOathShieldLayerState, validateRadiantGuardSacredOathBundleState,
-  inspectShieldLedger, validateAegisProtectionState, advanceAegisProtectionAction, validateTauntState } = __require("src/core/effects.js");
+  inspectShieldLedger, validateAegisProtectionState, cloneAegisEngineOwnedCombatants,
+  advanceAegisProtectionAction, validateTauntState } = __require("src/core/effects.js");
 const { getSkill, skillBook, classesForSkill } = __require("src/core/skill_rules.js");
 const { buildInterleavedTurnOrder, createInterleavedTurnProvider } = __require("src/core/turn_scheduler.js");
 
@@ -727,7 +728,55 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
   return function nativeActionTransition(rosterInput, action, context = {}) {
     if (!Array.isArray(rosterInput)) throw new TypeError('native action transition requires a roster array');
     if (!(context.rng instanceof RandomStream)) throw new TypeError('native action transition requires the search RandomStream');
-    const roster = structuredClone(rosterInput);
+    const detachedRoster = structuredClone(rosterInput);
+    // The Native adapter owns the committed action snapshot. Preserve the
+    // private Aegis capability only for participants whose current roster
+    // contains an Aegis link, plus the actor/recipients of a new Aegis cast.
+    // Unrelated teammates, enemies and vacant slots stay on the ordinary
+    // detached-data path; the Engine expiry hook receives only the branded
+    // participant subset.
+    const aegisParticipantIds = new Set();
+    for (const unit of detachedRoster) {
+      const ledger = Object.getOwnPropertyDescriptor(unit, 'aegisProtections');
+      if (!ledger) continue;
+      if (!Object.prototype.hasOwnProperty.call(ledger, 'value')) {
+        validateAegisProtectionState(unit);
+        continue;
+      }
+      if (ledger.value == null) continue;
+      if (!Array.isArray(ledger.value)) {
+        validateAegisProtectionState(unit);
+        continue;
+      }
+      if (ledger.value.length > 0) aegisParticipantIds.add(String(unit.id));
+    }
+    if (action.skill?.name === 'Aegis Intervention') {
+      aegisParticipantIds.add(String(action.actorId));
+      const riderOutcomesDescriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
+      const riderOutcomes = riderOutcomesDescriptor
+        && Object.prototype.hasOwnProperty.call(riderOutcomesDescriptor, 'value')
+        ? riderOutcomesDescriptor.value : null;
+      const aegisDescriptor = riderOutcomes && typeof riderOutcomes === 'object'
+        ? Object.getOwnPropertyDescriptor(riderOutcomes, 'aegisProtection') : null;
+      const aegisOutcome = aegisDescriptor
+        && Object.prototype.hasOwnProperty.call(aegisDescriptor, 'value')
+        ? aegisDescriptor.value : null;
+      const recipientsDescriptor = aegisOutcome && typeof aegisOutcome === 'object'
+        ? Object.getOwnPropertyDescriptor(aegisOutcome, 'recipientIds') : null;
+      const recipientIds = recipientsDescriptor
+        && Object.prototype.hasOwnProperty.call(recipientsDescriptor, 'value')
+        ? recipientsDescriptor.value : null;
+      if (Array.isArray(recipientIds)) {
+        for (const id of recipientIds) aegisParticipantIds.add(String(id));
+      }
+    }
+    let roster = detachedRoster;
+    if (aegisParticipantIds.size > 0) {
+      const participants = detachedRoster.filter(unit => aegisParticipantIds.has(String(unit.id)));
+      const brandedParticipants = cloneAegisEngineOwnedCombatants(participants);
+      const brandedById = new Map(brandedParticipants.map(unit => [String(unit.id), unit]));
+      roster = detachedRoster.map(unit => brandedById.get(String(unit.id)) || unit);
+    }
     const actor = byId(roster, action.actorId, 'actor');
     if (actor.alive !== true || !(actor.hp > 0)) throw new RangeError(`actor ${actor.id} is not alive`);
     const turnBonusDeclared = action.turnBonusDeclared == null
@@ -781,32 +830,10 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
           uncertainty.push(`proc probability missing:${proc?.name || 'unnamed'}`);
         }
       }
-      // The core attack kernel reports unknown trigger probabilities, but a
-      // triggered proc can also resolve to an unsupported/underspecified amount
-      // or outcome. Those statuses must block search too; otherwise a sampled
-      // proc could appear to do nothing and be incorrectly undervalued.
-      const unresolvedProcStatuses = new Set([
-        'unknown_frostfire_rate_or_amount',
-        'unknown_shield_rate',
-        'varkhoryn_outcome_required',
-        'mana_shield_refresh_lower_grant_unresolved',
-        'mana_shield_generic_overlap_unresolved',
-        'unsupported_proc_effect',
-        'trigger_eligibility_unknown_no_sample'
-      ]);
-      for (const procResult of result.procs || []) {
-        const status = procResult?.applied?.status;
-        if (unresolvedProcStatuses.has(status)) {
-          uncertainty.push(`proc resolution unresolved:${procResult.name || procResult.effect || 'unnamed'}:${status}`);
-        } else if (status && status !== 'no_frostfire_damage') {
-          // Historical profile lookups can return statuses such as
-          // mixed_unmodelled. Do not assume an unfamiliar result is harmless.
-          const knownNonBlocking = new Set(['resolved', 'applied', 'activated', 'refreshed']);
-          if (!knownNonBlocking.has(status)) {
-            uncertainty.push(`proc resolution status unrecognized:${procResult.name || procResult.effect || 'unnamed'}:${status}`);
-          }
-        }
-      }
+      // The same Engine-owned contract is used by direct deterministic policy
+      // and Native stochastic search; unknown future proc outcomes cannot look
+      // like resolved zero effects in either consumer.
+      uncertainty.push(...collectProcResolutionUncertainty(result.procs));
     } else {
       // Explicit caller resolvers take precedence over built-in partial
       // capture-backed resolvers; callers may supply a more complete native
@@ -839,8 +866,26 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
       validateResolverMutation(resolverBefore, output.afterState, output, action, token);
       // Aegis is source-action-owned: even a non-attack action by the protector
       // consumes one unit of its remaining protection duration after the action.
-      const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
-      if (aegisExpired.length) output.aegisExpired = aegisExpired;
+      // Resolver outputs are detached simulation records, not Engine-branded
+      // participants. Only when a ledger exists do we take a private plain-data
+      // Engine snapshot, brand that graph, and advance/commit its expiry state.
+      // A non-Aegis partial scenario stays on its existing path.
+      const hasAegisLedger = output.afterState.some(unit => {
+        const descriptor = unit && typeof unit === 'object'
+          ? Object.getOwnPropertyDescriptor(unit, 'aegisProtections') : null;
+        if (!descriptor) return false;
+        if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          validateAegisProtectionState(unit);
+        }
+        if (descriptor.value == null) return false;
+        if (!Array.isArray(descriptor.value)) validateAegisProtectionState(unit);
+        return descriptor.value.length > 0;
+      });
+      if (hasAegisLedger) {
+        output.afterState = cloneAegisEngineOwnedCombatants(output.afterState);
+        const aegisExpired = advanceAegisProtectionAction(output.afterState, actor.id);
+        if (aegisExpired.length) output.aegisExpired = aegisExpired;
+      }
       if (!Array.isArray(output.uncertainty)) {
         uncertainty.push(`resolver uncertainty ledger missing:${action.skill.name}`);
       } else uncertainty = output.uncertainty.slice();

@@ -13,6 +13,8 @@ on:
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
+      - tests/opponent-policy-ensemble-r824.cjs
+      - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
@@ -36,7 +38,7 @@ on:
       - package-lock.json
       - .github/workflows/plan07-stage-d-training.yml
   pull_request:
-    branches: [main]
+    branches: [main, 'work/opponent-response-policy-multiturn-simulation']
     paths:
       - scripts/run_stage_d_training.js
       - src/actions/**
@@ -47,6 +49,8 @@ on:
       - tests/plan07-stage-d-training-runner-contract.cjs
       - tests/plan07-stage-d-one-cell-integration.cjs
       - tests/offline-action-domain-matrix-r509.cjs
+      - tests/opponent-policy-ensemble-r824.cjs
+      - tests/opponent-policy-engine-multiturn-r824.cjs
       - tests/game-client-action-transport-r250-contract.cjs
       - tests/independent-sibling-audit-*.cjs
       - scripts/test-groups.js
