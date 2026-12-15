@@ -154,6 +154,115 @@ assert.equal(twoProtectorSameResponse, null,
 assert.equal(sameResponseBuilderCalls, 0,
   'the decision builder must not receive a latest-protector subset');
 
+// Once a support row is recognized as Aegis Intervention, invalid identity
+// must invalidate the whole event set. A valid first event cannot hide a later
+// row with an unresolved participant while other hypotheses remain available.
+{
+  const invalidIdentityCases = [
+    { name: 'coerced string log id', mutate: row => { row.logId = '42'; } },
+    { name: 'missing actor key', mutate: row => { delete row.actor.key; } },
+    { name: 'missing target key', mutate: row => { delete row.target.key; } },
+    { name: 'unmapped actor key', mutate: row => { row.actor.key = 'ally:5'; } },
+    { name: 'unmapped target key', mutate: row => { row.target.key = 'ally:5'; } },
+    {
+      name: 'mapped protector missing from roster',
+      mapping: map => { map['absent-protector'] = 'ally:5'; },
+      mutate: row => { row.actor.key = 'ally:5'; }
+    },
+    {
+      name: 'mapped recipient missing from roster',
+      mapping: map => { map['absent-recipient'] = 'ally:6'; },
+      mutate: row => { row.target.key = 'ally:6'; }
+    },
+    {
+      name: 'mapped opposite-side protector',
+      addRoster: [{ id: 'enemy-protector', side: 'enemy', hp: 90, alive: true }],
+      mapping: map => { map['enemy-protector'] = 'ally:5'; },
+      mutate: row => { row.actor.key = 'ally:5'; }
+    },
+    {
+      name: 'mapped opposite-side recipient',
+      addRoster: [{ id: 'enemy-recipient', side: 'enemy', hp: 90, alive: true }],
+      mapping: map => { map['enemy-recipient'] = 'ally:5'; },
+      mutate: row => { row.target.key = 'ally:5'; }
+    },
+    {
+      name: 'nonliving mapped protector',
+      addRoster: [{ id: 'dead-protector', side: 'ally', hp: 0, alive: false }],
+      mapping: map => { map['dead-protector'] = 'ally:5'; },
+      mutate: row => { row.actor.key = 'ally:5'; }
+    },
+    {
+      name: 'nonliving mapped recipient',
+      addRoster: [{ id: 'dead-recipient', side: 'ally', hp: 0, alive: false }],
+      mapping: map => { map['dead-recipient'] = 'ally:5'; },
+      mutate: row => { row.target.key = 'ally:5'; }
+    },
+    { name: 'same actor and recipient', mutate: row => { row.target.key = 'ally:1'; } },
+    { name: 'invalid actor side', mutate: row => { row.actor.side = 'neutral'; } },
+    { name: 'invalid target side', mutate: row => { row.target.side = 'neutral'; } },
+    { name: 'opposite-side target label', mutate: row => { row.target.side = 'enemy'; } },
+    { name: 'missing source log row', removeLog: true },
+    { name: 'non-support source log row', sourceKind: 'status' },
+    { name: 'log outside current cursor', mutate: row => { row.logId = 43; } }
+  ];
+
+  for (const testCase of invalidIdentityCases) {
+    const evidence = structuredClone(eventEvidence);
+    const currentRoster = structuredClone(input.currentRoster);
+    const mapping = { ...nativeIdToBattleKey, ...(testCase.mapEntries || {}) };
+    if (testCase.addRoster) currentRoster.push(...structuredClone(testCase.addRoster));
+    if (testCase.mapping) testCase.mapping(mapping);
+    evidence.cursor.lastLogId = 42;
+    evidence.logRows.push({
+      logId: 42,
+      kind: testCase.sourceKind || 'support',
+      hasDetails: true,
+      hasFormula: true
+    });
+    if (testCase.removeLog) evidence.logRows.pop();
+
+    const validRow = structuredClone(eventEvidence.supportObservations[0]);
+    const invalidRow = structuredClone(eventEvidence.supportObservations[0]);
+    invalidRow.logId = 42;
+    if (testCase.mutate) testCase.mutate(invalidRow);
+    evidence.supportObservations = [validRow, invalidRow];
+
+    let builderCalls = 0;
+    const decisionModule = {
+      buildLiveHypothesisSet(options) {
+        builderCalls += 1;
+        return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+      }
+    };
+    const result = buildLiveMechanicsHypothesisSet({
+      ...input, currentRoster, nativeIdToBattleKey: mapping,
+      eventEvidence: evidence, decisionModule
+    });
+    assert.equal(result, null,
+      testCase.name + ': no partial Aegis/Party AP world set may escape');
+    assert.equal(builderCalls, 0,
+      testCase.name + ': the decision builder must not be called');
+
+    let sessionBuilderCalls = 0;
+    const session = createLiveMechanicsHypothesisSession({
+      decisionModule: {
+        buildLiveHypothesisSet(options) {
+          sessionBuilderCalls += 1;
+          return LiveHypothesisDecision.buildLiveHypothesisSet(options);
+        }
+      }
+    });
+    assert.throws(() => session({
+      ...input, currentRoster, nativeIdToBattleKey: mapping, eventEvidence: evidence
+    }), error => error?.code === 'LIVE_HYPOTHESIS_MECHANICS_COVERAGE_INCOMPLETE'
+      && error.coverageFailure === 'aegis_event_identity_unresolved',
+    testCase.name + ': the stateful session must fail closed on the same invalid event');
+    assert.equal(sessionBuilderCalls, 0,
+      testCase.name + ': the stateful consumer must not score a partial row set');
+  }
+}
+
 // An active, source-present link is not overwritten or converted into duration
 // alternatives, but its independently unresolved allocation rule still receives
 // the two probability-free overkill policies.
