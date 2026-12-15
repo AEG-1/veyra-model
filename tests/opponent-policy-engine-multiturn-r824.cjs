@@ -1639,6 +1639,42 @@ const stressPolicies = Array.from({ length: 8 }, (_unused, index) =>
     }
   })
 );
+const fallbackRootProviderCalls = {
+  preflight: 0,
+  forcedRootSimulation: 0
+};
+const fallbackLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (context.phase === 'counterfactual_root_preflight') {
+    fallbackRootProviderCalls.preflight += 1;
+  } else if (context.phase === 'simulation' && context.ply === 0) {
+    fallbackRootProviderCalls.forcedRootSimulation += 1;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const fallbackReuseControl = Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds.slice(0, 1),
+  opponentPolicies: stressPolicies.slice(0, 1),
+  legalActionsProvider: fallbackLegalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 1,
+  maxTotalBranches: 10000
+});
+assert.equal(fallbackReuseControl.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, false,
+  'root action set reuse must remain disabled by default for context-sensitive providers');
+assert.equal(fallbackReuseControl.diagnostics.performance.workload.completedCellCount, 1);
+assert.equal(fallbackReuseControl.evaluation.worldCells[0].candidateOutcomes.length, 3);
+assert.equal(fallbackRootProviderCalls.preflight, 1);
+assert.equal(fallbackRootProviderCalls.forcedRootSimulation, 3,
+  'default-off control must retain one branch-local root provider validation per forced candidate');
+
 const stressRootProviderCalls = {
   preflight: 0,
   forcedRootSimulation: 0
@@ -1668,7 +1704,8 @@ const stressResult = Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 10000,
   enableCellResultCache: true,
   cellResultCacheMaxEntries: 256,
-  cellResultCacheMaxBytes: 67108864
+  cellResultCacheMaxBytes: 67108864,
+  reusePrevalidatedRootActionSet: true
 });
 const stressWorkload = stressResult.diagnostics.performance.workload;
 const stressPerformance = stressResult.diagnostics.performance;
@@ -1716,6 +1753,8 @@ assert.equal(stressResult.diagnostics.performance.cellResultCache.hits, 0);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.misses, 256);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.stored, 256);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.entryCount, 256);
+assert.equal(stressResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, true,
+  'the benchmark must opt into reuse only for its state-only synthetic provider');
 assert.equal(stressRootProviderCalls.preflight, 256,
   'each world-policy cell must retain one independently prepared root preflight');
 assert.equal(stressRootProviderCalls.forcedRootSimulation, 0,
@@ -1741,7 +1780,8 @@ const warmStressResult = Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 10000,
   enableCellResultCache: true,
   cellResultCacheMaxEntries: 256,
-  cellResultCacheMaxBytes: 67108864
+  cellResultCacheMaxBytes: 67108864,
+  reusePrevalidatedRootActionSet: true
 });
 const warmStressCache = warmStressResult.diagnostics.performance.cellResultCache;
 const warmStressPerformance = warmStressResult.diagnostics.performance;
@@ -1786,7 +1826,12 @@ process.stdout.write(
     rootActionProviderCalls: {
       preflight: stressRootProviderCalls.preflight,
       forcedRootSimulation: stressRootProviderCalls.forcedRootSimulation,
-      avoidedForcedRootSimulationCalls: reusedForcedRootProviderCalls
+      reuseOptIn: stressResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet,
+      avoidedForcedRootSimulationCalls: reusedForcedRootProviderCalls,
+      defaultOffControl: {
+        preflight: fallbackRootProviderCalls.preflight,
+        forcedRootSimulation: fallbackRootProviderCalls.forcedRootSimulation
+      }
     },
     warmCache: {
       ...warmStressCache,
