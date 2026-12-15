@@ -3129,7 +3129,9 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
     'coGrantShieldBundle'
   ];
   const scalarFields = [
-    'id', 'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+    'id', 'side', 'alive', 'hp', 'maxHP',
+    'advanced_class_name', 'advancedClassName', 'class', 'role',
+    'shield', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
   ];
   for (const field of [...scalarFields, ...ledgerFields]) {
     let descriptor;
@@ -3201,35 +3203,42 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   };
 }
 
-function assertDivineBarrierGrantReady(recipient) {
-  if (!recipient || typeof recipient !== 'object') throw new TypeError('Divine Barrier grant requires a recipient combatant');
-  // The team recipient can be unhit in this exchange; do not invoke any
-  // accessor-backed or inherited ledger while validating its grant readiness.
-  validateCompleteShieldLedgerState(recipient);
-  assertNoActiveRunicMomentumShieldLayer(recipient, 'Divine Barrier');
-  assertNoActiveRuneboundSlashShieldLayer(recipient, 'Divine Barrier');
-  inspectShieldLedger(recipient);
-  if (!Object.prototype.hasOwnProperty.call(recipient, 'shield')
-      || typeof recipient.shield !== 'number' || !Number.isFinite(recipient.shield) || recipient.shield !== 0
-      || recipient.divineBarrierLayer !== null
-      || !Object.prototype.hasOwnProperty.call(recipient, 'oathShieldLayer') || recipient.oathShieldLayer !== null
-      || !Object.prototype.hasOwnProperty.call(recipient, 'manaShieldLayer') || recipient.manaShieldLayer !== null
-      || !Object.prototype.hasOwnProperty.call(recipient, 'manaShieldTurns') || recipient.manaShieldTurns !== 0
-      || Number(recipient.reviveShieldAmount || 0) !== 0 || Number(recipient.reviveShieldTurns || 0) !== 0) {
-    const error = new Error(`${recipient.id || 'unit'} requires zero aggregate shield and no active tracked shield layer before Divine Barrier`);
+function assertDivineBarrierGrantReady(recipient, validatedState = null) {
+  if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
+    throw new TypeError('Divine Barrier grant requires a recipient combatant');
+  }
+  // All ledger and identity decisions are made against the detached, already
+  // validated data snapshot. The original object is only a later write target.
+  const shieldLedger = validatedState || validateCompleteShieldLedgerState(recipient);
+  const snapshot = shieldLedger.sourceSnapshot;
+  assertNoActiveRunicMomentumShieldLayer(snapshot, 'Divine Barrier');
+  assertNoActiveRuneboundSlashShieldLayer(snapshot, 'Divine Barrier');
+  if (!Object.prototype.hasOwnProperty.call(snapshot, 'shield')
+      || typeof snapshot.shield !== 'number' || !Number.isFinite(snapshot.shield) || snapshot.shield !== 0
+      || snapshot.divineBarrierLayer !== null
+      || !Object.prototype.hasOwnProperty.call(snapshot, 'oathShieldLayer') || snapshot.oathShieldLayer !== null
+      || !Object.prototype.hasOwnProperty.call(snapshot, 'manaShieldLayer') || snapshot.manaShieldLayer !== null
+      || !Object.prototype.hasOwnProperty.call(snapshot, 'manaShieldTurns') || snapshot.manaShieldTurns !== 0
+      || Number(snapshot.reviveShieldAmount || 0) !== 0 || Number(snapshot.reviveShieldTurns || 0) !== 0) {
+    const error = new Error(`${snapshot.id || 'unit'} requires zero aggregate shield and no active tracked shield layer before Divine Barrier`);
     error.code = 'STRATEGY_DIVINE_BARRIER_PREEXISTING_SHIELD_UNRESOLVED';
-    error.unitId = recipient.id;
+    error.unitId = snapshot.id;
     throw error;
   }
   return true;
 }
 
-function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId = recipient?.id } = {}) {
-  if (!recipient || typeof recipient !== 'object'
-      || resolveCombatClass(recipient) !== 'Saint' || recipient.alive !== true
-      || !(recipient.hp > 0) || !Number.isFinite(recipient.hp)
+function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = {}) {
+  if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
+    throw new TypeError('Divine Barrier requires a combatant recipient');
+  }
+  const shieldLedger = validateCompleteShieldLedgerState(recipient);
+  const snapshot = shieldLedger.sourceSnapshot;
+  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  if (resolveCombatClass(snapshot) !== 'Saint' || snapshot.alive !== true
+      || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
       || !(targetDamageDealt > 0) || !Number.isFinite(targetDamageDealt)
-      || applierId == null || String(applierId) !== String(recipient.id)) {
+      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)) {
     throw new TypeError('Divine Barrier requires a living Saint recipient, positive target HP damage, and the recipient as applier');
   }
   const amount = jsRound(targetDamageDealt * 0.20);
@@ -3240,35 +3249,57 @@ function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId = re
     error.shieldAmount = amount;
     throw error;
   }
-  assertDivineBarrierGrantReady(recipient);
-  recipient.shield = amount;
-  recipient.divineBarrierLayer = {
+  assertDivineBarrierGrantReady(recipient, shieldLedger);
+  const layer = {
     remaining: amount,
     grantedTotal: amount,
-    applierId: String(applierId),
+    applierId: String(resolvedApplierId),
     recipientOwnerTurnsRemaining: 1,
     expiryClock: 'recipient_owner_turn_start'
   };
-  return { shieldAdded: amount, shieldAfter: recipient.shield,
+  recipient.shield = amount;
+  recipient.divineBarrierLayer = layer;
+  return { shieldAdded: amount, shieldAfter: amount,
     targetDamageDealt, rate: 0.20,
-    layer: { ...recipient.divineBarrierLayer }, expiryClock: 'recipient_owner_turn_start' };
+    layer: { ...layer }, expiryClock: 'recipient_owner_turn_start' };
 }
 
 // 5v5 Divine Barrier is outcome-driven: captures establish the grant amount
 // and recipient-relative lifetime, but not automatic recipient selection.
 // Callers must provide the observed recipient set. The full set is preflighted
 // before any shield state changes, preventing partial batch grants.
-function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, { applier, minimumOne = false, zeroDamageBlocked = false } = {}) {
+function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
+  applier, minimumOne = false, zeroDamageBlocked = false
+} = {}) {
   if (!Array.isArray(recipients) || recipients.length < 1 || recipients.length > 5
-      || !applier || typeof applier !== 'object'
-      || resolveCombatClass(applier) !== 'Saint' || applier.alive !== true || !(applier.hp > 0)
+      || !applier || typeof applier !== 'object' || Array.isArray(applier)
       || !Number.isFinite(targetDamageDealt) || targetDamageDealt < 0
       || typeof minimumOne !== 'boolean' || typeof zeroDamageBlocked !== 'boolean') {
     throw new TypeError('Divine Barrier team grant requires a living Saint applier, 1-5 explicit recipients, nonnegative target damage, and explicit minimum-one/blocked-hit policies');
   }
+
+  // Capture every recipient before any identity/readiness/ledger decision.
+  // Reuse that exact snapshot where the applier is also a recipient.
+  const recipientStates = recipients.map(recipient => {
+    if (!recipient || typeof recipient !== 'object' || Array.isArray(recipient)) {
+      shieldLedgerInputFailure(recipient, 'combatant', 'object_required');
+    }
+    return validateCompleteShieldLedgerState(recipient);
+  });
+  const applierState = recipients.indexOf(applier) >= 0
+    ? recipientStates[recipients.indexOf(applier)]
+    : snapshotCombatantIdentityState(applier);
+  const applierSnapshot = applierState.sourceSnapshot || applierState;
+
+  if (resolveCombatClass(applierSnapshot) !== 'Saint'
+      || applierSnapshot.alive !== true || !(applierSnapshot.hp > 0)
+      || !Number.isFinite(applierSnapshot.hp)) {
+    throw new TypeError('Divine Barrier team grant requires a living Saint applier, 1-5 explicit recipients, nonnegative target damage, and explicit minimum-one/blocked-hit policies');
+  }
+
   // Keep the one-point zero-HP-damage exception inside the shared mutation
-  // primitive too: only the engine can establish that a positive, non-evaded
-  // hit was completely absorbed by the target's pre-existing shield.
+  // primitive too: only the Engine can establish that a positive, non-evaded
+  // hit was completely absorbed by the target pre-existing shield.
   const supportedZeroDamageGrant = minimumOne === true && zeroDamageBlocked === true && targetDamageDealt === 0;
   if ((targetDamageDealt === 0 && !supportedZeroDamageGrant)
       || (zeroDamageBlocked && !supportedZeroDamageGrant)) {
@@ -3279,16 +3310,23 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, { a
     error.zeroDamageBlocked = zeroDamageBlocked;
     throw error;
   }
-  const recipientIds = recipients.map(unit => String(unit?.id));
+
+  const snapshots = recipientStates.map(state => state.sourceSnapshot);
+  const recipientIds = snapshots.map(snapshot => {
+    const id = snapshot.id;
+    return typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))
+      ? String(id) : '';
+  });
   if (recipientIds.some(id => !id || id === 'undefined') || new Set(recipientIds).size !== recipients.length) {
     const error = new Error('Divine Barrier recipient set must contain unique, identified combatants');
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
   }
-  if (recipients.some(unit => !unit || String(unit.side) !== String(applier.side)
-      || unit.alive !== true || !(unit.hp > 0) || !Number.isFinite(unit.hp))) {
+  if (snapshots.some(snapshot => String(snapshot.side) !== String(applierSnapshot.side)
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp))) {
     const error = new Error('Every Divine Barrier recipient must be a living ally of the Saint applier');
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
   }
+
   const rounded = jsRound(targetDamageDealt * 0.20);
   const amount = minimumOne ? Math.max(1, rounded) : rounded;
   if (!Number.isInteger(amount) || amount <= 0) {
@@ -3296,19 +3334,32 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, { a
     error.code = 'STRATEGY_DIVINE_BARRIER_GRANT_AMOUNT_UNRESOLVED';
     error.targetDamageDealt = targetDamageDealt; error.shieldAmount = amount; throw error;
   }
-  for (const recipient of recipients) assertDivineBarrierGrantReady(recipient);
-  const plans = recipients.map(recipient => ({
-    recipient, ownerTurns: String(recipient.id) === String(applier.id) ? 1 : 2
+
+  // All semantic checks now consume the same snapshots that were descriptor-
+  // captured above. No original recipient is read between capture and commit.
+  for (let index = 0; index < recipients.length; index += 1) {
+    assertDivineBarrierGrantReady(recipients[index], recipientStates[index]);
+  }
+  const plans = recipients.map((recipient, index) => ({
+    recipient,
+    snapshot: snapshots[index],
+    ownerTurns: String(snapshots[index].id) === String(applierSnapshot.id) ? 1 : 2,
+    layer: {
+      remaining: amount,
+      grantedTotal: amount,
+      applierId: String(applierSnapshot.id),
+      recipientOwnerTurnsRemaining: String(snapshots[index].id) === String(applierSnapshot.id) ? 1 : 2,
+      expiryClock: 'recipient_owner_turn_start'
+    }
   }));
-  for (const { recipient, ownerTurns } of plans) {
+  for (const { recipient, layer } of plans) {
     recipient.shield = amount;
-    recipient.divineBarrierLayer = { remaining: amount, grantedTotal: amount,
-      applierId: String(applier.id), recipientOwnerTurnsRemaining: ownerTurns,
-      expiryClock: 'recipient_owner_turn_start' };
+    recipient.divineBarrierLayer = layer;
   }
   return { shieldAdded: amount, targetDamageDealt, rate: 0.20, minimumOne, zeroDamageBlocked,
-    recipients: plans.map(({ recipient }) => ({ recipientId: String(recipient.id),
-      shieldAfter: recipient.shield, layer: { ...recipient.divineBarrierLayer } })) };
+    recipients: plans.map(({ snapshot, layer }) => ({
+      recipientId: String(snapshot.id), shieldAfter: amount, layer: { ...layer }
+    })) };
 }
 
 function expireDivineBarrierAtOwnerTurnStart(unit) {
@@ -3398,40 +3449,48 @@ function runicMomentumShieldAmount(targetDamageDealt) {
 }
 
 function applyRunicMomentumShield(owner, targetDamageDealt, {
-  applierId = owner?.id, fullRunicEnergyConsumed = false, connectedHit = false
+  applierId, fullRunicEnergyConsumed = false, connectedHit = false
 } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Magic Knight'
-      || owner.alive !== true || !(owner.hp > 0) || !Number.isFinite(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id)
-      || fullRunicEnergyConsumed !== true || connectedHit !== true) {
+  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
     const error = new Error('Runic Momentum requires a living Magic Knight, explicit full Runic Energy consumption, a connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
   }
   const shieldLedger = validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
-  if (owner.runeboundSlashLayer !== null) {
-    const error = new Error('Runic Momentum cannot overlap an active Runebound Slash layer');
-    error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id; throw error;
+  const snapshot = shieldLedger.sourceSnapshot;
+  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  if (resolveCombatClass(snapshot) !== 'Magic Knight'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
+      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)
+      || fullRunicEnergyConsumed !== true || connectedHit !== true) {
+    const error = new Error('Runic Momentum requires a living Magic Knight, explicit full Runic Energy consumption, a connected non-evaded hit, and self attribution');
+    error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
   }
-  if (!Object.prototype.hasOwnProperty.call(owner, 'shield')
-      || typeof owner.shield !== 'number' || !Number.isFinite(owner.shield) || owner.shield !== 0
-      || owner.runicMomentumLayer !== null || shieldLedger.aggregate !== 0
+  if (snapshot.runeboundSlashLayer !== null) {
+    const error = new Error('Runic Momentum cannot overlap an active Runebound Slash layer');
+    error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED';
+    error.unitId = snapshot.id; throw error;
+  }
+  if (!Object.prototype.hasOwnProperty.call(snapshot, 'shield')
+      || typeof snapshot.shield !== 'number' || !Number.isFinite(snapshot.shield) || snapshot.shield !== 0
+      || snapshot.runicMomentumLayer !== null || shieldLedger.aggregate !== 0
       || shieldLedger.trackedTotal > SHIELD_EPSILON || shieldLedger.genericRemaining > SHIELD_EPSILON
-      || owner.oathShieldLayer !== null || owner.manaShieldLayer !== null
-      || owner.divineBarrierLayer !== null || owner.runeboundSlashLayer !== null
-      || owner.coGrantShieldBundle !== null || owner.radiantGuardShieldLayer !== null
-      || owner.sacredOathShieldLayer !== null || owner.radiantGuardSacredOathBundle !== null
+      || snapshot.oathShieldLayer !== null || snapshot.manaShieldLayer !== null
+      || snapshot.divineBarrierLayer !== null || snapshot.runeboundSlashLayer !== null
+      || snapshot.coGrantShieldBundle !== null || snapshot.radiantGuardShieldLayer !== null
+      || snapshot.sacredOathShieldLayer !== null || snapshot.radiantGuardSacredOathBundle !== null
       || shieldLedger.reviveShieldAmount !== 0 || shieldLedger.reviveShieldTurns !== 0) {
     const error = new Error('Runic Momentum shield grant requires zero pre-existing aggregate shield and no other active shield source');
-    error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id;
+    error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = snapshot.id;
     throw error;
   }
   const amount = runicMomentumShieldAmount(targetDamageDealt);
-  owner.shield = amount;
-  owner.runicMomentumLayer = { remaining: amount, grantedTotal: amount, applierId: String(applierId),
+  const layer = { remaining: amount, grantedTotal: amount, applierId: String(resolvedApplierId),
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
-  return { status: 'granted', shieldAdded: amount, shieldAfter: owner.shield,
-    targetDamageDealt, rate: 0.30, minimumOne: true, expiryClock: 'unresolved_at_recipient_owner_turn_start',
-    layer: { ...owner.runicMomentumLayer } };
+  owner.shield = amount;
+  owner.runicMomentumLayer = layer;
+  return { status: 'granted', shieldAdded: amount, shieldAfter: amount,
+    targetDamageDealt, rate: 0.30, minimumOne: true,
+    expiryClock: 'unresolved_at_recipient_owner_turn_start', layer: { ...layer } };
 }
 
 function validateRuneboundSlashLayerState(unit, { allowAbsent = true } = {}) {
@@ -3481,53 +3540,63 @@ function runeboundSlashShieldAmount(targetDamageDealt) {
   return Math.max(1, jsRound(targetDamageDealt * 0.25));
 }
 
-function assertRuneboundSlashGrantReady(owner) {
+function assertRuneboundSlashGrantReady(owner, validatedState = null) {
   if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
     const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED';
-    error.unitId = owner?.id;
     throw error;
   }
-  const shieldLedger = validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
+  const shieldLedger = validatedState || validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
+  const snapshot = shieldLedger.sourceSnapshot;
   if (shieldLedger.reviveShieldAmount > SHIELD_EPSILON) {
     const error = new Error('Runebound Slash shield grant cannot overlap a positive Revive shield amount');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED';
-    error.unitId = owner.id;
+    error.unitId = snapshot.id;
     error.layers = ['runebound_slash', 'revive'];
     throw error;
   }
-  if (!Object.prototype.hasOwnProperty.call(owner, 'shield') || shieldLedger.aggregate !== 0) {
+  if (!Object.prototype.hasOwnProperty.call(snapshot, 'shield') || shieldLedger.aggregate !== 0) {
     const error = new Error('Runebound Slash shield grant requires zero pre-existing aggregate shield');
-    error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = owner?.id; throw error;
+    error.code = 'STRATEGY_RUNEBOUND_SLASH_PREEXISTING_SHIELD_UNRESOLVED';
+    error.unitId = snapshot.id; throw error;
   }
   const occupied = shieldLedger.activeLayers
     .filter(layer => layer.key !== 'runebound_slash')
     .map(layer => layer.key);
-  if (owner.runeboundSlashLayer !== null || occupied.length || shieldLedger.genericRemaining > SHIELD_EPSILON) {
+  if (snapshot.runeboundSlashLayer !== null || occupied.length || shieldLedger.genericRemaining > SHIELD_EPSILON) {
     const error = new Error('Runebound Slash shield grant requires no other active source-owned shield');
-    error.code = 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = owner.id;
+    error.code = 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = snapshot.id;
     error.layers = ['runebound_slash', ...occupied]; throw error;
   }
   return true;
 }
 
 function applyRuneboundSlashShield(owner, targetDamageDealt, {
-  applierId = owner?.id, connectedHit = false
+  applierId, connectedHit = false
 } = {}) {
-  if (!owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Magic Knight'
-      || owner.alive !== true || !(owner.hp > 0) || !Number.isFinite(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id) || connectedHit !== true) {
+  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
     const error = new Error('Runebound Slash requires a living Magic Knight, connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; throw error;
   }
-  assertRuneboundSlashGrantReady(owner);
+  const shieldLedger = validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
+  const snapshot = shieldLedger.sourceSnapshot;
+  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  if (resolveCombatClass(snapshot) !== 'Magic Knight'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
+      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)
+      || connectedHit !== true) {
+    const error = new Error('Runebound Slash requires a living Magic Knight, connected non-evaded hit and self attribution');
+    error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; throw error;
+  }
+  assertRuneboundSlashGrantReady(owner, shieldLedger);
   const amount = runeboundSlashShieldAmount(targetDamageDealt);
-  owner.shield = amount;
-  owner.runeboundSlashLayer = { remaining: amount, grantedTotal: amount, applierId: String(applierId),
+  const layer = { remaining: amount, grantedTotal: amount, applierId: String(resolvedApplierId),
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
-  return { status: 'granted', shieldAdded: amount, shieldAfter: owner.shield, targetDamageDealt,
+  owner.shield = amount;
+  owner.runeboundSlashLayer = layer;
+  return { status: 'granted', shieldAdded: amount, shieldAfter: amount, targetDamageDealt,
     rate: 0.25, minimumOne: true, expiryClock: 'unresolved_at_recipient_owner_turn_start',
-    layer: { ...owner.runeboundSlashLayer } };
+    layer: { ...layer } };
 }
 
 function assertNoActiveRunicSkillShieldCoGrantBundle(unit, source = 'shield grant') {
