@@ -219,6 +219,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   currentActorSkillDescriptorSource: 'r422_same_response_rich_skill_descriptor_projection',
   currentActorSkillDescriptorSemantics: 'typed_observation_only_no_server_action_acceptance_or_decision_eligibility',
   currentActorSkillDescriptorFeatureScope: 'controlled_actor_r422_allowlisted_fields_only_exact_same_response_actor_inventory_decision_ineligible',
+  currentActorSkillInventoryRevisionSemantics: 'sha256_of_exact_same_response_skill_inventory_values_not_a_server_loadout_revision',
   currentRosterEffectMemberSource: 'r244_normalized_roster_effect_members_exact_response_bound_display_only',
   opponentSkillInventory: 'private_not_observed'
 });
@@ -4841,6 +4842,32 @@ function projectOpponentRuntimeStateFeatures(belief) {
         knownness: 'unknown',
         skills: []
       };
+      const hasObservedInventory = inventory.status === 'observed_empty'
+        || inventory.status === 'observed_nonempty';
+      if (hasObservedInventory) {
+        const expectedEvidenceRef = 'live-response:' + String(belief.matchId)
+          + ':me.skills@last_log_id:' + responseLastLogId;
+        const inventorySkills = inventory.skills;
+        if (!Array.isArray(inventorySkills)
+            || ((inventory.status === 'observed_empty') !== (inventorySkills.length === 0))
+            || inventory.source !== 'pvp_battle_state.php'
+            || inventory.sourcePath !== 'me.skills'
+            || inventory.temporalScope !== 'current_same_response_actor_inventory'
+            || inventory.matchId !== String(belief.matchId)
+            || inventory.turnNo !== belief.decisionCursor.turnNo
+            || inventory.observedAtLogId !== responseLastLogId
+            || inventory.actorRef !== actor.ref
+            || inventory.descriptorProjectionSchema !== SKILL_DESCRIPTOR_PROJECTION_SCHEMA
+            || inventory.evidenceRef !== expectedEvidenceRef
+            || typeof inventory.inventoryRevision !== 'string'
+            || !/^[a-f0-9]{64}$/.test(inventory.inventoryRevision)
+            || inventory.decisionEligible !== false
+            || inventory.serverActionAcceptance !== 'not_established_by_skill_descriptor') {
+          throw new TypeError('controlled actor skill inventory must bind the exact same-response actor, match, turn, watermark and evidence hash');
+        }
+      } else if (Array.isArray(inventory.skills) && inventory.skills.length > 0) {
+        throw new TypeError('unobserved controlled actor skill inventory cannot carry candidate descriptors');
+      }
       features.push({
         actorRef: actor.ref,
         actorRole,
@@ -4923,6 +4950,7 @@ function projectOpponentRuntimeStateFeatures(belief) {
           sourcePath: 'me.skills[' + skill.index + ']',
           evidenceRef: descriptorEvidenceRef,
           inventoryRevision: inventory.inventoryRevision || null,
+          inventoryRevisionMeaning: 'sha256_of_exact_same_response_skill_inventory_values_not_a_server_loadout_revision',
           decisionEligible: false,
           serverActionAcceptance: 'not_established_by_skill_descriptor'
         });
@@ -4981,6 +5009,7 @@ function projectOpponentRuntimeStateFeatures(belief) {
             sourceValueType: sourceValueTypeRead.value,
             evidenceRef: evidenceRefRead.value,
             inventoryRevision: inventory.inventoryRevision || null,
+            inventoryRevisionMeaning: 'sha256_of_exact_same_response_skill_inventory_values_not_a_server_loadout_revision',
             decisionEligible: false,
             serverActionAcceptance: 'not_established_by_skill_descriptor'
           });

@@ -917,6 +917,8 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(rate.temporalScope, 'current_same_response_actor_inventory');
   assert.equal(rate.evidenceRef, belief.controlledActor.actorSkillInventory.evidenceRef);
   assert.equal(rate.inventoryRevision, belief.controlledActor.actorSkillInventory.inventoryRevision);
+  assert.equal(rate.inventoryRevisionMeaning,
+    'sha256_of_exact_same_response_skill_inventory_values_not_a_server_loadout_revision');
   assert.equal(rate.decisionEligible, false);
   assert.equal(rate.serverActionAcceptance, 'not_established_by_skill_descriptor');
 
@@ -952,6 +954,13 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     && row.knownness === 'not_observed_private_opponent_inventory'));
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
+
+  const changedSource = structuredClone(source);
+  changedSource.me.skills[0].rate = 0.25;
+  const changedBelief = makeBelief(changedSource);
+  assert.notEqual(changedBelief.controlledActor.actorSkillInventory.inventoryRevision,
+    belief.controlledActor.actorSkillInventory.inventoryRevision,
+    'the evidence hash must change when the current-viewer descriptor values change');
 }
 
 // A caller cannot mutate a normalized descriptor JSON tree into an accessor
@@ -962,6 +971,13 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     modifiers: [{ stat: 'attack', amount: 3 }]
   };
   const belief = makeBelief(source);
+  const unboundInventoryBelief = makeBelief(source);
+  unboundInventoryBelief.controlledActor.actorSkillInventory.actorRef = 'ally:2';
+  assert.throws(
+    () => projectOpponentRuntimeStateFeatures(unboundInventoryBelief),
+    /must bind the exact same-response actor/,
+    'a skill inventory from a different actor must not be projected under the current actor reference'
+  );
   const jsonField = belief.controlledActor.actorSkillInventory.skills[0]
     .descriptorMetadata.fields.advancedEffectJson;
   let getterCalls = 0;
