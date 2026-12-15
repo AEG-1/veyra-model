@@ -483,58 +483,6 @@ function normalizeR380SupportProfile(profile, label) {
   return normalized;
 }
 
-function selectR380HealRecipient(input, selected) {
-  const units = input?.observation?.units;
-  if (!Array.isArray(units)) {
-    const error = new TypeError('R380 Heal triage requires the actor-observable unit projection');
-    error.code = 'R380_SUPPORT_TARGET_OBSERVATION_INVALID';
-    throw error;
-  }
-  const byRef = new Map(units.map(unit => [unit?.ref, unit]));
-  const rows = input.candidates.filter(row => row?.skill === selected.skill
-    && String(row.kind).toLowerCase() === 'heal');
-  if (!rows.length) {
-    const error = new Error('R380 selected Heal without a same-skill current legal candidate set');
-    error.code = 'R380_SUPPORT_TARGET_CANDIDATES_MISSING';
-    throw error;
-  }
-  const ranked = rows.map(row => {
-    const handleMatch = /^candidate:(0|[1-9][0-9]*)$/.exec(String(row.handle || ''));
-    const candidateIndex = handleMatch ? Number(handleMatch[1]) : NaN;
-    const handleBoundToCurrentSet = Number.isSafeInteger(candidateIndex)
-      && candidateIndex >= 0 && candidateIndex < input.candidates.length
-      && input.candidates[candidateIndex] === row;
-    const targetRef = String(row.target || '');
-    const targetMatch = /^self:([1-9][0-9]*)$/.exec(targetRef);
-    const target = byRef.get(targetRef);
-    const health = target?.public;
-    const hp = health?.hp;
-    const maxHP = health?.maxHP;
-    if (!handleMatch || !handleBoundToCurrentSet
-        || !targetMatch || !target || target.side !== 'self'
-        || !isRecord(health) || health.alive !== true
-        || typeof hp !== 'number' || !Number.isFinite(hp) || hp <= 0
-        || typeof maxHP !== 'number' || !Number.isFinite(maxHP) || maxHP <= 0
-        || hp > maxHP) {
-      const error = new TypeError('R380 Heal candidate target must bind to a living same-side public HP/maxHP observation');
-      error.code = 'R380_SUPPORT_TARGET_OBSERVATION_INVALID';
-      error.candidateHandle = row?.handle ?? null;
-      error.targetRef = row?.target ?? null;
-      throw error;
-    }
-    return {
-      handle: row.handle,
-      healthFraction: hp / maxHP,
-      slot: Number(targetMatch[1]),
-      index: candidateIndex
-    };
-  });
-  ranked.sort((left, right) => left.healthFraction - right.healthFraction
-    || left.slot - right.slot
-    || left.index - right.index);
-  return ranked[0].handle;
-}
-
 function createR380SupportTriagePolicyDescriptor(options = {}) {
   if (!isRecord(options)) throw new TypeError('R380 descriptor options must be an object');
   const id = requiredText(options.id, 'R380 descriptor id');
@@ -567,15 +515,11 @@ function createR380SupportTriagePolicyDescriptor(options = {}) {
       selectAction(input) {
         const beforeSelection = base.snapshotState();
         try {
-          const selectedHandle = base.selectAction(input);
-          const selected = input.candidates.find(row => row?.handle === selectedHandle);
-          if (selected && String(selected.kind).toLowerCase() === 'heal') {
-            return selectR380HealRecipient(input, selected);
-          }
-          return selectedHandle;
+          // R380 selection is implemented in the maintained R376 profile path;
+          // this descriptor adds the immutable policy identity only.
+          return base.selectAction(input);
         } catch (error) {
-          // A rejected support-target decision must not consume an actor's
-          // stateful R376 rotation slot.
+          // Preserve actor rotation and target history on any rejected decision.
           base.restoreState(beforeSelection);
           throw error;
         }
