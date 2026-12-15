@@ -320,8 +320,7 @@ assert.throws(() => createR173LegalActionSetFromR514({
 }), error => error.code === 'R550_AUDIT_CANDIDATE_SET_MISMATCH',
 'R550 rejects a digest-valid R514 audit whose expected rows diverge from both actual rows and the R511 candidate set');
 
-// Type coercion must not let numeric 1 impersonate the R511 target ID "1".
-
+// Actor, roster and manifest identities must preserve exact source types.
 const typedActorIdentityRoot = makeRoot({
   scenarioId: 'r550-wrong-typed-actor-id',
   cluster: 'r550-wrong-typed-actor-id-cluster',
@@ -383,6 +382,7 @@ assert.throws(() => createR173LegalActionSetFromR514({
 }), error => error.code === 'R550_ACTOR_IDENTITY_INVALID',
 'R550 rejects a numeric manifest actor identity instead of normalizing it to actor "1"');
 
+// Type coercion must not let numeric 1 impersonate the R511 target ID "1".
 const typedIdentityRoot = makeRoot({
   scenarioId: 'r550-wrong-typed-target-id',
   cluster: 'r550-wrong-typed-target-id-cluster',
