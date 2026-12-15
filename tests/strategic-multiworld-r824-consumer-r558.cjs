@@ -2033,7 +2033,7 @@ assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
   candidateSetBindingEnvelopes: [bindCandidateRowsForConsumerTest(incompleteCoverage)]
-}), /continuation receipt coverage does not reconcile/,
-'incomplete issued/unavailable coverage must fail before candidate ranking');
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
+'caller-recomputed candidate-row digests cannot re-authorize a producer-issued sidecar after coverage metadata is changed');
 
 console.log('R558 v3 receipt consumer integration passed: authentic R824-issued objects join the maintained planner; copies, swaps, source/rollout substitutions and incomplete coverage fail closed. Synthetic-only evidence; no WPR continuation score or live authorization.');
