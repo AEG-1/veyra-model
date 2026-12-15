@@ -491,6 +491,79 @@ try {
     'each branch trajectory and terminal state must be SHA-256 hashed exactly once and reused by receipt and outcome');
   assert.equal(result.evaluation.worldCells.length,
   3);
+  assert.equal(result.evaluation.candidateSetBinding.schema,
+    Ensemble.CANDIDATE_SET_BINDING_SCHEMA);
+  assert.equal(result.evaluation.candidateSetBinding.candidateSetSha256,
+    decisionPointIdentity.candidateSetSha256);
+  assert.deepEqual(result.evaluation.candidateSetBinding.candidates,
+    rootActions.map((action, index) => ({
+      candidateHandle: 'candidate:' + index,
+      executionIdentitySha256: runner.hashJson(runner.counterfactualActionExecutionKey(action)),
+      sourceActionSha256: runner.hashJson(action)
+    })),
+    'the producer binds both execution identity and the full original verified action at each stable candidate index');
+  assert.ok(Object.isFrozen(result.evaluation.candidateSetBinding)
+    && Object.isFrozen(result.evaluation.candidateSetBinding.candidates),
+  'the top-level root candidate binding is immutable');
+  const validatedCandidateBinding = Ensemble.validateEvaluationCandidateSetBinding({
+    evaluation: result.evaluation,
+    verifiedRootLegalActions: rootActions,
+    decisionPointIdentity
+  });
+  assert.equal(validatedCandidateBinding.coverage.gridComplete, false,
+    'candidate identity validation is available even while the world-policy schedule remains incomplete');
+  assert.equal(validatedCandidateBinding.coverage.completedCellCount, 3);
+  assert.equal(validatedCandidateBinding.candidates.length, rootActions.length);
+  for (const cell of result.evaluation.worldCells) {
+    assert.deepEqual(cell.candidateOutcomes.map(row => ({
+      candidateHandle: row.candidateHandle,
+      executionIdentitySha256: row.executionIdentitySha256,
+      sourceActionSha256: row.sourceActionSha256
+    })), result.evaluation.candidateSetBinding.candidates,
+    'every completed cell must preserve the exact same ordered root candidate identities');
+  }
+  assert.throws(() => Ensemble.validateEvaluationCandidateSetBinding({
+    evaluation: result.evaluation,
+    verifiedRootLegalActions: rootActions.slice().reverse(),
+    decisionPointIdentity
+  }), error => error && error.code === 'R824_EVALUATION_CANDIDATE_SET_MISMATCH',
+  'a consumer cannot reuse world-policy outcomes against a reordered current candidate array');
+  assert.throws(() => Ensemble.validateEvaluationCandidateSetBinding({
+    evaluation: result.evaluation,
+    verifiedRootLegalActions: rootActions.map((action, index) => index === 0 ? ({
+      ...action,
+      actionId: action.actionId + ':substituted',
+      legalityEvidence: { ...action.legalityEvidence, sourceRef: 'substituted-source' }
+    }) : action),
+    decisionPointIdentity
+  }), error => error && error.code === 'R824_EVALUATION_CANDIDATE_SET_MISMATCH',
+  'execution-equivalent but source-substituted candidate metadata must not inherit an old outcome');
+  const changedDecisionPoint = {
+    ...decisionPointIdentity,
+    rootStateSha256: DIGEST('9')
+  };
+  assert.throws(() => Ensemble.validateEvaluationCandidateSetBinding({
+    evaluation: result.evaluation,
+    verifiedRootLegalActions: rootActions,
+    decisionPointIdentity: changedDecisionPoint
+  }), error => error && error.code === 'R824_EVALUATION_DECISION_POINT_MISMATCH',
+  'a root candidate binding cannot be reused at another source decision state');
+  const reorderedCellEvaluation = structuredClone(result.evaluation);
+  reorderedCellEvaluation.worldCells[0].candidateOutcomes.reverse();
+  assert.throws(() => Ensemble.validateEvaluationCandidateSetBinding({
+    evaluation: reorderedCellEvaluation,
+    verifiedRootLegalActions: rootActions,
+    decisionPointIdentity
+  }), error => error && error.code === 'R824_EVALUATION_CELL_CANDIDATE_BINDING_MISMATCH',
+  'each completed world-policy cell must preserve the same original candidate-index order');
+  const falseCompleteEvaluation = structuredClone(result.evaluation);
+  falseCompleteEvaluation.coverage.gridComplete = true;
+  assert.throws(() => Ensemble.validateEvaluationCandidateSetBinding({
+    evaluation: falseCompleteEvaluation,
+    verifiedRootLegalActions: rootActions,
+    decisionPointIdentity
+  }), error => error && error.code === 'R824_EVALUATION_CELL_COVERAGE_INVALID',
+  'a partial grid cannot be relabeled as complete at the consumer boundary');
   assert.deepEqual(result.evaluation.coverage,
   {
     expectedCellCount: 4,
