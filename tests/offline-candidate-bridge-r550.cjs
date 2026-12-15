@@ -297,6 +297,35 @@ const exactAudit = offlineProvider.legalSiblingAuditFactory({
   mode: completeRoot.binding.mode,
   offlineActorLoadoutManifests: completeRoot.manifests
 });
+
+// A digest-valid R511/R514 pair must not normalize whitespace-padded
+// manifest skill identities into a canonical catalog entry.
+{
+  const paddedManifests = structuredClone(completeRoot.manifests);
+  paddedManifests[0].skillNames[0] = ' Judgment Bash ';
+  const paddedManifestSetSha256 = hashOfflineSelfPlayValueR500(paddedManifests);
+  const paddedReceipt = structuredClone(exactReceipt);
+  paddedReceipt.provenance.loadoutManifestSetSha256 = paddedManifestSetSha256;
+  delete paddedReceipt.receiptSha256;
+  paddedReceipt.receiptSha256 = hashOfflineSelfPlayValueR500(paddedReceipt);
+  const paddedAudit = structuredClone(exactAudit);
+  paddedAudit.actorManifestSetSha256 = paddedManifestSetSha256;
+  delete paddedAudit.auditSha256;
+  paddedAudit.auditSha256 = hashOfflineSelfPlayValueR500(paddedAudit);
+  assert.throws(() => createR173LegalActionSetFromR514({
+    runtimeApi: api,
+    roster: completeRoot.roster,
+    actorId: 'ally-paladin',
+    mode: completeRoot.binding.mode,
+    scenarioId: completeRoot.binding.scenarioId,
+    initialStateCluster: completeRoot.binding.initialStateCluster,
+    seed: completeRoot.binding.seed,
+    receipt: paddedReceipt,
+    audit: paddedAudit,
+    offlineActorLoadoutManifests: paddedManifests
+  }), error => error.code === 'R550_SKILL_NAME_INVALID',
+  'R550 rejects a digest-valid whitespace-padded manifest skill identity instead of trimming it into the catalog name');
+}
 const expectedOnlyAudit = structuredClone(exactAudit);
 const expectedOnlyRow = expectedOnlyAudit.perSkill.find(row => row.skillName === 'Judgment Bash');
 assert.equal(expectedOnlyRow.status, 'exact');
