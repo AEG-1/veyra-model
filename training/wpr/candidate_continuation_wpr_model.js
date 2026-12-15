@@ -503,7 +503,7 @@ function modelSelectionPolicyIdentity(
   }
   return Object.freeze({
     id: MODEL_SELECTION_POLICY_ID,
-    version: MODEL_SELECTION_POLICY_VERSION,
+    version,
     configSha256: sha(policyCore)
   });
 }
