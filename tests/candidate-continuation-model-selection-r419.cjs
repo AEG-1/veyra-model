@@ -6,6 +6,9 @@ const path = require('node:path');
 // Engine source modules use the bundler's module-ID resolver. Provide the same
 // repository-root mapping in this standalone Node contract test so the exact
 // maintained sources can be exercised without requiring a generated bundle.
+if (typeof global.__nativeRequire !== 'function') {
+  global.__nativeRequire = require;
+}
 if (typeof global.__require !== 'function') {
   const repositoryRoot = path.resolve(__dirname, '..');
   global.__require = moduleId => {
