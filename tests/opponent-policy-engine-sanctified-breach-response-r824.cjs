@@ -319,6 +319,21 @@ assert.deepEqual(
   'party support coverage includes every living same-side recipient including the caster'
 );
 
+const missingBreachCoverage = structuredClone(clericBreachProbe);
+missingBreachCoverage.coverage.nativeActionTargetCoverage = [];
+assert.throws(
+  () => runner.validateActionSet(scenarios[0].initialState, CLERIC_ID, missingBreachCoverage),
+  /coverage\.nativeActionTargetCoverage/,
+  'R173 must fail closed when an active Sanctified Breach action has no recipient partition'
+);
+const partialBreachCoverage = structuredClone(clericBreachProbe);
+partialBreachCoverage.coverage.nativeActionTargetCoverage[0].eligibleUnitIds.pop();
+assert.throws(
+  () => runner.validateActionSet(scenarios[0].initialState, CLERIC_ID, partialBreachCoverage),
+  /Sanctified Breach target coverage/,
+  'R173 must reject a party-support partition that omits a living same-side recipient'
+);
+
 const activeBreachRoster = structuredClone(scenarios[0].initialState);
 const activeRecipient = activeBreachRoster.find(unit => String(unit.id) === PARTY_AP_RECIPIENT_ID);
 activeRecipient.partyArmorPenTurns = 1;
