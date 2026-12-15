@@ -77,6 +77,235 @@ const unknownTriggerCases = [
 
 
  
+// Inherited-field detection must use prototype descriptors, never the
+// Proxy HasProperty trap. The trap deliberately mutates a participant and
+// throws so any accidental inherited-field lookup is observable.
+function runProcProxyEngineAttack(makeProcConfig, eventKey) {
+  const attacker = fighter('proc-proxy-boundary-attacker', 'ally');
+  const defender = fighter('proc-proxy-boundary-defender', 'enemy');
+  const procConfig = makeProcConfig(attacker, defender);
+  let draws = 0;
+  const originalNext = NativeRandomStream.prototype.next;
+  NativeRandomStream.prototype.next = function countedProcProxyNext() {
+    draws += 1;
+    return originalNext.call(this);
+  };
+  let result;
+  try {
+    result = Engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey,
+      rng: new NativeRandomStream(81051),
+      procConfig,
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } finally {
+    NativeRandomStream.prototype.next = originalNext;
+  }
+  return { combatants: structuredClone([attacker, defender]), result, draws };
+}
+
+function runProcProxyDeterministicPreview(makeProcConfig, eventKey) {
+  const { resolveDeterministicAttackPreview } = global.__require('src/strategy/deterministic_forecast.js');
+  const attacker = fighter('proc-proxy-preview-attacker', 'ally');
+  const defender = fighter('proc-proxy-preview-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  const procConfig = makeProcConfig(attacker, defender);
+  let draws = 0;
+  const originalNext = NativeRandomStream.prototype.next;
+  NativeRandomStream.prototype.next = function countedProcProxyPreviewNext() {
+    draws += 1;
+    return originalNext.call(this);
+  };
+  let preview;
+  try {
+    preview = resolveDeterministicAttackPreview({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey,
+      procConfig,
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    });
+  } finally {
+    NativeRandomStream.prototype.next = originalNext;
+  }
+  assert.deepEqual([attacker, defender], before,
+    'deterministic preview must not mutate source combatants while inspecting proc input');
+  return { preview, draws };
+}
+
+function makeHasTrapProc(target, attacker, defender, counters) {
+  return new Proxy(target, {
+    has() {
+      counters.has += 1;
+      attacker.hp = 1;
+      defender.hp = 1;
+      throw new Error('proc snapshot must not invoke Proxy has');
+    },
+    get(record, key, receiver) {
+      counters.get += 1;
+      return Reflect.get(record, key, receiver);
+    }
+  });
+}
+
+// Missing own effect through a Proxy is a legal unresolved input, not a
+// reason to execute caller has/get traps. Direct Engine output must match the
+// no-proc state transition and consume no trigger randomness.
+{
+  const baseline = runProcProxyEngineAttack(() => [], 'proc-proxy-missing-effect');
+  const counters = { has: 0, get: 0 };
+  const actual = runProcProxyEngineAttack((attacker, defender) => [
+    makeHasTrapProc({
+      name: 'proxy missing effect',
+      chance: 0.3
+    }, attacker, defender, counters)
+  ], 'proc-proxy-missing-effect');
+  assert.equal(counters.has, 0, 'missing effect detection must not invoke Proxy has');
+  assert.equal(counters.get, 0, 'missing effect detection must not read caller Proxy values');
+  assert.equal(actual.draws, baseline.draws);
+  assert.equal(actual.draws, 0, 'an unregistered missing-effect proc must not draw RNG');
+  assert.deepEqual(actual.combatants, baseline.combatants,
+    'missing-effect Proxy validation must not mutate participants beyond the ordinary attack control');
+  const row = actual.result.events[0].procResults[0];
+  assert.equal(row.status, 'unsupported_proc_effect');
+  assert.equal(row.triggered, null);
+  assert.equal(row.recipientId, null);
+  assert.equal(row.applied.sampled, false);
+}
+
+// The same missing-own-effect Proxy reaches deterministic preview, which must
+// use the shared Engine descriptor snapshot before any caller value access.
+{
+  const counters = { has: 0, get: 0 };
+  const actual = runProcProxyDeterministicPreview((attacker, defender) => [
+    makeHasTrapProc({
+      name: 'preview proxy missing effect',
+      chance: 0.3
+    }, attacker, defender, counters)
+  ], 'preview-proxy-missing-effect');
+  assert.equal(counters.has, 0);
+  assert.equal(counters.get, 0);
+  assert.equal(actual.draws, 0);
+  assert.ok(actual.preview,
+    'deterministic preview must complete using the descriptor-only proc snapshot');
+}
+
+// Mana Shield's optional flatBonus preserves its established unresolved
+// disposition when inherited. Descriptor inspection must recognize that
+// inheritance without invoking a Proxy has/get trap or applying a shield.
+{
+  const baseline = runProcProxyEngineAttack(() => [], 'proc-proxy-mana-inherited-flat-bonus');
+  const counters = { has: 0, get: 0 };
+  const actual = runProcProxyEngineAttack((attacker, defender) => {
+    const prototype = { flatBonus: 2 };
+    const record = Object.assign(Object.create(prototype), {
+      name: 'proxy inherited Mana Shield flatBonus',
+      effect: 'mana_shield',
+      chance: 1,
+      coreAttackUsed: 100,
+      rate: 0.1
+    });
+    return [makeHasTrapProc(record, attacker, defender, counters)];
+  }, 'proc-proxy-mana-inherited-flat-bonus');
+  assert.equal(counters.has, 0, 'Mana Shield inherited flatBonus detection must not invoke Proxy has');
+  assert.equal(counters.get, 0, 'Mana Shield inherited flatBonus detection must not read the Proxy');
+  assert.equal(actual.draws, 0, 'deterministic chance-1 Mana Shield must not consume a random draw');
+  assert.deepEqual(actual.combatants, baseline.combatants,
+    'inherited Mana Shield flatBonus remains unresolved and must not mutate combatants');
+  const row = actual.result.events[0].procResults.find(item => item.effect === 'mana_shield');
+  assert.ok(row);
+  assert.equal(row.applied.status, 'unknown_shield_flat_bonus');
+}
+
+// The same inherited optional payload remains unresolved through deterministic
+// preview as well, without caller Proxy code or source participant mutation.
+{
+  const counters = { has: 0, get: 0 };
+  const actual = runProcProxyDeterministicPreview((attacker, defender) => {
+    const prototype = { flatBonus: 2 };
+    const record = Object.assign(Object.create(prototype), {
+      name: 'preview inherited Mana Shield flatBonus',
+      effect: 'mana_shield',
+      chance: 1,
+      coreAttackUsed: 100,
+      rate: 0.1
+    });
+    return [makeHasTrapProc(record, attacker, defender, counters)];
+  }, 'preview-proxy-mana-inherited-flat-bonus');
+  assert.equal(counters.has, 0);
+  assert.equal(counters.get, 0);
+  assert.equal(actual.draws, 0);
+  const row = actual.preview.stateDelta.procEvents.find(item => item.effect === 'mana_shield');
+  assert.ok(row);
+  assert.equal(row.applied.status, 'unknown_shield_flat_bonus');
+}
+
+// A Proxy may report itself as its own prototype, or synthesize an endless
+// sequence of fresh prototypes. Reject both within a finite descriptor bound.
+{
+  let selfPrototypeReads = 0;
+  let selfHasCalls = 0;
+  let selfProxy;
+  selfProxy = new Proxy({ effect: 'unregistered_passive_effect' }, {
+    getPrototypeOf() {
+      selfPrototypeReads += 1;
+      return selfProxy;
+    },
+    has() {
+      selfHasCalls += 1;
+      throw new Error('self-prototype validation must not invoke Proxy has');
+    }
+  });
+  assert.throws(() => Engine.snapshotStatusProcConfig([selfProxy]),
+    error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === 'prototype');
+  assert.equal(selfPrototypeReads, 1);
+  assert.equal(selfHasCalls, 0);
+}
+{
+  let prototypeReads = 0;
+  let descriptorReads = 0;
+  let hasCalls = 0;
+  const makeFreshPrototype = () => new Proxy({}, {
+    getOwnPropertyDescriptor() {
+      descriptorReads += 1;
+      return undefined;
+    },
+    getPrototypeOf() {
+      prototypeReads += 1;
+      return makeFreshPrototype();
+    }
+  });
+  const proc = new Proxy({
+    effect: 'unregistered_passive_effect',
+    name: 'fresh-prototype chain',
+    chance: 0.3
+  }, {
+    getPrototypeOf() {
+      prototypeReads += 1;
+      return makeFreshPrototype();
+    },
+    has() {
+      hasCalls += 1;
+      throw new Error('fresh-prototype validation must not invoke Proxy has');
+    }
+  });
+  assert.throws(() => Engine.snapshotStatusProcConfig([proc]),
+    error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === 'prototype');
+  assert.equal(prototypeReads, 65,
+    'the prototype walk must stop after the initial proxy and 64 finite prototype steps');
+  assert.equal(descriptorReads, 64 * 4,
+    'only the four known proc header descriptors may be inspected at each bounded level');
+  assert.equal(hasCalls, 0);
+}
+
 // Accessor-backed unregistered proc discriminators and chances are rejected
 // before the Engine can inspect them, draw randomness or mutate participants.
 for (const accessorField of ['effect', 'chance']) {
