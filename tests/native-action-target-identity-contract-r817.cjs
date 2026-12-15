@@ -700,6 +700,79 @@ function expectAvailabilityResultRejected(label, result, getterCount = () => 0) 
   assert.equal(getCalls, 0,
     'availability result snapshot must not invoke root Proxy [[Get]]');
 }
+// A stateful descriptor trap must not return one aggregate status to
+// callback binding and a different one to readiness validation.
+{
+  const target = validAvailabilityResult();
+  const originalStatus = Object.getOwnPropertyDescriptor(target, 'status');
+  let descriptorReads = 0;
+  let getCalls = 0;
+  const proxy = new Proxy(target, {
+    get() {
+      getCalls += 1;
+      throw new Error('unexpected stateful availability root [[Get]]');
+    },
+    ownKeys(inner) {
+      return Reflect.ownKeys(inner);
+    },
+    getPrototypeOf(inner) {
+      return Reflect.getPrototypeOf(inner);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'status') {
+        descriptorReads += 1;
+        return { ...originalStatus, value: descriptorReads === 1 ? 'available' : 'unavailable' };
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  const fixture = baseRoster();
+  const actions = runAvailabilityResultProvider(fixture, proxy);
+  assert.equal(actions.length, 1,
+    'availability aggregate status must use the one detached descriptor snapshot');
+  assert.equal(descriptorReads, 1,
+    'the top-level status descriptor must be captured exactly once');
+  assert.equal(getCalls, 0,
+    'the top-level availability Proxy [[Get]] trap must remain unused');
+}
+
+// The same one-read guarantee applies to the nested gate record consumed by
+// per-gate readiness validation.
+{
+  const result = validAvailabilityResult();
+  const targetGate = result.gates.cooldown;
+  const originalStatus = Object.getOwnPropertyDescriptor(targetGate, 'status');
+  let descriptorReads = 0;
+  let getCalls = 0;
+  result.gates.cooldown = new Proxy(targetGate, {
+    get() {
+      getCalls += 1;
+      throw new Error('unexpected stateful availability gate [[Get]]');
+    },
+    ownKeys(inner) {
+      return Reflect.ownKeys(inner);
+    },
+    getPrototypeOf(inner) {
+      return Reflect.getPrototypeOf(inner);
+    },
+    getOwnPropertyDescriptor(inner, key) {
+      if (key === 'status') {
+        descriptorReads += 1;
+        return { ...originalStatus, value: descriptorReads === 1 ? 'satisfied' : 'blocked' };
+      }
+      return Reflect.getOwnPropertyDescriptor(inner, key);
+    }
+  });
+  const fixture = baseRoster();
+  const actions = runAvailabilityResultProvider(fixture, result);
+  assert.equal(actions.length, 1,
+    'per-gate readiness must consume the one detached gate snapshot');
+  assert.equal(descriptorReads, 1,
+    'the nested cooldown status descriptor must be captured exactly once');
+  assert.equal(getCalls, 0,
+    'the nested gate Proxy [[Get]] trap must remain unused');
+}
+
 {
   const result = validAvailabilityResult();
   const gates = {};
