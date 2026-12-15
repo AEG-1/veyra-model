@@ -173,7 +173,11 @@ function makeBelief(source, options = {}) {
     'a caller-asserted identity is not decision-point evidence without the R244 issuer capability');
   assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.perspective.actorRef, 'ally:1');
-  assert.equal(belief.perspective.actorId, 'game-client:ally:1');
+  assert.equal(belief.perspective.actorId, null,
+    'caller-asserted actor identifiers are not promoted without an R244-issued current-viewer capability');
+  assert.equal(belief.perspective.binding, 'unverified_caller_asserted_context_only');
+  assert.equal(belief.perspective.bindingVerified, false);
+  assert.equal(belief.perspective.decisionEligible, false);
   assert.equal(belief.coverage.opponentCount, 2);
   assert.equal(belief.coverage.responseBatchContiguous, true);
   assert.equal(belief.coverage.observedExchangeCount, 4);
