@@ -3206,15 +3206,21 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       utilityEvaluatorIdentity,
       candidateContinuationWpr: {
         status: candidateContinuationWprEvaluator === null ? 'not_requested'
-          : (candidateContinuationWprRows.some(row => row.status === 'available')
-            ? 'partially_available'
-            : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
-              ? 'model_unavailable' : 'no_authentic_receipts_available')),
+          : (candidateContinuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
+            ? 'unvalidated_evaluator_output'
+            : (candidateContinuationWprRows.some(row => row.status === 'available')
+              ? 'partially_available'
+              : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
+                ? 'model_unavailable' : 'no_authentic_receipts_available'))),
         evaluatorInvoked: candidateContinuationWprEvaluator !== null,
         evaluatedReceiptCount: candidateContinuationWprRows.filter(row =>
-          row.status === 'available' || row.status === 'model_unavailable').length,
+          row.status === 'available'
+          || row.status === 'model_unavailable'
+          || row.status === 'unvalidated_evaluator_output').length,
         availableForecastCount: candidateContinuationWprRows.filter(row => row.status === 'available').length,
         modelUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'model_unavailable').length,
+        unvalidatedEvaluatorOutputCount: candidateContinuationWprRows.filter(row =>
+          row.status === 'unvalidated_evaluator_output').length,
         receiptUnavailableCount: candidateContinuationWprRows.filter(row => row.status === 'receipt_unavailable').length
       },
       recommendation: {
