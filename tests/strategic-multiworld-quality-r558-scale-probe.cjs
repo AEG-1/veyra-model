@@ -693,3 +693,210 @@ runStrategicMoveConsumerProbe('synthetic-stress-consumer-grid', {
 }, 15);
 
 process.stdout.write('R558 Strategic Move runtime-consumer scale probe passed; all timing is synthetic diagnostic evidence only.\n');
+
+
+// Exercise the public top-level decision path, not only its lower-level
+// world-grid aggregator. This includes normalizing the exact caller action
+// array, binding the pre-action root/cursor/candidate set, ranking the full
+// candidate × world × policy grid, and mapping robust-ranked rows back to the
+// caller's source action order. Synthetic fixtures remain capacity diagnostics:
+// no R824 receipts, source-backed knownness, WPR matrix, or action-write
+// capability is manufactured by this probe.
+function makeTopLevelStrategicMoveFixture(dimensions) {
+  const fixture = makeStrategicPlannerWorkload(dimensions);
+  const effects = global.__require('src/core/effects.js');
+  const actorId = 'r558-synthetic-strategic-consumer-actor';
+  const targetId = 'r558-synthetic-strategic-consumer-target';
+  const makeCombatant = ({ id, side, className }) => effects.makeCombatant({
+    id,
+    side,
+    maxHP: 1000,
+    hp: 1000,
+    shield: 0,
+    resource: 50,
+    resourceMax: 100,
+    class: className,
+    advancedResourceName: className === 'Assassin' ? 'Focus' : 'Oath',
+    attackCore: 50,
+    attackEquipment: 0,
+    petAttackContribution: 0,
+    defenseCore: 0,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0,
+    tokens: 100,
+    tokensMax: 100,
+    chaosMarks: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    backStabPenetration: 0,
+    poisonTurns: 0
+  });
+  const state = {
+    combatants: [
+      makeCombatant({ id: actorId, side: 'ally', className: 'Assassin' }),
+      makeCombatant({ id: targetId, side: 'enemy', className: 'Paladin' })
+    ]
+  };
+  const legalActions = Array.from({ length: dimensions.candidateCount }, (_, index) => ({
+    actionId: 'r558-synthetic-consumer-action-' + String(index).padStart(3, '0'),
+    actorId,
+    targetId,
+    skill: { name: 'Slash' },
+    kind: 'atk'
+  }));
+  const decisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+    state,
+    actorId,
+    legalActions,
+    decisionCursor: fixture.decisionPointIdentity.decisionCursor
+  });
+  fixture.decisionPointIdentity = decisionPointIdentity;
+  fixture.evaluation.decisionPoint = clone(decisionPointIdentity);
+  fixture.identities.decisionPointIdentity = clone(decisionPointIdentity);
+  return { fixture, state, actorId, legalActions, decisionPointIdentity };
+}
+
+function runTopLevelStrategicMoveScaleProbe(name, dimensions, repetitions) {
+  const context = makeTopLevelStrategicMoveFixture(dimensions);
+  const { fixture, state, actorId, legalActions, decisionPointIdentity } = context;
+  const evaluate = () => StrategicPolicy.chooseStrategicMove({
+    state,
+    actorId,
+    legalActions,
+    luckSamples: 0,
+    multiWorldEvaluation: fixture.evaluation
+  });
+  const warmupRepetitions = 3;
+  for (let index = 0; index < warmupRepetitions; index += 1) evaluate();
+
+  const memoryBefore = process.memoryUsage();
+  let maximumObservedHeapUsed = memoryBefore.heapUsed;
+  let maximumObservedRssBytes = memoryBefore.rss;
+  let cpuUserMicroseconds = 0;
+  let cpuSystemMicroseconds = 0;
+  const samplesMs = [];
+  for (let index = 0; index < repetitions; index += 1) {
+    const cpuBefore = process.cpuUsage();
+    const started = performance.now();
+    const result = evaluate();
+    samplesMs.push(performance.now() - started);
+    const cpuSample = process.cpuUsage(cpuBefore);
+    cpuUserMicroseconds += cpuSample.user;
+    cpuSystemMicroseconds += cpuSample.system;
+
+    assert.deepEqual(result.decisionPointIdentity, decisionPointIdentity,
+      'the top-level chooser must retain the exact maintained root and ordered candidate identity');
+    assert.equal(result.rankedActions.length, dimensions.candidateCount);
+    assert.equal(result.chosenAction.actionId, legalActions[0].actionId);
+    assert.equal(result.rankedActions[0].action.actionId, legalActions[0].actionId);
+    assert.equal(result.multiWorldPlanner.completedCellCount, fixture.workload.cellCount);
+    assert.equal(result.multiWorldPlanner.expectedCellCount, fixture.workload.cellCount);
+    assert.equal(result.multiWorldPlanner.gridComplete, true);
+    assert.equal(result.multiWorldPlanner.candidateOutcomeCount, fixture.workload.candidateOutcomeCount);
+    assert.equal(result.multiWorldPlanner.stateWorldCount, dimensions.worldCount);
+    assert.equal(result.multiWorldPlanner.opponentPolicyCount, dimensions.policyCount);
+    assert.equal(result.multiWorldPlanner.probabilitiesAssigned, false);
+    assert.equal(result.multiWorldPlanner.recommendation.liveSubmissionAuthorized, false);
+    assert.equal(result.stateWpr.status, 'not_supplied',
+      'synthetic source worlds do not manufacture the source-knownness required for a real WPR join');
+    assert.equal(result.multiWorldPlanner.candidateContinuationWpr.status, 'not_requested');
+    const memorySample = process.memoryUsage();
+    maximumObservedHeapUsed = Math.max(maximumObservedHeapUsed, memorySample.heapUsed);
+    maximumObservedRssBytes = Math.max(maximumObservedRssBytes, memorySample.rss);
+  }
+
+  const cpuTotalMs = (cpuUserMicroseconds + cpuSystemMicroseconds) / 1000;
+  const meanLatencyMs = samplesMs.reduce((sum, value) => sum + value, 0) / samplesMs.length;
+  const memoryAfter = process.memoryUsage();
+  const medianMs = nearestRank(samplesMs, 0.50);
+  const candidateRows = fixture.workload.candidateCount * fixture.workload.cellCount;
+  const report = {
+    probe: name,
+    evidenceClass: 'synthetic_capacity_diagnostic_not_product_evidence',
+    measurementPath: 'StrategicPolicy.chooseStrategicMove public top-level consumer; no state-WPR input',
+    environment: {
+      nodeVersion: process.version,
+      platform: process.platform,
+      architecture: process.arch,
+      availableParallelism: typeof os.availableParallelism === 'function'
+        ? os.availableParallelism() : os.cpus().length
+    },
+    workload: {
+      ...fixture.workload,
+      synthetic: true,
+      sourceKnownnessMaterialized: false,
+      expectedWorldPolicyCells: fixture.workload.cellCount,
+      completedWorldPolicyCells: fixture.workload.cellCount,
+      omittedWorldPolicyCells: 0,
+      expectedCandidateOutcomes: fixture.workload.candidateOutcomeCount,
+      completedCandidateOutcomes: fixture.workload.candidateOutcomeCount,
+      omittedCandidateOutcomes: 0,
+      legalActionCount: legalActions.length,
+      worldInventoryComplete: false
+    },
+    identities: {
+      decisionPoint: decisionPointIdentity,
+      beliefProvider: fixture.identities.beliefProviderIdentity,
+      simulator: fixture.identities.simulatorIdentity,
+      utilityEvaluator: fixture.identities.utilityEvaluatorIdentity,
+      opponentPolicies: fixture.identities.opponentPolicyIdentities
+    },
+    warmupRepetitions,
+    measuredRepetitions: repetitions,
+    latencyMs: {
+      p50: Number(nearestRank(samplesMs, 0.50).toFixed(3)),
+      p95: Number(nearestRank(samplesMs, 0.95).toFixed(3)),
+      p99: Number(nearestRank(samplesMs, 0.99).toFixed(3)),
+      mean: Number(meanLatencyMs.toFixed(3)),
+      maximum: Number(Math.max(...samplesMs).toFixed(3))
+    },
+    cpuMs: {
+      user: Number((cpuUserMicroseconds / 1000).toFixed(3)),
+      system: Number((cpuSystemMicroseconds / 1000).toFixed(3)),
+      total: Number(cpuTotalMs.toFixed(3)),
+      meanPerEvaluation: Number((cpuTotalMs / repetitions).toFixed(3))
+    },
+    throughputAtP50: {
+      completeWorldPolicyCellsPerSecond: Math.round(fixture.workload.cellCount * 1000 / medianMs),
+      completeCandidateOutcomesPerSecond: Math.round(candidateRows * 1000 / medianMs)
+    },
+    memoryBytes: {
+      rssBefore: memoryBefore.rss,
+      rssAfter: memoryAfter.rss,
+      rssDelta: memoryAfter.rss - memoryBefore.rss,
+      heapUsedBefore: memoryBefore.heapUsed,
+      heapUsedAfter: memoryAfter.heapUsed,
+      heapUsedDelta: memoryAfter.heapUsed - memoryBefore.heapUsed,
+      maximumObservedHeapUsed,
+      maximumObservedRssBytes
+    },
+    decisionBoundary: {
+      rootCandidateSetBound: true,
+      stateWpr: 'not_supplied_source_knownness_unavailable_in_synthetic_fixture',
+      candidateContinuationWpr: 'not_requested',
+      worldLikelihoodsAssigned: false,
+      weightedProbabilityAssigned: false,
+      liveSubmissionAuthorized: false,
+      qualification: 'not_qualified'
+    }
+  };
+  process.stdout.write('[R558-STRATEGIC-TOP-LEVEL-SCALE] ' + JSON.stringify(report) + '\n');
+}
+
+// The same public entrypoint is exercised against a representative 32×8 grid
+// and a larger candidate stress case. WPR inference has its own source-bound
+// model/session benchmark; joining that matrix here is correctly gated on
+// decision-point-ready, source-knownness-backed #823 world materialization.
+runTopLevelStrategicMoveScaleProbe('synthetic-representative-top-level-grid', {
+  candidateCount: 32, worldCount: 32, policyCount: 8, horizonPlies: 6
+}, 30);
+
+runTopLevelStrategicMoveScaleProbe('synthetic-stress-top-level-grid', {
+  candidateCount: 128, worldCount: 32, policyCount: 8, horizonPlies: 8
+}, 12);
+
+process.stdout.write('R558 top-level Strategic Move scale probe passed; no WPR/source-authenticity or product-qualification claim is made.\\n');
