@@ -30,6 +30,8 @@ const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_feat
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
+const MAX_WPR_SNAPSHOT_TOTAL_ENTRIES = 131072;
+const MAX_WPR_SNAPSHOT_DEPTH = 64;
 const WPR_SNAPSHOT_ERRORS = new WeakSet();
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
@@ -55,13 +57,17 @@ function immutableSnapshot(value) {
   const active = new WeakSet();
   const invalid = () => {
     const error = new Error(
-      'WPR runtime inputs must be plain JSON data without accessors, sparse arrays, cycles or custom prototypes'
+      'WPR runtime inputs must be plain JSON data within the aggregate entry/depth budget and without accessors, sparse arrays, cycles or custom prototypes'
     );
     error.code = 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID';
     WPR_SNAPSHOT_ERRORS.add(error);
     throw error;
   };
-  const clone = input => {
+  let totalEntries = 0;
+  const clone = (input, depth = 0) => {
+    if (depth > MAX_WPR_SNAPSHOT_DEPTH) return invalid();
+    totalEntries += 1;
+    if (totalEntries > MAX_WPR_SNAPSHOT_TOTAL_ENTRIES) return invalid();
     if (input === null || typeof input === 'string' || typeof input === 'boolean') return input;
     if (typeof input === 'number' && Number.isFinite(input)) return input;
     if (typeof input !== 'object') return invalid();
@@ -106,7 +112,7 @@ function immutableSnapshot(value) {
             || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || Object.prototype.hasOwnProperty.call(descriptor, 'get')
             || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
-        copy[index] = clone(descriptor.value);
+        copy[index] = clone(descriptor.value, depth + 1);
       }
       active.delete(input);
       return Object.freeze(copy);
@@ -129,7 +135,7 @@ function immutableSnapshot(value) {
           || Object.prototype.hasOwnProperty.call(descriptor, 'get')
           || Object.prototype.hasOwnProperty.call(descriptor, 'set')) return invalid();
       Object.defineProperty(copy, key, {
-        value: clone(descriptor.value),
+        value: clone(descriptor.value, depth + 1),
         enumerable: true,
         writable: false,
         configurable: false
