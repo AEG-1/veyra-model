@@ -3068,8 +3068,17 @@ function createNativeLegalActionProvider({
         }
         : resolveRuntimeSkillInventory(actor, actorId, context, catalogSnapshot.kits[actor.class], requireRuntimeSkillInventory);
       const inventoryDecisionBound = decisionSkillInventory.mode === 'decision_bound_runtime_inventory';
+      // Inventory provenance establishes which skills were observed, not
+      // whether every retained candidate has a complete event-time outcome.
+      // A Heal row can contain a complete target/candidate partition while its
+      // state-derived multiplier remains unresolved; value observation must
+      // not promote that row to a complete evaluable action set.
       const unresolvedActionDispositions = (decisionMetadata?.skillDispositionReport || [])
-        .filter(row => ['unresolved', 'partial_candidates', 'partial_action_candidates'].includes(row.status));
+        .filter(row => ['unresolved', 'partial_candidates', 'partial_action_candidates'].includes(row.status)
+          || row.outcomeStatus === 'unresolved');
+      const unresolvedActionOutcomeSkillNames = unresolvedActionDispositions
+        .filter(row => row.outcomeStatus === 'unresolved')
+        .map(row => String(row.skillName ?? ''));
       const completeActionSet = inventoryDecisionBound && unresolvedActionDispositions.length === 0;
       if (requireRuntimeSkillInventory) {
         assertActorKnownSkillsMatchInventory(actorKnownSkills, decisionSkillInventory, actorId);
@@ -3137,11 +3146,18 @@ function createNativeLegalActionProvider({
         actionSetCompleteness: completeActionSet ? 'complete'
           : unresolvedActionDispositions.length ? 'known_candidates_with_unresolved_action_exclusions'
             : 'decision_time_skill_inventory_unbound',
+        unresolvedActionOutcomeSkillNames: Object.freeze(unresolvedActionOutcomeSkillNames.slice()),
         unresolvedActionDispositions: Object.freeze(unresolvedActionDispositions.map(row => ({
           skillName: row.skillName, status: row.status, reasonCode: row.reasonCode || null,
           reason: row.reason || null,
           ...(Array.isArray(row.unresolvedInputs) ? { unresolvedInputs: Object.freeze(row.unresolvedInputs.slice()) } : {}),
           ...(Array.isArray(row.unresolvedTargetIds) ? { unresolvedTargetIds: Object.freeze(row.unresolvedTargetIds.slice()) } : {}),
+          ...(row.outcomeStatus === 'unresolved' ? {
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: row.outcomeReasonCode || null,
+            ...(Array.isArray(row.outcomeUnresolvedInputs)
+              ? { outcomeUnresolvedInputs: Object.freeze(row.outcomeUnresolvedInputs.slice()) } : {})
+          } : {}),
           ...(Number.isSafeInteger(row.targetCandidateCount) ? { targetCandidateCount: row.targetCandidateCount } : {})
         }))),
         catalogEnumerationComplete: true,
