@@ -924,9 +924,10 @@ function snapshotTargetProviderResult(value, skillName) {
           // The provider-result graph is an outer boundary around target
           // specs. Keep the existing target-spec identity error contract even
           // when an accessor is rejected before validateTargetSpec runs.
+          const propertyPath = path + '.' + boundedKey;
           const identityCode = key === 'targetId' || key === 'targetIds'
             ? 'STRATEGY_TARGET_SPEC_ID_INVALID'
-            : identityErrorCode(path + '.' + boundedKey);
+            : identityErrorCode(propertyPath) || identityArrayErrorCode(propertyPath);
           if (identityCode) {
             fail(identityCode,
               path + '.' + boundedKey + ' must be an own enumerable primitive identity data property');
