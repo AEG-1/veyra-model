@@ -756,7 +756,15 @@ function validateCandidateContinuationModelSelection(
     const clusterMaximum = Math.max(...clusterMeans);
     const close = (left, right) => Math.abs(left - right)
       <= 1e-12 * Math.max(1, Math.abs(left), Math.abs(right));
-    if (clusterDecisiveRowCount !== selection.decisiveRowCount
+    if (![score.betweenClusterLogLossStandardDeviation,
+      score.betweenClusterLogLossStandardError,
+      score.betweenClusterLogLossMinimum,
+      score.betweenClusterLogLossMaximum].every(Number.isFinite)
+        || score.betweenClusterLogLossStandardDeviation < 0
+        || score.betweenClusterLogLossStandardError < 0
+        || score.betweenClusterLogLossMinimum < 0
+        || score.betweenClusterLogLossMaximum < score.betweenClusterLogLossMinimum
+        || clusterDecisiveRowCount !== selection.decisiveRowCount
         || !close(score.weightedLogLoss, clusterMean)
         || !close(score.betweenClusterLogLossStandardDeviation, clusterDeviation)
         || !close(score.betweenClusterLogLossStandardError, clusterStandardError)
@@ -1709,11 +1717,13 @@ function createCandidateContinuationWprEvaluator(input = {}) {
 module.exports = Object.freeze({
   MODEL_SCHEMA,
   MODEL_TARGET,
+  MODEL_SELECTION_SCHEMA,
   CANDIDATE_CONTINUATION_CALIBRATION_SCHEMA,
   CANDIDATE_CONTINUATION_CALIBRATION_METHOD,
   fitWeightedBinaryLogistic,
   projectCandidateContinuationVector,
   selectCandidateContinuationTrainer,
+  validateCandidateContinuationModelSelection,
   validateSelectedCandidateCoefficients,
   DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
   DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
