@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.22.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.22.0';
+const PROVIDER_VERSION = '1.23.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.23.0';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
 const SKILL_DESCRIPTOR_PROJECTION_SCHEMA = 'veyra.controlled_actor_skill_descriptor_projection.r422.v1';
@@ -2959,7 +2959,7 @@ function buildOpponentRuntimeStateBelief({
   const controlledActor = buildActorRuntimeState({
     unit: viewer.unit,
     identity: viewer.identity,
-    actorRole: 'controlled_actor',
+    actorRole: currentViewerBindingVerified ? 'controlled_actor' : 'unbound_perspective_hint',
     matchId,
     observationBatch,
     batchCursor,
@@ -3010,7 +3010,7 @@ function buildOpponentRuntimeStateBelief({
     decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     responseCursor: batchCursor,
-    controlledActor: {
+    controlledActor: currentViewerBindingVerified ? {
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
       currentViewerBindingVerified,
@@ -3030,6 +3030,14 @@ function buildOpponentRuntimeStateBelief({
         decisionEligibility: row.decisionEligibility,
         evidenceSha256: row.evidenceSha256
       }))
+    } : null,
+    callerAssertedPerspectiveHint: currentViewerBindingVerified ? null : {
+      ref: controlledActor.ref,
+      side: viewerSide,
+      slot: controlledActor.slot,
+      actorRole: 'unbound_perspective_hint',
+      actorId: null,
+      bindingVerified: false
     },
     rosterState: rosterUnits.map(({ unit, identity }) => {
       const publicState = projectCurrentPublicState(unit);
@@ -3052,7 +3060,7 @@ function buildOpponentRuntimeStateBelief({
         resourceTransitionObservations: runtimeStateByRef.get(identity.ref)?.resourceTransitionObservations || []
       };
     }),
-    teammates: teammates.map(unit => ({
+    teammates: currentViewerBindingVerified ? teammates.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
@@ -3068,7 +3076,8 @@ function buildOpponentRuntimeStateBelief({
         evidenceSha256: row.evidenceSha256
       }))
     })),
-    opponents: opponents.map(unit => ({
+    })) : [],
+    opponents: currentViewerBindingVerified ? opponents.map(unit => ({
       ref: unit.ref,
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
@@ -3084,6 +3093,7 @@ function buildOpponentRuntimeStateBelief({
         evidenceSha256: row.evidenceSha256
       }))
     })),
+    })) : [],
     decisionTimeExchangeEligibility: 'disabled_without_source_authenticated_event_cursor_producer'
   };
   const evidenceSha256 = sha256(evidenceProjection);
@@ -3151,16 +3161,24 @@ function buildOpponentRuntimeStateBelief({
     provider: { ...providerIdentity },
     matchId: String(matchId),
     perspective: {
-      actorRef: perspectiveRef,
+      actorRef: currentViewerBindingVerified ? perspectiveRef : null,
       actorId: expectedNativeActorId,
-      side: viewerSide,
+      side: currentViewerBindingVerified ? viewerSide : null,
       binding: currentViewerBindingVerified
         ? 'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping'
         : 'unverified_caller_asserted_context_only',
       bindingVerified: currentViewerBindingVerified,
       decisionEligible: currentViewerBindingVerified
     },
-    controlledActor,
+    controlledActor: currentViewerBindingVerified ? controlledActor : null,
+    callerAssertedPerspectiveHint: currentViewerBindingVerified ? null : {
+      ref: controlledActor.ref,
+      side: viewerSide,
+      slot: controlledActor.slot,
+      actorRole: 'unbound_perspective_hint',
+      actorId: null,
+      bindingVerified: false
+    },
     decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     decisionCursorSha256,
@@ -3199,8 +3217,8 @@ function buildOpponentRuntimeStateBelief({
     },
     coverage: {
       currentViewerBindingVerified,
-      teammateCount: teammates.length,
-      opponentCount: opponents.length,
+      teammateCount: currentViewerBindingVerified ? teammates.length : 0,
+      opponentCount: currentViewerBindingVerified ? opponents.length : 0,
       supportedNativeRosterShape: rosterShape.supportedNativeShape,
       responseBatchContiguous: batchCursor.contiguous,
       responseBatchStatus: batchCursor.status,
@@ -3208,9 +3226,10 @@ function buildOpponentRuntimeStateBelief({
         .reduce((sum, unit) => sum + unit.exchangeObservations.length, 0),
       decisionEligibleExchangeCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.decisionTimeExchangeObservations.length, 0),
-      opponentsWithExchangeStats: opponents.filter(unit => unit.exchangeObservations.length > 0).length,
-      opponentsWithDecisionTimeExchangeStats: opponents
-        .filter(unit => unit.decisionTimeExchangeObservations.length > 0).length,
+      opponentsWithExchangeStats: currentViewerBindingVerified
+        ? opponents.filter(unit => unit.exchangeObservations.length > 0).length : 0,
+      opponentsWithDecisionTimeExchangeStats: currentViewerBindingVerified
+        ? opponents.filter(unit => unit.decisionTimeExchangeObservations.length > 0).length : 0,
       currentPrivateProfilesEstablished: [controlledActor, ...teammates, ...opponents]
         .filter(unit => Object.values(unit.currentPrivateProfile.channels)
           .some(channel => channel.value !== null)).length,
@@ -3224,8 +3243,8 @@ function buildOpponentRuntimeStateBelief({
       worldEnumerationStatus: worldCoverage.status,
       worldsOmitted: worldCoverage.omittedCount
     },
-    teammates,
-    opponents,
+    teammates: currentViewerBindingVerified ? teammates : [],
+    opponents: currentViewerBindingVerified ? opponents : [],
     worlds: worldCoverage.worlds,
     worldCoverage: {
       status: worldCoverage.status,
@@ -3248,11 +3267,14 @@ function buildOpponentRuntimeStateBelief({
 function projectOpponentRuntimeStateFeatures(belief) {
   if (!isRecord(belief) || belief.schema !== BELIEF_SCHEMA
       || !isRecord(belief.provider) || !isRecord(belief.decisionCursor)
-      || !isRecord(belief.controlledActor) || !Array.isArray(belief.opponents)) {
+      || !isRecord(belief.perspective)) {
     throw new TypeError('a versioned opponent runtime-state belief is required');
   }
-  if (!isRecord(belief.perspective) || belief.perspective.bindingVerified !== true) {
+  if (belief.perspective.bindingVerified !== true) {
     throw new TypeError('public opponent features require a normalizer-bound current-viewer perspective');
+  }
+  if (!isRecord(belief.controlledActor) || !Array.isArray(belief.opponents)) {
+    throw new TypeError('a bound opponent runtime-state belief requires controlled actor and opponent rows');
   }
   const features = [];
   const actorRows = [
