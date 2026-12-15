@@ -4,9 +4,53 @@ require('../scripts/test-support/register-source-loader.cjs');
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Engine = global.__require('src/core/engine.js');
+const { createNativeActionTransition } = global.__require('src/core/native_transition.js');
+const { createNativeTurnLifecycle } = global.__require('src/core/native_turn_preparation.js');
+const { RandomStream: NativeRandomStream } = global.__require('src/core/random_triggers.js');
 const R246 = require('../runtime/adapters/live_combat_stat_observation.js');
 
 const FIELDS = ['attack_core_used', 'rate', 'flat_bonus'];
+
+// The shared Engine contract accepts only an explicit resolved status or an
+// explicit non-triggered boolean. Missing, null, numeric and accessor-backed
+// status evidence cannot silently turn an unmodeled proc into a zero effect.
+{
+  const collect = Engine.collectProcResolutionUncertainty;
+  assert.deepEqual(collect([
+    { name: 'known-no-trigger', triggered: false },
+    { name: 'known-applied', triggered: true, applied: { status: 'applied' } },
+    { name: 'known-activated', triggered: true, applied: { status: 'activated' } },
+    { name: 'known-refreshed', triggered: true, applied: { status: 'refreshed' } },
+    { name: 'known-resolved', triggered: true, applied: { status: 'resolved' } },
+    { name: 'known-no-frostfire-damage', triggered: true, applied: { status: 'no_frostfire_damage' } }
+  ]), [], 'explicit non-triggered and enumerated resolved outcomes remain scoreable');
+
+  const malformed = [
+    { name: 'absent-applied', triggered: true },
+    { name: 'absent-status', triggered: true, applied: {} },
+    { name: 'null-status', triggered: true, applied: { status: null } },
+    { name: 'numeric-status', triggered: true, applied: { status: 17 } }
+  ];
+  assert.deepEqual(collect(malformed), [
+    'proc resolution status missing:absent-applied:applied',
+    'proc resolution status missing:absent-status:status',
+    'proc resolution status invalid:null-status:status',
+    'proc resolution status invalid:numeric-status:status'
+  ], 'incomplete applied outcome evidence must receive explicit typed uncertainty');
+
+  let getterCalls = 0;
+  const accessorStatus = { name: 'accessor-status', triggered: true, applied: {} };
+  Object.defineProperty(accessorStatus.applied, 'status', {
+    enumerable: true,
+    get() { getterCalls += 1; return 'applied'; }
+  });
+  assert.deepEqual(collect([accessorStatus]), [
+    'proc resolution status invalid:accessor-status:status'
+  ]);
+  assert.equal(getterCalls, 0, 'malformed status inspection must not execute caller getters');
+}
+
 
 function makePayload(formula, kind = 'attack') {
   return {
@@ -336,6 +380,232 @@ for (const [coreAttackUsed, rate, flatBonus] of [
     'overflowed Mana Shield grant must fail before aggregate/layer mutation');
 }
 
+
+// The Native transition must retain each unresolved Mana Shield disposition
+// as decision uncertainty. These are not harmless "no shield applied" outcomes:
+// an unknown trigger amount, source overlap or lower refresh can change rankings.
+function nativeManaShieldFighter(id, side, shield = 0) {
+  const unit = api.effects.makeCombatant({
+    id, side, class: 'Warrior', maxHP: 100000, hp: 100000, shield,
+    resource: 0, resourceMax: 100,
+    attackCore: 100, attackEquipment: 20, petAttackContribution: 0,
+    defenseCore: 50, defenseEquipment: 10, petDefenseContribution: 0, petDefenseRaw: 0,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, chaosMarks: 0, tokens: 10, tokensMax: 10
+  });
+  Object.assign(unit, {
+    reviveShieldAmount: 0, reviveShieldTurns: 0,
+    oathShieldLayer: null, manaShieldLayer: null, manaShieldTurns: 0,
+    divineBarrierLayer: null, runicMomentumLayer: null, runeboundSlashLayer: null,
+    coGrantShieldBundle: null, radiantGuardShieldLayer: null,
+    sacredOathShieldLayer: null, radiantGuardSacredOathBundle: null
+  });
+  return unit;
+}
+
+function runNativeManaShieldDisposition({
+  name, shield = 0, existingManaShield = null, procFields = {}
+}) {
+  const actor = nativeManaShieldFighter('mana-native-' + name + '-actor', 'ally', shield);
+  const target = nativeManaShieldFighter('mana-native-' + name + '-target', 'enemy');
+  if (existingManaShield) {
+    const initial = api.effects.activateManaShield(
+      actor, existingManaShield.coreAttackUsed, existingManaShield.rate, existingManaShield.flatBonus
+    );
+    assert.equal(initial.status, 'activated');
+  }
+  const action = {
+    actionId: 'mana-native-' + name,
+    actorId: actor.id,
+    targetId: target.id,
+    targetIds: [],
+    skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+    tokenTransition: {
+      cost: 0, gain: 0, max: 10,
+      costPhase: 'before_action', gainPhase: 'after_action',
+      gainOnlyIfActorAlive: false
+    },
+    resourceTransition: null,
+    resourceTransitionDeclared: true,
+    turnBonus: 1,
+    turnBonusDeclared: true,
+    procCatalogComplete: true,
+    procConfig: [{
+      name: 'Mana Shield ' + name,
+      effect: 'mana_shield',
+      chance: 1,
+      recipient: 'attacker',
+      ...procFields
+    }],
+    riderOutcomes: {}
+  };
+  const transition = createNativeActionTransition({
+    publicEventProjector: ({ result }) => [{ procResults: structuredClone(result.procs) }]
+  });
+  const result = transition([actor, target], action, {
+    rng: new NativeRandomStream(81101),
+    eventKey: action.actionId
+  });
+  const procResult = result.events[0].procResults[0];
+  return { actor, target, action, result, procResult };
+}
+
+const nativeManaShieldCases = [
+  {
+    name: 'missing-rate',
+    procFields: { coreAttackUsed: 120 },
+    expected: 'unknown_shield_rate'
+  },
+  {
+    name: 'missing-core-attack-used',
+    procFields: { rate: 0.25 },
+    expected: 'unknown_shield_core_attack_used'
+  },
+  {
+    name: 'missing-flat-bonus',
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: null },
+    expected: 'unknown_shield_flat_bonus'
+  },
+  {
+    name: 'generic-overlap',
+    shield: 25,
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 },
+    expected: 'mana_shield_generic_overlap_unresolved'
+  },
+  {
+    name: 'lower-refresh',
+    existingManaShield: { coreAttackUsed: 400, rate: 0.25, flatBonus: 1 },
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 },
+    expected: 'mana_shield_refresh_lower_grant_unresolved'
+  }
+];
+
+const nativeManaShieldRuns = [];
+for (const row of nativeManaShieldCases) {
+  const actual = runNativeManaShieldDisposition(row);
+  assert.equal(actual.procResult.applied.status, row.expected,
+    row.name + ' must retain its precise Engine disposition in Native public events');
+  assert.ok(actual.result.uncertainty.some(item =>
+    item.includes('proc resolution unresolved:') && item.includes(row.expected)),
+  row.name + ' must remain in the explicit Native unresolved-proc ledger rather than being priced as no shield');
+  nativeManaShieldRuns.push({ ...actual, name: row.name, expected: row.expected });
+}
+
+// Positive control: fully specified same-event operands still produce the
+// maintained activation outcome and do not enter the unresolved-proc ledger.
+{
+  const actual = runNativeManaShieldDisposition({
+    name: 'fully-specified-activation',
+    procFields: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 }
+  });
+  assert.equal(actual.procResult.triggered, true);
+  assert.equal(actual.procResult.applied.status, 'activated');
+  assert.equal(actual.procResult.applied.grantAmount, 31);
+  assert.equal(actual.result.uncertainty.some(item =>
+    item.includes('proc resolution unresolved:Mana Shield fully-specified-activation')),
+  false, 'a fully specified positive Mana Shield activation must remain a resolved Native outcome');
+}
+
+// Native owner-turn finalization must preserve the Engine's positive-residual
+// expiry boundary. The turn is otherwise well-formed; the only unresolved input
+// is the Mana Shield residual when its five-turn clock reaches zero.
+{
+  const actor = nativeManaShieldFighter('mana-native-residual-expiry-actor', 'ally');
+  const grant = api.effects.activateManaShield(actor, 120, 0.25, 1);
+  assert.equal(grant.status, 'activated');
+  assert.equal(actor.manaShieldLayer.remaining, 31);
+  actor.manaShieldLayer.turnsRemaining = 1;
+  actor.manaShieldTurns = 1;
+  actor.dotOwnerStartTicksApplied = true;
+  const before = structuredClone(actor);
+  const lifecycle = createNativeTurnLifecycle();
+  assert.throws(() => lifecycle.finalizeActorTurn([actor], actor.id), error =>
+    error.code === 'STRATEGY_MANA_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED'
+      && error.manaShieldRemaining === 31,
+  'Native turn finalization must not delete or reclassify a positive Mana Shield residual at expiry');
+  assert.deepEqual(actor, before,
+    'unresolved Mana Shield residual expiry must reject before any owner-turn field mutates');
+}
+
+// The real Strategic Move consumer must abstain before ranking a legal action
+// whose otherwise-resolved proc carries an unresolved Mana Shield outcome. Test
+// each disposition, not only a missing core input: amount, source overlap and
+// lower-regrant alternatives all affect the candidate's simulated continuation.
+(async () => {
+  const policy = global.__require('src/strategy/strategic_policy.js');
+  for (const row of nativeManaShieldRuns) {
+    await assert.rejects(policy.chooseStrategicMoveStochastic({
+      state: { combatants: [row.actor, row.target] },
+      actorId: row.actor.id,
+      legalActions: [row.action],
+      transitionAction: createNativeActionTransition(),
+      maxPlies: 1,
+      maxScenarios: 2,
+      minimumInfoSetScenarios: 2,
+      informationMode: 'full_information',
+      nodeBudget: 4,
+      randomSeed: 81102
+    }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
+      && error.uncertainty.some(item => item.includes(row.expected)),
+    'Strategic Move must not rank Mana Shield ' + row.name + ' disposition');
+  }
+
+  // The deterministic one-ply selector uses the Engine preview directly,
+  // not Native transition. It must not turn an omitted Mana Shield outcome
+  // into a ranked zero-shield candidate either.
+  for (const row of nativeManaShieldRuns) {
+    const decision = policy.chooseStrategicMove({
+      state: { combatants: [row.actor, row.target] },
+      actorId: row.actor.id,
+      legalActions: [row.action],
+      luckSamples: 0,
+      randomSeed: 81103
+    });
+    assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes',
+      'deterministic Strategic Move must abstain for ' + row.name);
+    assert.equal(decision.chosenAction, null,
+      'no action may be chosen when every candidate has an unresolved proc outcome');
+    assert.equal(decision.rankedActions.length, 1);
+    assert.equal(decision.rankedActions[0].rankingEligible, false);
+    assert.equal(decision.rankedActions[0].decisionScore, null);
+    assert.ok(decision.rankedActions[0].procResolutionUncertainty.some(item => item.includes(row.expected)),
+      row.name + ' must remain inspectable in deterministic candidate diagnostics');
+  }
+
+  // A rejected candidate does not make independently resolved siblings
+  // disappear from diagnostics, but the unresolved member can still change
+  // the winner. Keep the full exact set and abstain globally until every
+  // candidate outcome is scoreable (or complete bounded worlds are supplied).
+  {
+    const row = nativeManaShieldRuns.find(item => item.name === 'missing-core-attack-used');
+    const resolvedSibling = structuredClone(row.action);
+    resolvedSibling.actionId = 'mana-shield-resolved-sibling';
+    resolvedSibling.procConfig = [];
+    const decision = policy.chooseStrategicMove({
+      state: { combatants: [row.actor, row.target] },
+      actorId: row.actor.id,
+      legalActions: [row.action, resolvedSibling],
+      luckSamples: 0,
+      randomSeed: 81104
+    });
+    assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes');
+    assert.equal(decision.chosenAction, null,
+      'an unresolved legal candidate may change the ranking, so a resolved sibling is not selected from an incomplete comparison set');
+    assert.equal(decision.chosenScore, null);
+    assert.equal(decision.rankedActions.length, 2);
+    assert.equal(decision.rankedActions[0].rankingEligible, true);
+    assert.notEqual(decision.rankedActions[0].decisionScore, null,
+      'the independently resolved sibling remains scored for diagnostics');
+    assert.equal(decision.rankedActions[1].rankingEligible, false);
+    assert.equal(decision.rankedActions[1].decisionScore, null);
+  }
+
+  console.log('Mana Shield input support passed: amount validation, raw R246 preservation, Native and deterministic unresolved dispositions, sibling preservation, and Strategic Move abstention');
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
 
 // Each historical leaf remains in the complete raw formula and presence list;
 // matching marginals do not make them typed inputs or prove same-row linkage.
