@@ -856,7 +856,10 @@ try {
     continuationPolicy: 'material_baseline',
     horizonPlies: 8,
     maxCandidates: 2,
-    maxCells: 2
+    maxCells: 2,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
   });
   assert.equal(pageOne.evaluation.worldCells.length, 2);
   assert.deepEqual(Object.keys(pageOne.diagnostics).sort(), [
@@ -904,7 +907,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: cursorTamper
+    resumeCursor: cursorTamper,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INVALID',
   'modified cursor positions must fail the checkpoint digest');
 
@@ -923,7 +929,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: pageOne.diagnostics.performance.schedule.nextCursor
+    resumeCursor: pageOne.diagnostics.performance.schedule.nextCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume against a changed policy identity');
 
@@ -941,7 +950,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: serializedResumeCursor
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume after a perspective/rollout configuration change');
 
@@ -965,7 +977,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: serializedResumeCursor
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume with a changed scenario RNG seed');
 
@@ -987,7 +1002,10 @@ try {
       horizonPlies: 8,
       maxCandidates: 2,
       maxCells: 2,
-      resumeCursor: serializedResumeCursor
+      resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
     }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH', message);
   };
 
