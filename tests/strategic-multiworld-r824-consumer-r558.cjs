@@ -792,6 +792,84 @@ assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.evaluat
 assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.untrustedEvaluatorCallbackCount,
   result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
 assert.equal(consumerDecision.multiWorldPlanner.candidateContinuationWpr.modelUnavailableCount, 0);
+// A legal candidate with unknown outcome mechanics remains in the complete
+// decision set, but it cannot cross the simulation/evaluator boundary or allow
+// a recommendation from a partial world-policy matrix.
+const unresolvedRootCandidate = {
+  ...rootCandidates[1],
+  outcomeStatus: 'unresolved',
+  outcomeReasonCode: 'heal_multiplier_incomplete',
+  outcomeUnresolvedInputs: ['eventTimeHealMultiplier'],
+  outcomeEvidence: 'synthetic contract fixture: event-time Heal multiplier is unavailable'
+};
+let unresolvedRootContextActions = null;
+const singleWorldUnresolvedDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: [rootCandidates[0], unresolvedRootCandidate],
+  luckSamples: 0,
+  valueContextProvider: (_roster, metadata) => {
+    if (metadata.stage === 'root_before_action') {
+      unresolvedRootContextActions = metadata.legalActions.map(action => action.actionId);
+    }
+    return null;
+  }
+});
+assert.deepEqual(unresolvedRootContextActions, [rootCandidates[0].actionId],
+  'root context receives only the outcome-resolvable subset, while the full candidate set remains in the result');
+assert.equal(singleWorldUnresolvedDecision.rankedActions.length, 2);
+assert.equal(singleWorldUnresolvedDecision.rankedActions.some(row => row.decisionScore != null
+  && row._sourceCandidateIndex === 1), false);
+assert.equal(singleWorldUnresolvedDecision.rankedActions.find(row =>
+  row._sourceCandidateIndex === 1).deterministic.status, 'outcome_unresolved');
+assert.equal(singleWorldUnresolvedDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+assert.deepEqual(singleWorldUnresolvedDecision.selectionBlockers, [{
+  skillName: 'Slash',
+  reasonCode: 'heal_multiplier_incomplete',
+  unresolvedInputs: ['eventTimeHealMultiplier']
+}]);
+assert.equal(singleWorldUnresolvedDecision.chosenAction, null);
+assert.equal(singleWorldUnresolvedDecision.chosenScore, null);
+
+let withheldContinuationEvaluatorCalls = 0;
+const multiWorldUnresolvedDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: [rootCandidates[0], unresolvedRootCandidate],
+  luckSamples: 0,
+  multiWorldEvaluation: { evaluation: { deliberately: 'unusable because one root outcome is unresolved' }, diagnostics: {} },
+  candidateContinuationWprEvaluator: () => {
+    withheldContinuationEvaluatorCalls += 1;
+    throw new Error('unresolved root candidates must block the matrix and evaluator before invocation');
+  }
+});
+assert.equal(withheldContinuationEvaluatorCalls, 0);
+assert.equal(multiWorldUnresolvedDecision.rankedActions.length, 2);
+assert.equal(multiWorldUnresolvedDecision.rankedActions.every(row => row.decisionScore === null), true);
+assert.equal(multiWorldUnresolvedDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+assert.equal(multiWorldUnresolvedDecision.chosenAction, null);
+assert.equal(multiWorldUnresolvedDecision.chosenScore, null);
+assert.equal(multiWorldUnresolvedDecision.multiWorldPlanner, null);
+assert.equal(multiWorldUnresolvedDecision.stateWpr.probability, null);
+
+let malformedOutcomeContextCalls = 0;
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: [
+    { ...rootCandidates[0], outcomeStatus: 'partially_resolved' },
+    rootCandidates[1]
+  ],
+  luckSamples: 0,
+  valueContextProvider: () => {
+    malformedOutcomeContextCalls += 1;
+    return null;
+  }
+}), /action outcomeStatus requires a complete unresolved-outcome reason/);
+assert.equal(malformedOutcomeContextCalls, 0,
+  'unsupported outcome statuses are rejected before any evaluator/provider callback');
+
+//
 const issuedReceiptCountByCandidate = new Map(
   rootCandidates.map((_, index) => [`candidate:${index}`, 0])
 );
