@@ -216,12 +216,16 @@
       pageUserId,
       myBattleSide,
       initialSinceLogId: 0,
-      engineInputProvider: ({ payload, pageUserId: pinnedPageUserId, myBattleSide: pinnedBattleSide }) => {
+      engineInputProvider: ({
+        payload, pageUserId: pinnedPageUserId, myBattleSide: pinnedBattleSide,
+        normalizedStateSnapshot
+      }) => {
         assertCurrentTurnRosterIdentity(payload);
         return engineApi.buildGameClientNativeEngineInput({
           payload,
           pageUserId: pinnedPageUserId,
-          myBattleSide: pinnedBattleSide
+          myBattleSide: pinnedBattleSide,
+          normalizedStateSnapshot
         });
       }
     });

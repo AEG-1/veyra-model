@@ -1817,7 +1817,12 @@ async function runGameClientEngineTurn({
         descriptorMetadata: skill.descriptorMetadata
       }))
     });
-  const engineInput = await engineInputProvider({ payload, turn, pageUserId, myBattleSide, matchIdentity });
+  const engineInput = await engineInputProvider({
+    payload, turn, pageUserId, myBattleSide, matchIdentity,
+    // This exact frozen R244 snapshot was issued before the callback. Native
+    // builders must consume it instead of re-normalizing mutable payload.me.skills.
+    normalizedStateSnapshot: descriptorNormalizedStateSnapshot
+  });
   assertGameClientActionLifecycleActive(shouldContinue);
   objectAt(engineInput, 'engineInput');
   if (!Array.isArray(engineInput.roster)) fail('GAME_CLIENT_NATIVE_ROSTER_REQUIRED', 'engineInputProvider must return a complete native roster array');

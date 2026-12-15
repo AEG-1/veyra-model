@@ -1438,14 +1438,39 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
       for (let index = 0; index < sourceRows.length; index += 1) {
         const sourceStates = R244_NORMALIZED_SOURCE_STATES.get(sourceRows[index]);
         if (sourceStates) R244_NORMALIZED_SOURCE_STATES.set(snapshotRows[index], sourceStates);
+        const nativeEngineSourceStates =
+          R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.get(sourceRows[index]);
+        if (nativeEngineSourceStates) {
+          R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(snapshotRows[index], nativeEngineSourceStates);
+        }
         const statusSnapshots = R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.get(sourceRows[index]);
         if (statusSnapshots) R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(snapshotRows[index], statusSnapshots);
       }
     }
     const currentViewerBinding = R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState);
+    const skillInventoryObservation = R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.get(normalizedState);
+    const effectMemberObservations = R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.get(normalizedState);
+    const sourceResponseIdentity =
+      SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(normalizedState);
     R244_NORMALIZED_STATE_SNAPSHOTS.set(normalizedState, normalizedStateSnapshot);
+    // The detached snapshot is itself a normalizer-issued capability. Copy
+    // only private WeakMap sidecars; never re-read the caller-owned response
+    // graph after the snapshot has been issued.
+    R244_NORMALIZED_STATE_SNAPSHOTS.set(normalizedStateSnapshot, normalizedStateSnapshot);
+    if (currentViewerBinding) {
+      R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.set(normalizedStateSnapshot, currentViewerBinding);
+    }
+    if (skillInventoryObservation) {
+      R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedStateSnapshot, skillInventoryObservation);
+    }
+    if (effectMemberObservations) {
+      R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.set(normalizedStateSnapshot, effectMemberObservations);
+    }
+    if (sourceResponseIdentity) {
+      SourceResponseIdentity.bindNormalizedR244State(normalizedStateSnapshot, payload);
+    }
     R244_ISSUED_STATE_SNAPSHOT_CAPABILITIES.set(normalizedStateSnapshot, Object.freeze({
-      sourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(normalizedState),
+      sourceResponseIdentity,
       currentViewerBinding
     }));
   }
@@ -1589,12 +1614,54 @@ function createGameClientRuntimeSkillInventoryProvider({
  * the same existing R245 precedence (advanced_class_name, otherwise role).
  * No token maximum or combat profile is invented.
  */
-function buildGameClientNativeEngineInput({
-  payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+function requireIssuedNativeEngineStateSnapshot({
+  payload, normalizedStateSnapshot, pageUserId, myBattleSide
 } = {}) {
-  const normalized = normalizeGameClientBattleState(payload, {
-    pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
-  });
+  const capability = readIssuedNormalizedR244StateSnapshotCapability(normalizedStateSnapshot);
+  const binding = capability?.currentViewerBinding;
+  const identity = capability?.sourceResponseIdentity;
+  const matchId = normalizedStateSnapshot?.match?.matchId;
+  const turnNo = normalizedStateSnapshot?.match?.turnNo;
+  const lastLogId = normalizedStateSnapshot?.stream?.lastLogId;
+  const turn = normalizedStateSnapshot?.turn;
+  const decision = normalizedStateSnapshot?.decision;
+  const currentTurnRows = Array.isArray(normalizedStateSnapshot?.teams?.[myBattleSide])
+    ? normalizedStateSnapshot.teams[myBattleSide].filter(unit => unit.key === turn?.key)
+    : [];
+  const expectedActorId = currentTurnRows.length === 1
+    ? 'game-client:' + myBattleSide + ':' + encodeURIComponent(currentTurnRows[0].slot)
+    : null;
+  if (!capability || !identity || !SourceResponseIdentity.isSameSourceResponseIdentity(payload, identity)
+      || !Object.isFrozen(normalizedStateSnapshot)
+      || !binding || binding.source !== 'r244_same_response_turn_binding'
+      || binding.currentViewerTurnVerified !== true
+      || binding.matchId !== matchId || binding.turnNo !== turnNo || binding.lastLogId !== lastLogId
+      || binding.unitKey !== turn?.key || binding.side !== turn?.side
+      || binding.actorId !== expectedActorId
+      || !Number.isSafeInteger(matchId) || !Number.isSafeInteger(turnNo) || !Number.isSafeInteger(lastLogId)
+      || turn?.side !== myBattleSide
+      || decision?.myBattleSide !== myBattleSide
+      || decision?.pageUserId !== String(pageUserId)
+      || decision?.pageUserIdType !== typeof pageUserId
+      || decision?.canSubmitServerRequest !== true
+      || normalizedStateSnapshot.me?.alive !== true) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NORMALIZED_SNAPSHOT_INVALID',
+      'Native roster construction requires the exact frozen R244 snapshot capability for this response and viewer turn');
+  }
+  return normalizedStateSnapshot;
+}
+
+function buildGameClientNativeEngineInput({
+  payload, pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle,
+  normalizedStateSnapshot = null
+} = {}) {
+  const normalized = normalizedStateSnapshot == null
+    ? normalizeGameClientBattleState(payload, {
+      pageUserId, myBattleSide, allyLayout, enemyLayout, isSoloBattle
+    })
+    : requireIssuedNativeEngineStateSnapshot({
+      payload, normalizedStateSnapshot, pageUserId, myBattleSide
+    });
   if (normalized.decision.canSubmitServerRequest !== true || normalized.me.alive !== true) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NOT_CURRENT_ACTOR',
       'native Engine roster bridge requires the same-response living current viewer actor');

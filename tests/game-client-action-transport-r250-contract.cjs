@@ -8420,10 +8420,15 @@ async function main() {
         lastLogId: 12,
         sinceLogId: 12,
         expectedTurnNo: 4,
-        engineInputProvider() {
+        engineInputProvider({ normalizedStateSnapshot }) {
           counters.engineInputProvider += 1;
           testCase.mutate(payload, proxy);
-          return fixture.bridge;
+          return gameClientState.buildGameClientNativeEngineInput({
+            payload,
+            pageUserId: 'u-1',
+            myBattleSide: 'ally',
+            normalizedStateSnapshot
+          });
         },
         legalActionsProvider(...args) {
           counters.legalActionsProvider += 1;
