@@ -1704,20 +1704,16 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const attackActor = byLog(enemyTwo, 9);
   assert.equal(attackActor.kind, 'attack');
   assert.equal(attackActor.participantRole, 'actor');
-  assert.equal(attackActor.skillDescriptorAttributionKnownness,
-    'attack_skill_descriptor_bound_to_log_actor');
-  assert.equal(attackActor.skillDescriptorActorSourcePath, 'new_logs[id=9].details.actor');
+  assert.equal(attackActor.participantSourcePath, 'new_logs[id=9].details.actor');
   assert.deepEqual(attackActor.skillId, { value: 808, knownness: 'observed_numeric_positive' });
   const attackTarget = byLog(ally, 9);
   assert.equal(attackTarget.kind, 'attack');
   assert.equal(attackTarget.participantRole, 'target');
-  assert.equal(attackTarget.skillDescriptorAttributionKnownness,
-    'attack_target_is_not_skill_descriptor_actor');
-  assert.equal(attackTarget.skillDescriptorActorSourcePath, 'new_logs[id=9].details.actor');
+  assert.equal(attackTarget.participantSourcePath, 'new_logs[id=9].details.target');
   assert.deepEqual(attackTarget.skillId, { value: 808, knownness: 'observed_numeric_positive' });
-  assert.equal(statusActor.skillDescriptorAttributionKnownness,
-    'non_attack_event_skill_descriptor_actor_unresolved');
-  assert.equal(statusActor.skillDescriptorActorSourcePath, null);
+  assert.equal(statusActor.participantSourcePath, 'new_logs[id=7].details.actor');
+  assert.equal(statusActor.participantAttributionKnownness,
+    'co_occurring_event_descriptor_not_attributed_to_actor_or_target_role');
   const supportActor = byLog(enemyOne, 10);
   assert.equal(supportActor.kind, 'support');
   assert.equal(supportActor.participantRole, 'actor');
@@ -1739,10 +1735,6 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(emptyDescriptorEvent.skillDescriptorKnownness, 'projected_skill_descriptor_object');
   assert.deepEqual(emptyDescriptorEvent.skillId, { value: null, knownness: 'skill_field_absent_or_null_collapsed_by_r246_projection' });
   assert.deepEqual(emptyDescriptorEvent.skillName, { value: null, knownness: 'skill_field_absent_or_null_collapsed_by_r246_projection' });
-  assert.equal(attackActor.participantAttributionKnownness,
-    'participant_role_bound_to_attack_log_actor');
-  assert.equal(attackTarget.participantAttributionKnownness,
-    'participant_role_bound_to_attack_log_target');
   for (const row of [statusActor, statusTarget, resourceActor, healTarget]) {
     assert.equal(row.participantAttributionKnownness,
       'co_occurring_event_descriptor_not_attributed_to_actor_or_target_role');
@@ -1755,8 +1747,8 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       'actorRef', 'counterpartKnownness', 'counterpartRef', 'currentInventoryPromotion',
       'decisionEligibilityReason', 'decisionEligible', 'evidenceRef', 'kind', 'logId',
       'matchId', 'ordering', 'participantAttributionKnownness', 'participantRole', 'schema',
-      'skillDescriptorActorSourcePath', 'skillDescriptorAttributionKnownness',
-      'skillDescriptorKnownness', 'skillId', 'skillName', 'source', 'sourcePath', 'temporalScope'
+      'participantSourcePath', 'skillDescriptorKnownness',
+      'skillId', 'skillName', 'source', 'sourcePath', 'temporalScope'
     ].sort());
   }
   const eventHistory = JSON.stringify([ally.observedSkillEvents, enemyOne.observedSkillEvents, enemyTwo.observedSkillEvents]);
