@@ -2175,7 +2175,10 @@ function prepareNextScheduledActor(roster, order, lastActorId, initialActorId, l
     }
     validateInitialRoster(roster);
     if (prepared.skip) continue;
-    return { actorId: id, prepared };
+    // Expose the exact post-owner-start digest already computed above. Callers
+    // that need to bind this prepared state must reuse this digest rather than
+    // hashing the same roster a second time.
+    return { actorId: id, prepared, preparedStateSha256: afterHash };
   }
   return null;
 }
@@ -2422,7 +2425,8 @@ function resolveKnownTerminalOutcome(terminal, { branchId, actionCount } = {}) {
 function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, opponentPolicyId,
   perspectiveSide, searchPlies, nodeBudget, maxPlies, weights, policyVersion, policyConfigHash,
   chaosEruptionInputsProvider, chaosRecoveryHealMultiplierProvider, actorObservablePolicy = null,
-  forcedRootActionKey = null, forcedRootActorId = null, branchIdOverride = null }) {
+  forcedRootActionKey = null, forcedRootActorId = null, branchIdOverride = null,
+  prevalidatedRootActionSet = null, prevalidatedRootDecisionStateSha256 = null }) {
   let roster = clone(scenario.initialState);
   const branchId = branchIdOverride || `${scenario.scenarioId}:${arm}`;
   const traceEvents = [];
@@ -2440,19 +2444,34 @@ function simulateBranch({ scenario, arm, legalActionsProvider, opponentPolicy, o
   let next = prepareNextScheduledActor(roster, initiativeOrder, null, String(scenario.initialActorId), lifecycle,
     traceEvents, `${branchId}:schedule`);
   let currentActorId = next?.actorId || null;
+  const preparedRootDecisionStateSha256 = next?.preparedStateSha256 ?? null;
 
   while (actionCount < maxPlies && currentActorId) {
     terminal = evaluateTerminalState({ combatants: roster });
     if (terminal.terminal) break;
     const actorId = currentActorId;
     const actor = findUnit(roster, actorId);
-    const actions = validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
-      scenarioId: scenario.scenarioId,
-      arm,
-      ply: actionCount,
-      phase: 'simulation',
-      branchId: `${branchId}:simulation:ply:${actionCount}`
-    }));
+    // Reuse is only supplied by an explicit caller opt-in. The exact prepared
+    // state hash gates reuse; if branch-specific lifecycle inputs change the
+    // state, the original branch-local provider/validator path remains active.
+    const canReusePrevalidatedRootActions = actionCount === 0
+      && actor.side === perspectiveSide
+      && firstPolicyActionId == null
+      && forcedRootActionKey != null
+      && String(actorId) === String(forcedRootActorId)
+      && Array.isArray(prevalidatedRootActionSet)
+      && prevalidatedRootActionSet.length > 0
+      && typeof prevalidatedRootDecisionStateSha256 === 'string'
+      && preparedRootDecisionStateSha256 === prevalidatedRootDecisionStateSha256;
+    const actions = canReusePrevalidatedRootActions
+      ? clone(prevalidatedRootActionSet)
+      : validateActionSet(roster, actorId, legalActionsProvider(clone(roster), actorId, {
+        scenarioId: scenario.scenarioId,
+        arm,
+        ply: actionCount,
+        phase: 'simulation',
+        branchId: `${branchId}:simulation:ply:${actionCount}`
+      }));
     let action;
     if (actor.side === perspectiveSide && firstPolicyActionId == null && forcedRootActionKey != null) {
       if (String(actorId) !== String(forcedRootActorId)) {
@@ -2801,7 +2820,8 @@ function runCounterfactualActionComparison({
   chaosEruptionInputsProvider = null,
   chaosRecoveryHealMultiplierProvider = null,
   chaosOwnerStartProviderId = null,
-  chaosOwnerStartProviderConfigHash = null
+  chaosOwnerStartProviderConfigHash = null,
+  reusePrevalidatedRootActionSet = false
 } = {}) {
   if (!Array.isArray(scenarios) || scenarios.length === 0) throw new TypeError('scenarios must be a nonempty array');
   if (typeof legalActionsProvider !== 'function') throw new TypeError('legalActionsProvider is required and must be caller-certified');
@@ -2839,6 +2859,9 @@ function runCounterfactualActionComparison({
     throw new RangeError('maxTotalBranches must be in [1,10000]');
   }
   if (!weights || typeof weights !== 'object' || Array.isArray(weights)) throw new TypeError('weights must be an object');
+  if (typeof reusePrevalidatedRootActionSet !== 'boolean') {
+    throw new TypeError('reusePrevalidatedRootActionSet must be a boolean caller opt-in');
+  }
   if (chaosEruptionInputsProvider != null && typeof chaosEruptionInputsProvider !== 'function') {
     throw new TypeError('chaosEruptionInputsProvider must be a function or null');
   }
@@ -2883,6 +2906,7 @@ function runCounterfactualActionComparison({
     task: 'counterfactual_legal_action_comparison',
     continuationPolicy, informationMode, searchPlies, nodeBudget, maxPlies, weights,
     legalActionProviderId, legalActionProviderConfigHash,
+    reusePrevalidatedRootActionSet,
     opponentPolicyId, opponentPolicyVersion, opponentPolicyConfigHash,
     actorObservablePolicyId, actorObservablePolicyVersion, actorObservablePolicyConfigHash,
     chaosOwnerStartProviderId, chaosOwnerStartProviderConfigHash,
@@ -2928,7 +2952,7 @@ function runCounterfactualActionComparison({
       throw error;
     }
     validateInitialRoster(rootDecisionState);
-    const rootDecisionStateHash = hashJson(rootDecisionState);
+    const rootDecisionStateHash = preparedRoot.preparedStateSha256;
     const rootProvided = legalActionsProvider(clone(rootDecisionState), rootActorId, {
       scenarioId: scenario.scenarioId,
       phase: 'counterfactual_root_preflight',
@@ -3001,7 +3025,10 @@ function runCounterfactualActionComparison({
           actorObservablePolicy,
           forcedRootActionKey: candidate.actionKey,
           forcedRootActorId: rootActorId,
-          branchIdOverride: branchId
+          branchIdOverride: branchId,
+          prevalidatedRootActionSet: reusePrevalidatedRootActionSet ? rootActions : null,
+          prevalidatedRootDecisionStateSha256: reusePrevalidatedRootActionSet
+            ? rootDecisionStateHash : null
         });
       } finally {
         restoreStatefulSelectors(selectorStateBaselines);
