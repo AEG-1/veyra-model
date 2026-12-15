@@ -7329,11 +7329,21 @@ async function main() {
         roster: [
           {
             id: 'native-ally', side: 'ally', alive: true,
-            hp: 100, maxHP: 100, class: 'Warrior'
+            hp: 100, maxHP: 100, class: 'Warrior',
+            sourceFieldStates: {
+              poisonTurns: 'absent', poisoned: 'absent',
+              bleedStacks: 'absent', bleedTurns: 'absent',
+              reviveShieldAmount: 'absent', reviveShieldTurns: 'absent'
+            }
           },
           {
             id: 'native-enemy', side: 'enemy', alive: true,
-            hp: 100, maxHP: null, class: null
+            hp: 100, maxHP: null, class: null,
+            sourceFieldStates: {
+              poisonTurns: 'absent', poisoned: 'absent',
+              bleedStacks: 'absent', bleedTurns: 'absent',
+              reviveShieldAmount: 'absent', reviveShieldTurns: 'absent'
+            }
           }
         ]
       };
