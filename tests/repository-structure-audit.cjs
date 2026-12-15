@@ -11,29 +11,27 @@ const repositoryRoot = path.resolve(__dirname, '..');
 const agentInstructions = fs.readFileSync(path.join(repositoryRoot, 'AGENTS.md'), 'utf8');
 const operatingPlan = fs.readFileSync(path.join(repositoryRoot, 'PLAN.md'), 'utf8');
 
-assert.ok(agentInstructions.startsWith('# VEYRA agent landing page'));
-assert.ok(agentInstructions.includes('`PLAN.md` defines the product finish line and release authority'));
-assert.ok(agentInstructions.includes('the live priority/ownership index'));
-assert.ok(agentInstructions.includes('Every contributor researches and implements'));
-assert.ok(agentInstructions.includes('There is no minimum task size'));
-assert.ok(agentInstructions.includes('Product priorities describe the larger outcomes; task scope describes the concrete slice'));
-assert.ok(agentInstructions.includes('take ownership of an unowned major gap and drive it end-to-end'));
-assert.ok(agentInstructions.includes('There are no exclusive silos or fixed role boundaries'));
-assert.ok(agentInstructions.includes('Do not wait for the Tech Lead, owner, reviewer, another agent or a new assignment'));
-assert.ok(agentInstructions.includes('An absent or inactive contributor is not a dependency'));
-assert.ok(agentInstructions.includes('Group related code, mechanics, data/contracts and tests into a capability-level change'));
-assert.ok(agentInstructions.includes('not a quota or a reason to make work artificially small'));
-assert.ok(agentInstructions.includes('The game has rules whether or not the client exposes every rule as a named field'));
-assert.ok(agentInstructions.includes('do not treat an inferred mechanic as inherently untrusted'));
-assert.ok(agentInstructions.includes('data-handling checks are not a generic reason to stop unrelated work'));
-assert.ok(agentInstructions.includes('The retention job keeps the latest 6 comments overall and the latest 2 per contributor'));
-assert.ok(agentInstructions.includes('<!-- veyra-dispatch-keep -->'),
-  'the maintained #492 status snapshot retains its marker');
-assert.ok(agentInstructions.includes('The keep marker is reserved for that #492 snapshot'));
-assert.ok(agentInstructions.includes('link the exact comment from that body'),
-  'durable task-thread evidence is retained through canonical body links, not marker accumulation');
-assert.ok(!agentInstructions.includes('raw player/account IDs'));
-assert.ok(agentInstructions.includes('Do not bulk-load the full Plan'));
+assert.ok(agentInstructions.startsWith('# VEYRA contributor guide'));
+assert.ok(agentInstructions.includes('PLAN.md defines product acceptance and release authority'));
+assert.ok(agentInstructions.includes('#492 is the stable priority/ownership index'));
+assert.ok(agentInstructions.includes('Do not preload full issue histories'));
+assert.ok(agentInstructions.includes('Missing server proof for an inferred mechanic is not a reason to stop'));
+assert.ok(agentInstructions.includes('implement bounded alternatives and compare them'));
+assert.ok(agentInstructions.includes('one accountable owner and one canonical PR per deliverable'));
+assert.ok(agentInstructions.includes('Never create a [VALIDATION ONLY] carrier PR just to run CI'));
+assert.ok(agentInstructions.includes('Never create a [RESTACK ONLY] PR just to merge a parent into a child'));
+assert.ok(agentInstructions.includes('Do not copy the commit diary, file inventory, head SHA or repeated CI run list'));
+assert.ok(agentInstructions.includes('Issue bodies are stable contracts'));
+assert.ok(agentInstructions.includes('#492 is a stable dispatch map, not a scratchpad'));
+assert.ok(agentInstructions.includes('discovers **all open repository issues and PRs dynamically**'));
+assert.ok(agentInstructions.includes('at most six ordinary comments per active thread'));
+assert.ok(agentInstructions.includes('both <!-- veyra-current-state --> and <!-- veyra-dispatch-keep -->'));
+assert.ok(agentInstructions.includes('Verify actual connector permissions'));
+assert.ok(agentInstructions.includes('A skipped check is not a pass'));
+assert.ok(!agentInstructions.includes('issues/148'));
+assert.ok(!agentInstructions.includes('one-file, one-field, one-skill or checklist PRs'));
+assert.ok(agentInstructions.includes('Do not update them for routine pushes, SHAs or green CI'));
+assert.ok(agentInstructions.includes('Closed threads remain archives'));
 
 const exactHeadValidationWorkflows = [
   '.github/workflows/engine-validation.yml',
