@@ -3756,7 +3756,8 @@ function projectUnresolvedActionHypothesis(action) {
       || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
         .includes(hypothesis.status)
       || hypothesis.probabilitiesAssigned !== false
-      || Object.keys(hypothesis).some(key => /(?:probab|weight|likelihood|confidence)/i.test(key))
+      || Object.keys(hypothesis).some(key => key !== 'probabilitiesAssigned'
+        && /(?:probab|weight|likelihood|confidence)/i.test(key))
       || !Array.isArray(hypothesis.unresolvedInputs)
       || hypothesis.unresolvedInputs.length !== action.outcomeUnresolvedInputs.length
       || hypothesis.unresolvedInputs.some(value => typeof value !== 'string')
