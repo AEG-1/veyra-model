@@ -726,6 +726,111 @@ function readOwnDataTargetArray(value, label, code) {
   return rows;
 }
 
+
+function snapshotTargetProviderResult(value, skillName) {
+  const code = 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID';
+  const failResult = (path, detail) => fail(
+    code,
+    skillName + ' target provider result ' + path + ' ' + detail
+  );
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    fail('STRATEGY_TARGET_SET_INCOMPLETE',
+      skillName + ' targetProvider must return an own-data result record');
+  }
+
+  const active = new WeakSet();
+  let nodeCount = 0;
+  const maxNodes = 4096;
+  const maxDepth = 32;
+  const maxArrayLength = 10000;
+
+  function snapshot(node, path, depth) {
+    if (node === null || typeof node === 'string' || typeof node === 'boolean') return node;
+    if (typeof node === 'number' && Number.isFinite(node)) return node;
+    if (typeof node !== 'object') failResult(path, 'must contain only JSON-safe primitive values and own-data records/arrays');
+    if (depth > maxDepth) failResult(path, 'exceeds the descriptor-graph depth limit');
+    nodeCount += 1;
+    if (nodeCount > maxNodes) failResult(path, 'exceeds the descriptor-graph node limit');
+    if (active.has(node)) failResult(path, 'contains a cyclic data graph');
+    active.add(node);
+
+    let prototype;
+    let descriptors;
+    let keys;
+    try {
+      prototype = Object.getPrototypeOf(node);
+      descriptors = Object.getOwnPropertyDescriptors(node);
+      keys = Reflect.ownKeys(descriptors);
+    } catch (_reflectionError) {
+      failResult(path, 'descriptors could not be inspected');
+    }
+
+    let result;
+    if (Array.isArray(node)) {
+      if (prototype !== Array.prototype) failResult(path, 'array must use the ordinary Array prototype');
+      const lengthDescriptor = descriptors.length;
+      if (!lengthDescriptor
+          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0
+          || lengthDescriptor.value > maxArrayLength) {
+        failResult(path, 'array must have a bounded own safe-integer length');
+      }
+      const length = lengthDescriptor.value;
+      if (keys.length !== length + 1) failResult(path, 'array must be dense and contain no extra properties');
+      const rows = [];
+      for (const key of keys) {
+        if (key === 'length') continue;
+        if (typeof key !== 'string' || !/^(0|[1-9][0-9]*)$/.test(key)
+            || !Number.isSafeInteger(Number(key)) || Number(key) >= length) {
+          failResult(path, 'array must contain only in-range numeric indexes');
+        }
+      }
+      for (let index = 0; index < length; index += 1) {
+        const descriptor = descriptors[String(index)];
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          failResult(path + '[' + index + ']', 'must be an own enumerable data element');
+        }
+        rows.push(snapshot(descriptor.value, path + '[' + index + ']', depth + 1));
+      }
+      result = rows;
+    } else {
+      if (prototype !== Object.prototype && prototype !== null) {
+        failResult(path, 'record must use the ordinary Object or null prototype');
+      }
+      result = Object.create(null);
+      for (const key of keys) {
+        if (typeof key !== 'string') failResult(path, 'record may not contain symbol-keyed fields');
+        const descriptor = descriptors[key];
+        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+            || descriptor.enumerable !== true) {
+          failResult(path + '.' + key, 'must be an own enumerable data property');
+        }
+        Object.defineProperty(result, key, {
+          value: snapshot(descriptor.value, path + '.' + key, depth + 1),
+          enumerable: true,
+          writable: false,
+          configurable: false
+        });
+      }
+    }
+    active.delete(node);
+    return result;
+  }
+
+  const result = snapshot(value, 'root', 0);
+  // Accessors have already been rejected by the descriptor walk. The native
+  // cloneability check additionally rejects Proxy-backed graphs, whose
+  // descriptor traps can otherwise fabricate a mixed-version snapshot.
+  try {
+    structuredClone(value);
+  } catch (_cloneError) {
+    failResult('root', 'must be an ordinary cloneable own-data graph, not a Proxy or unsupported host object');
+  }
+  return result;
+}
+
 function validateTargetSpec(spec, skill, actor, byId, evidence) {
   const targetSpec = readOwnDataTargetRecord(
     spec, skill.name + ' target spec', 'STRATEGY_TARGET_SPEC_FIELDS_INVALID');
@@ -2036,12 +2141,12 @@ function createNativeLegalActionProvider({
           ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
             ++runtimeProviderCallbackInvocation)
           : null;
-        targetSet = targetProvider({
+        targetSet = snapshotTargetProviderResult(targetProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
             : structuredClone(decisionContext)
-        });
+        }), skillName);
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
           targetSet = withoutDecisionBinding(targetSet);
@@ -2090,12 +2195,12 @@ function createNativeLegalActionProvider({
             ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
               ++runtimeProviderCallbackInvocation)
             : null;
-          targetSet = targetProvider({
+          targetSet = snapshotTargetProviderResult(targetProvider({
             ...targetRequest,
             context: targetCallbackBinding
               ? providerCallbackContext(decisionContext, targetCallbackBinding)
               : structuredClone(decisionContext)
-          });
+          }), skillName);
           if (requireDecisionBindingEcho) {
             assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
             targetSet = withoutDecisionBinding(targetSet);
@@ -2321,12 +2426,12 @@ function createNativeLegalActionProvider({
           ? buildProviderCallbackBinding(decisionBinding, 'targetProvider', targetRequest,
             ++runtimeProviderCallbackInvocation)
           : null;
-        targetSet = targetProvider({
+        targetSet = snapshotTargetProviderResult(targetProvider({
           ...targetRequest,
           context: targetCallbackBinding
             ? providerCallbackContext(decisionContext, targetCallbackBinding)
             : structuredClone(decisionContext)
-        });
+        }), skillName);
         if (requireDecisionBindingEcho) {
           assertDecisionBindingEcho(targetSet, targetCallbackBinding, 'targetProvider', actorId, skillName);
           targetSet = withoutDecisionBinding(targetSet);

@@ -70,12 +70,12 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {} }) {
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null }) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
 
-  const targetSet = {
+  const targetSet = targetSetOverride || {
     complete: true,
     evidence: 'synthetic Native target identity boundary fixture; not source legality evidence',
     targets: [targetSpec],
@@ -631,5 +631,94 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   assert.equal(scheduledTurn.actorId, fixture.actorId);
   assert.equal(scheduledTurn.legalActions.length, 1);
 }
+
+
+// The outer target-provider result is snapshotted before reading complete,
+// evidence, status, targets or the decision-binding echo. Accessors on that
+// outer record must never execute.
+{
+  const fixture = baseRoster();
+  let getterCalls = 0;
+  const targetSet = {
+    evidence: 'synthetic outer-result accessor fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  Object.defineProperty(targetSet, 'complete', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return true; }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'outer target-set accessor must fail before target-set field reads');
+  assert.equal(getterCalls, 0, 'outer target-set accessors must not execute');
+}
+
+// The outer target-set targets array is part of the same snapshot boundary,
+// not a later map() over callback-owned data.
+{
+  const fixture = baseRoster();
+  let getterCalls = 0;
+  const targets = [];
+  targets.length = 1;
+  Object.defineProperty(targets, '0', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return { targetId: fixture.enemyId }; }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic target-array accessor fixture',
+    targets,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'target array accessor must fail before candidate mapping');
+  assert.equal(getterCalls, 0, 'target array accessors must not execute');
+}
+
+// A Proxy may return a valid complete descriptor and mutate another backing
+// field before Object.getOwnPropertyDescriptors asks for it. The result graph
+// must still be rejected rather than mixing a pre-mutation completeness flag
+// with a post-mutation candidate list.
+{
+  const fixture = baseRoster();
+  let descriptorTrapCalls = 0;
+  const backing = {
+    complete: true,
+    evidence: 'synthetic target-set Proxy fixture',
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  const targetSet = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key === 'complete' && descriptor) {
+        descriptorTrapCalls += 1;
+        target.targets = [{ targetId: fixture.actorId }];
+      }
+      return descriptor;
+    }
+  });
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'cross-field-mutating Proxy target-set results must fail before candidates are returned');
+  assert.ok(descriptorTrapCalls > 0, 'hostile descriptor trap fixture must execute');
+}
+
 
 console.log('Native target identity contract passed: primitive-only provider IDs, bounded numeric compatibility, own-data spec/coverage arrays, actor-inventory mapping reconciliation and independent Aegis target/envelope recipient validation.');
