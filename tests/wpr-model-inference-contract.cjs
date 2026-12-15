@@ -1423,12 +1423,11 @@ assert.deepEqual(teammateV19ProjectedMatrix.predictions, projectedMatrix.predict
 const aliasedBeliefProjection = structuredClone(beliefProjection);
 const aliasedSourceObservation = aliasedBeliefProjection.worldObservations[0];
 const projectedAliasWorldId = 'r558-projection-alias-world-a';
-const projectedAliasEvidenceRef = 'fixture://r558/projection-alias-world-a';
 const projectedAliasWorldIdentity = Object.freeze({
   ...aliasedSourceObservation.worldIdentity,
   worldId: projectedAliasWorldId,
-  evidenceRef: projectedAliasEvidenceRef,
-  evidenceSha256: digest({ evidenceRef: projectedAliasEvidenceRef })
+  evidenceRef: beliefProjectionSourceResponseRef,
+  evidenceSha256: beliefProjectionSourceResponseSha256
 });
 aliasedBeliefProjection.worldObservations[1] = {
   ...structuredClone(aliasedSourceObservation),
