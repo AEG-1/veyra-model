@@ -314,6 +314,44 @@ function makeBelief(source, options = {}) {
     'observed_numeric',
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
+  const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.8.0');
+  const directFeatureRows = directStatFeatures.features.filter(row =>
+    row.field.startsWith('observed_combat_stat.'));
+  assert.equal(directFeatureRows.length, 3 * 16,
+    'each controlled/opponent actor gets a fixed-width 16-field observation vector');
+  const directFeature = (actorRef, field) => directFeatureRows.find(row =>
+    row.actorRef === actorRef && row.field === 'observed_combat_stat.' + field);
+  const observedAttackFeature = directFeature('enemy:1', 'attack_core_effective');
+  assert.equal(observedAttackFeature.value, 135);
+  assert.equal(observedAttackFeature.knownness, 'observed_numeric');
+  assert.equal(observedAttackFeature.presenceKnownness, 'source_field_present');
+  assert.equal(observedAttackFeature.sourceFieldState, 'number_positive');
+  assert.equal(observedAttackFeature.sourcePath,
+    'teams.enemy.players_by_num.1.attack_core_effective');
+  assert.equal(observedAttackFeature.matchId, '7001');
+  assert.equal(observedAttackFeature.turnNo, 7);
+  assert.equal(observedAttackFeature.observedAtLogId, 5);
+  assert.equal(observedAttackFeature.temporalScope, 'current_same_response_roster');
+  assert.equal(observedAttackFeature.decisionEligible, false,
+    'current roster observations remain non-authoritative until the exclusive decision cursor is sourced');
+  const observedZeroFeature = directFeature('enemy:1', 'pet_defense_contribution');
+  assert.equal(observedZeroFeature.value, 0);
+  assert.equal(observedZeroFeature.knownness, 'observed_numeric_zero');
+  assert.equal(observedZeroFeature.sourceFieldState, 'number_zero');
+  const absentFeature = directFeature('enemy:2', 'attack_core_effective');
+  assert.equal(absentFeature.value, null);
+  assert.equal(absentFeature.knownness, 'source_field_absent');
+  assert.equal(absentFeature.presenceKnownness, 'source_field_absent');
+  assert.equal(absentFeature.sourceFieldState, 'absent');
+  assert.equal(directStatFeatures.decisionPointReady, false);
+  assert.equal(directStatFeatures.wprReady, false);
+  for (const secret of ['private-enemy-account-1', 'private-enemy-account-2',
+    'enemy-key-1', 'enemy-key-2', 'private-actor-name']) {
+    assert.equal(JSON.stringify(directStatFeatures).includes(secret), false,
+      'actor-scoped direct-stat features must not expose private identifiers/names: ' + secret);
+  }
+
   const alternateDirectStatSource = structuredClone(directStatSource);
   alternateDirectStatSource.teams.enemy.players_by_num['1'].equipment_attack_base = 23;
   const alternateDirectStatBelief = makeBelief(alternateDirectStatSource);
@@ -323,6 +361,14 @@ function makeBelief(source, options = {}) {
   assert.equal(directStatBelief.worlds[0].knownnessSha256,
     alternateDirectStatBelief.worlds[0].knownnessSha256,
     'changing a present direct stat value does not change field knownness');
+  const alternateFeatures = projectOpponentRuntimeStateFeatures(alternateDirectStatBelief);
+  const beforeFeature = directStatFeatures.features.find(row =>
+    row.actorRef === 'enemy:1' && row.field === 'observed_combat_stat.equipment_attack_base');
+  const afterFeature = alternateFeatures.features.find(row =>
+    row.actorRef === 'enemy:1' && row.field === 'observed_combat_stat.equipment_attack_base');
+  assert.equal(beforeFeature.value, 22);
+  assert.equal(afterFeature.value, 23,
+    'same-actor runtime feature values update when the exact same-response field changes');
 
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
