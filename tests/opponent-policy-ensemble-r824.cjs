@@ -93,8 +93,14 @@ assert.ok(r380Input.candidates.some(row => row.handle === r380Selection),
 assert.equal(r380Policy.describe().qualification,
   'explicit_simulator_assumption_policy_not_observed_behavior');
 const r380Snapshot = r380Policy.snapshotState();
-assert.equal(r380Policy.restoreState(r380Snapshot).restoredActorCount, 1,
+const restoredR380Policy = r380Descriptor.createPolicy();
+assert.equal(restoredR380Policy.restoreState(r380Snapshot).restoredActorCount, 1,
   'R380 must delegate the full actor-specific R376 policy snapshot/restore contract');
+assert.equal(restoredR380Policy.selectAction(r380Input), 'candidate:2',
+  'a policy restored from an R380 snapshot must continue at the same R376 rotation slot');
+const r380AttackOnlyInput = makeR380HealInput([]);
+assert.equal(r380Descriptor.createPolicy().selectAction(r380AttackOnlyInput), 'candidate:0',
+  'R380 must preserve R376 attack fallback when no current legal Heal candidate exists');
 const r380ReorderedInput = makeR380HealInput([
   { id: 'ally-recipient-3', slot: 3, hp: 30, maxHP: 100 },
   { id: 'ally-recipient-2', slot: 2, hp: 80, maxHP: 100 }
