@@ -853,7 +853,8 @@ for (const field of ['cost', 'resource_cost', 'requires_full_resource', 'advance
   const source = payload.me.skills[0];
   const original = Object.getOwnPropertyDescriptor(source, field);
   attachGetter(source, field, counter, original ? original.value : undefined);
-  assertRefused(payload, 'me.skills[0].' + field, 'accessor');
+  assertRefused(payload, 'me.skills[0].' + field, 'accessor',
+    'GAME_CLIENT_SKILL_DESCRIPTOR_FIELD_INVALID');
   assert.equal(counter.count, 0,
     'me.skills[0].' + field + ' getter must not execute during R244 normalization');
 }
