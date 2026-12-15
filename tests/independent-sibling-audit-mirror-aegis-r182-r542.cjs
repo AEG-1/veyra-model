@@ -343,7 +343,6 @@ assert.deepEqual(mirrorAegisHpShield(inheritedTarget), inheritedTargetBefore,
  const options = new Proxy({
   balancedDamageBase: 2,
   counterMultiplier: 10,
-  outgoingMultiplier: 1,
   targetDamageTakenMultiplier: 1,
   globalDamageMultiplier: 0.5,
   target
