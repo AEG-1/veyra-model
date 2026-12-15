@@ -321,6 +321,7 @@ assert.equal(inquisitorContinuation.stateAfterSnapshot
   .some(mark => String(mark.applierId) === casterId), false);
 
 const unmarkedFollowupState = structuredClone(inquisitorContinuation.stateBeforeSnapshot);
+const unmarkedActor = unmarkedFollowupState.find(unit => String(unit.id) === casterId);
 const unmarkedTarget = unmarkedFollowupState.find(unit => String(unit.id) === targetId);
 unmarkedTarget.targetMarks = unmarkedTarget.targetMarks.filter(mark =>
   String(mark.applierId) !== casterId);
@@ -330,7 +331,16 @@ const unmarkedControl = runner.preflightCatalogAttackAction(unmarkedFollowupStat
   skill: 'Power Slash',
   kind: 'atk',
   targetId,
-  turnBonus: 1
+  turnBonus: 1,
+  tokenTransition: {
+    cost: skillRules.getSkill('Power Slash').cost,
+    gain: 0,
+    max: unmarkedActor.tokensMax,
+    costPhase: 'after_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  },
+  tokenTransitionEvidence: FIXTURE_EVIDENCE
 });
 const uncappedMarkedDamage = inquisitorContinuation.damageStages.afterExchangeBuff;
 const uncappedUnmarkedDamage = unmarkedControl.damageStages.afterExchangeBuff;
