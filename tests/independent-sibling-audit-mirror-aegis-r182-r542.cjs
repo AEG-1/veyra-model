@@ -320,6 +320,37 @@ assert.throws(
 assert.deepEqual(mirrorAegisHpShield(inheritedFactorTarget), inheritedFactorBefore,
  'an inherited formula operand must not be consumed or mutate the target');
 
+// Inherited accessors are detected by their descriptor without executing the
+// getter or accepting the inherited formula value.
+{
+ let inheritedGetterCalls = 0;
+ const prototype = {};
+ Object.defineProperty(prototype, 'outgoingMultiplier', {
+  configurable: true,
+  get() {
+   inheritedGetterCalls += 1;
+   return 1.25;
+  }
+ });
+ const target = damageTarget({ id: 'inherited-accessor-target', hp: 100, maxHP: 100 });
+ const before = mirrorAegisHpShield(target);
+ const options = Object.assign(Object.create(prototype), {
+  balancedDamageBase: 100,
+  counterMultiplier: 10,
+  targetDamageTakenMultiplier: 1,
+  globalDamageMultiplier: 0.5,
+  target
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter(options),
+  error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+   && error.field === 'outgoingMultiplier'
+ );
+ assert.equal(inheritedGetterCalls, 0, 'inherited formula accessor must not execute');
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  'inherited accessor rejection must precede all target mutation');
+}
+
 const inheritedTarget = damageTarget({ id: 'inherited-target-field', hp: 100, maxHP: 100 });
 const inheritedTargetBefore = mirrorAegisHpShield(inheritedTarget);
 const inheritedTargetOptions = Object.assign(
@@ -391,6 +422,41 @@ assert.deepEqual(mirrorAegisHpShield(inheritedTarget), inheritedTargetBefore,
  assert.equal(hasTrapCalls, 0, 'prototype-reflection rejection must not consult Proxy has');
  assert.deepEqual(mirrorAegisHpShield(target), before,
   'prototype-reflection failure must precede all target mutation');
+}
+
+// A failure deeper in the prototype walk is equally fail-closed: the Proxy
+// prototype's descriptor trap is caught without consulting the options has trap.
+{
+ const target = damageTarget({ id: 'proxy-prototype-descriptor-failure-target', hp: 100, maxHP: 100 });
+ const before = mirrorAegisHpShield(target);
+ let hasTrapCalls = 0;
+ const prototype = new Proxy({}, {
+  getOwnPropertyDescriptor() {
+   throw new Error('prototype descriptor reflection unavailable');
+  }
+ });
+ const ownOptions = {
+  balancedDamageBase: 2,
+  counterMultiplier: 10,
+  target
+ };
+ const proxyOptions = new Proxy(ownOptions, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('has trap must not run');
+  },
+  getPrototypeOf() {
+   return prototype;
+  }
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter(proxyOptions),
+  error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+   && error.field === 'outgoingMultiplier'
+ );
+ assert.equal(hasTrapCalls, 0, 'descriptor-reflection rejection must not consult Proxy has');
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  'prototype descriptor trap failure must precede all target mutation');
 }
 
 const zeroTarget = damageTarget({ id: 'explicit-zero-target', hp: 100, maxHP: 100 });
