@@ -3442,7 +3442,7 @@ assert.ok(r382EngineComparison.evaluation.worldCells.every(cell =>
   cell.candidateOutcomes.length === r382PreparedRootCandidates.length
     && cell.candidateOutcomes.every(row => row.complete === true
       && row.completedPlies >= 2 && row.continuationReceipt)),
-  R382/R383 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell);
+  'R382/R383 must preserve every verified own root candidate through multi-turn continuation in every world-policy cell');
 assert.equal(r382CapturedRuns.length, 6);
 for (const cell of r382EngineComparison.evaluation.worldCells) {
   const scenario = r382Worlds.find(world => world.worldId === cell.worldId).scenario;
