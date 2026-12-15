@@ -130,25 +130,25 @@ assert.equal(features.self_hp_fraction, 0.7);
 assert.equal(features.self_hp_known, 1);
 assert.equal(features.self_shield_fraction, 0.2);
 assert.equal(features.self_resource_fraction, 0.5);
-assert.equal(features.self_public_effect_count_mean_norm, 0.1);
-assert.equal(features.self_public_effect_observed_unit_fraction, 1);
+assert.equal(features.self_public_effect_nonempty_count_mean_norm, 0.1);
+assert.equal(features.self_public_effect_nonempty_unit_fraction_lower_bound, 1);
 assert.equal(features.self_public_effect_stack_mean_norm, 0.1);
 assert.equal(features.self_public_effect_stack_known_fraction, 1);
 assert.equal(features.self_public_effect_turns_mean_norm, 0.2);
 assert.equal(features.self_public_effect_turns_known_fraction, 1);
-assert.equal(features.self_frostfire_remaining_over_max_hp_mean_norm, 0.12);
-assert.equal(features.self_frostfire_positive_unit_fraction, 1);
-assert.equal(features.self_frostfire_ratio_known_fraction, 1);
-assert.equal(features.opponent_public_effect_count_mean_norm, 0.1);
-assert.equal(features.opponent_public_effect_observed_unit_fraction, 1);
+assert.equal(features.self_frostfire_positive_remaining_over_max_hp_mean_norm, 0.12);
+assert.equal(features.self_frostfire_positive_unit_fraction_lower_bound, 1);
+assert.equal(features.self_frostfire_positive_ratio_observed_unit_fraction_lower_bound, 1);
+assert.equal(features.opponent_public_effect_nonempty_count_mean_norm, 0.1);
+assert.equal(features.opponent_public_effect_nonempty_unit_fraction_lower_bound, 1);
 assert.equal(features.opponent_public_effect_stack_mean_norm, 0.1);
 assert.equal(features.opponent_public_effect_stack_known_fraction, 1);
 assert.equal(features.opponent_public_effect_turns_mean_norm, 0.1);
 assert.equal(features.opponent_public_effect_turns_known_fraction, 1);
-assert.equal(features.opponent_frostfire_remaining_over_max_hp_mean_norm, 0);
-assert.equal(features.opponent_frostfire_positive_unit_fraction, 0,
+assert.equal(features.opponent_frostfire_positive_remaining_over_max_hp_mean_norm, 0);
+assert.equal(features.opponent_frostfire_positive_unit_fraction_lower_bound, 0,
   'a projected zero Frostfire total is not evidence of observed absence');
-assert.equal(features.opponent_frostfire_ratio_known_fraction, 0);
+assert.equal(features.opponent_frostfire_positive_ratio_observed_unit_fraction_lower_bound, 0);
 assert.equal(features.opponent_hp_fraction_mean, 0.5);
 
 // Verify the v6 inputs through the maintained source-to-public projection, not
@@ -317,27 +317,27 @@ const closeTo = (actual, expected, label) => assert.ok(
   Math.abs(actual - expected) < 1e-12,
   label + ': expected ' + expected + ', received ' + actual
 );
-closeTo(projectedFiveVFiveFeatures.self_public_effect_count_mean_norm, 0.15,
+closeTo(projectedFiveVFiveFeatures.self_public_effect_nonempty_count_mean_norm, 0.15,
   '5v5 self public effect count mean');
-assert.equal(projectedFiveVFiveFeatures.self_public_effect_observed_unit_fraction, 2 / 5);
+assert.equal(projectedFiveVFiveFeatures.self_public_effect_nonempty_unit_fraction_lower_bound, 2 / 5);
 closeTo(projectedFiveVFiveFeatures.self_public_effect_stack_mean_norm, 0.15,
   '5v5 self known effect stack mean');
 assert.equal(projectedFiveVFiveFeatures.self_public_effect_stack_known_fraction, 2 / 3);
 assert.equal(projectedFiveVFiveFeatures.self_public_effect_turns_mean_norm, 0.25);
 assert.equal(projectedFiveVFiveFeatures.self_public_effect_turns_known_fraction, 2 / 3);
-closeTo(projectedFiveVFiveFeatures.self_frostfire_remaining_over_max_hp_mean_norm, 0.1,
+closeTo(projectedFiveVFiveFeatures.self_frostfire_positive_remaining_over_max_hp_mean_norm, 0.1,
   '5v5 self Frostfire remaining/maxHP mean');
-assert.equal(projectedFiveVFiveFeatures.self_frostfire_positive_unit_fraction, 2 / 5);
-assert.equal(projectedFiveVFiveFeatures.self_frostfire_ratio_known_fraction, 2 / 5);
-assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_count_mean_norm, 0.1);
-assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_observed_unit_fraction, 2 / 5);
+assert.equal(projectedFiveVFiveFeatures.self_frostfire_positive_unit_fraction_lower_bound, 2 / 5);
+assert.equal(projectedFiveVFiveFeatures.self_frostfire_positive_ratio_observed_unit_fraction_lower_bound, 2 / 5);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_nonempty_count_mean_norm, 0.1);
+assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_nonempty_unit_fraction_lower_bound, 2 / 5);
 assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_stack_mean_norm, 0.1);
 assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_stack_known_fraction, 1 / 2);
 assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_turns_mean_norm, 0.1);
 assert.equal(projectedFiveVFiveFeatures.opponent_public_effect_turns_known_fraction, 1 / 2);
-assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_remaining_over_max_hp_mean_norm, 0.2);
-assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_positive_unit_fraction, 1 / 5);
-assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_ratio_known_fraction, 1 / 5);
+assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_positive_remaining_over_max_hp_mean_norm, 0.2);
+assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_positive_unit_fraction_lower_bound, 1 / 5);
+assert.equal(projectedFiveVFiveFeatures.opponent_frostfire_positive_ratio_observed_unit_fraction_lower_bound, 1 / 5);
 
 assert.equal(features.recent_event_count_norm, 3 / 8);
 assert.equal(features.recent_actor_action_count_norm, 2 / 8);
@@ -512,11 +512,11 @@ const multiTargetFeatures = bundle.featureProvider(
 assert.equal(multiTargetFeatures.recent_opponent_focus_actor_fraction, 2 / 3);
 assert.equal(multiTargetFeatures.recent_opponent_focus_teammate_fraction, 1 / 3);
 assert.equal(multiTargetFeatures.recent_opponent_target_switch_fraction, 1);
-assert.equal(multiTargetFeatures.self_public_effect_observed_unit_fraction, 1);
-assert.equal(multiTargetFeatures.self_public_effect_count_mean_norm, 0.1);
-assert.equal(multiTargetFeatures.self_frostfire_positive_unit_fraction, 1);
-assert.equal(multiTargetFeatures.opponent_public_effect_observed_unit_fraction, 1);
-assert.equal(multiTargetFeatures.opponent_frostfire_positive_unit_fraction, 0);
+assert.equal(multiTargetFeatures.self_public_effect_nonempty_unit_fraction_lower_bound, 1);
+assert.equal(multiTargetFeatures.self_public_effect_nonempty_count_mean_norm, 0.1);
+assert.equal(multiTargetFeatures.self_frostfire_positive_unit_fraction_lower_bound, 1);
+assert.equal(multiTargetFeatures.opponent_public_effect_nonempty_unit_fraction_lower_bound, 1);
+assert.equal(multiTargetFeatures.opponent_frostfire_positive_unit_fraction_lower_bound, 0);
 assert.equal(multiTargetFeatures.recent_opponent_target_switch_known_fraction, 1);
 
 // Unknown actors and targets break adjacency; the metrics report the fraction
@@ -594,29 +594,29 @@ delete missingPublic.units[0].public.frostfireRemaining;
 const missingFeatures = bundle.featureProvider(missingPublic, contextFor(missingPublic));
 assert.equal(missingFeatures.self_shield_fraction, 0);
 assert.equal(missingFeatures.self_shield_known, 0);
-assert.equal(missingFeatures.self_public_effect_observed_unit_fraction, 0,
+assert.equal(missingFeatures.self_public_effect_nonempty_unit_fraction_lower_bound, 0,
   'missing effect projections remain unknown rather than proving no active effects');
 assert.equal(missingFeatures.self_public_effect_stack_known_fraction, 0);
 assert.equal(missingFeatures.self_public_effect_turns_known_fraction, 0);
-assert.equal(missingFeatures.self_frostfire_positive_unit_fraction, 0,
+assert.equal(missingFeatures.self_frostfire_positive_unit_fraction_lower_bound, 0,
   'missing or zero projected Frostfire values do not prove observed absence');
-assert.equal(missingFeatures.self_frostfire_ratio_known_fraction, 0);
+assert.equal(missingFeatures.self_frostfire_positive_ratio_observed_unit_fraction_lower_bound, 0);
 
 const emptyEffectProjection = structuredClone(observation);
 emptyEffectProjection.units[0].public.effects = [];
 const emptyEffectFeatures = bundle.featureProvider(
   emptyEffectProjection, contextFor(emptyEffectProjection)
 );
-assert.equal(emptyEffectFeatures.self_public_effect_observed_unit_fraction, 0,
+assert.equal(emptyEffectFeatures.self_public_effect_nonempty_unit_fraction_lower_bound, 0,
   'an empty projected array is not treated as a verified absence because the legacy projection also maps malformed inputs to empty');
-assert.equal(emptyEffectFeatures.self_public_effect_count_mean_norm, 0);
+assert.equal(emptyEffectFeatures.self_public_effect_nonempty_count_mean_norm, 0);
 
 const detailMissingEffect = structuredClone(observation);
 detailMissingEffect.units[0].public.effects = ['poison'];
 const detailMissingFeatures = bundle.featureProvider(
   detailMissingEffect, contextFor(detailMissingEffect)
 );
-assert.equal(detailMissingFeatures.self_public_effect_count_mean_norm, 0.1);
+assert.equal(detailMissingFeatures.self_public_effect_nonempty_count_mean_norm, 0.1);
 assert.equal(detailMissingFeatures.self_public_effect_stack_mean_norm, 0);
 assert.equal(detailMissingFeatures.self_public_effect_stack_known_fraction, 0);
 assert.equal(detailMissingFeatures.self_public_effect_turns_known_fraction, 0);
