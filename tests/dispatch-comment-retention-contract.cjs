@@ -34,7 +34,7 @@ const comments = [
   { id: 2, user: { login: 'worker-a' }, created_at: '2026-12-01T00:00:00.000Z', body: 'latest from a' },
   { id: 3, user: { login: 'worker-b' }, created_at: '2026-10-02T00:00:00.000Z', body: 'older from b' },
   { id: 4, user: { login: 'worker-b' }, created_at: '2026-12-12T01:00:00.000Z', body: 'recent from b' },
-  { id: 5, user: { login: 'worker-c' }, created_at: '2026-09-01T00:00:00.000Z', body: '<!-- veyra-dispatch-keep --> durable decision' },
+  { id: 5, user: { login: 'worker-c' }, created_at: '2026-09-01T00:00:00.000Z', body: '<!-- veyra-current-state -->\\n<!-- veyra-dispatch-keep --> durable decision' },
   { id: 6, user: null, created_at: '2026-09-02T00:00:00.000Z', body: 'unknown author' },
   { id: 7, user: { login: 'worker-a' }, created_at: '2026-10-03T00:00:00.000Z', body: 'second newest from a' },
   { id: 8, user: { login: 'worker-a' }, created_at: '2026-08-01T00:00:00.000Z', body: 'old comment linked from issue body' },
@@ -109,8 +109,19 @@ assert.ok(taskThreadRetention.deleteCandidates.some(row => row.id === 100),
 const dispatchRetention = retention.selectRetentionSet(markedTaskHistory, {
   keepLatest: 6, keepPerAuthor: 2, pinMarkers: retention.PIN_MARKERS
 });
-assert.ok(dispatchRetention.keep.has(100),
-  'the marked #492 dispatch snapshot remains eligible for explicit preservation');
+assert.ok(dispatchRetention.deleteCandidates.some(row => row.id === 100),
+  'a legacy keep-only marker does not pin a #492 comment');
+const canonicalDispatchHistory = markedTaskHistory.map(row => ({
+  ...row,
+  body: row.id === 100
+    ? '<!-- veyra-current-state -->\\n<!-- veyra-dispatch-keep --> canonical snapshot'
+    : row.body
+}));
+const canonicalDispatchRetention = retention.selectRetentionSet(canonicalDispatchHistory, {
+  keepLatest: 6, keepPerAuthor: 2, pinMarkers: retention.PIN_MARKERS
+});
+assert.ok(canonicalDispatchRetention.keep.has(100),
+  'only the canonical #492 snapshot carrying both markers is pinned');
 
 // Contributor fairness is bounded by the hard global 6 even when five authors
 // each have two recent comments.
@@ -153,6 +164,10 @@ assert.doesNotMatch(workflow, /push:|pull_request:/,
   'ordinary code pushes and PRs never trigger destructive comment cleanup');
 assert.ok(source.includes('pinMarkers: issueNumber === 492 ? PIN_MARKERS : []'),
   'only the maintained dispatch snapshot is marker-pinned');
+assert.deepEqual(retention.PIN_MARKERS, ['<!-- veyra-current-state -->', '<!-- veyra-dispatch-keep -->'],
+  'the actual #492 current-state and dispatch markers are required');
+assert.ok(source.includes('pinMarkers.length > 0 && pinMarkers.every(marker => String(row.body || \'\').includes(marker))'),
+  'the canonical snapshot must carry both markers; a legacy marker alone is insufficient');
 assert.ok(source.includes("const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber"),
   'comment pagination is restricted to the fixed active-thread allowlist');
 assert.ok(source.includes("'/repos/' + REPOSITORY + '/issues/' + issueNumber"),
