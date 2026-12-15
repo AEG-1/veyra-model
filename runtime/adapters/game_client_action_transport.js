@@ -1846,10 +1846,38 @@ async function runGameClientEngineTurn({
     actionResolvers: effectiveActionResolvers
   });
   objectAt(decision, 'strategicDecision');
+  if (decision.selectionStatus === 'abstain_unresolved_action_outcomes') {
+    if (decision.chosenAction != null || !Array.isArray(decision.selectionBlockers)
+        || decision.selectionBlockers.length === 0) {
+      fail('GAME_CLIENT_ENGINE_DECISION_CHOSEN_ACTION_MISSING',
+        'a Heal outcome abstention requires a null choice and explicit unresolved action blockers');
+    }
+    // The current-viewer candidate set is complete, but the effect outcome is
+    // not. Preserve that receipt and return before hypothesis analysis,
+    // fingerprinting or any transport submission path.
+    return {
+      status: 'shadow_only',
+      matchId: matchIdentity.matchIdString,
+      matchIdentity,
+      turnNo: turn.turnNo,
+      actorId,
+      actorBattleKey,
+      legalActionCount: legalActions.length,
+      candidateSetCoverage,
+      legalActionDecisionKey: nativeDecisionMetadata.decisionKey ?? null,
+      selectionStatus: decision.selectionStatus,
+      chosenAction: null,
+      submission: {
+        status: 'disabled',
+        code: PRODUCTION_SUBMISSION_RELEASE_LOCK.code,
+        requestSent: false,
+        releaseLock: PRODUCTION_SUBMISSION_RELEASE_LOCK
+      },
+      decision
+    };
+  }
   const explicitDecisionAbstention = decision.chosenAction == null
-    && (decision.selectionStatus === 'abstained_unresolved_proc_outcomes'
-      || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
-        && Array.isArray(decision.selectionBlockers) && decision.selectionBlockers.length > 0));
+    && decision.selectionStatus === 'abstained_unresolved_proc_outcomes';
   let chosen = explicitDecisionAbstention
     ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
   let liveHypothesisAnalysisStatus = { status: 'not_configured' };
