@@ -1983,6 +1983,32 @@ async function main() {
   assert.equal(normalizedMismatchedMe.decision.canSubmitServerRequest, false);
   assert.equal(normalizedMismatchedMe.decision.requestBlockReason, 'account_identity_mismatch');
   assert.match(normalizedMismatchedMe.decision.requestBlockMessage, /does not match the page account/);
+  // R244 must preserve identity types at both edges of the same-response
+  // viewer binding. The existing string/string fixture above is the textual
+  // positive control; verify the JSON-number pair and mixed-type rejection.
+  const numericIdentityPayload = battlePayload();
+  numericIdentityPayload.me.user_id = 4401;
+  numericIdentityPayload.turn.user_id = 4401;
+  numericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
+  const normalizeNumericIdentityState = payload =>
+    gameClientState.normalizeGameClientBattleState(payload, { ...actorOptions, pageUserId: 4401 });
+  const normalizedNumericIdentity = normalizeNumericIdentityState(numericIdentityPayload);
+  assert.equal(normalizedNumericIdentity.decision.meUserIdMatchesPageUserId, true);
+  assert.equal(normalizedNumericIdentity.decision.isViewerTurn, true);
+  assert.equal(normalizedNumericIdentity.decision.canSubmitServerRequest, true);
+
+  const mixedTypeMeIdentityPayload = structuredClone(numericIdentityPayload);
+  mixedTypeMeIdentityPayload.me.user_id = '4401';
+  const normalizedMixedTypeMeIdentity = normalizeNumericIdentityState(mixedTypeMeIdentityPayload);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true,
+    'the numeric turn owner still exactly matches the numeric page identity');
+  assert.equal(normalizedMixedTypeMeIdentity.me.userId, '4401',
+    'the normalized string ID remains available for non-authoritative metadata');
+  assert.equal(normalizedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
+    'a text-identical string me.user_id must not bind to a numeric page identity');
+  assert.equal(normalizedMixedTypeMeIdentity.decision.isViewerTurn, false);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
+  assert.equal(normalizedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
   for (const [parent, field] of [
     ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
   ]) {

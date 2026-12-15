@@ -1114,7 +1114,10 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   // R245 also requires the same response's `me.user_id` to identify the
   // page-injected account. Do not let a matching turn owner promote a
   // contradictory `me` identity into a submit-eligible normalized decision.
-  const meUserIdMatchesPageUserId = meUserId === String(pageUserId);
+  // Keep the normalized ID for model metadata, but authenticate the current
+  // viewer using the captured source value and the page pin with strict type
+  // equality. A text-identical string/number pair is not one account binding.
+  const meUserIdMatchesPageUserId = meSource.user_id === pageUserId;
   const isViewerTurn = meSource.in_match === true
     && meUserIdMatchesPageUserId
     && turnSource.user_id === pageUserId
