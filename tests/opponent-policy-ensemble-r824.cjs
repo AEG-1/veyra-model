@@ -123,9 +123,13 @@ assert.equal(r376LegacyDescriptor.createPolicy().selectAction(r380Input), 'candi
 const r380BadHealthInput = structuredClone(r380Input);
 const r380Recipient = r380BadHealthInput.observation.units.find(unit => unit.ref === 'self:2');
 delete r380Recipient.public.hp;
-assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHealthInput),
+const r380RejectedPolicy = r380Descriptor.createPolicy();
+const r380StateBeforeRejectedDecision = r380RejectedPolicy.snapshotState();
+assert.throws(() => r380RejectedPolicy.selectAction(r380BadHealthInput),
   error => error?.code === 'R380_SUPPORT_TARGET_OBSERVATION_INVALID',
   'R380 must fail closed when a legal Heal target lacks public HP/maxHP inputs');
+assert.deepEqual(r380RejectedPolicy.snapshotState(), r380StateBeforeRejectedDecision,
+  'a rejected R380 support decision must not advance the stateful R376 rotation');
 const r380BadHandleInput = structuredClone(r380Input);
 r380BadHandleInput.candidates[1].handle = 'candidate:0';
 assert.throws(() => r380Descriptor.createPolicy().selectAction(r380BadHandleInput),
