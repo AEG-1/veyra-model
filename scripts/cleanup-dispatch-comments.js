@@ -119,7 +119,7 @@ function selectRetentionSet(comments, {
   const validTimestamp = row => Number.isFinite(Date.parse(row.created_at));
   for (const row of ordered) {
     if (!validAuthor(row) || !validTimestamp(row)
-        || pinMarkers.some(marker => String(row.body || '').includes(marker))) {
+        || (pinMarkers.length > 0 && pinMarkers.every(marker => String(row.body || '').includes(marker)))) {
       protectedIds.add(row.id);
     }
   }
