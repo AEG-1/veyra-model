@@ -590,8 +590,8 @@ function runStrategicMoveConsumerProbe(name, dimensions, repetitions) {
     assert.equal(result.summary.candidateOutcomeCount, fixture.workload.candidateOutcomeCount);
     assert.equal(result.summary.worldInventoryComplete, false);
     assert.equal(result.summary.probabilitiesAssigned, false);
-    assert.equal(result.summary.continuationWpr.status, 'not_requested');
-    assert.equal(result.summary.continuationWpr.evaluatorInvoked, false);
+    assert.equal(result.summary.candidateContinuationWpr.status, 'not_requested');
+    assert.equal(result.summary.candidateContinuationWpr.evaluatorInvoked, false);
     assert.equal(result.summary.recommendation.liveSubmissionAuthorized, false);
     assert.equal(result.summary.recommendation.status, 'conditional_robust_candidate_over_enumerated_cells');
     assert.equal(result.chosenCandidateHandle, 'candidate:0');
@@ -692,4 +692,4 @@ runStrategicMoveConsumerProbe('synthetic-stress-consumer-grid', {
   candidateCount: 128, worldCount: 32, policyCount: 8, horizonPlies: 8
 }, 15);
 
-process.stdout.write('R558 Strategic Move runtime-consumer scale probe passed; all timing is synthetic diagnostic evidence only.\\n');
+process.stdout.write('R558 Strategic Move runtime-consumer scale probe passed; all timing is synthetic diagnostic evidence only.\n');
