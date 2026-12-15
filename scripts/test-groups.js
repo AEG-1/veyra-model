@@ -10,6 +10,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/cost-resource-formula-support.cjs',
     'tests/engine-resource-transition-own-data-contract.cjs',
     'tests/native-turn-counter-own-data-contract.cjs',
+    'tests/native-turn-support-shield-transaction-contract.cjs',
     'tests/bleed-counter-own-data-contract.cjs',
     'tests/burn-counter-own-data-contract.cjs',
     'tests/miracle-thread-owner-turn-counter-contract.cjs',
