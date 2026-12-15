@@ -152,6 +152,11 @@ function testBootstrapFailureVisibility() {
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL,
       URLSearchParams,
+      performance: { now: () => 1000 },
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
       fetch: () => { requests += 1; throw new Error('unexpected bootstrap network request'); }
     });
     context.VEYRA_DECISION_KERNEL_R508 = kernel;
