@@ -1924,7 +1924,6 @@ function historicalManifestLoadoutKnownnessForDigest(evidence) {
       sourcePath: item.sourcePath
     }])),
     currentRosterComparison: evidence.currentRosterComparison ? {
-      revision: evidence.currentRosterComparison.revision,
       decisionEligible: evidence.currentRosterComparison.decisionEligible,
       loadoutChangeConclusion: evidence.currentRosterComparison.loadoutChangeConclusion,
       fields: Object.fromEntries(Object.entries(evidence.currentRosterComparison.fields || {})
@@ -4153,7 +4152,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               currentLoadoutRevisionKnownness: opponent.latentBuildState.currentLoadoutRevision.knownness,
               currentDimensions: privateDimensionKnownness(opponent.latentBuildState.currentDimensions),
               hypotheses: opponent.latentBuildState.hypotheses.map(hypothesis => ({
-                id: hypothesis.id,
+                schema: hypothesis.schema,
                 evidenceClass: hypothesis.evidenceClass,
                 temporalScope: hypothesis.temporalScope,
                 decisionEligible: hypothesis.decisionEligible,

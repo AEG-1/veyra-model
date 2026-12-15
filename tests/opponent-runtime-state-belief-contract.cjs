@@ -2019,6 +2019,25 @@ function makeHistoricalManifestLedger({
   assert.equal(changedStatWorld.knownnessSha256, sameStatWorld.knownnessSha256,
     'numeric value changes update world identity but not value-independent knownness');
 
+  const changedHistoricalLedger = makeHistoricalManifestLedger({
+    firstEnemy: {
+      attack: { base: 130, equipment: 24, pet: 0 },
+      defense: { base: 90, equipment: 12, pet: 6 },
+      criticalChance: 0.25
+    }
+  });
+  const changedHistoricalBelief = makeBelief(source, {
+    historicalManifestLoadoutLedger: changedHistoricalLedger
+  });
+  const changedHistoricalWorld = changedHistoricalBelief.worlds.find(world =>
+    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
+      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
+  assert.ok(changedHistoricalWorld);
+  assert.notEqual(changedHistoricalWorld.worldStateSha256, historicalWorld.worldStateSha256,
+    'a historical numeric value change must alter exact world identity');
+  assert.equal(changedHistoricalWorld.knownnessSha256, historicalWorld.knownnessSha256,
+    'historical numeric value changes must not alter value-independent knownness when field states are unchanged');
+
   const historicalWorld = belief.worlds.find(world =>
     world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
@@ -2038,6 +2057,7 @@ function makeHistoricalManifestLedger({
   assert.equal(Object.hasOwn(worldKnownness.latentBuildState, 'revision'), false);
   assert.equal(worldKnownness.latentBuildState.currentLoadoutRevisionKnownness,
     'not_exposed_in_current_source_contract');
+  assert.equal(Object.hasOwn(worldKnownness.latentBuildState.hypotheses[0], 'id'), false);
   assert.equal(worldKnownness.latentBuildState.hypotheses[0].dimensions
     .find(row => row.path === 'pet.combatContribution').fields.petAttackBase,
   'historical_numeric_zero');
