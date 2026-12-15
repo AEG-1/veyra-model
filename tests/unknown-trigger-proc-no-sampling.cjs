@@ -162,6 +162,7 @@ for (const accessorField of ['effect', 'chance']) {
     assert.equal(draws, 0, field + ' accessor rejection must precede deterministic preview RNG draws');
     assert.deepEqual([attacker, defender], before,
       field + ' accessor rejection must precede all deterministic preview mutation');
+  }
 
   // Exercise the same boundary through the public one-ply decision consumer.
   // normalizeAction must preserve the proc reference until the preview's
