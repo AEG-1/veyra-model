@@ -1899,7 +1899,10 @@ for (const [label, mutate, expectedReason] of [
   const result = nativeActionTransition(fixture.roster, fixture.action, {
     rng: new RandomStream(7002), eventKey: 'native-mechanic-valid-control'
   });
-  assert.equal(result.status, 'resolved');
+  assert.ok(result && Array.isArray(result.afterState),
+    'the Native transition returns its documented detached afterState result');
+  assert.ok(Array.isArray(result.events));
+  assert.ok(Array.isArray(result.uncertainty));
   assert.equal(fixture.roster[0].tokens, 10,
     'the transition operates on a detached roster, preserving caller state');
   assert.equal(result.afterState.find(unit => unit.id === fixture.roster[0].id).tokens, 9,
