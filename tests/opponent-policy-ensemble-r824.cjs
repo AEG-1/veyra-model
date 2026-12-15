@@ -219,6 +219,96 @@ assert.throws(() => r381Descriptor.createPolicy().selectAction(r381MismatchedCos
     && error.canonicalCost === r381JudgmentCost,
   'R381 must independently verify projected candidate cost against the canonical skill book');
 
+// R382 is a distinct status-aware target hypothesis. It consumes only
+// public stun counters from current actor-observable targets already present
+// in the selected skill's legal candidate set; no target or stun state is inferred.
+function makeR382Input({ targetRows = null } = {}) {
+  const targets = targetRows || [
+    { id: 'r382-low', position: 1, hp: 25, maxHP: 100, stunTurns: 0 },
+    { id: 'r382-stunned', position: 2, hp: 100, maxHP: 100, stunTurns: 3 },
+    { id: 'r382-unknown', position: 3, hp: 65, maxHP: 100 }
+  ];
+  const roster = [
+    { id: 'r382-owner', side: 'enemy', position: 1, hp: 100, maxHP: 100, alive: true },
+    ...targets.map(row => ({
+      ...row,
+      side: 'ally',
+      class: 'Paladin',
+      role: 'Warrior',
+      alive: true
+    }))
+  ];
+  const legalActions = targets.map(row => ({
+    actorId: 'r382-owner',
+    skill: 'Judgment Bash',
+    kind: 'atk',
+    targetId: row.id
+  }));
+  return StrategicObservation.buildActorObservableSelectorInput({
+    roster,
+    actorId: 'r382-owner',
+    legalActions,
+    perspectiveSide: 'enemy',
+    ply: 1
+  });
+}
+const r382Input = makeR382Input();
+const r382FocusDescriptor = Ensemble.createR382StunFocusPolicyDescriptor({
+  id: 'r824-r382-public-stun-focus',
+  seed: 38201,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_cleric' }
+});
+const r382BaselineDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-stun-unaware-target-control',
+  version: 'r376-stun-unaware-target-control-v1',
+  seed: 38201,
+  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_cleric' }
+});
+assert.equal(r382FocusDescriptor.version, 'r382-stun-focus-v1');
+assert.equal(r382FocusDescriptor.createPolicy().describe().targetStatusField,
+  'actor_observable_public.stunTurns');
+assert.equal(r382BaselineDescriptor.createPolicy().selectAction(r382Input), 'candidate:0',
+  'the R376 control must keep its lowest-slot target when no role-specific candidate exists');
+assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382Input), 'candidate:1',
+  'R382 must prefer the currently stunned target even when another legal target has lower HP and slot');
+const r382NoLegalStunInput = makeR382Input({
+  targetRows: [
+    { id: 'r382-low', position: 1, hp: 25, maxHP: 100, stunTurns: 0 },
+    { id: 'r382-unknown', position: 3, hp: 65, maxHP: 100 }
+  ]
+});
+assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382NoLegalStunInput), 'candidate:0',
+  'R382 must not synthesize or select a stunned target absent from the current legal candidate set');
+const r382UnknownStatusInput = makeR382Input({
+  targetRows: [
+    { id: 'r382-zero', position: 1, hp: 25, maxHP: 100, stunTurns: 0 },
+    { id: 'r382-null', position: 2, hp: 100, maxHP: 100, stunTurns: null },
+    { id: 'r382-negative', position: 3, hp: 65, maxHP: 100, stunTurns: -1 }
+  ]
+});
+assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382UnknownStatusInput), 'candidate:0',
+  'zero is a known inactive counter; null and malformed counters do not count as active stun');
+const r382AccessorInput = structuredClone(r382Input);
+const r382AccessorTarget = r382AccessorInput.observation.units.find(unit => unit.ref === 'opponent:2');
+let r382AccessorGetterCalls = 0;
+Object.defineProperty(r382AccessorTarget.public, 'stunTurns', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    r382AccessorGetterCalls += 1;
+    return 3;
+  }
+});
+assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382AccessorInput), 'candidate:0',
+  'an accessor-backed stun counter must remain unknown and must not override the configured target rule');
+assert.equal(r382AccessorGetterCalls, 0,
+  'R382 must inspect the own data descriptor without invoking an accessor-backed stun getter');
+assert.throws(() => Ensemble.createR382StunFocusPolicyDescriptor({
+  id: 'r824-r382-invalid-override',
+  configuration: { stunAwareTargetPreference: false }
+}), error => error?.code === 'R382_STUN_FOCUS_CONFIGURATION_INVALID',
+'R382 must not permit callers to disable its version-pinned target rule');
+
 // Re-evaluate from the next public roster after a native Heal. The first
 // recipient starts lowest, receives the maintained Heal rate, and must lose
 // priority to the now-more-injured ally on the next Heal decision.

@@ -680,6 +680,77 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
   return Object.freeze({ id, version, configSha256, createPolicy });
 }
 
+const R382_STUN_FOCUS_POLICY_VERSION = 'r382-stun-focus-v1';
+
+function createR382StunFocusPolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R382 descriptor options must be an object');
+  const allowedKeys = new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']);
+  if (Object.keys(options).some(key => !allowedKeys.has(key))) {
+    throw new TypeError('R382 descriptor contains unsupported options');
+  }
+  const id = requiredText(options.id, 'R382 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R382 descriptor id must be a short stable identifier');
+  }
+  const profiles = options.profiles ?? {};
+  const defaultProfile = options.defaultProfile ?? {
+    rotationSlots: ['Slash'],
+    targetType: 'st_low'
+  };
+  const configuration = options.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R382 profiles, defaultProfile and configuration must be objects');
+  }
+  if (configuration.stunAwareTargetPreference != null
+      && configuration.stunAwareTargetPreference !== true) {
+    const error = new TypeError('R382 fixes stunAwareTargetPreference to true');
+    error.code = 'R382_STUN_FOCUS_CONFIGURATION_INVALID';
+    throw error;
+  }
+  const frozenOptions = {
+    id,
+    version: R382_STUN_FOCUS_POLICY_VERSION,
+    seed: options.seed ?? 38201,
+    profiles: clone(profiles),
+    defaultProfile: clone(defaultProfile),
+    configuration: {
+      ...clone(configuration),
+      stunAwareTargetPreference: true
+    }
+  };
+  const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
+  const createPolicy = () => {
+    const base = baseDescriptor.createPolicy();
+    return Object.freeze({
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      selectAction(input) {
+        return base.selectAction(input);
+      },
+      snapshotState: () => base.snapshotState(),
+      restoreState: snapshot => base.restoreState(snapshot),
+      describe: () => ({
+        ...base.describe(),
+        policyFamily: 'r382_public_stun_focus',
+        targetRule: 'prefer_known_active_stun_then_apply_configured_r376_target_type',
+        targetStatusField: 'actor_observable_public.stunTurns',
+        unknownStatus: 'not_treated_as_zero_or_active',
+        targetDomain: 'current_engine_projected_legal_attack_candidates_only',
+        worldProbabilitiesAssigned: false,
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      })
+    });
+  };
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
+  });
+}
+
 const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
 const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v5';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
@@ -2937,6 +3008,7 @@ module.exports = Object.freeze({
   createR376OpponentPolicyDescriptor,
   createR380SupportTriagePolicyDescriptor,
   createR381TokenConservationPolicyDescriptor,
+  createR382StunFocusPolicyDescriptor,
   createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,

@@ -390,6 +390,21 @@ function getUnitSlot(ref) {
 function roleForUnit(unit) {
   return String(unit.public?.role || ROLE_BY_CLASS[unit.public?.class] || unit.public?.class || '');
 }
+function observedStunTurns(unit) {
+  try {
+    const publicDescriptor = Object.getOwnPropertyDescriptor(unit, 'public');
+    if (!publicDescriptor || !Object.hasOwn(publicDescriptor, 'value')
+        || !isRecord(publicDescriptor.value)) return { stunTurnsKnown: false };
+    const stunDescriptor = Object.getOwnPropertyDescriptor(publicDescriptor.value, 'stunTurns');
+    if (!stunDescriptor || !Object.hasOwn(stunDescriptor, 'value')
+        || !Number.isSafeInteger(stunDescriptor.value) || stunDescriptor.value < 0) {
+      return { stunTurnsKnown: false };
+    }
+    return { stunTurnsKnown: true, stunTurns: stunDescriptor.value };
+  } catch (_reflectionError) {
+    return { stunTurnsKnown: false };
+  }
+}
 function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   const observation = input.observation;
   const byRef = new Map(observation.units.map(unit => [unit.ref, unit]));
@@ -399,8 +414,14 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
   for (const row of legal) {
     const unit = byRef.get(row.target);
     if (unit.side !== 'opponent' || unit.public.alive === false || !(Number(unit.public.hp) > 0)) continue;
-    unique.set(row.target, { key: row.target, hp: Number(unit.public.hp), hpMax: Number(unit.public.maxHP),
-      slot: getUnitSlot(row.target), role: roleForUnit(unit) });
+    unique.set(row.target, {
+      key: row.target,
+      hp: Number(unit.public.hp),
+      hpMax: Number(unit.public.maxHP),
+      slot: getUnitSlot(row.target),
+      role: roleForUnit(unit),
+      ...observedStunTurns(unit)
+    });
   }
   let candidates = [...unique.values()];
   // Captured Taunt behavior is represented as a caster-owned aura. When an
@@ -412,6 +433,13 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
     const tauntCandidates = candidates.filter(row =>
       Number(byRef.get(row.key)?.public?.tauntTurnsRemaining || 0) > 0);
     if (tauntCandidates.length) candidates = tauntCandidates;
+  }
+  // R382 is an explicit simulator-assumption preference over the same current
+  // legal target set. Unknown/malformed stun counters never count as active.
+  if (configuration.stunAwareTargetPreference === true) {
+    const stunnedCandidates = candidates.filter(row =>
+      row.stunTurnsKnown === true && row.stunTurns > 0);
+    if (stunnedCandidates.length) candidates = stunnedCandidates;
   }
   // Historical v2.9.0 client-side 5v5 hypothesis only. This is a policy
   // preference filter over the supplied legal candidates, never a legality
@@ -506,9 +534,13 @@ function applyTargetPreference(profile, input, selected, configuration = {}, pol
   const actorRngSeed = Number.parseInt(sha256(`${policySeed}|${input.ply}|${actorRef}|${profile.targetType || 'prior'}`).slice(0, 8), 16);
   const actorRng = makeRng(actorRngSeed);
   if (!profile.targetType) profile.targetType = sampleTargetType(profile.targetPosterior, actorRng);
+  const previousTarget = configuration.stunAwareTargetPreference === true
+    && profile.targetLast != null
+    && !candidates.some(row => row.key === profile.targetLast)
+    ? null : profile.targetLast;
   const target = chooseTargetFromCandidates(candidates, {
     type: profile.targetType,
-    previousTarget: profile.targetLast,
+    previousTarget,
     rng: actorRng
   });
   profile.targetLast = target.key;
@@ -609,6 +641,10 @@ function createGameAiBehaviorPolicy({
   if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
     throw new TypeError('profiles, defaultProfile, and configuration must be objects');
   }
+  if (configuration.stunAwareTargetPreference != null
+      && typeof configuration.stunAwareTargetPreference !== 'boolean') {
+    throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
+  }
   const normalizedProfiles = {};
   for (const [key, value] of Object.entries(profiles)) normalizedProfiles[key] = makeActorProfile(value);
   const normalizedDefault = makeActorProfile(defaultProfile);
@@ -691,6 +727,9 @@ function createGameAiBehaviorPolicy({
         tauntTargetPreference: configuration.tauntAwareTargetPreference === false
           ? 'disabled'
           : 'active_taunter_preference_within_current_legal_candidates_only',
+        stunAwareTargetPreference: configuration.stunAwareTargetPreference === true
+          ? 'prefer_known_active_stun_within_current_legal_candidates_only'
+          : 'disabled',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
           : 'disabled_default_not_server_legality',
