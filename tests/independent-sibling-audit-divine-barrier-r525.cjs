@@ -763,6 +763,44 @@ for (const inheritedField of ['reviveShieldAmount', 'reviveShieldTurns']) {
 }
 
 
+
+  
+// Divine Barrier's batch primitive also validates the applier snapshot before
+// deriving recipient clocks or serializing source-owned layer identities.
+{
+  const saint = makeEngineUnit('identity-batch-divine-saint', 'ally', 'Saint');
+  const teammate = makeEngineUnit('identity-batch-divine-teammate', 'ally', 'Paladin');
+  const recipients = [saint, teammate];
+  const before = descriptorRosterSnapshot(recipients);
+  let coercionCalls = 0;
+  const applier = {
+    id: {
+      [Symbol.toPrimitive]() {
+        coercionCalls += 1;
+        teammate.hp = 1;
+        return saint.id;
+      }
+    },
+    side: 'ally',
+    alive: true,
+    hp: 100000,
+    maxHP: 100000,
+    class: 'Saint'
+  };
+  assert.throws(
+    () => api.effects.applyDivineBarrierShieldToRecipients(recipients, 100, {
+      applier, minimumOne: false, zeroDamageBlocked: false
+    }),
+    error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.field === 'applierId'
+      && error.reason === 'invalid_identity',
+    'Divine Barrier batch must reject an object applier identity before coercion'
+  );
+  assert.equal(coercionCalls, 0);
+  assert.deepEqual(descriptorRosterSnapshot(recipients), before,
+    'batch applier identity rejection must leave every recipient unchanged');
+}
+
 // Direct readiness and the direct grant primitive must use the same
  // descriptor-captured snapshot. The Proxy descriptor trap returns the real
  // own data descriptors; an ordinary get of identity or shield fields throws.
