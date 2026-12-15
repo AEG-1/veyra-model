@@ -209,18 +209,31 @@ for (const accessorField of ['effect', 'chance']) {
       policyDraws += 1;
       return policyOriginalNext.call(this);
     };
+    let decision;
     try {
-      assert.throws(() => policy.chooseStrategicMove({
+      decision = policy.chooseStrategicMove({
         state: { combatants: [actor, target] },
         actorId: actor.id,
         legalActions: [action],
         luckSamples: 0,
         randomSeed: 81020
-      }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === field,
-      'one-ply Strategic Move must reject accessor-backed ' + field + ' at preview preflight');
+      });
     } finally {
       NativeRandomStream.prototype.next = policyOriginalNext;
     }
+    assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes',
+      'one-ply Strategic Move must abstain on accessor-backed ' + field);
+    assert.equal(decision.chosenAction, null, field + ' must not produce a chosen action');
+    assert.equal(decision.chosenScore, null, field + ' must not produce a policy score');
+    assert.equal(decision.rankedActions[0].rankingEligible, false,
+      field + ' must be excluded from decision ranking');
+    assert.equal(decision.rankedActions[0].decisionScore, null,
+      field + ' must not receive a candidate score');
+    assert.deepEqual(decision.rankedActions[0].inputValidation, {
+      status: 'rejected',
+      code: 'STRATEGY_PROC_CONFIG_INVALID',
+      field
+    }, field + ' must retain the structured input rejection');
     assert.equal(getterCalls, 0, field + ' getter must not execute in one-ply Strategic Move');
     assert.equal(policyDraws, 0, field + ' rejection must precede one-ply RNG draws');
     assert.deepEqual([actor, target], before,
