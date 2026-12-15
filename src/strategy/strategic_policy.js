@@ -2958,59 +2958,17 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
             );
           }
           if (candidateContinuationWprEvaluator) {
-            try {
-              const forecast = candidateContinuationWprEvaluator({
-                receipt,
-                expectedBindings: expectedContinuationBindings
-              });
-              if (forecast && typeof forecast.then === 'function') {
-                throw new TypeError('candidateContinuationWprEvaluator must be synchronous');
-              }
-              if (forecast === null || typeof forecast !== 'object' || Array.isArray(forecast)) {
-                throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
-              }
-              // The evaluator is caller-injected and shares its execution realm with
-              // the caller. Its returned object is therefore never proof of an
-              // authentic forecast, even when it copies receipt identities or looks
-              // source-backed. Do not expose callback-supplied probabilities or
-              // model/calibration claims as diagnostics until a browser-safe trusted
-              // inference adapter owns both issuance and verification.
-              const forecastIsBound = false;
-              if (!forecastIsBound) {
-                // An arbitrary callback result, clone, or receipt-mismatched
-                // prediction is not an authenticated R419 forecast. Retain only
-                // the rejection disposition and never its caller values.
-                candidateContinuationWprRows.push({
-                  candidateHandle: handle,
-                  worldId,
-                  opponentPolicyIdentity: policy,
-                  status: 'unvalidated_evaluator_output',
-                  reasonCode: 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FORECAST_UNVALIDATED'
-                });
-              } else {
-                candidateContinuationWprRows.push({
-                  candidateHandle: handle,
-                  worldId,
-                  opponentPolicyIdentity: policy,
-                  status: 'calibrated_diagnostic_only_unqualified',
-                  probability: forecast.probability,
-                  rawProbability: forecast.rawProbability,
-                  modelSha256: forecast.modelSha256,
-                  calibrationSha256: forecast.calibrationSha256,
-                  calibrationKind: forecast.calibrationKind,
-                  populationContractSha256: forecast.populationContractSha256
-                });
-              }
-            } catch (error) {
-              if (error?.code !== 'WPR_RUNTIME_CANDIDATE_CONTINUATION_MODEL_UNAVAILABLE') throw error;
-              candidateContinuationWprRows.push({
-                candidateHandle: handle,
-                worldId,
-                opponentPolicyIdentity: policy,
-                status: 'model_unavailable',
-                reasonCode: error.code
-              });
-            }
+            // Do not execute caller-injected evaluator code in the strategy consumer.
+            // It shares the caller's realm and cannot establish forecast authenticity.
+            // A future browser-safe trusted adapter must own both model validation and
+            // capability issuance before any candidate-continuation forecast is read.
+            candidateContinuationWprRows.push({
+              candidateHandle: handle,
+              worldId,
+              opponentPolicyIdentity: policy,
+              status: 'untrusted_evaluator_not_invoked',
+              reasonCode: 'WPR_RUNTIME_CANDIDATE_CONTINUATION_EVALUATOR_NOT_TRUSTED'
+            });
           }
         } else if (outcome.continuationReceiptStatus === 'unavailable') {
           if (outcome.continuationReceipt !== null
@@ -3160,8 +3118,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     const candidateContinuationWpr = candidateContinuationWprEvaluator === null
       ? { status: 'not_requested', evaluatedReceiptCount: 0, decisionInfluenceAuthorized: false }
       : {
-        status: continuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
-          ? 'unvalidated_evaluator_output'
+        status: continuationWprRows.some(row => row.status === 'untrusted_evaluator_not_invoked')
+          ? 'untrusted_evaluator_not_invoked'
           : (completeCalibratedDiagnosticGrid
             ? 'calibrated_diagnostic_only_unqualified'
             : (calibratedDiagnosticRows.length > 0
@@ -3184,8 +3142,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
           } : null,
         decisionInfluenceAuthorized: false,
         modelUnavailableCount: continuationWprRows.filter(row => row.status === 'model_unavailable').length,
-        unvalidatedEvaluatorOutputCount: continuationWprRows.filter(row =>
-          row.status === 'unvalidated_evaluator_output').length,
+        untrustedEvaluatorCallbackCount: continuationWprRows.filter(row =>
+          row.status === 'untrusted_evaluator_not_invoked').length,
         receiptUnavailableCount: continuationWprRows.filter(row => row.status === 'receipt_unavailable').length,
         dispositions: continuationWprRows
       };
@@ -3227,8 +3185,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
       chosenCandidateHandle: uniqueLeader ? first.candidateHandle : null,
       aggregation: 'maximin_utility_then_worst_case_regret_then_worst_case_rank_over_enumerated_cells',
       continuationWprUse: candidateContinuationWprEvaluator === null ? 'not_requested'
-        : (candidateContinuationWprRows.some(row => row.status === 'unvalidated_evaluator_output')
-          ? 'unvalidated_evaluator_output_discarded_no_decision_influence'
+        : (candidateContinuationWprRows.some(row => row.status === 'untrusted_evaluator_not_invoked')
+          ? 'untrusted_evaluator_callback_ignored_no_decision_influence'
           : (candidateContinuationWprRows.some(row => row.status === 'calibrated_diagnostic_only_unqualified')
             ? 'development_calibrated_diagnostic_only_until_independent_wpr_confirmation_qualification'
             : (candidateContinuationWprRows.some(row => row.status === 'model_unavailable')
