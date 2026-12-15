@@ -974,6 +974,50 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   'many narrow records must still respect the aggregate property-count budget');
 }
 
+// Enforce the array-length budget before prototype/key reflection. The
+// over-limit Proxy must expose its own length exactly once and must not get a
+// chance to enumerate an attacker-controlled key list.
+{
+  const fixture = baseRoster();
+  const backing = new Array(10001);
+  let lengthDescriptorReads = 0;
+  let prototypeTrapCalls = 0;
+  let ownKeysTrapCalls = 0;
+  const oversizedTargets = new Proxy(backing, {
+    getOwnPropertyDescriptor(target, key) {
+      if (key === 'length') lengthDescriptorReads += 1;
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    getPrototypeOf(target) {
+      prototypeTrapCalls += 1;
+      return Reflect.getPrototypeOf(target);
+    },
+    ownKeys(target) {
+      ownKeysTrapCalls += 1;
+      return Reflect.ownKeys(target);
+    }
+  });
+  const targetSet = {
+    complete: true,
+    evidence: 'oversized target array length preflight fixture',
+    targets: oversizedTargets,
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: targetSet
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'an over-limit Proxy array must be rejected from its length descriptor before enumeration');
+  assert.equal(lengthDescriptorReads, 1,
+    'the array length descriptor must be inspected exactly once');
+  assert.equal(prototypeTrapCalls, 0,
+    'an over-limit array must be rejected before Proxy getPrototypeOf');
+  assert.equal(ownKeysTrapCalls, 0,
+    'an over-limit array must be rejected before Proxy ownKeys can materialize the key list');
+}
+
 // A revoked root Proxy throws from Array.isArray before descriptors are
 // available. Normalize that reflection failure to the fixed provider contract.
 {
