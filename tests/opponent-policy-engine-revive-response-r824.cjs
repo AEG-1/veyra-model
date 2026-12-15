@@ -1,0 +1,618 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+global.__nativeRequire = require;
+global.nativeRequire = require;
+
+const assert = require('node:assert/strict');
+const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
+const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const skillRules = global.__require('src/core/skill_rules.js');
+
+const DIGEST = value => String(value).repeat(64);
+const ROOT_ID = 'r824-revive-root-paladin';
+const REVIVER_ID = 'r824-revive-opponent-cleric';
+const FALLEN_ID = 'r824-revive-fallen-ally';
+const FIXTURE_EVIDENCE =
+  'TEST-ONLY synthetic R824 native Revive response fixture; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
+
+function makeCombatant({
+  id,
+  side,
+  className,
+  position,
+  hp,
+  maxHP = hp,
+  attackCore,
+  attackEquipment = 0,
+  defenseCore = 5
+}) {
+  const unit = api.effects.makeCombatant({
+    id,
+    side,
+    class: className,
+    position,
+    hp,
+    maxHP,
+    shield: 0,
+    tokens: 100,
+    tokensMax: 100,
+    advancedResourceName: className === 'Cleric' ? 'Grace' : 'Oath',
+    resource: 0,
+    resourceMax: 100,
+    armorPenBuff: 0,
+    critChance: 0,
+    critMultiplier: 1,
+    retaliationCritChance: 0,
+    retaliationCritMultiplier: 1,
+    evadeChance: 0,
+    attackCore,
+    attackEquipment,
+    petAttackContribution: 0,
+    defenseCore,
+    defenseEquipment: 0,
+    petDefenseContribution: 0,
+    petDefenseRaw: 0
+  });
+  unit.position = position;
+  unit.reviveShieldAmount = 0;
+  unit.reviveShieldTurns = 0;
+  return unit;
+}
+
+function makeScenario(scenarioId, reviverAttackEquipment) {
+  const initialState = [];
+  const initiativeOrder = [];
+  for (let position = 1; position <= 5; position += 1) {
+    const allyId = position === 1
+      ? ROOT_ID : 'r824-revive-ally-paladin-' + position;
+    const enemyId = position === 1
+      ? REVIVER_ID : position === 5
+        ? FALLEN_ID : 'r824-revive-enemy-paladin-' + position;
+    const ally = makeCombatant({
+      id: allyId,
+      side: 'ally',
+      className: 'Paladin',
+      position,
+      hp: 100000,
+      attackCore: position === 1 ? 50000 : 30000
+    });
+    const enemy = makeCombatant({
+      id: enemyId,
+      side: 'enemy',
+      className: position === 1 ? 'Cleric' : 'Paladin',
+      position,
+      // Keep the Reviver alive through the restored actor's still-unpassed
+      // slot and the wrap's next root response. The captured trace shows up to
+      // 25k root damage + four 15k ally responses + 25k wrap damage (110k).
+      hp: position === 5 ? 0 : position === 1 ? 140000 : 30000,
+      maxHP: position === 5 ? 1000000 : position === 1 ? 140000 : 100000,
+      attackCore: position === 1 ? 1000 : 1500,
+      attackEquipment: position === 1 ? reviverAttackEquipment : 0
+    });
+    if (position === 5) {
+      enemy.alive = false;
+      enemy.hp = 0;
+      enemy.shield = 0;
+      enemy.reviveShieldAmount = 0;
+      enemy.reviveShieldTurns = 0;
+    }
+    initialState.push(ally, enemy);
+    initiativeOrder.push(allyId, enemyId);
+  }
+
+  return {
+    scenarioId,
+    sourceMatchId: 'synthetic-' + scenarioId,
+    sourceMatchStartedAtMs: 100,
+    sourceMatchFinalAtMs: 3000,
+    scenarioStartedAtMs: 110,
+    randomSeed: 82470 + reviverAttackEquipment,
+    initialActorId: ROOT_ID,
+    initiativeOrder,
+    initialStateCluster: 'r824-opponent-native-revive-response',
+    syntheticOnly: true,
+    initialState
+  };
+}
+
+const scenarios = [
+  makeScenario('r824-revive-response-standard', 0),
+  makeScenario('r824-revive-response-higher-attack-world', 200)
+];
+const declaredSkillsByClass = new Map();
+const declaredNativeSkillsByClass = new Map();
+
+function declaredSkills(className) {
+  if (!declaredSkillsByClass.has(className)) {
+    declaredSkillsByClass.set(className, runner.listCatalogAttackSkills(className));
+  }
+  return declaredSkillsByClass.get(className);
+}
+
+function declaredNativeSkills(className) {
+  if (!declaredNativeSkillsByClass.has(className)) {
+    declaredNativeSkillsByClass.set(className, runner.listCatalogNativeActionSkills(className));
+  }
+  return declaredNativeSkillsByClass.get(className);
+}
+
+assert.ok(declaredSkills('Cleric').includes('Power Slash'));
+assert.ok(declaredSkills('Cleric').includes('Slash'));
+assert.ok(declaredNativeSkills('Cleric').includes('Revive'));
+assert.equal(skillRules.getSkill('Revive').kind, 'revive');
+assert.equal(skillRules.getSkill('Revive').cost, 10);
+
+function makeExcludedUnit(unit, actor) {
+  return {
+    unitId: String(unit.id),
+    reason: String(unit.side) === String(actor.side)
+      ? 'same_side_not_attackable'
+      : 'defeated_target',
+    evidence: FIXTURE_EVIDENCE
+  };
+}
+
+function makeExcludedSkill(skillName) {
+  return {
+    skillName,
+    status: 'excluded',
+    reasonCode: 'r824_revive_fixture_inventory_exclusion',
+    reason: 'This synthetic actor fixture exposes only its declared attack slots.',
+    evidence: FIXTURE_EVIDENCE
+  };
+}
+
+function makeExcludedNativeAction(skillName) {
+  return {
+    skillName,
+    status: 'excluded',
+    reasonCode: 'r824_revive_fixture_native_action_exclusion',
+    reason: 'This synthetic actor fixture does not expose this native support action.',
+    evidence: FIXTURE_EVIDENCE
+  };
+}
+
+function makeTokenTransition(actor, skill) {
+  return {
+    cost: skill.cost,
+    gain: 0,
+    max: actor.tokensMax,
+    costPhase: 'after_action',
+    gainPhase: 'after_action',
+    gainOnlyIfActorAlive: true
+  };
+}
+
+function legalActionsProvider(roster, currentActorId, context = {}) {
+  const actor = roster.find(unit => String(unit.id) === String(currentActorId));
+  if (!actor) throw new Error('R824 native Revive fixture received an unknown actor');
+
+  const eligibleTargetIds = roster
+    .filter(unit => unit.slotVacant !== true
+      && unit.side !== actor.side
+      && unit.alive === true
+      && unit.hp > 0)
+    .map(unit => String(unit.id))
+    .sort();
+  const eligibleSet = new Set(eligibleTargetIds);
+  const excludedUnits = roster
+    .filter(unit => !eligibleSet.has(String(unit.id)))
+    .map(unit => makeExcludedUnit(unit, actor));
+
+  const activeSkills = actor.class === 'Cleric'
+    ? ['Power Slash', 'Slash']
+    : ['Slash'];
+  const declaredSkillNames = declaredSkills(actor.class);
+  const activeSkillSet = new Set(activeSkills);
+  const excludedSkills = declaredSkillNames
+    .filter(skillName => !activeSkillSet.has(skillName))
+    .map(makeExcludedSkill);
+
+  const declaredNativeActionNames = declaredNativeSkills(actor.class);
+  const reviveTargetIds = declaredNativeActionNames.includes('Revive')
+    ? roster
+      .filter(unit => unit.slotVacant !== true
+        && String(unit.side) === String(actor.side)
+        && unit.alive === false
+        && unit.hp === 0
+        && Number(unit.shield) === 0
+        && Number(unit.reviveShieldAmount) === 0
+        && Number(unit.reviveShieldTurns) === 0)
+      .map(unit => String(unit.id))
+      .sort()
+    : [];
+  const nativeActionNames = actor.class === 'Cleric' && reviveTargetIds.length > 0
+    ? ['Revive'] : [];
+  const nativeActionSet = new Set(nativeActionNames);
+  const excludedNativeActions = declaredNativeActionNames
+    .filter(skillName => !nativeActionSet.has(skillName))
+    .map(makeExcludedNativeAction);
+
+  const actions = [];
+  for (const skillName of activeSkills) {
+    const skill = skillRules.getSkill(skillName);
+    for (const targetId of eligibleTargetIds) {
+      const action = {
+        actionId: 'r824-revive-response:' + context.scenarioId + ':'
+          + currentActorId + ':' + skillName + ':' + targetId,
+        actorId: String(currentActorId),
+        skill: skillName,
+        kind: 'atk',
+        targetId,
+        turnBonus: 1
+      };
+      if (skill.cost > 0) {
+        action.tokenTransition = makeTokenTransition(actor, skill);
+        action.tokenTransitionEvidence = FIXTURE_EVIDENCE;
+      }
+      actions.push(action);
+    }
+  }
+
+  for (const targetId of (nativeActionNames.includes('Revive') ? reviveTargetIds : [])) {
+    const skill = skillRules.getSkill('Revive');
+    const action = {
+      actionId: 'r824-revive-response:' + context.scenarioId + ':'
+        + currentActorId + ':Revive:' + targetId,
+      actorId: String(currentActorId),
+      skill: 'Revive',
+      kind: 'revive',
+      targetId,
+      targetIds: [],
+      turnBonus: 1,
+      resourceTransition: null,
+      expiryClock: 'recipient_owner_turn',
+      hpRate: 0.10,
+      shieldRate: 0.10,
+      durationFullTurns: 1,
+      tokenTransition: makeTokenTransition(actor, skill),
+      tokenTransitionEvidence: FIXTURE_EVIDENCE
+    };
+    actions.push(action);
+  }
+
+  return {
+    complete: true,
+    evidence: FIXTURE_EVIDENCE,
+    coverage: {
+      evaluatedUnitIds: roster.map(unit => String(unit.id)),
+      eligibleTargetIds,
+      excludedUnits,
+      declaredSkillNames,
+      skillNames: activeSkills,
+      excludedSkills,
+      unresolvedSkills: [],
+      declaredNativeActionNames,
+      nativeActionNames,
+      excludedNativeActions,
+      unresolvedNativeActions: [],
+      nativeActionTargetCoverage: [],
+      actionSetCompleteness: 'complete',
+      trainingEligible: false,
+      winProbabilityEligible: false,
+      fixtureQualification: 'synthetic_test_only'
+    },
+    actions
+  };
+}
+
+const paladinSupportProbe = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  'r824-revive-enemy-paladin-2',
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_revive_paladin_native_inventory_preflight', ply: 0 }
+);
+assert.ok(paladinSupportProbe.coverage.declaredNativeActionNames.every(name => name !== 'Revive'),
+  'the synthetic Paladin responder inventory must not declare Cleric-only Revive');
+assert.ok(paladinSupportProbe.actions.every(action => action.skill !== 'Revive'),
+  'a defeated same-side ally must not cause a non-Cleric actor to receive an undeclared Revive action');
+
+const rootProvided = legalActionsProvider(
+  structuredClone(scenarios[0].initialState),
+  ROOT_ID,
+  { scenarioId: scenarios[0].scenarioId, phase: 'r824_revive_root_preflight', ply: 0 }
+);
+assert.equal(rootProvided.complete, true);
+assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
+assert.equal(rootProvided.actions.length, 4);
+assert.ok(rootProvided.actions.every(action => action.skill === 'Slash'));
+assert.deepEqual(
+  rootProvided.actions.map(action => String(action.targetId)).sort(),
+  [
+    REVIVER_ID,
+    'r824-revive-enemy-paladin-2',
+    'r824-revive-enemy-paladin-3',
+    'r824-revive-enemy-paladin-4'
+  ].sort()
+);
+const rootCandidates = runner.validateActionSet(
+  scenarios[0].initialState,
+  ROOT_ID,
+  rootProvided
+);
+assert.equal(rootCandidates.length, 4);
+assert.ok(rootCandidates.every(action => action.skill === 'Slash'
+  && action.tokenTransition === undefined));
+
+const decisionPointIdentity = {
+  schema: Ensemble.DECISION_POINT_SCHEMA,
+  actorId: ROOT_ID,
+  side: 'ally',
+  decisionCursor: { turnNo: 1, actionIndex: 0, eventOrder: 0 },
+  rootStateSha256: runner.hashJson(scenarios[0].initialState),
+  candidateSetSha256: runner.hashJson(rootCandidates),
+  candidateCount: rootCandidates.length
+};
+const legalActionProviderIdentity = {
+  id: 'r824-synthetic-native-revive-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-synthetic-native-revive-legal-actions',
+    rootSkill: 'Slash',
+    clericSkills: ['Power Slash', 'Slash'],
+    supportSkill: 'Revive',
+    reviveCost: 10,
+    reviveHpRate: 0.10,
+    reviveShieldRate: 0.10,
+    fixtureEvidence: FIXTURE_EVIDENCE
+  })
+};
+const beliefProviderIdentity = {
+  id: 'r824-synthetic-native-revive-worlds',
+  version: 'v1',
+  configSha256: DIGEST('c'),
+  sourceSha256: DIGEST('d')
+};
+
+const revivePolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-opponent-cleric-revive-response',
+  version: 'r376-native-revive-response-v1',
+  seed: 82471,
+  defaultProfile: {
+    rotationSlots: ['Revive', 'Power Slash'],
+    targetType: 'st_low'
+  }
+});
+const attackPolicy = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-opponent-cleric-attack-response',
+  version: 'r376-native-revive-response-v1',
+  seed: 82472,
+  defaultProfile: {
+    rotationSlots: ['Power Slash'],
+    targetType: 'st_low'
+  }
+});
+assert.notEqual(revivePolicy.configSha256, attackPolicy.configSha256,
+  'the Revive and attack response policies must have distinct immutable identities');
+
+const capturedRuns = [];
+const originalRunCounterfactualActionComparison = runner.runCounterfactualActionComparison;
+let evaluation;
+try {
+  runner.runCounterfactualActionComparison = function captureR824ReviveComparison(args) {
+    const comparison = originalRunCounterfactualActionComparison(args);
+    capturedRuns.push({
+      scenarioId: args.scenarios[0].scenarioId,
+      policyId: args.opponentPolicyId,
+      comparison
+    });
+    return comparison;
+  };
+  evaluation = Ensemble.runOpponentPolicyEnsemble({
+    worlds: scenarios.map((scenario, index) => ({
+      worldId: index === 0
+        ? 'r824-revive-response-world-standard'
+        : 'r824-revive-response-world-higher-attack',
+      scenario,
+      evidenceClass: 'simulator_assumption',
+      evidenceRef: 'fixture://r824-revive-response-world-' + String(index + 1),
+      evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+    })),
+    opponentPolicies: [revivePolicy, attackPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 4,
+    maxCells: 4,
+    maxTotalBranches: 16
+  });
+} finally {
+  runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
+}
+
+assert.deepEqual(evaluation.evaluation.coverage, {
+  expectedCellCount: 4,
+  completedCellCount: 4,
+  missingCellKeys: [],
+  gridComplete: true
+}, 'R824 native Revive cell diagnostics: ' + JSON.stringify(evaluation.diagnostics.cells));
+assert.equal(evaluation.evaluation.worldCells.length, 4);
+assert.equal(capturedRuns.length, 4);
+assert.ok(evaluation.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === 4
+    && cell.candidateOutcomes.every((row, index) =>
+      row.complete === true
+        && row.terminal === true
+        && row.candidateHandle === 'candidate:' + String(index)
+    )
+), 'all world-policy cells must complete the same four verified controlled-actor candidates');
+
+const runsByCell = new Map(capturedRuns.map(run =>
+  [run.scenarioId + '|' + run.policyId, run]
+));
+for (const cell of evaluation.evaluation.worldCells) {
+  const run = runsByCell.get(
+    (cell.worldId.endsWith('standard')
+      ? scenarios[0].scenarioId
+      : scenarios[1].scenarioId) + '|' + cell.opponentPolicyIdentity.id
+  );
+  assert.ok(run, 'every R824 world-policy cell must retain its exact underlying R173 comparison');
+  const comparison = run.comparison;
+  assert.equal(comparison.metadata.syntheticOnly, true);
+  assert.equal(comparison.traces.length, 4);
+  assert.equal(comparison.decisions.length, 1);
+  assert.deepEqual(
+    comparison.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+    rootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+    'the same full controlled-actor root candidate set must be preserved in every world-policy cell'
+  );
+
+  for (const trace of comparison.traces) {
+    const events = trace.events;
+    const rootEvent = events.find(event =>
+      event.type === 'attack_action'
+        && event.actorId === ROOT_ID
+        && event.skill === 'Slash');
+    assert.ok(rootEvent, 'the fixed controlled-actor root candidate must execute through R173');
+    assert.ok(rootCandidates.some(action => String(action.targetId) === rootEvent.targetId),
+      'each forced root branch must use one member of the verified candidate set');
+
+    const reviveEvent = events.find(event =>
+      event.type === 'native_action'
+        && event.actorId === REVIVER_ID
+        && event.skill === 'Revive');
+    const clericAttack = events.find(event =>
+      event.type === 'attack_action'
+        && event.actorId === REVIVER_ID
+        && event.skill === 'Power Slash');
+
+    if (cell.opponentPolicyIdentity.id === revivePolicy.id) {
+      assert.ok(reviveEvent,
+        'the R376 Revive rotation must select the declared native support candidate when a dead same-side target exists');
+      assert.equal(reviveEvent.targetId, FALLEN_ID);
+      assert.equal(reviveEvent.reviveTransition.targetId, FALLEN_ID);
+      assert.equal(reviveEvent.reviveTransition.expiryClock, 'recipient_owner_turn');
+      assert.ok(reviveEvent.reviveTransition.hpAfter > 0);
+      assert.equal(reviveEvent.reviveTransition.hpAfter, Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
+      assert.equal(reviveEvent.reviveTransition.reviveShieldAmount,
+        Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
+      const revivedAfter = reviveEvent.stateAfterSnapshot.find(unit =>
+        String(unit.id) === FALLEN_ID);
+      assert.equal(revivedAfter.alive, true);
+      assert.equal(revivedAfter.hp, reviveEvent.reviveTransition.hpAfter);
+      assert.equal(revivedAfter.reviveShieldAmount, reviveEvent.reviveTransition.reviveShieldAmount);
+      assert.equal(revivedAfter.reviveShieldTurns, 1);
+      assert.ok(reviveEvent.tokenTransition);
+      assert.equal(reviveEvent.tokenTransition.cost, 10);
+      assert.equal(reviveEvent.tokenTransition.afterCost,
+        reviveEvent.tokenTransition.before - 10);
+
+      const nextReviverTurn = events.find((event, index) =>
+        index > events.indexOf(reviveEvent)
+          && event.actorId === REVIVER_ID
+          && ['attack_action', 'native_action'].includes(event.type));
+      const nextReviverTurnTrace = {
+        events: events.map((event, index) => ({
+          index,
+          type: event.type ?? null,
+          actorId: event.actorId ?? null,
+          skill: event.skill ?? null,
+          targetId: event.targetId ?? null,
+          livingBySide: Array.isArray(event.stateAfterSnapshot)
+            ? Object.fromEntries([...new Set(event.stateAfterSnapshot.map(unit => String(unit.side)))].sort()
+              .map(side => [side, event.stateAfterSnapshot
+                .filter(unit => String(unit.side) === side && unit.alive === true && Number(unit.hp) > 0)
+                .map(unit => ({ id: String(unit.id), hp: unit.hp }))]))
+            : null
+        })),
+        terminal: trace.terminal ?? trace.terminalState ?? null,
+        finalAliveBySide: comparison.finalState
+          ? Object.fromEntries([...new Set(comparison.finalState.map(unit => String(unit.side)))].sort()
+            .map(side => [side, comparison.finalState
+              .filter(unit => String(unit.side) === side && unit.alive === true && Number(unit.hp) > 0)
+              .map(unit => ({ id: String(unit.id), hp: unit.hp }))]))
+          : null
+      };
+      assert.ok(nextReviverTurn,
+        'the enemy-side Reviver must receive its next natural turn after the frozen cycle wraps; trace='
+          + JSON.stringify(nextReviverTurnTrace));
+      assert.equal(nextReviverTurn.type, 'attack_action');
+      assert.equal(nextReviverTurn.skill, 'Power Slash',
+        'R376 must advance from the Revive support slot to its next declared attack slot');
+      const responseCost = skillRules.getSkill('Power Slash').cost;
+      assert.ok(responseCost > 0);
+      assert.equal(nextReviverTurn.tokenTransition.cost, responseCost,
+        'the native/attack continuation provider must retain the catalogued positive-cost token ledger');
+      assert.equal(nextReviverTurn.tokenTransition.afterCost,
+        nextReviverTurn.tokenTransition.before - responseCost);
+
+      const revivedActorTurnStart = events.find((event, index) =>
+        index > events.indexOf(reviveEvent)
+          && event.type === 'owner_turn_start'
+          && event.actorId === FALLEN_ID);
+      assert.ok(revivedActorTurnStart,
+        'the restored actor must reach its next unpassed owner-turn slot in the frozen initiative order');
+      const revivedActorAction = events.find((event, index) =>
+        index > events.indexOf(revivedActorTurnStart)
+          && event.type === 'attack_action'
+          && event.actorId === FALLEN_ID);
+      assert.ok(revivedActorAction,
+        'the restored actor must execute an attack at its next unpassed natural initiative slot: '
+          + JSON.stringify(events.map((event, index) => ({
+            index,
+            type: event.type,
+            actorId: event.actorId ?? null,
+            skill: event.skill ?? null,
+            targetId: event.targetId ?? null,
+            fallenHpAfter: event.stateAfterSnapshot?.find(unit => String(unit.id) === FALLEN_ID)?.hp ?? null,
+            fallenAliveAfter: event.stateAfterSnapshot?.find(unit => String(unit.id) === FALLEN_ID)?.alive ?? null
+          })).filter(row => row.actorId === REVIVER_ID || row.actorId === FALLEN_ID || row.type === 'terminal')));
+      assert.ok(events.indexOf(reviveEvent) < events.indexOf(revivedActorTurnStart)
+        && events.indexOf(revivedActorTurnStart) < events.indexOf(revivedActorAction)
+        && events.indexOf(revivedActorAction) < events.indexOf(nextReviverTurn),
+      'the revived actor must take its remaining natural initiative slot before the frozen cycle wraps to the Reviver again');
+    } else {
+      assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
+      assert.ok(clericAttack,
+        'the comparison R376 policy must select its declared Power Slash attack slot');
+      assert.equal(clericAttack.targetId, ROOT_ID);
+      assert.equal(reviveEvent, undefined,
+        'the attack-only rotation must not invoke Revive when its declared slot is Power Slash');
+      const fallenAfterResponse = clericAttack.stateAfterSnapshot.find(unit =>
+        String(unit.id) === FALLEN_ID);
+      assert.equal(fallenAfterResponse.alive, false);
+      assert.equal(fallenAfterResponse.hp, 0);
+    }
+
+      const terminal = events.filter(event => event.type === 'terminal').at(-1);
+      assert.ok(terminal, 'the native Revive response rollout must reconcile a terminal Engine result');
+      assert.equal(terminal.winnerSide, 'ally');
+    }
+ 
+    for (const row of cell.candidateOutcomes) {
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
+    assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(row.continuationReceipt, {
+      rootDecisionPointSha256: runner.hashJson(row.continuationReceipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
+      opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
+      simulatorIdentity: row.continuationReceipt.simulatorIdentity,
+      rolloutConfigurationSha256: row.continuationReceipt.rolloutConfigurationSha256,
+      trajectorySha256: row.continuationReceipt.trajectorySha256,
+      terminalStateSha256: row.continuationReceipt.terminalStateSha256,
+      continuationStateSha256: row.continuationReceipt.continuation.stateSha256,
+      continuationObservationSha256: row.continuationReceipt.continuation.observationSha256,
+      continuationCursor: row.continuationReceipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), row.continuationReceipt);
+  }
+}
+
+const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
+  cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
+);
+assert.equal(receipts.length, 16);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 16);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
+
+console.log(
+  'R824 native Revive response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, the maintained R173 scheduler reaches that restored actor at its still-unpassed natural initiative slot, and the Reviver then continues with Power Slash on its next turn; synthetic-only.'
+);
