@@ -2,6 +2,8 @@
 'use strict';
 
 const { classifySourceFieldState } = __require("runtime/adapters/source_field_state.js");
+const SourceResponseIdentity = __require("runtime/adapters/source_response_identity.js");
+const { sha256Hex } = __require("src/core/sha256.js");
 
 /**
  * Read-only adapter for the battle-state contract consumed by the supplied
@@ -13,16 +15,79 @@ const { classifySourceFieldState } = __require("runtime/adapters/source_field_st
 const SIDES = new Set(['ally', 'enemy']);
 const TARGET_KINDS = new Set(['enemy', 'self', 'ally_alive', 'ally_dead']);
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
+const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
+  'hp', 'hp_max', 'shield', 'tokens', 'tokens_max',
+  'advanced_resource', 'advanced_resource_max',
+  'advanced_resource_name', 'advanced_class_name', 'role'
+]);
+const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns'
+]);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
 // adapter that later supplies a separate Engine roster.
 const R244_NORMALIZED_SOURCE_STATES = new WeakMap();
+const R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES = new WeakMap();
 // Preserve the exact first own-descriptor observation for optional fields that
 // are later projected into the Native Engine roster. This prevents a mutable
 // Proxy descriptor trap from changing the value after its source-state proof
 // has already been recorded.
 const R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS = new WeakMap();
+const R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_STATE_SNAPSHOTS = new WeakMap();
+const R244_ISSUED_STATE_SNAPSHOT_CAPABILITIES = new WeakMap();
+const R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS = new WeakMap();
+const R244_NORMALIZED_CURRENT_VIEWER_BINDINGS = new WeakMap();
+
+function freezeNormalizedSnapshot(value) {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(freezeNormalizedSnapshot));
+  }
+  if (value !== null && typeof value === 'object') {
+    const snapshot = {};
+    for (const key of Object.keys(value)) {
+      Object.defineProperty(snapshot, key, {
+        value: freezeNormalizedSnapshot(value[key]),
+        enumerable: true,
+        configurable: false,
+        writable: false
+      });
+    }
+    return Object.freeze(snapshot);
+  }
+  return value;
+}
+
+function readNormalizedR244SkillInventoryObservation(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.get(normalizedState) || null;
+}
+
+function readNormalizedR244StateSnapshot(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_STATE_SNAPSHOTS.get(normalizedState) || null;
+}
+
+function readIssuedNormalizedR244StateSnapshotCapability(snapshot) {
+  if (snapshot === null || typeof snapshot !== 'object') return null;
+  return R244_ISSUED_STATE_SNAPSHOT_CAPABILITIES.get(snapshot) || null;
+}
+
+
+function readNormalizedR244EffectMemberObservations(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.get(normalizedState) || null;
+}
+
+// This private capability captures the exact R244 turn owner/account gate at
+// normalization time. Callers may transport its opaque owning normalizedState,
+// but cannot manufacture or rewrite its actor identity.
+function readNormalizedR244CurrentViewerBinding(normalizedState) {
+  if (normalizedState === null || typeof normalizedState !== 'object') return null;
+  return R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState) || null;
+}
 
 function readNormalizedR244StatusFieldSnapshot(unit, field) {
   const snapshots = unit && typeof unit === 'object'
@@ -31,7 +96,7 @@ function readNormalizedR244StatusFieldSnapshot(unit, field) {
     ? snapshots[field] : null;
   if (!snapshot) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_STATUS_SNAPSHOT_MISSING',
-      'same-response Revive source field is missing its normalizer-owned snapshot', {
+      'same-response Native status field is missing its normalizer-owned snapshot', {
         field, valueType: 'uninspectable'
       });
   }
@@ -41,6 +106,14 @@ function readNormalizedR244StatusFieldSnapshot(unit, field) {
 function readNormalizedR244SourceFieldState(unit, field) {
   if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
   const states = R244_NORMALIZED_SOURCE_STATES.get(unit);
+  if (!states || !Object.prototype.hasOwnProperty.call(states, field)) return 'uninspectable';
+  const state = states[field];
+  return typeof state === 'string' && state.length ? state : 'uninspectable';
+}
+
+function readNormalizedR244NativeEngineSourceFieldState(unit, field) {
+  if (!unit || typeof unit !== 'object' || typeof field !== 'string') return 'uninspectable';
+  const states = R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.get(unit);
   if (!states || !Object.prototype.hasOwnProperty.call(states, field)) return 'uninspectable';
   const state = states[field];
   return typeof state === 'string' && state.length ? state : 'uninspectable';
@@ -780,22 +853,28 @@ function normalizeClientUnitMap(rawMap, side) {
     ], rowPath);
     const source = snapshot.values;
     const reads = snapshot.reads;
-    // Revive's previous shield amount and recipient-owner-turn clock are
-    // optional same-response observations. Keep them out of the ordinary
-    // roster snapshot so accessor/inherited/malformed optional state is
-    // quarantined to Revive rather than blocking independent sibling actions.
-    const reviveShieldAmountSource = inspectOwnStatusSourceField(raw, 'reviveShieldAmount', rowPath);
-    const reviveShieldTurnsSource = inspectOwnStatusSourceField(raw, 'reviveShieldTurns', rowPath);
+    // Optional status/lifecycle members remain outside the public roster
+    // projection, but every Native status input is captured exactly once here.
+    // The WeakMap sidecar below preserves each descriptor-derived value and
+    // knownness for the Native consumer without a second raw-row read.
+    const nativeStatusSourceFields = Object.fromEntries(
+      NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+        field, inspectOwnStatusSourceField(raw, field, rowPath)
+      ]));
+    const reviveShieldAmountSource = nativeStatusSourceFields.reviveShieldAmount;
+    const reviveShieldTurnsSource = nativeStatusSourceFields.reviveShieldTurns;
     const advancedClassName = clientStateText(
       source.advanced_class_name, rowPath + '.advanced_class_name'
     );
     // role is only the fallback class label. Do not inspect its descriptor
     // when a nonblank advanced_class_name already supplies the consumed class.
     let role = null;
-    if (advancedClassName === null || advancedClassName.trim() === '') {
-      const roleField = readOwnClientStateField(raw, 'role', rowPath + '.role');
-      role = roleField.present
-        ? clientStateText(roleField.value, rowPath + '.role') : null;
+    let roleSourceField = { present: false, value: undefined };
+    const roleConsumed = advancedClassName === null || advancedClassName.trim() === '';
+    if (roleConsumed) {
+      roleSourceField = readOwnClientStateField(raw, 'role', rowPath + '.role');
+      role = roleSourceField.present
+        ? clientStateText(roleSourceField.value, rowPath + '.role') : null;
     }
     const keyPath = rowPath + '.key';
     const key = nonEmpty(clientStateIdentityText(source.key, keyPath), keyPath);
@@ -840,11 +919,34 @@ function normalizeClientUnitMap(rawMap, side) {
     // Preserve source-member types in a private sidecar keyed only by this
     // exact normalizer-created response row. A proxy/adapter cannot synthesize
     // a plausible source map on its separate Engine roster.
+    // Preserve one descriptor-derived source snapshot for every field later
+    // projected into the Native Engine roster. The snapshot values and their
+    // knownness are captured together here; downstream consumers must not
+    // re-read the caller-owned response row after R244 normalization.
+    const nativeSourceValues = Object.assign(Object.create(null), source);
+    if (roleSourceField.present) {
+      Object.defineProperty(nativeSourceValues, 'role', {
+        value: roleSourceField.value, enumerable: true, writable: true, configurable: true
+      });
+    }
+    const nativeEngineSourceFieldStates = Object.create(null);
+    for (const field of NATIVE_ENGINE_SOURCE_FIELDS) {
+      nativeEngineSourceFieldStates[field] = field === 'role' && !roleConsumed
+        ? 'not_consumed'
+        : classifySourceFieldState(nativeSourceValues, field);
+    }
+    nativeEngineSourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
+    Object.freeze(nativeEngineSourceFieldStates);
+
+    // Preserve the stable public R244 source-state contract consumed by
+    // Revive qualification. Native-only fields have a separate opaque
+    // normalizer-owned map so extending the Engine bridge cannot silently
+    // widen R244's public normalized-row projection.
     const sourceFieldStates = Object.create(null);
-    sourceFieldStates.hp = classifySourceFieldState(source, 'hp');
+    sourceFieldStates.hp = classifySourceFieldState(nativeSourceValues, 'hp');
     sourceFieldStates.alive = sourceAliveFlagState(source, 'alive');
-    sourceFieldStates.hp_max = classifySourceFieldState(source, 'hp_max');
-    sourceFieldStates.shield = classifySourceFieldState(source, 'shield');
+    sourceFieldStates.hp_max = classifySourceFieldState(nativeSourceValues, 'hp_max');
+    sourceFieldStates.shield = classifySourceFieldState(nativeSourceValues, 'shield');
     sourceFieldStates.reviveShieldAmount = reviveShieldAmountSource.state;
     sourceFieldStates.reviveShieldTurns = reviveShieldTurnsSource.state;
     Object.freeze(sourceFieldStates);
@@ -883,10 +985,11 @@ function normalizeClientUnitMap(rawMap, side) {
       effectsFieldState
     };
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
-    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze({
-      reviveShieldAmount: Object.freeze({ ...reviveShieldAmountSource }),
-      reviveShieldTurns: Object.freeze({ ...reviveShieldTurnsSource })
-    }));
+    R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
+    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
+      Object.fromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+        field, Object.freeze({ ...nativeStatusSourceFields[field] })
+      ]))));
     units.push(normalizedUnit);
   }
   return units;
@@ -942,7 +1045,8 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
   const meFields = ['user_id', 'in_match', 'alive'];
   if (includeSkillInventory) meFields.push('skills');
   meFields.push('tokens', 'advanced_resource', 'advanced_resource_max', 'advanced_resource_name');
-  const meSource = snapshotOwnClientStateFields(me, meFields, 'me').values;
+  const meSnapshot = snapshotOwnClientStateFields(me, meFields, 'me');
+  const meSource = meSnapshot.values;
   const turnSource = snapshotOwnClientStateFields(turn,
     ['user_id', 'side', 'key'], 'turn').values;
   const viewerSource = snapshotOwnClientStateFields(viewer,
@@ -1139,7 +1243,7 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
     }
   }
 
-  return {
+  const normalizedState = {
     sourceContract: {
       stateEndpoint: 'pvp_battle_state.php',
       actionEndpoint: {
@@ -1241,6 +1345,99 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
         ? readOwnClientStateField(payloadSource.new_logs, 'length', 'new_logs.length').value : null
     }
   };
+
+  const canBindR244Response = normalizedState.decision.canSubmitServerRequest === true
+    && typeof normalizedState.turn.key === 'string'
+    && ['ally', 'enemy'].includes(normalizedState.turn.side)
+    && Number.isSafeInteger(normalizedState.match.matchId)
+    && Number.isSafeInteger(normalizedState.match.turnNo)
+    && Number.isSafeInteger(normalizedState.stream.lastLogId);
+  if (canBindR244Response) {
+    // Exact-response identity is a trust boundary for both public roster
+    // observations and the optional private skill-inventory capability.
+    SourceResponseIdentity.bindNormalizedR244State(normalizedState, payload);
+    const currentTurnRows = normalizedState.teams[normalizedState.turn.side]
+      .filter(unit => unit.key === normalizedState.turn.key);
+    if (currentTurnRows.length === 1) {
+      const currentTurnUnit = currentTurnRows[0];
+      R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.set(normalizedState, Object.freeze({
+        source: 'r244_same_response_turn_binding',
+        currentViewerTurnVerified: true,
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        unitKey: normalizedState.turn.key,
+        side: normalizedState.turn.side,
+        actorId: 'game-client:' + normalizedState.turn.side + ':'
+          + encodeURIComponent(currentTurnUnit.slot)
+      }));
+    }
+    const effectActors = ['ally', 'enemy'].flatMap(side =>
+      normalizedState.teams[side].map(unit => ({
+        actorSide: unit.side,
+        actorSlot: unit.slot,
+        actorUnitKey: unit.key,
+        effectsFieldPresent: unit.effectsFieldPresent,
+        effectsFieldState: unit.effectsFieldState,
+        effects: unit.effects,
+        effectMemberFieldObservations: unit.effectMemberFieldObservations
+      })));
+    R244_NORMALIZED_EFFECT_MEMBER_OBSERVATIONS.set(normalizedState,
+      freezeNormalizedSnapshot({
+        schemaVersion: '1.0.0',
+        source: 'r244_normalized_roster_effect_members',
+        sourceEndpoint: 'pvp_battle_state.php',
+        sourcePath: 'teams.*.players_by_num.*.effects',
+        temporalScope: 'current_same_response_roster_display_only',
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        actors: effectActors
+      }));
+    if (includeSkillInventory === true && meSnapshot.reads.skills?.present === true) {
+      const skillInventoryObservation = Object.freeze({
+        schemaVersion: '1.0.0',
+        source: 'r244_normalized_me_skills',
+        sourceEndpoint: 'pvp_battle_state.php',
+        sourcePath: 'me.skills',
+        temporalScope: 'current_same_response_actor_inventory',
+        matchId: normalizedState.match.matchId,
+        turnNo: normalizedState.match.turnNo,
+        lastLogId: normalizedState.stream.lastLogId,
+        actorUnitKey: normalizedState.turn.key,
+        actorSide: normalizedState.turn.side,
+        pageUserId: normalizedState.me.userId,
+        sourceFieldState: skillInventory.length === 0 ? 'empty_array' : 'nonempty_array',
+        skills: freezeNormalizedSnapshot(skillInventory)
+      });
+      R244_NORMALIZED_SKILL_INVENTORY_OBSERVATIONS.set(normalizedState, skillInventoryObservation);
+      const currentViewerBinding = R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState);
+      if (!currentViewerBinding) {
+        fail('GAME_CLIENT_SKILL_INVENTORY_VIEWER_BINDING_MISSING',
+          'the current-viewer skill inventory cannot be issued without the normalizer-owned actor binding');
+      }
+      SourceResponseIdentity.bindNormalizedR244SkillInventoryObservation(
+        skillInventoryObservation, payload, me, meSource.skills, currentViewerBinding);
+    }
+    const normalizedStateSnapshot = freezeNormalizedSnapshot(normalizedState);
+    for (const side of ['ally', 'enemy']) {
+      const sourceRows = normalizedState.teams[side];
+      const snapshotRows = normalizedStateSnapshot.teams[side];
+      for (let index = 0; index < sourceRows.length; index += 1) {
+        const sourceStates = R244_NORMALIZED_SOURCE_STATES.get(sourceRows[index]);
+        if (sourceStates) R244_NORMALIZED_SOURCE_STATES.set(snapshotRows[index], sourceStates);
+        const statusSnapshots = R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.get(sourceRows[index]);
+        if (statusSnapshots) R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(snapshotRows[index], statusSnapshots);
+      }
+    }
+    const currentViewerBinding = R244_NORMALIZED_CURRENT_VIEWER_BINDINGS.get(normalizedState);
+    R244_NORMALIZED_STATE_SNAPSHOTS.set(normalizedState, normalizedStateSnapshot);
+    R244_ISSUED_STATE_SNAPSHOT_CAPABILITIES.set(normalizedStateSnapshot, Object.freeze({
+      sourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(normalizedState),
+      currentViewerBinding
+    }));
+  }
+  return normalizedState;
 }
 
 /**
@@ -1253,62 +1450,114 @@ function normalizeGameClientBattleState(payload, { myBattleSide, pageUserId, all
  */
 function createGameClientRuntimeSkillInventoryProvider({
   stateContextKey = 'gameClientState',
+  sourceResponseIdentityContextKey = 'gameClientSourceResponseIdentity',
+  skillInventoryObservationContextKey = 'gameClientSkillInventoryObservation',
   actorIdContextKey = 'gameClientActorId',
   actorUserIdContextKey = 'gameClientActorUserId',
   actorBattleKeyContextKey = 'gameClientActorBattleKey',
   sideContextKey = 'gameClientBattleSide',
-  pageUserIdContextKey = 'gameClientPageUserId',
-  allyLayoutContextKey = 'gameClientAllyLayout',
-  enemyLayoutContextKey = 'gameClientEnemyLayout',
-  isSoloBattleContextKey = 'gameClientIsSoloBattle'
+  pageUserIdContextKey = 'gameClientPageUserId'
 } = {}) {
-  for (const [name, key] of Object.entries({ stateContextKey, actorIdContextKey, actorUserIdContextKey, actorBattleKeyContextKey, sideContextKey, pageUserIdContextKey, allyLayoutContextKey, enemyLayoutContextKey, isSoloBattleContextKey })) {
-    if (typeof key !== 'string' || !key.trim()) throw new TypeError(`${name} must be a nonempty context key`);
+  for (const [name, key] of Object.entries({
+    stateContextKey, sourceResponseIdentityContextKey, skillInventoryObservationContextKey,
+    actorIdContextKey, actorUserIdContextKey, actorBattleKeyContextKey,
+    sideContextKey, pageUserIdContextKey
+  })) {
+    if (typeof key !== 'string' || !key.trim()) {
+      throw new TypeError(`${name} must be a nonempty context key`);
+    }
   }
   return function gameClientRuntimeSkillInventoryProvider({ actorId, context = {} }) {
     const payload = context[stateContextKey];
+    const suppliedSourceResponseIdentity = context[sourceResponseIdentityContextKey];
+    const inventoryObservation = context[skillInventoryObservationContextKey];
     const side = context[sideContextKey];
     const pageUserId = context[pageUserIdContextKey];
-    const allyLayout = context[allyLayoutContextKey];
-    const enemyLayout = context[enemyLayoutContextKey];
-    const isSoloBattle = context[isSoloBattleContextKey];
     const mappedActorId = context[actorIdContextKey];
     const mappedUserId = context[actorUserIdContextKey];
     const mappedBattleKey = context[actorBattleKeyContextKey];
+
     if (String(mappedActorId ?? '') !== String(actorId)) {
-      fail('GAME_CLIENT_ACTOR_MAPPING_MISMATCH', 'explicit client actor ID mapping does not match native actorId', {
-        nativeActorId: String(actorId), mappedActorId: mappedActorId == null ? null : String(mappedActorId)
-      });
+      fail('GAME_CLIENT_ACTOR_MAPPING_MISMATCH',
+        'explicit client actor ID mapping does not match native actorId', {
+          nativeActorId: String(actorId),
+          mappedActorId: mappedActorId == null ? null : String(mappedActorId)
+        });
     }
-    const normalized = normalizeGameClientBattleState(payload, { myBattleSide: side, pageUserId, allyLayout, enemyLayout, isSoloBattle });
-    if (String(pageUserId) !== normalized.me.userId) {
-      fail('GAME_CLIENT_PAGE_USER_ID_MISMATCH', 'page-injected USER_ID and me.user_id must identify the same account even though turn.user_id comparison preserves strict JavaScript types', {
-        pageUserId: String(pageUserId), meUserId: normalized.me.userId
-      });
+
+    // This opaque capability was issued by the pre-callback R244 normalizer.
+    // Do not re-normalize payload.me.skills here: the page-owned Engine-input
+    // callback has already had access to that mutable response object.
+    const issued = SourceResponseIdentity.readNormalizedR244SkillInventoryCapability(
+      inventoryObservation);
+    if (!issued
+        || issued.sourceResponseIdentity !== suppliedSourceResponseIdentity
+        || !SourceResponseIdentity.isSameSourceResponseIdentity(payload, suppliedSourceResponseIdentity)
+) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+        'the pre-callback R244 skill inventory capability is missing or mismatched');
     }
-    const skillNames = normalized.me.skills.map(skill => skill.name);
-    if (new Set(skillNames).size !== skillNames.length) {
-      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS', 'duplicate display names cannot be projected into the native name-only inventory contract', { skillNames });
+    const viewerBinding = issued.currentViewerBinding;
+    if (!viewerBinding
+        || viewerBinding.source !== 'r244_same_response_turn_binding'
+        || viewerBinding.currentViewerTurnVerified !== true
+        || String(viewerBinding.matchId) !== String(inventoryObservation.matchId)
+        || viewerBinding.turnNo !== inventoryObservation.turnNo
+        || viewerBinding.lastLogId !== inventoryObservation.lastLogId
+        || viewerBinding.unitKey !== inventoryObservation.actorUnitKey
+        || viewerBinding.side !== inventoryObservation.actorSide
+        || viewerBinding.actorId !== String(actorId)) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_CAPABILITY_INVALID',
+        'the R244 inventory capability does not bind the exact current actor, match, turn and log watermark');
     }
-    if (normalized.decision.isViewerTurn !== true || normalized.me.alive !== true) {
-      fail('GAME_CLIENT_VIEWER_NOT_CURRENT_ALIVE_ACTOR', 'server-returned me.skills can only be bound to the living current account turn owner', {
-        decision: normalized.decision, alive: normalized.me.alive
-      });
+    if (inventoryObservation.schemaVersion !== '1.0.0'
+        || inventoryObservation.source !== 'r244_normalized_me_skills'
+        || inventoryObservation.sourceEndpoint !== 'pvp_battle_state.php'
+        || inventoryObservation.sourcePath !== 'me.skills'
+        || inventoryObservation.temporalScope !== 'current_same_response_actor_inventory'
+        || inventoryObservation.actorSide !== side
+        || inventoryObservation.actorUnitKey !== String(mappedBattleKey ?? '')
+        || String(inventoryObservation.pageUserId) !== String(pageUserId)
+        || String(inventoryObservation.pageUserId) !== String(mappedUserId)
+        || !Array.isArray(inventoryObservation.skills)
+        || !['empty_array', 'nonempty_array'].includes(inventoryObservation.sourceFieldState)
+        || ((inventoryObservation.sourceFieldState === 'empty_array')
+          !== (inventoryObservation.skills.length === 0))) {
+      fail('GAME_CLIENT_SKILL_INVENTORY_CAPABILITY_INVALID',
+        'R244 current-viewer inventory must bind the same normalizer-issued response, actor, side and source state');
     }
-    if (String(mappedUserId ?? '') !== normalized.me.userId) {
-      fail('GAME_CLIENT_USER_MAPPING_MISMATCH', 'explicit client account-user mapping does not match me.user_id', {
-        mappedUserId: mappedUserId == null ? null : String(mappedUserId), meUserId: normalized.me.userId
-      });
+
+    const skillNames = inventoryObservation.skills.map(skill => skill.name);
+    if (skillNames.some(name => typeof name !== 'string' || !name.trim())
+        || new Set(skillNames).size !== skillNames.length) {
+      fail('GAME_CLIENT_SKILL_NAME_MAPPING_AMBIGUOUS',
+        'the normalizer-issued inventory requires unique nonempty skill names');
     }
-    if (String(mappedBattleKey ?? '') !== normalized.turn.key) {
-      fail('GAME_CLIENT_BATTLE_KEY_MAPPING_MISMATCH', 'explicit client battle-key mapping does not match turn.key', {
-        mappedBattleKey: mappedBattleKey == null ? null : String(mappedBattleKey), turnKey: normalized.turn.key
-      });
-    }
+
+    const sourceObservationCore = {
+      schemaVersion: inventoryObservation.schemaVersion,
+      source: inventoryObservation.source,
+      sourceEndpoint: inventoryObservation.sourceEndpoint,
+      sourcePath: inventoryObservation.sourcePath,
+      temporalScope: inventoryObservation.temporalScope,
+      bindingStatus: 'r244_current_page_account_living_turn_owner',
+      matchId: inventoryObservation.matchId,
+      turnNo: inventoryObservation.turnNo,
+      lastLogId: inventoryObservation.lastLogId,
+      actorUnitKey: inventoryObservation.actorUnitKey,
+      actorSide: inventoryObservation.actorSide,
+      sourceFieldState: inventoryObservation.sourceFieldState,
+      skills: inventoryObservation.skills.map((skill, index) => ({ index, ...skill }))
+    };
+    const sourceObservation = freezeNormalizedSnapshot({
+      ...sourceObservationCore,
+      inventoryRevision: sha256Hex(JSON.stringify(sourceObservationCore))
+    });
     return {
       complete: true,
-      evidence: 'server-returned pvp_battle_state.php me.skills for the exact living current account turn owner; current-viewer skill IDs/descriptors are same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
-      skillNames
+      evidence: 'server-returned pvp_battle_state.php me.skills captured by the pre-callback R244 normalizer for the exact living current account turn owner; current-viewer skill IDs/descriptors and source-field states are normalizer-owned same-response observations used for canonical Engine action construction only; this inventory read does not establish an action request or pvp_battle_action.php acceptance',
+      skillNames,
+      sourceObservation
     };
   };
 }
@@ -1339,7 +1588,6 @@ function buildGameClientNativeEngineInput({
       'native Engine roster bridge requires the same-response living current viewer actor');
   }
 
-  const rawTeams = objectAt(payload.teams, 'teams');
   const roster = [];
   const nativeIdToBattleKey = Object.create(null);
   const nativeIdByBattleKey = new Map();
@@ -1358,8 +1606,6 @@ function buildGameClientNativeEngineInput({
 
   for (const side of ['ally', 'enemy']) {
     const normalizedRows = normalized.teams[side];
-    const rawSide = objectAt(rawTeams[side], 'teams.' + side);
-    const rawPlayers = objectAt(rawSide.players_by_num, 'teams.' + side + '.players_by_num');
     if (!Array.isArray(normalizedRows)) {
       fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID', 'normalized ' + side + ' roster must be an array');
     }
@@ -1370,19 +1616,16 @@ function buildGameClientNativeEngineInput({
           'same-response battle keys must be unique across both teams');
       }
       const slot = nonEmpty(unit.slot, side + ' roster slot');
-      const rowPath = 'teams.' + side + '.players_by_num.' + slot;
-      const rawRow = objectAt(rawPlayers[slot], rowPath);
-      const statusSourcePath = 'teams.' + side + '.players_by_num.' + slot;
       const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
       if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
           'generated Engine-local IDs must be unique across the complete roster');
       }
 
-      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns', statusSourcePath);
-      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', statusSourcePath);
-      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', statusSourcePath);
-      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', statusSourcePath);
+      const poisonTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'poisonTurns');
+      const poisonedSource = readNormalizedR244StatusFieldSnapshot(unit, 'poisoned');
+      const bleedStacksSource = readNormalizedR244StatusFieldSnapshot(unit, 'bleedStacks');
+      const bleedTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'bleedTurns');
       // Reuse the exact descriptor/value snapshots captured during R244
       // normalization. Do not reflect either optional Revive field a second
       // time: a changing Proxy descriptor could otherwise split the private
@@ -1396,14 +1639,16 @@ function buildGameClientNativeEngineInput({
           && String(unit.advancedClassName).trim() !== ''
         ? observedFields.filter(([rawField]) => rawField !== 'role')
         : observedFields;
-      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => [
-        rawField,
-        ['hp', 'hp_max', 'shield', 'tokens', 'tokens_max', 'advanced_resource', 'advanced_resource_max'].includes(rawField)
-          ? classifySourceFieldState(rawRow, rawField)
-          : !Object.prototype.hasOwnProperty.call(rawRow, rawField) ? 'absent'
-            : rawRow[rawField] === undefined ? 'undefined'
-              : rawRow[rawField] === null ? 'null' : 'present'
-      ]));
+      const sourceFieldStates = Object.fromEntries(unitObservedFields.map(([rawField]) => {
+        const state = readNormalizedR244NativeEngineSourceFieldState(unit, rawField);
+        if (state === 'uninspectable' || state === 'not_consumed') {
+          fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_SNAPSHOT_MISSING',
+            'native source field has no matching R244 descriptor snapshot', {
+              field: rawField, slot, side
+            });
+        }
+        return [rawField, state];
+      }));
       sourceFieldStates.poisonTurns = poisonTurnsSource.state;
       sourceFieldStates.poisoned = poisonedSource.state;
       sourceFieldStates.bleedStacks = bleedStacksSource.state;
@@ -1492,7 +1737,18 @@ function buildGameClientNativeEngineInput({
   }
   const mode = roster.length === 2 && sideCounts.ally === 1 && sideCounts.enemy === 1 ? 'solo'
     : roster.length === 10 && sideCounts.ally === 5 && sideCounts.enemy === 5 ? 'team' : null;
-  const context = mode ? { mode } : {};
+  const sourceResponseIdentity =
+    SourceResponseIdentity.readNormalizedR244SourceResponseIdentity(normalized);
+  if (sourceResponseIdentity === null) {
+    fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_SOURCE_RESPONSE_IDENTITY_MISSING',
+      'Native roster input requires the exact R244 source-response identity capability');
+  }
+  const context = {
+    ...(mode ? { mode } : {}),
+    gameClientSourceResponseIdentity: sourceResponseIdentity,
+    gameClientSkillInventoryObservation: readNormalizedR244SkillInventoryObservation(normalized),
+    gameClientNormalizedStateSnapshot: readNormalizedR244StateSnapshot(normalized)
+  };
 
   return { roster, actorId, actorBattleKey, nativeIdToBattleKey, context };
 }
@@ -1504,6 +1760,12 @@ module.exports = {
   normalizeGameClientBattleState,
   buildGameClientNativeEngineInput,
   createGameClientRuntimeSkillInventoryProvider,
-  readNormalizedR244SourceFieldState
-};
+  readNormalizedR244SourceFieldState,
+  readNormalizedR244SkillInventoryObservation,
+  readNormalizedR244StateSnapshot,
+  readIssuedNormalizedR244StateSnapshotCapability,
+  readNormalizedR244EffectMemberObservations,
+  readNormalizedR244CurrentViewerBinding,
+  readNormalizedR244SourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity,
+  readIssuedNormalizedR244SkillInventoryCapability: SourceResponseIdentity.readNormalizedR244SkillInventoryCapability};
 

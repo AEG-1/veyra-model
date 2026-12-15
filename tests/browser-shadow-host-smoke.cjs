@@ -298,9 +298,17 @@ async function main() {
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
   const browserContext = vm.createContext({
-    TextEncoder, URL, URLSearchParams, structuredClone, AbortController,
+    TextEncoder, URL, URLSearchParams, AbortController,
     setTimeout, clearTimeout
   });
+  // Response.json() and structuredClone run in the browser's realm. The
+  // test's host-realm structuredClone returns host-prototype objects, which
+  // correctly fail R246's same-realm plain-data snapshot contract. Model the
+  // JSON response clone with the VM realm's JSON intrinsics instead.
+  vm.runInContext(
+    'globalThis.structuredClone = value => JSON.parse(JSON.stringify(value));',
+    browserContext
+  );
   vm.runInContext(bundle,browserContext,{timeout:15000});
   const engineApi = browserContext.VEYRA_DECISION_KERNEL_R508;
   assert.ok(engineApi);
@@ -319,8 +327,10 @@ async function main() {
   assert.equal(engineApi.production.activationAuthorized,false);
 
   let contextCalls=0;
+  let providerCalls=0;
   const runtimeRequests=[];
   const errors=[];
+  const results=[];
   let clock=1000;
   let timers=0;
   const timerFn=()=>++timers;
@@ -647,8 +657,22 @@ async function main() {
   }
 
   let receivedStartOptions = null;
+  const pollerErrorCodes = [];
+  const providerBoundaryEngineApi = Object.assign({},engineApi,{
+    createGameClientAutoPlayer(options) {
+      return engineApi.createGameClientAutoPlayer({
+        ...options,
+        onError:error=>{
+          const code = typeof error?.code === 'string' && /^[A-Z0-9_]{1,80}$/.test(error.code)
+            ? error.code : 'UNCLASSIFIED_RUNTIME_ERROR';
+          pollerErrorCodes.push(code);
+          options.onError(error);
+        }
+      });
+    }
+  });
   const host = createVeyraBrowserShadowHost({
-    engineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
+    engineApi:providerBoundaryEngineApi, locationRef:{href:pageHref}, URLCtor:URL, URLSearchParamsCtor:URLSearchParams,
     fetchImpl:async(url,options)=>{
       runtimeRequests.push({url,options});
       return {ok:true,status:200,redirected:false,type:'basic',url,json:async()=>battlePayload()};
@@ -659,9 +683,10 @@ async function main() {
       assert.deepEqual(startOptions,{pageUserId:'u-1',myBattleSide:'ally'},
         'explicit panel pin values are forwarded without a hidden account lookup');
       return {matchId:7001,pageUserId:'u-1',myBattleSide:'ally',initialSinceLogId:12,
-        engineInputProvider:async()=>{throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
+        engineInputProvider:async()=>{providerCalls+=1;throw Object.assign(new Error('fixture stopped before roster construction'),{code:'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED'});}};
     },
     setTimeoutImpl:timerFn,clearTimeoutImpl:clearTimer,nowImpl:()=>clock,
+    onResult:result=>results.push(result),
     onError:error=>errors.push(error)
   });
   assert.equal(contextCalls,0,'host construction never reads account or match context');
@@ -681,6 +706,10 @@ async function main() {
   assert.equal(runtimeRequests[0].options.redirect,'manual');
   assert.equal(runtimeRequests[0].options.cache,'no-store');
   assert.equal(runtimeRequests[0].url.startsWith(stateUrl.origin+stateUrl.pathname),true);
+  assert.equal(providerCalls,1,
+    'the poller reaches the page-owned Engine input provider after a valid state read; result='
+      + JSON.stringify(results.at(-1) ?? null) + '; hostErrors=' + JSON.stringify(errors)
+      + '; pollerErrorCodes=' + JSON.stringify(pollerErrorCodes));
   assert.equal(errors[0]?.code,'GAME_CLIENT_ENGINE_NATIVE_ROSTER_REQUIRED',
     'known maintained Engine error codes remain useful after diagnostic sanitization');
   clock=1350;

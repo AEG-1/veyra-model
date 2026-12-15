@@ -138,8 +138,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 115172,
-      "sha256": "2d35746f86cb09a2bb6ee70a0906b8eba58a88115d7766e6d36b4ea749250fea",
+      "bytes": 116220,
+      "sha256": "9f0f63a0fa5f3cdcf90fd9e53851f9fd674853d9d615e99b16841cedc8d79b4d",
       "added": true
     },
     {
@@ -162,16 +162,16 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 71248,
-      "sha256": "cb35211e2b3de5ce7cffd0dd398b172b1836706df29942260c34dbc8f1e66473",
+      "bytes": 84196,
+      "sha256": "a56bd5cbae7a00ec4f59674f102c62f31fb4c829e1047976304d035b31f76107",
       "added": true
     },
     {
       "id": "runtime/adapters/live_combat_stat_observation.js",
       "oldId": "runtime/adapters/live_combat_stat_observation_research246.js",
       "type": "js",
-      "bytes": 32512,
-      "sha256": "a42b3a5199bc4ebc9937847d1ebe6ca31582883bd64e8b4b04dec3746cc90892",
+      "bytes": 56633,
+      "sha256": "bd76a804c57aaa1be8691b9eca82519afc1abe76fc90cf513d97c1125cd1b07a",
       "added": true
     },
     {
@@ -188,6 +188,14 @@
       "type": "js",
       "bytes": 914,
       "sha256": "f69454b39300f9cada2f88f03957fbeb3eaafb544e4a77f5a3a23fedfc83e09d",
+      "added": true
+    },
+    {
+      "id": "runtime/adapters/source_response_identity.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 4393,
+      "sha256": "668285fe555d5aa9ecc55756ec12497f83f16ac8b4dd5591669ebfe4ffcd376b",
       "added": true
     },
     {
@@ -226,31 +234,31 @@
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
       "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
-      "bytes": 28640,
-      "sha256": "4609c0efd958291bb44ec7f4c2f3d9c65021e7e06f5a464affe9fdd7bc690688",
+      "bytes": 27754,
+      "sha256": "901671c659c970d444a4d3281a772137c7ad1942ea66cc479ddbb2b6406fcb7a",
       "added": true
     },
     {
       "id": "src/actions/current_viewer_target_provider.js",
       "oldId": "src/actions/current_viewer_target_provider_r423.js",
       "type": "js",
-      "bytes": 23375,
-      "sha256": "062c22051ecf7eb68b9bf56d29d66beb9a4d05a80e76e0581f971280cadf3566",
+      "bytes": 25161,
+      "sha256": "abe53c6cf59260a1d91ad27983b08da7cc477e01bcb9d1793f0c87e947cead93",
       "added": true
     },
     {
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 144416,
-      "sha256": "dcf2b1a689afc9d3b828c87b5b16ccf5a1eade12be546d2aa941f4e356baf788"
+      "bytes": 168894,
+      "sha256": "92205844d1d5e3fefbea344725a3865b37f3016d00a9f575e7881e7873498e94"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
       "oldId": "src/actions/native_availability_evidence_adapter_r385.js",
       "type": "js",
-      "bytes": 27377,
-      "sha256": "05f869bd89e0436055118a9aaea2c2fdfe660b15cc69fa2b221da4f8c4ef203b",
+      "bytes": 28973,
+      "sha256": "fc2b4ffb64f6de32d37c072499ea05db7f5481998fad242f63dcebb64b409625",
       "added": true
     },
     {
@@ -436,6 +444,14 @@
       "added": true
     },
     {
+      "id": "src/strategy/opponent_runtime_state_belief.js",
+      "oldId": null,
+      "type": "js",
+      "bytes": 169251,
+      "sha256": "29be906889abb8dd7b11ac0661c40116f1de998f745388d808a409629b4164d6",
+      "added": true
+    },
+    {
       "id": "src/strategy/policy_runtime.js",
       "oldId": "src/strategy/r455_policy_runtime.js",
       "type": "js",
@@ -463,8 +479,8 @@
       "id": "src/strategy/strategic_observation.js",
       "oldId": "src/strategic_observation.js",
       "type": "js",
-      "bytes": 32764,
-      "sha256": "ecfe8c900f5798122eda0ae752644b7cecf24b130c263f7237f888080dd46d96"
+      "bytes": 32980,
+      "sha256": "3250319f43ccae2c232a5a052ac4e1d675ce6f1c4b178ebc746cee0cf81344a9"
     },
     {
       "id": "src/strategy/strategic_policy.js",

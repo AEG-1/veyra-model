@@ -1,6 +1,8 @@
 
 'use strict';
 
+const { buildOpponentRuntimeStateBelief, projectOpponentRuntimeStateFeatures } = __require("src/strategy/opponent_runtime_state_belief.js");
+
 // Veyra decision-time information projection for partial-observation search.
 // This module deliberately does not estimate hidden builds or use stale
 // player-profile data. Current legal actions and explicitly supplied actor-known
@@ -676,6 +678,8 @@ module.exports = {
   projectSchedulerState,
   buildActorObservableSelectorInput,
   createVeyraObservationKeyProvider,
-  auditHiddenProfileDomainContract
+  auditHiddenProfileDomainContract,
+  buildOpponentRuntimeStateBelief,
+  projectOpponentRuntimeStateFeatures
 };
 
