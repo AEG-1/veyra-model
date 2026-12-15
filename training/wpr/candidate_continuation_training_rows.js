@@ -20,7 +20,7 @@ function validateCandidateContinuationTrainingContract({
   featureNames
 } = {}) {
   const failBinding = () => fail(
-    'candidate-continuation rows must use the exact registered v5 provider, identity and feature order',
+    'candidate-continuation rows must use the exact registered v6 provider, identity and feature order',
     'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH'
   );
   const contractFields = [
