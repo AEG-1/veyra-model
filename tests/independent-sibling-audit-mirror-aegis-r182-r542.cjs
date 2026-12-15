@@ -471,6 +471,42 @@ assert.deepEqual(mirrorAegisHpShield(inheritedTarget), inheritedTargetBefore,
   'prototype descriptor trap failure must precede all target mutation');
 }
 
+// A hostile Proxy can report itself as its own prototype while its target
+// remains extensible. The visited-set guard must reject this cycle promptly,
+// without using [[HasProperty]] or touching the target.
+{
+ const target = damageTarget({ id: 'proxy-prototype-cycle-target', hp: 100, maxHP: 100 });
+ const before = mirrorAegisHpShield(target);
+ let proxyOptions;
+ let prototypeReads = 0;
+ let hasTrapCalls = 0;
+ proxyOptions = new Proxy({
+  balancedDamageBase: 2,
+  counterMultiplier: 10,
+  target
+ }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('has trap must not run');
+  },
+  getPrototypeOf() {
+   prototypeReads += 1;
+   return proxyOptions;
+  }
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter(proxyOptions),
+  error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+   && error.field === 'outgoingMultiplier'
+ );
+ assert.equal(prototypeReads, 2,
+  'the repeated prototype must be detected on the first cycle');
+ assert.equal(hasTrapCalls, 0,
+  'cycle rejection must not invoke the Proxy has trap');
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  'cyclic prototype rejection must precede all target mutation');
+}
+
 const zeroTarget = damageTarget({ id: 'explicit-zero-target', hp: 100, maxHP: 100 });
 const zeroBefore = structuredClone(zeroTarget);
 const zeroFactor = api.effects.mirrorAegisCounter({
