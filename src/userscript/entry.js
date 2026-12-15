@@ -98,6 +98,7 @@
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
   const bootstrapFailureCode = !locationRef || typeof locationRef.href !== 'string'
     ? 'VEYRA_BOOTSTRAP_PAGE_CONTEXT_UNAVAILABLE'
+    // Never defer URL resolution to a page-controlled getter after install.
     : typeof URLCtor !== 'function' || typeof URLSearchParamsCtor !== 'function'
       ? 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE'
       : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
