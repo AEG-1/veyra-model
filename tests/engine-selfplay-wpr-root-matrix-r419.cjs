@@ -1253,8 +1253,10 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   }), error => error.code === 'WPR_CONTINUATION_TARGET_CONTRACT_INVALID',
   'the continuation population cannot silently downgrade its supervised label binding to R824 v2');
 
+  const generatedMatchIds = [];
   function rowsForMatch(index) {
     const matchId = 'synthetic-match-' + index;
+    generatedMatchIds.push(matchId);
     const matchSha = Learning.digest({ schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1', matchId });
     const clusterId = Learning.digest({ schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
       sourceMatchIdSha256: matchSha });
@@ -1316,38 +1318,26 @@ test('R419 continuation target keeps all candidate branches in one source-match 
       featureNames: contract.featureNames, features: { continuation_health: 0.7, continuation_pressure: 0.2 }
     }));
   }
-  const rows = Array.from({ length: 10 }, (_, i) => rowsForMatch(i)).flat();
-  const result = R419.validateCandidateContinuationTrainingRows(rows, contract, { allowSyntheticFixtures: true });
-  assert.equal(result.rowCount, 20);
-  const missingVerifiedRootDigest = structuredClone(rows);
-  delete missingVerifiedRootDigest[0].verifiedRootActionSha256;
-  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
-    missingVerifiedRootDigest, contract, { allowSyntheticFixtures: true }
-  ), error => error.code === 'WPR_CONTINUATION_CONTRACT_INVALID',
-  'R419 rows must preserve the R824 v3 independently verified root-candidate digest');
-  const malformedVerifiedRootDigest = structuredClone(rows);
-  malformedVerifiedRootDigest[0].verifiedRootActionSha256 = 'not-a-sha256';
-  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
-    malformedVerifiedRootDigest, contract, { allowSyntheticFixtures: true }
-  ), /verifiedRootActionSha256 must be a SHA-256 digest/,
-  'R419 validates the preserved root-candidate proof digest instead of only accepting its field name');
-  assert.equal(result.sourceMatchClusterCount, 10);
-  assert.equal(result.completeWorldPolicyCellCount, 10);
-  assert.equal(result.trainingEligible, false);
-  assert.equal(result.syntheticFixtureCount, 20);
-  assert.throws(() => R419.validateCandidateContinuationTrainingRows(rows, contract),
-    error => error.code === 'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
-  const callerAuthored = structuredClone(rows);
-  callerAuthored.forEach(row => { row.syntheticOnly = false; });
-  assert.throws(() => R419.validateCandidateContinuationTrainingRows(callerAuthored, contract),
-    error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_ROW_NOT_AUTHENTICATED');
-  const missingBranch = rows.filter((row, i) => i !== 1);
-  assert.throws(() => R419.validateCandidateContinuationTrainingRows(missingBranch, contract, { allowSyntheticFixtures: true }),
-    error => error.code === 'WPR_CONTINUATION_CANDIDATE_BRANCH_COVERAGE_INCOMPLETE');
-  const split = structuredClone(rows);
-  split[1].sourceMatchClusterId = Learning.digest({ forged: true });
-  assert.throws(() => R419.validateCandidateContinuationTrainingRows(split, contract, { allowSyntheticFixtures: true }),
-    error => error.code === 'WPR_CONTINUATION_SPLIT_CLUSTER_MISMATCH');
+  // Development code receives only nine declared development matches.
+  // The one frozen final-test cluster is generated from its pre-registered
+  // match-ID/cluster metadata; no final-test receipt, outcome, observation,
+  // feature vector or row object is constructed in this fixture.
+  const developmentRows = Array.from({ length: 9 }, (_, i) => rowsForMatch(i)).flat();
+  const developmentClusterIds = [...new Set(
+    developmentRows.map(row => row.sourceMatchClusterId)
+  )].sort();
+  const finalTestMatchId = 'synthetic-match-9';
+  const finalTestMatchIdSha256 = Learning.digest({
+    schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1',
+    matchId: finalTestMatchId
+  });
+  const finalTestClusterId = Learning.digest({
+    schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
+    sourceMatchIdSha256: finalTestMatchIdSha256
+  });
+  assert.ok(!developmentClusterIds.includes(finalTestClusterId));
+  assert.ok(!generatedMatchIds.includes(finalTestMatchId),
+    'the held-out final-test match is never materialized as a training/test fixture row');
 
   const splitManifestCore = {
     schema: R419.CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA,
@@ -1358,24 +1348,72 @@ test('R419 continuation target keeps all candidate branches in one source-match 
       version: 'v1',
       configSha256: '9'.repeat(64)
     },
-    trainingClusters: result.sourceMatchClusterIds.slice(0, 6),
-    modelSelectionClusters: result.sourceMatchClusterIds.slice(6, 8),
-    calibrationClusters: result.sourceMatchClusterIds.slice(8, 9),
-    finalTestClusters: result.sourceMatchClusterIds.slice(9, 10)
+    trainingClusters: developmentClusterIds.slice(0, 6),
+    modelSelectionClusters: developmentClusterIds.slice(6, 8),
+    calibrationClusters: developmentClusterIds.slice(8, 9),
+    finalTestClusters: [finalTestClusterId]
   };
   const splitManifest = {
     ...splitManifestCore,
     sha256: R419.candidateContinuationSplitManifestSha256(splitManifestCore)
   };
+  const result = R419.validateCandidateContinuationTrainingRows(
+    developmentRows, contract, { splitManifest, allowSyntheticFixtures: true }
+  );
+  assert.equal(result.rowCount, 18);
+  assert.equal(result.sourceMatchClusterCount, 9);
+  assert.equal(result.completeWorldPolicyCellCount, 9);
+  assert.deepEqual(result.sourceMatchClusterIds, developmentClusterIds);
+  assert.deepEqual(result.splitManifest.finalTestClusters, [finalTestClusterId]);
+
+  const missingVerifiedRootDigest = structuredClone(developmentRows);
+  delete missingVerifiedRootDigest[0].verifiedRootActionSha256;
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    missingVerifiedRootDigest, contract, { splitManifest, allowSyntheticFixtures: true }
+  ), error => error.code === 'WPR_CONTINUATION_CONTRACT_INVALID',
+  'R419 rows must preserve the R824 v3 independently verified root-candidate digest');
+  const malformedVerifiedRootDigest = structuredClone(developmentRows);
+  malformedVerifiedRootDigest[0].verifiedRootActionSha256 = 'not-a-sha256';
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    malformedVerifiedRootDigest, contract, { splitManifest, allowSyntheticFixtures: true }
+  ), /verifiedRootActionSha256 must be a SHA-256 digest/,
+  'R419 validates the preserved root-candidate proof digest instead of only accepting its field name');
+  assert.equal(result.trainingEligible, false);
+  assert.equal(result.syntheticFixtureCount, 18);
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    developmentRows, contract, { splitManifest }
+  ), error => error.code === 'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+  const callerAuthored = structuredClone(developmentRows);
+  callerAuthored.forEach(row => { row.syntheticOnly = false; });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    callerAuthored, contract, { splitManifest }
+  ), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_ROW_NOT_AUTHENTICATED');
+  const missingBranch = developmentRows.filter((row, i) => i !== 1);
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    missingBranch, contract, { splitManifest, allowSyntheticFixtures: true }
+  ), error => error.code === 'WPR_CONTINUATION_CANDIDATE_BRANCH_COVERAGE_INCOMPLETE');
+  const split = structuredClone(developmentRows);
+  split[1].sourceMatchClusterId = Learning.digest({ forged: true });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    split, contract, { splitManifest, allowSyntheticFixtures: true }
+  ), error => error.code === 'WPR_CONTINUATION_DEVELOPMENT_CLUSTER_COVERAGE_MISMATCH');
+
+  // The final-test cluster is present only as immutable split metadata. There
+  // is no finalTest row array, row count, outcome summary or feature reference
+  // in the development partition returned to fit/selection/calibration.
   const partition = R419.partitionCandidateContinuationTrainingRows({
-    rows,
+    developmentRows,
     populationContract: contract,
     splitManifest,
     allowSyntheticFixtures: true
   });
   assert.equal(partition.groupKey, 'sourceMatchClusterId');
-  assert.equal(partition.sourceMatchClusterCount, 10);
-  assert.equal(partition.schema, 'veyra.wpr.candidate_continuation_split_assignment.r419.v2');
+  assert.equal(partition.developmentSourceMatchClusterCount, 9);
+  assert.equal(partition.schema, 'veyra.wpr.candidate_continuation_development_split_assignment.r419.v3');
+  assert.deepEqual(Object.keys(partition.splits).sort(), ['calibration', 'modelSelection', 'training']);
+  assert.equal(Object.hasOwn(partition.splits, 'finalTest'), false);
+  assert.equal(partition.finalTestRowsAvailable, false);
+  assert.deepEqual(partition.finalTestClusterIds, splitManifest.finalTestClusters);
   assert.equal(partition.cohortTrainingEligible, false,
     'synthetic source-match clusters never qualify a production training cohort');
   assert.equal(partition.trainingEligible, false,
@@ -1391,15 +1429,36 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   assert.deepEqual(partition.splits.training.sourceMatchClusterIds, splitManifest.trainingClusters);
   assert.deepEqual(partition.splits.modelSelection.sourceMatchClusterIds, splitManifest.modelSelectionClusters);
   assert.deepEqual(partition.splits.calibration.sourceMatchClusterIds, splitManifest.calibrationClusters);
-  assert.deepEqual(partition.splits.finalTest.sourceMatchClusterIds, splitManifest.finalTestClusters);
   assert.equal(partition.splits.training.rowCount, 12);
   assert.equal(partition.splits.modelSelection.rowCount, 4);
   assert.equal(partition.splits.calibration.rowCount, 2);
-  assert.equal(partition.splits.finalTest.rowCount, 2);
-  for (const row of rows) {
+  for (const row of developmentRows) {
     assert.ok(partition.clusterRoleById[row.sourceMatchClusterId],
-      'every candidate branch must inherit the role assigned to its whole source-match cluster');
+      'every supplied development branch inherits the frozen source-match cluster role');
   }
+  assert.equal(partition.clusterRoleById[finalTestClusterId], 'finalTest',
+    'the final-test role is known from manifest metadata without materializing any final-test row');
+
+  // The held-out artifact is independent and is never passed to the model fit
+  // or calibration APIs. Sentinel getters make any accidental inspection
+  // immediately visible; exact input-key contracts reject attempts to attach
+  // this artifact to a development operation.
+  let heldOutTouches = 0;
+  const heldOutFinalTestArtifact = new Proxy({}, {
+    get() { heldOutTouches += 1; throw new Error('held-out final-test artifact was inspected'); },
+    ownKeys() { heldOutTouches += 1; throw new Error('held-out final-test artifact was enumerated'); },
+    getOwnPropertyDescriptor() { heldOutTouches += 1; throw new Error('held-out final-test descriptor was inspected'); }
+  });
+  assert.throws(() => ContinuationModel.fitCandidateContinuationWprModel({
+    developmentRows, populationContract: contract, splitManifest,
+    finalTestArtifact: heldOutFinalTestArtifact
+  }), error => error.code === 'WPR_CONTINUATION_MODEL_INVALID');
+  assert.throws(() => ContinuationModel.fitCandidateContinuationWprCalibration({
+    model: {}, developmentRows, populationContract: contract, splitManifest,
+    finalTestArtifact: heldOutFinalTestArtifact
+  }), error => error.code === 'WPR_CONTINUATION_MODEL_INVALID');
+  assert.equal(heldOutTouches, 0,
+    'fit and calibration reject held-out artifacts without reading their row properties');
 
   const overlappingSplitCore = {
     ...splitManifestCore,
@@ -1410,7 +1469,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     sha256: R419.candidateContinuationSplitManifestSha256(overlappingSplitCore)
   };
   assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract: contract, splitManifest: overlappingSplit, allowSyntheticFixtures: true
+    developmentRows, populationContract: contract, splitManifest: overlappingSplit, allowSyntheticFixtures: true
   }), error => error.code === 'WPR_CONTINUATION_SPLIT_LEAKAGE');
 
   const omittedClusterSplitCore = {
@@ -1422,12 +1481,12 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     sha256: R419.candidateContinuationSplitManifestSha256(omittedClusterSplitCore)
   };
   assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract: contract, splitManifest: omittedClusterSplit, allowSyntheticFixtures: true
-  }), error => error.code === 'WPR_CONTINUATION_SPLIT_COVERAGE_MISMATCH');
+    developmentRows, populationContract: contract, splitManifest: omittedClusterSplit, allowSyntheticFixtures: true
+  }), error => error.code === 'WPR_CONTINUATION_DEVELOPMENT_CLUSTER_COVERAGE_MISMATCH');
 
   const tamperedDigestSplit = { ...splitManifest, sha256: '8'.repeat(64) };
   assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract: contract, splitManifest: tamperedDigestSplit, allowSyntheticFixtures: true
+    developmentRows, populationContract: contract, splitManifest: tamperedDigestSplit, allowSyntheticFixtures: true
   }), error => error.code === 'WPR_CONTINUATION_SPLIT_MANIFEST_DIGEST_MISMATCH');
 
   const wrongPopulationCore = {
@@ -1439,7 +1498,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     sha256: R419.candidateContinuationSplitManifestSha256(wrongPopulationCore)
   };
   assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract: contract, splitManifest: wrongPopulationSplit, allowSyntheticFixtures: true
+    developmentRows, populationContract: contract, splitManifest: wrongPopulationSplit, allowSyntheticFixtures: true
   }), error => error.code === 'WPR_CONTINUATION_SPLIT_MANIFEST_BINDING_MISMATCH');
 
   const unsortedSplitCore = {
@@ -1451,7 +1510,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     sha256: R419.candidateContinuationSplitManifestSha256(unsortedSplitCore)
   };
   assert.throws(() => R419.partitionCandidateContinuationTrainingRows({
-    rows, populationContract: contract, splitManifest: unsortedSplit, allowSyntheticFixtures: true
+    developmentRows, populationContract: contract, splitManifest: unsortedSplit, allowSyntheticFixtures: true
   }), error => error.code === 'WPR_CONTINUATION_SPLIT_MANIFEST_INVALID');
 
   // The numerical solver is a deterministic weighted binary-logistic core.
