@@ -1428,8 +1428,10 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.deepEqual(worldOpponent.effectEventObservations, enemyOne.effectEventObservations);
   assert.ok(belief.worlds[0].worldStateSha256 !== baseline.worlds[0].worldStateSha256,
     'historical actor event evidence must be bound by the world-state hash');
-  assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
-    .effectEvents.length > 0);
+  const worldEffectKnownness = belief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').effectEvents.find(row => row.logId === 6);
+  assert.equal(worldEffectKnownness.participantSourcePath, 'new_logs[id=6].details.actor',
+    'the effect participant path must survive into the actor/world knownness digest');
 }
 
 {
@@ -1572,8 +1574,10 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.deepEqual(worldOpponent.supportEventObservations, enemyOne.supportEventObservations);
   assert.notEqual(belief.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256,
     'support participant event history must participate in world-state identity');
-  assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
-    .supportEvents.length > 0);
+  const worldSupportKnownness = belief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').supportEvents.find(row => row.logId === 6);
+  assert.equal(worldSupportKnownness.participantSourcePath, 'new_logs[id=6].details.actor',
+    'the support participant path must survive into the actor/world knownness digest');
 }
 
 
@@ -1711,6 +1715,14 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(resourceTransition.actorRef, 'ally:1');
   assert.equal(resourceTransition.participantSourcePath, 'new_logs[id=8].details.actor');
   assert.equal(resourceTransition.decisionEligible, false);
+  const worldResourceTransition = belief.worlds[0].worldState.controlledActorObservation
+    .resourceTransitionObservations.find(row => row.logId === 8);
+  assert.equal(worldResourceTransition.participantSourcePath, 'new_logs[id=8].details.actor',
+    'the actor-only resource participant path must survive into world-state serialization');
+  const worldResourceKnownness = belief.worlds[0].knownnessMap.controlledActorResourceTransitions
+    .find(row => row.logId === 8);
+  assert.equal(worldResourceKnownness.participantSourcePath, 'new_logs[id=8].details.actor',
+    'the resource participant path must survive into the actor/world knownness digest');
   const attackActor = byLog(enemyTwo, 9);
   assert.equal(attackActor.kind, 'attack');
   assert.equal(attackActor.participantRole, 'actor');
