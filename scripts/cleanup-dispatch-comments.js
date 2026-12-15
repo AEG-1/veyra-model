@@ -1,15 +1,10 @@
 'use strict';
 
 const REPOSITORY = 'AEG-1/veyra-model';
-
-// Active canonical work threads only. Closed predecessor/evidence archives
-// (for example #252) remain untouched.
-const RETENTION_ISSUE_NUMBERS = Object.freeze([
-  492, 489, 488, 487, 491, 564, 494, 495, 496,
-  815, 816, 817, 818, 821, 823, 824, 825, 829,
-  1088, 1133, 1158, 1205
-]);
 const PIN_MARKERS = ['<!-- veyra-current-state -->', '<!-- veyra-dispatch-keep -->'];
+const PAGE_SIZE = 100;
+const MAX_PAGES = 100;
+const COMMENT_FETCH_CONCURRENCY = 8;
 
 function positiveInteger(value, fallback, label, maximum) {
   const parsed = value == null || value === '' ? fallback : Number(value);
@@ -29,7 +24,7 @@ function requireEnvironment(environment = process.env) {
   }
   return {
     token,
-    apiUrl: String(environment.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, ''),
+    apiUrl: String(environment.GITHUB_API_URL || 'https://api.github.com').replace(/\\/$/, ''),
     keepLatest: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_LATEST, 6,
       'VEYRA_COMMENT_RETENTION_KEEP_LATEST', 100),
     keepPerAuthor: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR, 2,
@@ -57,35 +52,73 @@ async function githubRequest(url, token, options = {}) {
   return response.json();
 }
 
-async function getIssueBody(apiUrl, token, issueNumber) {
-  const issue = await githubRequest(
-    apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber,
-    token
-  );
-  if (!issue || typeof issue !== 'object') {
-    throw new TypeError('issue response is invalid for #' + issueNumber);
+// GitHub's issues endpoint also returns pull requests. Discover every open
+// thread at runtime; no canonical-issue allowlist needs to be maintained.
+function normalizeActiveIssues(rows) {
+  if (!Array.isArray(rows)) {
+    throw new TypeError('GitHub open-issues response must be an array');
   }
-  return typeof issue.body === 'string' ? issue.body : '';
+  const seen = new Set();
+  const active = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object'
+        || !Number.isSafeInteger(row.number) || row.number < 1) {
+      throw new TypeError('GitHub open-issues response contains an invalid issue row');
+    }
+    if (row.state !== 'open' || seen.has(row.number)) continue;
+    seen.add(row.number);
+    active.push({
+      number: row.number,
+      body: typeof row.body === 'string' ? row.body : '',
+      isPullRequest: Boolean(row.pull_request)
+    });
+  }
+  return active;
+}
+
+async function listOpenIssues(apiUrl, token) {
+  const issues = [];
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
+    const url = apiUrl + '/repos/' + REPOSITORY
+      + '/issues?state=open&per_page=' + PAGE_SIZE + '&page=' + page;
+    const rows = await githubRequest(url, token);
+    if (!Array.isArray(rows)) {
+      throw new TypeError('GitHub open-issues response must be an array');
+    }
+    issues.push(...normalizeActiveIssues(rows));
+    if (rows.length < PAGE_SIZE) return issues;
+  }
+  throw new RangeError('open-issue pagination exceeded ' + MAX_PAGES
+    + ' pages; refusing partial cleanup');
 }
 
 async function listIssueComments(apiUrl, token, issueNumber) {
   const comments = [];
-  for (let page = 1; page <= 100; page += 1) {
+  for (let page = 1; page <= MAX_PAGES; page += 1) {
     const url = apiUrl + '/repos/' + REPOSITORY + '/issues/' + issueNumber
-      + '/comments?per_page=100&page=' + page;
+      + '/comments?per_page=' + PAGE_SIZE + '&page=' + page;
     const rows = await githubRequest(url, token);
     if (!Array.isArray(rows)) {
       throw new TypeError('GitHub issue comments response must be an array for #' + issueNumber);
     }
     comments.push(...rows);
-    if (rows.length < 100) return comments;
+    if (rows.length < PAGE_SIZE) return comments;
   }
-  throw new RangeError('comment pagination exceeded 100 pages for #' + issueNumber
-    + '; refusing partial cleanup');
+  throw new RangeError('comment pagination exceeded ' + MAX_PAGES
+    + ' pages for #' + issueNumber + '; refusing partial cleanup');
+}
+
+async function mapInBatches(items, batchSize, worker) {
+  const results = [];
+  for (let offset = 0; offset < items.length; offset += batchSize) {
+    const batch = items.slice(offset, offset + batchSize);
+    results.push(...await Promise.all(batch.map(worker)));
+  }
+  return results;
 }
 
 function referencedCommentIds(issueBody) {
-  return new Set([...String(issueBody || '').matchAll(/issuecomment-(\d+)/g)]
+  return new Set([...String(issueBody || '').matchAll(/issuecomment-(\\d+)/g)]
     .map(match => Number(match[1])));
 }
 
@@ -113,13 +146,14 @@ function selectRetentionSet(comments, {
     if (commentIds.has(id)) protectedIds.add(id);
   }
 
-  // Body-linked evidence, the explicitly pinned #492 snapshot, and rows whose
-  // author/timestamp cannot safely be interpreted are outside the ordinary cap.
+  // Linked evidence, the unique #492 snapshot, and ambiguous metadata are
+  // never deleted. Protected rows are counted against the author's allowance.
   const validAuthor = row => typeof row.user?.login === 'string' && row.user.login.length > 0;
   const validTimestamp = row => Number.isFinite(Date.parse(row.created_at));
   for (const row of ordered) {
-    if (!validAuthor(row) || !validTimestamp(row)
-        || (pinMarkers.length > 0 && pinMarkers.every(marker => String(row.body || '').includes(marker)))) {
+    const isPinnedSnapshot = pinMarkers.length > 0
+      && pinMarkers.every(marker => String(row.body || '').includes(marker));
+    if (!validAuthor(row) || !validTimestamp(row) || isPinnedSnapshot) {
       protectedIds.add(row.id);
     }
   }
@@ -132,9 +166,8 @@ function selectRetentionSet(comments, {
     retainedByAuthor.set(author, (retainedByAuthor.get(author) || 0) + 1);
   }
 
-  // First retain up to the per-contributor allowance, newest first. Then
-  // enforce a hard global cap on ordinary comments; the protected evidence
-  // above is never removed even when it alone exceeds the cap.
+  // Apply the per-author ceiling first, then enforce a hard global cap on
+  // ordinary comments. Protected evidence may exceed the cap by design.
   for (const row of ordered) {
     if (protectedIds.has(row.id)) continue;
     const author = row.user.login;
@@ -145,8 +178,7 @@ function selectRetentionSet(comments, {
     }
   }
 
-  const protectedCount = protectedIds.size;
-  const ordinaryLimit = Math.max(0, keepLatest - protectedCount);
+  const ordinaryLimit = Math.max(0, keepLatest - protectedIds.size);
   const ordinaryKept = ordered.filter(row => keep.has(row.id) && !protectedIds.has(row.id));
   for (const row of ordinaryKept.slice(ordinaryLimit)) keep.delete(row.id);
 
@@ -155,40 +187,39 @@ function selectRetentionSet(comments, {
     deleteCandidates: ordered.filter(row => !keep.has(row.id))
   };
 }
+
 async function main(environment = process.env) {
   const config = requireEnvironment(environment);
-  const [issueBodies, commentsByIssue] = await Promise.all([
-    Promise.all(RETENTION_ISSUE_NUMBERS.map(issueNumber =>
-      getIssueBody(config.apiUrl, config.token, issueNumber))),
-    Promise.all(RETENTION_ISSUE_NUMBERS.map(issueNumber =>
-      listIssueComments(config.apiUrl, config.token, issueNumber)))
-  ]);
-  // A canonical issue may link to an evidence/review comment in another
-  // active issue. Protect every body-linked comment across the whole allowlist.
-  const linkedCommentIds = linkedCommentIdsForBodies(issueBodies);
+  const activeIssues = await listOpenIssues(config.apiUrl, config.token);
+  // Complete discovery and comment retrieval before deleting anything. Any
+  // API/pagination error aborts the run before the first destructive request.
+  const commentsByIssue = await mapInBatches(activeIssues, COMMENT_FETCH_CONCURRENCY,
+    issue => listIssueComments(config.apiUrl, config.token, issue.number));
+  const linkedCommentIds = linkedCommentIdsForBodies(activeIssues.map(issue => issue.body));
   const summaries = [];
-  for (let index = 0; index < RETENTION_ISSUE_NUMBERS.length; index += 1) {
-    const issueNumber = RETENTION_ISSUE_NUMBERS[index];
+
+  for (let index = 0; index < activeIssues.length; index += 1) {
+    const issue = activeIssues[index];
     const comments = commentsByIssue[index];
     const retention = selectRetentionSet(comments, {
       keepLatest: config.keepLatest,
       keepPerAuthor: config.keepPerAuthor,
       keepIds: linkedCommentIds,
-      // The durable cross-workstream snapshot is the only comment pinned by
-      // marker. Task-thread evidence must be linked from its canonical issue
-      // body; a marker on repetitive status comments cannot disable pruning.
-      pinMarkers: issueNumber === 492 ? PIN_MARKERS : []
+      // Only the actual pinned #492 status snapshot is marker-pinned.
+      pinMarkers: issue.number === 492 ? PIN_MARKERS : []
     });
     const summary = {
-      issue: issueNumber,
+      issue: issue.number,
+      kind: issue.isPullRequest ? 'pull_request' : 'issue',
       totalComments: comments.length,
       retainedComments: retention.keep.size,
       eligibleForDeletion: retention.deleteCandidates.length
     };
     summaries.push(summary);
     if (!config.apply) continue;
-    for (let batchIndex = 0; batchIndex < retention.deleteCandidates.length; batchIndex += 5) {
-      const batch = retention.deleteCandidates.slice(batchIndex, batchIndex + 5);
+
+    for (let offset = 0; offset < retention.deleteCandidates.length; offset += 5) {
+      const batch = retention.deleteCandidates.slice(offset, offset + 5);
       await Promise.all(batch.map(comment => {
         const url = config.apiUrl + '/repos/' + REPOSITORY + '/issues/comments/' + comment.id;
         return githubRequest(url, config.token, { method: 'DELETE' });
@@ -196,26 +227,32 @@ async function main(environment = process.env) {
     }
     summary.deletedComments = retention.deleteCandidates.length;
   }
+
   process.stdout.write(JSON.stringify({
     repository: REPOSITORY,
     mode: config.apply ? 'apply' : 'dry_run',
+    activeThreads: activeIssues.length,
+    issueThreads: activeIssues.filter(issue => !issue.isPullRequest).length,
+    pullRequestThreads: activeIssues.filter(issue => issue.isPullRequest).length,
     issues: summaries,
     keepLatest: config.keepLatest,
     keepPerAuthor: config.keepPerAuthor
-  }) + '\n');
+  }) + '\\n');
 }
+
 if (require.main === module) {
   main().catch(error => {
-    process.stderr.write(String(error?.message || error) + '\n');
+    process.stderr.write(String(error?.message || error) + '\\n');
     process.exitCode = 1;
   });
 }
 
 module.exports = {
   REPOSITORY,
-  RETENTION_ISSUE_NUMBERS,
   PIN_MARKERS,
   requireEnvironment,
+  normalizeActiveIssues,
+  listOpenIssues,
   referencedCommentIds,
   linkedCommentIdsForBodies,
   selectRetentionSet
