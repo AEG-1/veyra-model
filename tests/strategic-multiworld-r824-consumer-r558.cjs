@@ -288,7 +288,49 @@ const resultEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding
 });
 const result = resultEnvelope.output;
 
-
+// A partial schedule can expose two distinct worlds and two distinct policies
+// while omitting one of the four Cartesian cells. It remains useful for
+// conditional per-candidate diagnostics, but must not promote a partial-grid
+// leader to the caller's chosen action.
+const incompleteBalancedGridEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
+  worlds,
+  opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: producerDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: producerDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'actor_observable_policy',
+  actorObservableContinuationPolicy,
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 3,
+  maxTotalBranches: 256
+});
+const incompleteBalancedGrid = incompleteBalancedGridEnvelope.output.evaluation;
+assert.equal(incompleteBalancedGrid.coverage.expectedCellCount, 4);
+assert.equal(incompleteBalancedGrid.coverage.completedCellCount, 3);
+assert.equal(incompleteBalancedGrid.coverage.gridComplete, false);
+assert.equal(new Set(incompleteBalancedGrid.worldCells.map(cell => cell.worldId)).size, 2);
+assert.equal(new Set(incompleteBalancedGrid.worldCells.map(cell => JSON.stringify(cell.opponentPolicyIdentity))).size, 2);
+const incompleteGridDecision = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: incompleteBalancedGridEnvelope
+});
+assert.equal(incompleteGridDecision.multiWorldPlanner.gridComplete, false);
+assert.equal(incompleteGridDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INCOMPLETE_WORLD_POLICY_GRID');
+assert.equal(incompleteGridDecision.multiWorldPlanner.recommendation.status,
+  'withheld_incomplete_world_policy_grid');
+assert.equal(incompleteGridDecision.multiWorldPlanner.chosenCandidateHandle, null);
+assert.equal(incompleteGridDecision.chosenAction, null);
+assert.equal(incompleteGridDecision.chosenScore, null);
+assert.equal(incompleteGridDecision.rankedActions.length, rootCandidates.length);
 
 assert.equal(result.evaluation.schema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
