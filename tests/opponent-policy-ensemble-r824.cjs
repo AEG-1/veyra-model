@@ -41,6 +41,9 @@ for (const [label, invalidPosterior] of [
   ['non-numeric weight', { st_low: '0.5' }],
   ['null weight', { st_low: null }],
   ['unknown target key', { st_typo: 1 }],
+  ['array input', [0.5]],
+  ['Date input', new Date(0)],
+  ['Map input', new Map([['st_low', 1]])],
   ['zero effective mass', Object.fromEntries(R376_TARGET_TYPES.map(type => [type, 0]))]
 ]) {
   assert.throws(
