@@ -279,8 +279,43 @@ function exerciseInjectedGlobalAccessor(globalName, expectedCode) {
 exerciseInjectedGlobalAccessor('VEYRA_DECISION_KERNEL_R508', 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE');
 exerciseInjectedGlobalAccessor('__VEYRA_BROWSER_SHADOW_HOST_R508', 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE');
 exerciseInjectedGlobalAccessor('__VEYRA_STATUS_PANEL_R508', 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE');
-exerciseInjectedGlobalAccessor('URL', 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE');
-exerciseInjectedGlobalAccessor('URLSearchParams', 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE');
+function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
+  const body = new Element('body');
+  const documentRef = { body, createElement: tag => new Element(tag) };
+  let getterCalls = 0;
+  const sandbox = {
+    document: documentRef,
+    location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
+    URL, URLSearchParams, TextEncoder, AbortController,
+    performance: { now: () => 1000 },
+    fetch: async () => { throw new Error('URL API accessor must fail before any request'); },
+    setInterval: () => 1, clearInterval: () => {},
+    setTimeout: () => 1, clearTimeout: () => {}
+  };
+  Object.defineProperty(sandbox, globalName, {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      throw new Error(globalName + ' accessor must not execute during bootstrap');
+    }
+  });
+  const context = vm.createContext(sandbox);
+  vm.runInContext(bundle, context, { timeout: 30000 });
+  assert.equal(getterCalls, 0,
+    globalName + ': bootstrap rejects the accessor by inspecting its descriptor');
+  assert.equal(body.children.length, 1,
+    globalName + ': unsupported URL API produces one static bootstrap diagnostic');
+  assert.equal(body.children[0].attributes['data-veyra-bootstrap-status'],
+    'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE');
+  const installed = context.__VEYRA_SHADOW_CONTROLLER_R508__;
+  assert.equal(installed.getStatus().bootstrapErrorCode, 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE');
+  assert.equal(installed.getStatus().requestSent, false);
+  assert.equal(installed.getStatus().shadowAvailable, false);
+  assert.equal(installed.destroy(), true);
+  assert.equal(body.children.length, 0);
+}
+exerciseUrlApiAccessorRejectedAtBootstrap('URL');
+exerciseUrlApiAccessorRejectedAtBootstrap('URLSearchParams');
 
 // Run the maintained entry module with a minimal host seam. The fake host
 // invokes the actual getStartContext engine-input provider, so these canaries
@@ -834,4 +869,4 @@ for (const testCase of invalidContexts) exerciseInvalidStart(testCase);
 
 process.stdout.write(
   'Installed userscript page-context boundary passed (' + invalidContexts.length
-    + ' URL fail-closed cases + 4 getter-safety cases)\n');
+    + ' URL fail-closed cases + 6 getter-safety cases)\n');
