@@ -2597,9 +2597,12 @@ function clericPassive(defender, attacker, options) {
       failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
         `Cleric Passive ${field} prototype must be inspectable`, field);
     }
+    // Cycle detection alone does not bound a Proxy that synthesizes a fresh
+    // prototype object on each reflection. Cap descriptor traversal as well.
+    const MAX_PROTOTYPE_DEPTH = 64;
     const visited = new Set();
     while (prototype !== null) {
-      if (visited.has(prototype)) {
+      if (visited.has(prototype) || visited.size >= MAX_PROTOTYPE_DEPTH) {
         failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
           `Cleric Passive ${field} prototype chain must be inspectable`, field);
       }

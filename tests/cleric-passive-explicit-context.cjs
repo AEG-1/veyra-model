@@ -202,6 +202,53 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
   'cycle validation must not invoke the options Proxy has trap');
 }
 
+// A non-cyclic Proxy can return a fresh prototype on every walk. Bound the
+// descriptor traversal so malformed options cannot hang validation forever.
+{
+ const defender = makeCombatant('passive-proxy-unbounded-prototype', 'ally', 'Cleric');
+ let optionsPrototypeReads = 0;
+ let prototypeReads = 0;
+ let prototypeDescriptorReads = 0;
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ const makeFreshPrototype = depth => new Proxy({}, {
+  getOwnPropertyDescriptor() {
+   prototypeDescriptorReads += 1;
+   return undefined;
+  },
+  getPrototypeOf() {
+   prototypeReads += 1;
+   return depth < 79 ? makeFreshPrototype(depth + 1) : null;
+  }
+ });
+ const options = new Proxy({ mirror: false }, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('Cleric Passive must not invoke Proxy has');
+  },
+  get() {
+   getTrapCalls += 1;
+   throw new Error('Cleric Passive must not read Proxy values');
+  },
+  getPrototypeOf() {
+   optionsPrototypeReads += 1;
+   return makeFreshPrototype(0);
+  }
+ });
+ expectContextError(
+  defender,
+  attacker,
+  options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+  'incomingDamage'
+ );
+ assert.equal(optionsPrototypeReads, 1);
+ assert.equal(prototypeDescriptorReads, 64);
+ assert.equal(prototypeReads, 64);
+ assert.equal(hasTrapCalls, 0);
+ assert.equal(getTrapCalls, 0);
+}
+
 // A Proxy that cannot reveal the options object's prototype must fail
 // closed with a typed context error before the Cleric recipient can be healed.
 {
