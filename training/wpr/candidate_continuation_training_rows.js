@@ -120,8 +120,13 @@ function createCandidateContinuationTrainingRow({
     fail('candidate-continuation training rows require the canonical same-process R824 receipt validator',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID');
   }
+  const authenticReceipt = receiptValidator(receipt, expectedBindings);
+  if (authenticReceipt !== receipt) {
+    fail('R824 validator did not preserve original same-process receipt identity',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
+  }
   const validated = WprInference.validateCandidateContinuationReceipt({
-    receipt, expectedBindings, receiptValidator
+    receipt, expectedBindings
   });
   if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
       || !['policy_side_win', 'opponent_side_win', 'draw'].includes(validated.terminalOutcome)
