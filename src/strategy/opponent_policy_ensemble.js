@@ -2191,6 +2191,7 @@ function runOpponentPolicyEnsemble({
     schema: SCHEDULE_CURSOR_SCHEMA,
     decisionPointIdentity: point,
     verifiedRootCandidateKeys: verifiedCandidateKeys,
+    verifiedRootCandidateSetBinding: candidateSetBinding,
     legalActionProviderIdentity: legalProvider,
     beliefProviderIdentity: belief,
     worldInventory: inventory,
