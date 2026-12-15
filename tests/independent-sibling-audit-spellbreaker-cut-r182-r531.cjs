@@ -59,13 +59,45 @@ assert.equal(cluster.variationReport.actorSides.varied,true);
 assert.equal(cluster.variationReport.advancedResources.varied,true);
 
 for(let i=0;i<cluster.roots.length;i++){
- const c=configs[i],receipt=cluster.roots[i].receipt;
+ const c=configs[i],spec=specs[i],receipt=cluster.roots[i].receipt;
  const actions=receipt.legalActions.filter(a=>a.skill.name===SKILL);
  const disposition=receipt.skillDispositionReport.find(d=>d.skillName===SKILL);
  assert.ok(disposition);
- assert.equal(actions.length,0);
- assert.equal(disposition.status,'unresolved');
- assert.ok(['action_envelope_input_unknown','unknown_availability_gate'].includes(disposition.reasonCode));
+ if(c.exactPair){
+  // An unknown buff-removal bonus is an outcome gap, not a target-legality
+  // gap. Keep every independently legal opposing target, but do not invent
+  // the bonus outcome or qualify this synthetic root as a live candidate set.
+  const actor=spec.roster.find(unit=>String(unit.id)===String(c.actorId));
+  const expectedTargetIds=spec.roster.filter(unit=>String(unit.side)!==String(actor.side)
+    && unit.slotVacant!==true && unit.alive===true && Number(unit.hp)>0)
+    .map(unit=>String(unit.id)).sort();
+  assert.equal(actions.length,5);
+  assert.deepEqual(actions.map(action=>String(action.targetId)).sort(),expectedTargetIds);
+  assert.equal(disposition.status,'legal_candidates_outcome_unresolved');
+  assert.equal(disposition.reasonCode,'spellbreaker_cut_outcome_unresolved');
+  assert.equal(disposition.legalActionCount,5);
+  assert.equal(disposition.targetCandidateCount,5);
+  assert.equal(disposition.outcomeStatus,'unresolved');
+  assert.deepEqual(disposition.outcomeUnresolvedInputs,['eventTimeSpellbreakerCutBonusAppliedOutcome']);
+  assert.equal(typeof disposition.outcomeEvidence,'string');
+  assert.ok(disposition.outcomeEvidence.length>0);
+  assert.equal(disposition.outcomeHypotheses.schema,'veyra.r445.conditional_attack_outcome_hypotheses.v1');
+  assert.equal(disposition.outcomeHypotheses.hypothesisId,'spellbreaker_cut_buff_removal');
+  assert.equal(disposition.outcomeHypotheses.probabilitiesAssigned,false);
+  assert.equal(disposition.outcomeHypotheses.status,'bounded_symbolic_not_scored');
+  assert.equal(disposition.outcomeHypotheses.options.length,2);
+  assert.equal(disposition.outcomeHypotheses.options.some(option=>
+    Object.prototype.hasOwnProperty.call(option,'probability')),false);
+  assert.equal(actions.every(action=>action.outcomeStatus==='unresolved'
+    && action.outcomeReasonCode==='spellbreaker_cut_outcome_unresolved'
+    && action.riderOutcomes?.spellbreakerCut==null),true);
+ }else{
+  // The wrong resource pair remains excluded; outcome uncertainty never
+  // bypasses canonical class/resource readiness.
+  assert.equal(actions.length,0);
+  assert.equal(disposition.status,'unresolved');
+  assert.ok(['action_envelope_input_unknown','unknown_availability_gate'].includes(disposition.reasonCode));
+ }
 }
 // The exact R182 pair is 5v5-only; solo mode remains unresolved/quarantined.
 const soloRoster=[

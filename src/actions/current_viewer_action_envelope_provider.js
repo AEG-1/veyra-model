@@ -301,6 +301,45 @@ const FULL_METER_ULTIMATES = new Set([
 // All remaining conditional class-kit riders use explicit per-skill schemas
 // below; this map is reserved for future genuinely unsupported outcomes.
 const UNKNOWN_ATTACK_OUTCOMES = Object.freeze({});
+
+const CONDITIONAL_ATTACK_OUTCOME_HYPOTHESES = Object.freeze({
+  'Spellbreaker Cut': Object.freeze({
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'spellbreaker_cut_buff_removal',
+    status: 'bounded_symbolic_not_scored',
+    probabilitiesAssigned: false,
+    options: Object.freeze([
+      Object.freeze({ id: 'bonus_not_applied', bonusApplied: false, evidenceClass: 'simulator_assumption' }),
+      Object.freeze({ id: 'bonus_applied', bonusApplied: true, bonusWhenBuffRemoved: 0.5,
+        evidenceClass: 'simulator_assumption' })
+    ]),
+    unresolvedInputs: Object.freeze(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
+  }),
+  'Blessed Recovery': Object.freeze({
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'blessed_recovery_cleanse_and_heal',
+    status: 'symbolic_numeric_outcome_unbounded',
+    probabilitiesAssigned: false,
+    options: Object.freeze([
+      Object.freeze({ id: 'no_cleanse', cleanse: null, recipientHealAmounts: 'unresolved' }),
+      Object.freeze({ id: 'one_supported_cleanse', cleanseEffect: 'one_of_Poison_Frostfire_Elemental_Dominion_Death_Mark',
+        cleanseRecipient: 'unresolved', recipientHealAmounts: 'unresolved' })
+    ]),
+    unresolvedInputs: Object.freeze(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
+  }),
+  'Heaven Mercy': Object.freeze({
+    schema: 'veyra.r445.conditional_attack_outcome_hypotheses.v1',
+    hypothesisId: 'heaven_mercy_caster_and_recipient_heals',
+    status: 'numeric_outcome_unbounded',
+    probabilitiesAssigned: false,
+    options: Object.freeze([
+      Object.freeze({ id: 'no_heal_application', casterHealApplied: 0, recipientHeals: [] }),
+      Object.freeze({ id: 'heal_application_unbounded', casterHealApplied: 'unknown_positive_amount',
+        recipientHealAmounts: 'unknown_zero_to_five_positive_amounts' })
+    ]),
+    unresolvedInputs: Object.freeze(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
+  })
+});
 const COMMON_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: false, gainOnlyIfAlive: true });
 const FULL_METER_TRANSITION = Object.freeze({ gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true });
 
@@ -411,16 +450,16 @@ function ownHealInput(source, field) {
 
 function buildHealEnvelope(args, binding, canonical) {
   const { actor, skill, context = {} } = args;
-  const inputs = exactActorLedger(actor, context);
-  if (skill.kind !== 'heal' || canonical.kind !== 'heal') inputs.push('canonicalHealKind');
-  if (!actor || !classesForSkill('Heal').includes(actor.class)) inputs.push('canonicalHealClassMembership');
-  if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) inputs.push('canonicalHealTokenCost');
+  const legalityInputs = exactActorLedger(actor, context);
+  if (skill.kind !== 'heal' || canonical.kind !== 'heal') legalityInputs.push('canonicalHealKind');
+  if (!actor || !classesForSkill('Heal').includes(actor.class)) legalityInputs.push('canonicalHealClassMembership');
+  if (!skillCostIsCanonical(skill, canonical) || canonical.cost !== 5) legalityInputs.push('canonicalHealTokenCost');
 
-  // The event-time multiplier is a caller-supplied source contract, not a
-  // value synthesized by the current-client adapter. Require own data fields
-  // and read each exactly once so prototype/accessor values cannot masquerade
-  // as complete source evidence. This descriptor check does not authorize or
-  // infer a multiplier; absent R244 inputs remain unresolved.
+  // Heal target legality, canonical token cost, and action cadence do not
+  // depend on the amount healed. Keep those independently validated inputs
+  // separate from the event-time multiplier used only by the outcome model.
+  // The multiplier remains source-bound: this provider never invents 1.0 or
+  // substitutes post-Poison observations for the required pre-Poison value.
   const multiplierField = ownHealInput(actor, 'healMultiplier');
   const completeField = ownHealInput(actor, 'healMultiplierComplete');
   const stageField = ownHealInput(actor, 'healMultiplierStage');
@@ -430,42 +469,149 @@ function buildHealEnvelope(args, binding, canonical) {
   const healMultiplierStage = stageField.value;
   const healMultiplierEvidence = evidenceField.value;
 
+  const outcomeInputs = [];
   if (!multiplierField.present || typeof healMultiplier !== 'number'
       || !Number.isFinite(healMultiplier) || healMultiplier <= 0) {
-    inputs.push('eventTimeHealMultiplier');
+    outcomeInputs.push('eventTimeHealMultiplier');
   }
   if (!completeField.present || healMultiplierComplete !== true) {
-    inputs.push('healMultiplierCompleteness');
+    outcomeInputs.push('healMultiplierCompleteness');
   }
   if (!stageField.present || healMultiplierStage !== 'pre_poison') {
-    inputs.push('healMultiplierStagePrePoison');
+    outcomeInputs.push('healMultiplierStagePrePoison');
   }
   if (!evidenceField.present || typeof healMultiplierEvidence !== 'string'
       || !healMultiplierEvidence.trim()) {
-    inputs.push('healMultiplierSourceEvidence');
+    outcomeInputs.push('healMultiplierSourceEvidence');
   }
-  if (inputs.length) return Shared.unresolved(binding, inputs,
-    `${SCHEMA}: Heal is emitted only when the native actor already contains a complete, source-backed event-time pre_poison multiplier; no neutral fallback is used`);
-  return {
+
+  if (legalityInputs.length) return Shared.unresolved(binding, legalityInputs,
+    `${SCHEMA}: Heal candidate legality requires the exact actor ledger, canonical skill/class and token cost; no eligibility defaults are used`);
+
+  const baseEnvelope = {
     decisionBinding: structuredClone(binding),
     turnBonus: 1,
     resourceTransition: null,
     tokenTransition: tokenTransition(actor, canonical.cost),
+    evidence: {
+      turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
+      resourceTransition: 'R189 Heal rule: no advanced-resource transition',
+      tokenTransition: 'canonical skill_book.json: Heal costs 5 tokens; capture cost rows are diagnostics only'
+    }
+  };
+  if (outcomeInputs.length) {
+    return {
+      ...baseEnvelope,
+      outcomeStatus: 'unresolved',
+      outcomeReasonCode: 'heal_multiplier_incomplete',
+      outcomeUnresolvedInputs: [...new Set(outcomeInputs)].sort(),
+      outcomeEvidence: 'Heal target, availability and cost are independently validated; the event-time state-derived pre_poison multiplier required to simulate the HP outcome is unavailable. No multiplier is inferred or substituted.'
+    };
+  }
+  return {
+    ...baseEnvelope,
     healMultiplier,
     healMultiplierComplete: true,
     healMultiplierStage: 'pre_poison',
     evidence: {
-      turnBonus: 'native Heal support-action cadence rule: turnBonus=1',
-      resourceTransition: 'R189 Heal rule: no advanced-resource transition',
-      tokenTransition: 'canonical skill_book.json: Heal costs 5 tokens; capture cost rows are diagnostics only',
+      ...baseEnvelope.evidence,
       healMultiplier: healMultiplierEvidence.trim()
     }
   };
 }
 
+function conditionalOutcomeRosterScope(roster, actor) {
+  if (!Array.isArray(roster) || !actor || typeof actor !== 'object') return null;
+  const ids = [];
+  const sideCounts = new Map();
+  let actorRows = 0;
+  if (typeof actor.id !== 'string' || !actor.id.trim()
+      || typeof actor.side !== 'string' || !actor.side.trim()) return null;
+  for (const unit of roster) {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)
+        || typeof unit.id !== 'string' || !unit.id.trim()
+        || typeof unit.side !== 'string' || !unit.side.trim()) return null;
+    ids.push(unit.id);
+    sideCounts.set(unit.side, (sideCounts.get(unit.side) || 0) + 1);
+    if (unit.id === actor.id && unit.side === actor.side) actorRows += 1;
+  }
+  if (new Set(ids).size !== ids.length || actorRows !== 1
+      || !ids.includes(String(actor.id)) || !sideCounts.has(String(actor.side))) return null;
+  if (roster.length === 2 && sideCounts.size === 2
+      && [...sideCounts.values()].every(count => count === 1)) {
+    return { mode: 'solo' };
+  }
+  if (roster.length === 10 && sideCounts.size === 2
+      && sideCounts.get('ally') === 5 && sideCounts.get('enemy') === 5
+      && ['ally', 'enemy'].includes(String(actor.side))) {
+    return { mode: 'team' };
+  }
+  return null;
+}
+
+function isLivingSameSideOutcomeRecipient(roster, actor, recipientId) {
+  if (typeof recipientId !== 'string' || !recipientId.trim()) return false;
+  const matches = roster.filter(unit => String(unit.id) === recipientId);
+  if (matches.length !== 1) return false;
+  const recipient = matches[0];
+  return String(recipient.side) === String(actor.side)
+    && recipient.alive === true
+    && typeof recipient.hp === 'number' && Number.isFinite(recipient.hp) && recipient.hp > 0
+    && recipient.slotVacant !== true;
+}
+
+function validAppliedHealRows(roster, actor, rows, scope) {
+  if (!Array.isArray(rows) || rows.length > 5) return false;
+  const ids = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).sort().join('|') !== 'appliedAmount|recipientId'
+        || typeof row.recipientId !== 'string' || !row.recipientId.trim()
+        || typeof row.appliedAmount !== 'number' || !Number.isFinite(row.appliedAmount)
+        || row.appliedAmount <= 0
+        || !isLivingSameSideOutcomeRecipient(roster, actor, row.recipientId)) return false;
+    ids.push(row.recipientId);
+  }
+  if (new Set(ids).size !== ids.length) return false;
+  return scope.mode !== 'solo'
+    || (rows.length <= 1 && (rows.length === 0 || ids[0] === String(actor.id)));
+}
+
+function validBlessedRecoveryOutcome(roster, actor, outcome) {
+  const scope = conditionalOutcomeRosterScope(roster, actor);
+  if (!scope || !outcome || typeof outcome !== 'object' || Array.isArray(outcome)
+      || Object.keys(outcome).sort().join('|') !== 'cleanse|evidence|recipientHeals'
+      || typeof outcome.evidence !== 'string' || !outcome.evidence.trim()
+      || !validAppliedHealRows(roster, actor, outcome.recipientHeals, scope)) return false;
+  const cleanse = outcome.cleanse;
+  if (cleanse === null) return true;
+  if (scope.mode !== 'team' || !cleanse || typeof cleanse !== 'object' || Array.isArray(cleanse)
+      || Object.keys(cleanse).sort().join('|') !== 'effectName|recipientId'
+      || typeof cleanse.recipientId !== 'string' || !cleanse.recipientId.trim()
+      || !['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName)
+      || cleanse.recipientId === String(actor.id)
+      || !isLivingSameSideOutcomeRecipient(roster, actor, cleanse.recipientId)) return false;
+  return true;
+}
+
+function validHeavenMercyOutcome(roster, actor, outcome) {
+  const scope = conditionalOutcomeRosterScope(roster, actor);
+  return !!scope && !!outcome && typeof outcome === 'object' && !Array.isArray(outcome)
+    && Object.keys(outcome).sort().join('|') === 'casterHealApplied|recipientHeals'
+    && typeof outcome.casterHealApplied === 'number' && Number.isFinite(outcome.casterHealApplied)
+    && outcome.casterHealApplied > 0
+    && validAppliedHealRows(roster, actor, outcome.recipientHeals, scope)
+    && (scope.mode !== 'solo'
+      || (outcome.recipientHeals.length === 1
+        && outcome.recipientHeals[0].recipientId === String(actor.id)));
+}
+
 function buildAttackEnvelope(args, binding, canonical) {
   const { actor, skill, roster, targetSpec, context = {} } = args;
   const inputs = exactActorLedger(actor, context);
+  const outcomeInputs = [];
+  let outcomeReasonCode = null;
+  let outcomeEvidence = null;
   if (skill.kind !== 'atk' || canonical.kind !== 'atk') inputs.push('canonicalAttackKind');
   if (!actor || !classesForSkill(skill.name).includes(actor.class)) inputs.push('canonicalClassKitMembership');
   if (!skillCostIsCanonical(skill, canonical)) inputs.push('canonicalSkillTokenCost');
@@ -480,40 +626,29 @@ function buildAttackEnvelope(args, binding, canonical) {
     const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? Object.keys(outcome).sort() : [];
     if (keys.join('|') !== 'bonusApplied|evidence' || typeof outcome.bonusApplied !== 'boolean'
         || typeof outcome.evidence !== 'string' || !outcome.evidence.trim()) {
-      inputs.push('eventTimeSpellbreakerCutBonusAppliedOutcome');
+      outcomeInputs.push('eventTimeSpellbreakerCutBonusAppliedOutcome');
+      outcomeReasonCode = 'spellbreaker_cut_outcome_unresolved';
+      outcomeEvidence = 'R445 has no same-decision source-bound observation proving whether Spellbreaker Cut removed a buff; its conditional 0.5 bonus is not assumed.';
     } else {
       riderOutcomes = { spellbreakerCut: structuredClone(outcome) };
     }
   }
   if (skill.name === 'Blessed Recovery') {
     const outcome = targetSpec?.targetMetadata?.blessedRecovery;
-    const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? Object.keys(outcome).sort() : [];
-    const healRows = Array.isArray(outcome?.recipientHeals) ? outcome.recipientHeals : null;
-    const healRowsValid = !!healRows && healRows.length <= 5
-      && new Set(healRows.map(row => String(row?.recipientId ?? ''))).size === healRows.length
-      && healRows.every(row => row && typeof row === 'object' && !Array.isArray(row)
-        && Object.keys(row).sort().join('|') === 'appliedAmount|recipientId'
-        && typeof row.recipientId === 'string' && !!row.recipientId.trim()
-        && Number.isFinite(row.appliedAmount) && row.appliedAmount > 0);
-    const cleanse = outcome?.cleanse;
-    const cleanseValid = cleanse === null || (cleanse && typeof cleanse === 'object' && !Array.isArray(cleanse)
-      && Object.keys(cleanse).sort().join('|') === 'effectName|recipientId'
-      && typeof cleanse.recipientId === 'string' && !!cleanse.recipientId.trim()
-      && ['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName));
-    if (keys.join('|') !== 'cleanse|evidence|recipientHeals' || !cleanseValid || !healRowsValid
-        || typeof outcome.evidence !== 'string' || !outcome.evidence.trim()) {
-      inputs.push('eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome');
+    if (!validBlessedRecoveryOutcome(roster, actor, outcome)) {
+      outcomeInputs.push('eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome');
+      outcomeReasonCode = 'blessed_recovery_outcome_unresolved';
+      outcomeEvidence = 'R445 has no same-decision source-bound cleanse identity and applied recipient-heal amounts for Blessed Recovery; no cleanse or heal amount is synthesized.';
     } else {
       riderOutcomes = { blessedRecovery: structuredClone(outcome) };
     }
   }
   if (skill.name === 'Heaven Mercy') {
     const outcome = targetSpec?.targetMetadata?.heavenMercy;
-    const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? Object.keys(outcome).sort() : [];
-    if (keys.join('|') !== 'casterHealApplied|recipientHeals'
-        || !Number.isFinite(outcome.casterHealApplied) || outcome.casterHealApplied <= 0
-        || !Array.isArray(outcome.recipientHeals)) {
-      inputs.push('completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming');
+    if (!validHeavenMercyOutcome(roster, actor, outcome)) {
+      outcomeInputs.push('completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming');
+      outcomeReasonCode = 'heaven_mercy_outcome_unresolved';
+      outcomeEvidence = 'R445 has no same-decision source-bound caster/recipient applied-heal amounts or Heal application timing for Heaven Mercy; no HP outcome is synthesized.';
     } else {
       riderOutcomes = { heavenMercy: structuredClone(outcome) };
     }
@@ -577,6 +712,13 @@ function buildAttackEnvelope(args, binding, canonical) {
       tokenTransition: `canonical skill_book.json: ${skill.name} costs ${canonical.cost} tokens; capture-cost cohorts are verification metadata only`
     }
   };
+  if (outcomeInputs.length) {
+    envelope.outcomeHypotheses = structuredClone(CONDITIONAL_ATTACK_OUTCOME_HYPOTHESES[skill.name]);
+    envelope.outcomeStatus = 'unresolved';
+    envelope.outcomeReasonCode = outcomeReasonCode;
+    envelope.outcomeUnresolvedInputs = [...new Set(outcomeInputs)].sort();
+    envelope.outcomeEvidence = outcomeEvidence;
+  }
   if (riderOutcomes) envelope.riderOutcomes = riderOutcomes;
   return envelope;
 }
