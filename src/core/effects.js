@@ -2786,11 +2786,38 @@ function mirrorAegisCounter(options) {
     }
   };
   const isInherited = field => {
+    // Do not use `field in options`: a Proxy has trap is arbitrary caller
+    // code and can run during validation before the counter is rejected or
+    // applied. Walk prototype descriptors without reading inherited values.
+    let prototype;
     try {
-      return field in options;
+      prototype = Object.getPrototypeOf(options);
     } catch (_reflectionError) {
       rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
     }
+    const visited = new Set();
+    const maxPrototypeDepth = 64;
+    let prototypeDepth = 0;
+    while (prototype !== null) {
+      if (visited.has(prototype) || prototypeDepth >= maxPrototypeDepth) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' prototype chain is not inspectable');
+      }
+      visited.add(prototype);
+      prototypeDepth += 1;
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+      }
+    }
+    return false;
   };
 
   // The counter multiplier is a required, actor/event-specific operand. Keep
@@ -2886,7 +2913,7 @@ function mirrorAegisCounter(options) {
       targetDamageTakenMultiplier, globalDamageMultiplier, damageInput } };
 }
 // Keraunion's observed chain amount is 10 x the supplied base x turn bonus x 0.5.
-// The trigger rate is estimate-only; this helper resolves amount only and never rolls it.
+// The trigger rate is not established; this helper resolves amount only and never rolls it.
 function keraunionThunderChain(target, options = {}) {
   const unresolved = () => ({ status: 'unknown_keraunion_inputs', damage: 0,
     required: ['baseDamage', 'turnBonusMultiplier'] });
@@ -5220,6 +5247,41 @@ function reviveUnit(target, options = {}) {
   return { revived: target.alive, hpAdded: target.hp, shieldAdded: target.shield,
     hpRate, shieldRate, shieldDurationFullTurns: 1, expiryClock: 'recipient_owner_turn', source };
 }
+function hasInheritedCriticalCurseOption(options, key) {
+  // Do not use `key in options` here: a Proxy has trap is arbitrary caller
+  // code. Walk the prototype chain through descriptors only, with a hard
+  // bound and cycle detection so hostile getPrototypeOf traps cannot loop.
+  const maxPrototypeDepth = 32;
+  const seenPrototypes = new Set([options]);
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(options);
+  } catch (_reflectionError) {
+    throw new TypeError('Invalid critical curse');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if (seenPrototypes.has(prototype) || depth >= maxPrototypeDepth) {
+      throw new TypeError('Invalid critical curse');
+    }
+    seenPrototypes.add(prototype);
+    depth += 1;
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, key);
+    } catch (_reflectionError) {
+      throw new TypeError('Invalid critical curse');
+    }
+    if (descriptor) return true;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      throw new TypeError('Invalid critical curse');
+    }
+  }
+  return false;
+}
+
 function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined = true } = {}) {
   let descriptor;
   try {
@@ -5228,13 +5290,9 @@ function readOwnCriticalCurseOption(options, key, fallback, { defaultOnUndefined
     throw new TypeError('Invalid critical curse');
   }
   if (!descriptor) {
-    let inherited;
-    try {
-      inherited = key in options;
-    } catch (_reflectionError) {
+    if (hasInheritedCriticalCurseOption(options, key)) {
       throw new TypeError('Invalid critical curse');
     }
-    if (inherited) throw new TypeError('Invalid critical curse');
     return fallback;
   }
   if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
@@ -5264,6 +5322,7 @@ function applyCritCurse(target, options = {}) {
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Invalid critical curse');
+  if (source != null && typeof source !== 'string') throw new TypeError('Invalid critical curse');
   applyTimedModifier(target, 'crit_chance_add', -chancePenalty, turns, source);
   applyTimedModifier(target, 'crit_damage_add', -damagePenalty, turns, source);
   return { applied: true, chancePenalty, damagePenalty, turns, source };
@@ -5281,6 +5340,8 @@ function applyVarkhorynCurse(target, options = {}) {
   const turns = readOwnCriticalCurseOption(options, 'turns', 1);
   const source = readOwnCriticalCurseOption(options, 'source', 'Varkhoryn');
   if (!Number.isSafeInteger(turns) || turns < 1) throw new TypeError('Varkhoryn duration must be a positive safe integer');
+  if (curse != null && typeof curse !== 'string') throw new TypeError('Varkhoryn curse outcome must be a string or nullish');
+  if (source != null && typeof source !== 'string') throw new TypeError('Varkhoryn curse source must be a string or nullish');
   const known = new Set(['attack_down', 'defense_down', 'final_damage_down',
     'crit_rate_down', 'crit_damage_down', 'poison', 'bleed', 'burn']);
   if (!known.has(curse)) return { applied: false, status: 'unknown_curse_outcome', curse: curse || null };

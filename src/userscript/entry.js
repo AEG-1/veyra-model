@@ -22,6 +22,61 @@
     return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
       ? descriptor.value : undefined;
   };
+  // Resolve page APIs only through data descriptors. The page shares this
+  // global and its prototypes, so never evaluate accessor-backed fetch,
+  // scheduler, AbortController or clock properties during bootstrap.
+  function readDataProperty(target, field) {
+    const seen = new Set();
+    let current = target;
+    for (let depth = 0; current !== null; depth += 1) {
+      if (depth >= 64 || seen.has(current)) return { status: 'invalid' };
+      seen.add(current);
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(current, field);
+      } catch (_) {
+        return { status: 'invalid' };
+      }
+      if (descriptor) {
+        if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+          return { status: 'invalid' };
+        }
+        return { status: 'valid', value: descriptor.value, owner: current };
+      }
+      try {
+        current = Object.getPrototypeOf(current);
+      } catch (_) {
+        return { status: 'invalid' };
+      }
+    }
+    return { status: 'missing' };
+  }
+
+  // Reflect.apply is itself page-global mutable state. Capture its data
+  // descriptor before constructing wrappers so later page replacement cannot
+  // alter receiver binding or teardown. A missing/accessor-backed method is a
+  // bootstrap failure, not a deferred exception.
+  const reflectSnapshot = readDataProperty(root, 'Reflect');
+  const reflectApplySnapshot = reflectSnapshot.status === 'valid'
+    ? readDataProperty(reflectSnapshot.value, 'apply') : { status: 'invalid' };
+  const reflectApplyImpl = reflectApplySnapshot.status === 'valid'
+    && typeof reflectApplySnapshot.value === 'function'
+    ? reflectApplySnapshot.value : null;
+
+  function captureGlobalFunction(name) {
+    const snapshot = readDataProperty(root, name);
+    if (snapshot.status !== 'valid' || typeof snapshot.value !== 'function') return null;
+    const method = snapshot.value;
+    return (...args) => reflectApplyImpl(method, root, args);
+  }
+
+  function captureObjectMethod(target, name) {
+    const snapshot = readDataProperty(target, name);
+    if (snapshot.status !== 'valid' || typeof snapshot.value !== 'function') return null;
+    const method = snapshot.value;
+    return (...args) => reflectApplyImpl(method, target, args);
+  }
+
   if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
 
   const doc = root.document;
@@ -88,14 +143,42 @@
   }
 
   const locationRef = root.location;
+  // Capture page-shared URL APIs as own data properties at bootstrap. A page
+  // can replace globals between installation and an explicit Start click;
+  // the session must keep using the constructors validated at installation.
+  const URLCtor = ownDataGlobal('URL');
+  const URLSearchParamsCtor = ownDataGlobal('URLSearchParams');
+  const fetchImpl = captureGlobalFunction('fetch');
+  const AbortControllerImpl = ownDataGlobal('AbortController');
+  const setTimeoutImpl = captureGlobalFunction('setTimeout');
+  const clearTimeoutImpl = captureGlobalFunction('clearTimeout');
+  const setIntervalImpl = captureGlobalFunction('setInterval');
+  const clearIntervalImpl = captureGlobalFunction('clearInterval');
+  const performanceSnapshot = readDataProperty(root, 'performance');
+  const performanceNowImpl = performanceSnapshot.status === 'valid'
+    ? captureObjectMethod(performanceSnapshot.value, 'now') : null;
+  const dateSnapshot = readDataProperty(root, 'Date');
+  const dateNowImpl = dateSnapshot.status === 'valid'
+    ? captureObjectMethod(dateSnapshot.value, 'now') : null;
+  const nowImpl = performanceNowImpl || dateNowImpl;
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
   const bootstrapFailureCode = !locationRef || typeof locationRef.href !== 'string'
     ? 'VEYRA_BOOTSTRAP_PAGE_CONTEXT_UNAVAILABLE'
-    : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
-      : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
-        : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
+    // Never defer URL resolution to a page-controlled getter after install.
+    : typeof URLCtor !== 'function' || typeof URLSearchParamsCtor !== 'function'
+      ? 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE'
+      : !reflectApplyImpl ? 'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE'
+        : !fetchImpl ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
+          : typeof AbortControllerImpl !== 'function'
+          ? 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE'
+          : !setTimeoutImpl || !clearTimeoutImpl || !setIntervalImpl || !clearIntervalImpl
+            ? 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE'
+            : !nowImpl ? 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE'
+              : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
+                : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
+                  : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
 
   if (bootstrapFailureCode) {
     try { showBootstrapFailure(bootstrapFailureCode); } catch (_) { /* best-effort static startup diagnostic */ }
@@ -173,7 +256,7 @@
   function pinnedPageMatchId() {
     let page;
     try {
-      page = new root.URL(locationRef.href);
+      page = new URLCtor(locationRef.href);
     } catch {
       throw contextError('VEYRA_BROWSER_PAGE_URL_INVALID', 'Unsupported battle page URL');
     }
@@ -240,6 +323,13 @@
     host = browserHostApi.createVeyraBrowserShadowHost({
       engineApi,
       locationRef,
+      fetchImpl,
+      AbortControllerImpl,
+      URLCtor,
+      URLSearchParamsCtor,
+      setTimeoutImpl,
+      clearTimeoutImpl,
+      nowImpl,
       getStartContext: readExplicitStartContext
     });
     const client = Object.freeze({
@@ -252,7 +342,9 @@
     panel = panelApi.mountVeyraStatusPanel({
       root: mountRoot,
       client,
-      documentRef: doc
+      documentRef: doc,
+      setIntervalImpl,
+      clearIntervalImpl
     });
   } catch (_) {
     try { host?.stop(); } catch (_) { /* keep bootstrap failure isolated */ }
@@ -272,17 +364,9 @@
   // page-overridable [[Get]] on the shared Window object. A page-defined
   // accessor simply disables this optional lifecycle hook without running it.
   const readPageLifecycleMethod = name => {
-    let current = root;
-    while (current) {
-      let descriptor;
-      try { descriptor = Object.getOwnPropertyDescriptor(current, name); } catch (_) { return null; }
-      if (descriptor) {
-        return Object.prototype.hasOwnProperty.call(descriptor, 'value')
-          && typeof descriptor.value === 'function' ? descriptor.value : null;
-      }
-      try { current = Object.getPrototypeOf(current); } catch (_) { return null; }
-    }
-    return null;
+    const snapshot = readDataProperty(root, name);
+    return snapshot.status === 'valid' && typeof snapshot.value === 'function'
+      ? snapshot.value : null;
   };
   try {
     const addPageLifecycleListener = readPageLifecycleMethod('addEventListener');
@@ -292,7 +376,7 @@
         if (destroyed) return;
         try { host.stop(); } catch (_) { /* page teardown must not leak host errors */ }
       };
-      Reflect.apply(addPageLifecycleListener, root, ['pagehide', pageHideListener, { once: true }]);
+      reflectApplyImpl(addPageLifecycleListener, root, ['pagehide', pageHideListener, { once: true }]);
     }
   } catch (_) {
     pageHideListener = null;
@@ -305,7 +389,7 @@
     // released even if Stop or a page-controlled lifecycle hook fails.
     try { host.stop(); } catch (_) {}
     if (pageHideListener && pageHideRemoveEventListener) {
-      try { Reflect.apply(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
+      try { reflectApplyImpl(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
     }
     pageHideListener = null;
     pageHideRemoveEventListener = null;
