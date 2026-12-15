@@ -9,16 +9,21 @@ const runner = require('../src/strategy/strategic_counterfactual_runner.js');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 const StrategicPolicy = global.__require('src/strategy/strategic_policy.js');
+const ContinuationReceiptCapability = global.__require('src/strategy/candidate_continuation_receipt_capability.js');
 const StrategicSha256 = global.__require('src/core/sha256.js');
 const realValidateScenario = runner.validateScenario;
 const realRunComparison = runner.runCounterfactualActionComparison;
 runner.validateScenario = scenario => scenario;
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 assert.equal(Ensemble.isSimulatorCreatedContinuationReceipt,
-  StrategicPolicy.isSimulatorCreatedContinuationReceipt,
-  'R824 and browser WPR must share the same module-private receipt issuance registry');
+  ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
+  'R824 and browser WPR must share the same producer-only capability registry');
+assert.equal(typeof StrategicPolicy.createCandidateContinuationReceiptIssuer, 'undefined');
+assert.equal(typeof StrategicPolicy.assertSimulatorCreatedContinuationReceipt, 'undefined');
+const WprInference = global.__require('src/strategy/wpr_model_inference.js');
+assert.equal(typeof WprInference.createCandidateContinuationReceiptIssuer, 'undefined');
 assert.throws(
-  () => StrategicPolicy.createCandidateContinuationReceiptIssuer(),
+  () => ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer(),
   error => error.code === 'R824_CONTINUATION_RECEIPT_ISSUER_ALREADY_CLAIMED',
   'the R824 receipt issuer can be claimed only once by the rollout producer'
 );
@@ -601,10 +606,10 @@ try {
     }), receipt);
   }
   const authenticReceipt = issuedReceipts[0];
-  assert.equal(StrategicPolicy.isSimulatorCreatedContinuationReceipt(authenticReceipt), true);
-  assert.equal(typeof StrategicPolicy.assertSimulatorCreatedContinuationReceipt(authenticReceipt), 'string');
+  assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(authenticReceipt), true);
+  assert.equal(typeof ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt(authenticReceipt), 'string');
   assert.throws(
-    () => StrategicPolicy.assertSimulatorCreatedContinuationReceipt({ ...authenticReceipt }),
+    () => ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt({ ...authenticReceipt }),
     error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
     'cloning an authentic receipt does not clone its same-process issuance capability'
   );
