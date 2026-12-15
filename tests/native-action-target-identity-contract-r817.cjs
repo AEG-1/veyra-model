@@ -898,6 +898,28 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
     result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID');
   assert.equal(reflectionCalls, 1);
 }
+// Never inspect an arbitrary value thrown by caller-controlled reflection.
+// A hostile Proxy used as the thrown value must not get its own `code` trap read.
+{
+  let codeReads = 0;
+  const thrown = new Proxy({}, {
+    get(_target, key) {
+      if (key === 'code') {
+        codeReads += 1;
+        throw new Error('unexpected thrown-value property read');
+      }
+      return undefined;
+    }
+  });
+  const result = new Proxy({
+    complete: true, evidence: 'synthetic hostile reflection error', skillNames: ['Slash']
+  }, {
+    ownKeys() { throw thrown; }
+  });
+  expectRuntimeInventoryReaderRejected('hostile thrown reflection value',
+    result, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID', () => codeReads);
+}
+
 {
   const names = Object.freeze(['Slash']);
   const result = Object.freeze(Object.assign(Object.create(null), {
