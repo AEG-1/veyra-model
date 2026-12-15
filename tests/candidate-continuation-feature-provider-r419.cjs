@@ -57,6 +57,7 @@ const observation = {
         resource: 5, resourceMax: 10, damageDealt: 30,
         poisonTurns: 2, bleedStacks: 1, bleedTurns: 2, burnTurns: 0,
         stunTurns: 0, tauntTurnsRemaining: 0, debuffCount: 1,
+        frostfireRemaining: 12,
         effects: [{ kind: 'poison', stacks: 1, turns: 2 }]
       },
       actorPrivate: { attackCore: 999999, attackEquipment: 999999, petAttackRaw: 999999 }
@@ -68,6 +69,7 @@ const observation = {
         resource: 2, resourceMax: 8, damageDealt: 45,
         poisonTurns: 0, bleedStacks: 0, bleedTurns: 0, burnTurns: 1,
         stunTurns: 0, tauntTurnsRemaining: 1, debuffCount: 2,
+        frostfireRemaining: 0,
         effects: [{ kind: 'burn', stacks: 1, turns: 1 }]
       },
       actorPrivate: { attackCore: 1, equipment: { secret: true }, pet: { secret: true } }
@@ -123,6 +125,25 @@ assert.equal(features.self_hp_fraction, 0.7);
 assert.equal(features.self_hp_known, 1);
 assert.equal(features.self_shield_fraction, 0.2);
 assert.equal(features.self_resource_fraction, 0.5);
+assert.equal(features.self_public_effect_count_mean_norm, 0.1);
+assert.equal(features.self_public_effect_observed_unit_fraction, 1);
+assert.equal(features.self_public_effect_stack_mean_norm, 0.1);
+assert.equal(features.self_public_effect_stack_known_fraction, 1);
+assert.equal(features.self_public_effect_turns_mean_norm, 0.2);
+assert.equal(features.self_public_effect_turns_known_fraction, 1);
+assert.equal(features.self_frostfire_remaining_over_max_hp_mean_norm, 0.12);
+assert.equal(features.self_frostfire_positive_unit_fraction, 1);
+assert.equal(features.self_frostfire_ratio_known_fraction, 1);
+assert.equal(features.opponent_public_effect_count_mean_norm, 0.1);
+assert.equal(features.opponent_public_effect_observed_unit_fraction, 1);
+assert.equal(features.opponent_public_effect_stack_mean_norm, 0.1);
+assert.equal(features.opponent_public_effect_stack_known_fraction, 1);
+assert.equal(features.opponent_public_effect_turns_mean_norm, 0.1);
+assert.equal(features.opponent_public_effect_turns_known_fraction, 1);
+assert.equal(features.opponent_frostfire_remaining_over_max_hp_mean_norm, 0);
+assert.equal(features.opponent_frostfire_positive_unit_fraction, 0,
+  'a projected zero Frostfire total is not evidence of observed absence');
+assert.equal(features.opponent_frostfire_ratio_known_fraction, 0);
 assert.equal(features.opponent_hp_fraction_mean, 0.5);
 assert.equal(features.recent_event_count_norm, 3 / 8);
 assert.equal(features.recent_actor_action_count_norm, 2 / 8);
@@ -297,6 +318,11 @@ const multiTargetFeatures = bundle.featureProvider(
 assert.equal(multiTargetFeatures.recent_opponent_focus_actor_fraction, 2 / 3);
 assert.equal(multiTargetFeatures.recent_opponent_focus_teammate_fraction, 1 / 3);
 assert.equal(multiTargetFeatures.recent_opponent_target_switch_fraction, 1);
+assert.equal(multiTargetFeatures.self_public_effect_observed_unit_fraction, 1);
+assert.equal(multiTargetFeatures.self_public_effect_count_mean_norm, 0.1);
+assert.equal(multiTargetFeatures.self_frostfire_positive_unit_fraction, 1);
+assert.equal(multiTargetFeatures.opponent_public_effect_observed_unit_fraction, 1);
+assert.equal(multiTargetFeatures.opponent_frostfire_positive_unit_fraction, 0);
 assert.equal(multiTargetFeatures.recent_opponent_target_switch_known_fraction, 1);
 
 // Unknown actors and targets break adjacency; the metrics report the fraction
@@ -372,6 +398,43 @@ delete missingPublic.units[0].public.shield;
 const missingFeatures = bundle.featureProvider(missingPublic, contextFor(missingPublic));
 assert.equal(missingFeatures.self_shield_fraction, 0);
 assert.equal(missingFeatures.self_shield_known, 0);
+assert.equal(missingFeatures.self_public_effect_observed_unit_fraction, 0,
+  'missing effect projections remain unknown rather than proving no active effects');
+assert.equal(missingFeatures.self_public_effect_stack_known_fraction, 0);
+assert.equal(missingFeatures.self_public_effect_turns_known_fraction, 0);
+assert.equal(missingFeatures.self_frostfire_positive_unit_fraction, 0,
+  'missing or zero projected Frostfire values do not prove observed absence');
+assert.equal(missingFeatures.self_frostfire_ratio_known_fraction, 0);
+
+const emptyEffectProjection = structuredClone(observation);
+emptyEffectProjection.units[0].public.effects = [];
+const emptyEffectFeatures = bundle.featureProvider(
+  emptyEffectProjection, contextFor(emptyEffectProjection)
+);
+assert.equal(emptyEffectFeatures.self_public_effect_observed_unit_fraction, 0,
+  'an empty projected array is not treated as a verified absence because the legacy projection also maps malformed inputs to empty');
+assert.equal(emptyEffectFeatures.self_public_effect_count_mean_norm, 0);
+
+const detailMissingEffect = structuredClone(observation);
+detailMissingEffect.units[0].public.effects = ['poison'];
+const detailMissingFeatures = bundle.featureProvider(
+  detailMissingEffect, contextFor(detailMissingEffect)
+);
+assert.equal(detailMissingFeatures.self_public_effect_count_mean_norm, 0.1);
+assert.equal(detailMissingFeatures.self_public_effect_stack_mean_norm, 0);
+assert.equal(detailMissingFeatures.self_public_effect_stack_known_fraction, 0);
+assert.equal(detailMissingFeatures.self_public_effect_turns_known_fraction, 0);
+
+const malformedEffectStacks = structuredClone(observation);
+malformedEffectStacks.units[0].public.effects = [{ kind: 'poison', stacks: 'many', turns: 2 }];
+assert.throws(() => bundle.featureProvider(
+  malformedEffectStacks, contextFor(malformedEffectStacks)
+), /stacks must be an explicit finite nonnegative number/);
+const unsupportedEffectPayload = structuredClone(observation);
+unsupportedEffectPayload.units[0].public.effects = [{ kind: 'poison', stacks: 1, turns: 2, sourceId: 'hidden-id' }];
+assert.throws(() => bundle.featureProvider(
+  unsupportedEffectPayload, contextFor(unsupportedEffectPayload)
+), /fields outside the public effect projection/);
 
 // The feature provider is fail-closed on post-decision and non-provenance inputs.
 assert.throws(() => bundle.featureProvider(observation, {
