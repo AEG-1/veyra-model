@@ -733,6 +733,58 @@ for (const field of ['lastLogId', 'turnNo']) {
   assert.equal(codeGetterCalls, 0);
 }
 
+// R420 must independently enforce the exact same-response me.user_id
+// account identity as R244. Text-normalized identity metadata cannot let a
+// number/string lookalike pass merely because turn.user_id matches USER_ID.
+for (const fixture of [
+  { label: 'string me.user_id vs numeric page ID', meUserId: '4401', pageUserId: 4401 },
+  { label: 'numeric me.user_id vs string page ID', meUserId: 4401, pageUserId: '4401' }
+]) {
+  const state = battlePayload('Slash', 5);
+  state.me.user_id = fixture.meUserId;
+  state.turn.user_id = fixture.pageUserId;
+  state.teams.ally.players_by_num['1'].user_id = fixture.pageUserId;
+
+  const normalized = gameClientState.normalizeGameClientBattleState(state, {
+    pageUserId: fixture.pageUserId,
+    myBattleSide: 'ally'
+  });
+  assert.equal(normalized.decision.isViewerTurn, false,
+    fixture.label + ': R244 must reject the mixed-type same-text account identity');
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(normalized), null,
+    fixture.label + ': the normalizer must not issue a current-viewer capability');
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(normalized), null,
+    fixture.label + ': the normalizer must not issue a private inventory capability');
+
+  const context = {
+    currentViewerSkillDescriptorBinding: descriptorBinding({
+      viewerUserId: String(fixture.meUserId),
+      pageUserId: String(fixture.pageUserId),
+      pageUserIdType: typeof fixture.pageUserId
+    }),
+    rootConstruction: {
+      matchId: 7001, lastLogId: 12, turnNo: 4,
+      actorBattleKey: 'ally:1',
+      viewerUserId: String(fixture.meUserId),
+      viewerSide: 'ally'
+    },
+    gameClientState: state,
+    gameClientActorId: 'game-client:ally:1',
+    gameClientActorBattleKey: 'ally:1',
+    gameClientActorUserId: String(fixture.meUserId),
+    gameClientBattleSide: 'ally',
+    gameClientPageUserId: fixture.pageUserId
+  };
+  assert.throws(
+    () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+      context, 'game-client:ally:1', 'Slash'
+    ),
+    error => ['R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
+      'R420_DESCRIPTOR_BINDING_CONTEXT_MISSING'].includes(error?.code),
+    fixture.label + ': R420 must not return a descriptor for a text-identical mixed-type account'
+  );
+}
+
 // resolveCurrentViewerSkillDescriptorBinding() reuses the same identity
 // reader when it revalidates the exact same-response current-viewer skills.
 {
