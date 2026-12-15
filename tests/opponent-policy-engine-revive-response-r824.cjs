@@ -85,7 +85,7 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
       className: position === 1 ? 'Cleric' : 'Paladin',
       position,
       hp: position === 5 ? 0 : 60000,
-      maxHP: 100000,
+      maxHP: position === 5 ? 1500000 : 100000,
       attackCore: position === 1 ? 1000 : 1500,
       attackEquipment: position === 1 ? reviverAttackEquipment : 0
     });
@@ -523,7 +523,16 @@ for (const cell of evaluation.evaluation.worldCells) {
           && event.type === 'attack_action'
           && event.actorId === FALLEN_ID);
       assert.ok(revivedActorAction,
-        'enemy-side Revive must restore the occupied target into the next frozen cycle at its natural initiative slot');
+        'enemy-side Revive must restore the occupied target into the next frozen cycle at its natural initiative slot: '
+          + JSON.stringify(events.map((event, index) => ({
+            index,
+            type: event.type,
+            actorId: event.actorId ?? null,
+            skill: event.skill ?? null,
+            targetId: event.targetId ?? null,
+            fallenHpAfter: event.stateAfterSnapshot?.find(unit => String(unit.id) === FALLEN_ID)?.hp ?? null,
+            fallenAliveAfter: event.stateAfterSnapshot?.find(unit => String(unit.id) === FALLEN_ID)?.alive ?? null
+          })).filter(row => row.actorId === REVIVER_ID || row.actorId === FALLEN_ID || row.type === 'terminal')));
       assert.ok(events.indexOf(nextReviverTurn) < events.indexOf(revivedActorAction),
         'the restored enemy actor must not receive an immediate or forward-slot action before the Reviver repeats');
     } else {
