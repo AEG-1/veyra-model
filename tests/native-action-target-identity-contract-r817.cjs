@@ -70,7 +70,7 @@ function coverageFor(roster, eligibleIds, excludedReason = 'not eligible for thi
   };
 }
 
-function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null }) {
+function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slash', envelopeOverrides = {}, targetSetOverride = null, decisionContext = undefined }) {
   const catalog = structuredClone(skillBook());
   assert.ok(catalog.skills[skillName], 'fixture skill must exist in the maintained skill book: ' + skillName);
   catalog.kits.IdentityFixture = [skillName];
@@ -119,7 +119,7 @@ function makeProvider({ roster, actorId, targetSpec, coverage, skillName = 'Slas
       };
     }
   });
-  return provider(roster, actorId);
+  return provider(roster, actorId, decisionContext);
 }
 
 function targetSetFor(roster, targetSpec, eligibleIds, excludedReason) {
@@ -978,6 +978,56 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
   'cross-field-mutating Proxy target-set results must fail before candidates are returned');
   assert.ok(descriptorTrapCalls > 0, 'hostile descriptor trap fixture must execute');
+}
+
+
+// The two specialized candidate paths use the same callback-data boundary as
+// the ordinary skill path. Exercise the actual Revive preflight and current-
+// viewer Support branch so later refactors cannot accidentally bypass the
+// descriptor snapshot at either call site.
+for (const skillName of ['Revive', 'Sanctified Breach']) {
+  const fixture = baseRoster({ aegis: true });
+  const targetId = skillName === 'Revive' ? fixture.allyId : fixture.enemyId;
+  if (skillName === 'Revive') {
+    const defeatedAlly = fixture.roster.find(unit => unit.id === fixture.allyId);
+    defeatedAlly.alive = false;
+    defeatedAlly.hp = 0;
+  }
+
+  let getterCalls = 0;
+  const targetSet = {
+    complete: true,
+    evidence: 'synthetic specialized-path accessor fixture',
+    targets: [{ targetId }],
+    coverage: coverageFor(fixture.roster, [targetId])
+  };
+  Object.defineProperty(targetSet, 'complete', {
+    enumerable: true,
+    configurable: true,
+    get() { getterCalls += 1; return true; }
+  });
+
+  const currentViewerContext = {
+    // These three bindings are the branch predicate for the maintained
+    // current-viewer Revive and Sanctified Breach target-provider paths.
+    // The callback below is deliberately synthetic: the regression checks
+    // the Native catalog trust boundary, not R244 evidence or legal targets.
+    gameClientState: {},
+    gameClientNativeIdToBattleKey: {},
+    currentViewerSkillDescriptorBinding: {}
+  };
+
+  assertCode(() => makeProvider({
+    ...fixture,
+    skillName,
+    targetSpec: { targetId },
+    coverage: coverageFor(fixture.roster, [targetId]),
+    targetSetOverride: targetSet,
+    decisionContext: currentViewerContext
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  skillName + ' current-viewer target result must be snapshotted before branch-specific target reads');
+  assert.equal(getterCalls, 0,
+    skillName + ' current-viewer target-result accessor must not execute');
 }
 
 
