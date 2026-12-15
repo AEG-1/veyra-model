@@ -1142,6 +1142,168 @@ assert.equal(pierceAccessorReads, 0);
 assert.deepEqual(malformedPiercePair, malformedPierceBefore,
   'malformed pierce metadata is rejected before either participant changes');
 
+// Caller-owned options are inspected through descriptors only. In
+// particular, Proxy [[Get]] and [[HasProperty]] traps must not participate in
+// Aegis overkill/pierce validation or source selection.
+{
+  let getTrapCalls = 0;
+  let hasTrapCalls = 0;
+  const pair = makeRedirectPair();
+  const proxyOptions = new Proxy({
+    source: 'proxy-descriptor-test',
+    ignoreRecipientShield: false,
+    overkillPolicy: 'cap_at_each_participant_hp'
+  }, {
+    get() {
+      getTrapCalls += 1;
+      throw new Error('Aegis option [[Get]] must not execute');
+    },
+    has() {
+      hasTrapCalls += 1;
+      throw new Error('Aegis option [[HasProperty]] must not execute');
+    }
+  });
+  const result = SourceEffects.applyAegisInterventionRedirect(
+    pair.recipient, pair.protector, 11, proxyOptions
+  );
+  assert.equal(result.overkillPolicy, 'cap_at_each_participant_hp');
+  assert.equal(getTrapCalls, 0, 'Aegis option validation must not invoke Proxy [[Get]]');
+  assert.equal(hasTrapCalls, 0, 'Aegis option validation must not invoke Proxy [[HasProperty]]');
+}
+
+function assertAegisOptionsRejectedWithoutMutation(pair, options, expectedCode, label) {
+  const before = structuredClone(pair);
+  assert.throws(
+    () => SourceEffects.applyAegisInterventionRedirect(pair.recipient, pair.protector, 11, options),
+    error => error?.code === expectedCode,
+    label + ': invalid or uninspectable options must fail closed'
+  );
+  assert.deepEqual(pair, before, label + ': both participants remain unchanged');
+}
+
+// Inherited accessors are detected by prototype descriptors without running
+// their getter. Cover both policy and shield-bypass option paths.
+{
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'overkillPolicy', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return 'cap_at_each_participant_hp';
+    }
+  });
+  const pair = makeRedirectPair();
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, Object.create(prototype),
+    'STRATEGY_AEGIS_REDIRECT_OVERKILL_POLICY_INVALID',
+    'inherited overkill policy accessor'
+  );
+  assert.equal(getterCalls, 0, 'inherited overkill policy getter must not execute');
+}
+{
+  let getterCalls = 0;
+  const prototype = {};
+  Object.defineProperty(prototype, 'ignoreRecipientShield', {
+    configurable: true,
+    get() {
+      getterCalls += 1;
+      return true;
+    }
+  });
+  const pair = makeRedirectPair();
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, Object.create(prototype),
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'inherited recipient-pierce accessor'
+  );
+  assert.equal(getterCalls, 0, 'inherited recipient-pierce getter must not execute');
+}
+
+// Own-property and inherited-descriptor reflection failures are normalized to
+// typed preflight errors rather than escaping after either participant moves.
+{
+  const pair = makeRedirectPair();
+  const ownDescriptorFailure = new Proxy({}, {
+    getOwnPropertyDescriptor(_target, property) {
+      if (property === 'ignoreRecipientShield') throw new Error('own descriptor trap failed');
+      return undefined;
+    }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, ownDescriptorFailure,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'own option descriptor reflection failure'
+  );
+}
+{
+  const pair = makeRedirectPair();
+  const hostilePrototype = new Proxy({}, {
+    getOwnPropertyDescriptor() {
+      throw new Error('inherited descriptor trap failed');
+    }
+  });
+  const options = new Proxy({}, {
+    getPrototypeOf() { return hostilePrototype; }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'inherited option descriptor reflection failure'
+  );
+}
+{
+  const pair = makeRedirectPair();
+  const options = new Proxy({}, {
+    getPrototypeOf() { throw new Error('option prototype reflection failed'); }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'option prototype reflection failure'
+  );
+}
+
+// Hostile prototype cycles and proxies that synthesize a fresh prototype at
+// every level are bounded and rejected before the redirect transaction.
+{
+  const pair = makeRedirectPair();
+  let options;
+  options = new Proxy({}, {
+    getPrototypeOf() { return options; }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'self-referential option prototype'
+  );
+}
+{
+  const pair = makeRedirectPair();
+  let prototypeReads = 0;
+  function freshPrototype() {
+    return new Proxy({}, {
+      getPrototypeOf() {
+        prototypeReads += 1;
+        return freshPrototype();
+      }
+    });
+  }
+  const options = new Proxy({}, {
+    getPrototypeOf() {
+      prototypeReads += 1;
+      return freshPrototype();
+    }
+  });
+  assertAegisOptionsRejectedWithoutMutation(
+    pair, options,
+    'STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+    'fresh synthesized option prototype chain'
+  );
+  assert.ok(prototypeReads > 1 && prototypeReads <= 65,
+    'fresh prototype synthesis must stop at the 64-level inspection bound');
+}
+
 const redirectTransactionContract = Object.freeze({
   disposition: 'maintained_engine_implementation_contract_only',
   oddInput: 11,
