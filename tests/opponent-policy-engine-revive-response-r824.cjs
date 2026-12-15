@@ -416,7 +416,7 @@ try {
     decisionPointIdentity,
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
-    horizonPlies: 32,
+    horizonPlies: 48,
     maxCandidates: 4,
     maxCells: 4,
     maxTotalBranches: 16
