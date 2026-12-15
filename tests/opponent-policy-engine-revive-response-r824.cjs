@@ -490,12 +490,24 @@ for (const cell of evaluation.evaluation.worldCells) {
       assert.equal(reviveEvent.tokenTransition.afterCost,
         reviveEvent.tokenTransition.before - 10);
 
-      const revivedActorAction = events.find((event, index) =>
+      const nextReviverTurn = events.find((event, index) =>
         index > events.indexOf(reviveEvent)
+          && event.actorId === REVIVER_ID
+          && ['attack_action', 'native_action'].includes(event.type));
+      assert.ok(nextReviverTurn,
+        'the enemy-side Reviver must receive its next natural turn after the frozen cycle wraps');
+      assert.equal(nextReviverTurn.type, 'attack_action');
+      assert.equal(nextReviverTurn.skill, 'Judgment Bash',
+        'R376 must advance from the Revive support slot to its next declared attack slot');
+
+      const revivedActorAction = events.find((event, index) =>
+        index > events.indexOf(nextReviverTurn)
           && event.type === 'attack_action'
           && event.actorId === FALLEN_ID);
       assert.ok(revivedActorAction,
-        'the cycle-frozen 5v5 scheduler must grant the revived occupied actor its immediate eligible action');
+        'enemy-side Revive must restore the occupied target into the next frozen cycle at its natural initiative slot');
+      assert.ok(events.indexOf(nextReviverTurn) < events.indexOf(revivedActorAction),
+        'the restored enemy actor must not receive an immediate or forward-slot action before the Reviver repeats');
     } else {
       assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
       assert.ok(clericAttack,
