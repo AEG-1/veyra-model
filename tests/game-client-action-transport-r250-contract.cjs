@@ -8158,7 +8158,7 @@ async function main() {
         }
       });
       const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-      await assert.doesNotReject(() => actionTransport.runGameClientEngineTurn({
+      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
         payload,
         pageUserId: 'u-1',
         myBattleSide: 'ally',
@@ -8190,13 +8190,14 @@ async function main() {
             throw new Error('the read-only / shadow-only boundary must prevent submission');
           }
         }
-      }));
+      }), error => error?.code === 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+      testCase.name + ' uses only the captured inventory and fails closed before scoring when no legal target is evidenced');
       assert.deepEqual(traps, {
         get: 0, getOwnPropertyDescriptor: 0, ownKeys: 0, getPrototypeOf: 0
       }, testCase.name + ' replacement Proxy must remain untouched');
       assert.deepEqual(counters, {
-        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
-      }, testCase.name + ' decisions use the source snapshot and never submit');
+        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+      }, testCase.name + ' Native consumes the immutable snapshot, but unknown target state stops scoring and submission');
     }
   }
 
