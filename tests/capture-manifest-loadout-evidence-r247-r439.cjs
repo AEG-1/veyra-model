@@ -260,6 +260,14 @@ assertObserverMappingCase({
   expectedCoherence: 'observer_side_key_prefix_mismatch'
 });
 
+assertObserverMappingCase({
+  side: 'ally', key: 'ally', matchId: 777010,
+  expectedSide: 'ally', expectedKey: 'ally',
+  expectedStatus: 'manifest_observer_mapping_invalid',
+  expectedSemantics: 'observer_side_key_prefix_mismatch',
+  expectedCoherence: 'observer_side_key_prefix_mismatch'
+});
+
 // Historical manifest evidence must not cross into the live R439 roster,
 // even if a caller combines the static capture object with live roster input.
 const liveLedger = CaptureTurnCycleObserver.createLiveTurnCycleObservationLedgerResearch439({
