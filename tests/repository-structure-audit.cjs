@@ -44,16 +44,16 @@ const exactHeadValidationWorkflows = [
 ];
 for (const relativePath of exactHeadValidationWorkflows) {
   const workflow = fs.readFileSync(path.join(repositoryRoot, relativePath), 'utf8');
-  const lines = workflow.split(/\\r?\\n/);
-  const onIndex = lines.findIndex(line => /^on:\\s*$/.test(line));
+  const lines = workflow.split(/\r?\n/);
+  const onIndex = lines.findIndex(line => /^on:\s*$/.test(line));
   assert.ok(onIndex >= 0, relativePath + ' must declare workflow triggers');
   const pullRequestIndex = lines.findIndex((line, index) =>
-    index > onIndex && /^  pull_request:\\s*$/.test(line));
+    index > onIndex && /^  pull_request:\s*$/.test(line));
   assert.ok(pullRequestIndex >= 0, relativePath + ' must validate pull requests');
   const nextEventIndex = lines.findIndex((line, index) =>
-    index > pullRequestIndex && /^  [A-Za-z][A-Za-z0-9_-]*:\\s*$/.test(line));
+    index > pullRequestIndex && /^  [A-Za-z][A-Za-z0-9_-]*:\s*$/.test(line));
   const pullRequestBlock = lines.slice(pullRequestIndex + 1,
-    nextEventIndex < 0 ? lines.length : nextEventIndex).join('\\n');
+    nextEventIndex < 0 ? lines.length : nextEventIndex).join('\n');
   assert.doesNotMatch(pullRequestBlock, /^    branches:/m,
     relativePath + ' must validate a stacked child against its actual base, not force a main-target carrier PR');
 }
