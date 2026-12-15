@@ -1026,14 +1026,37 @@ assert.equal(
 // A caller-injected object is not an authenticated R419 prediction. In
 // particular, a fabricated high probability and plausible-looking calibration
 // metadata must not be surfaced as an available forecast or affect ranking.
-const fabricatedContinuationForecast = {
+// No authentic #823 source-backed R824 world is currently available in CI, so
+// do not relabel a synthetic receipt as source-backed. Instead, make the
+// attacker return a forecast that explicitly claims source-backed provenance
+// and copies every relevant identity from a genuine simulator-issued receipt.
+// The consumer must ignore the callback before it can inspect that claim.
+const issuedReceiptForForecastAttack = wprContinuationEntry.outcome.continuationReceipt;
+const fabricatedContinuationForecast = Object.freeze({
   schema: 'veyra.wpr.candidate_continuation_forecast.r419.v999',
+  evaluatorId: 'caller-injected-source-backed-forgery',
   probability: 0.999,
   rawProbability: 0.999,
   calibrationKind: 'cluster_cross_fitted_platt',
   modelSha256: DIGEST('f'),
-  calibrationSha256: DIGEST('e')
-};
+  calibrationSha256: DIGEST('e'),
+  syntheticOnly: false,
+  liveSubmissionAuthorized: false,
+  decisionInfluenceAuthorized: false,
+  qualification: 'development_calibration_only_not_qualified',
+  candidateHandle: issuedReceiptForForecastAttack.rootCandidate.candidateHandle,
+  rootActionSha256: issuedReceiptForForecastAttack.rootCandidate.actionSha256,
+  verifiedRootActionSha256: issuedReceiptForForecastAttack.rootCandidate.verifiedRootActionSha256,
+  rootDecisionPointIdentity: issuedReceiptForForecastAttack.rootDecisionPointIdentity,
+  sourceWorldIdentity: issuedReceiptForForecastAttack.sourceWorldIdentity,
+  continuationPolicyIdentity:
+    issuedReceiptForForecastAttack.rolloutConfiguration.continuationPolicyIdentity,
+  continuationDecisionPointIdentity:
+    issuedReceiptForForecastAttack.continuation.decisionPointIdentity,
+  continuationCursor: issuedReceiptForForecastAttack.continuation.cursor,
+  continuationObservationSha256:
+    issuedReceiptForForecastAttack.continuation.observationSha256
+});
 let fabricatedEvaluatorCalls = 0;
 const unvalidatedEvaluatorDecision = StrategicPolicy.chooseStrategicMove({
   state: rootState,
