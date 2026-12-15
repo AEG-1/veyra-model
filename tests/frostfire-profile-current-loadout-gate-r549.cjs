@@ -61,8 +61,14 @@ assert.match(
   /const \{ runtimeFrostfireRate \} = __require\("src\/core\/frostfire_profiles\.js"\);/
 );
 assert.equal(
+  (engineSource.match(/runtimeFrostfireRate\(proc\.unitId \?\? attackerRead\.id\)/g) || []).length,
+  1,
+  'the detached Runic/Runebound formula path must use the validated attacker snapshot'
+);
+assert.equal(
   (engineSource.match(/runtimeFrostfireRate\(proc\.unitId \?\? attacker\.id\)/g) || []).length,
-  2
+  1,
+  'the ordinary non-snapshot path must retain its original attacker identity read'
 );
 assert.doesNotMatch(engineSource, /observedFrostfireRate/);
 
