@@ -3024,9 +3024,20 @@ function validateDivineBarrierLayerState(unit, { allowAbsent = true } = {}) {
 
 function assertDivineBarrierGrantReady(recipient) {
   if (!recipient || typeof recipient !== 'object') throw new TypeError('Divine Barrier grant requires a recipient combatant');
+  // Team recipients may not be damaged in the exchange, so validate every
+  // source-owned ledger before the grant can replace their aggregate shield.
+  validateOathShieldLayerState(recipient, { allowAbsent: false });
+  validateManaShieldLayerState(recipient, { allowAbsent: false });
   validateDivineBarrierLayerState(recipient, { allowAbsent: false });
+  validateRunicMomentumLayerState(recipient, { allowAbsent: false });
+  validateRuneboundSlashLayerState(recipient, { allowAbsent: false });
+  validateRadiantGuardShieldLayerState(recipient, { allowAbsent: false });
+  validateSacredOathShieldLayerState(recipient, { allowAbsent: false });
+  validateRadiantGuardSacredOathBundleState(recipient, { allowAbsent: false });
+  validateRunicSkillCoGrantBundleState(recipient, { allowAbsent: false });
   assertNoActiveRunicMomentumShieldLayer(recipient, 'Divine Barrier');
   assertNoActiveRuneboundSlashShieldLayer(recipient, 'Divine Barrier');
+  inspectShieldLedger(recipient);
   if (!Object.prototype.hasOwnProperty.call(recipient, 'shield')
       || typeof recipient.shield !== 'number' || !Number.isFinite(recipient.shield) || recipient.shield !== 0
       || recipient.divineBarrierLayer !== null
