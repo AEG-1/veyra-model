@@ -543,6 +543,433 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(rejectedSourcePair.hiddenStateSet.complete, false);
 }
 
+
+/*
+ * Burn's clock and two penalty latches are one atomic Engine state. These
+ * alternatives test a fresh first application at two distinct owner-turn
+ * boundaries plus a still-ticking but already-cleansed penalty. They do not
+ * model a refresh over a longer pre-existing counter: that remains unbounded
+ * and explicitly outside this finite sensitivity set.
+ */
+{
+  const burnTargetId = 'ally-2';
+  const burnBaseline = structuredClone(baseline);
+  burnBaseline.scenarioId = 'r267-burn-first-application-baseline';
+  const burnWorlds = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-first-application-clock-and-penalty-sensitivity',
+    baselineScenario: burnBaseline,
+    hypothesisGroups: [{
+      id: 'burn-clock-and-penalty-state',
+      rationale: 'The Engine defines Burn refresh as max(existing burnTurns, applied duration) and updates burnDamagePenaltyActive/burnActionPending atomically. The current R246 event row does not reveal a prior longer counter or the complete latch tuple, so only bounded first-application and cleanse alternatives are explored; longer refresh history remains unmodeled.',
+      evidenceRefs: [
+        'src/core/effects.js#addBurn',
+        'src/core/effects.js#tickBurnWhenDue',
+        'src/core/effects.js#advanceOwnerTurn',
+        'tests/burn-counter-own-data-contract.cjs',
+        'docs/PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md'
+      ],
+      options: [
+        {
+          id: 'baseline-state-unobserved',
+          assumption: 'Keep all three Burn fields absent; do not treat absence as an explicit no-Burn state.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'fresh-two-turn-first-application',
+          assumption: 'Simulator alternative: a first application has two Burn owner turns remaining and the outgoing penalty is active.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: burnTargetId,
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false }
+          }]
+        },
+        {
+          id: 'one-owner-turn-already-consumed',
+          assumption: 'Simulator alternative: one Burn owner-start tick/action boundary has already been consumed, leaving one active turn.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: burnTargetId,
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 1, burnDamagePenaltyActive: true, burnActionPending: false }
+          }]
+        },
+        {
+          id: 'burn-penalty-cleansed-clock-remains',
+          assumption: 'Simulator alternative: the Burn damage-penalty latches were cleansed while the independent Burn damage clock continues.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: burnTargetId,
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 2, burnDamagePenaltyActive: false, burnActionPending: false }
+          }]
+        }
+      ]
+    }]
+  });
+
+  assert.equal(burnWorlds.coverage.generatedScenarioCount, 4);
+  assert.equal(burnWorlds.hiddenStateSet.complete, false);
+  assert.equal(burnWorlds.coverage.probabilitiesAssigned, false);
+  assert.equal(burnWorlds.coverage.truncated, false);
+  const baselineBurn = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'baseline-state-unobserved');
+  assert.ok(baselineBurn);
+  assert.equal(['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+    .some(field => Object.hasOwn(baselineBurn.initialState.find(unit => unit.id === burnTargetId), field)), false);
+  assert.equal(['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending']
+    .some(field => Object.hasOwn(burnBaseline.initialState.find(unit => unit.id === burnTargetId), field)), false,
+  'R267 must never mutate the source baseline while constructing Burn alternatives');
+
+  function runBurnOwnerTurn(world) {
+    const worldTarget = world.initialState.find(unit => unit.id === burnTargetId);
+    const unit = effects.makeCombatant({
+      id: burnTargetId, side: 'ally', maxHP: 1000, hp: 1000, shield: 0,
+      resource: 0, resourceMax: 100, tokens: 40, tokensMax: 40
+    });
+    Object.assign(unit, {
+      burnTurns: worldTarget.burnTurns,
+      burnDamagePenaltyActive: worldTarget.burnDamagePenaltyActive,
+      burnActionPending: worldTarget.burnActionPending
+    });
+    const ownerStartEvents = effects.tickStartOfOwnerTurn(unit, {
+      burnOutgoingPenaltyForAction: true
+    });
+    const burnEvent = ownerStartEvents.find(event => event.source === 'burn');
+    assert.ok(burnEvent, 'the modeled active Burn state must reach the maintained owner-start tick');
+    const ownerEnd = effects.advanceOwnerTurn(unit);
+    return {
+      tickDamage: burnEvent.dealt,
+      tickTurnsRemaining: burnEvent.turnsRemaining,
+      outgoingDamageReduction: burnEvent.outgoingDamageReduction,
+      burnTurnsAfterOwnerEnd: unit.burnTurns,
+      penaltyActiveAfterOwnerEnd: unit.burnDamagePenaltyActive,
+      actionPendingAfterOwnerEnd: unit.burnActionPending,
+      hpAfterOwnerStart: unit.hp,
+      ownerEndClock: ownerEnd.dotDurationAfter.burnTurns
+    };
+  }
+
+  const freshWorld = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'fresh-two-turn-first-application');
+  const consumedWorld = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'one-owner-turn-already-consumed');
+  const cleansedWorld = burnWorlds.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'burn-penalty-cleansed-clock-remains');
+  const fresh = runBurnOwnerTurn(freshWorld);
+  const consumed = runBurnOwnerTurn(consumedWorld);
+  const cleansed = runBurnOwnerTurn(cleansedWorld);
+
+  assert.equal(fresh.tickDamage, 10);
+  assert.equal(fresh.tickTurnsRemaining, 2);
+  assert.equal(fresh.outgoingDamageReduction, 0.1);
+  assert.equal(fresh.burnTurnsAfterOwnerEnd, 1);
+  assert.equal(fresh.penaltyActiveAfterOwnerEnd, true);
+
+  assert.equal(consumed.tickDamage, 10);
+  assert.equal(consumed.tickTurnsRemaining, 1);
+  assert.equal(consumed.outgoingDamageReduction, 0.1);
+  assert.equal(consumed.burnTurnsAfterOwnerEnd, 0);
+  assert.equal(consumed.penaltyActiveAfterOwnerEnd, false);
+  assert.equal(consumed.actionPendingAfterOwnerEnd, false);
+
+  assert.equal(cleansed.tickDamage, 10);
+  assert.equal(cleansed.tickTurnsRemaining, 2);
+  assert.equal(cleansed.outgoingDamageReduction, 0);
+  assert.equal(cleansed.burnTurnsAfterOwnerEnd, 1);
+  assert.equal(cleansed.penaltyActiveAfterOwnerEnd, false);
+
+  // A refresh may preserve a longer, previously existing Burn counter. That
+  // input is not bounded by the event duration and is intentionally not
+  // synthesized into a third numeric ceiling.
+  assert.equal(burnWorlds.coverage.unmodeledGroups.length, 0,
+    'the first-application sensitivity itself is valid; refresh history is disclosed in the group rationale');
+  console.log('R267 Burn sensitivity passed: bounded first-application owner-turn and cleansed-penalty alternatives run through the maintained Engine lifecycle; longer refresh history remains unmodeled, no probabilities or completeness claim.');
+}
+
+// Burn hypotheses are an atomic three-field state tuple. Invalid candidates
+// must reject as a whole, preserve the source baseline and never invoke
+// accessors while inspecting caller-supplied tuple values.
+{
+  const baselineBefore = JSON.stringify(baseline);
+  let burnTupleGetterCalls = 0;
+  const accessorBurnTuple = {
+    burnDamagePenaltyActive: true,
+    burnActionPending: false
+  };
+  Object.defineProperty(accessorBurnTuple, 'burnTurns', {
+    enumerable: true,
+    get() {
+      burnTupleGetterCalls += 1;
+      return 2;
+    }
+  });
+
+  const invalidBurnOptions = [
+    {
+      id: 'unsafe-duration',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: Number.MAX_SAFE_INTEGER + 1, burnDamagePenaltyActive: true, burnActionPending: false }
+      }
+    },
+    {
+      id: 'pending-with-multiple-turns',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: true }
+      }
+    },
+    {
+      id: 'zero-clock-with-active-penalty',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: { burnTurns: 0, burnDamagePenaltyActive: true, burnActionPending: false }
+      }
+    },
+    {
+      id: 'accessor-backed-tuple',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+        op: 'set',
+        value: accessorBurnTuple
+      }
+    },
+    {
+      id: 'partial-clock-only-write',
+      patch: {
+        unitId: 'ally-2',
+        path: ['burnTurns'],
+        op: 'set',
+        value: 2
+      }
+    }
+  ];
+  const invalidBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-invalid-tuple-contract',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'burn-atomic-tuple',
+      rationale: 'The Burn clock and penalty latches must be a coherent atomic tuple; incomplete or malformed alternatives are not modeled.',
+      evidenceRefs: ['src/core/effects.js#addBurn', 'tests/burn-counter-own-data-contract.cjs'],
+      options: [{
+        id: 'unpatched-baseline',
+        assumption: 'Preserve the unobserved Burn state without inventing a zero or active clock.',
+        evidenceClass: 'observed_context',
+        patches: []
+      }, ...invalidBurnOptions.map(({ id, patch }) => ({
+        id,
+        assumption: 'This malformed tuple must be rejected in full.',
+        evidenceClass: 'simulator_assumption',
+        patches: [patch]
+      }))]
+    }]
+  });
+  assert.equal(invalidBurnSet.scenarios.length, 1,
+    'only the unpatched baseline may survive malformed Burn alternatives');
+  assert.equal(invalidBurnSet.coverage.rejectedCombinations.length, invalidBurnOptions.length,
+    'every malformed or partial Burn tuple must be reported as a rejected combination');
+  assert.equal(invalidBurnSet.hiddenStateSet.complete, false);
+  assert.equal(burnTupleGetterCalls, 0,
+    'an accessor-backed Burn tuple must be rejected without invoking its getter');
+  assert.equal(JSON.stringify(baseline), baselineBefore,
+    'rejected Burn hypotheses must not mutate the caller source baseline');
+
+  const maximumBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-maximum-safe-integer-contract',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'burn-maximum-safe-clock',
+      rationale: 'The maintained Engine accepts any nonnegative safe-integer Burn clock; the hypothesis adapter must not add an unsupported duration ceiling.',
+      evidenceRefs: ['src/core/effects.js#inspectBurnStatus', 'src/core/effects.js#addBurn'],
+      options: [
+        {
+          id: 'unpatched-baseline',
+          assumption: 'Preserve the unobserved Burn state.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'maximum-safe-integer-clock',
+          assumption: 'Representation-boundary control only: the Engine state contract accepts the largest safe integer; this is not a claim about a plausible observed duration.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: {
+              burnTurns: Number.MAX_SAFE_INTEGER,
+              burnDamagePenaltyActive: true,
+              burnActionPending: false
+            }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(maximumBurnSet.scenarios.length, 2);
+  assert.equal(maximumBurnSet.coverage.rejectedCombinations.length, 0,
+    'the maximum safe-integer Burn clock must not be rejected by an invented upper bound');
+  const maximumBurnWorld = maximumBurnSet.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'maximum-safe-integer-clock');
+  assert.equal(maximumBurnWorld.initialState.find(unit => unit.id === 'ally-2').burnTurns,
+    Number.MAX_SAFE_INTEGER);
+
+  const sourcePresentBurnBaseline = structuredClone(baseline);
+  const sourcePresentBurnTarget = sourcePresentBurnBaseline.initialState.find(unit => unit.id === 'ally-2');
+  sourcePresentBurnTarget.burnTurns = 1;
+  const sourcePresentBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-source-present-overwrite-contract',
+    baselineScenario: sourcePresentBurnBaseline,
+    hypothesisGroups: [{
+      id: 'burn-source-present',
+      rationale: 'A hypothesis cannot replace a Burn clock already present in the source state.',
+      evidenceRefs: ['src/core/effects.js#addBurn', 'tests/burn-counter-own-data-contract.cjs'],
+      options: [
+        {
+          id: 'retain-source-present-clock',
+          assumption: 'Keep the already present Burn clock unchanged.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'attempt-source-overwrite',
+          assumption: 'A caller cannot overwrite the source-present Burn clock with a different tuple.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: { burnTurns: 2, burnDamagePenaltyActive: true, burnActionPending: false }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(sourcePresentBurnSet.scenarios.length, 1);
+  assert.equal(sourcePresentBurnSet.coverage.rejectedCombinations.length, 1);
+  assert.equal(sourcePresentBurnSet.hiddenStateSet.complete, false);
+}
+
+/* Frostfire rates below are historical sensitivity alternatives only. Current loadout is not authenticated. */
+{
+ const profiles = require('../data/unit_frostfire_profiles.json');
+ assert.deepEqual(profiles.provenance.candidateRates, [0.03,0.04,0.05,0.06,0.075,0.08,0.1,0.12,0.13,0.15]);
+ assert.deepEqual(profiles.provenance.durationTurns,[2]);
+ const options = [{"id":"rate-unobserved-baseline","assumption":"Keep the missing Frostfire result unobserved; do not convert absence to zero.","evidenceClass":"observed_context","patches":[]},{"id":"historical-candidate-rate-0p03","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.03; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":3,"totalDamage":3,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p04","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.04; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":4,"totalDamage":4,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p05","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.05; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":5,"totalDamage":5,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p06","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.06; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":6,"totalDamage":6,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p075","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.075; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":7,"totalDamage":7,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p08","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.08; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":8,"totalDamage":8,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p1","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.1; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":10,"totalDamage":10,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p12","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.12; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":12,"totalDamage":12,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p13","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.13; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":13,"totalDamage":13,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p15","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.15; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":15,"totalDamage":15,"turns":2,"turnsRemaining":2}]}]}];
+ const damageInput = 100;
+ const worlds = buildHypothesisCompletionSetR267({
+  hypothesisSetId:'r267-frostfire-historical-rate-sensitivity-not-current-loadout',
+  baselineScenario:structuredClone(baseline),
+  hypothesisGroups:[{id:'frostfire-non-aegis-application-rate',
+   rationale:'The historic profile defines floor(target_damage_dealt * unit_rate) for non-Aegis Frostfire and two owner turns. The candidate rates are cohort alternatives, not authenticated current loadout. Aegis redirected-damage denominators remain excluded.',
+   evidenceRefs:['data/unit_frostfire_profiles.json','docs/PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md','tests/frostfire-state-boundary-r548.cjs','tests/frostfire-profile-current-loadout-gate-r549.cjs','src/core/effects.js#addFrostfire','src/core/effects.js#tickFrostfireWhenDue'],
+   options}]
+ });
+ assert.equal(worlds.coverage.generatedScenarioCount,11);
+ assert.equal(worlds.hiddenStateSet.complete,false);
+ assert.equal(worlds.coverage.probabilitiesAssigned,false);
+ assert.equal(worlds.coverage.truncated,false);
+ const candidates=[{actionId:'slash-a',actorId:'paladin-1',targetId:'enemy-1',skill:{name:'Slash'}},{actionId:'slash-b',actorId:'paladin-1',targetId:'enemy-2',skill:{name:'Slash'}}];
+ const before=JSON.stringify(candidates);
+ const ranking=scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:{scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),hiddenStateSet:worlds.hiddenStateSet},
+  actorId:'paladin-1',legalActions:candidates,
+  scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
+ });
+ assert.equal(JSON.stringify(candidates),before);
+ assert.equal(worlds.coverage.generatedScenarioCount,11);
+ assert.equal(worlds.coverage.complete,false);
+ assert.equal(worlds.coverage.probabilitiesAssigned,false);
+ assert.equal(ranking.status,'conditional_live_analysis');
+ assert.equal(ranking.candidateSetUnchangedAcrossWorlds,true);
+ assert.equal(ranking.worldCount,11);
+ assert.equal(ranking.hiddenStateSet.complete,false);
+ assert.equal(ranking.probabilitiesAssigned,false);
+ assert.equal(ranking.recommendation.status,'conditional_live_candidate_in_incomplete_hypothesis_set');
+ assert.equal(ranking.recommendation.candidateHandle,'candidate:0');
+ assert.equal(ranking.recommendation.hypothesisSetComplete,false);
+ assert.equal(ranking.recommendation.liveSubmissionAuthorized,false);
+ assert.equal(ranking.liveSubmissionAuthorized,false);
+
+ // The coverage-aware consumer must not promote the minimum over these eleven
+ // historical alternatives to a global worst case while the current actor
+ // Frostfire rate remains unauthenticated.
+ const coverageRanking=LiveHypothesisDecision.scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:{
+   scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),
+   hiddenStateSet:{
+    schema:'veyra.research.hidden_state_completion_set.r267.v1',
+    complete:false,
+    probabilitiesAssigned:false,
+    evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
+   },
+   coverage:{
+    truncated:false,
+    generatedScenarioCount:worlds.scenarios.length,
+    theoreticalScenarioCount:worlds.scenarios.length,
+    optionCoverageComplete:true,
+    mechanicCoverageComplete:false,
+    unmodeledMechanics:[{
+     mechanic:'Frostfire current actor rate',
+     recipientId:'ally-2',
+     disposition:'current_actor_loadout_not_authenticated',
+     rationale:'The historical cohort rates are sensitivity alternatives only; exact current actor/loadout is not authenticated.',
+     evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
+    }]
+   }
+  },
+  actorId:'paladin-1',
+  legalActions:candidates,
+  scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
+ });
+ assert.equal(coverageRanking.status,'conditional_live_analysis');
+ assert.equal(coverageRanking.worldCount,11);
+ assert.equal(coverageRanking.hypothesisSet.scenarioCoverage.complete,true);
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.complete,false);
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.rankingScope,'enumerated_mechanics_only_unmodeled_states_remain');
+ assert.equal(coverageRanking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,'current_actor_loadout_not_authenticated');
+ assert.equal(coverageRanking.recommendation.status,'conditional_candidate_with_unmodeled_mechanics');
+ assert.equal(coverageRanking.recommendation.candidateHandle,'candidate:0');
+ assert.equal(coverageRanking.recommendation.mechanicCoverageComplete,false);
+ assert.equal(coverageRanking.recommendation.modeledWorldCount,11);
+ assert.equal(coverageRanking.recommendation.conditionalModeledScore,1);
+ assert.equal(Object.hasOwn(coverageRanking.recommendation,'worstCaseScore'),false);
+ assert.equal(coverageRanking.rankedCandidates.every(row=>row.worstCaseScore===null),true);
+ assert.equal(coverageRanking.rankedCandidates.every(row=>Number.isFinite(row.evaluatedMinimumScore)),true);
+ assert.equal(coverageRanking.recommendation.liveSubmissionAuthorized,false);
+ assert.equal(coverageRanking.liveSubmissionAuthorized,false);
+ for(const world of worlds.scenarios){
+  const targetState=world.initialState.find(unit=>unit.id==='ally-2');
+  const unit=effects.makeCombatant({id:'ally-2',side:'ally',maxHP:10000,hp:10000,shield:0,resource:0,resourceMax:100,tokens:40,tokensMax:40});
+  if(Object.hasOwn(targetState,'frostfireEffects')) unit.frostfireEffects=structuredClone(targetState.frostfireEffects);
+  const first=effects.tickStartOfOwnerTurn(unit).find(event=>event.tag==='frostfire_tick');
+  if(!Object.hasOwn(targetState,'frostfireEffects')){assert.equal(first,undefined);continue;}
+  const rateText=world.hypothesisTrace[0].optionId.replace('historical-candidate-rate-','').replace('p','.');
+  const total=Math.floor(damageInput*Number(rateText));
+  assert.ok(first);
+  assert.equal(first.dealt,Math.round(total/2));
+  assert.equal(unit.frostfireEffects[0].remainingDamage,total-first.dealt);
+  effects.advanceOwnerTurn(unit);
+  const second=effects.tickStartOfOwnerTurn(unit).find(event=>event.tag==='frostfire_tick');
+  assert.ok(second);
+  assert.equal(second.dealt,total-first.dealt);
+  assert.equal(unit.frostfireEffects.length,0);
+ }
+ console.log('R267 Frostfire sensitivity passed: 10 historical rates remain unweighted alternatives; current loadout is not promoted; candidate set is unchanged.');
+}
+
 console.log('R267 hypothesis scenario contract passed');
 
 
