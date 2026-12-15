@@ -495,15 +495,52 @@ assert.equal(tieFixtures.plannerResult.chosenAction, null);
 // The reference medians below are computed independently from ordinary arrays;
 // this protects scratch-buffer reuse from changing the public ranking contract.
 const plannerCursor = { turnNo: 7, actionIndex: 2, eventOrder: 19 };
-const plannerDecisionPoint = {
-  schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
-  actorId: 'planner-median-fixture-actor',
-  side: 'ally',
-  decisionCursor: plannerCursor,
-  rootStateSha256: sha({ plannerRoot: true }),
-  candidateSetSha256: sha(['candidate:0', 'candidate:1', 'candidate:2']),
-  candidateCount: 3
+const plannerMoveState = {
+  combatants: [
+    {
+      id: 'planner-median-fixture-actor',
+      side: 'ally',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      shield: 0,
+      resource: 0,
+      resourceMax: 100,
+      tokens: 100,
+      tokensMax: 100,
+      effects: [],
+      targetMarks: []
+    },
+    {
+      id: 'planner-median-fixture-target',
+      side: 'enemy',
+      alive: true,
+      hp: 100,
+      maxHP: 100,
+      shield: 0,
+      resource: 0,
+      resourceMax: 100,
+      tokens: 100,
+      tokensMax: 100,
+      effects: [],
+      targetMarks: []
+    }
+  ]
 };
+const plannerMoveActions = [0, 1, 2].map(index => ({
+  actionId: 'planner-median-fixture-action-' + index,
+  actorId: 'planner-median-fixture-actor',
+  skill: 'Slash',
+  kind: 'atk',
+  targetId: 'planner-median-fixture-target',
+  turnBonus: 1
+}));
+const plannerDecisionPoint = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
+  state: plannerMoveState,
+  actorId: 'planner-median-fixture-actor',
+  legalActions: plannerMoveActions,
+  decisionCursor: plannerCursor
+});
 const plannerBeliefIdentity = {
   id: 'planner-median-fixture-belief', version: '1.0.0',
   configSha256: digest('a'), sourceSha256: digest('b')
@@ -660,5 +697,65 @@ assert.equal(twoWorldsOnePolicy.summary.recommendation.status,
 assert.equal(twoWorldsOnePolicy.summary.recommendation.reasonCode,
   'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
 assert.equal(twoWorldsOnePolicy.summary.recommendation.candidateHandle, null);
+
+// Exercise the maintained outer Strategic Move consumer, not only its
+// aggregation helper. The same exact verified candidate set is presented to
+// two incomplete world-policy grids; both must preserve ranked diagnostics but
+// withhold chosenAction and chosenScore.
+function chooseFromPlannerCells(cells) {
+  return StrategicPolicy.chooseStrategicMove({
+    state: plannerMoveState,
+    actorId: 'planner-median-fixture-actor',
+    legalActions: plannerMoveActions,
+    luckSamples: 0,
+    multiWorldEvaluation: {
+      ...plannerEvaluation,
+      coverage: {
+        expectedCellCount: cells.length,
+        completedCellCount: cells.length,
+        missingCellKeys: [],
+        gridComplete: true
+      },
+      worldCells: cells
+    }
+  });
+}
+const oneWorldTwoPoliciesDecision = chooseFromPlannerCells(plannerWorldCells.slice(0, 2));
+assert.equal(oneWorldTwoPoliciesDecision.chosenAction, null,
+  'the outer Strategic Move consumer must not select an action from one opponent state');
+assert.equal(oneWorldTwoPoliciesDecision.chosenScore, null);
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.chosenCandidateHandle, null);
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, false);
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(oneWorldTwoPoliciesDecision.multiWorldPlanner.recommendation.reasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(oneWorldTwoPoliciesDecision.rankedActions.length, plannerMoveActions.length,
+  'per-candidate utility and ranking diagnostics remain available when action selection is withheld');
+assert.ok(oneWorldTwoPoliciesDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange),
+'withheld recommendations must retain conditional candidate diagnostics');
+
+const twoWorldsOnePolicyDecision = chooseFromPlannerCells(plannerWorldCells.filter((_, index) => index % 2 === 0));
+assert.equal(twoWorldsOnePolicyDecision.chosenAction, null,
+  'the outer Strategic Move consumer must not select an action from one response policy');
+assert.equal(twoWorldsOnePolicyDecision.chosenScore, null);
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.chosenCandidateHandle, null);
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, true);
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, false);
+assert.equal(twoWorldsOnePolicyDecision.multiWorldPlanner.recommendation.reasonCode,
+  'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
+assert.equal(twoWorldsOnePolicyDecision.rankedActions.length, plannerMoveActions.length);
+assert.ok(twoWorldsOnePolicyDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange));
+
+// The full 2×2 grid is the positive control: only after both dimensions are
+// diverse and a strict robust leader exists may the actual consumer select.
+const diversePlannerDecision = chooseFromPlannerCells(plannerWorldCells);
+assert.ok(diversePlannerDecision.chosenAction,
+  'a complete 2×2 world-policy grid with a unique robust leader may select');
+assert.ok(diversePlannerDecision.chosenScore !== null);
+assert.equal(diversePlannerDecision.multiWorldPlanner.worldPolicyDiversity.stateWorldDiversitySufficient, true);
+assert.equal(diversePlannerDecision.multiWorldPlanner.worldPolicyDiversity.opponentPolicyDiversitySufficient, true);
+assert.equal(diversePlannerDecision.multiWorldPlanner.recommendation.reasonCode, null);
 
 console.log('R558 multi-world Strategic Move quality evaluator contract passed (synthetic references only; no qualification or live submission).');
