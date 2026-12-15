@@ -606,6 +606,31 @@ try {
     }), receipt);
   }
   const authenticReceipt = issuedReceipts[0];
+  const callerCreatedFrozenReceiptPayload = { ...authenticReceipt };
+  delete callerCreatedFrozenReceiptPayload.receiptSha256;
+  const callerCreatedFrozenReceipt = Object.freeze({
+    ...callerCreatedFrozenReceiptPayload,
+    receiptSha256: runner.hashJson(callerCreatedFrozenReceiptPayload)
+  });
+  assert.equal(Object.isFrozen(callerCreatedFrozenReceipt), true);
+  assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(
+    callerCreatedFrozenReceipt
+  ), false,
+  'a caller-created frozen receipt with a self-computed valid digest has no simulator issuance capability');
+  assert.throws(
+    () => ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt(
+      callerCreatedFrozenReceipt
+    ),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED'
+  );
+  assert.throws(
+    () => WprInference.validateCandidateContinuationReceipt({
+      receipt: callerCreatedFrozenReceipt,
+      expectedBindings: {}
+    }),
+    error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+    'browser-facing WPR rejects a frozen caller-constructed receipt before field-binding validation'
+  );
   assert.equal(ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt(authenticReceipt), true);
   assert.equal(typeof ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt(authenticReceipt), 'string');
   assert.throws(
