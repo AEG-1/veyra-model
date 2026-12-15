@@ -1482,6 +1482,24 @@ function validateBeliefProviderIdentity(identity, label = 'beliefProviderIdentit
   });
 }
 
+// A #823 projection is one observation of one raw source response. Every
+// enumerated state world must retain that same response reference and digest;
+// per-world state/evidence variation must not silently combine different page
+// responses. responseCursor is a response-batch watermark, not an exclusive
+// action/event decision cursor (which is validated separately below).
+function validateSourceResponseEvidence(value) {
+  if (!isRecord(value)
+      || typeof value.source !== 'string' || !value.source.trim()
+      || value.evidenceClass !== 'observed_context') {
+    fail('belief projection must carry source-response evidence from one observed response',
+      'WPR_RUNTIME_SOURCE_RESPONSE_INVALID');
+  }
+  return Object.freeze({
+    responseRef: text(value.responseRef, 'beliefProjection.sourceEvidence.responseRef'),
+    evidenceSha256: sha(value.sha256, 'beliefProjection.sourceEvidence.sha256')
+  });
+}
+
 /**
  * Run the population-bound WPR models directly over #823's maintained
  * decision-time world projection. The callback remains the exact R273-trained
@@ -1666,6 +1684,7 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
   const beliefProviderIdentity = validateBeliefProviderIdentity(
     featureProjection.provider, 'beliefProjection.provider'
   );
+  const sourceResponseEvidence = validateSourceResponseEvidence(featureProjection.sourceEvidence);
   if (!Array.isArray(featureProjection.worldObservations)
       || featureProjection.worldObservations.length < 1
       || featureProjection.worldObservations.length > 32) {
@@ -1714,6 +1733,11 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     const worldIdentity = validateWorldIdentity(
       observation.worldIdentity, 'beliefProjection.worldObservations[' + index + '].worldIdentity'
     );
+    if (worldIdentity.evidenceRef !== sourceResponseEvidence.responseRef
+        || worldIdentity.evidenceSha256 !== sourceResponseEvidence.evidenceSha256) {
+      fail('belief world observation differs from the exact source response bound by the R558 projection',
+        'WPR_RUNTIME_SOURCE_RESPONSE_MISMATCH');
+    }
     if (worldIds.has(worldIdentity.worldId)) {
       fail('belief projection contains duplicate world identities', 'WPR_RUNTIME_WORLD_GRID_INVALID');
     }
