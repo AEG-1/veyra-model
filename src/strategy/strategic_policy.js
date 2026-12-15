@@ -3128,8 +3128,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
                 ? 'model_unavailable' : 'no_authentic_receipts_available'))),
         evaluatedReceiptCount: continuationWprRows.filter(row =>
           row.status === 'calibrated_diagnostic_only_unqualified'
-          || row.status === 'model_unavailable'
-          || row.status === 'unvalidated_evaluator_output').length,
+          || row.status === 'model_unavailable').length,
         expectedReceiptCount: cells.length,
         calibratedDiagnosticCount: calibratedDiagnosticRows.length,
         // Development-calibrated values remain diagnostics, not available
