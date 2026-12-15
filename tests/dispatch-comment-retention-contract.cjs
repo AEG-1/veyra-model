@@ -54,14 +54,16 @@ assert.deepEqual([...crossThreadLinks].sort((a, b) => a - b), [7, 8],
   'all active issue bodies protect linked comments, even when linked cross-thread');
 
 const selected = retention.selectRetentionSet(comments, {
-  keepLatest: 1, keepPerAuthor: 2, keepIds: crossThreadLinks,
+  keepLatest: 7, keepPerAuthor: 2, keepIds: crossThreadLinks,
   pinMarkers: retention.PIN_MARKERS
 });
-assert.ok(selected.keep.has(2), 'retain the newest comment from worker-a');
-assert.ok(selected.keep.has(7), 'retain the second-newest comment from worker-a');
+assert.ok(selected.deleteCandidates.some(row => row.id === 2),
+  'linked comments exhaust worker-a per-author allowance without retaining extra chatter');
+assert.ok(selected.keep.has(7), 'retain old body-linked worker-a evidence');
 assert.ok(selected.deleteCandidates.some(row => row.id === 10),
   'prune the third unlinked comment from worker-a');
-assert.ok(selected.keep.has(4), 'retain recent context because it is within the per-author limit');
+assert.ok(selected.keep.has(4), 'retain the newest unlinked worker-b comment');
+assert.ok(selected.keep.has(3), 'retain the second unlinked worker-b comment');
 assert.ok(selected.deleteCandidates.some(row => row.id === 11),
   'prune the third unlinked comment from worker-b');
 assert.ok(selected.keep.has(5), 'retain explicitly pinned decisions');
@@ -90,8 +92,9 @@ const singleAuthorHistory = Array.from({ length: 20 }, (_, index) => ({
 const globalLimit = retention.selectRetentionSet(singleAuthorHistory, {
   keepLatest: 6, keepPerAuthor: 2
 });
-assert.equal(globalLimit.keep.size, 6);
-assert.equal(globalLimit.deleteCandidates.length, 14);
+assert.equal(globalLimit.keep.size, 2,
+  'one author cannot exceed the per-author cap even when the global cap is six');
+assert.equal(globalLimit.deleteCandidates.length, 18);
 
 // Task-thread pin markers no longer exempt old status updates from retention.
 const markedTaskHistory = singleAuthorHistory.map((row, index) => ({
@@ -109,8 +112,8 @@ const dispatchRetention = retention.selectRetentionSet(markedTaskHistory, {
 assert.ok(dispatchRetention.keep.has(100),
   'the marked #492 dispatch snapshot remains eligible for explicit preservation');
 
-// Contributor fairness can exceed the global 6 when five authors each have
-// two recent comments: two per author takes precedence over that floor.
+// Contributor fairness is bounded by the hard global 6 even when five authors
+// each have two recent comments.
 const authorFairnessHistory = Array.from({ length: 10 }, (_, index) => ({
   id: 200 + index,
   user: { login: 'worker-' + Math.floor(index / 2) },
@@ -120,8 +123,8 @@ const authorFairnessHistory = Array.from({ length: 10 }, (_, index) => ({
 const authorFairness = retention.selectRetentionSet(authorFairnessHistory, {
   keepLatest: 6, keepPerAuthor: 2
 });
-assert.equal(authorFairness.keep.size, 10);
-assert.equal(authorFairness.deleteCandidates.length, 0);
+assert.equal(authorFairness.keep.size, 6);
+assert.equal(authorFairness.deleteCandidates.length, 4);
 
 assert.match(workflow, /schedule:/);
 const triggerBlock = workflow.split(/^on:\s*$/m)[1]?.split(/^[A-Za-z][A-Za-z0-9_-]*:/m)[0] || '';
