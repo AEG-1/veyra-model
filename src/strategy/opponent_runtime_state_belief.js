@@ -67,6 +67,16 @@ const HISTORICAL_MANIFEST_LOADOUT_FIELDS = Object.freeze([
   { field: 'petDefenseBase', group: 'defense', property: 'pet', sourceField: 'petDef' },
   { field: 'criticalChanceBase', group: 'criticalChance', property: 'value', sourceField: 'critChance' }
 ]);
+
+// R430 defines exact formula-channel analogues for these four base components.
+// Pet-base and critical-chance manifest fields have no same-response R246
+// base-component field, so they must remain explicitly non-comparable.
+const HISTORICAL_CURRENT_ROSTER_COMPARATORS = Object.freeze([
+  { historicalField: 'attackCoreBase', currentField: 'attack_core_base' },
+  { historicalField: 'attackEquipmentBase', currentField: 'equipment_attack_base' },
+  { historicalField: 'defenseCoreBase', currentField: 'defense_core_base' },
+  { historicalField: 'defenseEquipmentBase', currentField: 'equipment_defense_base' }
+]);
 const CURRENT_STATUS_FIELDS = Object.freeze([
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'reviveShieldAmount', 'reviveShieldTurns'
@@ -295,6 +305,159 @@ function historicalLoadoutFieldKnownness(state) {
   if (state === 'numeric_nonzero') return 'historical_numeric_nonzero';
   if (typeof state === 'string' && state) return 'historical_' + state;
   return 'historical_source_state_not_observed';
+}
+
+function makeHistoricalManifestCurrentRosterComparison(
+  historicalEvidence, directCombatStatObservations, identity, matchId, observationBatch
+) {
+  const fields = {};
+  const currentRows = Array.isArray(directCombatStatObservations)
+    ? directCombatStatObservations : [];
+  const comparatorByHistoricalField = new Map(
+    HISTORICAL_CURRENT_ROSTER_COMPARATORS.map(row => [row.historicalField, row.currentField])
+  );
+  const currentObservationRef = 'current-roster:' + String(matchId) + ':' + identity.ref
+    + ':turn:' + observationBatch.turnNo + ':last-log:' + observationBatch.lastLogId;
+
+  for (const spec of HISTORICAL_MANIFEST_LOADOUT_FIELDS) {
+    const historicalRead = ownField(historicalEvidence?.fields, spec.field);
+    const historical = historicalRead.present && historicalRead.status === 'present'
+      && isRecord(historicalRead.value) ? historicalRead.value : null;
+    const historicalValueRead = historical ? ownField(historical, 'value') : { present: false };
+    const historicalKnownnessRead = historical ? ownField(historical, 'knownness') : { present: false };
+    const historicalKnownness = historicalKnownnessRead.present
+      && historicalKnownnessRead.status === 'present'
+      && typeof historicalKnownnessRead.value === 'string'
+      ? historicalKnownnessRead.value : 'historical_field_state_unavailable';
+    const historicalNumeric = historicalValueRead.present
+      && historicalValueRead.status === 'present'
+      && typeof historicalValueRead.value === 'number'
+      && Number.isFinite(historicalValueRead.value)
+      && historicalValueRead.value >= 0
+      && ['historical_numeric_zero', 'historical_numeric_nonzero'].includes(historicalKnownness);
+
+    const currentField = comparatorByHistoricalField.get(spec.field) || null;
+    if (!currentField) {
+      fields[spec.field] = {
+        status: 'not_comparable_no_same_response_base_component_source',
+        historicalKnownness,
+        historicalValue: historicalNumeric ? historicalValueRead.value : null,
+        currentField: null,
+        currentKnownness: 'not_projected_by_r246_as_same_base_component',
+        currentValue: null,
+        decisionEligible: false
+      };
+      continue;
+    }
+
+    const matches = currentRows.filter(row =>
+      isRecord(row) && row.field === currentField);
+    if (matches.length !== 1) {
+      fields[spec.field] = {
+        status: matches.length === 0 ? 'current_base_component_not_observed'
+          : 'current_base_component_ambiguous',
+        historicalKnownness,
+        historicalValue: historicalNumeric ? historicalValueRead.value : null,
+        currentField,
+        currentKnownness: matches.length === 0
+          ? 'current_same_response_field_not_observed' : 'duplicate_current_observation_rows',
+        currentValue: null,
+        decisionEligible: false
+      };
+      continue;
+    }
+
+    const current = matches[0];
+    const currentValueRead = ownField(current, 'value');
+    const currentKnownnessRead = ownField(current, 'knownness');
+    const currentPresenceRead = ownField(current, 'presenceKnownness');
+    const currentMatchRead = ownField(current, 'matchId');
+    const currentTurnRead = ownField(current, 'turnNo');
+    const currentLogRead = ownField(current, 'observedAtLogId');
+    const currentPathRead = ownField(current, 'sourcePath');
+    const currentTemporalRead = ownField(current, 'temporalScope');
+    const currentClassRead = ownField(current, 'evidenceClass');
+    const expectedPath = 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + currentField;
+    const currentIdentityBound = currentMatchRead.present && currentMatchRead.status === 'present'
+      && String(currentMatchRead.value) === String(matchId)
+      && currentTurnRead.present && currentTurnRead.status === 'present'
+      && currentTurnRead.value === observationBatch.turnNo
+      && currentLogRead.present && currentLogRead.status === 'present'
+      && currentLogRead.value === observationBatch.lastLogId
+      && currentPathRead.present && currentPathRead.status === 'present'
+      && currentPathRead.value === expectedPath
+      && currentTemporalRead.present && currentTemporalRead.status === 'present'
+      && currentTemporalRead.value === 'current_same_response_roster'
+      && currentClassRead.present && currentClassRead.status === 'present'
+      && currentClassRead.value === 'observed_context';
+    const currentKnownness = currentKnownnessRead.present
+      && currentKnownnessRead.status === 'present'
+      && typeof currentKnownnessRead.value === 'string'
+      ? currentKnownnessRead.value : 'current_field_knownness_unavailable';
+    const currentNumeric = currentIdentityBound
+      && currentPresenceRead.present && currentPresenceRead.status === 'present'
+      && currentPresenceRead.value === 'source_field_present'
+      && currentValueRead.present && currentValueRead.status === 'present'
+      && typeof currentValueRead.value === 'number'
+      && Number.isFinite(currentValueRead.value) && currentValueRead.value >= 0
+      && ['observed_numeric_zero', 'observed_numeric_positive'].includes(currentKnownness);
+
+    let status;
+    if (!historicalNumeric) status = 'historical_base_component_not_numeric';
+    else if (!currentIdentityBound) status = 'current_base_component_not_bound_to_same_response_actor';
+    else if (!currentNumeric) status = 'current_base_component_not_numeric';
+    else status = historicalValueRead.value === currentValueRead.value
+      ? 'numeric_values_equal' : 'numeric_values_differ';
+
+    fields[spec.field] = {
+      status,
+      historicalKnownness,
+      historicalValue: historicalNumeric ? historicalValueRead.value : null,
+      currentField,
+      currentKnownness,
+      currentValue: currentNumeric ? currentValueRead.value : null,
+      currentSourcePath: currentIdentityBound ? expectedPath : null,
+      currentMatchId: currentIdentityBound ? String(matchId) : null,
+      currentTurnNo: currentIdentityBound ? observationBatch.turnNo : null,
+      currentObservedAtLogId: currentIdentityBound ? observationBatch.lastLogId : null,
+      comparisonBasis: 'exact_same_match_actor_side_slot_and_r246_response_bound_base_component',
+      decisionEligible: false
+    };
+  }
+
+  const statuses = Object.values(fields).map(row => row.status);
+  const comparison = {
+    schema: 'veyra.historical_manifest_current_roster_comparison.r246-r247-r439.v1',
+    actorRef: identity.ref,
+    matchId: String(matchId),
+    observerRef: historicalEvidence?.observerAnchor?.actorRef || null,
+    historicalTemporalScope: 'historical_first_seen_match_manifest_only',
+    currentTemporalScope: 'current_same_response_roster',
+    currentObservationRef,
+    evidenceClass: 'diagnostic_context',
+    decisionEligible: false,
+    loadoutChangeConclusion: 'not_established',
+    interpretation: 'Equality is only a numeric agreement between one first-seen manifest field and one same-actor current base-component observation; it does not prove uninterrupted state. A numeric difference means the historical value must not be reused as the current component, but does not establish when, why, or through which lifecycle event the value changed.',
+    counts: {
+      comparedFieldCount: statuses.filter(status =>
+        status === 'numeric_values_equal' || status === 'numeric_values_differ').length,
+      equalFieldCount: statuses.filter(status => status === 'numeric_values_equal').length,
+      differentFieldCount: statuses.filter(status => status === 'numeric_values_differ').length,
+      historicalNotNumericFieldCount: statuses.filter(status =>
+        status === 'historical_base_component_not_numeric').length,
+      currentNotNumericOrUnboundFieldCount: statuses.filter(status =>
+        status === 'current_base_component_not_numeric'
+          || status === 'current_base_component_not_bound_to_same_response_actor').length,
+      currentNotObservedOrAmbiguousFieldCount: statuses.filter(status =>
+        status === 'current_base_component_not_observed'
+          || status === 'current_base_component_ambiguous').length,
+      noSameResponseComparatorFieldCount: statuses.filter(status =>
+        status === 'not_comparable_no_same_response_base_component_source').length
+    },
+    fields
+  };
+  comparison.revision = sha256(comparison);
+  return comparison;
 }
 
 function normalizeHistoricalManifestLoadoutFields(evidence, unitKey) {
@@ -1645,7 +1808,19 @@ function historicalManifestLoadoutKnownnessForDigest(evidence) {
       valueKnownness: item.value === null ? 'explicit_unknown_null' : 'historical_numeric_value',
       sourceField: item.sourceField,
       sourcePath: item.sourcePath
-    }]))
+    }])),
+    currentRosterComparison: evidence.currentRosterComparison ? {
+      revision: evidence.currentRosterComparison.revision,
+      decisionEligible: evidence.currentRosterComparison.decisionEligible,
+      loadoutChangeConclusion: evidence.currentRosterComparison.loadoutChangeConclusion,
+      fields: Object.fromEntries(Object.entries(evidence.currentRosterComparison.fields || {})
+        .map(([field, item]) => [field, {
+          status: item.status,
+          historicalKnownness: item.historicalKnownness,
+          currentKnownness: item.currentKnownness,
+          currentSourcePath: item.currentSourcePath || null
+        }]))
+    } : null
   };
 }
 
@@ -2421,7 +2596,9 @@ function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile
     simulatable: false,
     historicalLoadoutProfile: stableValue(evidence.fields),
     historicalLoadoutCoverage: stableValue(evidence.coverage),
+    historicalLoadoutCurrentRosterComparison: stableValue(evidence.currentRosterComparison || null),
     historicalLoadoutEvidenceRevision: evidence.revision,
+    historicalLoadoutCurrentRosterComparisonRevision: evidence.currentRosterComparison?.revision || null,
     evidenceRefs: [evidence.evidenceRef],
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned'
@@ -3274,6 +3451,16 @@ function buildActorRuntimeState({
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
+  const historicalManifestLoadoutComparison = isRecord(historicalManifestLoadoutEvidence)
+    ? makeHistoricalManifestLoadoutCurrentRosterComparison(
+      historicalManifestLoadoutEvidence, directCombatStatObservations, identity, matchId, observationBatch)
+    : null;
+  const historicalManifestLoadoutEvidenceWithComparison = historicalManifestLoadoutEvidence
+    ? {
+      ...historicalManifestLoadoutEvidence,
+      currentRosterComparison: historicalManifestLoadoutComparison,
+      currentRosterComparisonRevision: historicalManifestLoadoutComparison?.revision || null
+    } : null;
   const statusObservations = normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch);
   const resourceTransitionObservations = normalizeActorResourceTransitionObservations({
     identity, matchId, observationBatch, batchCursor, rosterByKey
@@ -3342,7 +3529,8 @@ function buildActorRuntimeState({
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const historicalManifestLoadoutAlternative = actorRole === 'opponent'
-    ? makeHistoricalManifestLoadoutAlternative(identity.ref, currentPrivateProfile, historicalManifestLoadoutEvidence)
+    ? makeHistoricalManifestLoadoutAlternative(
+      identity.ref, currentPrivateProfile, historicalManifestLoadoutEvidenceWithComparison)
     : null;
   if (historicalManifestLoadoutAlternative) latentAlternatives.push(historicalManifestLoadoutAlternative);
   const evidenceRefs = observations.map(row => row.evidenceRef);
@@ -3351,8 +3539,8 @@ function buildActorRuntimeState({
   evidenceRefs.push(...supportEventObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...observedSkillEvents.map(row => row.evidenceRef));
   if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
-  if (historicalManifestLoadoutEvidence?.evidenceRef) {
-    evidenceRefs.push(historicalManifestLoadoutEvidence.evidenceRef);
+  if (historicalManifestLoadoutEvidenceWithComparison?.evidenceRef) {
+    evidenceRefs.push(historicalManifestLoadoutEvidenceWithComparison.evidenceRef);
   }
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
@@ -3424,8 +3612,9 @@ function buildActorRuntimeState({
     supportEventEvidenceRevision,
     observedSkillEvents,
     observedSkillEventEvidenceRevision,
-    historicalManifestLoadoutEvidence,
+    historicalManifestLoadoutEvidence: historicalManifestLoadoutEvidenceWithComparison,
     historicalManifestLoadoutEvidenceRevision: historicalManifestLoadoutEvidence?.revision || null,
+    historicalManifestLoadoutComparisonRevision: historicalManifestLoadoutComparison?.revision || null,
     statusEvidenceRevision,
     engineRosterProjection,
     currentPrivateProfile: {
@@ -3804,7 +3993,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
             historicalLoadoutProfile: alternative.historicalLoadoutProfile || null,
             historicalLoadoutCoverage: alternative.historicalLoadoutCoverage || null,
+            historicalLoadoutCurrentRosterComparison: alternative.historicalLoadoutCurrentRosterComparison || null,
             historicalLoadoutEvidenceRevision: alternative.historicalLoadoutEvidenceRevision || null,
+            historicalLoadoutCurrentRosterComparisonRevision:
+              alternative.historicalLoadoutCurrentRosterComparisonRevision || null,
             currentProfilePromotion: alternative.currentProfilePromotion || null,
             evidenceRefs: alternative.evidenceRefs
           })
