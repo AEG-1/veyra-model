@@ -36,14 +36,14 @@ function ownDataProperty(value, field, label, optional = false) {
   try {
     descriptor = Object.getOwnPropertyDescriptor(value, field);
   } catch (_error) {
-    throw descriptorError(label, field, 'could not be inspected without executing user code');
+    throw descriptorError(label, field, 'could not be inspected safely');
   }
   if (!descriptor) {
     let inherited;
     try {
       inherited = Reflect.has(value, field);
     } catch (_error) {
-      throw descriptorError(label, field, 'could not be inspected without executing user code');
+      throw descriptorError(label, field, 'could not be inspected safely');
     }
     if (optional && !inherited) return undefined;
     throw descriptorError(label, field, inherited
@@ -84,8 +84,8 @@ function policyDescriptor(policy, label) {
     throw new TypeError(label + ' must provide both snapshotState and restoreState, or neither');
   }
   return Object.freeze({
-    id: id.trim(),
-    version: version.trim(),
+    id,
+    version,
     configSha256: configSha256.toLowerCase(),
     stateful: hasSnapshot,
     selectAction,
