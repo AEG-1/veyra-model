@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.33.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.31.0';
+const PROVIDER_VERSION = '1.34.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.32.0';
 const OBSERVED_SKILL_EVENT_SCHEMA = 'veyra.observed_skill_event.r246.v2';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
@@ -108,10 +108,22 @@ const CURRENT_STATUS_VALUE_TYPES = Object.freeze({
   reviveShieldAmount: 'nonnegative_finite_number',
   reviveShieldTurns: 'nonnegative_safe_integer'
 });
+const MECHANIC_STATE_FIELDS = Object.freeze([
+  'chaosMarks', 'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'
+]);
+const MECHANIC_STATE_VALUE_TYPES = Object.freeze({
+  chaosMarks: 'nonnegative_safe_integer',
+  stunTurns: 'nonnegative_safe_integer',
+  burnTurns: 'nonnegative_safe_integer',
+  burnDamagePenaltyActive: 'boolean',
+  burnActionPending: 'boolean'
+});
 const EFFECT_SOURCE_FIELDS = Object.freeze(['key', 'kind', 'label', 'turns', 'value']);
-const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v3';
+const R173_ENGINE_ROSTER_SCHEMA = 'veyra.r173_engine_roster_projection.v4';
 const R173_NATIVE_REQUIRED_FIELDS = Object.freeze([
-  'id', 'side', 'position', 'class', 'chaosMarks', ...ENGINE_PROFILE_FIELDS,
+  'id', 'side', 'position', 'class', 'chaosMarks',
+  'stunTurns', 'burnTurns', 'burnDamagePenaltyActive', 'burnActionPending',
+  ...ENGINE_PROFILE_FIELDS,
   'hp', 'maxHP', 'shield', 'resource', 'resourceMax', 'advancedResourceName',
   'tokens', 'tokensMax', 'reviveShieldAmount', 'reviveShieldTurns',
   'oathShieldLayer', 'manaShieldLayer', 'manaShieldTurns', 'divineBarrierLayer',
@@ -2357,6 +2369,18 @@ function rowKnownnessForDigest(row) {
   return fieldKnownnessForDigest(row && row.knownness);
 }
 
+function mechanicStateKnownnessForDigest(rows) {
+  return (Array.isArray(rows) ? rows : []).map(row => ({
+    field: row.field,
+    sourceField: row.sourceField || row.field,
+    sourcePath: row.sourcePath || null,
+    sourceFieldState: fieldKnownnessForDigest(row.sourceFieldState),
+    temporalScope: row.temporalScope || null,
+    knownness: rowKnownnessForDigest(row),
+    evidenceClass: row.evidenceClass || 'unknown'
+  }));
+}
+
 function normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch) {
   const expectedPaths = Object.fromEntries(CURRENT_STATUS_FIELDS.map(field => [
     field, 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field
@@ -2439,10 +2463,94 @@ function normalizeCurrentStatusObservations(unit, identity, matchId, observation
   }));
 }
 
+
+function normalizeCurrentMechanicStateObservations(unit, identity, matchId, observationBatch) {
+  const expectedPaths = Object.fromEntries(MECHANIC_STATE_FIELDS.map(field => [
+    field, 'teams.' + identity.side + '.players_by_num.' + identity.slot + '.' + field
+  ]));
+  const read = ownField(unit, 'mechanicStateObservations');
+  const rows = read.present && read.status === 'present' && Array.isArray(read.value) ? read.value : [];
+  const byField = new Map();
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const field = ownField(row, 'field');
+    if (!field.present || field.status !== 'present' || !MECHANIC_STATE_FIELDS.includes(field.value)
+        || byField.has(field.value)) continue;
+    const name = field.value;
+    const match = ownField(row, 'matchId');
+    const turn = ownField(row, 'turnNo');
+    const log = ownField(row, 'observedAtLogId');
+    const path = ownField(row, 'sourcePath');
+    const temporal = ownField(row, 'temporalScope');
+    const valueRead = ownField(row, 'value');
+    const knownnessRead = ownField(row, 'knownness');
+    const sourceStateRead = ownField(row, 'sourceFieldState');
+    const identityBound = match.present && match.status === 'present'
+      && String(match.value) === String(matchId)
+      && turn.present && turn.status === 'present' && turn.value === observationBatch.turnNo
+      && log.present && log.status === 'present' && log.value === observationBatch.lastLogId
+      && path.present && path.status === 'present' && path.value === expectedPaths[name]
+      && temporal.present && temporal.status === 'present'
+      && temporal.value === 'current_same_response_roster';
+    let value = null;
+    let knownness = 'malformed_or_unbound_mechanic_state_observation';
+    if (identityBound && knownnessRead.present && knownnessRead.status === 'present'
+        && sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof knownnessRead.value === 'string') {
+      if (!valueRead.present || valueRead.status !== 'present') {
+        // Preserve the adapter's descriptor-derived state even when an absent,
+        // inherited or accessor field has no transferable value.
+        knownness = knownnessRead.value;
+      } else {
+        const candidate = valueRead.value;
+        const valueType = MECHANIC_STATE_VALUE_TYPES[name];
+        const valid = valueType === 'boolean' ? typeof candidate === 'boolean'
+          : valueType === 'nonnegative_finite_number'
+            ? typeof candidate === 'number' && Number.isFinite(candidate) && candidate >= 0
+            : typeof candidate === 'number' && Number.isSafeInteger(candidate) && candidate >= 0;
+        if (valid) {
+          value = candidate;
+          knownness = valueType === 'boolean'
+            ? candidate ? 'observed_boolean_true' : 'observed_boolean_false'
+            : candidate === 0 ? 'observed_numeric_zero' : 'observed_numeric_positive';
+        } else if (candidate === null || candidate === undefined) {
+          knownness = candidate === null ? 'malformed_explicit_null' : 'malformed_explicit_undefined';
+        } else {
+          knownness = valueType === 'boolean' ? 'malformed_boolean_value'
+            : valueType === 'nonnegative_finite_number'
+              ? 'malformed_nonnegative_finite_number' : 'malformed_nonnegative_safe_integer';
+        }
+        if (value === null && (['absent', 'inherited', 'accessor', 'reflection_error',
+          'prototype_cycle', 'prototype_depth_limit'].includes(knownnessRead.value)
+          || knownnessRead.value.startsWith('malformed_'))) knownness = knownnessRead.value;
+      }
+    }
+    byField.set(name, {
+      field: name, sourceField: name, value, knownness,
+      sourceFieldState: sourceStateRead.present && sourceStateRead.status === 'present'
+        && typeof sourceStateRead.value === 'string' ? sourceStateRead.value : 'unverified',
+      evidenceClass: value === null ? 'unknown' : 'observed_context',
+      temporalScope: 'current_same_response_roster',
+      sourcePath: expectedPaths[name], matchId: String(matchId),
+      turnNo: observationBatch.turnNo, observedAtLogId: observationBatch.lastLogId, decisionEligible: false
+    });
+  }
+  return MECHANIC_STATE_FIELDS.map(field => byField.get(field) || ({ sourceField: field,
+    field, value: null,
+    knownness: read.present && read.status === 'present'
+      ? 'missing_adapter_mechanic_state_observation_row' : 'mechanic_state_observations_not_available',
+    sourceFieldState: 'not_observed', evidenceClass: 'unknown',
+    temporalScope: 'current_same_response_roster', sourcePath: expectedPaths[field],
+    matchId: String(matchId), turnNo: observationBatch.turnNo,
+    observedAtLogId: observationBatch.lastLogId, decisionEligible: false
+  }));
+}
+
 function makeR173EngineRosterProjection(actor) {
   const profile = actor.currentPrivateProfile.profileValues || {};
   const publicState = actor.publicState || {};
   const statusByField = new Map((actor.statusObservations || []).map(row => [row.field, row]));
+  const mechanicByField = new Map((actor.mechanicStateObservations || []).map(row => [row.field, row]));
   const reviveShieldAmountRow = statusByField.get('reviveShieldAmount');
   const reviveShieldTurnsRow = statusByField.get('reviveShieldTurns');
   const reviveShieldAmountKnown = Boolean(reviveShieldAmountRow
@@ -2480,12 +2588,22 @@ function makeR173EngineRosterProjection(actor) {
     && validPositiveNumber(resourceMaxRow) && resourceRow.value <= resourceMaxRow.value;
   const tokenPairWithinMaximum = validCurrentInteger(tokensRow)
     && validPositiveInteger(tokensMaxRow) && tokensRow.value <= tokensMaxRow.value;
+  const mechanicStateValues = Object.fromEntries(MECHANIC_STATE_FIELDS.map(field => {
+    const row = mechanicByField.get(field);
+    const valueType = MECHANIC_STATE_VALUE_TYPES[field];
+    const valid = valueType === 'boolean'
+      ? typeof row?.value === 'boolean'
+        && ['observed_boolean_true', 'observed_boolean_false'].includes(row.knownness)
+      : typeof row?.value === 'number' && Number.isSafeInteger(row.value) && row.value >= 0
+        && ['observed_numeric_zero', 'observed_numeric_positive'].includes(row.knownness);
+    return [field, valid ? row.value : undefined];
+  }));
   const observed = {
     id: 'game-client:' + actor.side + ':' + encodeURIComponent(actor.slot),
     side: actor.side,
     position: /^[1-5]$/.test(String(actor.slot)) ? Number(actor.slot) : null,
     class: publicState.class?.value,
-    chaosMarks: null,
+    chaosMarks: mechanicStateValues.chaosMarks,
     attackCore: profile.attackCore,
     attackEquipment: profile.attackEquipment,
     petAttackContribution: profile.petAttackContribution,
@@ -2496,6 +2614,10 @@ function makeR173EngineRosterProjection(actor) {
     hp: publicState.hp?.value,
     maxHP: publicState.maxHP?.value,
     shield: publicState.shield?.value,
+    stunTurns: mechanicStateValues.stunTurns,
+    burnTurns: mechanicStateValues.burnTurns,
+    burnDamagePenaltyActive: mechanicStateValues.burnDamagePenaltyActive,
+    burnActionPending: mechanicStateValues.burnActionPending,
     resource: resourcePairWithinMaximum ? resourceRow.value : undefined,
     resourceMax: resourcePairWithinMaximum ? resourceMaxRow.value : undefined,
     advancedResourceName: typeof currentFieldEvidence.resourceName.value === 'string'
@@ -2517,8 +2639,11 @@ function makeR173EngineRosterProjection(actor) {
       return typeof value !== 'string' || value.trim() === '';
     }
     if (field === 'position') return !Number.isSafeInteger(value) || value < 1 || value > 5;
-    if (field === 'chaosMarks' || field === 'reviveShieldTurns' || field === 'tokens') {
+    if (['chaosMarks', 'stunTurns', 'burnTurns', 'reviveShieldTurns', 'tokens'].includes(field)) {
       return !Number.isSafeInteger(value) || value < 0;
+    }
+    if (field === 'burnDamagePenaltyActive' || field === 'burnActionPending') {
+      return typeof value !== 'boolean';
     }
     if (field === 'tokensMax') return !Number.isSafeInteger(value) || value <= 0;
     if (field === 'resourceMax') return typeof value !== 'number' || !Number.isFinite(value) || value <= 0;
@@ -2570,6 +2695,9 @@ function makeR173EngineRosterProjection(actor) {
   }
   if (reviveShieldAmountKnown) engineStatusFields.reviveShieldAmount = reviveShieldAmountRow.value;
   if (reviveShieldTurnsKnown) engineStatusFields.reviveShieldTurns = reviveShieldTurnsRow.value;
+  for (const field of MECHANIC_STATE_FIELDS) {
+    if (mechanicStateValues[field] !== undefined) engineStatusFields[field] = mechanicStateValues[field];
+  }
   const missingStatusGroups = [
     ...(poisonStatusMissing ? ['poisonStatus'] : []),
     ...(bleedStatusMissing ? ['bleedStatus'] : []),
@@ -2579,6 +2707,21 @@ function makeR173EngineRosterProjection(actor) {
     const row = statusByField.get(field);
     return !row || row.value === null;
   });
+  const mechanicStateMissingFields = MECHANIC_STATE_FIELDS.filter(field =>
+    mechanicStateValues[field] === undefined);
+  const mechanicStateCoverage = {
+    schema: 'veyra.r246_current_mechanic_state_projection.v1',
+    observedFieldCount: MECHANIC_STATE_FIELDS.length - mechanicStateMissingFields.length,
+    requiredFieldCount: MECHANIC_STATE_FIELDS.length,
+    complete: mechanicStateMissingFields.length === 0,
+    missingFields: mechanicStateMissingFields,
+    fields: (actor.mechanicStateObservations || []).map(row => ({
+      field: row.field, sourceField: row.sourceField, value: row.value,
+      knownness: row.knownness, sourceFieldState: row.sourceFieldState,
+      sourcePath: row.sourcePath, evidenceClass: row.evidenceClass,
+      temporalScope: row.temporalScope, decisionEligible: false
+    }))
+  };
   const statusCoverage = {
     schema: 'veyra.r246_current_status_projection.v2',
     observedFieldCount: CURRENT_STATUS_FIELDS.length - rawMissingStatusFields.length,
@@ -2634,6 +2777,7 @@ function makeR173EngineRosterProjection(actor) {
       missingFields: profileMissing
     },
     statusCoverage,
+    mechanicStateCoverage,
     engineStatusFields,
     nativeCombatant: {
       schema: 'veyra.native_transition.combatant_contract.v2',
@@ -2664,7 +2808,10 @@ function makeR173EngineRosterProjection(actor) {
         tokens_max: tokenPairWithinMaximum
           ? 'number_positive'
           : (validCurrentInteger(tokensRow) && validCurrentInteger(tokensMaxRow))
-            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair'
+            ? 'malformed_tokens_above_or_invalid_maximum' : 'incomplete_token_pair',
+        ...Object.fromEntries(MECHANIC_STATE_FIELDS.map(field => [
+          field, mechanicByField.get(field)?.sourceFieldState || 'not_observed'
+        ]))
       },
       resourceStateCoverage: {
         resource: {
@@ -2910,7 +3057,7 @@ function makeHistoricalManifestLoadoutAlternative(
 
 function makeConditionalLatestExchangeProfileAlternative({
   unitRef, side, slot, matchId, batchCursor, publicState,
-  currentPrivateProfile, statusObservations, exchangeObservations
+  currentPrivateProfile, statusObservations, mechanicStateObservations, exchangeObservations
 }) {
   // A cross-event "latest" profile selected by maximum log ID is not a
   // defensible carry-forward alternative when this response has cursor gaps:
@@ -3016,7 +3163,7 @@ function makeConditionalLatestExchangeProfileAlternative({
   };
   const engineRosterProjection = makeR173EngineRosterProjection({
     ref: unitRef, side, slot, publicState,
-    currentPrivateProfile: conditionalProfile, statusObservations
+    currentPrivateProfile: conditionalProfile, statusObservations, mechanicStateObservations
   });
   const selectedLogIds = [...new Set(conditionalFields.map(field =>
     exchangeFieldEvidence[field].logId))].sort((a, b) => a - b);
@@ -3049,7 +3196,7 @@ function makeConditionalLatestExchangeProfileAlternative({
 
 function makeExchangeScopedProfileAlternatives({
   unitRef, side, slot, matchId, batchCursor, publicState,
-  currentPrivateProfile, statusObservations, exchangeObservations
+  currentPrivateProfile, statusObservations, mechanicStateObservations, exchangeObservations
 }) {
   if (!isRecord(currentPrivateProfile) || !isRecord(currentPrivateProfile.channels)
       || !Array.isArray(currentPrivateProfile.missingEngineFields)
@@ -3170,7 +3317,7 @@ function makeExchangeScopedProfileAlternatives({
     };
     const projectedProfile = makeR173EngineRosterProjection({
       ref: unitRef, side, slot, publicState,
-      currentPrivateProfile: conditionalProfile, statusObservations
+      currentPrivateProfile: conditionalProfile, statusObservations, mechanicStateObservations
     });
     // A formula snapshot is not proof of the actor's current build or decision-
     // time state. Keep its profile values available for labelled scenario
@@ -3784,6 +3931,12 @@ function buildActorRuntimeState({
       currentRosterComparisonRevision: historicalManifestLoadoutComparison?.revision || null
     } : null;
   const statusObservations = normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch);
+  const mechanicStateObservations = normalizeCurrentMechanicStateObservations(
+    unit, identity, matchId, observationBatch);
+  const mechanicStateEvidenceRevision = sha256(mechanicStateObservations);
+  const mechanicStateEvidenceRef = 'live-response:' + String(matchId)
+    + ':roster-mechanic-state:' + identity.side + ':' + identity.slot
+    + ':turn:' + observationBatch.turnNo + ':log:' + batchCursor.lastLogId;
   const resourceTransitionObservations = normalizeActorResourceTransitionObservations({
     identity, matchId, observationBatch, batchCursor, rosterByKey
   });
@@ -3847,7 +4000,7 @@ function buildActorRuntimeState({
   const eligible = [];
   const engineRosterProjection = makeR173EngineRosterProjection({
     ref: identity.ref, side: identity.side, slot: identity.slot,
-    publicState, currentPrivateProfile, statusObservations
+    publicState, currentPrivateProfile, statusObservations, mechanicStateObservations
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const historicalManifestLoadoutAlternative = actorRole === 'opponent'
@@ -3861,6 +4014,7 @@ function buildActorRuntimeState({
   evidenceRefs.push(...effectEventObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...supportEventObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...observedSkillEvents.map(row => row.evidenceRef));
+  evidenceRefs.push(mechanicStateEvidenceRef);
   if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
   if (historicalManifestLoadoutEvidenceWithComparison?.evidenceRef) {
     evidenceRefs.push(historicalManifestLoadoutEvidenceWithComparison.evidenceRef);
@@ -3868,7 +4022,7 @@ function buildActorRuntimeState({
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
-      publicState, currentPrivateProfile, statusObservations, exchangeObservations: observations
+      publicState, currentPrivateProfile, statusObservations, mechanicStateObservations, exchangeObservations: observations
     });
     if (conditionalAlternative) {
       latentAlternatives.push(conditionalAlternative);
@@ -3876,7 +4030,7 @@ function buildActorRuntimeState({
     }
     const exchangeScopedAlternatives = makeExchangeScopedProfileAlternatives({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
-      publicState, currentPrivateProfile, statusObservations, exchangeObservations: observations
+      publicState, currentPrivateProfile, statusObservations, mechanicStateObservations, exchangeObservations: observations
     });
     latentAlternatives.push(...exchangeScopedAlternatives);
     for (const alternative of exchangeScopedAlternatives) {
@@ -3909,6 +4063,8 @@ function buildActorRuntimeState({
     currentPrivateProfile: currentPrivateProfile.channels,
     statusObservations,
     statusEvidenceRevision,
+    mechanicStateObservations,
+    mechanicStateEvidenceRevision,
     engineRosterProjection,
     exchangeObservations: observations.map(row => ({
       logId: row.logId,
@@ -3945,6 +4101,9 @@ function buildActorRuntimeState({
         },
     publicState,
     statusObservations,
+    mechanicStateObservations,
+    mechanicStateEvidenceRevision,
+    mechanicStateEvidenceRef,
     effectMemberObservations,
     resourceTransitionObservations,
     resourceTransitionEvidenceRevision,
@@ -4056,12 +4215,16 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         (actor.supportEventObservations || []).map(row => row.evidenceRef));
       const observedSkillEventEvidenceRefs = actorStates.flatMap(actor =>
         (actor.observedSkillEvents || []).map(row => row.evidenceRef));
+      const mechanicStateEvidenceRefs = actorStates
+        .map(actor => actor.mechanicStateEvidenceRef)
+        .filter(ref => typeof ref === 'string' && ref.length > 0);
       const historicalLoadoutEvidenceRefs = actorStates
         .map(actor => actor.historicalManifestLoadoutEvidence?.evidenceRef)
         .filter(ref => typeof ref === 'string' && ref.length > 0);
       const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
         ...effectEvidenceRefs, ...resourceEvidenceRefs, ...effectEventEvidenceRefs,
-        ...supportEventEvidenceRefs, ...observedSkillEventEvidenceRefs, ...historicalLoadoutEvidenceRefs];
+        ...supportEventEvidenceRefs, ...observedSkillEventEvidenceRefs,
+        ...mechanicStateEvidenceRefs, ...historicalLoadoutEvidenceRefs];
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
@@ -4096,6 +4259,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
         historicalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(teammate.historicalManifestLoadoutEvidence),
         status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
+        mechanicState: mechanicStateKnownnessForDigest(teammate.mechanicStateObservations),
         resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
         effectEvents: effectEventKnownnessForDigest(teammate.effectEventObservations),
         supportEvents: supportEventKnownnessForDigest(teammate.supportEventObservations),
@@ -4123,6 +4287,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           worldContext.controlledActorRuntimeState.effectMemberObservations),
         controlledActorStatus: Object.fromEntries((worldContext.controlledActorStatusObservations || [])
           .map(row => [row.field, rowKnownnessForDigest(row)])),
+        controlledActorMechanicState: mechanicStateKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.mechanicStateObservations),
         controlledActorResourceTransitions: resourceTransitionKnownnessForDigest(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
         controlledActorEffectEvents: effectEventKnownnessForDigest(
@@ -4213,6 +4379,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             exchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
               opponent.exchangeStatBreakdownObservations),
             status: Object.fromEntries(opponent.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
+            mechanicState: mechanicStateKnownnessForDigest(opponent.mechanicStateObservations),
             resourceTransitions: resourceTransitionKnownnessForDigest(opponent.resourceTransitionObservations),
             effectEvents: effectEventKnownnessForDigest(opponent.effectEventObservations),
             supportEvents: supportEventKnownnessForDigest(opponent.supportEventObservations),
@@ -4259,6 +4426,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatObservations: stableValue(
           worldContext.controlledActorDirectCombatStatObservations),
         statusObservations: stableValue(worldContext.controlledActorStatusObservations),
+        mechanicStateObservations: stableValue(
+          worldContext.controlledActorRuntimeState.mechanicStateObservations),
+        mechanicStateEvidenceRevision: worldContext.controlledActorRuntimeState.mechanicStateEvidenceRevision,
         resourceTransitionObservations: stableValue(
           worldContext.controlledActorRuntimeState.resourceTransitionObservations),
         effectEventObservations: stableValue(
@@ -4291,6 +4461,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         directCombatStatObservations: stableValue(teammate.directCombatStatObservations),
         exchangeStatBreakdownObservations: stableValue(teammate.exchangeStatBreakdownObservations),
         statusObservations: stableValue(teammate.statusObservations),
+        mechanicStateObservations: stableValue(teammate.mechanicStateObservations),
+        mechanicStateEvidenceRevision: teammate.mechanicStateEvidenceRevision,
         resourceTransitionObservations: stableValue(teammate.resourceTransitionObservations),
         effectEventObservations: stableValue(teammate.effectEventObservations),
         effectEventEvidenceRevision: teammate.effectEventEvidenceRevision,
@@ -4316,6 +4488,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           directCombatStatObservations: stableValue(opponent.directCombatStatObservations),
           exchangeStatBreakdownObservations: stableValue(opponent.exchangeStatBreakdownObservations),
           statusObservations: stableValue(opponent.statusObservations),
+          mechanicStateObservations: stableValue(opponent.mechanicStateObservations),
+          mechanicStateEvidenceRevision: opponent.mechanicStateEvidenceRevision,
           resourceTransitionObservations: stableValue(opponent.resourceTransitionObservations),
           effectEventObservations: stableValue(opponent.effectEventObservations),
           effectEventEvidenceRevision: opponent.effectEventEvidenceRevision,
@@ -4728,6 +4902,8 @@ function buildOpponentRuntimeStateBelief({
       historicalManifestLoadoutEvidenceRevision: controlledActor.historicalManifestLoadoutEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
       statusObservations: controlledActor.statusObservations,
+      mechanicStateObservations: controlledActor.mechanicStateObservations,
+      mechanicStateEvidenceRevision: controlledActor.mechanicStateEvidenceRevision,
       effectMemberObservations: controlledActor.effectMemberObservations,
       resourceTransitionEvidenceRevision: controlledActor.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: controlledActor.resourceTransitionObservations,
@@ -4771,6 +4947,7 @@ function buildOpponentRuntimeStateBelief({
           sourcePath: publicState[spec.name].sourcePath
         })),
         statusObservations: normalizeCurrentStatusObservations(unit, identity, matchId, observationBatch),
+        mechanicStateObservations: normalizeCurrentMechanicStateObservations(unit, identity, matchId, observationBatch),
         effectMemberObservations: normalizeCurrentEffectMemberObservations(
           effectMemberObservationSnapshot, identity, matchId, observationBatch),
         resourceTransitionEvidenceRevision: runtimeStateByRef.get(identity.ref)?.resourceTransitionEvidenceRevision || null,
@@ -4789,6 +4966,8 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      mechanicStateObservations: unit.mechanicStateObservations,
+      mechanicStateEvidenceRevision: unit.mechanicStateEvidenceRevision,
       resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: unit.resourceTransitionObservations,
       effectEventEvidenceRevision: unit.effectEventEvidenceRevision,
@@ -4813,6 +4992,8 @@ function buildOpponentRuntimeStateBelief({
       profileEvidenceRevision: unit.currentPrivateProfile.profileEvidenceRevision,
       directCombatStatObservations: unit.directCombatStatObservations,
       statusObservations: unit.statusObservations,
+      mechanicStateObservations: unit.mechanicStateObservations,
+      mechanicStateEvidenceRevision: unit.mechanicStateEvidenceRevision,
       resourceTransitionEvidenceRevision: unit.resourceTransitionEvidenceRevision,
       resourceTransitionObservations: unit.resourceTransitionObservations,
       effectEventEvidenceRevision: unit.effectEventEvidenceRevision,
