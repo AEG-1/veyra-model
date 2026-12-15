@@ -38,6 +38,13 @@ function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
+function sameJsonValue(left, right) {
+  try {
+    return sha256Hex(stable(left)) === sha256Hex(stable(right));
+  } catch (_) {
+    return false;
+  }
+}
 // Accept only JSON-shaped, plain data. Descriptors are inspected before values
 // are copied so getters/accessors are never invoked while taking a trusted
 // model/calibration snapshot. Proxy reflection failures become one stable error.
@@ -1106,6 +1113,29 @@ function validateCandidateContinuationReceipt(input = {}) {
   sha(expectedBindings.utilityEvaluatorIdentity.configSha256,
     'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.configSha256');
 
+  // Same-process issuance proves the receipt object came from the loaded R824
+  // producer. Bind every caller-supplied identity to that immutable payload;
+  // provenance alone must not let a caller relabel an authentic receipt.
+  const receiptRootCandidate = receipt.rootCandidate;
+  const receiptRootAction = receiptRootCandidate?.action;
+  const receiptRootActionSha256 = isRecord(receiptRootAction)
+    ? sha256Hex(stable(receiptRootAction)) : null;
+  if (!isRecord(receiptRootCandidate)
+      || receiptRootCandidate.candidateHandle !== expectedBindings.candidateHandle
+      || !receiptRootActionSha256
+      || receiptRootCandidate.actionSha256 !== receiptRootActionSha256
+      || receiptRootActionSha256 !== rootActionSha256
+      || receiptRootCandidate.executionKey !== expectedBindings.rootActionExecutionKey
+      || !sameJsonValue(receipt.rootCandidateSetIdentity, expectedBindings.rootCandidateSetIdentity)
+      || !sameJsonValue(receipt.rootDecisionPointIdentity, point)
+      || !sameJsonValue(receipt.sourceWorldIdentity, sourceWorld)
+      || !sameJsonValue(receipt.opponentPolicyIdentity, expectedBindings.opponentPolicyIdentity)
+      || !sameJsonValue(receipt.simulatorIdentity, expectedBindings.simulatorIdentity)
+      || !sameJsonValue(receipt.utilityEvaluatorIdentity, expectedBindings.utilityEvaluatorIdentity)) {
+    fail('candidate continuation expected identities do not match the authentic R824 receipt payload',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
+  }
+
   let continuationPolicyIdentity = null;
   if (isReceiptV3) {
     const receiptRolloutConfiguration = receipt.rolloutConfiguration;
@@ -1114,7 +1144,9 @@ function validateCandidateContinuationReceipt(input = {}) {
       fail('R824 v3 receipt omits its authenticated rollout configuration',
         'WPR_RUNTIME_CANDIDATE_CONTINUATION_POLICY_IDENTITY_UNAVAILABLE');
     }
-    if (sha256Hex(stable(receiptRolloutConfiguration)) !== rolloutConfigurationSha256) {
+    if (sha256Hex(stable(receiptRolloutConfiguration)) !== rolloutConfigurationSha256
+        || sha(receipt.rolloutConfigurationSha256,
+          'candidateContinuation.receipt.rolloutConfigurationSha256') !== rolloutConfigurationSha256) {
       fail('R824 v3 receipt rollout configuration differs from the independently bound expectation',
         'WPR_RUNTIME_CANDIDATE_CONTINUATION_BINDING_INVALID');
     }
