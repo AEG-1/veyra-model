@@ -498,14 +498,25 @@ assert.throws(() => evaluatorA.evaluateWithPreparedFeatures(
 ), error => error.code === 'WPR_RUNTIME_OBSERVATION_PROVENANCE_MISMATCH',
 'prepared features reject another payload with the same world and decision-point identities');
 
-// The root-decision evaluator has no authority to validate R824 receipts
-// unless the exact loaded producer module is injected by its caller. Without
-// that capability it fails closed before considering any continuation model.
+// WPR owns a private same-process capability check. A clone or caller-authored
+// object cannot be promoted by supplying a validator callback.
 assert.equal(typeof evaluatorA.evaluateCandidateContinuation, 'function');
 assert.throws(
-  () => evaluatorA.evaluateCandidateContinuation({ receipt: null, expectedBindings: null }),
-  error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE',
-  'a root-state WPR evaluator without the loaded R824 issuer cannot accept a caller-authored continuation receipt'
+  () => evaluatorA.evaluateCandidateContinuation({ receipt: {}, expectedBindings: {} }),
+  error => error.code === 'R824_CONTINUATION_RECEIPT_NOT_SIMULATOR_CREATED',
+  'browser-safe WPR rejects receipts not issued by the loaded R824 producer'
+);
+assert.throws(
+  () => inference.evaluateCandidateContinuation({
+    receipt: {}, expectedBindings: {}, receiptValidator: () => ({})
+  }),
+  error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATION_INPUT_INVALID',
+  'WPR rejects caller-supplied receipt validator injection'
+);
+assert.throws(
+  () => inference.createPopulationBoundWprEvaluator({ continuationReceiptValidator: () => ({}) }),
+  error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED',
+  'population-bound WPR factory rejects caller-supplied receipt validator injection'
 );
 // Root-state WPR remains available and unchanged; only the unsupported
 // candidate-conditioned continuation API is fail-closed.
