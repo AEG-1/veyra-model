@@ -855,6 +855,18 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
     'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SCHEMA_INVALID');
 }
 {
+  const boundedAfterTrim = ' '.repeat(8) + 'S'.repeat(250) + ' '.repeat(8);
+  expectRuntimeInventoryReaderRejected('reader skill name raw length bound', {
+    complete: true, evidence: 'synthetic evidence', skillNames: [boundedAfterTrim]
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
+}
+{
+  const boundedAfterTrim = ' '.repeat(8) + 'E'.repeat(4090) + ' '.repeat(8);
+  expectRuntimeInventoryReaderRejected('reader evidence raw length bound', {
+    complete: true, evidence: boundedAfterTrim, skillNames: []
+  }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING');
+}
+{
   const names = ['Slash'];
   names.extra = 'not a skill';
   expectRuntimeInventoryReaderRejected('reader extra skillNames property', {
@@ -903,9 +915,14 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
 {
   const fixture = baseRoster();
   let getTrapCalls = 0;
+  let ownKeysCalls = 0;
   const result = new Proxy({
     complete: true, evidence: 'synthetic proxy descriptor snapshot', skillNames: ['Slash']
   }, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      return Reflect.ownKeys(target);
+    },
     get() {
       getTrapCalls += 1;
       throw new Error('unexpected reader [[Get]]');
@@ -924,6 +941,8 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
   assert.equal(actions.length, 1);
   assert.equal(getTrapCalls, 0,
     'reader result validation must not execute Proxy [[Get]] traps');
+  assert.equal(ownKeysCalls, 1,
+    'reader result keys are captured exactly once');
 }
 
 // A fully reconciled inventory retains existing behavior across the provider,
