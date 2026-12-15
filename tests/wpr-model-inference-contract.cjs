@@ -442,7 +442,7 @@ function featureProvider(observation) {
   featureProviderInvocationCount += 1;
   if (Array.isArray(observation.features)) {
     exchangeFeatureRowsDeliveredToProvider += observation.features.filter(row =>
-      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
+      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only').length;
     decisionIneligibleFeatureRowsDeliveredToProvider += observation.features.filter(row =>
       row.decisionEligible === false).length;
     return Object.fromEntries(observation.features.map(row => [row.field, row.value]));
@@ -1708,6 +1708,31 @@ assert.equal(exchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsExc
 assert.equal(exchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
 assert.equal(exchangeFeatureRowsDeliveredToProvider, 0,
   'diagnostic exchange-scoped fields must be stripped before invoking any model feature provider');
+
+// The field prefix alone is authoritative for exchange scope. Optional
+// temporalScope/decisionEligible metadata must not be needed to keep a
+// same-exchange formula operand out of the decision-time feature provider.
+const prefixOnlyExchangeLeak = structuredClone(beliefProjection);
+prefixOnlyExchangeLeak.worldObservations[0].features.push({
+  field: 'exchange.damage_formula_value',
+  value: 123,
+  knownness: 'observed_value',
+  evidenceClass: 'observed_context'
+});
+const exchangeProviderRowsBeforePrefixOnlyLeak = exchangeFeatureRowsDeliveredToProvider;
+const prefixOnlyExchangeLeakResult = inference.evaluateWprBeliefProjection({
+  featureProjection: prefixOnlyExchangeLeak,
+  modelBundles: [
+    { id: 'projected-a', boundModel: boundA.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'projected-b', boundModel: boundB.boundModel, featureProvider, featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+});
+assert.equal(prefixOnlyExchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsExcluded, 1,
+  'an exchange.-prefixed row is excluded even without temporalScope metadata');
+assert.equal(prefixOnlyExchangeLeakResult.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
+assert.equal(exchangeFeatureRowsDeliveredToProvider - exchangeProviderRowsBeforePrefixOnlyLeak, 0,
+  'an exchange.-prefixed row without optional scope metadata never reaches either model feature provider');
 
 const conditionalLatestExchangeProfileRow = {
   actorRef: 'enemy:1',
