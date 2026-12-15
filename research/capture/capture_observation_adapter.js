@@ -237,9 +237,40 @@ function normalizeManifestMember(unitKey, value) {
   };
 }
 
+function normalizeManifestObserverContext(data) {
+  const hasRawSide = data.mySide !== null && data.mySide !== undefined;
+  const hasRawKey = data.myKey !== null && data.myKey !== undefined;
+  const side = data.mySide === 'ally' || data.mySide === 'enemy' ? data.mySide : null;
+  const key = typeof data.myKey === 'string' && data.myKey.trim()
+    ? data.myKey : null;
+  const separator = key == null ? -1 : key.indexOf(':');
+  const keyPrefix = separator > 0 ? key.slice(0, separator) : null;
+  const keySuffix = separator > 0 ? key.slice(separator + 1) : '';
+  const coherent = side !== null && key !== null
+    && keyPrefix === side && keySuffix.trim() !== '';
+
+  let perspectiveStatus;
+  if (coherent) perspectiveStatus = 'manifest_observer_mapping_present';
+  else if (!hasRawSide && !hasRawKey) perspectiveStatus = 'manifest_observer_mapping_unresolved';
+  else if (!hasRawSide || !hasRawKey) perspectiveStatus = 'manifest_observer_mapping_incomplete';
+  else perspectiveStatus = 'manifest_observer_mapping_invalid';
+
+  let sideLabelsSemantics = 'ally_enemy_labels_are_capture_labels_not_proven_observer_relative';
+  if (coherent) {
+    sideLabelsSemantics = 'manifest_mySide_identifies_observer_side_for_this_capture_context';
+  } else if (side !== null && key !== null && keyPrefix !== side) {
+    sideLabelsSemantics = 'observer_side_key_prefix_mismatch';
+  } else if (perspectiveStatus !== 'manifest_observer_mapping_unresolved') {
+    sideLabelsSemantics = 'observer_mapping_not_established';
+  }
+
+  return { mySide: side, myKey: key, perspectiveStatus, sideLabelsSemantics };
+}
+
 function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {}) {
   const data = envelopeParts(envelope, 'matches');
   const matchId = requireId(data.matchId, 'matches.d.matchId');
+  const observerContext = normalizeManifestObserverContext(data);
   const roster = requireRecord(data.roster, 'matches.d.roster');
   const members = Object.entries(roster).map(([key, value]) => normalizeManifestMember(key, value));
   const sides = {
@@ -251,8 +282,8 @@ function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {
     sessionId: data.sessionId == null ? null : String(data.sessionId),
     mode: data.mode == null ? null : String(data.mode),
     matchFirstSeenAtMs: optionalNumber(data.firstSeen),
-    mySide: data.mySide ?? null,
-    myKey: data.myKey == null ? null : String(data.myKey),
+    mySide: observerContext.mySide,
+    myKey: observerContext.myKey,
     roster: members,
     sides,
     skillManifest: Array.isArray(data.skills) ? data.skills : null,
@@ -263,22 +294,13 @@ function normalizeCaptureMatchResearch247(envelope, { archiveMember = null } = {
     provenance: sourceRef(envelope, 'matches', {
       archiveMember,
       sessionId: data.sessionId,
-      observerSide: data.mySide,
-      observerKey: data.myKey,
-      observerPerspectiveStatus: data.mySide != null && data.myKey != null
-        ? 'manifest_observer_mapping_present'
-        : 'manifest_observer_mapping_unresolved'
+      observerSide: observerContext.mySide,
+      observerKey: observerContext.myKey,
+      observerPerspectiveStatus: observerContext.perspectiveStatus
     }),
     observerContext: {
       sessionId: data.sessionId == null ? null : String(data.sessionId),
-      mySide: data.mySide ?? null,
-      myKey: data.myKey == null ? null : String(data.myKey),
-      perspectiveStatus: data.mySide != null && data.myKey != null
-        ? 'manifest_observer_mapping_present'
-        : 'manifest_observer_mapping_unresolved',
-      sideLabelsSemantics: data.mySide != null
-        ? 'manifest_mySide_identifies_observer_side_for_this_capture_context'
-        : 'ally_enemy_labels_are_capture_labels_not_proven_observer_relative'
+      ...observerContext
     },
     semantics: {
       rosterBuilds: 'present_in_match_manifest_but_field_specific_capture_time_is_not_recorded',
