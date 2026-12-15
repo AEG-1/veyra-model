@@ -260,7 +260,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 500000
       });
       const enemyStats = position === 1
-        ? { hp: 500000, maxHP: 500000 }
+        ? { hp: 3000000, maxHP: 3000000 }
         : position === 5
           ? { hp: 1000000, maxHP: 2083333 }
           : enemyHealth[position - 1];
