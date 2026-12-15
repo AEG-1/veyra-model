@@ -809,7 +809,7 @@ function createR383StunAvoidancePolicyDescriptor(options = {}) {
       describe: () => ({
         ...base.describe(),
         policyFamily: 'r383_public_stun_avoidance',
-        targetRule: 'exclude_known_active_stun_when_an_alternative_current_legal_candidate_exists_then_apply_configured_r376_target_type',
+        targetRule: 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains_then_apply_configured_r376_target_type',
         targetStatusField: 'actor_observable_public.stunTurns',
         unknownStatus: 'retained_as_unresolved_candidate_not_assumed_inactive',
         targetDomain: 'current_engine_projected_legal_attack_candidates_only',
