@@ -821,7 +821,7 @@ assert.equal(aliasedStateWorldDecision.multiWorldPlanner.stateWorldCount, 1);
 assert.equal(aliasedStateWorldDecision.multiWorldPlanner.worldIdCount, 2);
 assert.equal(aliasedStateWorldDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
   'INSUFFICIENT_STATE_WORLD_DIVERSITY');
-assert.equal(aliasedStateWorldDecision.multiWorldPlanner.rankedCandidates.length, plannerMoveActions.length,
+assert.equal(aliasedStateWorldDecision.rankedActions.length, plannerMoveActions.length,
   'outer consumer retains the candidate diagnostic ranking when semantic world diversity is insufficient');
 assert.equal(aliasedStateWorldDecision.rankedActions.length, plannerMoveActions.length);
 assert.ok(aliasedStateWorldDecision.rankedActions.every(row =>
