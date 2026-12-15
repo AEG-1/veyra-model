@@ -400,7 +400,7 @@ function assertHistoricalManifestLedgerPlainDataGraph(ledger) {
     visited.add(value);
     active.add(value);
     nodeCount += 1;
-    if (nodeCount > 4096 || depth > 32) {
+    if (nodeCount > 131072 || depth > 64) {
       fail('historical manifest ledger exceeds the bounded plain-data inspection size',
         path, 'plain_data_size_limit');
     }
@@ -436,7 +436,7 @@ function assertHistoricalManifestLedgerPlainDataGraph(ledger) {
       }
       if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
           || !Number.isSafeInteger(lengthDescriptor.value)
-          || lengthDescriptor.value < 0 || lengthDescriptor.value > 1024
+          || lengthDescriptor.value < 0 || lengthDescriptor.value > 32768
           || keys.length !== lengthDescriptor.value + 1) {
         fail('historical manifest ledger arrays must be bounded dense arrays without extra properties',
           path, 'invalid_array_shape');
@@ -474,17 +474,40 @@ function assertHistoricalManifestLedgerPlainDataGraph(ledger) {
     active.delete(value);
   }
 
-  // The root R439 ledger includes the source fields used by this join and its
-  // nested roster/evidence graph. Retaining every discovered reference before
-  // invoking traps prevents a nested Proxy from unlinking itself to evade the
-  // post-traversal trust check.
   inspect(ledger, 'historicalManifestLoadoutLedger', 0);
   try {
     if (typeof structuredClone !== 'function') {
       fail('historical manifest ledger requires a native structured-clone trust boundary',
         'historicalManifestLoadoutLedger', 'structured_clone_unavailable');
     }
-    for (const discovered of discoveredObjects) structuredClone(discovered);
+
+    // A single root clone cheaply rejects every Proxy that remained reachable
+    // after descriptor inspection. Accessors and unsupported graph shapes
+    // have already been rejected without invoking user getters.
+    structuredClone(ledger);
+
+    // A nested Proxy may have unlinked itself during the first traversal, so
+    // compare retained references with the now-plain reachable graph and
+    // independently clone-check only detached references. This avoids an
+    // O(n²) clone of every subtree on a large but valid R439 history ledger.
+    const reachableAfterInspection = new WeakSet();
+    function markReachable(value) {
+      if (value === null || typeof value !== 'object' || reachableAfterInspection.has(value)) return;
+      reachableAfterInspection.add(value);
+      if (Array.isArray(value)) {
+        for (let index = 0; index < value.length; index += 1) {
+          markReachable(Object.getOwnPropertyDescriptor(value, String(index)).value);
+        }
+        return;
+      }
+      for (const key of Object.keys(value)) {
+        markReachable(Object.getOwnPropertyDescriptor(value, key).value);
+      }
+    }
+    markReachable(ledger);
+    for (const discovered of discoveredObjects) {
+      if (!reachableAfterInspection.has(discovered)) structuredClone(discovered);
+    }
   } catch (error) {
     if (error && error.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE') throw error;
     fail('historical manifest ledger must not contain Proxy-backed data',
