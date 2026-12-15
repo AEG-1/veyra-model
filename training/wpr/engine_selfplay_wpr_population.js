@@ -2252,6 +2252,13 @@
       const rows = developmentReceiptEntries.map((entry, index) => {
         const label = 'candidateContinuationDevelopmentReceiptEntries[' + index + ']';
         continuationExactFields(entry, ['receipt', 'expectedBindings'], label);
+        // Explicit synthetic provenance is a one-way rejection signal. It
+        // cannot admit anything, and keeps fixture-only receipts from needing
+        // a materialized match identity before their evidence class is rejected.
+        if (entry.receipt?.syntheticOnly === true) {
+          fail(label + ' is synthetic-only and cannot enter the R419 development receipt intake',
+            'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
+        }
         const sourceWorld = entry.expectedBindings?.sourceWorldIdentity;
         const materialization = sourceWorld?.scenarioMaterializationIdentity;
         if (!isRecord(materialization) || typeof materialization.matchId !== 'string'
