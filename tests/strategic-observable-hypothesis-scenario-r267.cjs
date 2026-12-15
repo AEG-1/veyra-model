@@ -2112,7 +2112,7 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     luckSamples: 0,
     multiWorldEvaluation: makeEvaluation(realWorldCells),
     stateWprEvaluation: misboundWprKnownness
-  }), /prediction knownness differs/,
+  }), /prediction state-world identity differs from the matching Strategic Move world/,
   'a WPR cell cannot reuse an opponent policy with a different world-knownness digest');
 
   const extraWprPolicy = makeStateWprEvaluation();
