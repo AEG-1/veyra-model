@@ -844,6 +844,20 @@ for (const [label, configure, expectedPath] of [
   assert.equal(counter.count, 0, 'me.skills index getter must not execute');
 }
 
+// Skill descriptor cost/readiness fields are own-data-only at the R244
+// ingestion boundary. Accessors are rejected without executing their getters;
+// the later Native consumer may then rely on the detached accepted snapshot.
+for (const field of ['cost', 'resource_cost', 'requires_full_resource', 'advanced_skill_id']) {
+  const payload = battlePayload();
+  const counter = { count: 0 };
+  const source = payload.me.skills[0];
+  const original = Object.getOwnPropertyDescriptor(source, field);
+  attachGetter(source, field, counter, original ? original.value : undefined);
+  assertRefused(payload, 'me.skills[0].' + field, 'accessor');
+  assert.equal(counter.count, 0,
+    'me.skills[0].' + field + ' getter must not execute during R244 normalization');
+}
+
 // Inherited top-level containers are not a fallback for an absent own JSON
 // field, and their accessors are inspected without evaluation.
 {
