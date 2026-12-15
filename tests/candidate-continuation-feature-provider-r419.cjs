@@ -399,6 +399,8 @@ assert.equal(incomingUnknownFeatures.recent_incoming_damage_known_fraction, 0);
 
 const missingPublic = structuredClone(observation);
 delete missingPublic.units[0].public.shield;
+delete missingPublic.units[0].public.effects;
+delete missingPublic.units[0].public.frostfireRemaining;
 const missingFeatures = bundle.featureProvider(missingPublic, contextFor(missingPublic));
 assert.equal(missingFeatures.self_shield_fraction, 0);
 assert.equal(missingFeatures.self_shield_known, 0);
