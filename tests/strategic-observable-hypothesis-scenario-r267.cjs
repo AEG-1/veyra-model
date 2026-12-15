@@ -653,7 +653,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   const unit=effects.makeCombatant({id:'ally-2',side:'ally',maxHP:10000,hp:10000,shield:0,resource:0,resourceMax:100,tokens:40,tokensMax:40});
   if(Object.hasOwn(targetState,'frostfireEffects')) unit.frostfireEffects=structuredClone(targetState.frostfireEffects);
   const first=effects.tickStartOfOwnerTurn(unit).find(event=>event.tag==='frostfire_tick');
-  if(!world.hypothesisTrace.length){assert.equal(first,undefined);continue;}
+  if(!Object.hasOwn(targetState,'frostfireEffects')){assert.equal(first,undefined);continue;}
   const rateText=world.hypothesisTrace[0].optionId.replace('historical-candidate-rate-','').replace('p','.');
   const total=Math.floor(damageInput*Number(rateText));
   assert.ok(first);
