@@ -271,6 +271,34 @@ assert.equal(r382BaselineDescriptor.createPolicy().selectAction(r382Input), 'can
   'the R376 control must keep its lowest-slot target when no role-specific candidate exists');
 assert.equal(r382FocusDescriptor.createPolicy().selectAction(r382Input), 'candidate:1',
   'R382 must prefer the currently stunned target even when another legal target has lower HP and slot');
+
+// The same policy instance must consume the current public status on every
+// decision. Forking a saved policy snapshot for another branch must not mutate
+// the first branch's rotation/target state.
+const r382StatefulPolicy = r382FocusDescriptor.createPolicy();
+const r382InitialSnapshot = r382StatefulPolicy.snapshotState();
+assert.equal(r382StatefulPolicy.selectAction(r382Input), 'candidate:1');
+const r382AfterFirstSnapshot = r382StatefulPolicy.snapshotState();
+const r382UpdatedStatusInput = makeR382Input({
+  targetRows: [
+    { id: 'r382-low', position: 1, hp: 25, maxHP: 100, stunTurns: 0 },
+    { id: 'r382-stunned', position: 2, hp: 100, maxHP: 100, stunTurns: 0 },
+    { id: 'r382-newly-stunned', position: 3, hp: 65, maxHP: 100, stunTurns: 3 }
+  ]
+});
+const r382ForkedPolicy = r382FocusDescriptor.createPolicy();
+r382ForkedPolicy.restoreState(r382AfterFirstSnapshot);
+assert.equal(r382ForkedPolicy.selectAction(r382UpdatedStatusInput), 'candidate:2',
+  'a forked R382 branch must prefer the newly stunned target from its current observation');
+assert.deepEqual(r382StatefulPolicy.snapshotState(), r382AfterFirstSnapshot,
+  'advancing a restored R382 branch must not mutate the source branch snapshot');
+r382StatefulPolicy.restoreState(r382AfterFirstSnapshot);
+assert.equal(r382StatefulPolicy.selectAction(r382Input), 'candidate:1',
+  'restoring the source branch must preserve its own target-selection state');
+r382StatefulPolicy.restoreState(r382InitialSnapshot);
+assert.equal(r382StatefulPolicy.selectAction(r382UpdatedStatusInput), 'candidate:2',
+  'restoring the initial state must still use the new decision-time status rather than a cached target');
+
 const r382NoLegalStunInput = makeR382Input({
   targetRows: [
     { id: 'r382-low', position: 1, hp: 25, maxHP: 100, stunTurns: 0 },
