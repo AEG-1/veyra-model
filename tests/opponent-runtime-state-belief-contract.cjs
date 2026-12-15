@@ -154,8 +154,9 @@ function makeActorSkillInventory() {
 }
 
 function makeBelief(source, options = {}) {
-  const { includeSkillInventory = true, ...beliefOptions } = options;
-  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const { includeSkillInventory = true, observationBatch: suppliedObservationBatch, ...beliefOptions } = options;
+  const batch = suppliedObservationBatch
+    || extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const currentViewerBinding = makeR244CurrentViewerBinding(source, { includeSkillInventory });
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
@@ -1097,7 +1098,8 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
     [9, 'revive', 'enemy-key-2', 'enemy', 'ally-key-1', 'ally'],
     [10, 'splash', 'ally-key-1', 'ally', 'enemy-key-1', 'enemy'],
     [11, 'npc_skill_damage', 'enemy-key-1', 'enemy', 'enemy-key-2', 'enemy'],
-    [12, 'support', 'unlisted-private-unit-key', 'enemy', 'ally-key-1', 'ally']
+    [12, 'support', 'unlisted-private-unit-key', 'enemy', 'ally-key-1', 'ally'],
+    [13, 'support', 'enemy-key-1', 'enemy', 'ally-key-1', 'ally']
   ];
   for (const [id, kind, actorKey, actorSide, targetKey, targetSide] of eventCases) {
     source.new_logs.push({
@@ -1120,10 +1122,18 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       }
     });
   }
-  source.last_log_id = 12;
+  source.last_log_id = 13;
 
   const baseline = makeBelief(payload({ skillInventory: [] }), { includeSkillInventory: false });
-  const belief = makeBelief(source, { includeSkillInventory: false });
+  const tamperedBatch = structuredClone(
+    extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 }));
+  const tamperedSupport = tamperedBatch.supportObservations.find(row => row.logId === 13);
+  assert.ok(tamperedSupport && tamperedSupport.actor);
+  tamperedSupport.actor.key = 'enemy-key-2';
+  const belief = makeBelief(source, {
+    includeSkillInventory: false,
+    observationBatch: tamperedBatch
+  });
   const ally = belief.controlledActor;
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
@@ -1177,6 +1187,9 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
     'other_log_participant_not_bound_to_same_response_roster');
   assert.equal(enemyOneByLog.has(12), false,
     'an unlisted actor must not be synthesized into the roster');
+  assert.ok([ally, enemyOne, enemyTwo].every(unit =>
+    unit.supportEventObservations.every(row => row.logId !== 13)),
+  'participant keys that disagree with detached source log details must reject the entire event');
 
   const exposed = JSON.stringify([
     ally.supportEventObservations,
