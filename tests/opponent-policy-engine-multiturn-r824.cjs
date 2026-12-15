@@ -1639,10 +1639,22 @@ const stressPolicies = Array.from({ length: 8 }, (_unused, index) =>
     }
   })
 );
+const stressRootProviderCalls = {
+  preflight: 0,
+  forcedRootSimulation: 0
+};
+const stressLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (context.phase === 'counterfactual_root_preflight') {
+    stressRootProviderCalls.preflight += 1;
+  } else if (context.phase === 'simulation' && context.ply === 0) {
+    stressRootProviderCalls.forcedRootSimulation += 1;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
 const stressResult = Ensemble.runOpponentPolicyEnsemble({
   worlds: stressWorlds,
   opponentPolicies: stressPolicies,
-  legalActionsProvider,
+  legalActionsProvider: stressLegalActionsProvider,
   verifiedRootLegalActions: hybridRootCandidates,
   verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
@@ -1704,11 +1716,18 @@ assert.equal(stressResult.diagnostics.performance.cellResultCache.hits, 0);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.misses, 256);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.stored, 256);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.entryCount, 256);
+assert.equal(stressRootProviderCalls.preflight, 256,
+  'each world-policy cell must retain one independently prepared root preflight');
+assert.equal(stressRootProviderCalls.forcedRootSimulation, 0,
+  'an exact prepared-root state must reuse its prevalidated candidate set in every forced branch');
+const reusedForcedRootProviderCalls = stressWorkload.completedCellCount * stressWorkload.candidateCount;
+assert.equal(reusedForcedRootProviderCalls, 768,
+  'the 256-cell × 3-candidate stress grid should avoid one redundant root provider/validator call per branch');
 
 const warmStressResult = Ensemble.runOpponentPolicyEnsemble({
   worlds: stressWorlds,
   opponentPolicies: stressPolicies,
-  legalActionsProvider,
+  legalActionsProvider: stressLegalActionsProvider,
   verifiedRootLegalActions: hybridRootCandidates,
   verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
@@ -1764,6 +1783,11 @@ process.stdout.write(
     latencyMs: stressPerformance.latencyMs,
     throughput: stressPerformance.throughput,
     resources: stressPerformance.resources,
+    rootActionProviderCalls: {
+      preflight: stressRootProviderCalls.preflight,
+      forcedRootSimulation: stressRootProviderCalls.forcedRootSimulation,
+      avoidedForcedRootSimulationCalls: reusedForcedRootProviderCalls
+    },
     warmCache: {
       ...warmStressCache,
       latencyMs: warmStressPerformance.latencyMs,
