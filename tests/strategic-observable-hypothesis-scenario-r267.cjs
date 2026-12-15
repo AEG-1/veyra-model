@@ -956,6 +956,46 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     assert.equal(getterCalls, 0, 'nested Burn status provenance accessor must never execute');
   }
 
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let prototypeLookupCount = 0;
+    let protectedGetCalls = 0;
+    function freshPrototype() {
+      return new Proxy({}, {
+        getPrototypeOf() {
+          prototypeLookupCount += 1;
+          return freshPrototype();
+        }
+      });
+    }
+    const hostileUnit = new Proxy(target, {
+      getPrototypeOf() {
+        prototypeLookupCount += 1;
+        return freshPrototype();
+      },
+      get(object, property, receiver) {
+        if (['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending', 'sourceFieldStates'].includes(property)) {
+          protectedGetCalls += 1;
+          throw new Error('Burn provenance [[Get]] must not execute');
+        }
+        return Reflect.get(object, property, receiver);
+      }
+    });
+    probe.initialState[probe.initialState.indexOf(target)] = hostileUnit;
+    const before = JSON.stringify(probe);
+    assert.throws(
+      () => buildBurnProvenanceProbe(probe, 'unbounded-fresh-prototype-proxy'),
+      /cyclic or excessively deep inherited Burn provenance for burnTurns/
+    );
+    assert.equal(prototypeLookupCount, 65,
+      'the inherited provenance walk must stop at its 64-prototype bound');
+    assert.equal(protectedGetCalls, 0,
+      'unbounded prototype rejection must not fall back to property [[Get]]');
+    assert.equal(JSON.stringify(probe), before,
+      'hostile prototype inspection must not mutate the caller baseline');
+  }
+
   const maximumBurnSet = buildHypothesisCompletionSetR267({
     hypothesisSetId: 'r267-burn-maximum-safe-integer-contract',
     baselineScenario: baseline,
