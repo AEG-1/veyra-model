@@ -241,7 +241,31 @@ function validateTargetShieldDamageState(actor, target, phase) {
   }
 }
 
-function validateOwnerStartLedgers(actor) {
+function validateWitchHuntOwnerFlag(actor) {
+  // Capture only the own Boolean after the independent Runebound residual
+  // guard and before the shield-overlap phase checks that consume it.
+  let descriptor;
+  let failure = null;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(actor, 'witchHuntEnabled');
+  } catch (_reflectionError) {
+    failure = 'reflection_failure';
+  }
+  if (failure == null) {
+    if (!descriptor) failure = 'missing_own_data';
+    else if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) failure = 'accessor';
+    else if (typeof descriptor.value !== 'boolean') failure = 'invalid_value';
+  }
+  if (failure != null) {
+    fail('NATIVE_TURN_STATUS_STATE_INVALID',
+      String(actor.id) + '.witchHuntEnabled must be an own data boolean', {
+        actorId: String(actor.id), field: 'witchHuntEnabled', reason: failure
+      });
+  }
+  return descriptor.value;
+}
+
+function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined) {
   const pending = [];
 
   if (!Array.isArray(actor.meteorQueue)) {
@@ -312,12 +336,8 @@ function validateOwnerStartLedgers(actor) {
       });
   }
 
-  if (typeof actor.witchHuntEnabled !== 'boolean') {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.witchHuntEnabled must be explicitly boolean`, {
-      actorId: String(actor.id), field: 'witchHuntEnabled', value: actor.witchHuntEnabled
-    });
-  }
-  const hasWitchHunt = actor.witchHuntEnabled;
+  const hasWitchHunt = typeof hasWitchHuntAtStart === 'boolean'
+    ? hasWitchHuntAtStart : validateWitchHuntOwnerFlag(actor);
 
   if (!Array.isArray(actor.blackSkyRainQueue)) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.blackSkyRainQueue must be an explicit array`, {
@@ -1622,6 +1642,7 @@ function createNativeTurnLifecycle({
           expiryClock: runeboundLayerAtStart.expiryClock
         });
     }
+    const hasWitchHuntAtStart = validateWitchHuntOwnerFlag(actor);
     const radiantGuardAtStart = effects.validateRadiantGuardShieldLayerState(actor, { allowAbsent: false });
     const supportBundleAtStart = effects.validateRadiantGuardSacredOathBundleState(actor, { allowAbsent: false });
     if (supportBundleAtStart && supportBundleAtStart.remaining > 0) {
@@ -1651,7 +1672,7 @@ function createNativeTurnLifecycle({
         ...(actor.blackSkyRainQueue || []).some(effect => effect && effect.turnsRemaining > 0) ? ['black_sky_rain'] : [],
         ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
-        ...(actor.witchHuntEnabled === true ? ['witch_hunt'] : []),
+        ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(actor.reviveShieldAmount > 0 || actor.reviveShieldTurns > 0 ? ['revive_shield'] : [])
       ];
       if (pendingCompositeBoundaryPhases.length) {
@@ -1694,7 +1715,7 @@ function createNativeTurnLifecycle({
         ...((actor.blackSkyRainQueue || []).length > 0 ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
-        ...(actor.witchHuntEnabled === true ? ['witch_hunt'] : []),
+        ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
       // Research.279: 52 strict isolated self-Sacred-Oath timelines support
@@ -1747,9 +1768,8 @@ function createNativeTurnLifecycle({
     const {
       hasChaosRecovery: hasChaosRecoveryAtStart,
       hasChaosEruption: hasChaosEruptionAtStart,
-      hasWitchHunt: hasWitchHuntAtStart,
       hasBlackSkyRain: hasBlackSkyRainAtStart
-    } = validateOwnerStartLedgers(actor);
+    } = validateOwnerStartLedgers(actor, hasWitchHuntAtStart);
     validateMeteorResolutionInput(actor, roster);
     const hasMeteorAtStart = actor.meteorQueue.length > 0;
     if (radiantGuardAtStart && radiantGuardAtStart.remaining > 0) {
