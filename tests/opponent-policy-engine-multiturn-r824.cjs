@@ -1889,6 +1889,52 @@ assert.ok(Number.isFinite(warmStressPerformance.latencyMs.total)
   && warmStressPerformance.latencyMs.total >= 0);
 assert.ok(Number.isFinite(warmStressPerformance.resources.rssDeltaBytes));
 
+// Same-host default-off cold control. This deliberately runs after the
+// opt-in cold grid and warm replay, so report the order and do not treat the
+// comparison as a production SLA or a balanced benchmark suite.
+const defaultOffRootProviderCalls = {
+  preflight: 0,
+  forcedRootSimulation: 0
+};
+const defaultOffLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (context.phase === 'counterfactual_root_preflight') {
+    defaultOffRootProviderCalls.preflight += 1;
+  } else if (context.phase === 'simulation' && context.ply === 0) {
+    defaultOffRootProviderCalls.forcedRootSimulation += 1;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const defaultOffStressResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider: defaultOffLegalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 256,
+  maxTotalBranches: 10000,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 256,
+  cellResultCacheMaxBytes: 67108864
+});
+const defaultOffStressPerformance = defaultOffStressResult.diagnostics.performance;
+assert.equal(defaultOffStressResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, false);
+assert.equal(defaultOffStressResult.diagnostics.performance.workload.completedCellCount, 256);
+assert.equal(defaultOffStressResult.evaluation.worldCells.length, 256);
+assert.equal(defaultOffStressResult.evaluation.continuationReceiptCoverage.issuedReceiptCount
+  + defaultOffStressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 768);
+assert.equal(defaultOffStressResult.diagnostics.performance.cellResultCache.misses, 256);
+assert.equal(defaultOffStressResult.diagnostics.performance.cellResultCache.stored, 256);
+assert.equal(defaultOffRootProviderCalls.preflight, 256);
+assert.equal(defaultOffRootProviderCalls.forcedRootSimulation, 768,
+  'the full default-off control must preserve one branch-local root provider/validator call per candidate');
+
 process.stdout.write(
   'R824 synthetic 5v5 stress profile (capacity evidence only): '
   + JSON.stringify({
@@ -1923,6 +1969,21 @@ process.stdout.write(
       resources: warmStressPerformance.resources,
       speedupRatio: warmStressPerformance.latencyMs.total > 0
         ? stressPerformance.latencyMs.total / warmStressPerformance.latencyMs.total : null
+    },
+    sameHostDefaultOffColdControl: {
+      measurementOrder: 'after_opt_in_cold_and_warm_replay',
+      latencyMs: defaultOffStressPerformance.latencyMs,
+      throughput: defaultOffStressPerformance.throughput,
+      resources: defaultOffStressPerformance.resources,
+      rootActionProviderCalls: defaultOffRootProviderCalls,
+      cellResultCache: defaultOffStressResult.diagnostics.performance.cellResultCache
+    },
+    sameHostColdComparison: {
+      optimizedVsDefaultOffElapsedRatio: stressPerformance.latencyMs.total
+        / defaultOffStressPerformance.latencyMs.total,
+      optimizedVsDefaultOffThroughputRatio: stressPerformance.throughput.cellsPerSecond
+        / defaultOffStressPerformance.throughput.cellsPerSecond,
+      comparisonLimit: 'synthetic_single_host_sequential_control; not a balanced production benchmark'
     },
     simulatorIdentity: stressResult.diagnostics.simulatorIdentity,
     rolloutConfigurationSha256: stressResult.diagnostics.rolloutConfigurationSha256,
