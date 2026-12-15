@@ -2584,8 +2584,23 @@
           fail('R419 development row ' + index + ' must be a plain record',
             'WPR_CONTINUATION_ROW_INVALID');
         }
-        return sha(row.sourceMatchClusterId,
+        // Verify the immutable row's source-match digest/cluster pairing before
+        // any terminal outcome, continuation observation or feature field is
+        // touched. This prevents a held-out row from being relabelled into a
+        // development role by changing only its cluster metadata.
+        const sourceMatchIdSha256 = sha(row.sourceMatchIdSha256,
+          'R419 development row ' + index + '.sourceMatchIdSha256');
+        const sourceMatchClusterId = sha(row.sourceMatchClusterId,
           'R419 development row ' + index + '.sourceMatchClusterId');
+        const expectedClusterId = canonicalSha({
+          schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
+          sourceMatchIdSha256
+        });
+        if (sourceMatchClusterId !== expectedClusterId) {
+          fail('R419 development row ' + index + ' source-match digest does not match its cluster assignment',
+            'WPR_CONTINUATION_SPLIT_CLUSTER_MISMATCH');
+        }
+        return sourceMatchClusterId;
       }));
       if (!sameArray(observedDevelopmentClusters, expectedDevelopmentClusters)) {
         fail('R419 development rows must cover exactly the training, model-selection and calibration clusters; final-test rows are not accepted',
