@@ -3202,6 +3202,21 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
   }
+  // Reject absent, accessor-backed or non-primitive recipient identities before
+  // any layer validator or inspectShieldLedger() can format unit.id. The latter
+  // is a shared diagnostic projection and stringifies valid IDs.
+  let identityDescriptor;
+  try {
+    identityDescriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+  } catch (_reflectionError) {
+    shieldLedgerInputFailure(unit, 'id', 'reflection_failure');
+  }
+  if (!identityDescriptor
+      || !Object.prototype.hasOwnProperty.call(identityDescriptor, 'value')) {
+    shieldGrantIdentityFailure('id');
+  }
+  normalizeShieldGrantIdentity(identityDescriptor.value, 'id');
+
   const snapshot = Object.create(null);
   const ledgerFields = [
     'oathShieldLayer',
