@@ -8074,7 +8074,7 @@ async function main() {
     const payload = structuredClone(fixture.payload);
     assert.deepEqual(payload.me.skills.map(skill => skill.name), ['Revive', 'Slash']);
     const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
-    await assert.doesNotReject(() => actionTransport.runGameClientEngineTurn({
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
       payload,
       pageUserId: 'u-1',
       myBattleSide: 'ally',
@@ -8104,10 +8104,11 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }));
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+    'the immutable inventory is retained, but the provider still fails closed when it emits no evidenced legal candidates');
     assert.deepEqual(counters, {
-      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 1, submit: 0
-    }, 'whole inventory evaluation remains bound to pre-callback data and shadow-only');
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'the inventory boundary is exercised without scoring or submitting an empty legal-action set');
   }
 
   // Callback Proxy canaries cover the root skills array, a member and a nested
