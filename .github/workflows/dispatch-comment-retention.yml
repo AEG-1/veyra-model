@@ -29,6 +29,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_API_URL: ${{ github.api_url }}
           VEYRA_COMMENT_RETENTION: apply
-          VEYRA_COMMENT_RETENTION_KEEP_LATEST: '12'
-          VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR: '3'
+          VEYRA_COMMENT_RETENTION_KEEP_LATEST: '6'
+          VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR: '2'
         run: node scripts/cleanup-dispatch-comments.js
