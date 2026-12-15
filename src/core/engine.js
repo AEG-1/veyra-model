@@ -192,6 +192,51 @@ function collectProcResolutionUncertainty(procResults) {
   return uncertainty;
 }
 
+const STATUS_PROC_MAX_PROTOTYPE_DEPTH = 64;
+
+// Determine whether any relevant proc fields are inherited using bounded
+// prototype descriptor inspection. Never use the `in` operator: a Proxy
+// has trap is caller-controlled code and can run before no-sampling dispatch.
+function inspectStatusProcPrototype(proc, index, fields) {
+  const reject = (field, detail) => {
+    const error = new TypeError('procConfig[' + index + '] prototype ' + detail);
+    error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+    error.index = index;
+    if (field != null) error.field = field;
+    throw error;
+  };
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(proc);
+  } catch (_reflectionError) {
+    reject('prototype', 'must be inspectable');
+  }
+  const firstPrototype = prototype;
+  const visited = new Set([proc]);
+  const inheritedFields = new Set();
+  for (let depth = 0; prototype !== null; depth += 1) {
+    if (depth >= STATUS_PROC_MAX_PROTOTYPE_DEPTH || visited.has(prototype)) {
+      reject('prototype', 'chain must be finite and acyclic');
+    }
+    visited.add(prototype);
+    for (const field of fields) {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        reject(field, 'descriptor must be inspectable');
+      }
+      if (descriptor) inheritedFields.add(field);
+    }
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      reject('prototype', 'chain must be inspectable');
+    }
+  }
+  return { firstPrototype, inheritedFields };
+}
+
 function snapshotStatusProcConfig(procConfig) {
   if (Array.isArray(procConfig) && STATUS_PROC_CONFIG_SNAPSHOTS.has(procConfig)) return procConfig;
   if (!Array.isArray(procConfig) || Object.getPrototypeOf(procConfig) !== Array.prototype) {
@@ -222,18 +267,29 @@ function snapshotStatusProcConfig(procConfig) {
       snapshots.push(proc);
       continue;
     }
-    // Read the effect discriminator through its descriptor so even selecting
-    // the payload schema cannot execute caller-provided code.
-    const effectDescriptor = Object.getOwnPropertyDescriptor(proc, 'effect');
+    // Capture each relevant own descriptor once. Reflection exceptions are
+    // normalized before classification, and no caller-owned getter/value read
+    // is needed to select the payload contract.
+    const ownDescriptors = new Map();
+    const readOwnDescriptor = field => {
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(proc, field);
+      } catch (_reflectionError) {
+        const error = new TypeError('procConfig[' + index + '].' + field
+          + ' must have an inspectable own data property');
+        error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+        error.index = index;
+        error.field = field;
+        throw error;
+      }
+      ownDescriptors.set(field, descriptor);
+      return descriptor;
+    };
+    for (const field of STATUS_PROC_HEADER_FIELDS) readOwnDescriptor(field);
+    const effectDescriptor = ownDescriptors.get('effect');
     if (effectDescriptor && !Object.prototype.hasOwnProperty.call(effectDescriptor, 'value')) {
       const error = new TypeError('procConfig[' + index + '].effect must be an own data property');
-      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
-      error.index = index;
-      error.field = 'effect';
-      throw error;
-    }
-    if (!effectDescriptor && 'effect' in proc) {
-      const error = new TypeError('procConfig[' + index + '].effect must not be inherited');
       error.code = 'STRATEGY_PROC_CONFIG_INVALID';
       error.index = index;
       error.field = 'effect';
@@ -250,7 +306,26 @@ function snapshotStatusProcConfig(procConfig) {
       error.field = 'effect';
       throw error;
     }
-    const prototype = Object.getPrototypeOf(proc);
+
+    const payloadFields = typeof effect === 'string'
+      && Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
+      ? STATUS_PROC_PAYLOAD_FIELDS[effect] : [];
+    for (const field of payloadFields) {
+      if (!ownDescriptors.has(field)) readOwnDescriptor(field);
+    }
+    const fields = [...STATUS_PROC_HEADER_FIELDS, ...payloadFields];
+    // Inspect one bounded prototype snapshot for all relevant fields. Reusing
+    // this result prevents repeated Proxy getPrototypeOf/descriptor traps from
+    // presenting inconsistent inheritance between the discriminator/payload.
+    const prototypeInfo = inspectStatusProcPrototype(proc, index, fields);
+    if (!effectDescriptor && prototypeInfo.inheritedFields.has('effect')) {
+      const error = new TypeError('procConfig[' + index + '].effect must not be inherited');
+      error.code = 'STRATEGY_PROC_CONFIG_INVALID';
+      error.index = index;
+      error.field = 'effect';
+      throw error;
+    }
+    const prototype = prototypeInfo.firstPrototype;
     // Mana Shield historically treats inherited/accessor amount operands as
     // unresolved observations instead of rejecting the whole exchange. Keep
     // that established status disposition while still snapshotting its own
@@ -263,20 +338,16 @@ function snapshotStatusProcConfig(procConfig) {
       throw error;
     }
 
-    const payloadFields = typeof effect === 'string'
-      && Object.prototype.hasOwnProperty.call(STATUS_PROC_PAYLOAD_FIELDS, effect)
-      ? STATUS_PROC_PAYLOAD_FIELDS[effect] : [];
-    const fields = [...STATUS_PROC_HEADER_FIELDS, ...payloadFields];
     const snapshot = Object.create(null);
     const invalidStunFields = [];
     for (const field of fields) {
-      const descriptor = Object.getOwnPropertyDescriptor(proc, field);
+      const descriptor = ownDescriptors.get(field) ?? null;
       const manaShieldOperand = effect === 'mana_shield'
         && STATUS_PROC_PAYLOAD_FIELDS.mana_shield.includes(field);
       const stunOperand = effect === 'stun'
         && STATUS_PROC_PAYLOAD_FIELDS.stun.includes(field);
       if (!descriptor) {
-        if (field in proc) {
+        if (prototypeInfo.inheritedFields.has(field)) {
           if (stunOperand) {
             // Preserve the dedicated Stun/Oathshield validation code and
             // field ordering without retaining or reading inherited values.
