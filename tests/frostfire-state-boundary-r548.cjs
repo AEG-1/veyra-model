@@ -219,8 +219,12 @@ Object.defineProperty(accessorManaShield,'flatBonus',{enumerable:true,get(){mana
 const accessorManaExchange=makeStatusProcExchange();
 const accessorManaResult=accessorManaExchange.run([accessorManaShield]);
 assert.equal(manaGetterCalls,0,'Mana Shield helper inputs must be snapshotted without getter execution');
-assert.equal(accessorManaResult.procs[0].applied.status,'unknown_shield_flat_bonus',
-  'an accessor-backed flatBonus retains the existing unknown-input disposition');
+assert.equal(accessorManaResult.procs[0].triggered,null,
+  'a caller chance cannot replace the missing actor trigger profile');
+assert.equal(accessorManaResult.procs[0].reason,'actor_trigger_profile_required_no_sample');
+assert.equal(accessorManaResult.procs[0].recipientId,null);
+assert.equal(accessorManaResult.procs[0].applied.status,'trigger_eligibility_unknown_no_sample',
+  'the unresolved trigger now precedes any post-trigger amount-input disposition');
 assert.equal(accessorManaExchange.defender.shield,0);
 
 const elementAccessorExchange=makeStatusProcExchange();

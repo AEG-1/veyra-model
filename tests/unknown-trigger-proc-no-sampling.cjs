@@ -55,6 +55,13 @@ const unknownTriggerCases = [
     reason: 'trigger_eligibility_unknown'
   },
   {
+    name: 'Mana Shield actor trigger profile required',
+    effect: 'mana_shield',
+    chance: 1,
+    reason: 'actor_trigger_profile_required_no_sample',
+    payload: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 }
+  },
+  {
     name: 'Cleric Passive',
     effect: 'cleric_passive',
     chance: 1,
@@ -222,7 +229,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
     'inherited Mana Shield flatBonus remains unresolved and must not mutate combatants');
   const row = actual.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row);
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  }, 'the missing actor trigger profile takes precedence over amount-field validation');
 }
 
 // The same inherited optional payload remains unresolved through deterministic
@@ -245,8 +261,16 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(actual.draws, 0);
   const row = actual.preview.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row, 'deterministic preview must retain the Mana Shield proc result');
-  assert.equal(row.applied.status, 'unknown_shield_flat_bonus',
-    'inherited Mana Shield flatBonus must remain unresolved in deterministic preview');
+  assert.equal(row.status, 'unknown_probability');
+  assert.equal(row.triggered, null);
+  assert.equal(row.reason, 'actor_trigger_profile_required_no_sample');
+  assert.equal(row.recipientId, null);
+  assert.equal(Object.hasOwn(row, 'probability'), false);
+  assert.deepEqual(row.applied, {
+    status: 'trigger_eligibility_unknown_no_sample',
+    reason: 'actor_trigger_profile_required_no_sample',
+    sampled: false
+  }, 'the missing actor trigger profile takes precedence in deterministic preview');
 }
 
 // Proxy-wrapped arrays still satisfy Array.isArray. The proc snapshot must
@@ -639,7 +663,7 @@ function runDirect(procConfig, eventKey, prepare = null) {
 }
 
 // The actual Engine entry point must not call RandomStream.next for any of the
-// four unknown/estimate-only effects, even when an arbitrary numeric chance is
+// unknown/estimate-only/profile-required effects, even when a numeric chance is
 // supplied. Their trigger, amount and recipient all remain unresolved.
 for (const row of unknownTriggerCases) {
   const baseline = runDirect([], 'no-sample:' + row.effect);
@@ -654,7 +678,8 @@ for (const row of unknownTriggerCases) {
     actual = runDirect([{
       name: row.name,
       effect: row.effect,
-      chance: row.chance
+      chance: row.chance,
+      ...(row.payload || {})
     }], 'no-sample:' + row.effect);
   } finally {
     RuntimeRandomStream.prototype.next = originalNext;
@@ -954,7 +979,8 @@ for (const row of knownNoApplicationCases) {
       procConfig: unknownTriggerCases.map(row => ({
         name: row.name,
         effect: row.effect,
-        chance: row.chance
+        chance: row.chance,
+        ...(row.payload || {})
       })),
       riderOutcomes: {}
     };
