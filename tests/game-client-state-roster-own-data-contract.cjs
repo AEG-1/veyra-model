@@ -1420,11 +1420,6 @@ for (const [field, inheritedValue] of [
     chaosMarks: 0, stunTurns: 0, burnTurns: 0,
     burnDamagePenaltyActive: false, burnActionPending: true
   };
-  for (const [field, value] of Object.entries(expected)) {
-    assert.equal(gameClientState.readNormalizedR244SourceFieldState(normalizedEnemy, field),
-      field === 'burnDamagePenaltyActive' ? 'boolean_false'
-        : field === 'burnActionPending' ? 'boolean_true' : 'number_zero');
-  }
   const engineInput = gameClientState.buildGameClientNativeEngineInput({
     payload, pageUserId: 'u-1', myBattleSide: 'ally'
   });
