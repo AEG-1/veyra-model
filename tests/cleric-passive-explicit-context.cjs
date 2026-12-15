@@ -125,6 +125,25 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
  assert.equal(getTrapCalls, 0);
 }
 
+// A revoked Proxy causes Array.isArray() itself to throw. Normalize that
+// reflection failure to the same typed context error before touching the
+// recipient, rather than leaking a native TypeError.
+{
+ const defender = makeCombatant('passive-revoked-proxy-options', 'ally', 'Cleric');
+ const before = structuredClone(defender);
+ const revoked = Proxy.revocable({}, {});
+ revoked.revoke();
+ expectContextError(
+  defender,
+  attacker,
+  revoked.proxy,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+  null
+ );
+ assert.deepEqual(defender, before,
+  'revoked Proxy options must fail before any Cleric recipient mutation');
+}
+
 // Reflection failures on the options Proxy and on a nested prototype Proxy
 // are normalized as input errors and leave the recipient untouched.
 {

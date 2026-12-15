@@ -2583,7 +2583,14 @@ function clericPassive(defender, attacker, options) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INCOMPLETE',
       'Cleric Passive requires explicit mirror and incomingDamage context');
   }
-  if (typeof options !== 'object' || Array.isArray(options)) {
+  let optionsAreArray;
+  try {
+    optionsAreArray = Array.isArray(options);
+  } catch (_reflectionError) {
+    failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
+      'Cleric Passive context must be an inspectable object with own mirror and incomingDamage values');
+  }
+  if (typeof options !== 'object' || optionsAreArray) {
     failContext('STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID',
       'Cleric Passive context must be an object with own mirror and incomingDamage values');
   }
