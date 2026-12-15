@@ -525,13 +525,15 @@ function conditionalOutcomeRosterScope(roster, actor) {
   const ids = [];
   const sideCounts = new Map();
   let actorRows = 0;
+  if (typeof actor.id !== 'string' || !actor.id.trim()
+      || typeof actor.side !== 'string' || !actor.side.trim()) return null;
   for (const unit of roster) {
     if (!unit || typeof unit !== 'object' || Array.isArray(unit)
         || typeof unit.id !== 'string' || !unit.id.trim()
         || typeof unit.side !== 'string' || !unit.side.trim()) return null;
     ids.push(unit.id);
     sideCounts.set(unit.side, (sideCounts.get(unit.side) || 0) + 1);
-    if (unit === actor) actorRows += 1;
+    if (unit.id === actor.id && unit.side === actor.side) actorRows += 1;
   }
   if (new Set(ids).size !== ids.length || actorRows !== 1
       || !ids.includes(String(actor.id)) || !sideCounts.has(String(actor.side))) return null;
