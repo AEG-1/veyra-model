@@ -926,20 +926,20 @@ function normalizeActorSupportEventObservations({
     const rawActorRead = ownField(rawDetailsRead.value, 'actor');
     const rawTargetRead = ownField(rawDetailsRead.value, 'target');
     const rawActor = rawActorRead.present && rawActorRead.status === 'present'
-      && isRecord(rawActorRead.value) ? rawActorRead.value : null;
+      ? rawActorRead.value : null;
     const rawTarget = rawTargetRead.present && rawTargetRead.status === 'present'
-      && isRecord(rawTargetRead.value) ? rawTargetRead.value : null;
+      ? rawTargetRead.value : null;
 
     // This consumer deliberately ignores formula, skill, display text and
     // rawDetailsSnapshot after verifying the projected participant identity.
     const actorRead = ownField(row, 'actor');
     const targetRead = ownField(row, 'target');
     if (!actorRead.present || actorRead.status !== 'present'
-        || !targetRead.present || targetRead.status !== 'present') continue;
+        || !targetRead.present || targetRead.status !== 'present'
+        || !eventParticipantMatchesRawDetails(actorRead.value, rawActor)
+        || !eventParticipantMatchesRawDetails(targetRead.value, rawTarget)) continue;
     const actor = isRecord(actorRead.value) ? actorRead.value : null;
     const target = isRecord(targetRead.value) ? targetRead.value : null;
-    if (!eventParticipantMatchesRawDetails(actor, rawActor)
-        || !eventParticipantMatchesRawDetails(target, rawTarget)) continue;
     const participants = [
       { role: 'actor', source: actor, other: target },
       { role: 'target', source: target, other: actor }
