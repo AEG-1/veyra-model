@@ -188,7 +188,8 @@ function testBootstrapFailureVisibility() {
   function exercise({
     expectedCode, kernel = {}, hostFactory, panelMount,
     schedulersAvailable = true, abortControllerAvailable = true, abortControllerAccessor = false,
-    fetchAvailable = true, fetchAccessor = false, clockAvailable = true
+    fetchAvailable = true, fetchAccessor = false, clockAvailable = true,
+    reflectApplyAvailable = true, reflectApplyAccessor = false
   }) {
     const body = new Element('body');
     const doc = { body, createElement: tag => new Element(tag) };
@@ -196,11 +197,13 @@ function testBootstrapFailureVisibility() {
     let stopCalls = 0;
     let abortControllerGetterCalls = 0;
     let fetchGetterCalls = 0;
+    let reflectApplyGetterCalls = 0;
     const sandbox = {
       document: doc,
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL,
       URLSearchParams,
+      Reflect: { apply: Reflect.apply },
       Date,
       AbortController: TestAbortController,
       performance: { now: () => 1000 },
@@ -210,6 +213,16 @@ function testBootstrapFailureVisibility() {
       clearInterval: () => {},
       fetch: () => { requests += 1; throw new Error('unexpected bootstrap network request'); }
     };
+    if (!reflectApplyAvailable) sandbox.Reflect = {};
+    if (reflectApplyAccessor) {
+      Object.defineProperty(sandbox.Reflect, 'apply', {
+        configurable: true,
+        get() {
+          reflectApplyGetterCalls += 1;
+          throw new Error('Reflect.apply accessor must not execute during bootstrap');
+        }
+      });
+    }
     if (!abortControllerAvailable) delete sandbox.AbortController;
     if (!fetchAvailable) delete sandbox.fetch;
     if (fetchAccessor) {
@@ -277,7 +290,7 @@ function testBootstrapFailureVisibility() {
     assert.equal(installed.destroy(), false, 'fallback teardown is idempotent');
     assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
       'fallback teardown releases the duplicate-install guard');
-    return { stopCalls, abortControllerGetterCalls, fetchGetterCalls };
+    return { stopCalls, abortControllerGetterCalls, fetchGetterCalls, reflectApplyGetterCalls };
   }
 
   exercise({
@@ -292,6 +305,16 @@ function testBootstrapFailureVisibility() {
     expectedCode: 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE',
     fetchAvailable: false
   });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE',
+    reflectApplyAvailable: false
+  });
+  const reflectApplyAccessorFailure = exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE',
+    reflectApplyAccessor: true
+  });
+  assert.equal(reflectApplyAccessorFailure.reflectApplyGetterCalls, 0,
+    'the Reflect.apply accessor is rejected from its descriptor without invoking the getter');
   const fetchAccessorFailure = exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE',
     fetchAccessor: true

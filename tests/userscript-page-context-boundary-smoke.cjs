@@ -725,12 +725,24 @@ function exerciseDestroyBeforePagehideRemovesListener() {
   assert.equal(typeof pagehide?.callback, 'function');
   const retainedCallback = pagehide.callback;
 
+  let reflectApplyGetterCalls = 0;
+  const reflectApi = vm.runInContext('Reflect', context);
+  Object.defineProperty(reflectApi, 'apply', {
+    configurable: true,
+    get() {
+      reflectApplyGetterCalls += 1;
+      throw new Error('late Reflect.apply accessor must remain untouched');
+    }
+  });
+
   client.startShadow({ pageUserId: 'test-user', myBattleSide: 'ally' });
   assert.equal(startCalls, 1);
   assert.equal(running, true);
   assert.equal(installed.destroy(), true);
   assert.equal(listeners.has('pagehide'), false,
     'destroy removes a still-registered pagehide listener before the event');
+  assert.equal(reflectApplyGetterCalls, 0,
+    'listener teardown uses the captured Reflect.apply even after page mutation');
   assert.equal(stopCalls, 1);
   assert.equal(running, false);
   assert.equal(panelDestroyCalls, 1);

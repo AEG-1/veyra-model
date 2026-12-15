@@ -52,20 +52,29 @@
     return { status: 'missing' };
   }
 
+  // Reflect.apply is itself page-global mutable state. Capture its data
+  // descriptor before constructing wrappers so later page replacement cannot
+  // alter receiver binding or teardown. A missing/accessor-backed method is a
+  // bootstrap failure, not a deferred exception.
+  const reflectSnapshot = readDataProperty(root, 'Reflect');
+  const reflectApplySnapshot = reflectSnapshot.status === 'valid'
+    ? readDataProperty(reflectSnapshot.value, 'apply') : { status: 'invalid' };
+  const reflectApplyImpl = reflectApplySnapshot.status === 'valid'
+    && typeof reflectApplySnapshot.value === 'function'
+    ? reflectApplySnapshot.value : null;
+
   function captureGlobalFunction(name) {
     const snapshot = readDataProperty(root, name);
     if (snapshot.status !== 'valid' || typeof snapshot.value !== 'function') return null;
     const method = snapshot.value;
-    // Window methods require the Window receiver even when passed into modules
-    // that call an injected function without a receiver.
-    return (...args) => Reflect.apply(method, root, args);
+    return (...args) => reflectApplyImpl(method, root, args);
   }
 
   function captureObjectMethod(target, name) {
     const snapshot = readDataProperty(target, name);
     if (snapshot.status !== 'valid' || typeof snapshot.value !== 'function') return null;
     const method = snapshot.value;
-    return (...args) => Reflect.apply(method, target, args);
+    return (...args) => reflectApplyImpl(method, target, args);
   }
 
   if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
@@ -160,8 +169,9 @@
     // Never defer URL resolution to a page-controlled getter after install.
     : typeof URLCtor !== 'function' || typeof URLSearchParamsCtor !== 'function'
       ? 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE'
-      : !fetchImpl ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
-        : typeof AbortControllerImpl !== 'function'
+      : !reflectApplyImpl ? 'VEYRA_BOOTSTRAP_REFLECT_APPLY_UNAVAILABLE'
+        : !fetchImpl ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
+          : typeof AbortControllerImpl !== 'function'
           ? 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE'
           : !setTimeoutImpl || !clearTimeoutImpl || !setIntervalImpl || !clearIntervalImpl
             ? 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE'
@@ -354,17 +364,9 @@
   // page-overridable [[Get]] on the shared Window object. A page-defined
   // accessor simply disables this optional lifecycle hook without running it.
   const readPageLifecycleMethod = name => {
-    let current = root;
-    while (current) {
-      let descriptor;
-      try { descriptor = Object.getOwnPropertyDescriptor(current, name); } catch (_) { return null; }
-      if (descriptor) {
-        return Object.prototype.hasOwnProperty.call(descriptor, 'value')
-          && typeof descriptor.value === 'function' ? descriptor.value : null;
-      }
-      try { current = Object.getPrototypeOf(current); } catch (_) { return null; }
-    }
-    return null;
+    const snapshot = readDataProperty(root, name);
+    return snapshot.status === 'valid' && typeof snapshot.value === 'function'
+      ? snapshot.value : null;
   };
   try {
     const addPageLifecycleListener = readPageLifecycleMethod('addEventListener');
@@ -374,7 +376,7 @@
         if (destroyed) return;
         try { host.stop(); } catch (_) { /* page teardown must not leak host errors */ }
       };
-      Reflect.apply(addPageLifecycleListener, root, ['pagehide', pageHideListener, { once: true }]);
+      reflectApplyImpl(addPageLifecycleListener, root, ['pagehide', pageHideListener, { once: true }]);
     }
   } catch (_) {
     pageHideListener = null;
@@ -387,7 +389,7 @@
     // released even if Stop or a page-controlled lifecycle hook fails.
     try { host.stop(); } catch (_) {}
     if (pageHideListener && pageHideRemoveEventListener) {
-      try { Reflect.apply(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
+      try { reflectApplyImpl(pageHideRemoveEventListener, root, ['pagehide', pageHideListener]); } catch (_) {}
     }
     pageHideListener = null;
     pageHideRemoveEventListener = null;
