@@ -88,6 +88,16 @@ const r380Input = makeR380HealInput([
 const r380Selection = r380Policy.selectAction(r380Input);
 assert.equal(r380Selection, 'candidate:1',
   'R380 must choose the legal Heal recipient with the lowest observed HP fraction');
+const r376DirectTriageDescriptor = Ensemble.createR376OpponentPolicyDescriptor({
+  id: 'r824-r376-direct-lowest-health-triage',
+  version: 'r376-direct-support-triage-contract-v1',
+  defaultProfile: {
+    rotationSlots: ['Heal'],
+    supportTargetRule: 'lowest_hp_fraction'
+  }
+});
+assert.equal(r376DirectTriageDescriptor.createPolicy().selectAction(r380Input), 'candidate:1',
+  'the maintained R376 profile rule itself must perform public-health Heal triage');
 assert.ok(r380Input.candidates.some(row => row.handle === r380Selection),
   'R380 may only return a handle from the current actor-observable legal candidate set');
 assert.equal(r380Policy.describe().qualification,
@@ -126,7 +136,7 @@ delete r380Recipient.public.hp;
 const r380RejectedPolicy = r380Descriptor.createPolicy();
 const r380StateBeforeRejectedDecision = r380RejectedPolicy.snapshotState();
 assert.throws(() => r380RejectedPolicy.selectAction(r380BadHealthInput),
-  error => error?.code === 'R380_SUPPORT_TARGET_OBSERVATION_INVALID',
+  error => error?.code === 'R376_SUPPORT_TARGET_OBSERVATION_INVALID',
   'R380 must fail closed when a legal Heal target lacks public HP/maxHP inputs');
 assert.deepEqual(r380RejectedPolicy.snapshotState(), r380StateBeforeRejectedDecision,
   'a rejected R380 support decision must not advance the stateful R376 rotation');
