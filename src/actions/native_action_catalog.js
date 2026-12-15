@@ -1741,15 +1741,18 @@ function validateRuntimeSkillInventoryReaderResult(result) {
   let keys;
   try {
     prototype = Object.getPrototypeOf(result);
-    if (prototype === Promise.prototype) {
-      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
-        'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
-    }
     keys = Reflect.ownKeys(result);
-  } catch (error) {
-    if (error && error.code === 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED') throw error;
+  } catch (_error) {
+    // A Proxy may throw an arbitrary object/value here. Never inspect that
+    // value's properties: even reading error.code could invoke another trap.
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
       'runtimeSkillInventoryProvider result descriptors must be inspectable');
+  }
+  // Classify real Promises only after reflection has completed successfully;
+  // this keeps the catch path independent of caller-controlled thrown values.
+  if (prototype === Promise.prototype) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+      'runtimeSkillInventoryProvider must be synchronous so inventory and action enumeration share one decision boundary');
   }
   if (prototype !== Object.prototype && prototype !== null) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
