@@ -1148,33 +1148,56 @@ function validateEnvelope(envelope, skill, actor, actionResolvers, roster) {
   }
 
   if (skill.name === 'Aegis Intervention') {
-    const outcomes = envelope.riderOutcomes;
-    const aegis = outcomes && typeof outcomes === 'object' && !Array.isArray(outcomes)
-      ? outcomes.aegisProtection : null;
-    const keys = aegis && typeof aegis === 'object' && !Array.isArray(aegis)
-      ? Object.keys(aegis).sort() : [];
-    if (!outcomes || typeof outcomes !== 'object' || Array.isArray(outcomes)
-        || !aegis || typeof aegis !== 'object' || Array.isArray(aegis)
-        || keys.length !== 1 || keys[0] !== 'recipientIds'
-        || !Array.isArray(aegis.recipientIds) || aegis.recipientIds.length < 1 || aegis.recipientIds.length > 2) {
+    const outcomesRaw = envelope.riderOutcomes;
+    if (!outcomesRaw || typeof outcomesRaw !== 'object' || Array.isArray(outcomesRaw)) {
       fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
         'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
     }
-    const ids = aegis.recipientIds.map(String);
-    if (ids.some(id => !id || id === 'undefined' || id === String(actor.id)) || new Set(ids).size !== ids.length) {
+    const outcomes = readOwnDataTargetRecord(
+      outcomesRaw, 'Aegis Intervention riderOutcomes', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    const aegisRaw = outcomes.aegisProtection;
+    if (!aegisRaw || typeof aegisRaw !== 'object' || Array.isArray(aegisRaw)) {
+      fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
+        'Aegis Intervention candidate requires envelope.riderOutcomes.aegisProtection.recipientIds with 1–2 explicit allies');
+    }
+    const aegis = readOwnDataTargetRecord(
+      aegisRaw, 'Aegis Intervention aegisProtection', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    const keys = Object.keys(aegis).sort();
+    if (keys.length !== 1 || keys[0] !== 'recipientIds') {
+      fail('STRATEGY_AEGIS_ACTIVATION_OUTCOME_UNRESOLVED',
+        'Aegis Intervention candidate requires only an explicit recipientIds outcome');
+    }
+    const ids = readOwnDataTargetArray(
+      aegis.recipientIds, 'Aegis Intervention envelope recipientIds',
+      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'
+    ).map((id, index) => normalizeNativeTargetIdentity(
+      id, 'Aegis Intervention envelope recipientIds[' + index + ']',
+      'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'));
+    const actorIdentity = normalizeNativeTargetIdentity(
+      actor.id, 'Aegis actor ID', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID');
+    if (ids.length < 1 || ids.length > 2
+        || ids.some(id => id === actorIdentity) || new Set(ids).size !== ids.length) {
       fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis recipient IDs must be unique allies other than the Paladin');
     }
-    const rosterById = new Map((roster || []).map(unit => [String(unit.id), unit]));
+    const rosterById = new Map((roster || []).map(unit => [
+      normalizeNativeTargetIdentity(unit.id, 'Aegis roster unit ID', 'STRATEGY_AEGIS_RECIPIENT_SET_INVALID'),
+      unit
+    ]));
     const recipients = ids.map(id => rosterById.get(id));
     if (recipients.some(unit => !unit || String(unit.side) !== String(actor.side)
         || unit.alive !== true || !(Number(unit.hp) > 0))) {
       fail('STRATEGY_AEGIS_RECIPIENT_SET_INVALID', 'Aegis candidate recipients must be living same-team combatants in the current roster');
     }
     if (outcomes.sacredOathShield != null) {
-      const oath = outcomes.sacredOathShield;
-      if (!oath || typeof oath !== 'object' || Array.isArray(oath)
-          || Object.keys(oath).length !== 1 || !Object.prototype.hasOwnProperty.call(oath, 'recipientId')
-          || String(oath.recipientId) !== String(actor.id)) {
+      const oath = readOwnDataTargetRecord(
+        outcomes.sacredOathShield, 'Aegis Sacred Oath co-grant outcome',
+        'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED');
+      const oathRecipient = Object.prototype.hasOwnProperty.call(oath, 'recipientId')
+        ? normalizeNativeTargetIdentity(
+          oath.recipientId, 'Aegis Sacred Oath recipientId',
+          'STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED')
+        : null;
+      if (Object.keys(oath).length !== 1 || oathRecipient !== actorIdentity) {
         fail('STRATEGY_SACRED_OATH_SHIELD_OUTCOME_UNRESOLVED', 'Aegis co-grant must explicitly identify the Paladin as the Sacred Oath shield recipient');
       }
     }
