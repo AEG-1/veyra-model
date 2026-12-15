@@ -53,12 +53,6 @@ const unknownTriggerCases = [
     effect: 'varkhoryn_crit_curse',
     chance: 0.3,
     reason: 'trigger_eligibility_unknown'
-  },
-  {
-    name: 'Cleric Passive',
-    effect: 'cleric_passive',
-    chance: 1,
-    reason: 'trigger_eligibility_unknown'
   }
 ];
 
@@ -333,7 +327,7 @@ for (const row of knownNoApplicationCases) {
     && error.uncertainty.some(item => item === 'Keraunion estimate-only')
     && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample')),
   'strategic move policy must abstain rather than rank an action with an unknown trigger');
-  console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis, Varkhoryn and Cleric Passive never sample caller chances, mutate combatants or invent recipients; native transition carries unresolved state and strategic move policy refuses to rank it.');
+  console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis and Varkhoryn never sample caller chances, mutate combatants or invent recipients; native transition carries unresolved state and strategic move policy refuses to rank it.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

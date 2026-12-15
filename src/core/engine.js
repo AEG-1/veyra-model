@@ -87,7 +87,6 @@ const NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS = Object.freeze({
   palladion_reflection: 'trigger_eligibility_unknown',
   mirror_aegis_counter: 'trigger_eligibility_unknown',
   varkhoryn_crit_curse: 'trigger_eligibility_unknown',
-  cleric_passive: 'trigger_eligibility_unknown',
   keraunion_thunder_chain: 'estimate_only_do_not_sample'
 });
 const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
@@ -99,8 +98,7 @@ const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   mana_shield: Object.freeze(['coreAttackUsed', 'rate', 'flatBonus']),
   crit_curse: Object.freeze(['chancePenalty', 'damagePenalty', 'duration', 'source']),
   varkhoryn_curse: Object.freeze(['curse', 'duration', 'source']),
-  varkhoryn_crit_curse: Object.freeze([]),
-  cleric_passive: Object.freeze([])
+  varkhoryn_crit_curse: Object.freeze([])
 });
 
 // Keep proc-outcome interpretation shared by Native and deterministic policy
