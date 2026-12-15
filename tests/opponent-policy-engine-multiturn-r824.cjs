@@ -473,7 +473,9 @@ assert.equal(highestTargetPolicy.version, 'r378-observed-timeout-ai-behavior-hyp
 
 const lowestTargetSelections = [];
 const highestTargetSelections = [];
-function trackTargetPolicy(descriptor, observations) {
+const lowestPolicyInstancesCreated = [];
+const highestPolicyInstancesCreated = [];
+function trackTargetPolicy(descriptor, observations, createdInstances) {
   let nextPolicyInstanceId = 0;
   return Object.freeze({
     id: descriptor.id,
@@ -482,6 +484,7 @@ function trackTargetPolicy(descriptor, observations) {
     createPolicy() {
       const delegate = descriptor.createPolicy();
       const policyInstanceId = descriptor.id + ':instance:' + String(++nextPolicyInstanceId);
+      createdInstances.push(policyInstanceId);
       let decisionsSinceRestore = 0;
       const initialDelegateStateSha256 = runner.hashJson(delegate.snapshotState());
       return {
@@ -530,8 +533,12 @@ function trackTargetPolicy(descriptor, observations) {
     }
   });
 }
-const trackedLowestTargetPolicy = trackTargetPolicy(lowestTargetPolicy, lowestTargetSelections);
-const trackedHighestTargetPolicy = trackTargetPolicy(highestTargetPolicy, highestTargetSelections);
+const trackedLowestTargetPolicy = trackTargetPolicy(
+  lowestTargetPolicy, lowestTargetSelections, lowestPolicyInstancesCreated
+);
+const trackedHighestTargetPolicy = trackTargetPolicy(
+  highestTargetPolicy, highestTargetSelections, highestPolicyInstancesCreated
+);
 
 const result = Ensemble.runOpponentPolicyEnsemble({
   worlds,
@@ -547,8 +554,259 @@ const result = Ensemble.runOpponentPolicyEnsemble({
   horizonPlies: 32,
   maxCandidates: 32,
   maxCells: 4,
-  maxTotalBranches: 256
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
 });
+
+assert.equal(result.diagnostics.performance.cellResultCache.enabled, true);
+assert.equal(result.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(result.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(result.diagnostics.performance.cellResultCache.stored, 4);
+assert.equal(result.diagnostics.performance.workload.computedCellCount, 4);
+
+const policySelectionCountsBeforeReplay = {
+  low: lowestTargetSelections.length,
+  high: highestTargetSelections.length
+};
+const policyFactoryCountsBeforeReplay = {
+  low: lowestPolicyInstancesCreated.length,
+  high: highestPolicyInstancesCreated.length
+};
+const cachedReplay = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.hits, 4);
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.misses, 0);
+assert.equal(cachedReplay.diagnostics.performance.cellResultCache.stored, 0);
+assert.equal(cachedReplay.diagnostics.performance.workload.cachedCellCount, 4);
+assert.equal(cachedReplay.diagnostics.performance.workload.computedCellCount, 0);
+assert.ok(cachedReplay.diagnostics.cells.every(cell => cell.cacheStatus === 'hit'));
+assert.strictEqual(cachedReplay.evaluation.worldCells[0], result.evaluation.worldCells[0],
+  'an exact repeated schedule must reuse the immutable cell and its same-process receipt identities');
+assert.deepEqual(
+  cachedReplay.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256)),
+  result.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256))
+);
+assert.deepEqual(policySelectionCountsBeforeReplay, {
+  low: lowestTargetSelections.length,
+  high: highestTargetSelections.length
+}, 'an exact cache hit must not mutate any stateful opponent policy');
+assert.deepEqual(policyFactoryCountsBeforeReplay, {
+  low: lowestPolicyInstancesCreated.length,
+  high: highestPolicyInstancesCreated.length
+}, 'an exact cache hit must not recreate stateful opponent policy instances');
+assert.equal(Object.isFrozen(result.evaluation.worldCells[0]), true,
+  'cache-backed completed cells must be immutable');
+assert.equal(Object.isFrozen(result.evaluation.worldCells[0].candidateOutcomes), true,
+  'cache-backed candidate outcome arrays must be immutable');
+
+function runCacheRevision(revisedWorlds, label) {
+  assert.equal(revisedWorlds[0].worldId, worlds[0].worldId,
+    label + ' fixture must retain worldId while revising one opponent dimension');
+  const revisionRun = Ensemble.runOpponentPolicyEnsemble({
+    worlds: revisedWorlds,
+    opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+    legalActionsProvider,
+    verifiedRootLegalActions: rootCandidates,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 32,
+    maxCells: 4,
+    maxTotalBranches: 256,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 8,
+    cellResultCacheMaxBytes: 67108864
+  });
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.hits, 0,
+    label + ' revision under the same worldId must not reuse old result cells');
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.misses, 4);
+  assert.equal(revisionRun.diagnostics.performance.cellResultCache.stored, 4);
+  assert.equal(revisionRun.diagnostics.performance.workload.computedCellCount, 4);
+  assert.ok(revisionRun.diagnostics.performance.cellResultCache.entryCount <= 8,
+    label + ' must respect the configured entry bound');
+  assert.ok(revisionRun.diagnostics.performance.cellResultCache.estimatedBytes <= 67108864,
+    label + ' must respect the configured byte bound');
+  return revisionRun;
+}
+
+const changedOpponentHpWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    initialState: world.scenario.initialState.map(unit => String(unit.id) === 'enemy-paladin-1'
+      ? { ...unit, hp: unit.hp - 1 }
+      : unit)
+  }
+}) : world);
+runCacheRevision(changedOpponentHpWorlds, 'opponent HP/state');
+
+const changedOpponentEquipmentWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    initialState: world.scenario.initialState.map(unit => String(unit.id) === 'enemy-paladin-1'
+      ? { ...unit, attackEquipment: unit.attackEquipment + 1 }
+      : unit)
+  }
+}) : world);
+const equipmentRevisionRun = runCacheRevision(
+  changedOpponentEquipmentWorlds, 'opponent equipment contribution'
+);
+assert.ok(equipmentRevisionRun.diagnostics.performance.cellResultCache.evictions >= 4,
+  'the bounded LRU must evict prior completed cells when the new complete revision no longer fits');
+assert.equal(equipmentRevisionRun.diagnostics.performance.cellResultCache.entryCount, 8,
+  'the LRU must remain at or below its configured maximum entry count');
+
+const changedSourceMatchWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    sourceMatchId: world.scenario.sourceMatchId + '-cache-revision'
+  }
+}) : world);
+runCacheRevision(changedSourceMatchWorlds, 'source match identity');
+
+const changedScenarioRandomSeedWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    randomSeed: world.scenario.randomSeed + 1
+  }
+}) : world);
+runCacheRevision(changedScenarioRandomSeedWorlds, 'scenario randomization seed');
+
+const changedCachePolicySet = [
+  Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-cache-policy-low-revision',
+    version: 'r376-cache-policy-revision-v1',
+    seed: 83431,
+    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+  }),
+  Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-cache-policy-high-revision',
+    version: 'r376-cache-policy-revision-v1',
+    seed: 83432,
+    defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_high' }
+  })
+];
+const policyIdentityCacheRevision = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: changedCachePolicySet,
+  legalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(policyIdentityCacheRevision.diagnostics.performance.cellResultCache.hits, 0,
+  'changed opponent-policy IDs, versions and seed/config digests must not reuse old result cells');
+assert.equal(policyIdentityCacheRevision.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(policyIdentityCacheRevision.diagnostics.performance.workload.computedCellCount, 4);
+
+const transientCacheProviderIdentity = {
+  id: 'r824-cache-transient-legal-actions',
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: 'r824-cache-transient-legal-actions',
+    scenarioId: worlds[0].scenario.scenarioId,
+    transientFailure: 'first provider call only'
+  })
+};
+let failFirstCacheCell = true;
+const transientCacheLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (failFirstCacheCell && context.scenarioId === worlds[0].scenario.scenarioId) {
+    failFirstCacheCell = false;
+    throw new Error('R824 synthetic transient legal-action provider failure');
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const transientCacheFailureRun = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider: transientCacheLegalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: transientCacheProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(transientCacheFailureRun.diagnostics.performance.workload.omittedCellCount, 1,
+  'the fixture must produce one transiently failed world-policy cell');
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.misses, 4);
+assert.equal(transientCacheFailureRun.diagnostics.performance.cellResultCache.stored, 3,
+  'only the three completed cells may enter the cache');
+
+const transientCacheRetryRun = Ensemble.runOpponentPolicyEnsemble({
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider: transientCacheLegalActionsProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: transientCacheProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 8,
+  cellResultCacheMaxBytes: 67108864
+});
+assert.equal(transientCacheRetryRun.diagnostics.performance.workload.omittedCellCount, 0);
+assert.equal(transientCacheRetryRun.evaluation.worldCells.length, 4);
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.hits, 3,
+  'the three previously complete cells should be reusable on retry');
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.misses, 1,
+  'the previously omitted cell must be recomputed rather than served from cache');
+assert.equal(transientCacheRetryRun.diagnostics.performance.cellResultCache.stored, 1,
+  'the retried cell should only be stored after it completes the full candidate set');
+assert.equal(transientCacheRetryRun.diagnostics.performance.workload.computedCellCount, 1);
 
 assert.equal(
   result.evaluation.worldCells.length,
@@ -923,7 +1181,10 @@ const stressResult = Ensemble.runOpponentPolicyEnsemble({
   horizonPlies: 32,
   maxCandidates: 3,
   maxCells: 256,
-  maxTotalBranches: 10000
+  maxTotalBranches: 10000,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 256,
+  cellResultCacheMaxBytes: 67108864
 });
 const stressWorkload = stressResult.diagnostics.performance.workload;
 const stressPerformance = stressResult.diagnostics.performance;
@@ -967,6 +1228,52 @@ assert.ok(Number.isFinite(stressPerformance.throughput.cellsPerSecond)
 assert.ok(Number.isFinite(stressPerformance.resources.cpuUserMs)
   && Number.isFinite(stressPerformance.resources.cpuSystemMs)
   && Number.isFinite(stressPerformance.resources.rssDeltaBytes));
+assert.equal(stressResult.diagnostics.performance.cellResultCache.hits, 0);
+assert.equal(stressResult.diagnostics.performance.cellResultCache.misses, 256);
+assert.equal(stressResult.diagnostics.performance.cellResultCache.stored, 256);
+assert.equal(stressResult.diagnostics.performance.cellResultCache.entryCount, 256);
+
+const warmStressResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 256,
+  maxTotalBranches: 10000,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 256,
+  cellResultCacheMaxBytes: 67108864
+});
+const warmStressCache = warmStressResult.diagnostics.performance.cellResultCache;
+const warmStressPerformance = warmStressResult.diagnostics.performance;
+assert.equal(warmStressCache.hits, 256,
+  'the full repeated 32-world × 8-policy stress grid must be served from completed cache cells');
+assert.equal(warmStressCache.misses, 0);
+assert.equal(warmStressCache.stored, 0);
+assert.equal(warmStressCache.hitRate, 1);
+assert.equal(warmStressPerformance.workload.cachedCellCount, 256);
+assert.equal(warmStressPerformance.workload.computedCellCount, 0);
+assert.equal(warmStressPerformance.workload.candidateOutcomeCount, 768);
+assert.equal(warmStressResult.evaluation.coverage.gridComplete, true);
+assert.equal(warmStressResult.evaluation.worldCells.length, 256);
+assert.ok(stressResult.evaluation.worldCells.every((cell, index) =>
+  warmStressResult.evaluation.worldCells[index] === cell),
+  'cache replay must reuse the exact immutable stress cell and same-process continuation receipt objects');
+assert.deepEqual(
+  warmStressResult.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256)),
+  stressResult.evaluation.worldCells.map(cell => cell.candidateOutcomes.map(row => row.trajectorySha256))
+);
+assert.ok(Number.isFinite(warmStressPerformance.latencyMs.total)
+  && warmStressPerformance.latencyMs.total >= 0);
+assert.ok(Number.isFinite(warmStressPerformance.resources.rssDeltaBytes));
 
 process.stdout.write(
   'R824 synthetic 5v5 stress profile (capacity evidence only): '
@@ -981,9 +1288,18 @@ process.stdout.write(
     continuationReceiptsIssued: stressResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
     continuationReceiptsUnavailable: stressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
     continuationReceiptUnavailableReasonCounts: stressWorkload.continuationReceiptUnavailableReasonCounts,
+    coldCache: stressResult.diagnostics.performance.cellResultCache,
     latencyMs: stressPerformance.latencyMs,
     throughput: stressPerformance.throughput,
     resources: stressPerformance.resources,
+    warmCache: {
+      ...warmStressCache,
+      latencyMs: warmStressPerformance.latencyMs,
+      throughput: warmStressPerformance.throughput,
+      resources: warmStressPerformance.resources,
+      speedupRatio: warmStressPerformance.latencyMs.total > 0
+        ? stressPerformance.latencyMs.total / warmStressPerformance.latencyMs.total : null
+    },
     simulatorIdentity: stressResult.diagnostics.simulatorIdentity,
     rolloutConfigurationSha256: stressResult.diagnostics.rolloutConfigurationSha256,
     worldProbabilitiesAssigned: false,
@@ -1315,3 +1631,156 @@ for (const [event, expectedActorId, expectedBefore, expectedCost, expectedAfter]
   assert.equal(afterActor.tokens, expectedAfter,
     'the Engine roster must reconcile to the explicit per-action token ledger');
 }
+
+// Pair the same Taunt root and first opponent reply with and without an
+// explicitly source-owned Oathshield on a second teammate. The root attack
+// may retaliate against its caster, so keep the shield recipient separate;
+// the response policy then directs the same legal reply to that teammate.
+const tauntShieldPairBaselineScenario = structuredClone(tauntScenarios[0]);
+const tauntShieldPairBaselineRecipient = tauntShieldPairBaselineScenario.initialState.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+assert.ok(tauntShieldPairBaselineRecipient);
+tauntShieldPairBaselineRecipient.hp = 75000;
+tauntShieldPairBaselineRecipient.maxHP = 75000;
+tauntShieldPairBaselineRecipient.alive = true;
+tauntShieldPairBaselineRecipient.shield = 0;
+tauntShieldPairBaselineRecipient.oathShieldLayer = null;
+const tauntShieldPairScenario = structuredClone(tauntShieldPairBaselineScenario);
+const tauntShieldPairRecipient = tauntShieldPairScenario.initialState.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+tauntShieldPairRecipient.shield = 5;
+tauntShieldPairRecipient.oathShieldLayer = { remaining: 5, capacity: 5, turnsRemaining: 2 };
+function getTauntShieldPairRootCandidates(scenario, phase) {
+  const provided = tauntTargetLegalActionsProvider(
+    structuredClone(scenario.initialState),
+    actorId,
+    { scenarioId: scenario.scenarioId, phase }
+  );
+  assert.equal(provided.complete, true);
+  return runner.validateActionSet(scenario.initialState, actorId, provided);
+}
+const tauntShieldPairBaselineRootCandidates = getTauntShieldPairRootCandidates(
+  tauntShieldPairBaselineScenario, 'taunt_shield_baseline_root_preflight'
+);
+const tauntShieldPairRootCandidates = getTauntShieldPairRootCandidates(
+  tauntShieldPairScenario, 'taunt_shielded_root_preflight'
+);
+assert.deepEqual(
+  tauntShieldPairRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  tauntShieldPairBaselineRootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'an opponent shield on a teammate must not change the controlled actor verified root candidates'
+);
+const tauntShieldPairOpponentIdentity = {
+  id: 'r824-taunt-shield-paired-opponent',
+  configSha256: runner.hashJson({ id: 'r824-taunt-shield-paired-opponent', targetId: 'ally-paladin-2' })
+};
+const tauntShieldPairControlledIdentity = {
+  id: 'r824-taunt-shield-paired-controlled',
+  configSha256: runner.hashJson({ id: 'r824-taunt-shield-paired-controlled', selected: 'candidate:0' })
+};
+function runTauntShieldPairTrace(scenario) {
+  return runner.runCounterfactualActionComparison({
+    scenarios: [scenario],
+    legalActionsProvider: tauntTargetLegalActionsProvider,
+    opponentPolicy: actions => actions.find(action => String(action.targetId) === 'ally-paladin-2'),
+    opponentPolicyId: tauntShieldPairOpponentIdentity.id,
+    opponentPolicyVersion: 'v1',
+    opponentPolicyConfigHash: tauntShieldPairOpponentIdentity.configSha256,
+    legalActionProviderId: tauntTokenLedgerProviderIdentity.id,
+    legalActionProviderConfigHash: tauntTokenLedgerProviderIdentity.configSha256,
+    continuationPolicy: 'actor_observable_policy',
+    informationMode: 'full_information_diagnostic',
+    actorObservablePolicy: () => 'candidate:0',
+    actorObservablePolicyId: tauntShieldPairControlledIdentity.id,
+    actorObservablePolicyVersion: 'v1',
+    actorObservablePolicyConfigHash: tauntShieldPairControlledIdentity.configSha256,
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 8,
+    maxPlies: 32,
+    maxCandidates: 1,
+    maxTotalBranches: 1
+  });
+}
+const tauntShieldPairBaselineTrace = runTauntShieldPairTrace(tauntShieldPairBaselineScenario);
+const tauntShieldPairTrace = runTauntShieldPairTrace(tauntShieldPairScenario);
+assert.equal(tauntShieldPairBaselineTrace.metadata.syntheticOnly, true);
+assert.equal(tauntShieldPairTrace.metadata.syntheticOnly, true);
+assert.deepEqual(
+  tauntShieldPairTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+  tauntShieldPairBaselineTrace.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action))
+);
+const tauntShieldPairEvents = tauntShieldPairTrace.traces[0].events.filter(event => event.type === 'attack_action');
+const tauntShieldPairRootEvent = tauntShieldPairEvents.find(event =>
+  event.actorId === 'ally-paladin-1' && event.skill === 'Taunt');
+const tauntShieldPairResponseEvent = tauntShieldPairEvents.find(event =>
+  event.actorId === 'enemy-paladin-1' && event.skill === 'Judgment Bash');
+const tauntShieldPairBaselineResponse = tauntShieldPairBaselineTrace.traces[0].events.find(event =>
+  event.type === 'attack_action'
+    && event.actorId === 'enemy-paladin-1'
+    && event.skill === 'Judgment Bash'
+);
+assert.ok(tauntShieldPairRootEvent, 'the paired shield trace must execute the Taunt root');
+assert.ok(tauntShieldPairResponseEvent, 'the shielded trace must execute the opponent Judgment Bash response');
+assert.ok(tauntShieldPairBaselineResponse, 'the unshielded control must execute the same opponent response');
+assert.equal(tauntShieldPairResponseEvent.targetId, 'ally-paladin-2');
+assert.equal(tauntShieldPairBaselineResponse.targetId, tauntShieldPairResponseEvent.targetId,
+  'both runs must apply the same opponent response to the same teammate');
+assert.ok(tauntShieldPairEvents.indexOf(tauntShieldPairResponseEvent) > tauntShieldPairEvents.indexOf(tauntShieldPairRootEvent),
+  'the shielded opponent response must follow the exact Taunt root action');
+const shieldedResponseDamage = tauntShieldPairResponseEvent.targetDamageTransaction;
+const unshieldedResponseDamage = tauntShieldPairBaselineResponse.targetDamageTransaction;
+const shieldedResponseBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+const shieldedResponseAttackerBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
+  String(unit.id) === 'enemy-paladin-1');
+const shieldedResponseLedgerBefore = tauntShieldPairResponseEvent.shieldLedgersBefore.find(row =>
+  row.unitId === 'ally-paladin-2');
+assert.ok(shieldedResponseDamage.input > 0,
+  'opponent response must have positive incoming damage before shield absorption: ' + JSON.stringify({
+    damage: shieldedResponseDamage,
+    recipient: shieldedResponseBefore && {
+      hp: shieldedResponseBefore.hp, alive: shieldedResponseBefore.alive, shield: shieldedResponseBefore.shield,
+      oathShieldLayer: shieldedResponseBefore.oathShieldLayer, stunTurns: shieldedResponseBefore.stunTurns
+    },
+    attacker: shieldedResponseAttackerBefore && {
+      hp: shieldedResponseAttackerBefore.hp, alive: shieldedResponseAttackerBefore.alive,
+      attackCore: shieldedResponseAttackerBefore.attackCore, attackEquipment: shieldedResponseAttackerBefore.attackEquipment,
+      tokens: shieldedResponseAttackerBefore.tokens, resource: shieldedResponseAttackerBefore.resource,
+      stunTurns: shieldedResponseAttackerBefore.stunTurns,
+      skill: tauntShieldPairResponseEvent.skill, targetId: tauntShieldPairResponseEvent.targetId
+    },
+    shieldLedger: shieldedResponseLedgerBefore,
+    damageStages: tauntShieldPairResponseEvent.damage
+  }));
+assert.equal(unshieldedResponseDamage.blocked, 0,
+  'the paired baseline must have no active shield source');
+assert.equal(shieldedResponseDamage.input, unshieldedResponseDamage.input,
+  'both response branches must receive the same incoming damage before shield absorption');
+assert.equal(shieldedResponseDamage.blocked, 5,
+  'the R173 opponent attack must consume exactly the five-point Oathshield layer');
+assert.ok(shieldedResponseDamage.postShieldDamage > 0,
+  'the same opponent response must continue through the shield into HP damage');
+assert.equal(shieldedResponseDamage.dealt, unshieldedResponseDamage.dealt - 5,
+  'the source-owned shield must reduce same-response HP damage by exactly its absorbed amount');
+const shieldedResponseBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+const shieldedResponseAfter = tauntShieldPairResponseEvent.stateAfterSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+assert.equal(shieldedResponseBefore.hp, 75000);
+assert.equal(shieldedResponseBefore.shield, 5);
+assert.equal(shieldedResponseBefore.oathShieldLayer.remaining, 5);
+assert.equal(shieldedResponseBefore.oathShieldLayer.turnsRemaining, 2,
+  'the teammate shield must retain its two-turn recipient clock until the opponent response');
+assert.equal(shieldedResponseAfter.shield, 0);
+assert.equal(shieldedResponseAfter.oathShieldLayer.remaining, 0);
+assert.equal(shieldedResponseAfter.hp, shieldedResponseBefore.hp - shieldedResponseDamage.dealt);
+const shieldLedgerBefore = tauntShieldPairResponseEvent.shieldLedgersBefore.find(row =>
+  row.unitId === 'ally-paladin-2');
+const shieldLedgerAfter = tauntShieldPairResponseEvent.shieldLedgersAfter.find(row =>
+  row.unitId === 'ally-paladin-2');
+assert.equal(shieldLedgerBefore.activeSource, 'oathshield');
+assert.equal(shieldLedgerBefore.aggregate, 5);
+assert.equal(shieldLedgerBefore.layers.find(layer => layer.key === 'oathshield').remaining, 5);
+assert.equal(shieldLedgerAfter.aggregate, 0);
+assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').remaining, 0);
