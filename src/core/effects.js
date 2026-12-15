@@ -3196,7 +3196,8 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   return {
     ...inspectShieldLedger(ledgerSnapshot),
     reviveShieldAmount,
-    reviveShieldTurns
+    reviveShieldTurns,
+    sourceSnapshot: ledgerSnapshot
   };
 }
 
@@ -3562,13 +3563,10 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
     const error = new Error(`${owner.id}.coGrantShieldBundle must be explicitly null or a complete composite shield ledger`);
     error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED'; error.unitId = owner.id; throw error;
   }
-  validateOathShieldLayerState(owner); validateManaShieldLayerState(owner);
-  validateDivineBarrierLayerState(owner); validateRunicMomentumLayerState(owner);
-  validateRuneboundSlashLayerState(owner);
-  inspectShieldLedger(owner);
-  const existing = inspectShieldLedger(owner);
-  if (owner.shield !== 0 || existing.trackedTotal > SHIELD_EPSILON || existing.genericRemaining > SHIELD_EPSILON
-      || owner.coGrantShieldBundle !== null) {
+  const existing = validateCompleteShieldLedgerState(owner);
+  const sourceSnapshot = existing.sourceSnapshot;
+  if (sourceSnapshot.shield !== 0 || existing.trackedTotal > SHIELD_EPSILON
+      || existing.genericRemaining > SHIELD_EPSILON || sourceSnapshot.coGrantShieldBundle !== null) {
     const error = new Error('Runic skill co-grant requires zero pre-existing aggregate shield and no other active shield source');
     error.code = 'STRATEGY_SHIELD_COGRANT_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = owner.id;
     error.layers = existing.activeLayers.map(layer => layer.key); throw error;
@@ -5419,6 +5417,7 @@ module.exports = { resolveCombatClass, makeCombatant, cloneAegisEngineOwnedComba
   manaShieldAmount, addShield, stripShield, validateOathShieldLayerState, assertOathShieldAbsorptionResolvable,
   validateManaShieldLayerState, assertManaShieldAbsorptionResolvable, assertShieldDamageResolvable, inspectShieldLedger,
   validateRunicMomentumLayerState, assertNoActiveRunicMomentumShieldLayer, runicMomentumShieldAmount, applyRunicMomentumShield,
+  validateCompleteShieldLedgerState,
   validateRuneboundSlashLayerState, assertNoActiveRuneboundSlashShieldLayer, runeboundSlashShieldAmount,
   assertRuneboundSlashGrantReady, applyRuneboundSlashShield,
   runicSkillCoGrantSpec, applyRunicSkillShieldCoGrantBundle, validateRunicSkillCoGrantBundleState,
