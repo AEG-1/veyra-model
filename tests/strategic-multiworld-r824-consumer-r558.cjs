@@ -25,6 +25,7 @@ const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_
 assert.equal(typeof ModelInference.brandValidatedCandidateContinuationForecast, 'undefined');
 assert.equal(typeof ModelInference.isValidatedCandidateContinuationForecast, 'undefined');
 assert.equal(typeof ContinuationModel.brandValidatedCandidateContinuationForecast, 'undefined');
+assert.equal(typeof ContinuationModel.isValidatedCandidateContinuationForecast, 'undefined');
 
 const DIGEST = value => String(value).repeat(64);
 const actorId = 'ally-paladin-1';
@@ -1011,8 +1012,6 @@ const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove
       decisionInfluenceAuthorized: false,
       qualification: 'development_calibration_only_not_qualified'
     });
-    assert.equal(ContinuationModel.isValidatedCandidateContinuationForecast(forgedForecast), false,
-      'an injected callback cannot mint the private forecast capability, even with copied receipt bindings');
     return forgedForecast;
   }
 });
