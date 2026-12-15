@@ -80,6 +80,29 @@ expectContextError(
 );
 assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invoking its getter');
 
+// An inherited accessor is rejected by prototype descriptor inspection and
+// must not invoke its getter or mutate the Cleric recipient.
+{
+ let inheritedGetterCalls = 0;
+ const prototype = { mirror: false };
+ Object.defineProperty(prototype, 'incomingDamage', {
+  configurable: true,
+  get() {
+   inheritedGetterCalls += 1;
+   return 10;
+  }
+ });
+ const options = Object.create(prototype);
+ const defender = makeCombatant('passive-inherited-accessor', 'ally', 'Cleric');
+ const before = { hp: defender.hp, alive: defender.alive };
+ expectContextError(defender, attacker, options,
+  'STRATEGY_CLERIC_PASSIVE_CONTEXT_INVALID', 'incomingDamage');
+ assert.equal(inheritedGetterCalls, 0,
+  'inherited context accessors must not execute during Cleric Passive validation');
+ assert.deepEqual({ hp: defender.hp, alive: defender.alive }, before,
+  'inherited accessor rejection must leave the Cleric recipient unchanged');
+}
+
 // A missing required context field must not invoke caller-controlled Proxy
 // has/get traps while deciding whether the field is inherited.
 {
