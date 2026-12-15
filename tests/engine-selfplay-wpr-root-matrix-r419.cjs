@@ -1461,6 +1461,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     'fit and calibration reject held-out artifacts without reading their row properties');
   const heldOutRowSentinel = new Proxy({}, {
     get(_target, property) {
+      if (property === 'sourceMatchIdSha256') return finalTestMatchIdSha256;
       if (property === 'sourceMatchClusterId') return finalTestClusterId;
       heldOutTouches += 1;
       throw new Error('held-out row outcome/feature property was inspected: ' + String(property));
@@ -1471,7 +1472,31 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     { splitManifest, allowSyntheticFixtures: true }
   ), error => error.code === 'WPR_CONTINUATION_DEVELOPMENT_CLUSTER_COVERAGE_MISMATCH');
   assert.equal(heldOutTouches, 0,
-    'the development validator rejects a final-test cluster after reading only its cluster ID, before outcome/feature access');
+    'the development validator rejects a final-test cluster after reading only its source-match metadata, before outcome/feature access');
+
+  let forbiddenReceiptValidatorCalls = 0;
+  let forbiddenFeatureProviderCalls = 0;
+  assert.throws(() => R419.createCandidateContinuationTrainingRows({
+    developmentReceiptEntries: [{
+      receipt: {},
+      expectedBindings: {
+        sourceWorldIdentity: {
+          scenarioMaterializationIdentity: { matchId: finalTestMatchId }
+        }
+      }
+    }],
+    receiptValidator() { forbiddenReceiptValidatorCalls += 1; return {}; },
+    populationContract: contract,
+    splitManifest,
+    featureProvider() { forbiddenFeatureProviderCalls += 1; return {}; },
+    featureProviderIdentity: rolloutFeatureProviderIdentity,
+    featureProviderIdentitySha256: rolloutFeatureProviderIdentitySha256,
+    featureNames: contract.featureNames
+  }), error => error.code === 'WPR_CONTINUATION_FINAL_TEST_RECEIPT_FORBIDDEN');
+  assert.equal(forbiddenReceiptValidatorCalls, 0,
+    'final-test receipt candidates are rejected before invoking R824 receipt validation');
+  assert.equal(forbiddenFeatureProviderCalls, 0,
+    'final-test receipt candidates are rejected before constructing continuation features');
 
   const overlappingSplitCore = {
     ...splitManifestCore,
