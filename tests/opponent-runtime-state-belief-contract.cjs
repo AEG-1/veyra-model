@@ -170,8 +170,11 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric_zero');
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].resourceCost.value, 12);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].requiresFullResource.value, true);
-  assert.equal(belief.worldCoverage.theoreticalCount, 1);
-  assert.equal(belief.worldCoverage.generatedCount, 1);
+  // Two independently unobserved opponent profiles each carry two bounded
+  // simulator alternatives; the exact Cartesian product is four, with no
+  // likelihoods assigned and no claim that either private profile was observed.
+  assert.equal(belief.worldCoverage.theoreticalCount, 4);
+  assert.equal(belief.worldCoverage.generatedCount, 4);
   assert.ok(belief.worlds.every(world => world.matchId === belief.matchId
     && world.decisionCursorSha256 === belief.decisionCursorSha256
     && world.controlledActorRef === belief.controlledActor.ref
