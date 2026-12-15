@@ -329,7 +329,16 @@ function applyAegisInterventionRedirect(recipient, protector, incomingDamage, op
     Object.assign(error, details);
     throw error;
   };
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
+  let optionsAreArray = false;
+  if (options && typeof options === 'object') {
+    try {
+      optionsAreArray = Array.isArray(options);
+    } catch (_reflectionError) {
+      reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
+        'Aegis Intervention options could not be inspected');
+    }
+  }
+  if (!options || typeof options !== 'object' || optionsAreArray) {
     reject('STRATEGY_AEGIS_REDIRECT_PIERCE_FLAG_INVALID',
       'Aegis Intervention options must be an object with an optional own boolean ignoreRecipientShield flag');
   }
