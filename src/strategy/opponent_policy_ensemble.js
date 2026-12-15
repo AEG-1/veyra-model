@@ -2349,7 +2349,7 @@ function runOpponentPolicyEnsemble({
         status: 'complete',
         candidateCount: candidateOutcomes.length,
         durationMs,
-        cacheStatus: cellCacheStatus
+        ...(enableCellResultCache ? { cacheStatus: cellCacheStatus } : {})
       });
     } catch (error) {
       if (error?.code === 'R824_ROOT_CANDIDATE_SET_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_MISMATCH' || error?.code === 'R824_ROOT_ACTOR_SIDE_MISMATCH' || error?.code === 'R824_CONTROLLED_SIDE_STATE_MISMATCH' || error?.code === 'R824_POLICY_IDENTITY_MISMATCH')throw error;
