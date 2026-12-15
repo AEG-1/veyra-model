@@ -234,8 +234,8 @@ function testBootstrapFailureVisibility() {
         }
       });
     }
+    if (!schedulersAvailable) delete sandbox.setInterval;
     const context = vm.createContext(sandbox);
-    if (!schedulersAvailable) context.setInterval = undefined;
     context.VEYRA_DECISION_KERNEL_R508 = kernel;
     context.__VEYRA_BROWSER_SHADOW_HOST_R508 = expectedCode === 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
       ? null : {
