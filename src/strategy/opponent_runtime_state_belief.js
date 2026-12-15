@@ -365,7 +365,7 @@ function normalizeHistoricalManifestLoadoutFields(evidence, unitKey) {
 }
 
 function normalizeHistoricalManifestLoadoutLedger(ledger, {
-  matchId, currentViewerIdentity, currentViewerSide, rosterUnits
+  matchId, currentViewerIdentity, currentViewerSide, rosterUnits, currentViewerBindingVerified
 } = {}) {
   if (ledger === null || ledger === undefined) {
     return {
@@ -376,12 +376,23 @@ function normalizeHistoricalManifestLoadoutLedger(ledger, {
       actors: {}
     };
   }
+  if (currentViewerBindingVerified !== true) {
+    return {
+      status: 'unbound_current_viewer_context',
+      matchId: String(matchId),
+      observerRef: null,
+      matchedActorCount: 0,
+      actors: {}
+    };
+  }
   if (!isRecord(ledger)) throw new TypeError('historicalManifestLoadoutLedger must be an R439 capture ledger object');
   const schema = ownField(ledger, 'schema');
   const ledgerMatchId = ownField(ledger, 'matchId');
   const rosterRead = ownField(ledger, 'roster');
   if (!schema.present || schema.status !== 'present' || schema.value !== 'veyra.capture_turn_cycle_ledger.r439.v1'
       || !ledgerMatchId.present || ledgerMatchId.status !== 'present'
+      || !(typeof ledgerMatchId.value === 'string'
+        || (typeof ledgerMatchId.value === 'number' && Number.isSafeInteger(ledgerMatchId.value)))
       || String(ledgerMatchId.value) !== String(matchId)
       || !rosterRead.present || rosterRead.status !== 'present' || !Array.isArray(rosterRead.value)) {
     throw new TypeError('historical manifest ledger must be the same-match R439 capture turn-cycle ledger');
@@ -3324,9 +3335,12 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         (actor.supportEventObservations || []).map(row => row.evidenceRef));
       const observedSkillEventEvidenceRefs = actorStates.flatMap(actor =>
         (actor.observedSkillEvents || []).map(row => row.evidenceRef));
+      const historicalLoadoutEvidenceRefs = actorStates
+        .map(actor => actor.historicalManifestLoadoutEvidence?.evidenceRef)
+        .filter(ref => typeof ref === 'string' && ref.length > 0);
       const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
         ...effectEvidenceRefs, ...resourceEvidenceRefs, ...effectEventEvidenceRefs,
-        ...supportEventEvidenceRefs, ...observedSkillEventEvidenceRefs];
+        ...supportEventEvidenceRefs, ...observedSkillEventEvidenceRefs, ...historicalLoadoutEvidenceRefs];
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
@@ -3359,6 +3373,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
           .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
+        historicalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(teammate.historicalManifestLoadoutEvidence),
         status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
         resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
         effectEvents: effectEventKnownnessForDigest(teammate.effectEventObservations),
@@ -3416,6 +3431,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           })),
         controlledActorExchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
           worldContext.controlledActorRuntimeState.exchangeStatBreakdownObservations),
+        controlledActorHistoricalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.historicalManifestLoadoutEvidence),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
           skills: controlledActorSkillInventory.skills.map(skill => ({
@@ -3445,6 +3462,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
               .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
+            historicalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(opponent.historicalManifestLoadoutEvidence),
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
             directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
             directCombatStats: opponent.directCombatStatObservations.map(item => ({
@@ -3475,7 +3493,17 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
                   : Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
                     ? 'known_current_profile_value' : 'unknown'
               ])),
-              conditionalExchangeFields: Object.keys(selectedAlternative.exchangeFieldEvidence || {}).sort()
+              conditionalExchangeFields: Object.keys(selectedAlternative.exchangeFieldEvidence || {}).sort(),
+              historicalLoadoutFields: historicalManifestLoadoutKnownnessForDigest(
+                selectedAlternative.historicalLoadoutProfile
+                  ? {
+                    schema: 'veyra.historical_manifest_loadout_context.r247-r430.v1',
+                    evidenceClass: selectedAlternative.evidenceClass,
+                    temporalScope: selectedAlternative.temporalScope,
+                    sourceAuthentication: 'caller_supplied_r439_capture_ledger_unverified',
+                    decisionEligible: selectedAlternative.decisionEligible,
+                    fields: selectedAlternative.historicalLoadoutProfile
+                  } : null)
             },
             skillInventory: 'not_observed_private_opponent_inventory'
           };
@@ -3510,7 +3538,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           worldContext.controlledActorRuntimeState.effectMemberObservations),
         engineRosterProjection: stableValue(worldContext.controlledActorEngineRosterProjection),
         unobservedPrivateDimensions: stableValue(
-          worldContext.controlledActorUnobservedPrivateDimensions)
+          worldContext.controlledActorUnobservedPrivateDimensions),
+        historicalManifestLoadoutEvidence: stableValue(
+          worldContext.controlledActorRuntimeState.historicalManifestLoadoutEvidence)
       };
       const teammateObservations = teammates.map(teammate => ({
         unitRef: teammate.ref,
@@ -3532,7 +3562,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         effectMemberObservations: stableValue(teammate.effectMemberObservations),
         engineRosterProjection: stableValue(teammate.engineRosterProjection),
         unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions),
-        actorSkillInventory: stableValue(teammate.actorSkillInventory)
+        actorSkillInventory: stableValue(teammate.actorSkillInventory),
+        historicalManifestLoadoutEvidence: stableValue(teammate.historicalManifestLoadoutEvidence)
       }));
       const opponentObservations = opponents.map((opponent, opponentIndex) => {
         const alternative = selected[opponentIndex];
@@ -3557,6 +3588,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
+          historicalManifestLoadoutEvidence: stableValue(opponent.historicalManifestLoadoutEvidence),
           selectedAlternative: stableValue({
             id: alternative.id,
             kind: alternative.kind,
@@ -3574,6 +3606,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             compositeAcrossExchanges: alternative.compositeAcrossExchanges === true,
             selectedLogIds: alternative.selectedLogIds || [],
             exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
+            historicalLoadoutProfile: alternative.historicalLoadoutProfile || null,
+            historicalLoadoutEvidenceRevision: alternative.historicalLoadoutEvidenceRevision || null,
+            currentProfilePromotion: alternative.currentProfilePromotion || null,
             evidenceRefs: alternative.evidenceRefs
           })
         };
@@ -4110,7 +4145,10 @@ function buildOpponentRuntimeStateBelief({
     };
   const evidenceRefs = [...new Set([
     ...[controlledActor, ...teammates, ...opponents].flatMap(unit => unit.evidenceRefs),
-    ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
+    ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : []),
+    ...[controlledActor, ...teammates, ...opponents]
+      .map(unit => unit.historicalManifestLoadoutEvidence?.evidenceRef)
+      .filter(ref => typeof ref === 'string' && ref.length > 0)
   ])].sort();
 
   return {
