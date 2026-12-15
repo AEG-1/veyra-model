@@ -2287,11 +2287,13 @@ assert.equal(baseline.initialState[0].side, 'ally',
     return scenario;
   }
 
-  function makeFrostfireCanarySet(scenario) {
+  function makeFrostfireCanarySet(scenario, patchPath = ['frostfireEffects']) {
+    const groups = structuredClone(frostfireGroup);
+    groups[0].options[1].patches[0].path = patchPath;
     return buildHypothesisCompletionSetR267({
       hypothesisSetId: 'r267-frostfire-own-data-provenance-canary',
       baselineScenario: scenario,
-      hypothesisGroups: frostfireGroup
+      hypothesisGroups: groups
     });
   }
 
@@ -2336,6 +2338,53 @@ assert.equal(baseline.initialState[0].side, 'ally',
     assert.equal(result.coverage.rejectedCombinations.length, 1, label + ' rejection count');
     assert.match(result.coverage.rejectedCombinations[0].reason, new RegExp(expectedReason));
     assert.deepEqual(scenario.initialState, unchanged, label + ' must not mutate its baseline');
+  }
+
+  // Special-state keys cannot be smuggled through a nested generic patch path.
+  {
+    const scenario = makeFrostfireCanaryScenario();
+    const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+    unit.extensionState = {};
+    const before = structuredClone(scenario.initialState);
+    const result = makeFrostfireCanarySet(scenario, ['extensionState', 'frostfireEffects']);
+    assert.equal(result.scenarios.length, 1);
+    assert.equal(result.coverage.rejectedCombinations.length, 1);
+    assert.match(result.coverage.rejectedCombinations[0].reason,
+      /may only set the complete top-level Frostfire effect record/);
+    assert.deepEqual(scenario.initialState, before,
+      'nested Frostfire paths must never mutate even a non-Engine extension object');
+  }
+
+  {
+    const scenario = structuredClone(baseline);
+    const unit = scenario.initialState.find(row => row.id === frostfireTargetId);
+    unit.extensionState = {};
+    const result = buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-burn-path-bypass-canary',
+      baselineScenario: scenario,
+      hypothesisGroups: [{
+        id: 'burn-atomic-path-canary',
+        rationale: 'Burn state fields must be one atomic top-level tuple patch.',
+        evidenceRefs: ['src/core/effects.js#addBurn', 'tests/burn-counter-own-data-contract.cjs'],
+        options: [{
+          id: 'nested-burn-field',
+          assumption: 'Invalid nested path must not bypass the Burn tuple guard.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: frostfireTargetId,
+            path: ['extensionState', 'burnTurns'],
+            op: 'set',
+            value: 1
+          }]
+        }]
+      }]
+    });
+    assert.equal(result.scenarios.length, 0);
+    assert.equal(result.coverage.rejectedCombinations.length, 1);
+    assert.match(result.coverage.rejectedCombinations[0].reason,
+      /may only set the Burn clock and both penalty latches together/);
+    assert.deepEqual(unit.extensionState, {},
+      'nested Burn paths must not mutate generic state through the hypothesis patcher');
   }
 
   // Accessor-backed fields and ledgers reject before structuredClone so no
