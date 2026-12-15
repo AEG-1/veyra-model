@@ -162,6 +162,87 @@ assertUnknownWithoutMutation({
   targetDamageTakenMultiplier: 1
 }, 'overflowing formula');
 
+
+// A valid own-data Proxy can complete arithmetic without invoking its
+// caller-controlled [[HasProperty]] or [[Get]] traps.
+{
+  const recipient = target('proxy-has-get-traps-not-invoked');
+  let hasCalls = 0;
+  let getCalls = 0;
+  const options = new Proxy({
+    retaliationBase: 200,
+    retaliationRate: 0.25
+  }, {
+    has() {
+      hasCalls += 1;
+      throw new Error('Last Dawn validation must not invoke Proxy has');
+    },
+    get() {
+      getCalls += 1;
+      throw new Error('Last Dawn validation must not read Proxy values');
+    }
+  });
+  const result = api.effects.kaelanHealRetaliation(recipient, options);
+  assert.equal(result.input, 25);
+  assert.equal(result.formula.globalDamageMultiplier, 0.5);
+  assert.equal(result.formula.targetDamageTakenMultiplier, 1);
+  assert.equal(hasCalls, 0);
+  assert.equal(getCalls, 0);
+}
+
+// Self-returning and fresh-prototype options Proxies fail closed with a
+// bounded number of reflection traps and leave the recipient unchanged.
+{
+  let options;
+  let prototypeReads = 0;
+  let hasCalls = 0;
+  let getCalls = 0;
+  options = new Proxy({
+    retaliationBase: 200,
+    retaliationRate: 0.25
+  }, {
+    has() { hasCalls += 1; throw new Error('has trap must not run'); },
+    get() { getCalls += 1; throw new Error('get trap must not run'); },
+    getPrototypeOf() {
+      prototypeReads += 1;
+      return options;
+    }
+  });
+  assertUnknownWithoutMutation(options, 'self-returning options prototype');
+  assert.equal(prototypeReads, 1);
+  assert.equal(hasCalls, 0);
+  assert.equal(getCalls, 0);
+}
+{
+  let prototypeReads = 0;
+  let hasCalls = 0;
+  let getCalls = 0;
+  function freshPrototype() {
+    return new Proxy({}, {
+      getPrototypeOf() {
+        prototypeReads += 1;
+        return freshPrototype();
+      }
+    });
+  }
+  const options = new Proxy({
+    retaliationBase: 200,
+    retaliationRate: 0.25
+  }, {
+    has() { hasCalls += 1; throw new Error('has trap must not run'); },
+    get() { getCalls += 1; throw new Error('get trap must not run'); },
+    getPrototypeOf() {
+      prototypeReads += 1;
+      return freshPrototype();
+    }
+  });
+  assertUnknownWithoutMutation(options, 'fresh prototype chain exceeds limit');
+  assert.ok(prototypeReads > 1 && prototypeReads <= 65,
+    'fresh prototype chain must be rejected at the 64-level ceiling');
+  assert.equal(hasCalls, 0);
+  assert.equal(getCalls, 0);
+}
+
 function makePayload(formula, kind = 'attack') {
   return {
     ok: true,

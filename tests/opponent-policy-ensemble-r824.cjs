@@ -475,6 +475,14 @@ try {
   'each world-policy cell receives a fresh stateful policy instance');
   assert.equal(result.evaluation.schema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+  assert.equal(result.diagnostics.performance.cellResultCache, undefined,
+    'the result cache must not change the default producer output shape');
+  assert.ok(result.diagnostics.cells.every(row =>
+    !Object.prototype.hasOwnProperty.call(row, 'cacheStatus')),
+  'cache-disabled cells must retain the pre-cache diagnostics row shape');
+  assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.workload, 'cachedCellCount'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.workload, 'computedCellCount'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.throughput, 'computedCellsPerSecond'), false);
   assert.equal(observedTraceDigestInputs.length,
     result.evaluation.worldCells.length * rootActions.length * 2,
     'every completed candidate branch exposes exactly its event-array and terminal-state digest inputs; cell diagnostics: '
@@ -856,7 +864,10 @@ try {
     continuationPolicy: 'material_baseline',
     horizonPlies: 8,
     maxCandidates: 2,
-    maxCells: 2
+    maxCells: 2,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
   });
   assert.equal(pageOne.evaluation.worldCells.length, 2);
   assert.deepEqual(Object.keys(pageOne.diagnostics).sort(), [
@@ -904,7 +915,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: cursorTamper
+    resumeCursor: cursorTamper,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INVALID',
   'modified cursor positions must fail the checkpoint digest');
 
@@ -923,7 +937,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: pageOne.diagnostics.performance.schedule.nextCursor
+    resumeCursor: pageOne.diagnostics.performance.schedule.nextCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume against a changed policy identity');
 
@@ -941,7 +958,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: serializedResumeCursor
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume after a perspective/rollout configuration change');
 
@@ -965,9 +985,74 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: serializedResumeCursor
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
   }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
   'a checkpoint must not resume with a changed scenario RNG seed');
+
+  // A stable worldId is not a stable world revision. The resumable cursor must
+  // bind opponent-only state, equipment contribution, and source match identity.
+  const assertResumeCursorRejectsWorldRevision = (changedWorlds, message) => {
+    assert.equal(changedWorlds[0].worldId, worlds[0].worldId,
+      'the revision fixture deliberately retains the original worldId');
+    assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+      worlds: changedWorlds,
+      opponentPolicies: policies,
+      legalActionsProvider: testLegalActionsProvider,
+      verifiedRootLegalActions: rootActions,
+      verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+      legalActionProviderIdentity,
+      beliefProviderIdentity,
+      decisionPointIdentity,
+      continuationPolicy: 'material_baseline',
+      horizonPlies: 8,
+      maxCandidates: 2,
+      maxCells: 2,
+      resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+cellResultCacheMaxEntries: 4,
+cellResultCacheMaxBytes: 1048576
+    }), error => error.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH', message);
+  };
+
+  const changedOpponentStateWorlds = worlds.map((world, index) => index === 0 ? ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      initialState: world.scenario.initialState.map(unit => unit.id === 'enemy-actor'
+        ? { ...unit, hp: unit.hp - 1 }
+        : unit)
+    }
+  }) : world);
+  assertResumeCursorRejectsWorldRevision(
+    changedOpponentStateWorlds,
+    'a checkpoint must reject a changed opponent-only HP/state revision under the same worldId');
+
+  const changedOpponentEquipmentWorlds = worlds.map((world, index) => index === 0 ? ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      initialState: world.scenario.initialState.map(unit => unit.id === 'enemy-actor'
+        ? { ...unit, attackEquipment: Number(unit.attackEquipment || 0) + 1 }
+        : unit)
+    }
+  }) : world);
+  assertResumeCursorRejectsWorldRevision(
+    changedOpponentEquipmentWorlds,
+    'a checkpoint must reject a changed opponent equipment contribution under the same worldId');
+
+  const changedMatchIdentityWorlds = worlds.map((world, index) => index === 0 ? ({
+    ...world,
+    scenario: {
+      ...world.scenario,
+      sourceMatchId: world.scenario.sourceMatchId + '-revision'
+    }
+  }) : world);
+  assertResumeCursorRejectsWorldRevision(
+    changedMatchIdentityWorlds,
+    'a checkpoint must reject a changed source match identity under the same worldId');
 
   const pageTwo = Ensemble.runOpponentPolicyEnsemble({
     worlds,
@@ -982,15 +1067,69 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: serializedResumeCursor
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
   });
   assert.equal(pageTwo.evaluation.worldCells.length, 1);
+  const pageTwoLatency = pageTwo.diagnostics.performance.latencyMs;
+  const pageTwoOmittedCell = pageTwo.diagnostics.cells.find(row => row.status === 'omitted');
+  const pageTwoCompletedCell = pageTwo.diagnostics.cells.find(row => row.status === 'complete');
+  assert.ok(pageTwoOmittedCell && Number.isSafeInteger(pageTwoOmittedCell.durationMs),
+    'an omitted world-policy cell must retain its measured attempt duration');
+  assert.ok(pageTwoCompletedCell && Number.isSafeInteger(pageTwoCompletedCell.durationMs),
+    'a completed world-policy cell must retain its measured duration');
+  assert.equal(pageTwoLatency.attemptedSampleCount, 2,
+    'headline latency samples must include both completed and omitted attempts');
+  assert.equal(pageTwoLatency.completedSampleCount, 1);
+  assert.equal(pageTwoLatency.omittedSampleCount, 1);
+  assert.equal(pageTwoLatency.completedP50, pageTwoCompletedCell.durationMs);
+  assert.equal(pageTwoLatency.omittedP50, pageTwoOmittedCell.durationMs);
+  assert.equal(pageTwoLatency.p50,
+    Math.min(pageTwoCompletedCell.durationMs, pageTwoOmittedCell.durationMs));
+  assert.equal(pageTwoLatency.p95,
+    Math.max(pageTwoCompletedCell.durationMs, pageTwoOmittedCell.durationMs));
+  assert.equal(pageTwoLatency.p99, pageTwoLatency.p95);
   assert.equal(pageTwo.diagnostics.performance.schedule.startIndex, 2);
   assert.equal(pageTwo.diagnostics.performance.schedule.nextIndex, 4);
   assert.equal(pageTwo.diagnostics.performance.schedule.retryCellCount, 0);
   assert.equal(pageTwo.diagnostics.performance.schedule.pendingCellKeys.length, 1);
   assert.ok(pageTwo.diagnostics.performance.schedule.pendingCellKeys[0].includes('policy-aggressive'));
   assert.ok(pageTwo.diagnostics.performance.schedule.nextCursor);
+  assert.equal(pageTwo.diagnostics.performance.cellResultCache.hits, 0);
+  assert.equal(pageTwo.diagnostics.performance.cellResultCache.misses, 2);
+  assert.equal(pageTwo.diagnostics.performance.cellResultCache.stored, 1,
+    'only the completed world-policy cell may enter the reusable result cache');
+
+  // Repeating the same paged attempt must reuse its successful cell but retry
+  // the omitted cell; a failed attempt is never converted into a cache hit.
+  const pageTwoReplay = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
+  });
+  assert.equal(pageTwoReplay.diagnostics.performance.cellResultCache.hits, 1);
+  assert.equal(pageTwoReplay.diagnostics.performance.cellResultCache.misses, 1);
+  assert.equal(pageTwoReplay.diagnostics.performance.cellResultCache.stored, 0);
+  assert.equal(pageTwoReplay.diagnostics.cells.filter(row => row.cacheStatus === 'hit').length, 1);
+  assert.equal(pageTwoReplay.diagnostics.cells.filter(row => row.status === 'omitted').length, 1);
+  assert.equal(pageTwoReplay.diagnostics.performance.schedule.pendingCellKeys.length, 1);
+  assert.ok(pageTwoReplay.diagnostics.performance.schedule.nextCursor);
+  assert.strictEqual(pageTwoReplay.evaluation.worldCells[0], pageTwo.evaluation.worldCells[0]);
 
   omitFixtureCell = false;
   const pageThree = Ensemble.runOpponentPolicyEnsemble({
@@ -1006,7 +1145,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: pageTwo.diagnostics.performance.schedule.nextCursor
+    resumeCursor: pageTwoReplay.diagnostics.performance.schedule.nextCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
   });
   assert.equal(pageThree.evaluation.worldCells.length, 1);
   assert.equal(pageThree.diagnostics.performance.schedule.retryCellCount, 1);
@@ -1015,7 +1157,7 @@ try {
   assert.equal(pageThree.diagnostics.performance.schedule.exhausted, true);
 
   const pagedCells = [...pageOne.evaluation.worldCells,
-    ...pageTwo.evaluation.worldCells, ...pageThree.evaluation.worldCells];
+    ...pageTwoReplay.evaluation.worldCells, ...pageThree.evaluation.worldCells];
   const pagedKeys = pagedCells.map(cell => JSON.stringify([
     cell.worldId,
     cell.opponentPolicyIdentity.id,
@@ -1431,7 +1573,7 @@ try {
     'candidate:judgment-bash', 'candidate:judgment-bash', 'candidate:slash'
   ], 'a policy built from the inferred duplicate-slot rotation must retain its six-action cycle');
   assert.ok(repeatedPolicySet.policies.every(policy =>
-    policy.version === 'r378-observed-timeout-ai-behavior-hypotheses-v4'
+    policy.version === 'r378-observed-timeout-ai-behavior-hypotheses-v5'
   ));
   assert.equal(repeatedPolicySet.worldProbabilitiesAssigned, false);
   assert.ok(observedPolicySet.inference.hypothesisCount > 0);

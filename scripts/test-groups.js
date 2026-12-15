@@ -7,6 +7,7 @@ const TEST_GROUPS = Object.freeze({
   mechanics: Object.freeze([
     'tests/shield-damage-formula-support.cjs',
     'tests/retaliation-formula-support.cjs',
+    'tests/keraunion-amount-helper-own-input-contract.cjs',
     'tests/cost-resource-formula-support.cjs',
     'tests/engine-resource-transition-own-data-contract.cjs',
     'tests/native-turn-counter-own-data-contract.cjs',
@@ -104,6 +105,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/offline-phase1-arbitrary-actor-root-provider-acceptance.cjs',
     'tests/plan07-action-policy-evaluation.cjs',
     'tests/strategic-multiworld-quality-r558.cjs',
+    // Run the focused mark-lifecycle regression before broader R824 orchestration and rollout fixtures.
+    'tests/opponent-policy-engine-brand-guilt-r824.cjs',
     'tests/opponent-policy-ensemble-r824.cjs',
     'tests/opponent-policy-engine-multiturn-r824.cjs',
     'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
