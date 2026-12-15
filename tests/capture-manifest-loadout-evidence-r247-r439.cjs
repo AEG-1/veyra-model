@@ -206,6 +206,60 @@ assert.deepEqual(unresolvedEvidence.provenance.observerContext, {
   sideKeyCoherence: 'observer_side_or_key_unavailable'
 });
 
+function assertObserverMappingCase({ side, key, matchId, expectedSide, expectedKey,
+  expectedStatus, expectedSemantics, expectedCoherence }) {
+  const bundle = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(
+    [manifestEnvelope({
+      'ally:1': {
+        side: 'ally', slot: 1, name: 'Observer mapping case', raw: {}, loadout: allyLoadout
+      }
+    }, matchId, { mySide: side, myKey: key })],
+    { archiveSha256: 'c'.repeat(64) }
+  );
+  assert.equal(bundle.manifest.observerContext.mySide, expectedSide);
+  assert.equal(bundle.manifest.observerContext.myKey, expectedKey);
+  assert.equal(bundle.manifest.observerContext.perspectiveStatus, expectedStatus);
+  assert.equal(bundle.manifest.observerContext.sideLabelsSemantics, expectedSemantics);
+  assert.equal(bundle.manifest.provenance.observerPerspectiveStatus, expectedStatus);
+  assert.equal(bundle.manifest.provenance.observerSide, expectedSide);
+  assert.equal(bundle.manifest.provenance.observerKey, expectedKey);
+  const evidence = bundle.turnCycleLedger.roster[0].manifestLoadoutEvidence;
+  assert.equal(evidence.provenance.observerContext.perspectiveStatus, expectedStatus);
+  assert.equal(evidence.provenance.observerContext.sideLabelsSemantics, expectedSemantics);
+  assert.equal(evidence.provenance.observerContext.sideKeyCoherence, expectedCoherence);
+  assert.equal(evidence.temporalScope, 'historical_first_seen_match_manifest_only');
+  assert.equal(evidence.decisionEligible, false);
+}
+
+assertObserverMappingCase({
+  side: 'north', key: 'north:1', matchId: 777006,
+  expectedSide: null, expectedKey: 'north:1',
+  expectedStatus: 'manifest_observer_mapping_invalid',
+  expectedSemantics: 'observer_mapping_not_established',
+  expectedCoherence: 'observer_side_or_key_unavailable'
+});
+assertObserverMappingCase({
+  side: 'ally', key: '   ', matchId: 777007,
+  expectedSide: 'ally', expectedKey: null,
+  expectedStatus: 'manifest_observer_mapping_invalid',
+  expectedSemantics: 'observer_mapping_not_established',
+  expectedCoherence: 'observer_side_or_key_unavailable'
+});
+assertObserverMappingCase({
+  side: 'ally', key: 123, matchId: 777008,
+  expectedSide: 'ally', expectedKey: null,
+  expectedStatus: 'manifest_observer_mapping_invalid',
+  expectedSemantics: 'observer_mapping_not_established',
+  expectedCoherence: 'observer_side_or_key_unavailable'
+});
+assertObserverMappingCase({
+  side: 'ally', key: 'enemy:1', matchId: 777009,
+  expectedSide: 'ally', expectedKey: 'enemy:1',
+  expectedStatus: 'manifest_observer_mapping_invalid',
+  expectedSemantics: 'observer_side_key_prefix_mismatch',
+  expectedCoherence: 'observer_side_key_prefix_mismatch'
+});
+
 // Historical manifest evidence must not cross into the live R439 roster,
 // even if a caller combines the static capture object with live roster input.
 const liveLedger = CaptureTurnCycleObserver.createLiveTurnCycleObservationLedgerResearch439({
