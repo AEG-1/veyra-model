@@ -1734,7 +1734,9 @@ function makeHistoricalManifestLedger({
     get() { getterCalls += 1; return { base: 999 }; }
   });
   assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: accessorLedger }),
-    /contradicts its own field-state descriptor/);
+    error => error?.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE'
+      && error.reason === 'accessor_or_non_enumerable_property',
+    'the graph preflight must reject an accessor before semantic field reconciliation');
   assert.equal(getterCalls, 0, 'historical manifest accessors must never execute');
 
   const unboundSource = payload();
