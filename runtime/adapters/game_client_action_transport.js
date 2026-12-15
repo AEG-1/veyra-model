@@ -1848,7 +1848,7 @@ async function runGameClientEngineTurn({
   objectAt(decision, 'strategicDecision');
   const explicitDecisionAbstention = decision.chosenAction == null
     && (decision.selectionStatus === 'abstained_unresolved_proc_outcomes'
-      || (decision.selectionStatus === 'abstained_unresolved_action_outcomes'
+      || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
         && Array.isArray(decision.selectionBlockers) && decision.selectionBlockers.length > 0));
   let chosen = explicitDecisionAbstention
     ? null : objectAt(decision.chosenAction, 'strategicDecision.chosenAction');
@@ -2039,8 +2039,8 @@ async function runGameClientEngineTurn({
     decision = { ...decision, liveHypothesisAnalysisStatus };
   }
   if (chosen == null) {
-    if (!['abstained_unresolved_proc_outcomes', 'abstained_unresolved_action_outcomes'].includes(decision.selectionStatus)
-        || (decision.selectionStatus === 'abstained_unresolved_action_outcomes'
+    if (!['abstained_unresolved_proc_outcomes', 'abstain_unresolved_action_outcomes'].includes(decision.selectionStatus)
+        || (decision.selectionStatus === 'abstain_unresolved_action_outcomes'
           && (!Array.isArray(decision.selectionBlockers) || decision.selectionBlockers.length === 0))) {
       fail('GAME_CLIENT_ENGINE_DECISION_CHOICE_REQUIRED',
         'the Strategic Move policy omitted a chosen action without an explicit unresolved-outcome abstention');
@@ -2058,7 +2058,7 @@ async function runGameClientEngineTurn({
       chosenAction: null,
       submission: {
         status: 'not_attempted',
-        code: decision.selectionStatus === 'abstained_unresolved_action_outcomes'
+        code: decision.selectionStatus === 'abstain_unresolved_action_outcomes'
           ? 'STRATEGY_ACTION_OUTCOME_UNRESOLVED' : 'STRATEGY_UNRESOLVED_MECHANICS',
         requestSent: false
       },

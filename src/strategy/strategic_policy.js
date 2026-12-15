@@ -1958,7 +1958,7 @@ function chooseStrategicMove({
     let procResolutionUncertainty = Array.isArray(report.deterministic.procResolutionUncertainty)
       ? report.deterministic.procResolutionUncertainty.slice() : [];
     let decisionScore = unresolvedOutcome ? null : (rankingEligible ? report.deterministic.utilityAfter : null);
-    let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome_abstention'
+    let decisionBasis = unresolvedOutcome ? 'unresolved_action_outcome'
       : (rankingEligible ? 'deterministic_state_utility' : 'unresolved_proc_outcome_abstention');
     let learnedActionValue = null;
 
@@ -2035,7 +2035,7 @@ function chooseStrategicMove({
     if (!rankingEligible) {
       decisionScore = null;
       decisionBasis = unresolvedOutcome
-        ? 'unresolved_action_outcome_abstention' : 'unresolved_proc_outcome_abstention';
+        ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention';
       report.deterministic.rankingEligible = false;
       if (!unresolvedOutcome) {
         report.deterministic.procResolutionUncertainty = procResolutionUncertainty;
@@ -2123,7 +2123,7 @@ function chooseStrategicMove({
     chosenAction: chosen?.action ?? null,
     chosenScore: chosen?.decisionScore ?? null,
     chosenDecisionBasis: chosen?.decisionBasis ?? (hasUnresolvedActionOutcomes
-      ? 'unresolved_action_outcome_abstention' : 'unresolved_proc_outcome_abstention')
+      ? 'unresolved_action_outcome' : 'unresolved_proc_outcome_abstention')
   };
 }
 
