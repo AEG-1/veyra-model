@@ -1681,6 +1681,20 @@ function makeHistoricalManifestLedger({
   assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: accessorLedger }),
     /contradicts its own field-state descriptor/);
   assert.equal(getterCalls, 0, 'historical manifest accessors must never execute');
+
+  const unboundSource = payload();
+  const unboundBatch = extractLiveCombatStatObservationsResearch246(unboundSource, { sinceLogId: 3 });
+  const unboundBelief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    currentViewerBinding: { unitKey: 'ally-key-1', side: 'ally' },
+    observationBatch: unboundBatch,
+    providerSourceSha256: providerRow.sha256,
+    historicalManifestLoadoutLedger: makeHistoricalManifestLedger()
+  });
+  assert.equal(unboundBelief.perspective.bindingVerified, false);
+  assert.equal(unboundBelief.historicalManifestLoadoutJoin.status, 'unbound_current_viewer_context');
+  assert.equal(unboundBelief.coverage.historicalManifestLoadoutActorCount, 0,
+    'historical roster data cannot join to a caller-asserted current-viewer perspective');
 }
 
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
