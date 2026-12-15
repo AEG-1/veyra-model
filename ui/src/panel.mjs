@@ -199,24 +199,44 @@ export function mountVeyraStatusPanel({
     }, null, 2);
     return true;
   }
-  root.appendChild(host);
-  render();
-  if (typeof setIntervalImpl === 'function') {
-    refreshTimer = setIntervalImpl(render, refreshIntervalMs);
-    refreshScheduled = true;
+  function releaseRefreshTimer() {
+    if (!refreshScheduled) return;
+    const timer = refreshTimer;
+    refreshScheduled = false;
+    refreshTimer = null;
+    // Teardown remains best-effort: a scheduler failure must not prevent the
+    // panel node from being detached or leave the instance refreshable.
+    try { clearIntervalImpl(timer); } catch (_) {}
   }
+
+  function rollbackFailedMount() {
+    destroyed = true;
+    releaseRefreshTimer();
+    try { host.remove(); } catch (_) {}
+  }
+
+  try {
+    root.appendChild(host);
+    render();
+    if (typeof setIntervalImpl === 'function') {
+      refreshTimer = setIntervalImpl(render, refreshIntervalMs);
+      refreshScheduled = true;
+    }
+  } catch (error) {
+    // Do not strand a partially initialized panel when the first diagnostic
+    // render or refresh scheduler fails before a destroy handle can be returned.
+    rollbackFailedMount();
+    throw error;
+  }
+
   return Object.freeze({
     element: host,
     refresh: render,
     destroy() {
       if (destroyed) return false;
       destroyed = true;
-      if (refreshScheduled) {
-        clearIntervalImpl(refreshTimer);
-        refreshScheduled = false;
-        refreshTimer = null;
-      }
-      host.remove();
+      releaseRefreshTimer();
+      try { host.remove(); } catch (_) {}
       return true;
     }
   });

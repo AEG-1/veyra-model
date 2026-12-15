@@ -117,6 +117,167 @@ function verifyIndependentSiblingCandidates(independent, receiptActions, skillNa
       'R550_AUDIT_CANDIDATE_SET_MISMATCH');
   }
 }
+
+function normalizeR550TargetCoveragePartition(coverage, rosterIds, skillName) {
+  const invalid = message => fail(
+    skillName + ' target coverage ' + message,
+    'R550_NATIVE_TARGET_COVERAGE_INVALID'
+  );
+  if (!isRecord(coverage) || !Array.isArray(rosterIds)) {
+    invalid('must be an object bound to an explicit roster');
+  }
+  const expectedRosterIds = rosterIds.slice();
+  if (expectedRosterIds.some(id => typeof id !== 'string' || !id.trim())
+      || new Set(expectedRosterIds).size !== expectedRosterIds.length) {
+    invalid('roster identities must be unique nonempty strings');
+  }
+  const readIds = (value, label) => {
+    if (!Array.isArray(value)
+        || value.some(id => typeof id !== 'string' || !id.trim())
+        || new Set(value).size !== value.length) {
+      invalid(label + ' must be an array of unique nonempty string identities');
+    }
+    return value.slice().sort();
+  };
+  const evaluatedUnitIds = readIds(coverage.evaluatedUnitIds, 'evaluatedUnitIds');
+  const eligibleUnitIds = readIds(coverage.eligibleUnitIds, 'eligibleUnitIds');
+  if (!Array.isArray(coverage.excludedUnits)) invalid('excludedUnits must be an array');
+  const excludedUnits = coverage.excludedUnits.map(row => {
+    if (!isRecord(row) || typeof row.unitId !== 'string' || !row.unitId.trim()
+        || typeof row.reason !== 'string' || !row.reason.trim()
+        || typeof row.evidence !== 'string' || !row.evidence.trim()) {
+      invalid('excluded rows require a string unitId, reason and evidence');
+    }
+    return { unitId: row.unitId, reason: row.reason, evidence: row.evidence };
+  }).sort((a, b) => a.unitId.localeCompare(b.unitId));
+  const excludedIds = excludedUnits.map(row => row.unitId);
+  if (new Set(excludedIds).size !== excludedIds.length) {
+    invalid('excludedUnits contain duplicate identities');
+  }
+  const expected = expectedRosterIds.slice().sort();
+  if (evaluatedUnitIds.join('|') !== expected.join('|')) {
+    invalid('evaluatedUnitIds do not equal the complete R511 roster');
+  }
+  const evaluatedSet = new Set(evaluatedUnitIds);
+  const eligibleSet = new Set(eligibleUnitIds);
+  const excludedSet = new Set(excludedIds);
+  for (const id of eligibleUnitIds) {
+    if (!evaluatedSet.has(id)) invalid('eligibleUnitIds contain an identity outside the evaluated roster');
+  }
+  for (const id of excludedIds) {
+    if (!evaluatedSet.has(id)) invalid('excludedUnits contain an identity outside the evaluated roster');
+    if (eligibleSet.has(id)) invalid('eligible and excluded identities overlap');
+  }
+  const partition = [...eligibleUnitIds, ...excludedIds].sort();
+  if (partition.join('|') !== evaluatedUnitIds.join('|')) {
+    invalid('eligible and excluded identities do not partition the evaluated roster');
+  }
+  return { evaluatedUnitIds, eligibleUnitIds, excludedUnits };
+}
+function assertR550SingleTargetCandidates(skillName, skillActions, eligibleUnitIds) {
+  const targetIds = skillActions.map(action => {
+    if (!isRecord(action) || typeof action.targetId !== 'string' || !action.targetId.trim()
+        || !Array.isArray(action.targetIds) || action.targetIds.length !== 0
+        || (action.targetCount != null && action.targetCount !== 1)) {
+      fail(skillName + ' candidates must each bind exactly one targetId',
+        'R550_NATIVE_TARGET_CANDIDATES_INVALID');
+    }
+    return action.targetId;
+  }).sort();
+  if (new Set(targetIds).size !== targetIds.length
+      || targetIds.join('|') !== eligibleUnitIds.join('|')) {
+    fail(skillName + ' candidate target IDs do not exactly match the eligible target partition',
+      'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE');
+  }
+}
+function buildR550NativeTargetCoverage({ skillName, skillActions, disposition, actor, roster, rosterIds, mode }) {
+  if (skillName === 'Heal') {
+    const normalized = normalizeR550TargetCoveragePartition(
+      disposition?.targetCoverage, rosterIds, skillName
+    );
+    assertR550SingleTargetCandidates(skillName, skillActions, normalized.eligibleUnitIds);
+    return {
+      skillName,
+      ...normalized,
+      evidence: 'R501 descriptor-bound target coverage; exact targets reconciled to R511 candidates and R514 sibling signatures'
+    };
+  }
+  const actorId = actor?.id;
+  if (typeof actorId !== 'string' || !actorId.trim()) {
+    fail(skillName + ' requires a canonical string actor ID', 'R550_NATIVE_TARGET_COVERAGE_INVALID');
+  }
+  const sameSideMembers = roster.filter(unit =>
+    unit.side === actor.side && unit.slotVacant !== true
+  );
+  const stateIsComplete = unit => typeof unit.alive === 'boolean'
+    && typeof unit.hp === 'number' && Number.isFinite(unit.hp) && unit.hp >= 0
+    && unit.alive === (unit.hp > 0);
+  if (sameSideMembers.some(unit => !stateIsComplete(unit))) {
+    fail(skillName + ' same-side recipient life-state partition is incomplete',
+      'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE');
+  }
+  let eligibleUnits;
+  let excludedReason;
+  let evidence;
+  if (skillName === 'Revive') {
+    eligibleUnits = sameSideMembers.filter(unit =>
+      unit.id !== actorId && unit.alive === false && unit.hp === 0
+    );
+    excludedReason = unit => unit.slotVacant === true ? 'vacant_slot'
+      : unit.side !== actor.side ? 'wrong_side'
+        : unit.id === actorId ? 'actor_cannot_be_a_revive_recipient' : 'not_defeated';
+    evidence = 'R511 decision-bound full-roster state; eligible recipients are defeated non-caster same-side units';
+  } else if (skillName === 'Sanctified Breach') {
+    if (mode !== '5v5' || roster.length !== 10) {
+      fail('Sanctified Breach target coverage is supported only for the exact 5v5 roster',
+        'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE');
+    }
+    eligibleUnits = sameSideMembers.filter(unit => unit.alive === true && unit.hp > 0);
+    if (!eligibleUnits.some(unit => unit.id === actorId)
+        || eligibleUnits.length < 1 || eligibleUnits.length > 5) {
+      fail('Sanctified Breach requires one to five living same-side recipients including its caster',
+        'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE');
+    }
+    if (skillActions.length !== 1) {
+      fail('Sanctified Breach must emit exactly one party-recipient action',
+        'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE');
+    }
+    const action = skillActions[0];
+    if (action.targetId != null || !Array.isArray(action.targetIds)
+        || action.targetIds.length !== 0 || action.targetCount !== eligibleUnits.length) {
+      fail('Sanctified Breach targetCount must equal the complete living same-side recipient set',
+        'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE');
+    }
+    excludedReason = unit => unit.slotVacant === true ? 'vacant_slot'
+      : unit.side !== actor.side ? 'wrong_side' : 'not_living_same_side_recipient';
+    evidence = 'R511 decision-bound full-roster state; eligible recipients are all living non-vacant same-side units including the caster';
+  } else {
+    fail('does not have a maintained native target-coverage rule',
+      'R550_NATIVE_TARGET_COVERAGE_INVALID');
+  }
+  const eligibleUnitIds = eligibleUnits.map(unit => {
+    if (typeof unit.id !== 'string' || !unit.id.trim()) {
+      fail(skillName + ' recipient IDs must be canonical strings', 'R550_NATIVE_TARGET_COVERAGE_INVALID');
+    }
+    return unit.id;
+  }).sort();
+  if (skillName === 'Revive') {
+    assertR550SingleTargetCandidates(skillName, skillActions, eligibleUnitIds);
+  }
+  const eligibleSet = new Set(eligibleUnitIds);
+  const coverage = {
+    evaluatedUnitIds: rosterIds.slice(),
+    eligibleUnitIds,
+    excludedUnits: roster.filter(unit => !eligibleSet.has(String(unit.id))).map(unit => ({
+      unitId: unit.id,
+      reason: excludedReason(unit),
+      evidence
+    }))
+  };
+  const normalized = normalizeR550TargetCoveragePartition(coverage, rosterIds, skillName);
+  return { skillName, ...normalized, evidence };
+}
+
 function canonicalKind(name, attackNames) {
   if (attackNames.has(name)) return 'atk';
   if (name === 'Heal') return 'heal';
@@ -432,6 +593,7 @@ function createR173LegalActionSetFromR514({
   const unresolvedNativeActions = [];
   const promotedNames = new Set();
   const inventorySkillAudit = [];
+  const nativeTargetCoverageRows = [];
   const supportedNativeActions = new Set(['Heal', 'Revive', 'Sanctified Breach']);
 
   for (const name of manifestNames) {
@@ -451,10 +613,27 @@ function createR173LegalActionSetFromR514({
       && independent.actual.length === skillActions.length;
     if (exact) verifyIndependentSiblingCandidates(independent, skillActions, name);
     const nativeSupported = isAttack || supportedNativeActions.has(name);
-    if (exact && nativeSupported && (!isAttack || opponentTargetDomainComplete)) {
+    let nativeTargetCoverage = null;
+    let nativeTargetCoverageFailure = null;
+    if (exact && nativeSupported && !isAttack) {
+      try {
+        nativeTargetCoverage = buildR550NativeTargetCoverage({
+          skillName: name, skillActions, disposition, actor, roster, rosterIds, mode: modeLabel
+        });
+      } catch (error) {
+        nativeTargetCoverageFailure = error?.message || 'native target coverage could not be verified';
+      }
+    }
+    const targetDomainComplete = isAttack
+      ? opponentTargetDomainComplete
+      : nativeTargetCoverage !== null;
+    if (exact && nativeSupported && targetDomainComplete) {
       promotedNames.add(name);
       if (isAttack) activeAttackNames.push(name);
-      else activeNativeNames.push(name);
+      else {
+        activeNativeNames.push(name);
+        nativeTargetCoverageRows.push(nativeTargetCoverage);
+      }
       inventorySkillAudit.push({
         skillName: name, disposition: 'exact',
         sourceDispositionStatus: disposition.status,
@@ -470,7 +649,9 @@ function createR173LegalActionSetFromR514({
       ? 'independent sibling audit is exact, but R173 has no maintained native action adapter for this domain'
       : exact && isAttack && !opponentTargetDomainComplete
         ? 'opposing target life-state partition is incomplete'
-        : 'provider disposition or independent sibling audit does not establish an exact candidate set';
+        : exact && !isAttack && nativeSupported && nativeTargetCoverageFailure
+          ? nativeTargetCoverageFailure
+          : 'provider disposition or independent sibling audit does not establish an exact candidate set';
     if (hasSafeBlockedDisposition(disposition, skillActions)) {
       const excluded = {
         skillName: name, kind, status: 'excluded',
@@ -580,21 +761,8 @@ function createR173LegalActionSetFromR514({
       'R550_NO_INDEPENDENTLY_VERIFIED_CANDIDATES');
   }
 
-  const healDisposition = activeNativeNames.includes('Heal') ? dispositionBySkill.get('Heal') : null;
-  const healCoverage = healDisposition?.targetCoverage;
-  if (activeNativeNames.includes('Heal')
-      && (!Array.isArray(healCoverage?.evaluatedUnitIds)
-        || !Array.isArray(healCoverage?.eligibleUnitIds)
-        || !Array.isArray(healCoverage?.excludedUnits))) {
-    fail('active Heal requires the provider-emitted complete target partition');
-  }
-  const nativeActionTargetCoverage = activeNativeNames.includes('Heal')
-    ? [{
-      skillName: 'Heal',
-      evaluatedUnitIds: healCoverage.evaluatedUnitIds,
-      eligibleUnitIds: healCoverage.eligibleUnitIds,
-      excludedUnits: healCoverage.excludedUnits
-    }] : [];
+  const nativeActionTargetCoverage = nativeTargetCoverageRows
+    .slice().sort((a, b) => a.skillName.localeCompare(b.skillName));
 
   const candidateAudit = {
     schema: 'veyra.r550.r173_candidate_coverage_bridge.v1',
@@ -737,5 +905,6 @@ module.exports = Object.freeze({
   adaptR501ActionForR173,
   createR173LegalActionSetFromR514,
   createR173LegalActionsProvider,
-  hashOfflineSelfPlayValueR500
+  hashOfflineSelfPlayValueR500,
+  normalizeR550TargetCoveragePartition
 });

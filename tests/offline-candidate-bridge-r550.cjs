@@ -6,7 +6,8 @@ const {
   adaptR501ActionForR173,
   createR173LegalActionsProvider,
   createR173LegalActionSetFromR514,
-  hashOfflineSelfPlayValueR500
+  hashOfflineSelfPlayValueR500,
+  normalizeR550TargetCoveragePartition
 } = require('../scripts/candidate_coverage_bridge.js');
 
 const offlineProvider = api.createVeyraOfflineSelfPlayNativeLegalActionProviderR501();
@@ -57,6 +58,47 @@ error => error?.code === 'R550_ACTION_TOKEN_LEDGER_MISSING');
 assert.equal(typeof offlineProvider.decisionRootReceiptFactory, 'function');
 assert.equal(typeof offlineProvider.legalSiblingAuditFactory, 'function');
 assert.equal(typeof runner.hashJson, 'function');
+
+// Target coverage is a full-roster partition, not merely three present arrays.
+// It must preserve ID types and account for each roster identity exactly once.
+const validTargetPartition = {
+  evaluatedUnitIds: ['ally-1', 'ally-2', 'enemy-1'],
+  eligibleUnitIds: ['enemy-1'],
+  excludedUnits: [
+    { unitId: 'ally-1', reason: 'same_side', evidence: 'same decision roster' },
+    { unitId: 'ally-2', reason: 'same_side', evidence: 'same decision roster' }
+  ]
+};
+assert.deepEqual(
+  normalizeR550TargetCoveragePartition(validTargetPartition,
+    ['enemy-1', 'ally-2', 'ally-1'], 'partition fixture'),
+  {
+    evaluatedUnitIds: ['ally-1', 'ally-2', 'enemy-1'],
+    eligibleUnitIds: ['enemy-1'],
+    excludedUnits: [
+      { unitId: 'ally-1', reason: 'same_side', evidence: 'same decision roster' },
+      { unitId: 'ally-2', reason: 'same_side', evidence: 'same decision roster' }
+    ]
+  }
+);
+const malformedTargetPartitions = [
+  { ...validTargetPartition, evaluatedUnitIds: ['ally-1', 'ally-1', 'enemy-1'] },
+  { ...validTargetPartition, eligibleUnitIds: ['enemy-1', 'ally-1'] },
+  { ...validTargetPartition, excludedUnits: validTargetPartition.excludedUnits.slice(0, 1) },
+  { ...validTargetPartition, evaluatedUnitIds: ['ally-1', 'ally-2', 'foreign-1'] },
+  { ...validTargetPartition, eligibleUnitIds: [1] },
+  { ...validTargetPartition, excludedUnits: [
+    { unitId: 'ally-1', reason: '', evidence: 'x' }, validTargetPartition.excludedUnits[1]
+  ] }
+];
+for (const malformed of malformedTargetPartitions) {
+  assert.throws(
+    () => normalizeR550TargetCoveragePartition(malformed,
+      ['ally-1', 'ally-2', 'enemy-1'], 'partition fixture'),
+    error => error?.code === 'R550_NATIVE_TARGET_COVERAGE_INVALID'
+  );
+}
+
 
 function makeRoot({ scenarioId, cluster, seed, allySkills, actorId = 'ally-paladin', enemyId = 'enemy-paladin' }) {
   const roster = [
@@ -632,6 +674,17 @@ assert.equal(clericCandidates.complete, true);
 assert.deepEqual(clericCandidates.actions.map(row =>
   typeof row.skill === 'string' ? row.skill : row.skill?.name), ['Revive']);
 assert.ok(clericCandidates.coverage.nativeActionNames.includes('Revive'));
+const reviveTargetCoverage = clericCandidates.coverage.nativeActionTargetCoverage
+  .find(row => row.skillName === 'Revive');
+assert.ok(reviveTargetCoverage, 'an emitted Revive candidate set must carry target coverage');
+assert.equal(reviveTargetCoverage.evaluatedUnitIds.length, clericRoster.length);
+assert.deepEqual(reviveTargetCoverage.eligibleUnitIds, ['ally-cleric-2']);
+assert.equal(reviveTargetCoverage.excludedUnits.length, clericRoster.length - 1);
+assert.deepEqual(
+  [...reviveTargetCoverage.eligibleUnitIds, ...reviveTargetCoverage.excludedUnits.map(row => row.unitId)].sort(),
+  clericRoster.map(unit => unit.id).sort(),
+  'Revive eligible and excluded populations must partition the complete same-decision roster'
+);
 const unresolvedHeal = clericCandidates.coverage.unresolvedNativeActions.find(row => row.skillName === 'Heal');
 assert.ok(unresolvedHeal, 'unsupported Heal target semantics must remain explicitly unresolved');
 assert.equal(unresolvedHeal.reasonCode, 'target_set_input_unknown');
@@ -639,4 +692,4 @@ assert.equal(unresolvedHeal.targetSetProbe, true);
 assert.equal(unresolvedHeal.targetCandidateCountKnown, false);
 assert.equal(clericCandidates.coverage.candidateAudit.schedulerBoundary.matchSchedulerCursorParityEstablished, false);
 
-console.log('R550 candidate bridge passed: exact Judgment Bash promoted; unresolved Slash quarantined; missing sibling, tampered receipt and missing scenario binding fail closed; Tier-1 only');
+console.log('R550 candidate bridge passed: exact candidates, R511/R514 identity binding and full native-target partitions validated; Tier-1 only');
