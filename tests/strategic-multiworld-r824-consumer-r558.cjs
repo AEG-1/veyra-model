@@ -265,15 +265,19 @@ const actorObservableContinuationPolicy = Ensemble.createR376OpponentPolicyDescr
   defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
 });
 
+const producerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
+  plannerDecisionPointIdentity: decisionPointIdentity,
+  verifiedRootActions: rootCandidates
+});
 const resultEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
   worlds,
   opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
   legalActionsProvider,
   verifiedRootLegalActions: rootCandidates,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  verifiedRootCandidateSetSha256: producerDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity,
+  decisionPointIdentity: producerDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'actor_observable_policy',
   actorObservableContinuationPolicy,
