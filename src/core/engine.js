@@ -87,7 +87,10 @@ const NON_SAMPLED_STATUS_PROC_TRIGGER_REASONS = Object.freeze({
   palladion_reflection: 'trigger_eligibility_unknown',
   mirror_aegis_counter: 'trigger_eligibility_unknown',
   varkhoryn_crit_curse: 'trigger_eligibility_unknown',
-  keraunion_thunder_chain: 'estimate_only_do_not_sample'
+  keraunion_thunder_chain: 'estimate_only_do_not_sample',
+  // Catalog rates are not tied to a same-event actor trigger profile. A caller
+  // chance must not stand in for that required source-bound observation.
+  mana_shield: 'actor_trigger_profile_required_no_sample'
 });
 const STATUS_PROC_PAYLOAD_FIELDS = Object.freeze({
   poison: Object.freeze(['duration']),
