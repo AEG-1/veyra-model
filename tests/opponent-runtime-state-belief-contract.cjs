@@ -192,7 +192,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'a world-state value cannot diverge from its worldStateSha256');
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.30.0');
+  assert.equal(belief.provider.version, '1.31.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1226,7 +1226,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
-  assert.equal(belief.provider.version, '1.30.0');
+  assert.equal(belief.provider.version, '1.31.0');
   assert.equal(belief.decisionPointReady, false);
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
@@ -1375,6 +1375,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
 
   assert.ok(validStatus && ambiguousPassive && malformedDuration);
   assert.equal(validStatus.participantRole, 'actor');
+  assert.equal(validStatus.participantSourcePath, 'new_logs[id=6].details.actor');
   assert.equal(validStatus.actorRef, 'enemy:1');
   assert.equal(validStatus.counterpartRef, 'ally:1');
   assert.equal(validStatus.kind, 'status');
@@ -1395,10 +1396,12 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
 
   assert.ok(allyLogSix);
   assert.equal(allyLogSix.participantRole, 'target');
+  assert.equal(allyLogSix.participantSourcePath, 'new_logs[id=6].details.target');
   assert.equal(allyLogSix.actorRef, 'ally:1');
   assert.equal(allyLogSix.counterpartRef, 'enemy:1');
   assert.equal(enemyTwoByLog.get(7).participantRole, 'actor');
   assert.equal(ambiguousPassive.participantRole, 'target');
+  assert.equal(ambiguousPassive.participantSourcePath, 'new_logs[id=7].details.target');
   assert.equal(ambiguousPassive.counterpartRef, 'enemy:2');
   assert.equal(ambiguousPassive.effect.value, null);
   assert.equal(ambiguousPassive.effect.knownness, 'ambiguous_multiple_source_fields');
@@ -1491,9 +1494,11 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const supportActor = enemyOneByLog.get(6);
   const supportTarget = allyByLog.get(6);
   assert.equal(supportActor.participantRole, 'actor');
+  assert.equal(supportActor.participantSourcePath, 'new_logs[id=6].details.actor');
   assert.equal(supportActor.actorRef, 'enemy:1');
   assert.equal(supportActor.counterpartRef, 'ally:1');
   assert.equal(supportTarget.participantRole, 'target');
+  assert.equal(supportTarget.participantSourcePath, 'new_logs[id=6].details.target');
   assert.equal(supportTarget.actorRef, 'ally:1');
   assert.equal(supportTarget.counterpartRef, 'enemy:1');
   assert.equal(supportActor.outcomeKnownness, 'raw_support_detail_not_projected');
@@ -1546,7 +1551,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
       'actorRef', 'counterpartKnownness', 'counterpartRef', 'currentStatePromotion',
       'decisionEligibilityReason', 'decisionEligible', 'evidenceRef', 'kind', 'logId',
       'matchId', 'ordering', 'outcomeKnownness', 'participantAttributionKnownness',
-      'participantRole', 'source', 'sourcePath', 'supportSemanticsKnownness',
+      'participantRole', 'participantSourcePath', 'source', 'sourcePath', 'supportSemanticsKnownness',
       'temporalScope'
     ].sort());
   }
@@ -1672,7 +1677,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.30.0');
+  assert.equal(belief.provider.version, '1.31.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
@@ -1701,6 +1706,11 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   assert.equal(resourceActor.kind, 'advanced_resource');
   assert.equal(resourceActor.participantRole, 'actor');
   assert.deepEqual(resourceActor.skillId, { value: 'resource-skill-7', knownness: 'observed_nonempty_text' });
+  const resourceTransition = ally.resourceTransitionObservations.find(row => row.logId === 8);
+  assert.ok(resourceTransition);
+  assert.equal(resourceTransition.actorRef, 'ally:1');
+  assert.equal(resourceTransition.participantSourcePath, 'new_logs[id=8].details.actor');
+  assert.equal(resourceTransition.decisionEligible, false);
   const attackActor = byLog(enemyTwo, 9);
   assert.equal(attackActor.kind, 'attack');
   assert.equal(attackActor.participantRole, 'actor');
