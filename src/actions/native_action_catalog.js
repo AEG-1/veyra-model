@@ -791,13 +791,16 @@ function snapshotTargetProviderResult(value, skillName) {
   // arrays themselves (for example, a sparse targetIds array) as well as for
   // their individual elements.
   function identityArrayErrorCode(path) {
-    if (path.endsWith('.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
-    if (path.endsWith('.coverage.evaluatedUnitIds')
-        || path.endsWith('.coverage.eligibleUnitIds')
-        || path.endsWith('.coverage.excludedUnits')) {
+    // Element-descriptor failures are reported at parent[index]; normalize
+    // that suffix back to the semantic identity-array field.
+    const arrayPath = path.replace(/\\[\\d+\\]$/, '');
+    if (arrayPath.endsWith('.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
+    if (arrayPath.endsWith('.coverage.evaluatedUnitIds')
+        || arrayPath.endsWith('.coverage.eligibleUnitIds')
+        || arrayPath.endsWith('.coverage.excludedUnits')) {
       return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
     }
-    if (path.endsWith('.metadata.aegisRecipientIds')) {
+    if (arrayPath.endsWith('.metadata.aegisRecipientIds')) {
       return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
     }
     return null;
