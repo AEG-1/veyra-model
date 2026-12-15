@@ -3672,8 +3672,52 @@ function snapshotSupportShieldOwnerStartLayer(state) {
 function createSupportShieldOwnerStartExpiryPlan(unit, snapshot) {
   if (!unit || typeof unit !== 'object' || !snapshot || typeof snapshot !== 'object'
       || !snapshot.ledger || !Array.isArray(snapshot.ledger.layers)
+      || !snapshot.sourceRefs || typeof snapshot.sourceRefs !== 'object'
       || typeof snapshot.shield !== 'number' || !Number.isFinite(snapshot.shield)) {
     throw new TypeError('Support-shield owner-start plan requires a complete detached snapshot');
+  }
+  // A plan can only be minted from own-data destinations that still match
+  // the detached snapshot. The native adapter performs the full adversarial
+  // descriptor sweep after this factory returns; these checks prevent callers
+  // from supplying an unrelated/fabricated ledger to this Engine commit API.
+  const shieldDescriptor = Object.getOwnPropertyDescriptor(unit, 'shield');
+  if (!shieldDescriptor || !Object.prototype.hasOwnProperty.call(shieldDescriptor, 'value')
+      || shieldDescriptor.value !== snapshot.shield) {
+    throw new TypeError('Support-shield owner-start plan does not match the unit aggregate shield');
+  }
+  for (const [field, expected] of Object.entries(snapshot.sourceRefs)) {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    if (expected === undefined) {
+      if (descriptor) throw new TypeError('Support-shield owner-start source appeared during plan creation');
+    } else if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.value !== expected) {
+      throw new TypeError('Support-shield owner-start source identity does not match its own-data snapshot');
+    }
+  }
+  const ledgerLayersByKey = new Map(snapshot.ledger.layers.map(layer => [layer.key, layer]));
+  const nestedChecks = [
+    ['radiantGuardShieldLayer', snapshot.radiantGuard, ['remaining', 'grantedTotal', 'rate', 'applierId', 'expiryClock']],
+    ['sacredOathShieldLayer', snapshot.sacredOath, ['remaining', 'grantedTotal', 'rate', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']],
+    ['divineBarrierLayer', snapshot.divineBarrier, ['remaining', 'grantedTotal', 'applierId', 'recipientOwnerTurnsRemaining', 'expiryClock']],
+    ['radiantGuardSacredOathBundle', snapshot.supportBundle, ['remaining', 'grantedTotal', 'applierId', 'componentAllocation', 'expiryClock']]
+  ];
+  for (const [field, state, nestedFields] of nestedChecks) {
+    if (!state || !state.layer) continue;
+    for (const nestedField of nestedFields) {
+      const descriptor = Object.getOwnPropertyDescriptor(state.layer, nestedField);
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.value !== state[nestedField]) {
+        throw new TypeError('Support-shield owner-start nested operand does not match its own-data snapshot');
+      }
+    }
+    const key = field === 'radiantGuardShieldLayer' ? 'radiant_guard'
+      : field === 'sacredOathShieldLayer' ? 'sacred_oath'
+        : field === 'divineBarrierLayer' ? 'divine_barrier'
+          : 'radiant_guard_sacred_oath_bundle';
+    const ledgerLayer = ledgerLayersByKey.get(key);
+    if (!ledgerLayer || ledgerLayer.remaining !== state.remaining) {
+      throw new TypeError('Support-shield owner-start ledger does not match its captured layer operands');
+    }
   }
   const plan = Object.freeze({
     unit,
@@ -3681,6 +3725,7 @@ function createSupportShieldOwnerStartExpiryPlan(unit, snapshot) {
     shield: snapshot.shield,
     reviveShieldAmount: snapshot.reviveShieldAmount,
     reviveShieldTurns: snapshot.reviveShieldTurns,
+    sourceRefs: Object.freeze({ ...snapshot.sourceRefs }),
     ledger: freezeSupportShieldOwnerStartLedger(snapshot.ledger),
     radiantGuard: snapshotSupportShieldOwnerStartLayer(snapshot.radiantGuard),
     supportBundle: snapshotSupportShieldOwnerStartLayer(snapshot.supportBundle),
