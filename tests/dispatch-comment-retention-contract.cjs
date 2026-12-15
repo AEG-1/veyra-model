@@ -73,10 +73,8 @@ async function testOpenIssuePagination() {
     global.fetch = originalFetch;
   }
 }
-testOpenIssuePagination().catch(error => {
-  process.stderr.write(String(error?.stack || error) + '\n');
-  process.exitCode = 1;
-});
+// Run the asynchronous pagination contract after the synchronous cases below.
+
 
 const comments = [
   { id: 1, user: { login: 'worker-a' }, created_at: '2026-10-01T00:00:00.000Z', body: 'fourth newest from a' },
@@ -203,4 +201,9 @@ assert.ok(source.includes('pinMarkers.every(marker =>'),
 assert.match(source, /open-issue pagination exceeded/);
 assert.match(source, /comment pagination exceeded/);
 
-console.log('Comment retention contract passed: discover every open issue and PR; preserve body-linked evidence and the exact #492 snapshot; cap ordinary comments at six overall and two per author.');
+testOpenIssuePagination().then(() => {
+  console.log('Comment retention contract passed: discover every open issue and PR; preserve body-linked evidence and the exact #492 snapshot; cap ordinary comments at six overall and two per author.');
+}).catch(error => {
+  process.stderr.write(String(error?.stack || error) + '\n');
+  process.exitCode = 1;
+});
