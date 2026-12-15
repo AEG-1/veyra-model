@@ -130,8 +130,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 114149,
-      "sha256": "aa766c452f30b20e706c2ad7a9e0d30846e0194823b04d8d9c95a44c69aff185",
+      "bytes": 114804,
+      "sha256": "df957e6f62dcc168a4e5ae4f6a3d5d3cd7f8cc17c93544a8aafc32fc13c0a115",
       "added": true
     },
     {
@@ -154,8 +154,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 76422,
-      "sha256": "411b515cf699dbfa88d05c3ef30acc5199957727f0d991dacb89b85bb3de3734",
+      "bytes": 80411,
+      "sha256": "7170b4e78c5a92619b9ce20655f810cf707220888d4bc8849fd9422cd608612a",
       "added": true
     },
     {
@@ -186,8 +186,8 @@
       "id": "runtime/adapters/source_response_identity.js",
       "oldId": null,
       "type": "js",
-      "bytes": 1502,
-      "sha256": "5ca60ca2a098329c3c203ef61684d38778ba0224ec33a889dd8436b3b104033f",
+      "bytes": 1758,
+      "sha256": "bc4d66959162ddbd992f4ec8a5c0dfdbae4359073317ac8f805fbcee444e31ba",
       "added": true
     },
     {
@@ -242,8 +242,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 144416,
-      "sha256": "dcf2b1a689afc9d3b828c87b5b16ccf5a1eade12be546d2aa941f4e356baf788"
+      "bytes": 167926,
+      "sha256": "5b2a87f3f71c884c5986d977e18ab51bc064fe38f8e2bf4775713ab51e5385c7"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -423,8 +423,8 @@
       "id": "src/strategy/opponent_runtime_state_belief.js",
       "oldId": null,
       "type": "js",
-      "bytes": 166951,
-      "sha256": "5ab4de7debea4ed4ff0b4415ea6c4e544010da3885ab14126524f4ff7ee576d2",
+      "bytes": 167592,
+      "sha256": "887f4fc6f0eb87f3dd24cb6fc525aba47852f37d27c967e1a7ec2f84579bdcde",
       "added": true
     },
     {
