@@ -108,6 +108,7 @@ const TEST_GROUPS = Object.freeze({
     'tests/opponent-policy-engine-brand-guilt-r824.cjs',
     'tests/opponent-policy-ensemble-r824.cjs',
     'tests/opponent-policy-engine-multiturn-r824.cjs',
+    'tests/opponent-policy-engine-revive-response-r824.cjs',
     'tests/strategic-multiworld-quality-r558-scale-probe.cjs',
     'tests/engine-selfplay-wpr-root-matrix-r419.cjs',
     'tests/plan07-simulator-root-provenance-r557.cjs',
