@@ -260,9 +260,9 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 500000
       });
       const enemyStats = position === 1
-        ? { hp: 3000000, maxHP: 3000000 }
+        ? { hp: 1500000, maxHP: 1500000 }
         : position === 5
-          ? { hp: 1000000, maxHP: 2083333 }
+          ? { hp: 2500000, maxHP: 5208333 }
           : enemyHealth[position - 1];
       const enemy = makeR380EngineCombatant({
         id: enemyId,
