@@ -1227,13 +1227,17 @@ verifyStochasticUnresolvedOutcomeBoundary().then(() => {
   const policyRoster = [
     Effects.makeCombatant({
       id: 'policy-attacker', side: 'ally', maxHP: 100, hp: 100,
-      class: 'Warrior', position: 1, attack: 1000,
+      class: 'Warrior', position: 1, attack: 10, chaosMarks: 0,
+      attackCore: 10, attackEquipment: 0, petAttackContribution: 0,
+      defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
       tokens: 20, tokensMax: 20, resource: 0, resourceMax: 100,
       critChance: 0, critMultiplier: 1, retaliationCritChance: 0, evadeChance: 0
     }),
     Effects.makeCombatant({
       id: 'policy-recipient', side: 'enemy', maxHP: 100, hp: 1,
-      class: 'Warrior', position: 1, attack: 10,
+      class: 'Warrior', position: 1, attack: 10, chaosMarks: 0,
+      attackCore: 10, attackEquipment: 0, petAttackContribution: 0,
+      defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
       tokens: 20, tokensMax: 20, resource: 0, resourceMax: 100,
       aegisProtections: [{
         protectorId: 'policy-protector',
@@ -1244,7 +1248,9 @@ verifyStochasticUnresolvedOutcomeBoundary().then(() => {
     }),
     Effects.makeCombatant({
       id: 'policy-protector', side: 'enemy', maxHP: 100000, hp: 100000,
-      class: 'Warrior', position: 2, attack: 10,
+      class: 'Warrior', position: 2, attack: 10, chaosMarks: 0,
+      attackCore: 10, attackEquipment: 0, petAttackContribution: 0,
+      defenseCore: 0, defenseEquipment: 0, petDefenseContribution: 0, petDefenseRaw: 0,
       tokens: 20, tokensMax: 20, resource: 0, resourceMax: 100
     })
   ];
