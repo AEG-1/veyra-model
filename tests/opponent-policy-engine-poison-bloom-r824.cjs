@@ -450,11 +450,16 @@ for (const comparison of capturedComparisons) {
       const lethalState = lethalOwnerStart.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
       assert.equal(lethalState.alive, false);
       assert.equal(lethalState.hp, 0);
-      assert.deepEqual(
-        actorActions.map(event => event.skill),
-        actorActions.map(event => event.skill),
-        enemyId + ' response action trace must remain stable across its completed poisoned turns'
-      );
+      for (let turnIndex = 0; turnIndex < 2; turnIndex += 1) {
+        const poisonStartIndex = events.indexOf(poisonOwnerStarts[turnIndex]);
+        const actionIndex = events.indexOf(actorActions[turnIndex]);
+        const ownerEndIndex = events.indexOf(ownerEnds[turnIndex]);
+        const nextPoisonStartIndex = events.indexOf(poisonOwnerStarts[turnIndex + 1]);
+        assert.ok(poisonStartIndex < actionIndex
+          && actionIndex < ownerEndIndex
+          && ownerEndIndex < nextPoisonStartIndex,
+        enemyId + ' must execute its response and complete the owner-end decrement between Poison ticks');
+      }
     }
 
     const firstEnemyResponse = events.find(event =>
