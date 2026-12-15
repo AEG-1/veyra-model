@@ -585,7 +585,7 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
         unitId: 'ally-2',
         path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
         op: 'set',
-        value: { burnTurns: 21, burnDamagePenaltyActive: true, burnActionPending: false }
+        value: { burnTurns: Number.MAX_SAFE_INTEGER + 1, burnDamagePenaltyActive: true, burnActionPending: false }
       }
     },
     {
@@ -654,6 +654,46 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     'an accessor-backed Burn tuple must be rejected without invoking its getter');
   assert.equal(JSON.stringify(baseline), baselineBefore,
     'rejected Burn hypotheses must not mutate the caller source baseline');
+
+  const maximumBurnSet = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-burn-maximum-safe-integer-contract',
+    baselineScenario: baseline,
+    hypothesisGroups: [{
+      id: 'burn-maximum-safe-clock',
+      rationale: 'The maintained Engine accepts any nonnegative safe-integer Burn clock; the hypothesis adapter must not add an unsupported duration ceiling.',
+      evidenceRefs: ['src/core/effects.js#inspectBurnStatus', 'src/core/effects.js#addBurn'],
+      options: [
+        {
+          id: 'unpatched-baseline',
+          assumption: 'Preserve the unobserved Burn state.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'maximum-safe-integer-clock',
+          assumption: 'Representation-boundary control only: the Engine state contract accepts the largest safe integer; this is not a claim about a plausible observed duration.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{
+            unitId: 'ally-2',
+            path: ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'],
+            op: 'set',
+            value: {
+              burnTurns: Number.MAX_SAFE_INTEGER,
+              burnDamagePenaltyActive: true,
+              burnActionPending: false
+            }
+          }]
+        }
+      ]
+    }]
+  });
+  assert.equal(maximumBurnSet.scenarios.length, 2);
+  assert.equal(maximumBurnSet.coverage.rejectedCombinations.length, 0,
+    'the maximum safe-integer Burn clock must not be rejected by an invented upper bound');
+  const maximumBurnWorld = maximumBurnSet.scenarios.find(world =>
+    world.hypothesisTrace[0].optionId === 'maximum-safe-integer-clock');
+  assert.equal(maximumBurnWorld.initialState.find(unit => unit.id === 'ally-2').burnTurns,
+    Number.MAX_SAFE_INTEGER);
 
   const sourcePresentBurnBaseline = structuredClone(baseline);
   const sourcePresentBurnTarget = sourcePresentBurnBaseline.initialState.find(unit => unit.id === 'ally-2');
