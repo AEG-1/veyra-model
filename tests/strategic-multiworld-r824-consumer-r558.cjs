@@ -1376,6 +1376,28 @@ assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(pageOneEnvelope
 }), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
 'a sidecar cannot be replayed against a reordered caller candidate set');
 
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates.slice().reverse(),
+  luckSamples: 0,
+  multiWorldEvaluation: pageOneEnvelope
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
+'the maintained consumer rejects a reordered candidate set before ranking');
+
+const substitutedRootActions = structuredClone(rootCandidates);
+assert.ok(substitutedRootActions[0].targetId != null,
+  'the fixture root candidate is target-bound');
+substitutedRootActions[0].targetId = String(substitutedRootActions[0].targetId) + '-substituted';
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: substitutedRootActions,
+  luckSamples: 0,
+  multiWorldEvaluation: pageOneEnvelope
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
+'the maintained consumer rejects a substituted root target before ranking');
+
 // The current R824 producer pages its world × policy inventory. A partial
 // page must not be interpreted as a complete matrix; the consumer assembler
 // retains original WeakMap-branded receipt objects while reconciling pages.
