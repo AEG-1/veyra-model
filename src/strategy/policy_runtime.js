@@ -186,18 +186,25 @@ function readHypothesisAegisOverkillPolicy(input) {
     reject('hypothesisScenario must be a record');
   }
 
-  let prototype, policyDescriptor, inheritedPolicy;
+  let prototype, policyDescriptor, hypothesisOnlyDescriptor, inheritedPolicyDescriptor;
   try {
     prototype = Object.getPrototypeOf(scenario);
     policyDescriptor = Object.getOwnPropertyDescriptor(scenario, 'simulationPolicies');
-    inheritedPolicy = !policyDescriptor && 'simulationPolicies' in scenario;
+    hypothesisOnlyDescriptor = Object.getOwnPropertyDescriptor(scenario, 'hypothesisOnly');
+    inheritedPolicyDescriptor = prototype === Object.prototype
+      ? Object.getOwnPropertyDescriptor(Object.prototype, 'simulationPolicies')
+      : null;
   } catch (_) {
     reject('hypothesis scenario policy fields must be safely inspectable');
   }
-  if ((prototype !== Object.prototype && prototype !== null) || inheritedPolicy) {
+  if ((prototype !== Object.prototype && prototype !== null) || inheritedPolicyDescriptor) {
     reject('hypothesisScenario must be a plain own-data record');
   }
   if (!policyDescriptor) return null;
+  if (!Object.prototype.hasOwnProperty.call(hypothesisOnlyDescriptor || {}, 'value')
+      || hypothesisOnlyDescriptor.value !== true) {
+    reject('simulationPolicies are accepted only on a hypothesisOnly scenario');
+  }
   if (!Object.prototype.hasOwnProperty.call(policyDescriptor, 'value')
       || policyDescriptor.enumerable !== true) {
     reject('simulationPolicies must be an enumerable own data property');
