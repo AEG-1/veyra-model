@@ -668,10 +668,10 @@ function assertStatefulTargetPolicyBranchIsolation(rows, label) {
       label + ' must restore the exact delegate policy snapshot before each forced-root candidate branch');
     let expectedOrdinal = 0;
     for (const row of instanceRows) {
+      if (row.branchDecisionOrdinal === 0) expectedOrdinal = 0;
       assert.equal(row.branchDecisionOrdinal, expectedOrdinal,
         label + ' policy instance ' + policyInstanceId + ' must not leak call state across candidate branches');
       expectedOrdinal += 1;
-      if (row.branchDecisionOrdinal === 0 && row !== instanceRows[0]) expectedOrdinal = 1;
     }
   }
 }
