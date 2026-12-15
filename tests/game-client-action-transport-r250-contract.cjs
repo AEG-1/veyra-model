@@ -5217,13 +5217,36 @@ async function main() {
   // neither the native Heal resolver nor a value-model feature callback may
   // evaluate an HP delta using an invented multiplier.
   let healResolverCalls = 0;
+  const originalHealOutcome = currentViewerHealAction.legalityEvidence.outcome;
+  assert.equal(Object.hasOwn(originalHealOutcome, 'hypotheses'), false,
+    'the source-backed Heal outcome record has no attack-hypothesis field');
+  const inheritedHypothesisPrototype = Object.create(Object.getPrototypeOf(originalHealOutcome));
+  let inheritedHypothesisGetterCalls = 0;
+  Object.defineProperty(inheritedHypothesisPrototype, 'hypotheses', {
+    configurable: true,
+    get() {
+      inheritedHypothesisGetterCalls += 1;
+      return { schema: 'untrusted-inherited-hypothesis', options: [] };
+    }
+  });
+  const inheritedHypothesisOutcome = Object.assign(
+    Object.create(inheritedHypothesisPrototype), originalHealOutcome);
+  const inheritedHypothesisAction = {
+    ...currentViewerHealAction,
+    legalityEvidence: {
+      ...currentViewerHealAction.legalityEvidence,
+      outcome: inheritedHypothesisOutcome
+    }
+  };
   const healDecision = StrategicPolicyRuntime.chooseMechanicsMove({
     state: { combatants: currentGetHealBridge.roster },
     actorId: currentGetHealBridge.actorId,
-    legalActions: currentViewerLegalActions,
+    legalActions: [inheritedHypothesisAction],
     actionResolvers: { Heal: () => { healResolverCalls += 1; throw new Error('unresolved Heal must not be simulated'); } },
     luckSamples: 0
   });
+  assert.equal(inheritedHypothesisGetterCalls, 0,
+    'an inherited hypothesis accessor must not be invoked or projected onto Heal');
   assert.equal(healDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
   assert.equal(healDecision.chosenAction, null);
   assert.equal(healDecision.chosenScore, null);

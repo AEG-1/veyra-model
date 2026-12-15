@@ -254,7 +254,14 @@ for (const [name, entry] of Object.entries(report.targets)) {
 }
 assert.equal(report.registryMissing.length, 0);
 assert.equal(report.registryUntracked.length, 0);
-assert.equal(report.registryIntegrityMismatches.length, 0);
+assert.equal(report.registryIntegrityMismatches.length, 0,
+  'registered source integrity mismatches: ' + JSON.stringify(report.registryIntegrityMismatches.map(item => ({
+    path: item.path,
+    expectedBytes: item.expectedBytes,
+    actualBytes: item.actualBytes,
+    expectedSha256: item.expectedSha256,
+    actualSha256: item.actualSha256
+  }))));
 assert.equal(report.unresolvedBuilderDependencies.length, 0);
 
 assert.ok(report.summary.trackedFileCount > 0);
