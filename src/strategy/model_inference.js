@@ -29,6 +29,7 @@ function isValidatedCandidateContinuationForecast(forecast) {
     && VALIDATED_CANDIDATE_CONTINUATION_FORECASTS.has(forecast)
     && forecast.schema === 'veyra.wpr.candidate_continuation_forecast.r419.v1'
     && forecast.syntheticOnly === false && forecast.liveSubmissionAuthorized === false
+    && forecast.decisionInfluenceAuthorized === false
     && Number.isFinite(forecast.probability) && forecast.probability >= 0 && forecast.probability <= 1
     && Number.isFinite(forecast.rawProbability) && forecast.rawProbability >= 0 && forecast.rawProbability <= 1);
 }
