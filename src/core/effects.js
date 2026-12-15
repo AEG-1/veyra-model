@@ -3112,6 +3112,33 @@ function snapshotShieldLedgerComponents(value, fieldPath) {
 // bundle getter can execute while a grant preflights a possibly unhit recipient.
 // Keep each source validator in its established order so malformed typed layers
 // retain their source-specific error codes.
+function snapshotCombatantIdentityState(unit) {
+  if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+    shieldLedgerInputFailure(unit, 'combatant', 'object_required');
+  }
+  const snapshot = Object.create(null);
+  const fields = [
+    'id', 'side', 'alive', 'hp', 'maxHP',
+    'advanced_class_name', 'advancedClassName', 'class', 'role'
+  ];
+  for (const field of fields) {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, field);
+    } catch (_reflectionError) {
+      shieldLedgerInputFailure(unit, field, 'reflection_failure');
+    }
+    if (!descriptor) continue;
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      shieldLedgerInputFailure(unit, field, 'own_accessor');
+    }
+    Object.defineProperty(snapshot, field, {
+      value: descriptor.value, enumerable: true, writable: true, configurable: true
+    });
+  }
+  return snapshot;
+}
+
 function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } = {}) {
   if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
     shieldLedgerInputFailure(unit, 'combatant', 'object_required');
