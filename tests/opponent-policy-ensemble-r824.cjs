@@ -215,7 +215,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         ? R380_ENGINE_HEALER_ID : 'r380-engine-enemy-paladin-' + position;
       const ally = makeR380EngineCombatant({
         id: allyId, side: 'ally', className: 'Paladin', position,
-        hp: 100000, maxHP: 100000, attackCore: position === 1 ? 50000 : 30000
+        hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 100000
       });
       const enemyStats = position === 1
         ? { hp: 140000, maxHP: 140000 }
