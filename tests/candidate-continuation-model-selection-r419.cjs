@@ -74,6 +74,28 @@ assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
  // Exercise both ablations against the complete maintained provider schema,
  // not a hand-picked vector that can omit newly added ordered event lags.
 const providerFeatureNames = ContinuationFeatures.FEATURE_NAMES.slice();
+const v6PublicStateFeatureNames = [
+  'self_public_effect_count_mean_norm',
+  'self_public_effect_observed_unit_fraction',
+  'self_public_effect_stack_mean_norm',
+  'self_public_effect_stack_known_fraction',
+  'self_public_effect_turns_mean_norm',
+  'self_public_effect_turns_known_fraction',
+  'self_frostfire_remaining_over_max_hp_mean_norm',
+  'self_frostfire_positive_unit_fraction',
+  'self_frostfire_ratio_known_fraction',
+  'opponent_public_effect_count_mean_norm',
+  'opponent_public_effect_observed_unit_fraction',
+  'opponent_public_effect_stack_mean_norm',
+  'opponent_public_effect_stack_known_fraction',
+  'opponent_public_effect_turns_mean_norm',
+  'opponent_public_effect_turns_known_fraction',
+  'opponent_frostfire_remaining_over_max_hp_mean_norm',
+  'opponent_frostfire_positive_unit_fraction',
+  'opponent_frostfire_ratio_known_fraction'
+];
+assert.ok(v6PublicStateFeatureNames.every(name => providerFeatureNames.includes(name)),
+  'the v6 public effect/Frostfire feature schema must be included in the maintained continuation model inputs');
 const expectedLagFeatureNames = Array.from(
   { length: ContinuationFeatures.SEQUENCE_ACTION_STEPS },
   (_, stepIndex) => ContinuationFeatures.SEQUENCE_ACTION_FEATURES.map(name =>
@@ -204,10 +226,18 @@ const expectedInteractionTerms = ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_P
 assert.equal(interactionProjection.length,
   providerFeatureNames.length + expectedInteractionTerms.length,
   'the complete production feature schema activates every declared bounded interaction');
+assert.deepEqual(interactionProjection.slice(0, providerFeatureNames.length), interactionInput,
+  'identity-plus-interaction projection retains every base feature in canonical provider order');
 assert.deepEqual(interactionProjection.slice(providerFeatureNames.length), expectedInteractionTerms,
   'interaction coefficients follow the frozen state/sequence pair order exactly');
 
 const recencyInput = providerFeatureNames.map(() => 0);
+const v6StateFeatureValues = new Map(v6PublicStateFeatureNames.map((name, index) => [
+  name, (index + 1) / 100
+]));
+for (const [name, value] of v6StateFeatureValues) {
+  recencyInput[providerFeatureNames.indexOf(name)] = value;
+}
 const lagFeatureIndex = (step, suffix) => providerFeatureNames.indexOf(
   'sequence_lag_' + step + '_' + suffix
 );
@@ -228,6 +258,10 @@ assert.equal(recencyPooled.length, nonLagFeatureCount + ContinuationFeatures.SEQ
   'pooled-lag projection shares one coefficient basis across the four chronological slots');
 assert.equal(recencyPooled[providerFeatureNames.indexOf('self_hp_fraction')], 0.42,
   'non-lag state inputs retain their original values and order');
+for (const [name, value] of v6StateFeatureValues) {
+  assert.equal(recencyPooled[providerFeatureNames.indexOf(name)], value,
+    name + ' remains a state feature and is not merged into the action-lag recency pool');
+}
 assert.ok(Math.abs(recencyPooled[nonLagFeatureCount
   + ContinuationFeatures.SEQUENCE_ACTION_FEATURES.indexOf('actor_is_opponent')] - 10 / 15) < 1e-12,
   'newest and older action slots combine with frozen 8:4:2:1 recency weights');
