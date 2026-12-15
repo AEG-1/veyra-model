@@ -3748,7 +3748,21 @@ function projectUnresolvedActionHypothesis(action) {
       || outcome.evidence !== action.outcomeEvidence) {
     throw new TypeError('action legalityEvidence.outcome must match its unresolved action metadata');
   }
-  const hypothesis = outcome.hypotheses;
+  // Hypotheses are optional metadata, and must never be read through the
+  // prototype chain. The ordinary unresolved Heal record intentionally has
+  // no hypothesis field; accepting an inherited value here could inject an
+  // unrelated attack hypothesis into a legally retained Heal candidate.
+  let hypothesisDescriptor;
+  try {
+    hypothesisDescriptor = Object.getOwnPropertyDescriptor(outcome, 'hypotheses');
+  } catch {
+    throw new TypeError('unresolved action hypothesis descriptor could not be inspected');
+  }
+  if (!hypothesisDescriptor) return null;
+  if (!Object.prototype.hasOwnProperty.call(hypothesisDescriptor, 'value')) {
+    throw new TypeError('unresolved action hypothesis must be an own data property when present');
+  }
+  const hypothesis = hypothesisDescriptor.value;
   if (hypothesis == null) return null;
   if (typeof hypothesis !== 'object' || Array.isArray(hypothesis)
       || hypothesis.schema !== 'veyra.r445.conditional_attack_outcome_hypotheses.v1'
