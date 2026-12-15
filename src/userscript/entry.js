@@ -22,14 +22,16 @@
     return descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')
       ? descriptor.value : undefined;
   };
-  // Fetch may live on a Window prototype rather than as an own global
-  // property. Walk only data descriptors with bounded, cycle-safe reflection.
-  // Accessors and reflection failures are unavailable; never use [[Get]].
-  const dataGlobal = name => {
-    let current = root;
+  // Browser methods may live on Window / WindowOrWorkerGlobalScope
+  // prototypes rather than as own global properties. Resolve only data
+  // descriptors with bounded, cycle-safe reflection; never use [[Get]].
+  const dataProperty = (target, name) => {
+    let current = target;
     const visited = new WeakSet();
     for (let depth = 0; current && depth < 64; depth += 1) {
-      if (visited.has(current)) return undefined;
+      if ((typeof current !== 'object' && typeof current !== 'function') || visited.has(current)) {
+        return undefined;
+      }
       visited.add(current);
       let descriptor;
       try { descriptor = Object.getOwnPropertyDescriptor(current, name); }
@@ -43,6 +45,7 @@
     }
     return undefined;
   };
+  const dataGlobal = name => dataProperty(root, name);
   const reflectApply = Reflect.apply;
   if (Object.getOwnPropertyDescriptor(root, INSTALL_KEY)) return;
 
@@ -115,9 +118,34 @@
   // the session must keep using the constructors validated at installation.
   const URLCtor = ownDataGlobal('URL');
   const URLSearchParamsCtor = ownDataGlobal('URLSearchParams');
-  const fetchFunction = dataGlobal('fetch');
-  const fetchImpl = typeof fetchFunction === 'function'
-    ? (...args) => reflectApply(fetchFunction, root, args) : null;
+  const bindGlobalMethod = name => {
+    const method = dataGlobal(name);
+    return typeof method === 'function'
+      ? (...args) => reflectApply(method, root, args) : null;
+  };
+  const fetchImpl = bindGlobalMethod('fetch');
+  const setTimeoutImpl = bindGlobalMethod('setTimeout');
+  const clearTimeoutImpl = bindGlobalMethod('clearTimeout');
+  const setIntervalImpl = bindGlobalMethod('setInterval');
+  const clearIntervalImpl = bindGlobalMethod('clearInterval');
+
+  // Prefer a descriptor-captured data-method performance.now when exposed.
+  // Some Window implementations expose performance through an accessor, so
+  // fall back to the captured Date.now method rather than invoking that getter.
+  const DateCtor = dataGlobal('Date');
+  const dateNow = typeof DateCtor === 'function' ? dataProperty(DateCtor, 'now') : undefined;
+  const performanceRef = dataGlobal('performance');
+  const performanceNow = performanceRef && dataProperty(performanceRef, 'now');
+  const clockFunction = typeof performanceNow === 'function' ? performanceNow : dateNow;
+  const clockReceiver = typeof performanceNow === 'function' ? performanceRef : DateCtor;
+  let lastClockValue = Number.NEGATIVE_INFINITY;
+  const nowImpl = typeof clockFunction === 'function'
+    ? () => {
+      const value = reflectApply(clockFunction, clockReceiver, []);
+      if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+      if (value > lastClockValue) lastClockValue = value;
+      return lastClockValue;
+    } : null;
   const engineApi = ownDataGlobal('VEYRA_DECISION_KERNEL_R508');
   const browserHostApi = ownDataGlobal('__VEYRA_BROWSER_SHADOW_HOST_R508');
   const panelApi = ownDataGlobal('__VEYRA_STATUS_PANEL_R508');
@@ -128,7 +156,12 @@
       ? 'VEYRA_BOOTSTRAP_URL_APIS_UNAVAILABLE'
       : typeof fetchImpl !== 'function'
         ? 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE'
-        : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
+        : typeof setTimeoutImpl !== 'function' || typeof clearTimeoutImpl !== 'function'
+            || typeof setIntervalImpl !== 'function' || typeof clearIntervalImpl !== 'function'
+          ? 'VEYRA_BOOTSTRAP_TIMER_APIS_UNAVAILABLE'
+          : typeof nowImpl !== 'function'
+            ? 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE'
+            : !engineApi ? 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE'
         : !browserHostApi ? 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
           : !panelApi ? 'VEYRA_BOOTSTRAP_PANEL_UNAVAILABLE' : null;
 
@@ -278,6 +311,9 @@
       fetchImpl,
       URLCtor,
       URLSearchParamsCtor,
+      setTimeoutImpl,
+      clearTimeoutImpl,
+      nowImpl,
       getStartContext: readExplicitStartContext
     });
     const client = Object.freeze({
@@ -290,7 +326,9 @@
     panel = panelApi.mountVeyraStatusPanel({
       root: mountRoot,
       client,
-      documentRef: doc
+      documentRef: doc,
+      setIntervalImpl,
+      clearIntervalImpl
     });
   } catch (_) {
     try { host?.stop(); } catch (_) { /* keep bootstrap failure isolated */ }
