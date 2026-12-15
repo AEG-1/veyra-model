@@ -258,8 +258,26 @@ function snapshotStatusProcConfig(procConfig) {
     rejectArray();
   }
   if (prototype !== Array.prototype) rejectArray();
+  // Array.isArray accepts Proxy-wrapped arrays, so never read [[Get]]
+  // for "length". Capture the own data descriptor once and validate it
+  // against JavaScript's array/index length range before enumerating entries.
+  let lengthDescriptor;
+  try {
+    lengthDescriptor = Object.getOwnPropertyDescriptor(procConfig, 'length');
+  } catch (_reflectionError) {
+    rejectArray();
+  }
+  if (!lengthDescriptor
+      || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+      || typeof lengthDescriptor.value !== 'number'
+      || !Number.isSafeInteger(lengthDescriptor.value)
+      || lengthDescriptor.value < 0
+      || lengthDescriptor.value > 0xFFFFFFFF) {
+    rejectArray();
+  }
+  const procConfigLength = lengthDescriptor.value;
   const snapshots = [];
-  for (let index = 0; index < procConfig.length; index += 1) {
+  for (let index = 0; index < procConfigLength; index += 1) {
     const entryDescriptor = Object.getOwnPropertyDescriptor(procConfig, String(index));
     if (!entryDescriptor || !Object.prototype.hasOwnProperty.call(entryDescriptor, 'value')) {
       const error = new TypeError('procConfig[' + index + '] must be an own data-property entry');
