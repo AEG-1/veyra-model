@@ -205,14 +205,17 @@ function isPublicSequenceFeature(name) {
 function projectRecencyPooledActionLagFeatures(vector, featureNames) {
   const lagCount = CandidateContinuationFeatures.SEQUENCE_ACTION_STEPS;
   const recencyWeights = [8 / 15, 4 / 15, 2 / 15, 1 / 15];
+  const registeredSuffixes = CandidateContinuationFeatures.SEQUENCE_ACTION_FEATURES;
   if (!Number.isSafeInteger(lagCount) || lagCount !== recencyWeights.length
-      || !Array.isArray(CandidateContinuationFeatures.SEQUENCE_ACTION_FEATURES)
-      || !CandidateContinuationFeatures.SEQUENCE_ACTION_FEATURES.length) {
+      || !Array.isArray(registeredSuffixes) || !registeredSuffixes.length
+      || registeredSuffixes.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(registeredSuffixes).size !== registeredSuffixes.length) {
     fail('recency-pooled continuation projection is incompatible with the registered action-lag schema',
       'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
   }
   const indicesByLag = Array.from({ length: lagCount }, () => new Map());
-  const suffixOrder = [];
+  const suffixOrder = registeredSuffixes.slice();
+  const registeredSuffixSet = new Set(suffixOrder);
   const seenNames = new Set();
 
   for (let index = 0; index < featureNames.length; index += 1) {
@@ -232,8 +235,13 @@ function projectRecencyPooledActionLagFeatures(vector, featureNames) {
     }
     const lag = Number(match[1]);
     const suffix = match[2];
-    if (!Number.isSafeInteger(lag) || lag < 1 || lag > lagCount) {
-      fail('recency-pooled continuation feature has an unsupported action-lag index',
+    if (!Number.isSafeInteger(lag) || lag < 1 || lag > lagCount
+        || String(lag) !== match[1]) {
+      fail('recency-pooled continuation feature has an unsupported or noncanonical action-lag index',
+        'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+    }
+    if (!registeredSuffixSet.has(suffix)) {
+      fail('recency-pooled continuation feature is not declared by the registered action-lag provider',
         'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
     }
     const bucket = indicesByLag[lag - 1];
@@ -242,7 +250,6 @@ function projectRecencyPooledActionLagFeatures(vector, featureNames) {
         'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
     }
     bucket.set(suffix, index);
-    if (lag === 1) suffixOrder.push(suffix);
   }
 
   if (suffixOrder.length === 0 || new Set(suffixOrder).size !== suffixOrder.length

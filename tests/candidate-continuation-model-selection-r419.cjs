@@ -104,6 +104,35 @@ assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   incompleteLagVector, incompleteLagNames, 'identity_plus_recency_pooled_action_lags_v1'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
   'a missing lag member may not silently change the shared temporal basis');
+const unregisteredLagNames = providerFeatureNames.map(name =>
+  name === 'sequence_lag_4_actor_is_opponent'
+    ? 'sequence_lag_4_unregistered_feature' : name
+);
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  recencyInput, unregisteredLagNames, 'identity_plus_recency_pooled_action_lags_v1'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
+  'a complete but unregistered suffix set may not silently replace the provider action-lag schema');
+const duplicateLagNames = providerFeatureNames.map(name =>
+  name === 'sequence_lag_2_present' ? 'sequence_lag_2_actor_is_opponent' : name
+);
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  recencyInput, duplicateLagNames, 'identity_plus_recency_pooled_action_lags_v1'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
+  'duplicate members in a single chronological lag must fail closed');
+const noncanonicalLagNames = providerFeatureNames.map(name =>
+  name === 'sequence_lag_1_present' ? 'sequence_lag_01_present' : name
+);
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  recencyInput, noncanonicalLagNames, 'identity_plus_recency_pooled_action_lags_v1'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
+  'noncanonical lag ordinals must not alias a registered feature slot');
+const outOfRangeLagNames = providerFeatureNames.map(name =>
+  name === 'sequence_lag_4_present' ? 'sequence_lag_5_present' : name
+);
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  recencyInput, outOfRangeLagNames, 'identity_plus_recency_pooled_action_lags_v1'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
+  'lag ordinals beyond the registered four-step provider window must fail closed');
 const sequenceInteractionNames = new Set([
   'self_hp_x_incoming_damage_pressure',
   'opponent_hp_x_outgoing_damage_pressure',
