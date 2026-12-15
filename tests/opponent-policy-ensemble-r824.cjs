@@ -481,7 +481,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         scenario,
         evidenceClass: 'simulator_assumption',
         evidenceRef: 'fixture://r380-engine-world-' + String(index + 1),
-        evidenceSha256: DIGEST(index === 0 ? 't' : 'u')
+        evidenceSha256: r380EngineDigest(index === 0 ? 't' : 'u')
       })),
       opponentPolicies: [r380EnginePolicy, r380EngineFirstLegalControl],
       legalActionsProvider: r380EngineLegalActionsProvider,
