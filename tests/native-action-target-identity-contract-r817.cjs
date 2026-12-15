@@ -159,6 +159,71 @@ function assertCode(callback, code, label) {
     'safe-integer IDs are deterministically normalized to the same map key');
 }
 
+// Roster and actor-selector IDs are normalized before provider callbacks.
+{
+  let coercions = 0;
+  const fixture = baseRoster();
+  const hostile = {
+    [Symbol.toPrimitive]() { coercions += 1; return fixture.actorId; },
+    toString() { coercions += 1; return fixture.actorId; }
+  };
+  const roster = structuredClone(fixture.roster);
+  roster[0].id = hostile;
+  assertCode(() => makeProvider({
+    ...fixture,
+    roster,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(roster, [fixture.enemyId])
+  }), 'STRATEGY_ROSTER_ID_INVALID', 'roster IDs must be primitive identities');
+  assert.equal(coercions, 0, 'roster identity coercion hooks must never run');
+}
+{
+  let coercions = 0;
+  const fixture = baseRoster();
+  const hostileActorId = {
+    [Symbol.toPrimitive]() { coercions += 1; return fixture.actorId; },
+    toString() { coercions += 1; return fixture.actorId; }
+  };
+  const provider = NativeActionCatalog.createNativeLegalActionProvider({
+    catalog: (() => {
+      const catalog = structuredClone(skillBook());
+      catalog.kits.IdentityFixture = ['Slash'];
+      return catalog;
+    })(),
+    availabilityProvider() {
+      return {
+        status: 'available', evidence: 'fixture',
+        gates: Object.fromEntries(AVAILABILITY_GATES.map(gate => [gate, {
+          status: gate === 'ultimateReadiness' ? 'not_applicable' : 'satisfied',
+          evidence: 'fixture'
+        }]))
+      };
+    },
+    targetProvider() {
+      return {
+        complete: true, evidence: 'fixture',
+        targets: [{ targetId: fixture.enemyId }],
+        coverage: coverageFor(fixture.roster, [fixture.enemyId])
+      };
+    },
+    actionEnvelopeProvider({ actor, skill }) {
+      return {
+        turnBonus: 0,
+        resourceTransition: null,
+        tokenTransition: {
+          cost: skill.cost, gain: 0, max: actor.tokensMax,
+          costPhase: 'before_action', gainPhase: 'after_action', gainOnlyIfActorAlive: true
+        },
+        procConfig: [], procCatalogComplete: true,
+        evidence: { turnBonus: 'fixture', resourceTransition: 'fixture', tokenTransition: 'fixture' }
+      };
+    }
+  });
+  assertCode(() => provider(fixture.roster, hostileActorId),
+    'STRATEGY_ACTOR_ID_INVALID', 'actor selector must be a primitive identity');
+  assert.equal(coercions, 0, 'actor selector coercion hooks must never run');
+}
+
 // A target ID is a primitive identity, never a string-coercion protocol.
 {
   let coercions = 0;
