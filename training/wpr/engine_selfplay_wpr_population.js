@@ -2295,7 +2295,7 @@
         splitManifest: input.splitManifest
       });
       return Object.freeze({
-        schema: 'veyra.wpr.candidate_continuation_training_cohort.r419.v2',
+        schema: 'veyra.wpr.candidate_continuation_development_cohort.r419.v2',
         target: CANDIDATE_CONTINUATION_TARGET,
         status: 'authenticated_development_continuation_cohort_validated',
         rows,
@@ -2303,8 +2303,8 @@
         splitManifestSha256: cohort.splitManifestSha256,
         cohort,
         trainingEligible: cohort.trainingEligible,
-        modelStatus: 'unavailable_no_dedicated_continuation_trainer_or_calibration',
-        calibrationStatus: 'unavailable',
+        modelStatus: 'not_fitted_development_only',
+        calibrationStatus: 'not_fitted_development_calibration_not_qualified',
         scoringAvailable: false
       });
     }
@@ -2562,12 +2562,12 @@
           'WPR_CONTINUATION_TRAINING_SUPPORT_INSUFFICIENT');
       }
       return Object.freeze({
-        schema: 'veyra.wpr.candidate_continuation_cohort_validation.r419.v1',
+        schema: 'veyra.wpr.candidate_continuation_development_cohort_validation.r419.v2',
         status: 'continuation_cohort_structurally_valid',
         target: CANDIDATE_CONTINUATION_TARGET,
         populationContractSha256: domain.sha256,
         basePopulationContractSha256: base.sha256,
-        trainingRowsSha256: canonicalSha(rows),
+        developmentRowsSha256: canonicalSha(rows),
         rowCount: rows.length,
         sourceMatchClusterCount: clusterIds.length,
         rootDecisionPointCount: rootMatches.size,
@@ -2816,7 +2816,7 @@
         target: CANDIDATE_CONTINUATION_TARGET,
         groupKey: 'sourceMatchClusterId',
         populationContractSha256: cohort.populationContractSha256,
-        developmentRowsSha256: cohort.trainingRowsSha256,
+        developmentRowsSha256: cohort.developmentRowsSha256,
         splitManifest: split,
         splitManifestSha256: split.sha256,
         developmentSourceMatchClusterCount: cohort.sourceMatchClusterCount,
@@ -2830,8 +2830,8 @@
         trainingSplitSupport,
         trainingEligible: cohort.trainingEligible && trainingSplitSupportEligible,
         nonTrainingSplitSupportStatus: 'not_assessed_role_specific_floors_not_declared',
-        modelStatus: 'unavailable_no_dedicated_continuation_trainer_or_calibration',
-        calibrationStatus: 'unavailable',
+        modelStatus: 'development_fit_and_calibration_not_performed',
+        calibrationStatus: 'development_calibration_not_performed',
         scoringAvailable: false
       });
     }
