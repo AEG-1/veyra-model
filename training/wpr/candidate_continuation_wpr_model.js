@@ -17,7 +17,8 @@ const MINIMUM_MODEL_SELECTION_CLUSTERS = 5;
 const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v4';
 const MODEL_SELECTION_POLICY_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection_policy.r419.v2';
 const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-model-family-sequence-and-interaction-grid';
-const MODEL_SELECTION_POLICY_VERSION = '2.4.0';
+const LEGACY_MODEL_SELECTION_POLICY_VERSION = '2.4.0';
+const MODEL_SELECTION_POLICY_VERSION = '2.5.0';
 const MODEL_SELECTION_CLUSTER_UNCERTAINTY_METHOD =
   'descriptive_between_source_match_cluster_standard_error_not_a_confidence_interval';
 const MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD =
@@ -26,13 +27,16 @@ const MODEL_SELECTION_CLUSTER_COMPARISON_TOLERANCE = 1e-12;
 const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_loss';
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
 const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
-const DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA =
+
+// R419 v1 remains a frozen legacy transform so existing model artifacts retain
+// their exact candidate-set and policy digests.
+const DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA_V1 =
   'veyra.wpr.candidate_continuation_interaction_basis.r419.v1';
-const DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM =
+const DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1 =
   'identity_plus_domain_pairwise_interactions_v1';
 const DOMAIN_PAIRWISE_INTERACTION_PROJECTION =
   'append_pair_products_in_frozen_declared_order';
-const DOMAIN_PAIRWISE_INTERACTION_PAIRS = Object.freeze([
+const DOMAIN_PAIRWISE_INTERACTION_PAIRS_V1 = Object.freeze([
   Object.freeze(['self_hp_fraction', 'sequence_lag_1_damage_per_self_max_hp']),
   Object.freeze(['self_hp_fraction', 'sequence_lag_1_heal_per_self_max_hp']),
   Object.freeze(['self_shield_fraction', 'sequence_lag_1_damage_per_self_max_hp']),
@@ -46,17 +50,44 @@ const DOMAIN_PAIRWISE_INTERACTION_PAIRS = Object.freeze([
   Object.freeze(['recent_outgoing_damage_recency_weighted_norm', 'sequence_lag_1_target_is_opponent']),
   Object.freeze(['legal_attack_action_fraction', 'sequence_lag_1_type_attack'])
 ]);
-const MODEL_SELECTION_CANDIDATES = Object.freeze([
+const DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA_V2 =
+  'veyra.wpr.candidate_continuation_interaction_basis.r419.v2';
+const DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2 =
+  'identity_plus_public_state_action_interactions_v2';
+// Bounded hypothesis candidates: public status/Frostfire burden × newest action.
+// All source features remain public-only; the v1 projection remains unchanged.
+const DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2 = Object.freeze([
+  ...DOMAIN_PAIRWISE_INTERACTION_PAIRS_V1,
+  Object.freeze(['self_public_effect_stack_mean_norm', 'sequence_lag_1_actor_is_opponent']),
+  Object.freeze(['self_public_effect_turns_mean_norm', 'sequence_lag_1_target_is_self']),
+  Object.freeze(['opponent_public_effect_stack_mean_norm', 'sequence_lag_1_actor_is_self']),
+  Object.freeze(['opponent_public_effect_turns_mean_norm', 'sequence_lag_1_target_is_opponent']),
+  Object.freeze(['self_frostfire_positive_remaining_over_max_hp_mean_norm', 'sequence_lag_1_target_is_self']),
+  Object.freeze(['opponent_frostfire_positive_remaining_over_max_hp_mean_norm', 'sequence_lag_1_target_is_opponent']),
+  Object.freeze(['self_poison_turns_mean', 'sequence_lag_1_damage_per_self_max_hp']),
+  Object.freeze(['opponent_bleed_stacks_mean', 'sequence_lag_1_actor_is_self'])
+]);
+// Keep original exported identifiers pinned to the original v1 basis.
+const DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA = DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA_V1;
+const DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM = DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1;
+const DOMAIN_PAIRWISE_INTERACTION_PAIRS = DOMAIN_PAIRWISE_INTERACTION_PAIRS_V1;
+
+const LEGACY_MODEL_SELECTION_CANDIDATES = Object.freeze([
   Object.freeze({ id: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic', featureTransform: 'constant_only_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0 }) }),
   Object.freeze({ id: 'state-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'state_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'sequence_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'recency-pooled-action-lags-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_plus_recency_pooled_action_lags_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.03, lambda: 0.05 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-strong', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.1 }) }),
-  Object.freeze({ id: 'sequence-interaction-logistic-l2-default', modelFamily: 'interaction_logistic', featureTransform: 'identity_plus_domain_pairwise_interactions_v1', trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.05, lambda: 0.01 }) }),
-  Object.freeze({ id: 'sequence-interaction-logistic-l2-strong', modelFamily: 'interaction_logistic', featureTransform: 'identity_plus_domain_pairwise_interactions_v1', trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.05, lambda: 0.1 }) }),
+  Object.freeze({ id: 'sequence-interaction-logistic-l2-default', modelFamily: 'interaction_logistic', featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1, trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.05, lambda: 0.01 }) }),
+  Object.freeze({ id: 'sequence-interaction-logistic-l2-strong', modelFamily: 'interaction_logistic', featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1, trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.05, lambda: 0.1 }) }),
   Object.freeze({ id: 'sequence-quadratic-logistic-l2-default', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.1 }) }),
   Object.freeze({ id: 'sequence-quadratic-logistic-l2-strong', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.5 }) })
+]);
+const MODEL_SELECTION_CANDIDATES = Object.freeze([
+  ...LEGACY_MODEL_SELECTION_CANDIDATES,
+  Object.freeze({ id: 'sequence-public-state-action-interaction-logistic-l2-default', modelFamily: 'interaction_logistic', featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2, trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.05, lambda: 0.01 }) }),
+  Object.freeze({ id: 'sequence-public-state-action-interaction-logistic-l2-strong', modelFamily: 'interaction_logistic', featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2, trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.05, lambda: 0.1 }) })
 ]);
 
 function fail(message, code) {
@@ -232,8 +263,13 @@ function activeModelSelectionCandidates({
   trainingDecisiveRowCount,
   selectionDecisiveRowCount,
   trainingDecisiveMatchClusterCount,
-  selectionDecisiveMatchClusterCount
+  selectionDecisiveMatchClusterCount,
+  candidateDefinitions = MODEL_SELECTION_CANDIDATES
 } = {}) {
+  if (!Array.isArray(candidateDefinitions) || candidateDefinitions.length < 1) {
+    fail('model-selection candidate definitions must be a nonempty set',
+      'WPR_CONTINUATION_MODEL_SELECTION_INPUT_INVALID');
+  }
   for (const [label, value] of Object.entries({
     trainingDecisiveRowCount,
     selectionDecisiveRowCount,
@@ -245,7 +281,7 @@ function activeModelSelectionCandidates({
         'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INVALID');
     }
   }
-  return Object.freeze(MODEL_SELECTION_CANDIDATES.filter(candidate => {
+  return Object.freeze(candidateDefinitions.filter(candidate => {
     if (candidate.modelFamily !== 'interaction_logistic'
         && candidate.modelFamily !== 'quadratic_logistic') return true;
     const requiredRows = minimumModelFamilyRows(featureNames, candidate.featureTransform);
@@ -368,21 +404,23 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
     }
     return expanded;
   }
-  if (featureTransform === 'identity_plus_domain_pairwise_interactions_v1') {
+  if ([DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1,
+    DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2].includes(featureTransform)) {
+    const pairDefinitions = featureTransform === DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1
+      ? DOMAIN_PAIRWISE_INTERACTION_PAIRS_V1
+      : DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2;
     const indexByName = new Map(featureNames.map((name, index) => [name, index]));
     const interactions = [];
-    for (const [leftName, rightName] of DOMAIN_PAIRWISE_INTERACTION_PAIRS) {
+    for (const [leftName, rightName] of pairDefinitions) {
       const leftIndex = indexByName.get(leftName);
       const rightIndex = indexByName.get(rightName);
       // Reduced schemas used by projection diagnostics may omit an entire
-      // pair. Only pairs fully represented in the exact vector contribute;
-      // the production R419 trainer separately binds the complete provider
-      // schema before fitting this transform.
+      // pair. Production training binds the complete registered provider schema.
       if (leftIndex === undefined || rightIndex === undefined) continue;
       interactions.push(vector[leftIndex] * vector[rightIndex]);
     }
     if (interactions.length === 0) {
-      fail('domain interaction projection has no complete state/sequence pair in the supplied feature schema',
+      fail('domain interaction projection has no complete public state/action pair in the supplied feature schema',
         'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
     }
     if (interactions.some(value => !Number.isFinite(value))) {
@@ -403,7 +441,8 @@ function validateModelFamilyTransform(modelFamily, featureTransform, label) {
     || (modelFamily === 'quadratic_logistic'
       && featureTransform === 'identity_plus_elementwise_squares_v1')
     || (modelFamily === 'interaction_logistic'
-      && featureTransform === DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM);
+      && [DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1,
+        DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2].includes(featureTransform));
   if (!valid) {
     fail(label + ' has an unsupported model-family/feature-transform pair',
       'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
@@ -420,11 +459,18 @@ function modelSelectionCandidateSet(candidates = MODEL_SELECTION_CANDIDATES) {
   }));
 }
 
-function modelSelectionPolicyIdentity(candidateSet = modelSelectionCandidateSet()) {
+function modelSelectionPolicyIdentity(
+  candidateSet = modelSelectionCandidateSet(),
+  version = MODEL_SELECTION_POLICY_VERSION
+) {
+  if (![LEGACY_MODEL_SELECTION_POLICY_VERSION, MODEL_SELECTION_POLICY_VERSION].includes(version)) {
+    fail('model-selection policy version is unsupported',
+      'WPR_CONTINUATION_MODEL_SELECTION_POLICY_INVALID');
+  }
   const policyCore = {
     schema: MODEL_SELECTION_POLICY_SCHEMA,
     id: MODEL_SELECTION_POLICY_ID,
-    version: MODEL_SELECTION_POLICY_VERSION,
+    version,
     metric: MODEL_SELECTION_METRIC,
     tieBreak: MODEL_SELECTION_TIE_BREAK,
     candidateSet,
@@ -439,13 +485,22 @@ function modelSelectionPolicyIdentity(candidateSet = modelSelectionCandidateSet(
     pairedClusterComparisonMethod: MODEL_SELECTION_PAIRED_CLUSTER_COMPARISON_METHOD,
     pairedClusterTieTolerance: MODEL_SELECTION_CLUSTER_COMPARISON_TOLERANCE,
     interactionBasis: {
-      schema: DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA,
-      featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
+      schema: DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA_V1,
+      featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1,
       projection: DOMAIN_PAIRWISE_INTERACTION_PROJECTION,
-      pairs: DOMAIN_PAIRWISE_INTERACTION_PAIRS,
-      pairsSha256: sha(DOMAIN_PAIRWISE_INTERACTION_PAIRS)
+      pairs: DOMAIN_PAIRWISE_INTERACTION_PAIRS_V1,
+      pairsSha256: sha(DOMAIN_PAIRWISE_INTERACTION_PAIRS_V1)
     }
   };
+  if (version === MODEL_SELECTION_POLICY_VERSION) {
+    policyCore.publicStateActionInteractionBasis = {
+      schema: DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA_V2,
+      featureTransform: DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
+      projection: DOMAIN_PAIRWISE_INTERACTION_PROJECTION,
+      pairs: DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2,
+      pairsSha256: sha(DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2)
+    };
+  }
   return Object.freeze({
     id: MODEL_SELECTION_POLICY_ID,
     version: MODEL_SELECTION_POLICY_VERSION,
@@ -744,15 +799,24 @@ function validateCandidateContinuationModelSelection(
     'selectedFeatureTransform', 'selectedTrainerOptions', 'selectedLogLoss',
     'selectedCoefficientsSha256', 'tieBreak'
   ], 'candidateContinuationModelSelection');
+  const policyVersion = selection?.policyIdentity?.version;
+  const candidateDefinitions = policyVersion === LEGACY_MODEL_SELECTION_POLICY_VERSION
+    ? LEGACY_MODEL_SELECTION_CANDIDATES
+    : policyVersion === MODEL_SELECTION_POLICY_VERSION ? MODEL_SELECTION_CANDIDATES : null;
+  if (!candidateDefinitions) {
+    fail('candidate-continuation model-selection policy version is unsupported',
+      'WPR_CONTINUATION_MODEL_SELECTION_POLICY_INVALID');
+  }
   const expectedCandidates = activeModelSelectionCandidates({
     featureNames,
     trainingDecisiveRowCount,
     selectionDecisiveRowCount: selection.decisiveRowCount,
     trainingDecisiveMatchClusterCount,
-    selectionDecisiveMatchClusterCount: selection.decisiveSourceMatchClusterCount
+    selectionDecisiveMatchClusterCount: selection.decisiveSourceMatchClusterCount,
+    candidateDefinitions
   });
   const expectedCandidateSet = modelSelectionCandidateSet(expectedCandidates);
-  const expectedPolicyIdentity = modelSelectionPolicyIdentity(expectedCandidateSet);
+  const expectedPolicyIdentity = modelSelectionPolicyIdentity(expectedCandidateSet, policyVersion);
   exactKeys(selection.policyIdentity, ['id', 'version', 'configSha256'],
     'modelSelection.policyIdentity');
   if (selection.schema !== MODEL_SELECTION_SCHEMA
@@ -1870,6 +1934,12 @@ module.exports = Object.freeze({
   DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM,
   DOMAIN_PAIRWISE_INTERACTION_PROJECTION,
   DOMAIN_PAIRWISE_INTERACTION_PAIRS,
+  DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA_V2,
+  DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
+  DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2,
+  LEGACY_MODEL_SELECTION_POLICY_VERSION,
+  LEGACY_MODEL_SELECTION_CANDIDATES,
+  MODEL_SELECTION_CANDIDATES,
   MODEL_SELECTION_POLICY_SCHEMA,
   MODEL_SELECTION_POLICY_ID,
   MODEL_SELECTION_POLICY_VERSION,
