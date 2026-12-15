@@ -2215,22 +2215,61 @@
     // receipt objects and their full expected bindings. The adapter creates
     // each immutable row; no serialized or caller-authored row can cross this
     // boundary. It intentionally does not fit or calibrate a continuation model.
-    function createCandidateContinuationTrainingRows({
-      receiptEntries,
-      receiptValidator,
-      populationContract,
-      featureProvider,
-      featureProviderIdentity,
-      featureProviderIdentitySha256,
-      featureNames
-    } = {}) {
-      if (!Array.isArray(receiptEntries) || receiptEntries.length === 0) {
-        fail('candidate-continuation R824 receipt entries are required',
+    function createCandidateContinuationTrainingRows(input = {}) {
+      continuationExactFields(input, [
+        'developmentReceiptEntries', 'receiptValidator', 'populationContract', 'splitManifest',
+        'featureProvider', 'featureProviderIdentity', 'featureProviderIdentitySha256', 'featureNames'
+      ], 'candidateContinuationDevelopmentReceiptInput');
+      const {
+        developmentReceiptEntries,
+        receiptValidator,
+        populationContract,
+        splitManifest,
+        featureProvider,
+        featureProviderIdentity,
+        featureProviderIdentitySha256,
+        featureNames
+      } = input;
+      if (!Array.isArray(developmentReceiptEntries) || developmentReceiptEntries.length === 0) {
+        fail('candidate-continuation R824 development receipt entries are required',
           'WPR_CONTINUATION_RECEIPT_ENTRIES_REQUIRED');
       }
-      const rows = receiptEntries.map((entry, index) => {
-        const label = 'candidateContinuationReceiptEntries[' + index + ']';
+      const manifestClusterIds = [
+        ...splitManifest.trainingClusters,
+        ...splitManifest.modelSelectionClusters,
+        ...splitManifest.calibrationClusters,
+        ...splitManifest.finalTestClusters
+      ];
+      const split = validateCandidateContinuationSplitManifest(
+        splitManifest, manifestClusterIds, populationContract
+      );
+      const developmentClusters = new Set([
+        ...split.trainingClusters,
+        ...split.modelSelectionClusters,
+        ...split.calibrationClusters
+      ]);
+      const rows = developmentReceiptEntries.map((entry, index) => {
+        const label = 'candidateContinuationDevelopmentReceiptEntries[' + index + ']';
         continuationExactFields(entry, ['receipt', 'expectedBindings'], label);
+        const sourceWorld = entry.expectedBindings?.sourceWorldIdentity;
+        const materialization = sourceWorld?.scenarioMaterializationIdentity;
+        if (!isRecord(materialization) || typeof materialization.matchId !== 'string'
+            || !materialization.matchId.trim()) {
+          fail(label + ' requires the source-match materialization identity before row creation',
+            'WPR_CONTINUATION_SOURCE_MATCH_MISMATCH');
+        }
+        const sourceMatchIdSha256 = canonicalSha({
+          schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1',
+          matchId: materialization.matchId
+        });
+        const sourceMatchClusterId = canonicalSha({
+          schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
+          sourceMatchIdSha256
+        });
+        if (!developmentClusters.has(sourceMatchClusterId)) {
+          fail(label + ' is not assigned to a training, model-selection or calibration cluster; final-test receipt materialization is forbidden in the development path',
+            'WPR_CONTINUATION_FINAL_TEST_RECEIPT_FORBIDDEN');
+        }
         return CandidateContinuationTrainingRows.createCandidateContinuationTrainingRow({
           receipt: entry.receipt,
           expectedBindings: entry.expectedBindings,
@@ -2250,15 +2289,7 @@
         'developmentReceiptEntries', 'receiptValidator', 'populationContract', 'splitManifest',
         'featureProvider', 'featureProviderIdentity', 'featureProviderIdentitySha256', 'featureNames'
       ], 'candidateContinuationDevelopmentCohortInput');
-      const rows = createCandidateContinuationTrainingRows({
-        receiptEntries: input.developmentReceiptEntries,
-        receiptValidator: input.receiptValidator,
-        populationContract: input.populationContract,
-        featureProvider: input.featureProvider,
-        featureProviderIdentity: input.featureProviderIdentity,
-        featureProviderIdentitySha256: input.featureProviderIdentitySha256,
-        featureNames: input.featureNames
-      });
+      const rows = createCandidateContinuationTrainingRows(input);
       const cohort = validateCandidateContinuationTrainingRows(rows, input.populationContract, {
         splitManifest: input.splitManifest
       });
