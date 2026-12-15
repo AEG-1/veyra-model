@@ -208,7 +208,8 @@ const providerIdentity = {
     id: 'r824-brand-guilt-synthetic-legal-actions',
     fixtureEvidence: FIXTURE_EVIDENCE,
     rootSkill: 'Brand of Guilt',
-    continuationSkill: 'Slash'
+    interveningOpponentSkill: 'Judgment Bash',
+    continuationSkill: 'Power Slash'
   })
 };
 const opponentPolicyIdentity = {
