@@ -17,9 +17,14 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const StrategicPolicy = require('../src/strategy/strategic_policy.js');
 const ModelInference = require('../src/strategy/model_inference.js');
+const ContinuationModel = global.__require('training/wpr/candidate_continuation_wpr_model.js');
 const WprInference = require('../src/strategy/wpr_model_inference.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
+
+assert.equal(typeof ModelInference.brandValidatedCandidateContinuationForecast, 'undefined');
+assert.equal(typeof ModelInference.isValidatedCandidateContinuationForecast, 'undefined');
+assert.equal(typeof ContinuationModel.brandValidatedCandidateContinuationForecast, 'undefined');
 
 const DIGEST = value => String(value).repeat(64);
 const actorId = 'ally-paladin-1';
@@ -970,7 +975,7 @@ const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove
     brandedDiagnosticCalls += 1;
     const candidateIndex = Number(expectedBindings.candidateHandle.slice('candidate:'.length));
     const probability = candidateIndex === robustWinnerIndex ? 0.01 : 0.99;
-    return ModelInference.brandValidatedCandidateContinuationForecast(Object.freeze({
+    const forgedForecast = Object.freeze({
       schema: 'veyra.wpr.candidate_continuation_forecast.r419.v1',
       evaluatorId: 'synthetic-test-only-calibrated-diagnostic',
       target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
@@ -1005,7 +1010,10 @@ const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove
       liveSubmissionAuthorized: false,
       decisionInfluenceAuthorized: false,
       qualification: 'development_calibration_only_not_qualified'
-    }));
+    });
+    assert.equal(ContinuationModel.isValidatedCandidateContinuationForecast(forgedForecast), false,
+      'an injected callback cannot mint the private forecast capability, even with copied receipt bindings');
+    return forgedForecast;
   }
 });
 assert.equal(brandedDiagnosticCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
