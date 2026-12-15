@@ -3320,9 +3320,9 @@ if (r381StrategicDecision.chosenAction) {
 }
 
  // R382 focus and R383 avoidance are compared with the same R376 target rule
- // over two cloned worlds and three unchanged own root candidates. A stunned
- // ally is higher-HP than the root actor, so status preference must diverge
- // from the R376 low-slot control without expanding the legal target set.
+ // over two cloned worlds and three unchanged own root candidates. A low-HP
+ // known-stunned target is selected by R376/R382 but avoided by R383, without
+ // expanding the current legal target set.
 const r382Worlds = r381Worlds.map(world => ({
   ...world,
   scenario: {
@@ -3335,7 +3335,9 @@ for (const world of r382Worlds) {
   rootActor.hp = 900000;
   rootActor.maxHP = 1000000;
   const stunnedAlly = world.scenario.initialState.find(unit => String(unit.id) === 'ally-paladin-2');
-  stunnedAlly.hp = 1000000;
+  // Make the known-stunned target the lowest-HP legal target: R376 st_low
+  // selects it, R382 focuses it, and R383 must avoid it for another legal ally.
+  stunnedAlly.hp = 100;
   stunnedAlly.maxHP = 1000000;
   stunnedAlly.stunTurns = 3;
 }
@@ -3382,25 +3384,25 @@ const r382TargetControl = Ensemble.createR376OpponentPolicyDescriptor({
   version: 'r376-stun-unaware-engine-control-v1',
   seed: 38201,
   profiles: {
-    'self:1': { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'st_low' }
   },
-  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_low' }
 });
 const r382StatusFocus = Ensemble.createR382StunFocusPolicyDescriptor({
   id: 'r824-r382-stun-focus-engine-response',
   seed: 38201,
   profiles: {
-    'self:1': { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'st_low' }
   },
-  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_low' }
 });
 const r383StatusAvoidance = Ensemble.createR383StunAvoidancePolicyDescriptor({
   id: 'r824-r383-stun-avoid-engine-response',
   seed: 38301,
   profiles: {
-    'self:1': { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+    'self:1': { rotationSlots: [opponentSkill], targetType: 'st_low' }
   },
-  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_cleric' }
+  defaultProfile: { rotationSlots: [opponentSkill], targetType: 'st_low' }
 });
 const r382CapturedRuns = [];
 const r382OriginalComparison = runner.runCounterfactualActionComparison;
@@ -3455,10 +3457,10 @@ for (const cell of r382EngineComparison.evaluation.worldCells) {
       event.actorId === 'enemy-paladin-1' && event.skill === opponentSkill
         && event.targetId != null);
     assert.ok(firstEnemyAttack, 'the designated first enemy responder must execute its configured legal attack');
-    const expectedTarget = cell.opponentPolicyIdentity.id === r382StatusFocus.id
-      ? 'ally-paladin-2' : 'ally-paladin-1';
+    const expectedTarget = cell.opponentPolicyIdentity.id === r383StatusAvoidance.id
+      ? 'ally-paladin-1' : 'ally-paladin-2';
     assert.equal(firstEnemyAttack.targetId, expectedTarget,
-      'R382 must prefer the known stunned target while R376 retains the low-slot target rule');
+      'R383 must avoid the low-HP known-stunned target while R376 and R382 select it');
   }
 }
 const r382StrategicDecision = StrategicPolicy.chooseStrategicMove({
