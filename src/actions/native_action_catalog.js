@@ -906,15 +906,44 @@ function snapshotTargetProviderResult(value, skillName) {
     active.add(node);
 
     let isArray;
+    try {
+      isArray = Array.isArray(node);
+    } catch (_reflectionError) {
+      const identityCode = identityArrayErrorCode(path);
+      if (identityCode) {
+        fail(identityCode, path + ' identity array could not be inspected');
+      }
+      failResult(path, 'array identity could not be inspected');
+    }
+
+    // An array's own length descriptor is the only bounded way to know how
+    // much key materialization can follow. Enforce that budget before invoking
+    // Proxy getPrototypeOf/ownKeys traps or allocating the complete key list.
+    let arrayLength = null;
+    if (isArray) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
+      } catch (_reflectionError) {
+        failArray(path, 'array length descriptor could not be inspected');
+      }
+      if (!lengthDescriptor
+          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0
+          || lengthDescriptor.value > maxArrayLength) {
+        failArray(path, 'must have a bounded own safe-integer length');
+      }
+      arrayLength = lengthDescriptor.value;
+    }
+
     let prototype;
     let keys;
     try {
-      isArray = Array.isArray(node);
       prototype = Object.getPrototypeOf(node);
-      // Collect the own-key inventory and enforce count budgets before
-      // requesting individual descriptors. Reflect.ownKeys necessarily
-      // returns a key array; defer descriptor materialization until after its
-      // length is checked. Sparse arrays are rejected against their length.
+      // The own-key inventory is now bounded for arrays. Collect it before
+      // individual descriptors so sparse arrays and extra properties can be
+      // rejected without materializing a partial snapshot.
       keys = Reflect.ownKeys(node);
     } catch (_reflectionError) {
       const identityCode = identityArrayErrorCode(path);
@@ -931,20 +960,7 @@ function snapshotTargetProviderResult(value, skillName) {
     let result;
     if (isArray) {
       if (prototype !== Array.prototype) failArray(path, 'must use the ordinary Array prototype');
-      let lengthDescriptor;
-      try {
-        lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
-      } catch (_reflectionError) {
-        failArray(path, 'array length descriptor could not be inspected');
-      }
-      if (!lengthDescriptor
-          || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
-          || !Number.isSafeInteger(lengthDescriptor.value)
-          || lengthDescriptor.value < 0
-          || lengthDescriptor.value > maxArrayLength) {
-        failArray(path, 'must have a bounded own safe-integer length');
-      }
-      const length = lengthDescriptor.value;
+      const length = arrayLength;
       if (keys.length !== length + 1) failArray(path, 'must be dense and contain no extra properties');
       const rows = [];
       for (const key of keys) {

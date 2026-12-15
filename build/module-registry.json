@@ -221,8 +221,8 @@
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 175343,
-      "sha256": "48b9699202d4b9a6b78917124f2f3cf4fce101d98a4494bb88532e1f3d795b99"
+      "bytes": 175861,
+      "sha256": "042685d56d37fc7c44b74d0a2cd6ad1bcf17e37ce17b5a376434c81ce891c63d"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
@@ -263,15 +263,15 @@
       "id": "src/core/effects.js",
       "oldId": "src/effects.js",
       "type": "js",
-      "bytes": 269640,
-      "sha256": "06f9df7a9e297970cba74219c595ad39183116d20599dc0ae33b89686322b883"
+      "bytes": 286195,
+      "sha256": "326dcbfccae721366ecab6f3869edda83b401fd4394af4dd663b00c6849b1de7"
     },
     {
       "id": "src/core/engine.js",
       "oldId": "src/engine.js",
       "type": "js",
-      "bytes": 146769,
-      "sha256": "f38babb6582cf10c3cfc816f6ac920443996e184941f332d29c42165931ee62d"
+      "bytes": 154593,
+      "sha256": "0e6d76746beef6b9230d7e36468dbf3325ea0ddcc040a32a01d4767b5932d74f"
     },
     {
       "id": "src/core/frostfire_profiles.js",
