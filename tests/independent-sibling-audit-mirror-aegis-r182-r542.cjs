@@ -334,6 +334,65 @@ assert.throws(
 assert.deepEqual(mirrorAegisHpShield(inheritedTarget), inheritedTargetBefore,
  'an inherited target must not be consumed or mutated');
 
+// Missing optional fields are distinguished from inherited fields by
+// prototype-descriptor inspection. Neither Proxy [[HasProperty]] nor [[Get]]
+// may execute while the amount helper evaluates an otherwise valid option set.
+{
+ const target = damageTarget({ id: 'proxy-has-trap-target', hp: 100, maxHP: 100 });
+ let hasTrapCalls = 0;
+ let getTrapCalls = 0;
+ const ownOptions = {
+  balancedDamageBase: 2,
+  counterMultiplier: 10,
+  target
+ };
+ const proxyOptions = new Proxy(ownOptions, {
+  has(inner, key) {
+   hasTrapCalls += 1;
+   return Reflect.has(inner, key);
+  },
+  get(inner, key, receiver) {
+   getTrapCalls += 1;
+   return Reflect.get(inner, key, receiver);
+  }
+ });
+ const result = api.effects.mirrorAegisCounter(proxyOptions);
+ assert.equal(result.input, 10);
+ assert.equal(target.hp, 90);
+ assert.equal(hasTrapCalls, 0, 'option validation must not invoke a caller Proxy has trap');
+ assert.equal(getTrapCalls, 0, 'option validation must not read caller Proxy properties');
+}
+
+// If prototype reflection itself fails while an optional value is absent,
+// reject during input preflight and leave the recipient completely unchanged.
+{
+ const target = damageTarget({ id: 'proxy-prototype-failure-target', hp: 100, maxHP: 100 });
+ const before = mirrorAegisHpShield(target);
+ let hasTrapCalls = 0;
+ const ownOptions = {
+  balancedDamageBase: 2,
+  counterMultiplier: 10,
+  target
+ };
+ const proxyOptions = new Proxy(ownOptions, {
+  has() {
+   hasTrapCalls += 1;
+   throw new Error('has trap must not run');
+  },
+  getPrototypeOf() {
+   throw new Error('prototype reflection unavailable');
+  }
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter(proxyOptions),
+  error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+   && error.field === 'outgoingMultiplier'
+ );
+ assert.equal(hasTrapCalls, 0, 'prototype-reflection rejection must not consult Proxy has');
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  'prototype-reflection failure must precede all target mutation');
+}
+
 const zeroTarget = damageTarget({ id: 'explicit-zero-target', hp: 100, maxHP: 100 });
 const zeroBefore = structuredClone(zeroTarget);
 const zeroFactor = api.effects.mirrorAegisCounter({
