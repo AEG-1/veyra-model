@@ -524,10 +524,17 @@
     if (rawUserId !== identity.viewerUserId) mismatch('state.viewerUserId', identity.viewerUserId, rawUserId);
     if (state.turn?.user_id !== context.gameClientPageUserId) mismatch('state.turn.user_id', context.gameClientPageUserId, state.turn?.user_id);
     if (String(state.turn?.side ?? '') !== identity.viewerSide) mismatch('state.turn.side', identity.viewerSide, state.turn?.side);
-    if (state.ok !== true || !state.me?.in_match || !state.me?.alive || state.match?.ended
+    // Both account identities belong to the same raw response. The page
+    // compares turn.user_id with strict JavaScript equality, and the R244
+    // viewer gate also requires raw me.user_id to match USER_ID exactly.
+    // The normalized viewerUserId above is text metadata, never identity proof.
+    if (state.ok !== true || state.me?.in_match !== true || state.me?.alive !== true
+        || state.match?.ended !== false
+        || state.me?.user_id !== context.gameClientPageUserId
         || state.turn?.user_id !== context.gameClientPageUserId
         || String(state.turn?.side ?? '') !== String(identity.viewerSide)) {
-      throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR', 'descriptor binding is not from the live current account actor turn');
+      throw error('R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
+        'descriptor binding is not from the strictly bound live current account actor turn');
     }
     const matches = descriptorBinding.skills.filter(row => row && row.name === String(skillName));
     if (matches.length !== 1) throw error('R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE', `expected exactly one current-viewer descriptor for ${skillName}; found ${matches.length}`);
