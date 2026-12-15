@@ -2450,8 +2450,6 @@ function runOpponentPolicyEnsemble({
       continuationReceiptCount: issuedContinuationReceiptCount,
       continuationReceiptUnavailableCount: unavailableContinuationReceiptCount,
       continuationReceiptUnavailableReasonCounts: continuationReceiptUnavailableReasonCounts(worldCells),
-      cachedCellCount: cellCacheHits,
-      computedCellCount: cellComputations,
       horizonPlies
     },
     latencyMs: {
@@ -2471,8 +2469,6 @@ function runOpponentPolicyEnsemble({
     },
     throughput: {
       cellsPerSecond: elapsedMs > 0 ? worldCells.length * 1000 / elapsedMs: null,
-      computedCellsPerSecond: elapsedMs > 0
-        ? cellComputations * 1000 / elapsedMs : null,
       candidateOutcomesPerSecond: elapsedMs > 0 ? totalCandidateOutcomes * 1000 / elapsedMs: null
     },
 
@@ -2480,6 +2476,10 @@ function runOpponentPolicyEnsemble({
     runtimeAfter)
   };
   if (enableCellResultCache) {
+    performance.workload.cachedCellCount = cellCacheHits;
+    performance.workload.computedCellCount = cellComputations;
+    performance.throughput.computedCellsPerSecond = elapsedMs > 0
+      ? cellComputations * 1000 / elapsedMs : null;
     performance.cellResultCache = {
       schema: CELL_RESULT_CACHE_SCHEMA,
       enabled: true,
