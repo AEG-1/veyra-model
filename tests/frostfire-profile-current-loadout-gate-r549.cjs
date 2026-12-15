@@ -66,4 +66,40 @@ assert.equal(
 );
 assert.doesNotMatch(engineSource, /observedFrostfireRate/);
 
+// Historical rates are player-specific, not a global default. These two
+// independently observed actors have different historical values, but neither
+// rate is available to the runtime without current-loadout confirmation.
+const secondActorHistorical = observedFrostfireRate('126714');
+assert.equal(secondActorHistorical.status, 'resolved');
+assert.equal(secondActorHistorical.rate, 0.15);
+assert.notEqual(historical.rate, secondActorHistorical.rate,
+  'historical profiles retain actor-specific Frostfire rates');
+
+const firstActorRuntime = runtimeFrostfireRate('12484');
+const secondActorRuntime = runtimeFrostfireRate('126714');
+for (const [actorId, actorRuntime] of [
+  ['12484', firstActorRuntime],
+  ['126714', secondActorRuntime]
+]) {
+  assert.equal(actorRuntime.unitId, actorId);
+  assert.equal(actorRuntime.status, 'historical_profile_not_currently_confirmed');
+  assert.equal(actorRuntime.currentLoadoutConfirmed, false);
+  assert.equal(Object.hasOwn(actorRuntime, 'rate'), false,
+    'one actor\'s historical rate must never fill another actor\'s runtime input');
+}
+
+// Current-loadout confirmation is revocable. When an equipment/pet/level/
+// skill/passive/profile change invalidates the previous confirmation, the
+// old historical number must no longer escape through the runtime gate.
+const previouslyConfirmed = { ...historical, currentLoadoutConfirmed: true };
+assert.equal(requireCurrentLoadoutConfirmation(previouslyConfirmed).rate, 0.08);
+const afterLoadoutChange = {
+  ...previouslyConfirmed,
+  currentLoadoutConfirmed: false
+};
+const invalidatedAfterLoadoutChange = requireCurrentLoadoutConfirmation(afterLoadoutChange);
+assert.equal(invalidatedAfterLoadoutChange.status, 'historical_profile_not_currently_confirmed');
+assert.equal(Object.hasOwn(invalidatedAfterLoadoutChange, 'rate'), false,
+  'an invalidated loadout confirmation must not leave a stale runtime rate');
+
 console.log('Frostfire runtime profile gate passed: historical rate remains research-visible but withheld from Engine use without explicit current-loadout confirmation; Aegis and application paths both use the strict adapter');
