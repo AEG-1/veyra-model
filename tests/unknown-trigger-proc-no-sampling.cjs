@@ -453,10 +453,21 @@ for (const row of knownNoApplicationCases) {
     assert.equal(deterministic.rankedActions.length, 1);
     assert.equal(deterministic.rankedActions[0].rankingEligible, false);
     const uncertainty = deterministic.rankedActions[0].procResolutionUncertainty;
-    for (const row of unknownTriggerCases) {
-      assert.ok(uncertainty.some(item => item.includes(row.effect)
-        && item.includes('trigger_eligibility_unknown_no_sample')),
-      row.effect + ' must prevent deterministic one-ply ranking');
+    for (const row of unknownTriggerCases.filter(item => item.status == null)) {
+      assert.ok(uncertainty.some(item => item.includes(row.name)
+        && item.endsWith(':trigger_eligibility_unknown_no_sample')),
+      row.name + ' must preserve its caller-readable uncertainty label and explicit unresolved status');
+      const event = deterministic.rankedActions[0].deterministic.stateDelta.procEvents.find(proc =>
+        proc.effect === row.effect
+      );
+      assert.ok(event, row.effect + ' must retain its stable Engine event identity');
+      assert.equal(event.status, 'unknown_probability');
+      assert.equal(event.triggered, null);
+      assert.equal(event.recipientId, null);
+      assert.equal(event.applied.status, 'trigger_eligibility_unknown_no_sample');
+      assert.equal(event.applied.reason, row.reason);
+      assert.equal(event.applied.sampled, false);
+      assert.equal(Object.hasOwn(event, 'probability'), false);
     }
     assert.ok(uncertainty.some(item => item.includes('Unregistered caller proc')
       && item.endsWith(':unsupported_proc_effect')),
