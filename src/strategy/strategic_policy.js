@@ -3841,9 +3841,6 @@ function chooseStrategicMove({
     throw new TypeError('R558 v3 must be passed as the original R824 producer result { evaluation, diagnostics }; the evaluation alone omits source materialization and rollout identity');
   }
   if (multiWorldEvaluation != null) {
-    if (scheduledSearchRequested || replyActorIds.length) {
-      throw new TypeError('multiWorldEvaluation already contains the continuation search; do not combine it with a second local reply/scheduler search');
-    }
     multiWorldDecisionPointIdentity = {
       schema: STRATEGIC_DECISION_POINT_IDENTITY_SCHEMA,
       actorId: String(actorId),
@@ -3861,12 +3858,6 @@ function chooseStrategicMove({
       verifiedRootActions: legalActions,
       candidateContinuationWprEvaluator
     });
-  }
-  if (stateWprEvaluation != null && multiWorldEvaluation == null) {
-    throw new TypeError('stateWprEvaluation requires the matching multiWorldEvaluation');
-  }
-  if (stateWprEvaluation != null && outcomeEvaluator != null) {
-    throw new TypeError('supply the aligned multi-world stateWprEvaluation or a single root outcomeEvaluator, not both');
   }
   const stateWprResult = stateWprEvaluation == null ? null : bindStrategicStateWprEvaluation({
     stateWprEvaluation,
