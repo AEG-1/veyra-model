@@ -1414,14 +1414,27 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 // every trained feature-provider invocation.
 const v110PrivateDimensionProjection = structuredClone(teammateV19BeliefProjection);
 v110PrivateDimensionProjection.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
-v110PrivateDimensionProjection.worldObservations[0].features.push({
-  field: 'private_unobserved_dimension.equipment.itemLevel',
-  value: null,
-  knownness: 'not_exposed_in_current_source_contract',
-  evidenceClass: 'unknown',
-  temporalScope: 'current_decision_state',
-  decisionEligible: false
-});
+v110PrivateDimensionProjection.worldObservations[0].features.push(
+  {
+    field: 'private_unobserved_dimension.equipment.itemLevel',
+    value: null,
+    knownness: 'not_exposed_in_current_source_contract',
+    evidenceClass: 'unknown',
+    temporalScope: 'current_decision_state',
+    decisionEligible: false
+  },
+  {
+    field: 'actor_skill.0.descriptor.rate',
+    value: 0,
+    knownness: 'observed_numeric_zero',
+    evidenceClass: 'observed_context',
+    temporalScope: 'current_same_response_actor_inventory',
+    decisionEligible: false,
+    sourcePath: 'me.skills[0].rate',
+    evidenceRef: 'live-response:match-1:me.skills@last_log_id:20',
+    serverActionAcceptance: 'not_established_by_skill_descriptor'
+  }
+);
 const v110IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvider;
 const v110NonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
 const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
@@ -1435,10 +1448,10 @@ const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
   simulatorIdentity
 });
 assert.equal(v110ProjectedMatrix.worldPolicyGridComplete, true);
-assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 17,
-  'R558 must account for the new private-domain unknown row as an excluded input');
+assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 18,
+  'R558 must account for both private unknown and actor descriptor rows as excluded inputs');
 assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v110IneligibleRowsBefore, 0,
-  'the v1.10 private-domain unknown row must not reach the trained feature provider');
+  'v1.10 private unknown and actor descriptor rows must not reach the trained feature provider');
 assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v110NonPublicRowsBefore, 0,
   'no v1.10 private_ row may reach the trained feature provider');
 
