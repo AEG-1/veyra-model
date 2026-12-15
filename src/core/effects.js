@@ -2624,15 +2624,66 @@ function clericPassive(defender, attacker, options) {
 // Captured Last Dawn formula: round(retaliation base × owner rate × global
 // damage multiplier × recipient damage-taken multiplier). The observed
 // retaliation_base is an explicit input; it is not the recipient's max HP.
-function kaelanHealRetaliation(target, {
-  retaliationBase = null, retaliationRate = null,
-  globalDamageMultiplier = 0.5, targetDamageTakenMultiplier = 1
-} = {}) {
-  const inputs = [retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier];
-  if (inputs.some(x => !(x >= 0) || !Number.isFinite(x))) {
-    return { status: 'unknown_retaliation_inputs', damage: 0 };
+function kaelanHealRetaliation(target, options = {}) {
+  const unknown = () => ({ status: 'unknown_retaliation_inputs', damage: 0 });
+  if (!options || typeof options !== 'object' || Array.isArray(options)) return unknown();
+
+  // Last Dawn's two event-time operands are required. Read every option through
+  // an own data descriptor so inherited values and getters cannot masquerade
+  // as same-event formula evidence. Optional modifiers retain their historical
+  // defaults only when genuinely absent (or explicitly undefined) on the input.
+  const readOwnInput = (field, { required = false, defaultValue } = {}) => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(options, field);
+    } catch (_reflectionError) {
+      return { valid: false };
+    }
+    if (!descriptor) {
+      let inherited;
+      try {
+        inherited = field in options;
+      } catch (_reflectionError) {
+        return { valid: false };
+      }
+      if (inherited || required) return { valid: false };
+      return { valid: true, value: defaultValue };
+    }
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { valid: false };
+    }
+    const value = descriptor.value;
+    if (value === undefined && !required) {
+      return { valid: true, value: defaultValue };
+    }
+    return { valid: true, value };
+  };
+
+  const operands = {
+    retaliationBase: readOwnInput('retaliationBase', { required: true }),
+    retaliationRate: readOwnInput('retaliationRate', { required: true }),
+    globalDamageMultiplier: readOwnInput('globalDamageMultiplier', { defaultValue: 0.5 }),
+    targetDamageTakenMultiplier: readOwnInput('targetDamageTakenMultiplier', { defaultValue: 1 })
+  };
+  const inputs = Object.values(operands);
+  if (inputs.some(input => !input.valid)) return unknown();
+
+  const {
+    retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
+  } = Object.fromEntries(Object.entries(operands).map(([key, input]) => [key, input.value]));
+  const numericInputs = [
+    retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier
+  ];
+  if (numericInputs.some(value =>
+    typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+    return unknown();
   }
-  const raw = jsRound(retaliationBase * retaliationRate * globalDamageMultiplier * targetDamageTakenMultiplier);
+
+  const raw = jsRound(
+    retaliationBase * retaliationRate * globalDamageMultiplier * targetDamageTakenMultiplier
+  );
+  if (!Number.isFinite(raw) || raw < 0) return unknown();
+
   return { ...applyDamage(target, raw, { source: "Kaelan's Last Dawn", tag: 'heal_retaliation' }),
     formula: { retaliationBase, retaliationRate, globalDamageMultiplier, targetDamageTakenMultiplier, roundedDamage: raw } };
 }
