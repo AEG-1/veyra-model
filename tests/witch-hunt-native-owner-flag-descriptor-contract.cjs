@@ -151,6 +151,7 @@ function assertShieldResidualPreflightUsesCapturedWitchHunt({
   assert.equal(owner.witchHuntEnabled, true);
   const target = makeTarget(id + '-target');
   const getCalls = { count: 0 };
+  const descriptorCalls = { count: 0 };
   const proxyOwner = new Proxy(owner, {
     get(targetObject, property, receiver) {
       if (property === 'witchHuntEnabled') {
@@ -158,6 +159,10 @@ function assertShieldResidualPreflightUsesCapturedWitchHunt({
         throw new Error('witchHuntEnabled must be consumed from its own data descriptor');
       }
       return Reflect.get(targetObject, property, receiver);
+    },
+    getOwnPropertyDescriptor(targetObject, property) {
+      if (property === 'witchHuntEnabled') descriptorCalls.count += 1;
+      return Reflect.getOwnPropertyDescriptor(targetObject, property);
     }
   });
   const before = {
@@ -188,6 +193,8 @@ function assertShieldResidualPreflightUsesCapturedWitchHunt({
   });
   assert.equal(getCalls.count, 0,
     'owner-start shield overlap checks must use the captured Witch Hunt Boolean');
+  assert.equal(descriptorCalls.count, 1,
+    'the Witch Hunt owner flag must be captured once and reused after shield preflight');
   assert.equal(owner.hp, before.hp);
   assert.equal(owner.shield, before.shield);
   assert.equal(owner.poisonTurns, before.poisonTurns,
@@ -219,5 +226,62 @@ assertShieldResidualPreflightUsesCapturedWitchHunt({
   shieldKind: 'sacred_oath',
   expectedCode: 'NATIVE_TURN_SACRED_OATH_EXPIRY_PHASE_UNRESOLVED'
 });
+
+// An unrelated invalid owner-start ledger must retain its established
+// validation precedence. The early Witch Hunt capture is deliberately narrow:
+// it must not move Meteor/Chaos/Rain validation ahead of shield residual checks.
+function assertUnrelatedLedgerPrecedence({ id, shieldKind }) {
+  const owner = makeOwner(id);
+  owner.class = 'Paladin';
+  owner.witchHuntEnabled = false;
+  const grant = shieldKind === 'support_bundle'
+    ? effects.applyRadiantGuardSacredOathBundle(owner, {
+      applierId: owner.id, connectedHit: true
+    })
+    : effects.applySacredOathShield(owner, {
+      applierId: owner.id, connectedHit: true
+    });
+  assert.ok(grant.shieldAdded > 0);
+  // This defect is independent of Witch Hunt and is not read by the early
+  // shield phase lists. The original validation order checks it only after
+  // those residual-overlap decisions have been made.
+  owner.blackSkyRainQueue = null;
+  const target = makeTarget(id + '-target');
+  const before = {
+    hp: owner.hp,
+    shield: owner.shield,
+    poisonTurns: owner.poisonTurns,
+    resource: owner.resource,
+    advancedResource: owner.advancedResource,
+    sacredOathShieldLayer: owner.sacredOathShieldLayer
+      ? { ...owner.sacredOathShieldLayer } : null,
+    radiantGuardSacredOathBundle: owner.radiantGuardSacredOathBundle
+      ? {
+        ...owner.radiantGuardSacredOathBundle,
+        components: owner.radiantGuardSacredOathBundle.components.map(row => ({ ...row }))
+      } : null
+  };
+  assert.throws(() => prepare(owner, target), error => {
+    if (shieldKind === 'support_bundle') {
+      assert.equal(error.code, 'NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED');
+      assert.deepEqual(error.pendingPhases, ['poison']);
+    } else {
+      // Isolated Poison remains the supported Sacred Oath path; only after
+      // that branch does the original unrelated Rain validator reject.
+      assert.equal(error.code, 'NATIVE_TURN_STATUS_STATE_INVALID');
+      assert.equal(error.field, 'blackSkyRainQueue');
+    }
+    return true;
+  });
+  assert.equal(owner.hp, before.hp);
+  assert.equal(owner.shield, before.shield);
+  assert.equal(owner.poisonTurns, before.poisonTurns);
+  assert.equal(owner.resource, before.resource);
+  assert.equal(owner.advancedResource, before.advancedResource);
+  assert.deepEqual(owner.sacredOathShieldLayer, before.sacredOathShieldLayer);
+  assert.deepEqual(owner.radiantGuardSacredOathBundle, before.radiantGuardSacredOathBundle);
+}
+assertUnrelatedLedgerPrecedence({ id: 'witch-flag-narrow-preflight-bundle', shieldKind: 'support_bundle' });
+assertUnrelatedLedgerPrecedence({ id: 'witch-flag-narrow-preflight-sacred-oath', shieldKind: 'sacred_oath' });
 
 console.log('Witch Hunt Native owner flag descriptor contract passed.');
