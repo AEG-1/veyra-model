@@ -2,6 +2,7 @@
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
 const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
+const StrategicPolicy = __require('src/strategy/strategic_policy.js');
 const CANDIDATE_CONTINUATION_FEATURE_PROVIDER = CandidateContinuationFeatures.createCandidateContinuationFeatureProvider({
   sourceSha256: 'adeb61f616cd1a885b80a3a2424c48429a64400712d8b555a52947a007c1a82c'
 });
@@ -973,15 +974,17 @@ function validateRuntimeContext(context, verifiedBinding) {
     simulatorIdentity
   };
 }
-function validateCandidateContinuationReceipt({ receipt, expectedBindings, receiptValidator } = {}) {
-  if (typeof receiptValidator !== 'function') {
-    fail('candidate-continuation WPR requires the exact loaded R824 producer receipt validator',
-      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE');
+function validateCandidateContinuationReceipt(input = {}) {
+  if (!isRecord(input) || Object.keys(input).sort().join('|') !== 'expectedBindings|receipt') {
+    fail('candidate-continuation validation accepts only receipt and expectedBindings; caller-supplied validators are forbidden',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATION_INPUT_INVALID');
   }
+  const { receipt, expectedBindings } = input;
   if (!isRecord(receipt)) {
     fail('candidate continuation must retain the original R824 receipt object',
       'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_REQUIRED');
   }
+  StrategicPolicy.assertSimulatorCreatedContinuationReceipt(receipt);
   const receiptSchema = receipt.schema;
   const isReceiptV3 = receiptSchema === 'veyra.strategic_move.candidate_continuation_receipt.r824.v3';
   const expectedBindingFields = [
@@ -1103,11 +1106,6 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
   sha(expectedBindings.utilityEvaluatorIdentity.configSha256,
     'candidateContinuation.expectedBindings.utilityEvaluatorIdentity.configSha256');
 
-  const validatedReceipt = receiptValidator(receipt, expectedBindings);
-  if (validatedReceipt !== receipt) {
-    fail('R824 receipt validator did not preserve original same-process receipt identity',
-      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID');
-  }
   let continuationPolicyIdentity = null;
   if (isReceiptV3) {
     const receiptRolloutConfiguration = receipt.rolloutConfiguration;
@@ -1234,10 +1232,8 @@ function validateCandidateContinuationReceipt({ receipt, expectedBindings, recei
 }
 
 
-function evaluateCandidateContinuationWithReceiptValidator({
-  receipt, expectedBindings, receiptValidator
-} = {}) {
-  validateCandidateContinuationReceipt({ receipt, expectedBindings, receiptValidator });
+function evaluateCandidateContinuation({ receipt, expectedBindings } = {}) {
+  validateCandidateContinuationReceipt({ receipt, expectedBindings });
   // A valid receipt binds the root action to a later exclusive pre-action
   // observation. The current R419 artifacts still predict only terminal-match
   // outcomes from the root decision point, so they cannot score this target.
@@ -1247,10 +1243,15 @@ function evaluateCandidateContinuationWithReceiptValidator({
   );
 }
 
-function createPopulationBoundWprEvaluator({
-  boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id,
-  continuationReceiptValidator = null
-} = {}) {
+function createPopulationBoundWprEvaluator(input = {}) {
+  if (!isRecord(input)
+      || Object.prototype.hasOwnProperty.call(input, 'continuationReceiptValidator')) {
+    fail('population-bound WPR does not accept caller-supplied continuation receipt validators',
+      'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED');
+  }
+  const {
+    boundModel, featureProvider, featureProviderIdentity, featureProviderIdentitySha256, id
+  } = input;
   const immutableBoundModel = immutableSnapshot(boundModel);
   const verified = verifyBoundWprModel(immutableBoundModel);
   if (!verified.calibration) {
@@ -1271,11 +1272,6 @@ function createPopulationBoundWprEvaluator({
   }
   const evaluatorId = text(id || ('r419-' + verified.domain.contract.populationId + '-' + verified.modelIdentity.policyIdentity.version),
     'evaluatorId');
-  if (continuationReceiptValidator !== null && typeof continuationReceiptValidator !== 'function') {
-    fail('continuationReceiptValidator must be the method from the exact loaded R824 producer module',
-      'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_INVALID');
-  }
-
   function validateObservationContext(observation, context, prepared = null) {
     // A prepared vector owns an immutable snapshot. The multi-policy session
     // passes that exact snapshot back so sibling evaluators do not deep-clone
@@ -1382,10 +1378,9 @@ function createPopulationBoundWprEvaluator({
 
   function evaluateCandidateContinuation(input = {}) {
     exactKeys(input, ['receipt', 'expectedBindings'], 'candidateContinuation');
-    return evaluateCandidateContinuationWithReceiptValidator({
+    return evaluateCandidateContinuation({
       receipt: input.receipt,
-      expectedBindings: input.expectedBindings,
-      receiptValidator: continuationReceiptValidator
+      expectedBindings: input.expectedBindings
     });
   }
 
@@ -2040,7 +2035,7 @@ module.exports = Object.freeze({
   immutableSnapshot,
   validateFeatureProviderIdentity,
   finiteVector,
-  evaluateCandidateContinuation: evaluateCandidateContinuationWithReceiptValidator,
+  evaluateCandidateContinuation,
   createPopulationBoundWprEvaluator,
   createWprBeliefProjectionEvaluator,
   evaluateWprConditionalWorldMatrix,
