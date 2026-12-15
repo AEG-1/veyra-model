@@ -742,6 +742,29 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   'many individually bounded strings must still respect the aggregate string budget');
 }
 
+// A flat record with thousands of primitive fields must be rejected by
+// the per-record property cap before the descriptor walker builds a snapshot.
+{
+  const fixture = baseRoster();
+  const extension = Object.fromEntries(
+    Array.from({ length: 4097 }, (_, index) => ['field_' + index, index])
+  );
+  const wide = {
+    complete: true,
+    evidence: 'wide record fixture',
+    extension,
+    targets: [{ targetId: fixture.enemyId }],
+    coverage: coverageFor(fixture.roster, [fixture.enemyId])
+  };
+  assertCode(() => makeProvider({
+    ...fixture,
+    targetSpec: { targetId: fixture.enemyId },
+    coverage: coverageFor(fixture.roster, [fixture.enemyId]),
+    targetSetOverride: wide
+  }), 'STRATEGY_TARGET_PROVIDER_RESULT_INVALID',
+  'wide own-data records must fail the property-count limit');
+}
+
 // Cycle, depth and node-count limits are applied to the detached graph before
 // any target mapping or action-envelope callback can consume a partial result.
 {
