@@ -475,6 +475,11 @@ try {
   'each world-policy cell receives a fresh stateful policy instance');
   assert.equal(result.evaluation.schema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
+  assert.equal(result.diagnostics.performance.cellResultCache, undefined,
+    'the result cache must not change the default producer output shape');
+  assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.workload, 'cachedCellCount'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.workload, 'computedCellCount'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(result.diagnostics.performance.throughput, 'computedCellsPerSecond'), false);
   assert.equal(observedTraceDigestInputs.length,
     result.evaluation.worldCells.length * rootActions.length * 2,
     'every completed candidate branch exposes exactly its event-array and terminal-state digest inputs; cell diagnostics: '
