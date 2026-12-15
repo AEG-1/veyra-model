@@ -1009,7 +1009,12 @@ const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove
 assert.equal(brandedDiagnosticCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
 assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.continuationWprDecisionInfluenceAuthorized, false);
 assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.continuationWprUse,
-  'development_calibrated_diagnostic_only_until_independent_wpr_confirmation_qualification');
+  'unvalidated_evaluator_output_discarded_no_decision_influence');
+assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.candidateContinuationWpr.status,
+  'unvalidated_evaluator_output');
+assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.candidateContinuationWpr.calibratedDiagnosticCount, 0);
+assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.candidateContinuationWpr.unvalidatedEvaluatorOutputCount,
+  brandedDiagnosticCalls, 'every branded attempt to promote a synthetic receipt is discarded');
 assert.equal(brandedDevelopmentDiagnosticDecision.chosenAction.actionId,
   consumerDecisionWithoutContinuationWpr.chosenAction.actionId);
 assert.deepEqual(
@@ -1031,11 +1036,12 @@ assert.deepEqual(
 );
 for (const row of brandedDevelopmentDiagnosticDecision.rankedActions) {
   assert.equal(row.multiWorld.candidateContinuationWpr.decisionInfluenceAuthorized, false);
-  assert.ok([
-    'calibrated_diagnostic_only_unqualified',
-    'partial_calibrated_diagnostic_only_unqualified',
-    'no_authentic_receipts_available'
-  ].includes(row.multiWorld.candidateContinuationWpr.status));
+  assert.equal(row.multiWorld.candidateContinuationWpr.status, 'unvalidated_evaluator_output');
+  assert.equal(row.multiWorld.candidateContinuationWpr.calibratedDiagnosticCount, 0);
+  assert.ok(row.multiWorld.candidateContinuationWpr.unvalidatedEvaluatorOutputCount > 0);
+  assert.ok(row.multiWorld.candidateContinuationWpr.dispositions.every(disposition =>
+    disposition.status === 'unvalidated_evaluator_output'
+      || disposition.status === 'receipt_unavailable'));
 }
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
   state: rootState,
