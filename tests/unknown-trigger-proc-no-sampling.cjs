@@ -53,8 +53,237 @@ const unknownTriggerCases = [
     effect: 'varkhoryn_crit_curse',
     chance: 0.3,
     reason: 'trigger_eligibility_unknown'
+  },
+  {
+    name: 'Unregistered caller proc',
+    effect: 'unregistered_passive_effect',
+    chance: 0.3,
+    status: 'unsupported_proc_effect',
+    reason: 'effect_not_registered_no_sample',
+    applied: {
+      status: 'unsupported_proc_effect',
+      effect: 'unregistered_passive_effect',
+      reason: 'effect_not_registered_no_sample',
+      sampled: false
+    }
   }
 ];
+
+
+ 
+// Accessor-backed unregistered proc discriminators and chances are rejected
+// before the Engine can inspect them, draw randomness or mutate participants.
+for (const accessorField of ['effect', 'chance']) {
+  const attacker = fighter('no-sample-accessor-attacker', 'ally');
+  const defender = fighter('no-sample-accessor-defender', 'enemy');
+  let getterCalls = 0;
+  let draws = 0;
+  const proc = {
+    name: 'unregistered accessor ' + accessorField,
+    effect: 'unregistered_passive_effect',
+    chance: 0.3
+  };
+  Object.defineProperty(proc, accessorField, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return accessorField === 'effect' ? 'unregistered_passive_effect' : 0.3;
+    }
+  });
+  const before = structuredClone([attacker, defender]);
+  const originalNext = RuntimeRandomStream.prototype.next;
+  RuntimeRandomStream.prototype.next = function countedAccessorNext() {
+    draws += 1;
+    return originalNext.call(this);
+  };
+  try {
+    assert.throws(() => api.engine.resolveAttack({
+      attacker,
+      defender,
+      skill: { name: 'Slash' },
+      eventKey: 'no-sample-accessor:' + accessorField,
+      rng: new RuntimeRandomStream(81014),
+      procConfig: [proc],
+      combatants: [attacker, defender],
+      resourceTransition: null,
+      riderOutcomes: {}
+    }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID'
+      && error.field === accessorField);
+  } finally {
+    RuntimeRandomStream.prototype.next = originalNext;
+  }
+  assert.equal(getterCalls, 0, accessorField + ' getter must not execute');
+  assert.equal(draws, 0, accessorField + ' accessor rejection must consume no random draws');
+  assert.deepEqual([attacker, defender], before,
+    accessorField + ' accessor rejection must happen before combatant mutation');
+}
+
+// Deterministic preview must consume the same descriptor-safe Engine
+// snapshot before it reads any caller-provided proc header. Own accessors on
+// fields that the preview classifies must fail without invoking their getters.
+{
+  const { resolveDeterministicAttackPreview } = global.__require('src/strategy/deterministic_forecast.js');
+  for (const field of ['name', 'chance', 'effect']) {
+    const attacker = fighter('deterministic-accessor-attacker-' + field, 'ally');
+    const defender = fighter('deterministic-accessor-defender-' + field, 'enemy');
+    const before = structuredClone([attacker, defender]);
+    let getterCalls = 0;
+    const proc = {
+      name: 'deterministic accessor probe',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
+    };
+    Object.defineProperty(proc, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'name' ? 'deterministic accessor probe'
+          : field === 'chance' ? 0.3 : 'unregistered_passive_effect';
+      }
+    });
+    let draws = 0;
+    const originalNext = NativeRandomStream.prototype.next;
+    NativeRandomStream.prototype.next = function countedPreviewAccessorNext() {
+      draws += 1;
+      return originalNext.call(this);
+    };
+    try {
+      assert.throws(() => resolveDeterministicAttackPreview({
+        attacker, defender, skill: { name: 'Slash' }, procConfig: [proc],
+        combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
+      }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === field,
+      'deterministic preview must reject accessor-backed ' + field + ' before classification');
+    } finally {
+      NativeRandomStream.prototype.next = originalNext;
+    }
+    assert.equal(getterCalls, 0, field + ' getter must not execute in deterministic preview');
+    assert.equal(draws, 0, field + ' accessor rejection must precede deterministic preview RNG draws');
+    assert.deepEqual([attacker, defender], before,
+      field + ' accessor rejection must precede all deterministic preview mutation');
+  }
+
+  // Exercise the same boundary through the public one-ply decision consumer.
+  // normalizeAction must preserve the proc reference until the preview's
+  // descriptor-safe snapshot rejects it; no policy score or action may escape.
+  for (const field of ['name', 'chance', 'effect']) {
+    const policy = global.__require('src/strategy/strategic_policy.js');
+    const actor = fighter('one-ply-accessor-actor-' + field, 'ally');
+    const target = fighter('one-ply-accessor-target-' + field, 'enemy');
+    const before = structuredClone([actor, target]);
+    let getterCalls = 0;
+    const proc = {
+      name: 'one-ply accessor probe',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
+    };
+    Object.defineProperty(proc, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'name' ? 'one-ply accessor probe'
+          : field === 'chance' ? 0.3 : 'unregistered_passive_effect';
+      }
+    });
+    const action = {
+      actionId: 'one-ply-accessor-proc-' + field,
+      actorId: actor.id,
+      targetId: target.id,
+      targetIds: [],
+      skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+      turnBonus: 1,
+      tokenTransition: {
+        cost: 0, gain: 0, max: 10,
+        costPhase: 'before_action', gainPhase: 'after_action',
+        gainOnlyIfActorAlive: false
+      },
+      resourceTransition: null,
+      procCatalogComplete: true,
+      procConfig: [proc],
+      riderOutcomes: {}
+    };
+    let policyDraws = 0;
+    const policyOriginalNext = NativeRandomStream.prototype.next;
+    NativeRandomStream.prototype.next = function countedOnePlyAccessorNext() {
+      policyDraws += 1;
+      return policyOriginalNext.call(this);
+    };
+    let decision;
+    try {
+      decision = policy.chooseStrategicMove({
+        state: { combatants: [actor, target] },
+        actorId: actor.id,
+        legalActions: [action, {
+          ...action,
+          actionId: 'one-ply-safe-sibling-' + field,
+          procConfig: []
+        }],
+        luckSamples: 0,
+        randomSeed: 81020
+      });
+    } finally {
+      NativeRandomStream.prototype.next = policyOriginalNext;
+    }
+    assert.equal(decision.selectionStatus, 'abstained_unresolved_proc_outcomes',
+      'one-ply Strategic Move must abstain on accessor-backed ' + field);
+    assert.equal(decision.chosenAction, null, field + ' must not produce a chosen action');
+    assert.equal(decision.chosenScore, null, field + ' must not produce a policy score');
+    const rejected = decision.rankedActions.find(row => row.inputValidation?.field === field);
+    const validSibling = decision.rankedActions.find(row =>
+      row.action.actionId === 'one-ply-safe-sibling-' + field);
+    assert.ok(rejected, field + ' must retain its rejected candidate diagnostics');
+    assert.equal(rejected.rankingEligible, false, field + ' must be excluded from decision ranking');
+    assert.equal(rejected.decisionScore, null, field + ' must not receive a candidate score');
+    assert.deepEqual(rejected.inputValidation, {
+      status: 'rejected',
+      code: 'STRATEGY_PROC_CONFIG_INVALID',
+      field
+    }, field + ' must retain the structured input rejection');
+    assert.ok(validSibling?.rankingEligible,
+      'the positive sibling remains diagnosable, but cannot win an incomplete candidate set');
+    assert.equal(getterCalls, 0, field + ' getter must not execute in one-ply Strategic Move');
+    assert.equal(policyDraws, 0, field + ' rejection must precede one-ply RNG draws');
+    assert.deepEqual([actor, target], before,
+      field + ' rejection must leave the one-ply source roster unchanged');
+  }
+}
+
+// Stun/Oathshield retains its dedicated input error while the preview shares
+// the exact immutable Engine record (and its private invalid-field marker)
+// through deterministic classification and the filtered resolution list.
+{
+  const { resolveDeterministicAttackPreview } = global.__require('src/strategy/deterministic_forecast.js');
+  const attacker = fighter('deterministic-stun-accessor-attacker', 'ally');
+  const defender = fighter('deterministic-stun-accessor-defender', 'enemy');
+  const before = structuredClone([attacker, defender]);
+  let getterCalls = 0;
+  const proc = {
+    name: 'Stun with accessor Oathshield rate',
+    effect: 'stun',
+    chance: 1,
+    duration: 1,
+    oathshieldRate: 0.12
+  };
+  Object.defineProperty(proc, 'oathshieldRate', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return 0.12;
+    }
+  });
+  assert.throws(() => resolveDeterministicAttackPreview({
+    attacker, defender, skill: { name: 'Slash' }, procConfig: [proc],
+    combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
+  }), error => error.code === 'STRATEGY_OATHSHIELD_PROC_INPUT_INVALID'
+    && error.field === 'oathshieldRate',
+  'deterministic proc filtering must preserve the Engine Stun/Oathshield invalid-field marker');
+  assert.equal(getterCalls, 0, 'the Stun Oathshield-rate getter must not execute in deterministic preview');
+  assert.deepEqual([attacker, defender], before,
+    'invalid Stun duration must reject before deterministic preview mutation');
+}
 
 function runDirect(procConfig, eventKey, prepare = null) {
   const attacker = fighter('no-sample-attacker', 'ally');
@@ -96,20 +325,22 @@ for (const row of unknownTriggerCases) {
     row.effect + ' must not mutate combatants without an event-bound trigger');
   assert.equal(actual.result.procs.length, 1);
   const proc = actual.result.procs[0];
-  assert.equal(proc.status, 'unknown_probability');
+  assert.equal(proc.status, row.status ?? 'unknown_probability');
   assert.equal(proc.triggered, null);
   assert.equal(proc.reason, row.reason);
   assert.equal(Object.hasOwn(proc, 'probability'), false,
     row.effect + ' must not echo a caller chance as an accepted probability');
   assert.equal(proc.recipientId, null,
     row.effect + ' must not invent a proc recipient');
-  assert.deepEqual(proc.applied, {
+  assert.deepEqual(proc.applied, row.applied ?? {
     status: 'trigger_eligibility_unknown_no_sample',
     reason: row.reason,
     sampled: false
   });
-  assert.ok(actual.result.uncertainty.includes(row.name),
-    row.effect + ' must remain visible in Engine uncertainty');
+  const expectedUncertainty = row.status === 'unsupported_proc_effect'
+    ? row.effect + ':unsupported_proc_effect' : row.name;
+  assert.ok(actual.result.uncertainty.includes(expectedUncertainty),
+    row.effect + ' must remain visible in Engine uncertainty with its unresolved disposition');
 }
 
 // A normal source-configured proc retains the existing deterministic path.
@@ -268,13 +499,30 @@ for (const row of knownNoApplicationCases) {
       name: 'Keraunion estimate-only',
       effect: 'keraunion_thunder_chain',
       chance: 0.3
+    }, {
+      name: 'Unregistered caller proc',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
     }],
     riderOutcomes: {}
   };
-  const result = transition([actor, target], action, {
-    rng: new NativeRandomStream(81015),
-    eventKey: action.actionId
-  });
+  let nativeDraws = 0;
+  const originalNativeNext = NativeRandomStream.prototype.next;
+  NativeRandomStream.prototype.next = function countedNativeNext() {
+    nativeDraws += 1;
+    return originalNativeNext.call(this);
+  };
+  let result;
+  try {
+    result = transition([actor, target], action, {
+      rng: new NativeRandomStream(81015),
+      eventKey: action.actionId
+    });
+  } finally {
+    NativeRandomStream.prototype.next = originalNativeNext;
+  }
+  assert.equal(nativeDraws, 0,
+    'native transition must not consume random draws for an unregistered proc effect');
   assert.ok(result.uncertainty.some(item =>
     item === 'Keraunion estimate-only'),
   'native transition must preserve the Engine trigger label in decision uncertainty');
@@ -283,6 +531,14 @@ for (const row of knownNoApplicationCases) {
     && item.includes('trigger_eligibility_unknown_no_sample')),
   'native transition must preserve the explicit non-sampled disposition keyed by effect');
   assert.equal(result.events[0].procResults[0].recipientId, null);
+  assert.equal(result.events[0].procResults[1].status, 'unsupported_proc_effect');
+  assert.equal(result.events[0].procResults[1].triggered, null);
+  assert.equal(result.events[0].procResults[1].recipientId, null);
+  assert.equal(result.events[0].procResults[1].applied.reason, 'effect_not_registered_no_sample');
+  assert.ok(result.uncertainty.some(item =>
+    item.includes('unregistered_passive_effect')
+      && item.endsWith(':unsupported_proc_effect')),
+  'native transition must retain an unregistered proc effect as unresolved mechanics');
 }
 
 (async () => {
@@ -309,9 +565,89 @@ for (const row of knownNoApplicationCases) {
       name: 'Keraunion estimate-only',
       effect: 'keraunion_thunder_chain',
       chance: 0.3
+    }, {
+      name: 'Unregistered caller proc',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
     }],
     riderOutcomes: {}
   };
+  // The deterministic one-ply consumer uses the direct Engine preview rather
+  // than Native's stochastic transition. It must preserve the same unresolved
+  // disposition for all named non-sampled procs and arbitrary unregistered
+  // effects, and must not rank a resolved sibling from an incomplete set.
+  {
+    const deterministicActor = fighter('policy-no-sample-deterministic-actor', 'ally');
+    const deterministicTarget = fighter('policy-no-sample-deterministic-target', 'enemy');
+    const deterministicAction = {
+      actionId: 'policy-no-sample-deterministic-all-unknown',
+      actorId: deterministicActor.id,
+      targetId: deterministicTarget.id,
+      targetIds: [],
+      skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+      turnBonus: 1,
+      tokenTransition: {
+        cost: 0, gain: 0, max: 10,
+        costPhase: 'before_action', gainPhase: 'after_action',
+        gainOnlyIfActorAlive: false
+      },
+      resourceTransition: null,
+      procCatalogComplete: true,
+      procConfig: unknownTriggerCases.map(row => ({
+        name: row.name,
+        effect: row.effect,
+        chance: row.chance
+      })),
+      riderOutcomes: {}
+    };
+    const deterministic = policy.chooseStrategicMove({
+      state: { combatants: [deterministicActor, deterministicTarget] },
+      actorId: deterministicActor.id,
+      legalActions: [deterministicAction],
+      luckSamples: 0,
+      randomSeed: 81019
+    });
+    assert.equal(deterministic.selectionStatus, 'abstained_unresolved_proc_outcomes');
+    assert.equal(deterministic.chosenAction, null);
+    assert.equal(deterministic.rankedActions.length, 1);
+    assert.equal(deterministic.rankedActions[0].rankingEligible, false);
+    const uncertainty = deterministic.rankedActions[0].procResolutionUncertainty;
+    for (const row of unknownTriggerCases.filter(item => item.status == null)) {
+      // The shared policy collector keys its uncertainty by the stable effect
+      // ID. The Engine event separately retains the caller-readable label.
+      const event = deterministic.rankedActions[0].deterministic.stateDelta.procEvents.find(proc =>
+        proc.effect === row.effect
+      );
+      assert.ok(event, row.effect + ' must retain its stable Engine event identity');
+      assert.ok(uncertainty.some(item => item.includes(row.effect)
+        && item.endsWith(':trigger_eligibility_unknown_no_sample')),
+      row.effect + ' must prevent deterministic one-ply ranking; uncertainty='
+        + JSON.stringify(uncertainty) + '; event=' + JSON.stringify(event));
+      assert.equal(event.label, row.name);
+      assert.equal(event.status, 'unknown_probability');
+      assert.equal(event.triggered, null);
+      assert.equal(event.recipientId, null);
+      assert.equal(event.applied.status, 'trigger_eligibility_unknown_no_sample');
+      assert.equal(event.applied.reason, row.reason);
+      assert.equal(event.applied.sampled, false);
+      assert.equal(Object.hasOwn(event, 'probability'), false);
+    }
+    assert.ok(uncertainty.some(item => item.includes('unregistered_passive_effect')
+      && item.endsWith(':unsupported_proc_effect')),
+    'the deterministic uncertainty ledger must preserve the stable unregistered effect ID and unresolved status');
+    const unregisteredEvent = deterministic.rankedActions[0].deterministic.stateDelta.procEvents.find(proc =>
+      proc.effect === 'unregistered_passive_effect'
+    );
+    assert.ok(unregisteredEvent, 'the deterministic Engine event must retain the stable unregistered effect ID');
+    assert.equal(unregisteredEvent.label, 'Unregistered caller proc');
+    assert.equal(unregisteredEvent.status, 'unsupported_proc_effect');
+    assert.equal(unregisteredEvent.triggered, null);
+    assert.equal(unregisteredEvent.recipientId, null);
+    assert.equal(unregisteredEvent.applied.reason, 'effect_not_registered_no_sample');
+    assert.equal(deterministic.rankedActions[0].decisionScore, null);
+    assert.equal(deterministic.rankedActions[0].decisionBasis, 'unresolved_proc_outcome_abstention');
+  }
+
   await assert.rejects(policy.chooseStrategicMoveStochastic({
     state: { combatants: [actor, target] },
     actorId: actor.id,
@@ -325,9 +661,11 @@ for (const row of knownNoApplicationCases) {
     randomSeed: 81016
   }), error => error.code === 'STRATEGY_UNRESOLVED_MECHANICS'
     && error.uncertainty.some(item => item === 'Keraunion estimate-only')
-    && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample')),
-  'strategic move policy must abstain rather than rank an action with an unknown trigger');
-  console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis and Varkhoryn never sample caller chances, mutate combatants or invent recipients; native transition carries unresolved state and strategic move policy refuses to rank it.');
+    && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample'))
+    && error.uncertainty.some(item => item.includes('unregistered_passive_effect')
+      && item.endsWith(':unsupported_proc_effect')),
+  'stochastic strategic move policy must also abstain rather than rank unresolved proc effects');
+  console.log('Unknown-trigger proc policy passed: four named unknown-trigger effects and unregistered effects never sample caller chances, mutate combatants or invent recipients; both deterministic and stochastic Strategic Move consumers abstain.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;

@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const DEFAULT_ROOT = path.resolve(__dirname, '..');
 const REGISTRY_PATH = 'build/module-registry.json';
@@ -69,6 +70,16 @@ function writeAtomic(filePath, content) {
 function comparePaths(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
+
+function isEngineModulePath(value) {
+  if (typeof value !== 'string') return false;
+  const separator = value.indexOf('/');
+  if (separator < 1 || !ALLOWED_ROOTS.includes(value.slice(0, separator))) return false;
+  const lower = value.toLowerCase();
+  return lower.endsWith('.js') || lower.endsWith('.json');
+}
+
+
 
 function refreshSourceManifests(repositoryRoot = DEFAULT_ROOT, options = {}) {
   const root = path.resolve(repositoryRoot);
@@ -151,6 +162,171 @@ function refreshSourceManifests(repositoryRoot = DEFAULT_ROOT, options = {}) {
   };
 }
 
+
+
+
+const MODULE_INVENTORY_PATH = 'config/engine-module-inventory.json';
+const MODULE_INVENTORY_SCHEMA = 'veyra.engine.module_path_inventory.v1';
+
+function readModulePathInventory(repositoryRoot = DEFAULT_ROOT) {
+  const root = path.resolve(repositoryRoot);
+  const file = path.join(root, MODULE_INVENTORY_PATH);
+  const inventory = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!inventory || typeof inventory !== 'object' || Array.isArray(inventory)
+      || Object.keys(inventory).sort().join('|') !== 'modules|schema'
+      || inventory.schema !== MODULE_INVENTORY_SCHEMA
+      || !Array.isArray(inventory.modules)) {
+    throw new Error(MODULE_INVENTORY_PATH + ' must contain the versioned modules inventory');
+  }
+  const seen = new Set();
+  let previousId = null;
+  const modules = inventory.modules.map((row, index) => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).sort().join('|') !== 'id|oldId|type') {
+      throw new Error(MODULE_INVENTORY_PATH + ' row ' + index
+        + ' must contain only id, oldId and type');
+    }
+    const id = normalizeModulePath(row.id);
+    if (seen.has(id)) throw new Error('Duplicate durable Engine module path: ' + id);
+    if (previousId !== null && comparePaths(previousId, id) >= 0) {
+      throw new Error(MODULE_INVENTORY_PATH + ' modules must be sorted by id');
+    }
+    seen.add(id);
+    previousId = id;
+    const expectedType = id.toLowerCase().endsWith('.json') ? 'json' : 'js';
+    if (row.type !== expectedType) {
+      throw new Error('Durable module type mismatch for ' + id + ': ' + row.type
+        + ' != ' + expectedType);
+    }
+    const oldId = row.oldId === null ? null : normalizeModulePath(row.oldId);
+    return Object.freeze({ id, oldId, type: expectedType });
+  });
+  return Object.freeze({ schema: MODULE_INVENTORY_SCHEMA, modules: Object.freeze(modules) });
+}
+
+function validateModuleInventoryDiff(diffText, inventory) {
+  const byId = new Map(inventory.modules.map(row => [row.id, row]));
+  const isModule = value => typeof value === 'string' && isEngineModulePath(value);
+  for (const rawLine of String(diffText || '').split(String.fromCharCode(10)).filter(Boolean)) {
+    const line = rawLine.endsWith(String.fromCharCode(13)) ? rawLine.slice(0, -1) : rawLine;
+    const [status, first, second] = line.split(String.fromCharCode(9));
+    if (!status || !first) throw new Error('Invalid Git name-status row: ' + line);
+    if (status.startsWith('R')) {
+      const oldPath = first;
+      const newPath = second;
+      if (!isModule(oldPath) || !isModule(newPath)) continue;
+      const row = byId.get(newPath);
+      if (!row || row.oldId !== oldPath || byId.has(oldPath)) {
+        throw new Error('Durable Engine module inventory must retain rename lineage: '
+          + oldPath + ' -> ' + newPath);
+      }
+    } else if (status === 'A') {
+      if (isModule(first) && !byId.has(first)) {
+        throw new Error('New Engine module is missing from durable inventory: ' + first);
+      }
+    } else if (status === 'D') {
+      if (isModule(first) && byId.has(first)) {
+        throw new Error('Deleted Engine module remains in durable inventory: ' + first);
+      }
+    } else if (status === 'M' || status === 'T') {
+      if (isModule(first) && !byId.has(first)) {
+        throw new Error('Changed Engine module is missing from durable inventory: ' + first);
+      }
+    }
+  }
+  return true;
+}
+
+function refreshSourceManifestsFromInventory(repositoryRoot = DEFAULT_ROOT, inventory = null) {
+  const root = path.resolve(repositoryRoot);
+  const validatedInventory = inventory || readModulePathInventory(root);
+  const registryFile = path.join(root, REGISTRY_PATH);
+  const sumsFile = path.join(root, SOURCE_SUMS_PATH);
+  const registry = JSON.parse(fs.readFileSync(registryFile, 'utf8'));
+  if (!registry || typeof registry !== 'object' || !Array.isArray(registry.modules)) {
+    throw new Error(REGISTRY_PATH + ' must contain a modules array');
+  }
+  const modules = validatedInventory.modules.map(row => {
+    const source = readRegularModule(root, row.id);
+    if (source.type !== row.type) {
+      throw new Error('Durable module inventory type mismatch for ' + row.id);
+    }
+    return {
+      id: row.id,
+      oldId: row.oldId,
+      type: row.type,
+      bytes: source.bytes,
+      sha256: source.sha256
+    };
+  });
+  if (registry.modularization && typeof registry.modularization === 'object'
+      && typeof registry.modularization.browserDecisionEntry === 'string') {
+    const moved = validatedInventory.modules.find(row =>
+      row.oldId === registry.modularization.browserDecisionEntry);
+    if (moved) registry.modularization.browserDecisionEntry = moved.id;
+  }
+  registry.modules = modules;
+  const registryText = JSON.stringify(registry, null, 2) + String.fromCharCode(10);
+  const checksumRows = modules
+    .map(row => ({ id: row.id, sha256: row.sha256 }))
+    .sort((left, right) => comparePaths(left.sha256, right.sha256)
+      || comparePaths(left.id, right.id));
+  const sumsText = checksumRows.map(row => row.sha256 + '  ' + row.id).join(String.fromCharCode(10))
+    + String.fromCharCode(10);
+  writeAtomic(registryFile, registryText);
+  writeAtomic(sumsFile, sumsText);
+  return {
+    registeredModules: modules.length,
+    added: 0,
+    removed: 0,
+    inventoryPath: MODULE_INVENTORY_PATH,
+    registryPath: REGISTRY_PATH,
+    checksumsPath: SOURCE_SUMS_PATH
+  };
+}
+
+function updateModulePathInventory(repositoryRoot, options) {
+  const root = path.resolve(repositoryRoot);
+  const current = readModulePathInventory(root);
+  const byId = new Map(current.modules.map(row => [row.id, row]));
+  for (const value of options.remove || []) {
+    const id = normalizeModulePath(value);
+    if (!byId.delete(id)) throw new Error('Cannot remove an unregistered durable module: ' + id);
+  }
+  for (const value of options.add || []) {
+    const id = normalizeModulePath(value);
+    if (byId.has(id)) throw new Error('Durable module is already registered: ' + id);
+    const source = readRegularModule(root, id);
+    const oldId = Object.prototype.hasOwnProperty.call(options.oldIds || {}, id)
+      ? normalizeModulePath(options.oldIds[id]) : null;
+    byId.set(id, { id, oldId, type: source.type });
+  }
+  const modules = [...byId.values()].sort((a, b) => comparePaths(a.id, b.id));
+  const next = { schema: MODULE_INVENTORY_SCHEMA, modules };
+  const file = path.join(root, MODULE_INVENTORY_PATH);
+  writeAtomic(file, JSON.stringify(next, null, 2) + String.fromCharCode(10));
+  return readModulePathInventory(root);
+}
+
+function refreshSourceManifestsForCi(repositoryRoot = DEFAULT_ROOT, {
+  baseSha = process.env.BASE_SHA,
+  headSha = process.env.HEAD_SHA || process.env.GITHUB_SHA || 'HEAD',
+  diffText: suppliedDiffText
+} = {}) {
+  const root = path.resolve(repositoryRoot);
+  let diffText = suppliedDiffText ?? '';
+  if (suppliedDiffText === undefined
+      && typeof baseSha === 'string' && baseSha.trim() && !/^0+$/.test(baseSha)
+      && typeof headSha === 'string' && headSha.trim()) {
+    diffText = execFileSync('git', [
+      'diff', '--find-renames', '--name-status', baseSha, headSha
+    ], { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  }
+  const inventory = readModulePathInventory(root);
+  validateModuleInventoryDiff(diffText, inventory);
+  return refreshSourceManifestsFromInventory(root, inventory);
+}
+
 function parseArguments(argv) {
   const options = { add: [], remove: [], oldIds: {} };
   let mostRecentAdd = null;
@@ -180,7 +356,17 @@ function parseArguments(argv) {
 }
 
 function main(argv = process.argv.slice(2)) {
-  const result = refreshSourceManifests(DEFAULT_ROOT, parseArguments(argv));
+  const manualOptions = parseArguments(argv);
+  if (manualOptions.add.length || manualOptions.remove.length || Object.keys(manualOptions.oldIds).length) {
+    const inventory = updateModulePathInventory(DEFAULT_ROOT, manualOptions);
+    const result = refreshSourceManifestsFromInventory(DEFAULT_ROOT, inventory);
+    process.stdout.write(
+      `Refreshed ${result.registeredModules} source modules; `
+      + `${result.added} added, ${result.removed} removed by explicit options.` + String.fromCharCode(10)
+    );
+    return result;
+  }
+  const result = refreshSourceManifestsForCi(DEFAULT_ROOT);
   process.stdout.write(
     `Refreshed ${result.registeredModules} source modules; `
     + `${result.added} added, ${result.removed} removed.\n`
@@ -202,5 +388,10 @@ module.exports = {
   normalizeModulePath,
   readRegularModule,
   refreshSourceManifests,
-  parseArguments
+  parseArguments,
+  readModulePathInventory,
+  validateModuleInventoryDiff,
+  refreshSourceManifestsFromInventory,
+  updateModulePathInventory,
+  refreshSourceManifestsForCi
 };
