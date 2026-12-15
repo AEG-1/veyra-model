@@ -101,4 +101,14 @@ const uninspectableOptions = new Proxy({
 });
 expectUnknown('proxy-descriptor-failure', uninspectableOptions);
 
+let hasTrapCalls = 0;
+const absentOperandOptions = new Proxy({ turnBonusMultiplier: 1 }, {
+  has() {
+    hasTrapCalls += 1;
+    throw new Error('missing own operand must not perform a second reflection');
+  }
+});
+expectUnknown('proxy-missing-own-descriptor', absentOperandOptions);
+assert.equal(hasTrapCalls, 0, 'missing own operands must not invoke the Proxy has trap');
+
 console.log('Keraunion amount helper own-input contract passed: valid formula preserved; missing, inherited, accessor, proxy, malformed and overflow inputs fail closed without mutation; trigger remains estimate-only');
