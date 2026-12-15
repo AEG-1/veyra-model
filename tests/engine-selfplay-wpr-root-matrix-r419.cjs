@@ -1322,11 +1322,11 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   // The one frozen final-test cluster is generated from its pre-registered
   // match-ID/cluster metadata; no final-test receipt, outcome, observation,
   // feature vector or row object is constructed in this fixture.
-  const developmentRows = Array.from({ length: 9 }, (_, i) => rowsForMatch(i)).flat();
+  const developmentRows = Array.from({ length: 12 }, (_, i) => rowsForMatch(i)).flat();
   const developmentClusterIds = [...new Set(
     developmentRows.map(row => row.sourceMatchClusterId)
   )].sort();
-  const finalTestMatchId = 'synthetic-match-9';
+  const finalTestMatchId = 'synthetic-match-12';
   const finalTestMatchIdSha256 = Learning.digest({
     schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1',
     matchId: finalTestMatchId
@@ -1349,8 +1349,8 @@ test('R419 continuation target keeps all candidate branches in one source-match 
       configSha256: '9'.repeat(64)
     },
     trainingClusters: developmentClusterIds.slice(0, 6),
-    modelSelectionClusters: developmentClusterIds.slice(6, 8),
-    calibrationClusters: developmentClusterIds.slice(8, 9),
+    modelSelectionClusters: developmentClusterIds.slice(6, 9),
+    calibrationClusters: developmentClusterIds.slice(9, 12),
     finalTestClusters: [finalTestClusterId]
   };
   const splitManifest = {
@@ -1360,9 +1360,9 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   const result = R419.validateCandidateContinuationTrainingRows(
     developmentRows, contract, { splitManifest, allowSyntheticFixtures: true }
   );
-  assert.equal(result.rowCount, 18);
-  assert.equal(result.sourceMatchClusterCount, 9);
-  assert.equal(result.completeWorldPolicyCellCount, 9);
+  assert.equal(result.rowCount, 24);
+  assert.equal(result.sourceMatchClusterCount, 12);
+  assert.equal(result.completeWorldPolicyCellCount, 12);
   assert.deepEqual(result.sourceMatchClusterIds, developmentClusterIds);
   assert.deepEqual(result.splitManifest.finalTestClusters, [finalTestClusterId]);
 
@@ -1379,7 +1379,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   ), /verifiedRootActionSha256 must be a SHA-256 digest/,
   'R419 validates the preserved root-candidate proof digest instead of only accepting its field name');
   assert.equal(result.trainingEligible, false);
-  assert.equal(result.syntheticFixtureCount, 18);
+  assert.equal(result.syntheticFixtureCount, 24);
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(
     developmentRows, contract, { splitManifest }
   ), error => error.code === 'WPR_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED');
@@ -1409,7 +1409,7 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     allowSyntheticFixtures: true
   });
   assert.equal(partition.groupKey, 'sourceMatchClusterId');
-  assert.equal(partition.developmentSourceMatchClusterCount, 9);
+  assert.equal(partition.developmentSourceMatchClusterCount, 12);
   assert.equal(partition.schema, 'veyra.wpr.candidate_continuation_development_split_assignment.r419.v3');
   assert.deepEqual(Object.keys(partition.splits).sort(), ['calibration', 'modelSelection', 'training']);
   assert.equal(Object.hasOwn(partition.splits, 'finalTest'), false);
@@ -1442,8 +1442,8 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   assert.deepEqual(partition.splits.modelSelection.sourceMatchClusterIds, splitManifest.modelSelectionClusters);
   assert.deepEqual(partition.splits.calibration.sourceMatchClusterIds, splitManifest.calibrationClusters);
   assert.equal(partition.splits.training.rowCount, 12);
-  assert.equal(partition.splits.modelSelection.rowCount, 4);
-  assert.equal(partition.splits.calibration.rowCount, 2);
+  assert.equal(partition.splits.modelSelection.rowCount, 6);
+  assert.equal(partition.splits.calibration.rowCount, 6);
   for (const row of developmentRows) {
     assert.ok(partition.clusterRoleById[row.sourceMatchClusterId],
       'every supplied development branch inherits the frozen source-match cluster role');
