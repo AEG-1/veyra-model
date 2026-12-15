@@ -1107,9 +1107,7 @@ function createNativeTurnLifecycle({
     sacredOath = null,
     divineBarrier = null
   } = {}) {
-    const snapshots = [];
     const snapshotsByTarget = new WeakMap();
-    const shapes = [];
     const shapesByTarget = new WeakMap();
     const clonedValues = new WeakMap();
     const activeCloneValues = new WeakSet();
@@ -1117,6 +1115,94 @@ function createNativeTurnLifecycle({
 
     function snapshotFailure(message, metadata = {}) {
       fail('NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED', message, metadata);
+    }
+
+    function assertNonReentrantPlainDataGraph(root, label) {
+      const visited = new WeakSet();
+      const hiddenObjectRoots = [];
+      let nodeCount = 0;
+
+      function inspect(value, field, depth) {
+        if (value === null || value === undefined
+            || typeof value === 'string' || typeof value === 'boolean'
+            || typeof value === 'number' || typeof value === 'bigint') return;
+        if (typeof value !== 'object') {
+          snapshotFailure('Support-shield owner-start state must contain only structured-cloneable data', {
+            field, reason: 'unsupported_value_type'
+          });
+        }
+        if (visited.has(value)) return;
+        visited.add(value);
+        nodeCount += 1;
+        if (nodeCount > 4096 || depth > 32) {
+          snapshotFailure('Support-shield owner-start state exceeds the bounded plain-data inspection size', {
+            field, reason: 'plain_data_size_limit'
+          });
+        }
+
+        let prototype;
+        let keys;
+        try {
+          prototype = Object.getPrototypeOf(value);
+          keys = Reflect.ownKeys(value);
+        } catch (_reflectionError) {
+          snapshotFailure('Support-shield owner-start state must have an inspectable plain-data shape', {
+            field, reason: 'plain_data_shape_reflection_failure'
+          });
+        }
+        const isArray = Array.isArray(value);
+        if ((isArray && prototype !== Array.prototype)
+            || (!isArray && prototype !== Object.prototype && prototype !== null)) {
+          snapshotFailure('Support-shield owner-start state must use plain objects and ordinary arrays', {
+            field, reason: 'non_plain_prototype'
+          });
+        }
+        for (const key of keys) {
+          if (typeof key !== 'string') {
+            snapshotFailure('Support-shield owner-start state must not contain symbol properties', {
+              field, reason: 'symbol_property'
+            });
+          }
+          let descriptor;
+          try {
+            descriptor = Object.getOwnPropertyDescriptor(value, key);
+          } catch (_reflectionError) {
+            snapshotFailure('Support-shield owner-start state must expose own data descriptors', {
+              field: field + '.' + key, reason: 'plain_data_descriptor_reflection_failure'
+            });
+          }
+          if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+            snapshotFailure('Support-shield owner-start state must not contain accessors', {
+              field: field + '.' + key, reason: 'accessor'
+            });
+          }
+          if (descriptor.value && typeof descriptor.value === 'object') {
+            if (descriptor.enumerable !== true) {
+              hiddenObjectRoots.push({ value: descriptor.value, field: field + '.' + key });
+            }
+            inspect(descriptor.value, field + '.' + key, depth + 1);
+          } else if (descriptor.value !== null && descriptor.value !== undefined
+              && !['string', 'boolean', 'number', 'bigint'].includes(typeof descriptor.value)) {
+            snapshotFailure('Support-shield owner-start state must contain only structured-cloneable data', {
+              field: field + '.' + key, reason: 'unsupported_value_type'
+            });
+          }
+        }
+      }
+
+      // First inspect descriptors without executing accessors. Proxy traps may
+      // still run during this discovery pass, but no Engine write or expiry has
+      // happened yet. The native structured-clone check below rejects every
+      // Proxy target before this transaction can simulate or commit anything.
+      inspect(root, label, 0);
+      try {
+        structuredClone(root);
+        for (const hidden of hiddenObjectRoots) structuredClone(hidden.value);
+      } catch (_cloneError) {
+        snapshotFailure('Support-shield owner-start transaction requires privately supplied non-Proxy plain-data targets', {
+          field: label, reason: 'proxy_target_rejected'
+        });
+      }
     }
 
     function rememberShape(target, label) {
@@ -1146,7 +1232,6 @@ function createNativeTurnLifecycle({
         return prior;
       }
       const shape = { target, label, prototype, keys: keys.slice() };
-      shapes.push(shape);
       shapesByTarget.set(target, shape);
       return shape;
     }
@@ -1189,7 +1274,6 @@ function createNativeTurnLifecycle({
           value: undefined, writable: false, enumerable: false, configurable: false,
           requireWritable
         };
-        snapshots.push(missing);
         fields.set(field, missing);
         if (required || requireWritable) {
           snapshotFailure('Support-shield owner-start destination must be an own data property', {
@@ -1216,7 +1300,6 @@ function createNativeTurnLifecycle({
         configurable: descriptor.configurable === true,
         requireWritable
       };
-      snapshots.push(snapshot);
       fields.set(field, snapshot);
       return snapshot;
     }
@@ -1305,61 +1388,6 @@ function createNativeTurnLifecycle({
       return clone;
     }
 
-    function revalidateCapturedState() {
-      // Revalidate object shape before property descriptors. Any re-entrant
-      // shape trap is followed by a full descriptor pass in this same round.
-      for (const shape of shapes) {
-        let prototype;
-        let keys;
-        try {
-          prototype = Object.getPrototypeOf(shape.target);
-          keys = Reflect.ownKeys(shape.target);
-        } catch (_reflectionError) {
-          snapshotFailure('Support-shield owner-start object shape changed during revalidation', {
-            field: shape.label, reason: 'shape_reflection_failure_on_revalidation'
-          });
-        }
-        if (prototype !== shape.prototype || keys.length !== shape.keys.length
-            || shape.keys.some((key, index) => keys[index] !== key)) {
-          snapshotFailure('Support-shield owner-start object shape changed during revalidation', {
-            field: shape.label, reason: 'shape_changed_after_capture'
-          });
-        }
-      }
-      for (const snapshot of snapshots) {
-        let descriptor;
-        try {
-          descriptor = Object.getOwnPropertyDescriptor(snapshot.target, snapshot.field);
-        } catch (_reflectionError) {
-          snapshotFailure('Support-shield owner-start destination changed during revalidation', {
-            field: snapshot.label, reason: 'reflection_failure_on_revalidation'
-          });
-        }
-        if (!snapshot.present) {
-          if (descriptor) {
-            snapshotFailure('Support-shield owner-start destination appeared during preflight', {
-              field: snapshot.label, reason: 'destination_appeared_after_capture'
-            });
-          }
-          continue;
-        }
-        if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
-            || !Object.is(descriptor.value, snapshot.value)
-            || (descriptor.writable === true) !== snapshot.writable
-            || (descriptor.enumerable === true) !== snapshot.enumerable
-            || (descriptor.configurable === true) !== snapshot.configurable) {
-          snapshotFailure('Support-shield owner-start destination changed during preflight', {
-            field: snapshot.label, reason: 'destination_changed_after_capture'
-          });
-        }
-        if (snapshot.requireWritable && descriptor.writable !== true) {
-          snapshotFailure('Support-shield owner-start destination became non-writable during preflight', {
-            field: snapshot.label, reason: 'not_writable_after_revalidation'
-          });
-        }
-      }
-    }
-
     function getSnapshot(target, field) {
       return snapshotsByTarget.get(target)?.get(field) || null;
     }
@@ -1393,6 +1421,7 @@ function createNativeTurnLifecycle({
         divineBarrierExpiry: { expired: false, shieldRemoved: 0, shieldAfter }
       };
     }
+    assertNonReentrantPlainDataGraph(actor, 'actor');
     const rootSpecs = [
       { field: 'id', required: true },
       { field: 'maxHP', required: true },
@@ -1462,12 +1491,9 @@ function createNativeTurnLifecycle({
       }
     }
 
-    // A later descriptor trap can mutate a value that this pass has already
-    // checked. Two complete passes make the second pass observe any such
-    // re-entrant mutation from the first pass before simulation or mutation.
-    revalidateCapturedState();
-    revalidateCapturedState();
-
+    // The actor and its complete data graph were clone-checked above. All
+    // subsequent descriptor reads therefore target ordinary non-Proxy data
+    // objects; detached expiry helpers cannot re-enter the live ledger.
     const noExpiry = () => ({
       expired: false, shieldRemoved: 0,
       shieldAfter: Number(simulatedActor.shield) || 0
@@ -1520,11 +1546,10 @@ function createNativeTurnLifecycle({
       }
     }
 
-    // The helpers above touched only the detached copy. Reconcile the complete
-    // live snapshot again immediately before the commit writes.
-    revalidateCapturedState();
-    revalidateCapturedState();
-
+    // The helpers above touched only the detached copy. The live actor and all
+    // nested ledger values were proven plain data before any transaction
+    // snapshot was taken, so neither descriptor reads nor these commit writes
+    // can invoke caller Proxy traps or re-enter the transaction.
     const committed = [];
     try {
       for (const write of writes) {
