@@ -1,0 +1,876 @@
+'use strict';
+
+require('../scripts/test-support/register-source-loader.cjs');
+
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { extractLiveCombatStatObservationsResearch246 } =
+  require('../runtime/adapters/live_combat_stat_observation.js');
+const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const StrategicObservation = require('../src/strategy/strategic_observation.js');
+const {
+  BELIEF_SCHEMA,
+  ENGINE_PROFILE_FIELDS,
+  buildOpponentRuntimeStateBelief,
+  projectOpponentRuntimeStateFeatures
+} = require('../src/strategy/opponent_runtime_state_belief.js');
+
+const registry = require('../build/module-registry.json');
+const providerRow = registry.modules.find(row => row.id === 'src/strategy/opponent_runtime_state_belief.js');
+assert.ok(providerRow, 'provider must be included in the maintained module registry');
+assert.equal(providerRow.sha256, crypto.createHash('sha256')
+  .update(fs.readFileSync(path.join(__dirname, '../src/strategy/opponent_runtime_state_belief.js')))
+  .digest('hex'), 'provider identity must bind the exact maintained source bytes');
+
+function log(id, actor, target, formula, skillName = 'Synthetic Strike') {
+  return { id, datetime: 'synthetic-clock-not-used', content: 'synthetic display text', details: {
+    kind: 'attack',
+    actor: { key: actor.key, side: actor.side, name: 'private-actor-name' },
+    target: { key: target.key, side: target.side, name: 'private-target-name' },
+    skill: { name: skillName }, formula
+  }};
+}
+
+function payload({ changed = false, skillInventory = [
+  { id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0,
+    resource_cost: 0, requires_full_resource: false, advanced_skill_id: 0 },
+  { id: 'adv:live-skill-2', name: 'Arcane Burst', target: 'enemy', cost: 3,
+    resource_cost: 12, requires_full_resource: true, advanced_skill_id: 22 }
+]} = {}) {
+  const ally = { key: 'ally-key-1', user_id: 'controlled-user', alive: true, hp: 100, hp_max: 100,
+    shield: 0, tokens: 0, tokens_max: 40, advanced_class_name: 'Warrior',
+    advanced_resource: 20, advanced_resource_max: 100, advanced_resource_name: 'Rage', effects: [] };
+  const enemy1 = { key: 'enemy-key-1', user_id: 'private-enemy-account-1', alive: true,
+    hp: 80, hp_max: 100, shield: 10, tokens: 3, tokens_max: 40,
+    role: 'Mage', advanced_resource: 12, advanced_resource_max: 100, advanced_resource_name: 'Mana', effects: [] };
+  const enemy2 = { key: 'enemy-key-2', user_id: 'private-enemy-account-2', alive: true,
+    hp: 90, hp_max: 100, shield: 0, tokens: 5, tokens_max: 40,
+    role: 'Ranger', advanced_resource: 7, advanced_resource_max: 100, advanced_resource_name: 'Focus', effects: [] };
+  return {
+    ok: true,
+    season_match: { id: 7001 },
+    match: { turn_no: 7, ended: false },
+    me: {
+      user_id: 'controlled-user',
+      in_match: true,
+      alive: true,
+      skills: skillInventory,
+      tokens: 0,
+      advanced_resource: 20,
+      advanced_resource_max: 100
+    },
+    turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
+    last_log_id: 5,
+    new_logs: [
+      log(4, { ...ally, side: 'ally' }, { ...enemy1, side: 'enemy' }, {
+        attack_core_effective: 130, equipment_attack: 30, pet_attack_contribution: 15, pet_attack_raw_total: 20,
+        attacker_defense_core_effective: 50, attacker_equipment_defense: 10, attacker_pet_defense_raw_total: 5,
+        defender_attack_core_effective: 80, defender_equipment_attack: changed ? 61 : 22,
+        defender_pet_attack_raw_total: changed ? 27 : 9,
+        defense_core_effective: 70, equipment_defense: 25, pet_defense_contribution: 0, pet_defense_raw_total: 0, skill_exchange_multiplier: 1.25, critical_triggered: false, critical_chance: 0.2, exchange_attacker_score: 150
+      }),
+      log(5, { ...enemy2, side: 'enemy' }, { ...ally, side: 'ally' }, {
+        attack_core_effective: 170, equipment_attack: 55, pet_attack_contribution: 25, pet_attack_raw_total: 29,
+        attacker_defense_core_effective: 44, attacker_equipment_defense: 18, attacker_pet_defense_raw_total: 8,
+        defender_attack_core_effective: 100, defender_equipment_attack: 15, defender_pet_attack_raw_total: 4,
+        defense_core_effective: 60, equipment_defense: 11, pet_defense_contribution: 3, pet_defense_raw_total: 4
+      })
+    ],
+    teams: { ally: { players_by_num: { '1': ally } },
+      enemy: { players_by_num: { '1': enemy1, '2': enemy2 } } }
+  };
+}
+
+function makeR244CurrentViewerBinding(source, { includeSkillInventory = true } = {}) {
+  const r244NormalizedState = GameClientState.normalizeGameClientBattleState(source, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user',
+    includeSkillInventory
+  });
+  const binding = GameClientState.readNormalizedR244CurrentViewerBinding(r244NormalizedState);
+  assert.ok(binding,
+    'fixture must use the actual normalizer-issued same-response current-viewer capability');
+  return { ...binding, r244NormalizedState };
+}
+
+function makeDecisionPointIdentity() {
+  return {
+    schema: 'veyra.strategic_move.decision_point_identity.r558.v1',
+    actorId: 'game-client:ally:1',
+    side: 'ally',
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    rootStateSha256: 'a'.repeat(64),
+    candidateSetSha256: 'b'.repeat(64),
+    candidateCount: 4
+  };
+}
+
+function makeActorSkillInventory() {
+  return {
+    source: 'r244_normalized_me_skills',
+    matchId: 7001,
+    turnNo: 7,
+    lastLogId: 5,
+    actorUnitKey: 'ally-key-1',
+    actorSide: 'ally',
+    skills: [{
+      id: 'live-skill-1',
+      name: 'Slash',
+      targetType: 'enemy',
+      panel: 'skillsGrid',
+      tokenCost: 0,
+      tokenCostFallbackApplied: false,
+      resourceCost: 0,
+      resourceCostFallbackApplied: false,
+      requiresFullResource: false,
+      advancedSkillId: 0,
+      isAdvanced: false,
+      sourceFieldsPresent: {
+        id: true, name: true, target: true, cost: true,
+        resource_cost: true, requires_full_resource: true,
+        advanced_skill_id: false
+      }
+    }, {
+      id: 'adv:live-skill-2',
+      name: 'Arcane Burst',
+      targetType: 'enemy',
+      panel: 'skillsGrid',
+      tokenCost: 3,
+      tokenCostFallbackApplied: false,
+      resourceCost: 12,
+      resourceCostFallbackApplied: false,
+      requiresFullResource: true,
+      advancedSkillId: 22,
+      isAdvanced: true,
+      sourceFieldsPresent: {
+        id: true, name: true, target: true, cost: true,
+        resource_cost: true, requires_full_resource: true,
+        advanced_skill_id: true
+      }
+    }]
+  };
+}
+
+function makeBelief(source, options = {}) {
+  const { includeSkillInventory = true, ...beliefOptions } = options;
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const currentViewerBinding = makeR244CurrentViewerBinding(source, { includeSkillInventory });
+  return buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    decisionPointIdentity: makeDecisionPointIdentity(),
+    currentViewerBinding,
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256,
+    ...beliefOptions
+  });
+}
+
+{
+  const source = payload();
+  const before = structuredClone(source);
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const belief = makeBelief(source);
+  assert.equal(belief.schema, BELIEF_SCHEMA);
+  assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
+  assert.equal(belief.provider.version, '1.23.0');
+  assert.equal(belief.provider.sourceSha256, providerRow.sha256);
+  assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
+  assert.equal(belief.matchId, '7001');
+  assert.deepEqual(belief.decisionCursor, { turnNo: 7, actionIndex: null, eventOrder: null });
+  assert.deepEqual(belief.decisionCursorKnownness, {
+    turnNo: 'observed_same_response_turn',
+    actionIndex: 'not_exposed_by_current_source_contract',
+    eventOrder: 'not_exposed_by_current_source_contract'
+  });
+  assert.equal(belief.decisionPointIdentity, null);
+  assert.equal(belief.decisionPointReady, false);
+  assert.equal(belief.decisionPointReadinessReason,
+    'source_authenticated_exclusive_decision_cursor_producer_unavailable');
+  assert.equal(belief.callerAssertedDecisionContext.status, 'unverified_caller_asserted');
+  assert.equal(belief.callerAssertedDecisionContext.knownness,
+    'caller_asserted_not_source_authenticated');
+  assert.deepEqual(belief.callerAssertedDecisionContext.decisionCursor,
+    { turnNo: 7, actionIndex: 2, eventOrder: 8 });
+  assert.equal(belief.callerAssertedDecisionContext.decisionPointIdentity.schema,
+    'veyra.strategic_move.decision_point_identity.r558.v1');
+  assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
+  assert.equal(belief.perspective.actorRef, 'ally:1');
+  assert.equal(belief.perspective.actorId, 'game-client:ally:1');
+  assert.equal(belief.coverage.opponentCount, 2);
+  assert.equal(belief.coverage.responseBatchContiguous, true);
+  assert.equal(belief.coverage.observedExchangeCount, 4);
+  assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
+  assert.equal(belief.coverage.currentPrivateProfilesEstablished, 0);
+  assert.equal(belief.controlledActor.actorRole, 'controlled_actor');
+  assert.equal(belief.controlledActor.ref, 'ally:1');
+  assert.equal(belief.controlledActor.decisionTimeExchangeObservations.length, 0);
+  assert.equal(belief.controlledActor.actorSkillInventory.status, 'observed_nonempty');
+  assert.equal(belief.controlledActor.actorSkillInventory.skills.length, 2);
+  assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.value, 0);
+  assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric_zero');
+  assert.equal(belief.controlledActor.actorSkillInventory.skills[1].resourceCost.value, 12);
+  assert.equal(belief.controlledActor.actorSkillInventory.skills[1].requiresFullResource.value, true);
+  assert.equal(belief.worldCoverage.theoreticalCount, 4);
+  assert.equal(belief.worldCoverage.generatedCount, 4);
+  assert.ok(belief.worlds.every(world => world.matchId === belief.matchId
+    && world.decisionCursorSha256 === belief.decisionCursorSha256
+    && world.controlledActorRef === belief.controlledActor.ref
+    && world.controlledActorId === belief.perspective.actorId
+    && world.provider.sourceSha256 === providerRow.sha256
+    && world.sourceEvidenceSha256 === belief.sourceEvidence.sha256
+    && world.controlledActorProfile.unitRef === belief.controlledActor.ref
+    && world.controlledActorSkillInventory.inventoryRevision === belief.controlledActor.actorSkillInventory.inventoryRevision
+    && world.controlledActorSkillInventory.skills.length === 2
+    && world.actorProfiles[belief.controlledActor.ref]
+    && JSON.stringify(world.controlledActorProfile.missingEngineFields)
+      === JSON.stringify(ENGINE_PROFILE_FIELDS)
+    && world.worldIdentity.worldId === world.id
+    && world.worldIdentity.worldStateSha256 === world.worldStateSha256
+    && world.worldIdentity.evidenceClass === 'simulator_assumption'
+    && world.worldIdentity.evidenceRef === belief.sourceEvidence.responseRef
+    && world.worldIdentity.evidenceSha256 === belief.sourceEvidence.sha256
+    && world.worldIdentity.beliefProviderIdentity.sourceSha256 === providerRow.sha256
+    && world.worldIdentity.knownnessSha256 === world.knownnessSha256
+    && world.decisionPointIdentity === null
+    && world.decisionCursor.actionIndex === null
+    && world.decisionCursor.eventOrder === null
+    && world.worldState.decisionCursorKnownness.eventOrder === 'not_exposed_by_current_source_contract'
+    && world.knownnessMap.decisionCursor.actionIndex === 'not_exposed_by_current_source_contract'
+    && world.knownnessMap.decisionCursor.eventOrder === 'not_exposed_by_current_source_contract'),
+  'each world binds exact R558 decision identity, state/evidence/provider identity and explicit knownness');
+  assert.equal(belief.authority.opponentPrivateInventoryFetched, false);
+  assert.equal(belief.authority.publicWprSchemaModified, false);
+
+  const byRef = new Map(belief.opponents.map(unit => [unit.ref, unit]));
+  const e1 = byRef.get('enemy:1');
+  const e2 = byRef.get('enemy:2');
+  assert.equal(e1.publicState.class.value, 'Mage');
+  assert.equal(e1.publicState.hp.value, 80);
+  assert.equal(e1.publicState.tokens.value, 3);
+  assert.equal(e2.publicState.class.value, 'Ranger');
+  assert.equal(e1.currentPrivateProfile.channels.attackCore.value, null,
+    'exchange values must not become persistent current stats');
+  assert.equal(e1.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
+  assert.equal(e1.exchangeObservations[0].decisionEligibility.reason,
+    'source_authenticated_per_event_cursor_producer_unavailable');
+  assert.equal(e1.currentPrivateProfile.channels.attackCore.knownness, 'not_observed_as_current_profile');
+  assert.equal(e1.currentPrivateProfile.loadoutRevision.knownness, 'not_exposed_in_current_source_contract');
+  assert.ok(e1.unobservedPrivateDimensions.some(row => row.path === 'equipment.itemLevel'
+    && row.knownness === 'not_exposed_in_current_source_contract'));
+
+  const world = belief.worlds[0];
+  assert.equal(world.worldState.controlledActorObservation.publicState.hp.value, 100);
+  const enemyWorldState = world.worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(enemyWorldState.publicState.hp.value, 80);
+  assert.ok(enemyWorldState.unobservedPrivateDimensions.some(row =>
+    row.path === 'equipment.itemLevel'
+      && row.knownness === 'not_exposed_in_current_source_contract'
+      && row.value === null));
+  const enemyWorldKnownness = world.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(enemyWorldKnownness.unobservedPrivateDimensions.length,
+    e1.unobservedPrivateDimensions.length,
+    'the knownness digest must include every unobserved private dimension, not just aggregate skill-inventory status');
+  assert.ok(enemyWorldKnownness.unobservedPrivateDimensions.some(row =>
+    row.path === 'pet.identity' && row.valueKnownness === 'explicit_unknown_null'));
+  assert.equal(world.knownnessMap.controlledActorLoadoutRevision,
+    'not_exposed_in_current_source_contract');
+
+  const directStatSource = payload();
+  Object.assign(directStatSource.teams.enemy.players_by_num['1'], {
+    attack_core: 140, attack_core_base: 130, attack_core_effective: 135,
+    equipment_attack: 26, equipment_attack_base: 22,
+    defense_core: 72, defense_core_base: 68, defense_core_effective: 70,
+    equipment_defense: 12, equipment_defense_base: 10,
+    pet_attack: 18, pet_attack_raw_total: 20, pet_attack_contribution: 15,
+    pet_defense: 0, pet_defense_raw_total: 0, pet_defense_contribution: 0
+  });
+  const directStatBelief = makeBelief(directStatSource);
+  const directStatEnemy = directStatBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.equal(directStatEnemy.directCombatStatObservations.length, 16);
+  const directStatByName = new Map(directStatEnemy.directCombatStatObservations
+    .map(row => [row.field, row]));
+  assert.equal(directStatByName.get('attack_core_effective').value, 135);
+  assert.equal(directStatByName.get('attack_core_effective').sourcePath,
+    'teams.enemy.players_by_num.1.attack_core_effective');
+  assert.equal(directStatByName.get('pet_defense_contribution').value, 0);
+  assert.equal(directStatByName.get('pet_defense_contribution').knownness, 'observed_numeric_zero');
+  assert.equal(directStatByName.get('equipment_attack_base').value, 22);
+  assert.equal(directStatByName.get('equipment_attack_base').temporalScope,
+    'current_same_response_roster');
+  assert.equal(directStatEnemy.currentPrivateProfile.channels.attackCore.value, 135,
+    'only established Engine profile fields feed the current profile');
+  const directWorldEnemy = directStatBelief.worlds[0].worldState.opponents
+    .find(row => row.unitRef === 'enemy:1');
+  assert.equal(directWorldEnemy.directCombatStatObservations.length, 16);
+  assert.equal(directWorldEnemy.directCombatStatObservations.find(row =>
+    row.field === 'equipment_attack_base').value, 22);
+  const directKnownness = directStatBelief.worlds[0].knownnessMap.opponents
+    .find(row => row.unitRef === 'enemy:1').directCombatStats;
+  assert.equal(directKnownness.length, 16);
+  assert.equal(directKnownness.find(row => row.field === 'pet_defense_contribution').knownness,
+    'observed_numeric',
+    'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
+
+  const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.8.0');
+  const directFeatureRows = directStatFeatures.features.filter(row =>
+    row.field.startsWith('observed_combat_stat.'));
+  assert.equal(directFeatureRows.length, 3 * 16,
+    'each controlled/opponent actor gets a fixed-width 16-field observation vector');
+  const directFeature = (actorRef, field) => directFeatureRows.find(row =>
+    row.actorRef === actorRef && row.field === 'observed_combat_stat.' + field);
+  const observedAttackFeature = directFeature('enemy:1', 'attack_core_effective');
+  assert.equal(observedAttackFeature.value, 135);
+  assert.equal(observedAttackFeature.knownness, 'observed_numeric_positive');
+  assert.equal(observedAttackFeature.presenceKnownness, 'source_field_present');
+  assert.equal(observedAttackFeature.sourceFieldState, 'number_positive');
+  assert.equal(observedAttackFeature.sourcePath,
+    'teams.enemy.players_by_num.1.attack_core_effective');
+  assert.equal(observedAttackFeature.matchId, '7001');
+  assert.equal(observedAttackFeature.turnNo, 7);
+  assert.equal(observedAttackFeature.observedAtLogId, 5);
+  assert.equal(observedAttackFeature.temporalScope, 'current_same_response_roster');
+  assert.equal(observedAttackFeature.decisionEligible, false,
+    'current roster observations remain non-authoritative until the exclusive decision cursor is sourced');
+  const observedZeroFeature = directFeature('enemy:1', 'pet_defense_contribution');
+  assert.equal(observedZeroFeature.value, 0);
+  assert.equal(observedZeroFeature.knownness, 'observed_numeric_zero');
+  assert.equal(observedZeroFeature.sourceFieldState, 'number_zero');
+  const absentFeature = directFeature('enemy:2', 'attack_core_effective');
+  assert.equal(absentFeature.value, null);
+  assert.equal(absentFeature.knownness, 'source_field_absent');
+  assert.equal(absentFeature.presenceKnownness, 'source_field_absent');
+  assert.equal(absentFeature.sourceFieldState, 'absent');
+  assert.equal(directStatFeatures.decisionPointReady, false);
+  assert.equal(directStatFeatures.wprReady, false);
+  for (const secret of ['private-enemy-account-1', 'private-enemy-account-2',
+    'enemy-key-1', 'enemy-key-2', 'private-actor-name']) {
+    assert.equal(JSON.stringify(directStatFeatures).includes(secret), false,
+      'actor-scoped direct-stat features must not expose private identifiers/names: ' + secret);
+  }
+
+  const alternateDirectStatSource = structuredClone(directStatSource);
+  alternateDirectStatSource.teams.enemy.players_by_num['1'].equipment_attack_base = 23;
+  const alternateDirectStatBelief = makeBelief(alternateDirectStatSource);
+  assert.notEqual(directStatBelief.worlds[0].worldStateSha256,
+    alternateDirectStatBelief.worlds[0].worldStateSha256,
+    'an observed direct stat outside the current Engine profile subset still changes the state-world identity');
+  assert.equal(directStatBelief.worlds[0].knownnessSha256,
+    alternateDirectStatBelief.worlds[0].knownnessSha256,
+    'changing a present direct stat value does not change field knownness');
+  const alternateFeatures = projectOpponentRuntimeStateFeatures(alternateDirectStatBelief);
+  const beforeFeature = directStatFeatures.features.find(row =>
+    row.actorRef === 'enemy:1' && row.field === 'observed_combat_stat.equipment_attack_base');
+  const afterFeature = alternateFeatures.features.find(row =>
+    row.actorRef === 'enemy:1' && row.field === 'observed_combat_stat.equipment_attack_base');
+  assert.equal(beforeFeature.value, 22);
+  assert.equal(afterFeature.value, 23,
+    'same-actor runtime feature values update when the exact same-response field changes');
+
+  const e1Exchange = e1.exchangeObservations.at(-1);
+  const e2Exchange = e2.exchangeObservations.at(-1);
+  assert.equal(e1Exchange.temporalScope, 'this_exchange_only');
+  assert.equal(e1Exchange.currentStatsPromotion,
+    'forbidden_without_newer_observation_or_explicit_state_rule');
+  assert.equal(e1Exchange.channels.attackCore.value, 80);
+  assert.equal(e1Exchange.channels.attackEquipment.value, 22);
+  assert.equal(e1Exchange.channels.petAttackRaw.value, 9);
+  assert.equal(e1Exchange.channels.petAttackContribution.knownness, 'not_projected_for_exchange_role');
+  assert.equal(e1Exchange.channels.petDefenseContribution.value, 0);
+  assert.equal(e1Exchange.channels.petDefenseContribution.knownness, 'observed_numeric_zero');
+  assert.equal(e1Exchange.exchangeResolution.skillMultiplier.value, 1.25);
+  assert.equal(e1Exchange.exchangeResolution.criticalTriggered.knownness, 'observed_boolean_false');
+  assert.equal(e2Exchange.channels.attackCore.value, 170);
+  assert.equal(e2Exchange.channels.attackEquipment.value, 55);
+  assert.equal(e2Exchange.channels.petAttackContribution.value, 25);
+  assert.equal(e2Exchange.channels.defenseCore.value, 44);
+  assert.equal(e2Exchange.channels.petDefenseRaw.value, 8);
+
+  assert.deepEqual(e1.latentAlternatives.map(row => row.kind), [
+    'unknown_current_profile',
+    'conditional_latest_exchange_profile'
+  ]);
+  assert.equal(e1.latentAlternatives[0].evidenceClass, 'unknown');
+  assert.equal(e1.latentAlternatives[0].profileValues.attackCore, undefined);
+  assert.ok(e1.latentAlternatives[0].missingEngineFields.includes('petAttackContribution'));
+  assert.equal(e1.latentAlternatives[0].simulatable, false);
+  assert.equal(e1.latentAlternatives[0].probability, null);
+  assert.equal(e1.latentAlternatives[0].probabilityStatus, 'uncalibrated_not_assigned');
+  const conditionalLatest = e1.latentAlternatives[1];
+  assert.equal(conditionalLatest.evidenceClass, 'simulator_assumption');
+  assert.equal(conditionalLatest.selectionBasis,
+    'highest_log_id_per_missing_field_with_role_lexicographic_tiebreak_not_authenticated_event_order');
+  assert.equal(conditionalLatest.sourceEventChronologyAuthenticated, false);
+  assert.equal(conditionalLatest.decisionEligible, false);
+  assert.equal(conditionalLatest.probability, null);
+  assert.equal(conditionalLatest.probabilityStatus, 'uncalibrated_not_assigned');
+  assert.ok(conditionalLatest.selectedLogIds.length > 0);
+  assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
+
+  const features = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.8.0');
+  assert.equal(features.provider.sourceSha256, providerRow.sha256);
+  assert.deepEqual(features.decisionCursor, belief.decisionCursor);
+  assert.ok(features.features.some(row => row.actorRef === 'ally:1'
+    && row.field === 'actor_skill.0.tokenCost'
+    && row.value === 0 && row.knownness === 'observed_numeric_zero'));
+  assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
+    && row.field === 'private_skill_inventory.status'
+    && row.knownness === 'not_observed_private_opponent_inventory'));
+  assert.equal(features.features.some(row => row.field.startsWith('exchange.')
+    || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')), false,
+  'formula outcomes without source-authenticated event chronology remain historical-only');
+  assert.equal(features.wprReady, false);
+  assert.equal(features.decisionPointReady, false);
+  assert.equal(features.decisionPointIdentity, null);
+  assert.equal(features.wprReadinessReason,
+    'source_authenticated_exclusive_decision_cursor_producer_unavailable');
+  assert.equal(features.worldObservations.length, 0);
+  assert.equal(JSON.stringify(features).includes('pre_action_exclusive'), false,
+    'unverified caller cursors must not produce an exclusive pre-action cutoff');
+  assert.ok(features.features.some(row => row.actorRef === 'enemy:1'
+    && row.field === 'private.attackCore' && row.value === null
+    && row.knownness === 'not_observed_as_current_profile'));
+
+  const serialized = JSON.stringify(belief);
+  for (const secret of ['private-enemy-account-1', 'private-enemy-account-2',
+    'controlled-user', 'private-actor-name', 'private-target-name',
+    'enemy-key-1', 'enemy-key-2', 'rawFormula']) {
+    assert.equal(serialized.includes(secret), false, 'private IDs, names and raw formula must not escape: ' + secret);
+  }
+  assert.deepEqual(source, before, 'belief projection must not mutate the response');
+  assert.equal(batch.attackObservations.length, 2);
+}
+
+{
+  const original = makeBelief(payload());
+  const changed = makeBelief(payload({ changed: true }));
+  const before = original.opponents.find(unit => unit.ref === 'enemy:1');
+  const after = changed.opponents.find(unit => unit.ref === 'enemy:1');
+  assert.notEqual(before.currentPrivateProfile.profileEvidenceRevision,
+    after.currentPrivateProfile.profileEvidenceRevision,
+    'changed same-actor event values invalidate the previous evidence revision');
+  assert.notEqual(before.exchangeObservations[0].channels.attackEquipment.value,
+    after.exchangeObservations[0].channels.attackEquipment.value);
+  assert.notEqual(before.exchangeObservations[0].channels.petAttackRaw.value,
+    after.exchangeObservations[0].channels.petAttackRaw.value);
+  assert.equal(before.currentPrivateProfile.channels.attackEquipment.value, null);
+  assert.equal(after.currentPrivateProfile.channels.attackEquipment.value, null,
+    'new exchange evidence must not become a persistent current profile');
+  assert.ok(original.sourceEvidence.evidenceRefs.includes(
+    'live-response:7001:me.skills@last_log_id:5'),
+  'same-response authorized actor skill inventory must have its own provenance reference');
+  assert.equal(after.currentPrivateProfile.loadoutRevision.knownness,
+    'not_exposed_in_current_source_contract',
+    'an exchange-evidence revision must not be renamed into a verified loadout revision');
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const base = {
+    matchId: 7001,
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  };
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    ...base, decisionCursor: { turnNo: 6, actionIndex: 2, eventOrder: 8 }
+  }), /decisionCursor\.turnNo must match/);
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    ...base, decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    providerSourceSha256: 'invalid'
+  }), /providerSourceSha256 must be/);
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    ...base, decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: { ...base.currentViewerBinding, currentViewerTurnVerified: false }
+  }), /currentViewerBinding\.currentViewerTurnVerified must match its normalizer-owned R244 value/);
+
+  const bounded = buildOpponentRuntimeStateBelief({
+    ...base, decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 }, maxWorlds: 2
+  });
+  assert.equal(bounded.worldCoverage.status, 'incomplete_product_not_enumerated');
+  assert.equal(bounded.worldCoverage.generatedCount, 0);
+  assert.equal(bounded.worldCoverage.theoreticalCount, 4);
+  assert.equal(bounded.worldCoverage.omittedCount, 4);
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 2 });
+  const belief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+  assert.equal(belief.coverage.responseBatchContiguous, false);
+  assert.equal(belief.coverage.responseBatchStatus, 'response_batch_has_cursor_gaps');
+  const enemy = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  assert.equal(enemy.latentAlternatives.length, 1,
+    'a response gap cannot create an event-derived carry-forward alternative');
+  assert.equal(enemy.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
+  assert.equal(enemy.decisionTimeExchangeObservations.length, 0);
+}
+
+{
+  const source = payload();
+  const enemy = source.teams.enemy.players_by_num['1'];
+  Object.assign(enemy, {
+    attack_core_effective: 77,
+    equipment_attack: 19,
+    pet_attack_contribution: 8,
+    defense_core_effective: 63,
+    equipment_defense: 17,
+    pet_defense_contribution: 4,
+    pet_defense_raw_total: 5
+  });
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const belief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+  const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  assert.equal(enemyOne.currentPrivateProfile.status, 'complete_same_response_profile');
+  assert.deepEqual(enemyOne.currentPrivateProfile.profileValues, {
+    attackCore: 77,
+    attackEquipment: 19,
+    petAttackContribution: 8,
+    defenseCore: 63,
+    defenseEquipment: 17,
+    petDefenseContribution: 4,
+    petDefenseRaw: 5
+  });
+  assert.equal(enemyOne.currentPrivateProfile.channels.attackEquipment.sourcePath,
+    'teams.enemy.players_by_num.1.equipment_attack');
+  assert.equal(enemyOne.currentPrivateProfile.channels.attackEquipment.temporalScope,
+    'current_same_response_roster');
+  assert.equal(enemyOne.currentPrivateProfile.loadoutRevision.knownness,
+    'not_exposed_in_current_source_contract');
+  assert.equal(enemyOne.latentAlternatives[0].profileComplete, true,
+    'all seven established current-profile channels are present');
+  assert.equal(enemyOne.engineRosterProjection.engineRosterReady, false,
+    'a complete combat-stat profile does not replace missing Native roster/resource/status inputs');
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.length > 0);
+  assert.equal(enemyOne.latentAlternatives[0].simulatable, false,
+    'the opponent must not be simulated until the complete Native roster contract is met');
+}
+
+{
+  const emptySkillBelief = makeBelief(payload({ skillInventory: [] }));
+  assert.equal(emptySkillBelief.controlledActor.actorSkillInventory.status, 'observed_empty');
+  const missingSkillBelief = makeBelief(payload(), { includeSkillInventory: false });
+  assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.status,
+    'not_supplied_to_belief_provider');
+  assert.equal(missingSkillBelief.controlledActor.actorSkillInventory.knownness, 'unknown');
+
+  // A caller-supplied inventory object is not an R244 capability. It must
+  // remain ignored unless the exact response's normalizer-issued state is
+  // provided, even when the forged sidecar contains plausible source labels.
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const forgedInventoryBelief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: {
+      unitKey: 'ally-key-1',
+      side: 'ally',
+      currentViewerTurnVerified: true,
+      source: 'r244_same_response_turn_binding',
+      skillInventoryObservation: { ...makeActorSkillInventory(), matchId: 7002 }
+    },
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+  assert.equal(forgedInventoryBelief.controlledActor, null,
+    'caller hints must never be emitted as an authenticated controlledActor');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.actorRole,
+    'unbound_perspective_hint');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.ref, 'ally:1');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.side, 'ally');
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.actorId, null);
+  assert.equal(forgedInventoryBelief.callerAssertedPerspectiveHint.bindingVerified, false);
+  assert.equal(Object.hasOwn(forgedInventoryBelief.callerAssertedPerspectiveHint, 'actorSkillInventory'), false);
+  assert.equal(Object.hasOwn(forgedInventoryBelief.callerAssertedPerspectiveHint, 'currentPrivateProfile'), false);
+  assert.equal(forgedInventoryBelief.perspective.actorRef, null);
+  assert.equal(forgedInventoryBelief.perspective.actorId, null);
+  assert.equal(forgedInventoryBelief.perspective.side, null);
+  assert.equal(forgedInventoryBelief.perspective.bindingVerified, false);
+  assert.equal(forgedInventoryBelief.teammates.length, 0);
+  assert.equal(forgedInventoryBelief.opponents.length, 0);
+  assert.equal(forgedInventoryBelief.worlds.length, 0);
+  assert.equal(forgedInventoryBelief.coverage.teammateCount, 0);
+  assert.equal(forgedInventoryBelief.coverage.opponentCount, 0);
+  assert.equal(forgedInventoryBelief.coverage.currentPrivateProfilesEstablished, 0);
+  assert.equal(forgedInventoryBelief.coverage.unobservedPrivateDimensionsPerOpponent, 0);
+  assert.equal(forgedInventoryBelief.callerAssertedDecisionContext.status,
+    'unbound_current_viewer_context');
+  assert.throws(() => projectOpponentRuntimeStateFeatures(forgedInventoryBelief),
+    /public opponent features require a normalizer-bound current-viewer perspective/);
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    eventCursorBindings: [{
+      source: 'r541_validated_event_cursor_binding',
+      matchId: '7001',
+      logId: 5,
+      turnNo: 7,
+      actionIndex: 1,
+      eventOrder: 1,
+      actorUnitKey: 'enemy-key-2',
+      actorSide: 'enemy',
+      targetUnitKey: 'ally-key-1',
+      targetSide: 'ally',
+      evidenceRef: 'live-response:7001:log:5',
+      evidenceSha256: 'a'.repeat(64)
+    }],
+    providerSourceSha256: providerRow.sha256
+  }), /caller-supplied per-event cursor bindings are not trusted/,
+  'a caller-computable digest cannot authenticate an event chronology');
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const shared = {
+    matchId: 7001,
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  };
+  const assertedOne = buildOpponentRuntimeStateBelief({
+    ...shared,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 }
+  });
+  const assertedTwo = buildOpponentRuntimeStateBelief({
+    ...shared,
+    decisionCursor: { turnNo: 7, actionIndex: 99, eventOrder: 999 }
+  });
+  assert.equal(assertedOne.decisionPointReady, false);
+  assert.equal(assertedTwo.decisionPointReady, false);
+  assert.deepEqual(assertedOne.decisionCursor, assertedTwo.decisionCursor);
+  assert.equal(assertedOne.decisionCursorSha256, assertedTwo.decisionCursorSha256);
+  assert.equal(assertedOne.sourceEvidence.sha256, assertedTwo.sourceEvidence.sha256,
+    'caller-asserted action/event order must not influence the source evidence identity');
+  assert.deepEqual(assertedOne.decisionCursorKnownness, {
+    turnNo: 'observed_same_response_turn',
+    actionIndex: 'not_exposed_by_current_source_contract',
+    eventOrder: 'not_exposed_by_current_source_contract'
+  });
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    decisionPointIdentity: {
+      ...makeDecisionPointIdentity(),
+      actorId: 'game-client:ally:2'
+    },
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  }), /decisionPointIdentity must be the exact R558/);
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  assert.throws(() => buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    decisionPointIdentity: {
+      ...makeDecisionPointIdentity(),
+      decisionCursor: { turnNo: 7, actionIndex: 3, eventOrder: 9 }
+    },
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  }), /decisionPointIdentity must be the exact R558/);
+}
+
+{
+  const source = payload();
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const noBinding = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+  const enemyOne = noBinding.opponents.find(unit => unit.ref === 'enemy:1');
+  assert.equal(enemyOne.exchangeObservations[0].decisionEligibility.eligibleAtDecision, false);
+  assert.equal(enemyOne.exchangeObservations[0].decisionEligibility.reason,
+    'source_authenticated_per_event_cursor_producer_unavailable');
+  assert.equal(enemyOne.decisionTimeExchangeObservations.length, 0);
+  assert.equal(noBinding.coverage.decisionEligibleExchangeCount, 0);
+  const noLeakFeatures = projectOpponentRuntimeStateFeatures(noBinding);
+  assert.equal(noLeakFeatures.features.some(row => row.field.startsWith('exchange.')
+    || row.field.startsWith('exchange_resolution.')
+    || row.field.startsWith('exchange_context.')), false);
+  assert.equal(noBinding.decisionPointReady, false);
+  assert.equal(noBinding.callerAssertedDecisionContext.status, 'not_supplied');
+  assert.equal(noLeakFeatures.wprReady, false);
+  assert.equal(noLeakFeatures.worldObservations.length, 0,
+    'a belief without an exact R558 decision-point identity is not WPR-ready');
+}
+
+{
+  const baseline = makeBelief(payload());
+  const changedPublicSource = payload();
+  changedPublicSource.teams.enemy.players_by_num['1'].hp = 79;
+  const changedPublicState = makeBelief(changedPublicSource);
+  const baselineWorld = baseline.worlds[0];
+  const changedWorld = changedPublicState.worlds[0];
+  assert.notEqual(baseline.sourceEvidence.sha256, changedPublicState.sourceEvidence.sha256,
+    'source evidence must bind current public roster values, not only field knownness');
+  assert.notEqual(baselineWorld.worldStateSha256, changedWorld.worldStateSha256,
+    'the exact state-world digest must change when an observed opponent HP value changes');
+  assert.notEqual(baselineWorld.id, changedWorld.id,
+    'a changed public state must not alias the previous world identity');
+  assert.equal(baselineWorld.knownnessSha256, changedWorld.knownnessSha256,
+    'changing a value without changing field presence/type leaves the knownness identity stable');
+  assert.equal(baselineWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
+    .publicState.hp.value, 80);
+  assert.equal(changedWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1')
+    .publicState.hp.value, 79);
+}
+
+{
+  const source = payload();
+  // Make the original response malformed before R246 takes its immutable,
+  // capability-issued snapshot. Mutating a detached copy of that snapshot
+  // must not create a counterfeit observation batch.
+  source.new_logs[0].details.formula.pet_defense_contribution = '0';
+  const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const belief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: null, eventOrder: 8 },
+    currentViewerBinding: makeR244CurrentViewerBinding(source),
+    observationBatch: batch,
+    providerSourceSha256: providerRow.sha256
+  });
+  const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  assert.equal(enemyOne.exchangeObservations[0].channels.petDefenseContribution.knownness,
+    'malformed_numeric_string_or_text');
+  assert.equal(enemyOne.exchangeObservations[0].channels.petDefenseContribution.value, null);
+}
+
+
+// Current same-response profiles are actor-local. These synthetic direct-row
+// fixtures exercise the adapter contract only; they do not assert equipment
+// item levels, pet identity/level/traits or a source-exposed loadout revision.
+{
+  const source = payload();
+  const enemyOneRow = source.teams.enemy.players_by_num['1'];
+  const enemyTwoRow = source.teams.enemy.players_by_num['2'];
+  Object.assign(enemyOneRow, {
+    attack_core_effective: 111,
+    equipment_attack: 21,
+    pet_attack_contribution: 6,
+    defense_core_effective: 61,
+    equipment_defense: 11,
+    pet_defense_contribution: 0,
+    pet_defense_raw_total: 2
+  });
+  Object.assign(enemyTwoRow, {
+    attack_core_effective: 222,
+    equipment_attack: 42,
+    pet_attack_contribution: 12,
+    defense_core_effective: 82,
+    equipment_defense: 22,
+    pet_defense_contribution: 9,
+    pet_defense_raw_total: 18
+  });
+
+  const baseline = makeBelief(source);
+  const enemyOne = baseline.opponents.find(unit => unit.ref === 'enemy:1');
+  const enemyTwo = baseline.opponents.find(unit => unit.ref === 'enemy:2');
+  assert.equal(enemyOne.currentPrivateProfile.status, 'complete_same_response_profile');
+  assert.equal(enemyTwo.currentPrivateProfile.status, 'complete_same_response_profile');
+  assert.deepEqual(enemyOne.currentPrivateProfile.profileValues, {
+    attackCore: 111,
+    attackEquipment: 21,
+    petAttackContribution: 6,
+    defenseCore: 61,
+    defenseEquipment: 11,
+    petDefenseContribution: 0,
+    petDefenseRaw: 2
+  });
+  assert.deepEqual(enemyTwo.currentPrivateProfile.profileValues, {
+    attackCore: 222,
+    attackEquipment: 42,
+    petAttackContribution: 12,
+    defenseCore: 82,
+    defenseEquipment: 22,
+    petDefenseContribution: 9,
+    petDefenseRaw: 18
+  });
+  assert.equal(enemyOne.currentPrivateProfile.channels.attackEquipment.sourcePath,
+    'teams.enemy.players_by_num.1.equipment_attack');
+  assert.equal(enemyTwo.currentPrivateProfile.channels.attackEquipment.sourcePath,
+    'teams.enemy.players_by_num.2.equipment_attack');
+  assert.notEqual(enemyOne.currentPrivateProfile.profileEvidenceRevision,
+    enemyTwo.currentPrivateProfile.profileEvidenceRevision,
+    'two actors with different same-response values must not share a profile evidence revision');
+  assert.equal(enemyOne.currentPrivateProfile.profileEvidenceRevisionMeaning,
+    'hash_of_same_response_profile_values_not_a_loadout_revision');
+  assert.equal(enemyTwo.currentPrivateProfile.loadoutRevision.value, null);
+  assert.equal(enemyTwo.currentPrivateProfile.loadoutRevision.knownness,
+    'not_exposed_in_current_source_contract');
+  assert.equal(baseline.controlledActor.currentPrivateProfile.status,
+    'not_established_by_current_roster',
+    'the opponent profile must never be borrowed for the controlled actor');
+  assert.deepEqual(baseline.controlledActor.currentPrivateProfile.profileValues, {});
+
+  // A change to only enemy:2 updates only that actor's profile-evidence hash.
+  // The other opponent retains its exact values and revision; neither change
+  // fabricates a source loadout revision or changes value-independent knownness.
+  const changedSource = structuredClone(source);
+  Object.assign(changedSource.teams.enemy.players_by_num['2'], {
+    equipment_attack: 47,
+    pet_defense_contribution: 13
+  });
+  const changed = makeBelief(changedSource);
+  const unchangedEnemyOne = changed.opponents.find(unit => unit.ref === 'enemy:1');
+  const changedEnemyTwo = changed.opponents.find(unit => unit.ref === 'enemy:2');
+  assert.equal(unchangedEnemyOne.currentPrivateProfile.profileEvidenceRevision,
+    enemyOne.currentPrivateProfile.profileEvidenceRevision,
+    'another actor profile change must not invalidate this actor evidence revision');
+  assert.deepEqual(unchangedEnemyOne.currentPrivateProfile.profileValues,
+    enemyOne.currentPrivateProfile.profileValues);
+  assert.notEqual(changedEnemyTwo.currentPrivateProfile.profileEvidenceRevision,
+    enemyTwo.currentPrivateProfile.profileEvidenceRevision,
+    'the changed actor profile must receive a new evidence revision');
+  assert.equal(changedEnemyTwo.currentPrivateProfile.profileValues.attackEquipment, 47);
+  assert.equal(changedEnemyTwo.currentPrivateProfile.profileValues.petDefenseContribution, 13);
+  assert.notEqual(changed.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256,
+    'a changed actor-specific current profile must change the complete world identity');
+  assert.equal(changed.worlds[0].knownnessSha256, baseline.worlds[0].knownnessSha256,
+    'numeric value changes must not alter the value-independent knownness digest');
+  assert.equal(changedEnemyTwo.currentPrivateProfile.loadoutRevision.knownness,
+    'not_exposed_in_current_source_contract');
+}
+
+
+assert.equal(StrategicObservation.buildOpponentRuntimeStateBelief, buildOpponentRuntimeStateBelief);
+assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOpponentRuntimeStateFeatures);
+
+console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');

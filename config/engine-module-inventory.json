@@ -122,6 +122,11 @@
       "type": "js"
     },
     {
+      "id": "runtime/adapters/source_response_identity.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
       "id": "runtime/safety/production_runtime_controls.js",
       "oldId": "runtime/safety/production_runtime_controls_r459.js",
       "type": "js"
@@ -283,6 +288,11 @@
     },
     {
       "id": "src/strategy/opponent_policy_ensemble.js",
+      "oldId": null,
+      "type": "js"
+    },
+    {
+      "id": "src/strategy/opponent_runtime_state_belief.js",
       "oldId": null,
       "type": "js"
     },
