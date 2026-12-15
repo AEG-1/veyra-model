@@ -3443,7 +3443,7 @@ function bindStrategicStateWprEvaluation({
     }];
   }));
   if (!Array.isArray(stateWprEvaluation.worldKnownness)
-      || stateWprEvaluation.worldKnownness.length !== expectedKnownness.size) {
+      || stateWprEvaluation.worldKnownness.length !== expectedWorldIdentity.size) {
     throw new Error(label + ' world-knownness inventory differs from the Strategic Move worlds');
   }
   const seenWorldKnownness = new Map();
@@ -3550,7 +3550,7 @@ function bindStrategicStateWprEvaluation({
   }
 
   if (!Array.isArray(stateWprEvaluation.perWorld)
-      || stateWprEvaluation.perWorld.length !== expectedKnownness.size) {
+      || stateWprEvaluation.perWorld.length !== expectedWorldIdentity.size) {
     throw new Error(label + ' perWorld summaries do not cover the declared state worlds');
   }
   const perWorld = [];
@@ -3585,7 +3585,7 @@ function bindStrategicStateWprEvaluation({
       worldId, worldStateSha256, knownnessSha256, minProbability, maxProbability, cellCount: row.cellCount
     }));
   }
-  if (seenPerWorld.size !== expectedKnownness.size) {
+  if (seenPerWorld.size !== expectedWorldIdentity.size) {
     throw new Error(label + ' perWorld summary omitted one or more joined worlds');
   }
 
