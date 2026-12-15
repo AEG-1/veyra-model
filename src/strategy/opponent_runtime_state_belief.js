@@ -4143,8 +4143,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             latentBuildState: opponent.latentBuildState ? {
               schema: opponent.latentBuildState.schema,
               status: opponent.latentBuildState.status,
-              revision: opponent.latentBuildState.revision,
-              currentObservedStatRevision: opponent.latentBuildState.currentObservedStatRevision,
+              currentObservedStatRevisionKnownness: 'same_response_actor_stat_snapshot_revision_bound',
               currentLoadoutRevisionKnownness: opponent.latentBuildState.currentLoadoutRevision.knownness,
               currentDimensions: privateDimensionKnownness(opponent.latentBuildState.currentDimensions),
               hypotheses: opponent.latentBuildState.hypotheses.map(hypothesis => ({
