@@ -62,6 +62,19 @@ function getKind(row, details) {
 
 function manifestLoadoutEvidence(member, manifest) {
   if (!member || !member.loadoutCoverage) return null;
+  const context = manifest?.observerContext && typeof manifest.observerContext === 'object'
+    ? manifest.observerContext : {};
+  const observerSide = ['ally', 'enemy'].includes(context.mySide) ? context.mySide : null;
+  const observerKey = typeof context.myKey === 'string' && context.myKey.trim()
+    ? context.myKey : null;
+  const observerPerspectiveStatus = context.perspectiveStatus === 'manifest_observer_mapping_present'
+    ? 'manifest_observer_mapping_present' : 'manifest_observer_mapping_unresolved';
+  const observerKeySide = observerKey ? observerKey.split(':')[0] : null;
+  const observerSideKeyCoherence = observerSide && observerKey
+    ? observerKeySide === observerSide
+      ? 'observer_side_matches_structural_key_prefix'
+      : 'observer_side_key_prefix_mismatch'
+    : 'observer_side_or_key_unavailable';
   return {
     schema: 'veyra.historical_actor_manifest_loadout.r247.v1',
     values: clone(member.loadout),
@@ -70,7 +83,15 @@ function manifestLoadoutEvidence(member, manifest) {
       sourcePath: 'matches.d.roster[unitKey].loadout',
       matchId: manifest?.matchId == null ? null : String(manifest.matchId),
       manifestFirstSeenAtMs: manifest?.matchFirstSeenAtMs ?? null,
-      fieldTimestampStatus: member.loadoutCoverage.timestampStatus
+      fieldTimestampStatus: member.loadoutCoverage.timestampStatus,
+      observerContext: {
+        side: observerSide,
+        unitKey: observerKey,
+        perspectiveStatus: observerPerspectiveStatus,
+        sideLabelsSemantics: typeof context.sideLabelsSemantics === 'string'
+          ? context.sideLabelsSemantics : 'observer_side_label_semantics_not_observed',
+        sideKeyCoherence: observerSideKeyCoherence
+      }
     },
     temporalScope: 'historical_first_seen_match_manifest_only',
     currentStatePromotion: 'not_permitted_without_time_ordered_lifecycle_reconstruction',
