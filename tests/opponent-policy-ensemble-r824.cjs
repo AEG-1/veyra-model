@@ -1378,13 +1378,13 @@ cellResultCacheMaxBytes: 1048576
   }),
   error => error?.code === 'R824_DECISION_POINT_CANDIDATE_DIGEST_MISMATCH',
   'reordering the independently verified root candidate set must not preserve the decision-point binding');
-  const substitutedRootActions = rootActions.map((action, index) => index === 0
+  const substitutedTargetRootActions = rootActions.map((action, index) => index === 0
     ? { ...action, targetId: 'enemy-substituted-target' } : action);
   assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
     worlds,
     opponentPolicies: policies,
     legalActionsProvider: testLegalActionsProvider,
-    verifiedRootLegalActions: substitutedRootActions,
+    verifiedRootLegalActions: substitutedTargetRootActions,
     verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
     legalActionProviderIdentity,
     beliefProviderIdentity,
