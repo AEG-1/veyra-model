@@ -1600,7 +1600,15 @@ function makeHistoricalManifestLedger({
   assert.equal(actualCapture.turnCycleLedger.roster.find(row => row.unitKey === 'enemy:1')
     .manifestLoadoutEvidence.provenance.observerContext.perspectiveStatus,
   'manifest_observer_mapping_present');
-  const actualBelief = makeBelief(payload(), {
+  const actualCurrentState = payload();
+  const actualCurrentEnemy = actualCurrentState.teams.enemy.players_by_num['1'];
+  Object.assign(actualCurrentEnemy, {
+    attack_core_base: 126,
+    equipment_attack_base: 24,
+    defense_core_base: 90,
+    equipment_defense_base: null
+  });
+  const actualBelief = makeBelief(actualCurrentState, {
     historicalManifestLoadoutLedger: actualCapture.turnCycleLedger
   });
   assert.equal(actualBelief.historicalManifestLoadoutJoin.status,
@@ -1613,8 +1621,64 @@ function makeHistoricalManifestLedger({
     'historical_numeric_zero');
   assert.equal(actualEnemy.historicalManifestLoadoutEvidence.currentProfilePromotion,
     'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction');
+
+  const comparison = actualEnemy.historicalManifestLoadoutEvidence.currentRosterComparison;
+  assert.equal(comparison.schema, 'veyra.historical_manifest_current_roster_comparison.r246-r247-r439.v1');
+  assert.equal(comparison.actorRef, 'enemy:1');
+  assert.equal(comparison.matchId, '7001');
+  assert.equal(comparison.decisionEligible, false);
+  assert.equal(comparison.loadoutChangeConclusion, 'not_established');
+  assert.equal(comparison.fields.attackCoreBase.status, 'numeric_values_differ');
+  assert.equal(comparison.fields.attackCoreBase.historicalValue, 125);
+  assert.equal(comparison.fields.attackCoreBase.currentField, 'attack_core_base');
+  assert.equal(comparison.fields.attackCoreBase.currentValue, 126);
+  assert.equal(comparison.fields.attackEquipmentBase.status, 'numeric_values_equal');
+  assert.equal(comparison.fields.attackEquipmentBase.historicalValue, 24);
+  assert.equal(comparison.fields.attackEquipmentBase.currentValue, 24);
+  assert.equal(comparison.fields.defenseCoreBase.status, 'numeric_values_equal');
+  assert.equal(comparison.fields.defenseEquipmentBase.status, 'current_base_component_not_numeric');
+  assert.equal(comparison.fields.defenseEquipmentBase.currentKnownness, 'explicit_null');
+  assert.equal(comparison.fields.petAttackBase.status,
+    'not_comparable_no_same_response_base_component_source');
+  assert.equal(comparison.fields.criticalChanceBase.status,
+    'not_comparable_no_same_response_base_component_source');
+  assert.equal(comparison.counts.comparedFieldCount, 3);
+  assert.equal(comparison.counts.differentFieldCount, 1);
+  assert.equal(comparison.counts.equalFieldCount, 2);
+  assert.equal(comparison.counts.noSameResponseComparatorFieldCount, 3);
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.currentRosterComparisonRevision,
+    comparison.revision);
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidenceRevision,
+    actualEnemy.historicalManifestLoadoutEvidence.revision,
+    'the historical source revision remains distinct from the current comparison revision');
+  assert.equal(actualEnemy.currentPrivateProfile.channels.attackCore.value, null,
+    'a base-component comparison must not promote an effective-profile channel');
   assert.equal(actualEnemy.latentAlternatives.some(row =>
     row.kind === 'historical_manifest_loadout_context'), true);
+  const actualHistoricalAlternative = actualEnemy.latentAlternatives.find(row =>
+    row.kind === 'historical_manifest_loadout_context');
+  assert.equal(actualHistoricalAlternative.historicalLoadoutCurrentRosterComparison.fields.attackCoreBase.status,
+    'numeric_values_differ');
+  assert.equal(actualHistoricalAlternative.decisionEligible, false);
+  assert.equal(actualHistoricalAlternative.simulatable, false);
+
+  const actualHistoricalWorld = actualBelief.worlds.find(world =>
+    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
+      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
+  assert.ok(actualHistoricalWorld);
+  const actualWorldEnemy = actualHistoricalWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(actualWorldEnemy.historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status,
+    'numeric_values_differ');
+  assert.equal(actualHistoricalWorld.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
+    .historicalManifestLoadout.currentRosterComparison.fields.attackCoreBase.status,
+  'numeric_values_differ');
+
+  const actualFeatureProjection = projectOpponentRuntimeStateFeatures(actualBelief);
+  assert.equal(actualFeatureProjection.decisionPointReady, false);
+  assert.equal(actualFeatureProjection.wprReady, false);
+  assert.equal(actualFeatureProjection.features.some(row =>
+    row.field && row.field.includes('currentRosterComparison')), false,
+    'historical/current component reconciliation remains outside WPR features');
 }
 
 {
@@ -1645,6 +1709,12 @@ function makeHistoricalManifestLedger({
   assert.equal(enemy.historicalManifestLoadoutEvidence.fields.defenseEquipmentBase.value, null);
   assert.equal(enemy.historicalManifestLoadoutEvidence.fields.defenseEquipmentBase.knownness,
     'historical_absent');
+  assert.equal(enemy.historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status,
+    'current_base_component_not_observed',
+    'missing current base components stay distinct from a historical numeric value');
+  assert.equal(enemy.historicalManifestLoadoutEvidence.currentRosterComparison.fields.petAttackBase.status,
+    'not_comparable_no_same_response_base_component_source');
+  assert.equal(enemy.historicalManifestLoadoutEvidence.currentRosterComparison.decisionEligible, false);
 
   // Historical base fields stay outside the current effective-profile schema.
   assert.deepEqual(enemy.currentPrivateProfile.profileValues, baselineEnemy.currentPrivateProfile.profileValues);
