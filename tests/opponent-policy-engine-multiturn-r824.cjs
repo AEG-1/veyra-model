@@ -1198,16 +1198,13 @@ const hybridEngineLastScenarios = [
 ];
 for (const scenario of hybridEngineLastScenarios) {
   for (const unit of scenario.initialState) {
-    if (unit.side === 'ally' && String(unit.id) === 'ally-paladin-2') {
+    // Keep the full five-actor roster on both sides alive so that
+    // self:1..self:4 receive their game-managed turns before self:5
+    // reaches the Engine-owned slot in the same 5v5 rollout.
+    if (unit.side === 'ally' || unit.side === 'enemy') {
       unit.hp = 75000;
       unit.maxHP = 75000;
       unit.alive = true;
-    }
-    if (unit.side === 'enemy' && /^enemy-paladin-[45]$/.test(String(unit.id))) {
-      unit.hp = 5000;
-      unit.maxHP = 5000;
-      unit.alive = true;
-      unit.defenseCore = 12500;
     }
   }
 }
