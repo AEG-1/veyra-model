@@ -407,8 +407,13 @@ for (const comparison of capturedComparisons) {
           && event.actorId === enemyId
           && event.statusEvents.some(status => status.source === 'poison' && status.tag === 'poison_tick')
       );
-      assert.equal(poisonOwnerStarts.length, 3,
-        enemyId + ' must receive exactly three recipient-owned Poison ticks');
+      // The root action itself damages one of the five recipients before the
+      // first Poison tick. That same-event damage can make its second Poison
+      // tick lethal; the other four recipients must receive all three ticks.
+      const rootDamagedThisRecipient = String(rootEvent.targetId) === enemyId;
+      const expectedPoisonTickCount = rootDamagedThisRecipient ? 2 : 3;
+      assert.equal(poisonOwnerStarts.length, expectedPoisonTickCount,
+        enemyId + ' must receive every Poison owner-start tick until its lethal event');
       const poisonTicks = poisonOwnerStarts.map(event =>
         event.statusEvents.find(status => status.source === 'poison' && status.tag === 'poison_tick')
       );
@@ -422,18 +427,21 @@ for (const comparison of capturedComparisons) {
       const ownerEnds = events.filter(event =>
         event.type === 'owner_turn_end' && event.actorId === enemyId
       );
-      assert.equal(ownerEnds.length, 2,
-        enemyId + ' must have two owner-end decrements, then be skipped when its third tick is lethal');
+      assert.equal(ownerEnds.length, expectedPoisonTickCount - 1,
+        enemyId + ' must finalize every nonlethal poisoned owner turn and skip the lethal owner-start');
+      const expectedOwnerEndTransitions = expectedPoisonTickCount === 2
+        ? [[3, 2]]
+        : [[3, 2], [2, 1]];
       assert.deepEqual(
         ownerEnds.map(event => [
           event.ownerTurnEnd.dotDurationBefore.poisonTurns,
           event.ownerTurnEnd.dotDurationAfter.poisonTurns
         ]),
-        [[3, 2], [2, 1]],
+        expectedOwnerEndTransitions,
         enemyId + ' Poison duration must decrement only at that recipient owner-turn end'
       );
 
-      const lethalOwnerStart = poisonOwnerStarts[2];
+      const lethalOwnerStart = poisonOwnerStarts[poisonOwnerStarts.length - 1];
       const lethalTick = lethalOwnerStart.statusEvents.find(status =>
         status.source === 'poison' && status.tag === 'poison_tick'
       );
