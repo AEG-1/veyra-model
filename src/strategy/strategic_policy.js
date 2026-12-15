@@ -13,8 +13,8 @@ const { resolveCombatClass } = __require("src/core/effects.js");
 const { buildPublicStateValueObservation, terminalWinProbability, validateObservableOutcomeEvaluator } = __require("src/strategy/strategic_value_observation.js");
 const { buildStrategicValueFeatures, FEATURE_SCHEMA: STRATEGIC_VALUE_FEATURE_SCHEMA } = __require("src/strategy/strategic_value_features.js");
 const { createBranchPublicHistoryState, advanceBranchPublicHistoryState, resolveBranchValueContext } = __require("src/strategy/strategic_public_history_branch.js");
-const { predictActionValue } = __require("src/strategy/model_inference.js");
-const WprModelInference = __require("src/strategy/wpr_model_inference.js");
+const ModelInference = __require("src/strategy/model_inference.js");
+const { predictActionValue } = ModelInference;
 const { buildActorObservableSelectorInput } = __require("src/strategy/strategic_observation.js");
 const { sha256Hex } = __require("src/core/sha256.js");
 
@@ -2969,7 +2969,7 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
               if (forecast === null || typeof forecast !== 'object' || Array.isArray(forecast)) {
                 throw new TypeError('candidateContinuationWprEvaluator must return a structured forecast result');
               }
-              const forecastIsBound = WprModelInference.isValidatedCandidateContinuationForecast(forecast)
+              const forecastIsBound = ModelInference.isValidatedCandidateContinuationForecast(forecast)
                 && forecast.candidateHandle === handle
                 && forecast.worldId === worldId
                 && forecast.rootActionSha256 === expectedContinuationBindings.rootActionSha256
