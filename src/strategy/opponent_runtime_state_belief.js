@@ -44,7 +44,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.7.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.8.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -164,6 +164,7 @@ const CHANNEL_SPECS = Object.freeze({
 const CONFIG_DESCRIPTOR = Object.freeze({
   providerId: PROVIDER_ID,
   providerVersion: PROVIDER_VERSION,
+  featureSchema: FEATURE_SCHEMA,
   source: SOURCE,
   currentRosterScope: 'same_response_public_roster_fields_only',
   rowSnapshotScope: 'single_own_descriptor_map_per_roster_row',
@@ -187,6 +188,7 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
+  directStatFeatureScope: 'exact_same_response_actor_roster_observations_only_no_exchange_or_profile_promotion',
   decisionTimeCutoff: 'same_response_roster_and_authorized_viewer_skills_only_until_event_cursor_producer_exists',
   currentActorSkillInventorySource: 'r244_normalized_me_skills_same_response_actor_bound',
   currentActorSkillDescriptorSource: 'r422_same_response_rich_skill_descriptor_projection',
@@ -3291,6 +3293,68 @@ function projectOpponentRuntimeStateFeatures(belief) {
         evidenceClass: item.evidenceClass,
         temporalScope: item.temporalScope,
         sourcePath: item.sourcePath
+      });
+    }
+    const statRows = actor.directCombatStatObservations;
+    if (!Array.isArray(statRows) || statRows.length !== DIRECT_COMBAT_STAT_FIELDS.length) {
+      throw new TypeError('actor runtime feature projection requires the complete direct-stat observation contract');
+    }
+    const actorSide = actor.side;
+    const actorSlot = actor.slot;
+    if (!['ally', 'enemy'].includes(actorSide)
+        || typeof actorSlot !== 'string' || !actorSlot.trim()
+        || actor.ref !== actorSide + ':' + actorSlot) {
+      throw new TypeError('direct combat-stat features require the exact structural actor reference');
+    }
+    const responseCursor = belief.sourceEvidence?.responseCursor;
+    const responseLastLogId = responseCursor?.lastLogId;
+    if (!Number.isSafeInteger(responseLastLogId) || responseLastLogId < 0
+        || !Number.isSafeInteger(belief.decisionCursor.turnNo)
+        || belief.decisionCursor.turnNo < 0) {
+      throw new TypeError('direct combat-stat features require exact same-response turn and log-watermark identity');
+    }
+    const directStatsByField = new Map();
+    for (const row of statRows) {
+      if (!isRecord(row) || typeof row.field !== 'string'
+          || !DIRECT_COMBAT_STAT_FIELDS.includes(row.field)
+          || directStatsByField.has(row.field)) {
+        throw new TypeError('direct combat-stat observations must contain unique declared fields');
+      }
+      const expectedPath = 'teams.' + actorSide + '.players_by_num.' + actorSlot + '.' + row.field;
+      if (row.matchId !== String(belief.matchId)
+          || row.turnNo !== belief.decisionCursor.turnNo
+          || row.observedAtLogId !== responseLastLogId
+          || row.temporalScope !== 'current_same_response_roster'
+          || row.sourcePath !== expectedPath
+          || typeof row.knownness !== 'string'
+          || typeof row.presenceKnownness !== 'string'
+          || typeof row.sourceFieldState !== 'string'
+          || !['observed_context', 'unknown'].includes(row.evidenceClass)
+          || !(row.value === null || (typeof row.value === 'number' && Number.isFinite(row.value)))) {
+        throw new TypeError('direct combat-stat observation is not bound to the exact actor, match, response, turn and field');
+      }
+      directStatsByField.set(row.field, row);
+    }
+    if (directStatsByField.size !== DIRECT_COMBAT_STAT_FIELDS.length) {
+      throw new TypeError('direct combat-stat observation set is incomplete');
+    }
+    for (const field of DIRECT_COMBAT_STAT_FIELDS) {
+      const row = directStatsByField.get(field);
+      features.push({
+        actorRef: actor.ref,
+        actorRole,
+        field: 'observed_combat_stat.' + field,
+        value: row.value,
+        knownness: row.knownness,
+        presenceKnownness: row.presenceKnownness,
+        sourceFieldState: row.sourceFieldState,
+        evidenceClass: row.evidenceClass,
+        temporalScope: row.temporalScope,
+        sourcePath: row.sourcePath,
+        matchId: row.matchId,
+        turnNo: row.turnNo,
+        observedAtLogId: row.observedAtLogId,
+        decisionEligible: false
       });
     }
     if (actorRole === 'controlled_actor') {
