@@ -5983,6 +5983,14 @@ async function main() {
     'the public value-observation evidence must retain the exact Native R244 source inventory revision');
   assert.equal(currentViewerHealValueObservation.complete, false,
     'source descriptor provenance must not bypass the separate unresolved Heal action-envelope outcome');
+  assert.deepEqual(currentViewerHealValueObservation.evidence.unresolvedActionOutcomeSkillNames, ['Heal'],
+    'value-observation evidence must identify the exact skill whose event-time outcome remains unresolved');
+  const healOutcomeDisposition = currentViewerHealValueObservation.evidence.unresolvedActionDispositions
+    .find(row => row.skillName === 'Heal');
+  assert.equal(healOutcomeDisposition?.outcomeStatus, 'unresolved');
+  assert.equal(healOutcomeDisposition?.outcomeReasonCode, 'heal_multiplier_incomplete');
+  assert.ok(healOutcomeDisposition?.outcomeUnresolvedInputs.includes('healMultiplierSourceEvidence'),
+    'the unresolved outcome handoff must preserve its missing source-evidence reason');
 
 
   // Exercise the maintained one-turn runner through the complete current-viewer
