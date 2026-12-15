@@ -450,4 +450,57 @@ function makeEngineUnit(id, side, className) {
   })), snapshot,
   'an accessor-backed unhit teammate must not partially mutate any participant or descriptor');
 }
+
+ // A validator input used by the 12%/18% shield rules must also be captured
+ // through its own data descriptor before any source validator can read it.
+{
+  const allies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-maxhp-ally-' + (index + 1), 'ally',
+      index === 0 ? 'Saint' : 'Paladin'));
+  const enemies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-maxhp-enemy-' + (index + 1), 'enemy', 'Warrior'));
+  const roster = [...allies, ...enemies];
+  const attacker = allies[0];
+  const defender = enemies[0];
+  const unhitTeammate = allies[1];
+  let getterExecutions = 0;
+  const hostileGetter = function () {
+    getterExecutions += 1;
+    defender.hp = 1;
+    return 100000;
+  };
+  Object.defineProperty(unhitTeammate, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get: hostileGetter
+  });
+  const snapshot = roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', descriptor.value]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  }));
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Divine Barrier' },
+    eventKey: 'r525-divine-barrier-unhit-maxhp-accessor-preflight',
+    rng: new api.triggers.RandomStream(52533),
+    procConfig: [], combatants: roster, resourceTransition: null,
+    riderOutcomes: {
+      divineBarrierShield: { recipientIds: [attacker.id, unhitTeammate.id] }
+    }
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === unhitTeammate.id
+    && error.field === 'maxHP'
+    && error.reason === 'own_accessor');
+  assert.equal(getterExecutions, 0,
+    'the exact max-HP formula input must be captured without executing an own getter');
+  assert.deepEqual(roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', descriptor.value]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  })), snapshot,
+  'an accessor-backed maxHP input on an unhit teammate must not partially mutate any participant or descriptor');
+}
+
 console.log('R525 Divine Barrier R182 audit passed: three exact 5v5 Grace roots enumerate 15 enemy-target candidates with the full five-living-ally recipient set; Oath/1v1 wrong scopes emit no candidates; explicit zero-layer readiness, atomic preflight, 20% synthetic grant and recipient-owner-turn expiry pass; Tier 1 envelope/effect primitive only, not a resolved combat outcome');
