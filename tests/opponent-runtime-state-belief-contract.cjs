@@ -9,6 +9,7 @@ const path = require('node:path');
 const { extractLiveCombatStatObservationsResearch246 } =
   require('../runtime/adapters/live_combat_stat_observation.js');
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
+const gameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const {
   BELIEF_SCHEMA,
   ENGINE_PROFILE_FIELDS,
@@ -44,6 +45,26 @@ function payload({ changed = false } = {}) {
     role: 'Ranger', advanced_resource: 7, advanced_resource_max: 100, advanced_resource_name: 'Focus', effects: [] };
   return {
     ok: true, season_match: { id: 7001 }, match: { turn_no: 7, ended: false }, last_log_id: 5,
+    me: {
+      user_id: 'controlled-user',
+      in_match: true,
+      alive: true,
+      tokens: 0,
+      advanced_resource: 20,
+      advanced_resource_max: 100,
+      advanced_resource_name: 'Rage',
+      skills: [
+        {
+          id: 'live-skill-1', name: 'Slash', type: 'atk', target: 'enemy',
+          cost: 0, resource_cost: 0, requires_full_resource: 0
+        },
+        {
+          id: 'adv:live-skill-2', name: 'Arcane Burst', type: 'atk', target: 'enemy',
+          cost: 3, resource_cost: 12, requires_full_resource: 1, advanced_skill_id: 22
+        }
+      ]
+    },
+    turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
     new_logs: [
       log(4, { ...ally, side: 'ally' }, { ...enemy1, side: 'enemy' }, {
         attack_core_effective: 130, equipment_attack: 30, pet_attack_contribution: 15, pet_attack_raw_total: 20,
@@ -76,65 +97,21 @@ function makeDecisionPointIdentity() {
   };
 }
 
-function makeActorSkillInventory() {
-  return {
-    source: 'r244_normalized_me_skills',
-    matchId: 7001,
-    turnNo: 7,
-    lastLogId: 5,
-    actorUnitKey: 'ally-key-1',
-    actorSide: 'ally',
-    skills: [{
-      id: 'live-skill-1',
-      name: 'Slash',
-      targetType: 'enemy',
-      panel: 'skillsGrid',
-      tokenCost: 0,
-      tokenCostFallbackApplied: false,
-      resourceCost: 0,
-      resourceCostFallbackApplied: false,
-      requiresFullResource: false,
-      advancedSkillId: 0,
-      isAdvanced: false,
-      sourceFieldsPresent: {
-        id: true, name: true, target: true, cost: true,
-        resource_cost: true, requires_full_resource: true,
-        advanced_skill_id: false
-      }
-    }, {
-      id: 'adv:live-skill-2',
-      name: 'Arcane Burst',
-      targetType: 'enemy',
-      panel: 'skillsGrid',
-      tokenCost: 3,
-      tokenCostFallbackApplied: false,
-      resourceCost: 12,
-      resourceCostFallbackApplied: false,
-      requiresFullResource: true,
-      advancedSkillId: 22,
-      isAdvanced: true,
-      sourceFieldsPresent: {
-        id: true, name: true, target: true, cost: true,
-        resource_cost: true, requires_full_resource: true,
-        advanced_skill_id: true
-      }
-    }]
-  };
-}
-
 function makeBelief(source, options = {}) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const normalizedState = gameClientState.normalizeGameClientBattleState(source, {
+    pageUserId: 'controlled-user',
+    myBattleSide: 'ally'
+  });
+  const currentViewerBinding = gameClientState.readNormalizedR244CurrentViewerBinding(normalizedState);
+  assert.ok(currentViewerBinding, 'R244 must issue an opaque same-response current-viewer capability');
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     decisionPointIdentity: makeDecisionPointIdentity(),
     currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: makeActorSkillInventory()
+      ...currentViewerBinding,
+      r244NormalizedState: normalizedState
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256,
