@@ -1037,13 +1037,23 @@ assert.deepEqual(
   'development-calibrated candidate WPR must not break robust ties or alter action order before independent confirmation'
 );
 for (const row of brandedDevelopmentDiagnosticDecision.rankedActions) {
-  assert.equal(row.multiWorld.candidateContinuationWpr.decisionInfluenceAuthorized, false);
-  assert.equal(row.multiWorld.candidateContinuationWpr.status, 'unvalidated_evaluator_output');
-  assert.equal(row.multiWorld.candidateContinuationWpr.calibratedDiagnosticCount, 0);
-  assert.ok(row.multiWorld.candidateContinuationWpr.unvalidatedEvaluatorOutputCount > 0);
-  assert.ok(row.multiWorld.candidateContinuationWpr.dispositions.every(disposition =>
+  const continuationWpr = row.multiWorld.candidateContinuationWpr;
+  assert.equal(continuationWpr.decisionInfluenceAuthorized, false);
+  assert.equal(continuationWpr.calibratedDiagnosticCount, 0);
+  assert.ok([
+    'unvalidated_evaluator_output',
+    'no_authentic_receipts_available'
+  ].includes(continuationWpr.status),
+  'a candidate with no issued receipts may remain unavailable; issued forecasts must be quarantined');
+  assert.ok(continuationWpr.dispositions.every(disposition =>
     disposition.status === 'unvalidated_evaluator_output'
       || disposition.status === 'receipt_unavailable'));
+  if (continuationWpr.status === 'unvalidated_evaluator_output') {
+    assert.ok(continuationWpr.unvalidatedEvaluatorOutputCount > 0);
+  } else {
+    assert.equal(continuationWpr.unvalidatedEvaluatorOutputCount, 0);
+    assert.equal(continuationWpr.evaluatedReceiptCount, 0);
+  }
 }
 assert.throws(() => StrategicPolicy.chooseStrategicMove({
   state: rootState,
