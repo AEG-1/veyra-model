@@ -2483,16 +2483,29 @@ function runOpponentPolicyEnsemble({
         }
       }
       const rowsByIndex = new Map();
-      for (const row of decision.rankedActions || []) {
-        if (! Number.isSafeInteger(row.candidateIndex) || row.candidateIndex < 0 || row.candidateIndex >= rootActions.length || rowsByIndex.has(row.candidateIndex)) {
-          throw new TypeError('R173 decision has an invalid or duplicate root candidate index');
+      if (!Array.isArray(decision.rankedActions)) {
+        const error = new Error('R173 decision did not return its ordered ranked candidate rows');
+        error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+        error.bindingField = 'rankedActions';
+        throw error;
+      }
+      for (const row of decision.rankedActions) {
+        if (!isRecord(row) || !Number.isSafeInteger(row.candidateIndex)
+            || row.candidateIndex < 0 || row.candidateIndex >= rootActions.length
+            || rowsByIndex.has(row.candidateIndex)) {
+          const error = new Error('R173 decision has a malformed or duplicate root candidate index');
+          error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+          error.bindingField = 'candidateIndex';
+          throw error;
         }
-        rowsByIndex.set(row.candidateIndex,
-        row);
+        rowsByIndex.set(row.candidateIndex, row);
       }
       if (rowsByIndex.size !== rootActions.length || !Array.isArray(result.traces)
           || result.traces.length !== rootActions.length) {
-        throw new TypeError('R173 decision did not produce one complete ordered branch for every root candidate');
+        const error = new Error('R173 decision did not produce one complete ordered branch for every root candidate');
+        error.code = 'R824_ROOT_CANDIDATE_SET_MISMATCH';
+        error.bindingField = 'rankedActions-or-traces';
+        throw error;
       }
       const candidateOutcomes = [];
       const usedTraceIndexes = new Set();
