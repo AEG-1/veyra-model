@@ -3142,6 +3142,8 @@ assert.deepEqual(
   r381RootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
   'R381 Strategic Move must bind the post-owner-start root to the same exact current-viewer candidate set'
 );
+assert.equal(r381RootDecisionPointIdentity.candidateCount, r381PreparedRootCandidates.length);
+assert.equal(r381RootDecisionPointIdentity.candidateSetSha256, runner.hashJson(r381PreparedRootCandidates));
 const r381PlannerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveDecisionPointIdentity({
   state: { combatants: r381RootDecision.rootDecisionState },
   actorId,
@@ -3246,7 +3248,7 @@ const r381EngineEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBin
   worlds: r381Worlds,
   opponentPolicies: [r381ExpensiveCostControl, r381ConservationPolicy],
   legalActionsProvider: r381ResponseLegalActionsProvider,
-  verifiedRootLegalActions: r381RootCandidates,
+  verifiedRootLegalActions: r381PreparedRootCandidates,
   verifiedRootCandidateSetSha256: r381RootDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity: r381ProviderIdentity,
   beliefProviderIdentity,
