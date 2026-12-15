@@ -454,12 +454,13 @@ for (const row of nativeManaShieldCases) {
   assert.equal(actual.procResult.triggered, null);
   assert.equal(actual.procResult.status, 'unknown_probability');
   assert.equal(actual.procResult.recipientId, null);
+  assert.equal(actual.procResult.reason, 'actor_trigger_profile_required_no_sample');
   assert.equal(actual.procResult.applied.status, 'trigger_eligibility_unknown_no_sample');
   assert.equal(actual.actor.shield, 0);
   assert.equal(actual.actor.manaShieldLayer, null);
   assert.ok(actual.result.uncertainty.some(item =>
-    item.includes('actor_trigger_profile_required_no_sample')),
-  'Native must retain the profile-required trigger uncertainty');
+    item.includes('trigger_eligibility_unknown_no_sample')),
+  'Native must retain the typed unresolved trigger status in its decision ledger');
 }
 
 // Native owner-turn finalization must preserve the Engine's positive-residual
