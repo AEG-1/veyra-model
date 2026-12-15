@@ -1072,6 +1072,206 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   assert.equal(sourcePresentBurnSet.hiddenStateSet.complete, false);
 }
 
+{
+  function buildFrostfireProvenanceProbe(probeBaseline, suffix) {
+    return buildHypothesisCompletionSetR267({
+      hypothesisSetId: 'r267-frostfire-provenance-' + suffix,
+      baselineScenario: probeBaseline,
+      hypothesisGroups: [{
+        id: 'frostfire-source-provenance',
+        rationale: 'Frostfire sensitivity hypotheses cannot turn inherited, accessor-backed, unavailable or incomplete source provenance into an explicit absence claim.',
+        evidenceRefs: ['src/strategy/strategic_observable_counterfactual.js#assertFrostfireProvenanceDescriptorsSafe'],
+        options: [
+          {
+            id: 'unpatched-baseline',
+            assumption: 'Retain the current state without a Frostfire patch.',
+            evidenceClass: 'observed_context',
+            patches: []
+          },
+          {
+            id: 'historical-rate-candidate',
+            assumption: 'Explore a conditional historical-rate Frostfire candidate only when source provenance permits it.',
+            evidenceClass: 'simulator_assumption',
+            patches: [{
+              unitId: 'ally-2',
+              path: ['frostfireEffects'],
+              op: 'set',
+              value: [{ remainingDamage: 5, totalDamage: 5, turns: 2, turnsRemaining: 2 }]
+            }]
+          }
+        ]
+      }]
+    });
+  }
+
+  // No source ledger is an allowed synthetic baseline for conditional
+  // sensitivity work. It is not an observed absence claim.
+  const noLedger = buildFrostfireProvenanceProbe(structuredClone(baseline), 'no-source-ledger');
+  assert.equal(noLedger.scenarios.length, 2);
+  assert.equal(noLedger.coverage.rejectedCombinations.length, 0);
+  const explicitAbsent = structuredClone(baseline);
+  Object.defineProperty(explicitAbsent.initialState.find(unit => unit.id === 'ally-2'),
+    'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true,
+      value: { frostfireEffects: 'absent' }
+    });
+  const explicitAbsentSet = buildFrostfireProvenanceProbe(explicitAbsent, 'explicit-own-data-absent');
+  assert.equal(explicitAbsentSet.scenarios.length, 2);
+  assert.equal(explicitAbsentSet.coverage.rejectedCombinations.length, 0);
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return { frostfireEffects: 'absent' }; }
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'own-ledger-accessor'),
+      /cannot inspect accessor-backed or non-enumerable Frostfire sourceFieldStates/);
+    assert.equal(getterCalls, 0, 'own Frostfire sourceFieldStates getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'sourceFieldStates', {
+      configurable: true,
+      get() { getterCalls += 1; return { frostfireEffects: 'absent' }; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'inherited-ledger-accessor'),
+      /cannot trust inherited Frostfire sourceFieldStates provenance/);
+    assert.equal(getterCalls, 0, 'inherited Frostfire sourceFieldStates getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledgerPrototype = Object.create(null);
+    Object.defineProperty(ledgerPrototype, 'frostfireEffects', {
+      configurable: true, enumerable: true, value: 'absent'
+    });
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true,
+      value: Object.create(ledgerPrototype)
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'inherited-ledger-field'),
+      /cannot trust inherited Frostfire provenance for frostfireEffects/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    const ledger = Object.create(null);
+    let getterCalls = 0;
+    Object.defineProperty(ledger, 'frostfireEffects', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return 'absent'; }
+    });
+    Object.defineProperty(target, 'sourceFieldStates', {
+      configurable: true, enumerable: true, writable: true, value: ledger
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'ledger-field-accessor'),
+      /cannot inspect accessor-backed or non-enumerable Frostfire provenance for frostfireEffects/);
+    assert.equal(getterCalls, 0, 'nested Frostfire provenance getter must not execute');
+  }
+
+  for (const [suffix, ledger] of [
+    ['missing-ledger-field', {}],
+    ['unavailable-ledger-field', { frostfireEffects: 'unavailable' }],
+    ['present-ledger-field', { frostfireEffects: 'present' }]
+  ]) {
+    const probe = structuredClone(baseline);
+    Object.defineProperty(probe.initialState.find(unit => unit.id === 'ally-2'),
+      'sourceFieldStates', {
+        configurable: true, enumerable: true, writable: true, value: ledger
+      });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, suffix),
+      /requires own-data absent Frostfire provenance for frostfireEffects|requires explicit absent Frostfire provenance/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    Object.defineProperty(target, 'frostfireEffects', {
+      configurable: true, enumerable: true,
+      get() { getterCalls += 1; return []; }
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'own-state-accessor'),
+      /cannot inspect accessor-backed or non-enumerable Frostfire state/);
+    assert.equal(getterCalls, 0, 'own Frostfire state getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    Object.defineProperty(target, 'frostfireEffects', {
+      configurable: true, enumerable: true, writable: true, value: []
+    });
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'source-present-own-state'),
+      /cannot overwrite source-present Frostfire state/);
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let getterCalls = 0;
+    const prototype = Object.create(Object.getPrototypeOf(target));
+    Object.defineProperty(prototype, 'frostfireEffects', {
+      configurable: true,
+      get() { getterCalls += 1; return []; }
+    });
+    Object.setPrototypeOf(target, prototype);
+    assert.throws(() => buildFrostfireProvenanceProbe(probe, 'inherited-state-accessor'),
+      /cannot trust inherited Frostfire state/);
+    assert.equal(getterCalls, 0, 'inherited Frostfire state getter must not execute');
+  }
+
+  {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    let prototypeLookupCount = 0;
+    let protectedGetCalls = 0;
+    function freshPrototype() {
+      return new Proxy({}, {
+        getPrototypeOf() {
+          prototypeLookupCount += 1;
+          return freshPrototype();
+        }
+      });
+    }
+    const hostileUnit = new Proxy(target, {
+      getPrototypeOf() {
+        prototypeLookupCount += 1;
+        return freshPrototype();
+      },
+      get(object, property, receiver) {
+        if (['frostfireEffects', 'sourceFieldStates'].includes(property)) {
+          protectedGetCalls += 1;
+          throw new Error('Frostfire provenance [[Get]] must not execute');
+        }
+        return Reflect.get(object, property, receiver);
+      }
+    });
+    probe.initialState[probe.initialState.indexOf(target)] = hostileUnit;
+    const before = JSON.stringify(probe);
+    assert.throws(
+      () => buildFrostfireProvenanceProbe(probe, 'unbounded-fresh-prototype-proxy'),
+      /unreadable or unbounded inherited Frostfire provenance for frostfireEffects/
+    );
+    assert.equal(prototypeLookupCount, 65,
+      'Frostfire inherited provenance walk must stop at the 64-prototype bound');
+    assert.equal(protectedGetCalls, 0,
+      'Frostfire provenance rejection must never use property [[Get]]');
+    assert.equal(JSON.stringify(probe), before,
+      'hostile Frostfire prototype inspection must not mutate the caller baseline');
+  }
+}
+
 /* Frostfire rates below are historical sensitivity alternatives only. Current loadout is not authenticated. */
 {
  const profiles = require('../data/unit_frostfire_profiles.json');
