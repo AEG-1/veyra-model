@@ -621,6 +621,26 @@ function normalizeNativeTargetIdentity(value, label, code = 'STRATEGY_TARGET_SPE
   fail(code, label + ' must be a nonempty primitive string or safe-integer numeric identity');
 }
 
+function validateNativeRosterIdentitiesBeforeClone(roster) {
+  for (const [index, unit] of roster.entries()) {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} must be a combatant record before cloning`);
+    }
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
+    } catch (_) {
+      fail('STRATEGY_ROSTER_ID_INVALID', `roster unit ${index} ID descriptor could not be inspected before cloning`);
+    }
+    if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        || descriptor.enumerable !== true || descriptor.value == null) {
+      fail('STRATEGY_ROSTER_ID_INVALID',
+        `roster unit ${index} requires an own enumerable data ID before cloning`);
+    }
+    normalizeNativeTargetIdentity(descriptor.value, `roster unit ${index} ID`, 'STRATEGY_ROSTER_ID_INVALID');
+  }
+}
+
 function readOwnDataTargetRecord(value, label, code) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     fail(code, label + ' must be a plain own-data record');
@@ -1747,6 +1767,10 @@ function createNativeLegalActionProvider({
         ? actionResolversOverride
         : composeCaptureBackedActionResolvers(configuredActionResolvers, actionResolversOverride));
     if (!Array.isArray(rosterInput)) throw new TypeError('roster must be an array');
+    // Reject accessor/object IDs before structuredClone. Cloning an object with
+    // user-defined coercion methods can throw DataCloneError before the catalog
+    // gets a chance to return its typed identity-boundary failure.
+    validateNativeRosterIdentitiesBeforeClone(rosterInput);
     const safeRosterInput = snapshotReviveShieldClockBeforeRosterClone(rosterInput);
     const roster = structuredClone(safeRosterInput);
     const byId = unitMap(roster);
