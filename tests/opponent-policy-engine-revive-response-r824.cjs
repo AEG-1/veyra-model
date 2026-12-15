@@ -506,8 +506,31 @@ for (const cell of evaluation.evaluation.worldCells) {
         index > events.indexOf(reviveEvent)
           && event.actorId === REVIVER_ID
           && ['attack_action', 'native_action'].includes(event.type));
+      const nextReviverTurnTrace = {
+        events: events.map((event, index) => ({
+          index,
+          type: event.type ?? null,
+          actorId: event.actorId ?? null,
+          skill: event.skill ?? null,
+          targetId: event.targetId ?? null,
+          livingBySide: Array.isArray(event.stateAfterSnapshot)
+            ? Object.fromEntries([...new Set(event.stateAfterSnapshot.map(unit => String(unit.side)))].sort()
+              .map(side => [side, event.stateAfterSnapshot
+                .filter(unit => String(unit.side) === side && unit.alive === true && Number(unit.hp) > 0)
+                .map(unit => ({ id: String(unit.id), hp: unit.hp }))]))
+            : null
+        })),
+        terminal: trace.terminal ?? trace.terminalState ?? null,
+        finalAliveBySide: comparison.finalState
+          ? Object.fromEntries([...new Set(comparison.finalState.map(unit => String(unit.side)))].sort()
+            .map(side => [side, comparison.finalState
+              .filter(unit => String(unit.side) === side && unit.alive === true && Number(unit.hp) > 0)
+              .map(unit => ({ id: String(unit.id), hp: unit.hp }))]))
+          : null
+      };
       assert.ok(nextReviverTurn,
-        'the enemy-side Reviver must receive its next natural turn after the frozen cycle wraps');
+        'the enemy-side Reviver must receive its next natural turn after the frozen cycle wraps; trace='
+          + JSON.stringify(nextReviverTurnTrace));
       assert.equal(nextReviverTurn.type, 'attack_action');
       assert.equal(nextReviverTurn.skill, 'Power Slash',
         'R376 must advance from the Revive support slot to its next declared attack slot');
