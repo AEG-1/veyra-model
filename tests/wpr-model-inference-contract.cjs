@@ -1578,6 +1578,31 @@ assert.equal(rawEventTemporalScopeRowsDeliveredToProvider - v110EventScopeRowsBe
 assert.equal(rawEventFeatureRowsDeliveredToProvider - v110EventFeatureRowsBefore, 0,
   'R558 must not deliver raw event-namespaced fields without temporal metadata to the trained feature provider');
 
+const v110ForgedRawEventEligibility = structuredClone(teammateV19BeliefProjection);
+v110ForgedRawEventEligibility.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
+v110ForgedRawEventEligibility.worldObservations[0].features.push({
+  field: 'event_unregistered_damage.amount',
+  value: 42,
+  knownness: 'observed_numeric_positive',
+  evidenceClass: 'observed_context',
+  temporalScope: 'current_decision_state',
+  decisionEligible: true
+});
+const v110RawEventForgedProviderCallsBefore = featureProviderInvocationCount;
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: v110ForgedRawEventEligibility,
+  modelBundles: [
+    { id: 'forged-raw-event-v1.10-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'forged-raw-event-v1.10-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+'raw event feature namespaces cannot be promoted by caller decisionEligible metadata');
+assert.equal(featureProviderInvocationCount, v110RawEventForgedProviderCallsBefore,
+  'the feature provider is not invoked for a caller-forged raw event eligibility claim');
+
 const v110DecisionNotReady = structuredClone(v110PrivateDimensionProjection);
 v110DecisionNotReady.decisionPointReady = false;
 assert.throws(() => inference.evaluateWprBeliefProjection({
