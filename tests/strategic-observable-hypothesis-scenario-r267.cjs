@@ -1959,11 +1959,11 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
   // matrix's state materialization differs from the corresponding rollout.
   const mismatchedStateWprEvaluation = makeStateWprEvaluation();
   mismatchedStateWprEvaluation.worldKnownness = mismatchedStateWprEvaluation.worldKnownness.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: 'f'.repeat(64) } : row);
+    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: '0'.repeat(64) } : row);
   mismatchedStateWprEvaluation.perWorld = mismatchedStateWprEvaluation.perWorld.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: 'f'.repeat(64) } : row);
+    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: '0'.repeat(64) } : row);
   mismatchedStateWprEvaluation.predictions = mismatchedStateWprEvaluation.predictions.map(row =>
-    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: 'f'.repeat(64) } : row);
+    row.worldId === 'r558-world-b' ? { ...row, worldStateSha256: '0'.repeat(64) } : row);
   assert.throws(() => StrategicPolicy.chooseStrategicMove({
     state: rootState,
     actorId: 'r558-actor',
