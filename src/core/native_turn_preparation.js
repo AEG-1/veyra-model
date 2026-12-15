@@ -1415,6 +1415,17 @@ function createNativeTurnLifecycle({
       }
     }
 
+    // The teammate Divine Barrier path changes only its nested owner-turn
+    // clock. Unlike self expiry it must not require aggregate shield writability,
+    // but the exact nested clock destination still has to be writable.
+    if (divineBarrier && divineBarrier.remaining > 0
+        && divineBarrier.recipientOwnerTurnsRemaining > 1) {
+      readOwnData(originalRootValues.get('divineBarrierLayer'),
+        'recipientOwnerTurnsRemaining',
+        'divineBarrierLayer.recipientOwnerTurnsRemaining',
+        { required: true, requireWritable: true });
+    }
+
     // The simulator helpers run only against the detached own-data ledger.
     // No expiry helper may re-read a live layer after a potentially re-entrant
     // descriptor lookup has changed the source state.
