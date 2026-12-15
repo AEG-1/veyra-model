@@ -9,6 +9,8 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
+assert.equal(skillRules.getSkill('Brand of Guilt').riders.applyNextCasterActionMark, 0.25,
+  'the maintained Inquisitor skill catalog must expose the source-owned 1.25 mark rider');
 
 const FIXTURE_EVIDENCE =
   'TEST-ONLY synthetic 1v1 legal-action envelope; not a R550/R514 receipt, not a #489 receipt, and not source legality evidence';
@@ -34,7 +36,7 @@ function combatant({
     shield: 0,
     tokens: 100,
     tokensMax: 100,
-    advancedResourceName: 'Grace',
+    advancedResourceName: className === 'Inquisitor' ? 'Zeal' : 'Oath',
     resource: 0,
     resourceMax: 100,
     armorPenBuff: 0,
@@ -62,7 +64,7 @@ const initialState = [
     className: 'Inquisitor',
     position: 1,
     hp: 100000,
-    attackCore: 12000,
+    attackCore: 600,
     defenseCore: 5
   }),
   combatant({
@@ -70,9 +72,9 @@ const initialState = [
     side: 'enemy',
     className: 'Paladin',
     position: 1,
-    hp: 7000,
+    hp: 100000,
     attackCore: 1,
-    defenseCore: 1
+    defenseCore: 1000
   })
 ];
 
@@ -95,12 +97,12 @@ function createLegalActionsProvider() {
     const actor = roster.find(unit => String(unit.id) === String(actorId));
     if (!actor) throw new Error('R824 Brand of Guilt fixture received an unknown actor');
 
-    // The root action is Brand of Guilt. Once the intervening opponent has
-    // acted, the same Inquisitor receives Slash as its next-applier-action
-    // continuation. The opponent's only supplied attack is also Slash.
-    const skillName = String(actorId) === casterId && context.ply === 0
-      ? 'Brand of Guilt'
-      : 'Slash';
+    // The root action is Brand of Guilt. The Paladin then responds with
+    // Judgment Bash before the Inquisitor's next-caster-action Power Slash.
+    const isCaster = String(actorId) === casterId;
+    const skillName = isCaster
+      ? (context.ply === 0 ? 'Brand of Guilt' : 'Power Slash')
+      : 'Judgment Bash';
     const declaredSkillNames = runner.listCatalogAttackSkills(actor.class);
     const declaredNativeActionNames = runner.listCatalogNativeActionSkills(actor.class);
     assert.ok(declaredSkillNames.includes(skillName),
@@ -264,7 +266,7 @@ assert.ok(attackEvents.length >= 3,
 const rootEvent = attackEvents[0];
 const opponentResponse = attackEvents[1];
 const inquisitorContinuation = attackEvents.find((event, index) =>
-  index > 0 && event.actorId === casterId && event.skill === 'Slash');
+  index > 0 && event.actorId === casterId && event.skill === 'Power Slash');
 
 assert.equal(rootEvent.actorId, casterId);
 assert.equal(rootEvent.skill, 'Brand of Guilt');
@@ -291,7 +293,7 @@ assert.deepEqual(rootTarget.targetMarks, [expectedMark],
   'Brand of Guilt must create its source-owned 1.25 mark on the exact root target');
 
 assert.equal(opponentResponse.actorId, targetId);
-assert.equal(opponentResponse.skill, 'Slash');
+assert.equal(opponentResponse.skill, 'Judgment Bash');
 assert.equal(opponentResponse.targetId, casterId);
 assert.deepEqual(opponentResponse.targetMarkTransitions.consumed, []);
 const responseTargetBefore = opponentResponse.stateBeforeSnapshot.find(unit => String(unit.id) === targetId);
@@ -324,7 +326,7 @@ unmarkedTarget.targetMarks = unmarkedTarget.targetMarks.filter(mark =>
 const unmarkedControl = runner.preflightCatalogAttackAction(unmarkedFollowupState, {
   actionId: 'r824-brand-guilt-unmarked-control',
   actorId: casterId,
-  skill: 'Slash',
+  skill: 'Power Slash',
   kind: 'atk',
   targetId,
   turnBonus: 1
