@@ -1324,6 +1324,27 @@ assert.equal(directlyConsumedBoundPage.multiWorldPlanner.completedCellCount, 2,
 assert.equal(directlyConsumedBoundPage.multiWorldPlanner.recommendation.qualification,
   'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation');
 
+// A raw producer result cannot bypass its sidecar, and the nested producer
+// result retains its exact {evaluation, diagnostics} contract.
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: pageOneEnvelope.output
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
+'a raw producer result whose candidate digest differs from the planner identity is not consumable without its sidecar');
+const extraOutputKeyEnvelope = structuredClone(pageOneEnvelope);
+extraOutputKeyEnvelope.output.unboundConsumerMetadata = { accepted: true };
+assert.throws(() => StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: extraOutputKeyEnvelope
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+'the consumer rejects unbound keys added beside the exact producer evaluation and diagnostics');
+
 // Tampering with a sidecar receipt or reordering the caller's candidate set
 // must fail before candidate utilities are ranked.
 const tamperedBindingEnvelope = structuredClone(pageOneEnvelope);
