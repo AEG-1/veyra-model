@@ -91,6 +91,20 @@ function battlePayload(overrides = {}) {
   };
 }
 
+function r244ResponseIdentityFor(payload) {
+  try {
+    const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+      pageUserId: 'u-1',
+      myBattleSide: 'ally'
+    });
+    return gameClientState.readNormalizedR244SourceResponseIdentity(normalized);
+  } catch (_error) {
+    // The provider under test should surface the more specific malformed
+    // descriptor error before reaching the exact-response identity guard.
+    return null;
+  }
+}
+
 function identityError(fn, code) {
   assert.throws(fn, error => error && error.code === code);
 }
@@ -440,13 +454,18 @@ async function main() {
   // The R244 inventory receipt is scoped to the state GET and actor binding.
   // It must never claim that the later action POST was submitted or accepted.
   const runtimeSkillInventoryProvider = gameClientState.createGameClientRuntimeSkillInventoryProvider();
+  const inventoryPayload = battlePayload();
+  const inventoryBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: inventoryPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
   const runtimeSkillInventory = runtimeSkillInventoryProvider({
-    actorId: bridged.actorId,
+    actorId: inventoryBridge.actorId,
     context: {
-      gameClientState: battlePayload(),
-      gameClientActorId: bridged.actorId,
+      ...inventoryBridge.context,
+      gameClientState: inventoryPayload,
+      gameClientActorId: inventoryBridge.actorId,
       gameClientActorUserId: 'u-1',
-      gameClientActorBattleKey: bridged.actorBattleKey,
+      gameClientActorBattleKey: inventoryBridge.actorBattleKey,
       gameClientBattleSide: 'ally',
       gameClientPageUserId: 'u-1'
     }
@@ -462,9 +481,188 @@ async function main() {
     /response confirms request acceptance|accepted action/i,
     'a state/inventory read cannot claim a later action POST was accepted');
 
-  // Source capture records me.skills[].id as a string. Missing or malformed
-  // identities must fail before R244 can report a complete runtime inventory;
-  // do not synthesize the string "0" as a placeholder skill identity.
+  // The Native inventory now retains the exact R244-owned descriptor snapshot,
+  // including response watermark, actor/side, source-field knownness and a
+  // digest of the sanitized descriptor projection. It is evidence of the
+  // state GET only, not server action legality or request acceptance.
+  const inventoryObservation = runtimeSkillInventory.sourceObservation;
+  assert.ok(inventoryObservation, 'the current-viewer reader must return its normalizer-owned descriptor capability');
+  assert.equal(inventoryObservation.schemaVersion, '1.0.0');
+  assert.equal(inventoryObservation.source, 'r244_normalized_me_skills');
+  assert.equal(inventoryObservation.sourceEndpoint, 'pvp_battle_state.php');
+  assert.equal(inventoryObservation.sourcePath, 'me.skills');
+  assert.equal(inventoryObservation.temporalScope, 'current_same_response_actor_inventory');
+  assert.equal(inventoryObservation.bindingStatus, 'r244_current_page_account_living_turn_owner');
+  assert.equal(inventoryObservation.matchId, 7001);
+  assert.equal(inventoryObservation.turnNo, 4);
+  assert.equal(inventoryObservation.lastLogId, 12);
+  assert.equal(inventoryObservation.actorUnitKey, 'ally:1');
+  assert.equal(inventoryObservation.actorSide, 'ally');
+  assert.equal(inventoryObservation.sourceFieldState, 'nonempty_array');
+  assert.match(inventoryObservation.inventoryRevision, /^[0-9a-f]{64}$/);
+  assert.equal(Object.isFrozen(inventoryObservation), true);
+  assert.equal(Object.isFrozen(inventoryObservation.skills), true);
+  assert.equal(Object.isFrozen(inventoryObservation.skills[0]), true);
+  assert.deepEqual(inventoryObservation.skills.map(skill => skill.name), runtimeSkillInventory.skillNames);
+  assert.equal(inventoryObservation.skills[0].index, 0);
+  assert.equal(inventoryObservation.skills[0].id, 'live-skill-0');
+  assert.equal(inventoryObservation.skills[0].targetType, 'enemy');
+  assert.equal(inventoryObservation.skills[0].tokenCost, 0);
+  assert.equal(inventoryObservation.skills[0].tokenCostFallbackApplied, false);
+  assert.equal(inventoryObservation.skills[0].resourceCost, 0);
+  assert.equal(inventoryObservation.skills[0].resourceCostFallbackApplied, false);
+  assert.equal(inventoryObservation.skills[0].sourceFieldsPresent.id, true);
+  assert.equal(inventoryObservation.skills[0].sourceFieldsPresent.target, true);
+  const inventoryObservationSnapshot = structuredClone(inventoryObservation);
+  inventoryPayload.me.skills[0].target = 'self';
+  inventoryPayload.me.skills[0].cost = 99;
+  inventoryPayload.me.skills[0].name = 'Mutated After Normalization';
+  assert.deepEqual(inventoryObservation, inventoryObservationSnapshot,
+    'later raw payload mutation cannot rewrite the normalizer-owned Native inventory observation');
+
+  const emptyInventoryPayload = battlePayload();
+  emptyInventoryPayload.me.skills = [];
+  const emptyInventoryBridge = gameClientState.buildGameClientNativeEngineInput({
+    payload: emptyInventoryPayload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const emptyRuntimeInventory = runtimeSkillInventoryProvider({
+    actorId: emptyInventoryBridge.actorId,
+    context: {
+      ...emptyInventoryBridge.context,
+      gameClientState: emptyInventoryPayload,
+      gameClientActorId: emptyInventoryBridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientActorBattleKey: emptyInventoryBridge.actorBattleKey,
+      gameClientBattleSide: 'ally',
+      gameClientPageUserId: 'u-1'
+    }
+  });
+  assert.equal(emptyRuntimeInventory.complete, true,
+    'an explicitly empty me.skills array is a complete empty source observation');
+  assert.deepEqual(emptyRuntimeInventory.skillNames, []);
+  assert.equal(emptyRuntimeInventory.sourceObservation.sourceFieldState, 'empty_array');
+  assert.deepEqual(emptyRuntimeInventory.sourceObservation.skills, []);
+
+  // The generic Native catalog consumes a synchronous inventory-reader result
+  // as untrusted input. Every level must be captured as own data before a
+  // schema/property read can execute caller getters.
+  function assertInventoryReaderBoundaryRejects(readerResult, expectedCode, label) {
+    const provider = NativeActionCatalog.createNativeLegalActionProvider({
+      availabilityProvider() {
+        throw new Error('availability must not run before inventory validation');
+      },
+      actionEnvelopeProvider() {
+        throw new Error('action envelope must not run before inventory validation');
+      },
+      requireRuntimeSkillInventory: true,
+      runtimeSkillInventoryProvider: () => readerResult,
+      runtimeSkillInventoryProviderId: 'test-r244-inventory-reader-boundary',
+      runtimeSkillInventoryProviderConfigHash: 'a'.repeat(64)
+    });
+    assert.throws(() => provider(inventoryBridge.roster, inventoryBridge.actorId, {}),
+      error => error && error.code === expectedCode,
+      label + ': malformed reader input must fail before legal-action construction');
+  }
+
+  {
+    let getterCalls = 0;
+    const readerResult = { evidence: 'synthetic source label', skillNames: [] };
+    Object.defineProperty(readerResult, 'complete', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return true; }
+    });
+    assertInventoryReaderBoundaryRejects(
+      readerResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+      'reader result own complete getter');
+    assert.equal(getterCalls, 0, 'reader result getter must never execute');
+  }
+
+  {
+    let getterCalls = 0;
+    const skillNames = [];
+    Object.defineProperty(skillNames, '0', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return 'Slash'; }
+    });
+    skillNames.length = 1;
+    assertInventoryReaderBoundaryRejects({
+      complete: true,
+      evidence: 'synthetic source label',
+      skillNames
+    }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+    'reader skillNames array accessor');
+    assert.equal(getterCalls, 0, 'skillNames array getter must never execute');
+  }
+
+  {
+    let getterCalls = 0;
+    const sourceObservation = {
+      schemaVersion: '1.0.0',
+      skills: [{ name: 'Slash' }]
+    };
+    Object.defineProperty(sourceObservation.skills[0], 'id', {
+      enumerable: true,
+      configurable: true,
+      get() { getterCalls += 1; return 'forged-id'; }
+    });
+    assertInventoryReaderBoundaryRejects({
+      complete: true,
+      evidence: 'synthetic source label',
+      skillNames: ['Slash'],
+      sourceObservation
+    }, 'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_ACCESSOR_INVALID',
+    'nested R244 skill descriptor accessor');
+    assert.equal(getterCalls, 0, 'nested descriptor getter must never execute');
+  }
+
+  {
+    let getTrapCalls = 0;
+    const readerResult = new Proxy({
+      complete: true,
+      evidence: 'synthetic source label',
+      skillNames: []
+    }, {
+      get() {
+        getTrapCalls += 1;
+        throw new Error('reader result get trap must never execute');
+      }
+    });
+    assertInventoryReaderBoundaryRejects(
+      readerResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_SOURCE_PROXY_UNSUPPORTED',
+      'Proxy-backed reader result');
+    assert.equal(getTrapCalls, 0, 'reader result get trap must never execute');
+  }
+
+  {
+    const asyncReaderResult = Promise.resolve({
+      complete: true, evidence: 'synthetic source label', skillNames: []
+    });
+    assertInventoryReaderBoundaryRejects(
+      asyncReaderResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+      'Promise-returning reader');
+  }
+  {
+    let getterCalls = 0;
+    const asyncReaderResult = {
+      complete: true, evidence: 'synthetic source label', skillNames: [],
+      then(resolve) { resolve({ complete: true }); }
+    };
+    assertInventoryReaderBoundaryRejects(
+      asyncReaderResult,
+      'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_ASYNC_UNSUPPORTED',
+      'own-data thenable reader');
+    assert.equal(getterCalls, 0,
+      'own-data thenable classification must not need to invoke its then method');
+  }
+
+  // R244 normalization must reject a missing or malformed me.skills[].id before
+  // it can issue the immutable pre-callback inventory capability. The downstream
+  // inventory provider must not reread raw page state to recover from that failure.
   for (const [label, mutateId] of [
     ['missing', descriptor => { delete descriptor.id; }],
     ['inherited-only', descriptor => {
@@ -494,14 +692,15 @@ async function main() {
       actorId: bridged.actorId,
       context: {
         gameClientState: malformedPayload,
+        gameClientSourceResponseIdentity: r244ResponseIdentityFor(malformedPayload),
         gameClientActorId: bridged.actorId,
         gameClientActorUserId: 'u-1',
         gameClientActorBattleKey: bridged.actorBattleKey,
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_ID_INVALID',
-    `${label}: malformed source identity must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: raw response without a normalizer-issued pre-callback inventory capability must not be admitted`);
   }
 
   const hasSanitizedDescriptorError = (error, expectedCode, field) => {
@@ -570,8 +769,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), assertFixedInheritedError,
-    `${field}: inherited getter must not run during runtime inventory rejection`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: downstream inventory provider must reject before rereading inherited source fields`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory rejection must not evaluate inherited getters`);
   }
@@ -623,8 +822,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), assertFixedAccessorError,
-    `${field}: own accessor must fail without getter execution during runtime inventory construction`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: downstream inventory provider must reject without a pre-callback capability`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory validation must not invoke the own accessor`);
   }
@@ -671,8 +870,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
-    `${field}: inherited data must not create a complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must not reread raw state without its issued capability`);
   }
 
   for (const field of ['cost', 'resource_cost', 'requires_full_resource', 'advanced_skill_id']) {
@@ -709,8 +908,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
-    `${field}: inherited getter must be rejected before runtime inventory construction`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must not reread inherited source fields without its issued capability`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory construction must not invoke inherited getters`);
   }
@@ -746,8 +945,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSafeSkillFieldSourceError(error, field, true, 'accessor'),
-    `${field}: own accessor must be rejected during runtime inventory construction`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must reject before rereading an accessor-backed source field`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory construction must not execute own descriptor getters`);
   }
@@ -822,8 +1021,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => error && error.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
-    `${field}: R422 metadata accessor must not be admitted by the runtime inventory provider`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must not inspect raw metadata without the issued capability`);
     assert.equal(metadataGetterCalls, 0,
       `${field}: runtime inventory validation must never execute metadata accessors`);
   }
@@ -867,8 +1066,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_NAME_INVALID', 'name'),
-    `${label}: malformed skill name must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: malformed raw state cannot create a runtime inventory without its issued capability`);
   }
 
   for (const [label, mutateTarget] of [
@@ -903,8 +1102,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
-    `${label}: populated non-string target must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: target source cannot be reread downstream without its issued capability`);
   }
 
   // An inherited target is not a documented absence fallback. Prototype
@@ -936,8 +1135,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
-    `${label}: inherited target must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: inherited target must not be reread downstream without its issued capability`);
   }
 
   for (const [label, mutateTarget] of [
@@ -1983,47 +2182,45 @@ async function main() {
   assert.equal(normalizedMismatchedMe.decision.canSubmitServerRequest, false);
   assert.equal(normalizedMismatchedMe.decision.requestBlockReason, 'account_identity_mismatch');
   assert.match(normalizedMismatchedMe.decision.requestBlockMessage, /does not match the page account/);
-  // R244 must preserve identity types at both edges of the same-response
-  // viewer binding. The existing string/string fixture above is the textual
-  // positive control; verify the JSON-number pair and mixed-type rejection.
-  const normalizedNumericIdentityPayload = battlePayload();
-  normalizedNumericIdentityPayload.me.user_id = 4401;
-  normalizedNumericIdentityPayload.turn.user_id = 4401;
-  normalizedNumericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
-  const normalizeNumericIdentityState = payload =>
-    gameClientState.normalizeGameClientBattleState(payload, { ...actorOptions, pageUserId: 4401 });
-  const normalizedNumericIdentity = normalizeNumericIdentityState(normalizedNumericIdentityPayload);
-  assert.equal(normalizedNumericIdentity.decision.meUserIdMatchesPageUserId, true);
-  assert.equal(normalizedNumericIdentity.decision.isViewerTurn, true);
-  assert.equal(normalizedNumericIdentity.decision.canSubmitServerRequest, true);
+  {
+    // Both text-identical mixed-type directions are rejected, while numeric
+    // and string same-type positive controls remain valid.
+    const r244NumericIdentityPayload = battlePayload();
+    r244NumericIdentityPayload.me.user_id = 4401;
+    r244NumericIdentityPayload.turn.user_id = 4401;
+    r244NumericIdentityPayload.teams.ally.players_by_num['1'].user_id = 4401;
+    const r244NormalizeNumeric = payload =>
+      gameClientState.normalizeGameClientBattleState(payload, { ...actorOptions, pageUserId: 4401 });
+    const r244NumericIdentity = r244NormalizeNumeric(r244NumericIdentityPayload);
+    assert.equal(r244NumericIdentity.decision.meUserIdMatchesPageUserId, true);
+    assert.equal(r244NumericIdentity.decision.isViewerTurn, true);
+    assert.equal(r244NumericIdentity.decision.canSubmitServerRequest, true);
 
-  const mixedTypeMeIdentityPayload = structuredClone(normalizedNumericIdentityPayload);
-  mixedTypeMeIdentityPayload.me.user_id = '4401';
-  const normalizedMixedTypeMeIdentity = normalizeNumericIdentityState(mixedTypeMeIdentityPayload);
-  assert.equal(normalizedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true,
-    'the numeric turn owner still exactly matches the numeric page identity');
-  assert.equal(normalizedMixedTypeMeIdentity.me.userId, '4401',
-    'the normalized string ID remains available for non-authoritative metadata');
-  assert.equal(normalizedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
-    'a text-identical string me.user_id must not bind to a numeric page identity');
-  assert.equal(normalizedMixedTypeMeIdentity.decision.isViewerTurn, false);
-  assert.equal(normalizedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
-  assert.equal(normalizedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
-  const reversedMixedTypeMeIdentityPayload = battlePayload();
-  reversedMixedTypeMeIdentityPayload.me.user_id = 4401;
-  reversedMixedTypeMeIdentityPayload.turn.user_id = '4401';
-  reversedMixedTypeMeIdentityPayload.teams.ally.players_by_num['1'].user_id = '4401';
-  const normalizedReversedMixedTypeMeIdentity =
-    gameClientState.normalizeGameClientBattleState(reversedMixedTypeMeIdentityPayload,
-      { ...actorOptions, pageUserId: '4401' });
-  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.userIdStrictlyMatches, true);
-  assert.equal(normalizedReversedMixedTypeMeIdentity.me.userId, '4401',
-    'numeric source IDs continue to normalize for display/metadata');
-  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.meUserIdMatchesPageUserId, false,
-    'the inverse number/string mismatch is rejected by the raw identity binding');
-  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.isViewerTurn, false);
-  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.canSubmitServerRequest, false);
-  assert.equal(normalizedReversedMixedTypeMeIdentity.decision.requestBlockReason, 'account_identity_mismatch');
+    const r244StringMeNumericPagePayload = structuredClone(r244NumericIdentityPayload);
+    r244StringMeNumericPagePayload.me.user_id = '4401';
+    const r244StringMeNumericPage = r244NormalizeNumeric(r244StringMeNumericPagePayload);
+    assert.equal(r244StringMeNumericPage.decision.userIdStrictlyMatches, true);
+    assert.equal(r244StringMeNumericPage.me.userId, '4401');
+    assert.equal(r244StringMeNumericPage.decision.meUserIdMatchesPageUserId, false);
+    assert.equal(r244StringMeNumericPage.decision.isViewerTurn, false);
+    assert.equal(r244StringMeNumericPage.decision.canSubmitServerRequest, false);
+    assert.equal(r244StringMeNumericPage.decision.requestBlockReason, 'account_identity_mismatch');
+
+    const r244NumberMeStringPagePayload = battlePayload();
+    r244NumberMeStringPagePayload.me.user_id = 4401;
+    r244NumberMeStringPagePayload.turn.user_id = '4401';
+    r244NumberMeStringPagePayload.teams.ally.players_by_num['1'].user_id = '4401';
+    const r244NumberMeStringPage = gameClientState.normalizeGameClientBattleState(
+      r244NumberMeStringPagePayload, { ...actorOptions, pageUserId: '4401' }
+    );
+    assert.equal(r244NumberMeStringPage.decision.userIdStrictlyMatches, true);
+    assert.equal(r244NumberMeStringPage.me.userId, '4401');
+    assert.equal(r244NumberMeStringPage.decision.meUserIdMatchesPageUserId, false);
+    assert.equal(r244NumberMeStringPage.decision.isViewerTurn, false);
+    assert.equal(r244NumberMeStringPage.decision.canSubmitServerRequest, false);
+    assert.equal(r244NumberMeStringPage.decision.requestBlockReason, 'account_identity_mismatch');
+  }
+
   for (const [parent, field] of [
     ['match', 'ended'], ['me', 'in_match'], ['me', 'alive']
   ]) {
@@ -2936,18 +3133,16 @@ async function main() {
             ...observedProviderContext,
             gameClientState: malformedState
           };
-          assert.throws(() => R420.resolveCurrentViewerSkillDescriptorBinding(
-            malformedContext,
-            observedProviderContext.gameClientActorId,
-            'Slash'
-          ), error => {
-            assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
-            assert.equal(error.path, `me.skills[0].${field}`);
-            assert.equal(error.present, expectedPresent);
-            assert.equal(error.valueType, expectedType);
-            assert.equal(error.message.includes('private'), false);
-            return true;
-          }, `R420 resolve binding rejects ${kind} ${field} before reading it`);
+          let resolvedSnapshotDescriptor;
+          assert.doesNotThrow(() => {
+            resolvedSnapshotDescriptor = R420.resolveCurrentViewerSkillDescriptorBinding(
+              malformedContext,
+              observedProviderContext.gameClientActorId,
+              'Slash'
+            );
+          }, `R420 resolver must ignore a callback-replaced raw graph and use the immutable pre-callback sidecar (${kind} ${field})`);
+          assert.equal(resolvedSnapshotDescriptor.descriptor.name, 'Slash',
+            'the resolved descriptor remains the one captured before callback mutation');
         }
         assert.equal(getterCalls, 0,
           `R420 ${entryPoint} must never invoke the ${kind} ${field} getter`);
@@ -3029,28 +3224,7 @@ async function main() {
   assert.deepEqual(Object.keys(mismappedTargetError), ['code'],
     'the integrity error exposes only its fixed symbolic code as enumerable data');
 
-  const duplicateRosterKeyTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
-    normalizeGameClientBattleState(payload, options) {
-      const normalized = structuredClone(gameClientState.normalizeGameClientBattleState(payload, options));
-      normalized.teams.enemy[0].key = normalized.teams.ally[0].key;
-      return normalized;
-    },
-    readNormalizedSourceFieldState: gameClientState.readNormalizedR244SourceFieldState,
-    resolveCurrentViewerSkillDescriptorBinding: R420.resolveCurrentViewerSkillDescriptorBinding
-  });
-  let duplicateRosterKeyError;
-  assert.throws(() => duplicateRosterKeyTargetProvider({
-    roster: bridged.roster,
-    actor: bridgedActor,
-    skill: { name: 'Slash', kind: 'atk' },
-    context: targetContext
-  }), error => {
-    duplicateRosterKeyError = error;
-    return error && error.code === 'R423_TARGET_CLIENT_ROSTER_DUPLICATE';
-  }, 'duplicate same-response roster keys fail closed');
-  assert.equal(duplicateRosterKeyError.message, 'R423 source roster contains duplicate keys');
-  assert.deepEqual(Object.keys(duplicateRosterKeyError), ['code'],
-    'duplicate-key diagnostics expose only their fixed symbolic code');
+
 
 
   // Unknown source HP is neither a numeric zero nor an ordinary exclusion.
@@ -3061,7 +3235,8 @@ async function main() {
     allyExtraHpState = null, allyExtraHp = 100, allyExtraAlive = true, allyExtraAliveSourceState = null,
     allyExtraReviveAmountState = 'absent', allyExtraReviveTurnsState = 'absent',
     actorHpState = 'number_positive', actorHp = 100, actorAliveSourceState = 'boolean_true',
-    skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride
+    skillKind = 'atk', skillName: requestedSkillName = null, targetTypeOverride,
+    duplicateRosterKeys = false
   } = {}) {
     const normalizedSourceStates = new WeakMap();
     const sourceUnit = (id, side, key, hpState, hp, alive = true, aliveSourceState = null) => {
@@ -3108,8 +3283,8 @@ async function main() {
       ));
     }
     rows.push(sourceUnit(
-      'native-enemy', 'enemy', 'enemy:1', enemyHpState, enemyHp,
-      enemyAlive, enemyAliveSourceState
+      'native-enemy', 'enemy', duplicateRosterKeys ? 'ally:1' : 'enemy:1',
+      enemyHpState, enemyHp, enemyAlive, enemyAliveSourceState
     ));
     const roster = rows.map(row => row.native);
     const teams = {
@@ -3117,8 +3292,42 @@ async function main() {
       enemy: rows.filter(row => row.live.side === 'enemy').map(row => row.live)
     };
     const nativeIdToBattleKey = Object.fromEntries(rows.map(row => [row.native.id, row.live.key]));
+    const normalizedSnapshot = {
+      decision: { canSubmitServerRequest: true },
+      match: { matchId: 7001, turnNo: 4 },
+      stream: { lastLogId: 12 },
+      me: {
+        userId: 'u-1',
+        alive: true,
+        skills: [{ id: 'live-skill-0', name: skill.name, targetType }]
+      },
+      turn: { key: 'ally:1', side: 'ally' },
+      teams
+    };
+    const sourceResponseIdentity = Object.freeze({ fixture: true });
+    const inventoryObservation = Object.freeze({ fixture: true });
+    const currentViewerBinding = Object.freeze({
+      source: 'r244_same_response_turn_binding',
+      currentViewerTurnVerified: true,
+      matchId: 7001,
+      turnNo: 4,
+      lastLogId: 12,
+      unitKey: 'ally:1',
+      side: 'ally'
+    });
+    const stateCapability = Object.freeze({
+      sourceResponseIdentity,
+      currentViewerBinding
+    });
+    const inventoryCapability = Object.freeze({
+      sourceResponseIdentity,
+      currentViewerBinding
+    });
     const context = {
       gameClientState: { fixture: 'same-response-roster' },
+      gameClientSourceResponseIdentity: sourceResponseIdentity,
+      gameClientSkillInventoryObservation: inventoryObservation,
+      gameClientNormalizedStateSnapshot: normalizedSnapshot,
       gameClientBattleSide: 'ally',
       gameClientPageUserId: 'u-1',
       gameClientActorId: 'native-ally',
@@ -3127,16 +3336,11 @@ async function main() {
       runtimeProviderCallbackBinding: { callbackKind: 'targetProvider' }
     };
     const provider = R423.createCurrentViewerR244TargetProviderR423({
-      normalizeGameClientBattleState() {
-        return {
-          decision: { canSubmitServerRequest: true },
-          me: {
-            alive: true,
-            skills: [{ id: 'live-skill-0', name: skill.name, targetType }]
-          },
-          turn: { key: 'ally:1' },
-          teams
-        };
+      readNormalizedStateSnapshotCapability(snapshot) {
+        return snapshot === normalizedSnapshot ? stateCapability : null;
+      },
+      readNormalizedSkillInventoryCapability(observation) {
+        return observation === inventoryObservation ? inventoryCapability : null;
       },
       readNormalizedSourceFieldState(unit, field) {
         const states = normalizedSourceStates.get(unit);
@@ -3153,8 +3357,17 @@ async function main() {
       skill,
       context
     });
-    return { result, roster };
+    return { result, roster, resolve: () => provider({ roster, actor: roster[0], skill, context }) };
   }
+
+  let duplicateRosterKeyError;
+  assert.throws(() => makeTargetDomainFixture({ duplicateRosterKeys: true }), error => {
+    duplicateRosterKeyError = error;
+    return error && error.code === 'R423_TARGET_CLIENT_ROSTER_DUPLICATE';
+  }, 'duplicate same-response roster keys fail closed from the immutable normalized snapshot');
+  assert.equal(duplicateRosterKeyError.message, 'R423 source roster contains duplicate keys');
+  assert.deepEqual(Object.keys(duplicateRosterKeyError), ['code'],
+    'duplicate-key diagnostics expose only their fixed symbolic code');
 
   // Unsupported current-viewer families must remain explicit unresolved
   // evidence, not complete-but-empty candidate sets. These descriptors are
@@ -5207,22 +5420,23 @@ async function main() {
     skills: currentGetHealState.me.skills
   });
   const currentViewerLegalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+  const currentGetHealProviderContext = {
+    ...currentGetHealBridge.context,
+    gameClientState: currentGetHealPayload,
+    gameClientBattleSide: 'ally',
+    gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
+    gameClientActorId: currentGetHealBridge.actorId,
+    gameClientActorUserId: 'u-1',
+    gameClientPageUserId: 'u-1',
+    gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
+    gameClientIsSoloBattle: true,
+    rootConstruction: currentGetHealRoot,
+    currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
+  };
   const currentViewerLegalActions = currentViewerLegalProvider(
     currentGetHealBridge.roster,
     currentGetHealBridge.actorId,
-    {
-      ...currentGetHealBridge.context,
-      gameClientState: currentGetHealPayload,
-      gameClientBattleSide: 'ally',
-      gameClientActorBattleKey: currentGetHealBridge.actorBattleKey,
-      gameClientActorId: currentGetHealBridge.actorId,
-      gameClientActorUserId: 'u-1',
-      gameClientPageUserId: 'u-1',
-      gameClientNativeIdToBattleKey: currentGetHealBridge.nativeIdToBattleKey,
-      gameClientIsSoloBattle: true,
-      rootConstruction: currentGetHealRoot,
-      currentViewerSkillDescriptorBinding: currentGetHealDescriptorBinding
-    }
+    currentGetHealProviderContext
   );
   assert.deepEqual(currentViewerLegalActions, [],
     'the full R553 current-viewer provider must not emit a Heal action without an event-time pre-Poison multiplier');
@@ -5242,6 +5456,64 @@ async function main() {
   assert.equal(currentViewerHealDisposition?.envelopeRejections?.[0]?.targetId,
     currentGetHealActor.id,
     'the unresolved native envelope remains bound to the same current-viewer self-target candidate');
+ 
+  const currentNativeInventory = currentViewerLegalActions._nativeDecisionMetadata.runtimeInventory;
+  assert.equal(currentNativeInventory.mode, 'decision_bound_runtime_inventory');
+  assert.equal(currentNativeInventory.sourceObservation.matchId, currentGetHealRoot.matchId);
+  assert.equal(currentNativeInventory.sourceObservation.turnNo, currentGetHealRoot.turnNo);
+  assert.equal(currentNativeInventory.sourceObservation.lastLogId, currentGetHealRoot.lastLogId);
+  assert.equal(currentNativeInventory.sourceObservation.actorUnitKey, currentGetHealRoot.actorBattleKey);
+  assert.equal(currentNativeInventory.sourceObservation.actorSide, currentGetHealRoot.viewerSide);
+  assert.equal(currentNativeInventory.sourceObservation.inventoryRevision,
+    currentNativeInventory.evidence.sourceObservation.inventoryRevision,
+    'Native disposition metadata and source evidence must retain one exact inventory revision');
+
+  // Reusing all public cursor labels is not sufficient to pair a roster with
+  // another poll's private inventory. The opaque R244 identity token must
+  // match the exact raw response object that produced the Native roster.
+  const foreignSameWatermarkPayload = structuredClone(currentGetHealPayload);
+  foreignSameWatermarkPayload.me.skills[0].cost += 1;
+  assert.equal(foreignSameWatermarkPayload.match.match_id, currentGetHealPayload.match.match_id);
+  assert.equal(foreignSameWatermarkPayload.match.turn_no, currentGetHealPayload.match.turn_no);
+  assert.equal(foreignSameWatermarkPayload.last_log_id, currentGetHealPayload.last_log_id);
+  assert.equal(foreignSameWatermarkPayload.turn.key, currentGetHealPayload.turn.key);
+  assert.throws(() => currentViewerLegalProvider(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    {
+      ...currentGetHealProviderContext,
+      gameClientState: foreignSameWatermarkPayload
+    }
+  ), error => error?.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+  'separate source polls with equal cursor/actor labels must fail the exact response identity check');
+
+  assert.throws(() => currentViewerLegalProvider(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    {
+      ...currentGetHealProviderContext,
+      rootConstruction: {
+        ...currentGetHealRoot,
+        lastLogId: currentGetHealRoot.lastLogId + 1
+      }
+    }
+  ), error => error?.code === 'STRATEGY_R244_SKILL_INVENTORY_RESPONSE_BINDING_MISMATCH'
+    && error.mismatchedFields.includes('lastLogId'),
+  'a stale source inventory watermark must not bind to a newer Native decision root');
+
+  const currentViewerHealValueObservation = currentViewerLegalProvider.forValueObservation(
+    currentGetHealBridge.roster,
+    currentGetHealBridge.actorId,
+    'ally',
+    currentGetHealProviderContext,
+    currentGetHealState.me.skills
+  );
+  assert.equal(currentViewerHealValueObservation.evidence.runtimeSkillInventoryObservation.inventoryRevision,
+    currentNativeInventory.sourceObservation.inventoryRevision,
+    'the public value-observation evidence must retain the exact Native R244 source inventory revision');
+  assert.equal(currentViewerHealValueObservation.complete, false,
+    'source descriptor provenance must not bypass the separate unresolved Heal action-envelope outcome');
+
 
   // Exercise the maintained one-turn runner through the complete current-viewer
   // stack on a synthetic 5v5 state. This proves implementation wiring and
@@ -5981,7 +6253,7 @@ async function main() {
   // R442 (through R443/R445) supplies the exact Revive token/expiry envelope;
   // R553 validates the full candidate; R245 only builds a request object below.
   // No transport is created and no POST is sent.
-  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null) {
+  function currentGetReviveCase(deadTargetOverrides = {}, deadTargetSlots = [2], mutatePayload = null, providerOptions = {}) {
     const deadTargetSlotSet = new Set(deadTargetSlots);
     const payload = battlePayload();
     const allies = {};
@@ -6067,7 +6339,7 @@ async function main() {
       pageUserIdType: state.decision.pageUserIdType,
       skills: state.me.skills
     });
-    const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider();
+    const provider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider(providerOptions);
     const providerContext = {
       ...bridge.context,
       gameClientState: parsedPayload,
@@ -6093,6 +6365,79 @@ async function main() {
       deadTargetNativeId: deadTargetNativeIds[0],
       deadTargetNativeIds
     };
+  }
+
+  // R509 class-kit reconciliation: most skill-book class memberships remain
+  // reference-only. A known skill in the exact current-viewer R244 inventory
+  // is evaluated through the maintained Native gates even when the reference
+  // kit omits it; an inventory skill without a canonical Native definition is
+  // retained as unresolved and prevents a complete action-set projection.
+  {
+    const fixture = currentGetReviveCase(
+      { reviveShieldAmount: 0, reviveShieldTurns: 0 },
+      [2],
+      payload => {
+        payload.me.skills.push({
+          id: 'live-ironclad-cleric-loadout',
+          name: 'Ironclad Strike',
+          type: 'atk',
+          target: 'enemy',
+          cost: 6,
+          resource_cost: 0,
+          requires_full_resource: 0
+        });
+        payload.me.skills.push({
+          id: 'live-uncatalogued-cleric-loadout',
+          name: 'Uncatalogued Study Skill',
+          type: 'atk',
+          target: 'enemy',
+          cost: 0,
+          resource_cost: 0,
+          requires_full_resource: 0
+        });
+      },
+      { unresolvedAvailabilityPolicy: 'exclude_skill' }
+    );
+    const nativeMeta = fixture.legalActions._nativeDecisionMetadata;
+    assert.deepEqual(nativeMeta.runtimeInventory.skillNames, [
+      'Revive', 'Ironclad Strike', 'Uncatalogued Study Skill'
+    ]);
+    assert.deepEqual(nativeMeta.runtimeInventory.outsideClassKitSkillNames, [
+      'Ironclad Strike', 'Uncatalogued Study Skill'
+    ]);
+    assert.equal(nativeMeta.runtimeInventory.sourceObservation.actorUnitKey, 'ally:1');
+    assert.deepEqual(nativeMeta.runtimeInventory.sourceObservation.skills.map(row => row.name), [
+      'Revive', 'Ironclad Strike', 'Uncatalogued Study Skill'
+    ]);
+    assert.equal(nativeMeta.runtimeInventory.sourceObservation.skills
+      .find(row => row.name === 'Ironclad Strike').targetType, 'enemy');
+    const observedIronclad = nativeMeta.skillDispositionReport.find(row => row.skillName === 'Ironclad Strike');
+    assert.ok(observedIronclad, 'known observed skills outside the reference kit receive a Native disposition');
+    assert.notEqual(observedIronclad.reasonCode, 'not_in_runtime_skill_inventory',
+      'the exact observed skill must not be misreported as absent from the actor inventory');
+    const uncatalogued = nativeMeta.skillDispositionReport.find(row => row.skillName === 'Uncatalogued Study Skill');
+    assert.equal(uncatalogued.status, 'unresolved');
+    assert.equal(uncatalogued.reasonCode, 'runtime_skill_not_in_native_catalog');
+    assert.equal(uncatalogued.targetCandidateCountKnown, false);
+    assert.equal(fixture.legalActions.some(action => action.skill?.name === 'Uncatalogued Study Skill'), false,
+      'an uncatalogued observed skill remains evidence-only, never an invented candidate');
+
+    const valueObservation = fixture.provider.forValueObservation(
+      fixture.bridge.roster,
+      fixture.bridge.actorId,
+      'ally',
+      fixture.providerContext,
+      ['Revive', 'Ironclad Strike', 'Uncatalogued Study Skill']
+    );
+    assert.equal(valueObservation.complete, false);
+    assert.equal(valueObservation.evidence.actionSetCompleteness, 'known_candidates_with_unresolved_action_exclusions');
+    assert.equal(valueObservation.evidence.sourceAuthentication, 'integration_unverified',
+      'R244 source identity does not become server-side acceptance authority');
+    assert.ok(valueObservation.evidence.unresolvedActionDispositions
+      .some(row => row.skillName === 'Uncatalogued Study Skill'
+        && row.reasonCode === 'runtime_skill_not_in_native_catalog'));
+    assert.deepEqual(valueObservation.evidence.runtimeSkillInventoryObservation.skills
+      .map(row => row.name), ['Revive', 'Ironclad Strike', 'Uncatalogued Study Skill']);
   }
 
   const directR423ReviveTargetProvider = R423.createCurrentViewerR244TargetProviderR423({
@@ -7023,11 +7368,21 @@ async function main() {
         roster: [
           {
             id: 'native-ally', side: 'ally', alive: true,
-            hp: 100, maxHP: 100, class: 'Warrior'
+            hp: 100, maxHP: 100, class: 'Warrior',
+            sourceFieldStates: {
+              poisonTurns: 'absent', poisoned: 'absent',
+              bleedStacks: 'absent', bleedTurns: 'absent',
+              reviveShieldAmount: 'absent', reviveShieldTurns: 'absent'
+            }
           },
           {
             id: 'native-enemy', side: 'enemy', alive: true,
-            hp: 100, maxHP: null, class: null
+            hp: 100, maxHP: null, class: null,
+            sourceFieldStates: {
+              poisonTurns: 'absent', poisoned: 'absent',
+              bleedStacks: 'absent', bleedTurns: 'absent',
+              reviveShieldAmount: 'absent', reviveShieldTurns: 'absent'
+            }
           }
         ]
       };
@@ -7697,10 +8052,254 @@ async function main() {
   }
 
 
-  // The private current-viewer skill inventory is another same-response
-  // boundary: snapshot its R420 binding before the page Engine-input callback.
-  // Replacing a source-observed Revive with a supported Slash must be rejected
-  // against the pre-callback binding before strategy scoring or transport.
+  // Native Poison/Bleed/Revive source values must reconcile against the
+  // exact normalizer-issued R244 status snapshot captured before the page
+  // callback. A callback that mutates raw payload and then asks the ordinary
+  // builder to normalize it again cannot replace the status knownness/value
+  // that the transport already bound to this decision root.
+  {
+    const fields = [
+      ['poisonTurns', 2],
+      ['poisoned', true],
+      ['bleedStacks', 2],
+      ['bleedTurns', 8],
+      ['reviveShieldAmount', 12],
+      ['reviveShieldTurns', 3]
+    ];
+    for (const [field, replacement] of fields) {
+      const payload = structuredClone(currentGetRevive.payload);
+      const enemyRow = payload.teams.enemy.players_by_num['1'];
+      assert.equal(Object.hasOwn(enemyRow, field), false,
+        'the fixture starts with an absent Native status field: ' + field);
+      const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+          counters.engineInputProvider += 1;
+          enemyRow[field] = replacement;
+          return gameClientState.buildGameClientNativeEngineInput({
+            payload: state, pageUserId, myBattleSide
+          });
+        },
+        legalActionsProvider() {
+          counters.legalActionsProvider += 1;
+          return currentGetRevive.legalActions;
+        },
+        chooseMove({ legalActions }) {
+          counters.chooseMove += 1;
+          return { chosenAction: legalActions[0] ?? null };
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('the release lock must prevent submission');
+          }
+        }
+      }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH',
+      'a callback cannot replace the pre-callback status knownness for ' + field);
+      assert.equal(enemyRow[field], replacement,
+        'the callback did mutate the raw response for ' + field);
+      assert.deepEqual(counters, {
+        engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+      }, 'Native status reconciliation abstains before providers/selection/submission for ' + field);
+    }
+  }
+
+  // Knownness and value are checked independently. A same-knownness numeric
+  // refresh must still be rejected when a callback changes its value.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    enemyRow.poisonTurns = 2;
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        enemyRow.poisonTurns = 3;
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_VALUE_MISMATCH');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'same-knownness value mutation must abstain before submit');
+  }
+
+  // Accessor/malformed replacements are knownness changes too. R244 inspects
+  // descriptors without invoking the accessor; transport rejects the changed
+  // source-state before it reaches a Native status consumer.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    let getterCalls = 0;
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        Object.defineProperty(enemyRow, 'reviveShieldAmount', {
+          configurable: true,
+          enumerable: true,
+          get() {
+            getterCalls += 1;
+            return 12;
+          }
+        });
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH');
+    assert.equal(getterCalls, 0, 'the accessor replacement must not execute');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'changed accessor knownness must abstain before submit');
+  }
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        enemyRow.bleedStacks = { malformed: true };
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'malformed-object knownness must abstain before submit');
+  }
+
+  // A callback may replace a status primitive with a hostile object. R244
+  // preserves the malformed state but must not enumerate/coerce the nested
+  // Proxy value; the transport then rejects the changed state before scoring.
+  {
+    const payload = structuredClone(currentGetRevive.payload);
+    const enemyRow = payload.teams.enemy.players_by_num['1'];
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    const traps = { get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0 };
+    const hostileStatus = new Proxy({}, {
+      get() { traps.get += 1; throw new Error('status get trap'); },
+      getPrototypeOf() { traps.getPrototypeOf += 1; throw new Error('status prototype trap'); },
+      ownKeys() { traps.ownKeys += 1; throw new Error('status ownKeys trap'); },
+      getOwnPropertyDescriptor() { traps.getOwnPropertyDescriptor += 1; throw new Error('status descriptor trap'); },
+      has() { traps.has += 1; throw new Error('status has trap'); }
+    });
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider({ payload: state, pageUserId, myBattleSide }) {
+        counters.engineInputProvider += 1;
+        enemyRow.poisonTurns = hostileStatus;
+        return gameClientState.buildGameClientNativeEngineInput({
+          payload: state, pageUserId, myBattleSide
+        });
+      },
+      legalActionsProvider() {
+        counters.legalActionsProvider += 1;
+        return currentGetRevive.legalActions;
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the release lock must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NATIVE_STATUS_STATE_MISMATCH',
+    'a nested Proxy status value must remain malformed and fail the pre-callback coherence check');
+    assert.deepEqual(traps, {
+      get: 0, getPrototypeOf: 0, ownKeys: 0, getOwnPropertyDescriptor: 0, has: 0
+    }, 'callback-supplied malformed status data must not execute nested Proxy traps');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 0, chooseMove: 0, submit: 0
+    }, 'the mutated status must abstain before providers, selection and submission');
+  }
+
+  // R244 captures a detached immutable inventory and normalized roster
+  // before the page-owned callback. Later mutation of the raw response graph
+  // must not be reflected by Native/R420/R385/R423; the decision uses the
+  // exact pre-callback source observation and remains shadow-only.
   {
     const payload = structuredClone(currentGetRevive.payload);
     const descriptor = payload.me.skills[0];
@@ -7715,9 +8314,7 @@ async function main() {
       expectedTurnNo: 4,
       engineInputProvider() {
         counters.engineInputProvider += 1;
-        // This callback is allowed to build/return the native roster bridge;
-        // it must not rewrite the exact current-viewer inventory source.
-        descriptor.id = 'live-slash-after-callback';
+        descriptor.id = 'callback-slash-id';
         descriptor.name = 'Slash';
         descriptor.type = 'atk';
         descriptor.target = 'enemy';
@@ -7728,6 +8325,13 @@ async function main() {
       },
       legalActionsProvider(...args) {
         counters.legalActionsProvider += 1;
+        const nativeContext = args[2];
+        assert.strictEqual(nativeContext.gameClientState, payload);
+        assert.ok(nativeContext.gameClientSkillInventoryObservation);
+        assert.equal(nativeContext.gameClientSkillInventoryObservation.skills[0].name, 'Revive',
+          'Native uses the pre-callback descriptor snapshot');
+        assert.ok(nativeContext.gameClientNormalizedStateSnapshot,
+          'R423 receives the immutable pre-callback roster snapshot');
         return currentGetRevive.provider(...args);
       },
       chooseMove({ legalActions }) {
@@ -7740,13 +8344,159 @@ async function main() {
           throw new Error('the read-only / shadow-only boundary must prevent submission');
         }
       }
-    }), error => error && error.code === 'R420_DESCRIPTOR_BINDING_SKILL_NOT_UNIQUE',
-    'a callback-substituted skill must not be rebound as same-response inventory');
-    assert.equal(descriptor.name, 'Slash',
-      'the fixture proves the page callback did mutate the raw descriptor');
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+    'the captured Revive inventory remains unresolved because prior recipient shield state is unknown');
+    assert.equal(descriptor.name, 'Slash', 'the fixture proves the raw callback mutation occurred');
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
-    }, 'descriptor mismatch must stop before scoring and transport');
+    }, 'the immutable inventory is passed to Native, but unknown target evidence blocks scoring and submission');
+  }
+
+  {
+    const fixture = currentGetReviveCase({}, [2], payload => {
+      payload.me.skills.push({
+        id: 'live-slash-inventory-boundary',
+        name: 'Slash',
+        type: 'atk',
+        target: 'enemy',
+        cost: 10,
+        resource_cost: 0,
+        requires_full_resource: 0
+      });
+    });
+    const payload = structuredClone(fixture.payload);
+    assert.deepEqual(payload.me.skills.map(skill => skill.name), ['Revive', 'Slash']);
+    const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+    await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: 7001,
+      lastLogId: 12,
+      sinceLogId: 12,
+      expectedTurnNo: 4,
+      engineInputProvider() {
+        counters.engineInputProvider += 1;
+        payload.me.skills.splice(1, 1);
+        return fixture.bridge;
+      },
+      legalActionsProvider(...args) {
+        counters.legalActionsProvider += 1;
+        const inventory = args[2].gameClientSkillInventoryObservation;
+        assert.deepEqual(inventory.skills.map(skill => skill.name), ['Revive', 'Slash'],
+          'removing an unselected raw row cannot change the issued inventory');
+        return fixture.provider(...args);
+      },
+      chooseMove({ legalActions }) {
+        counters.chooseMove += 1;
+        return { chosenAction: legalActions[0] ?? null };
+      },
+      transport: {
+        async submit() {
+          counters.submit += 1;
+          throw new Error('the read-only / shadow-only boundary must prevent submission');
+        }
+      }
+    }), error => error?.code === 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+    'the immutable inventory is retained, but the provider still fails closed when it emits no evidenced legal candidates');
+    assert.deepEqual(counters, {
+      engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+    }, 'the inventory boundary is exercised without scoring or submitting an empty legal-action set');
+  }
+
+  // Callback Proxy canaries cover the root skills array, a member and a nested
+  // descriptor value. Consumers must never run a trap on the callback's
+  // replacement graph; the issued snapshot remains authoritative.
+  {
+    const cases = [
+      {
+        name: 'root skills array',
+        prepare(payload) {},
+        mutate(payload, proxy) { payload.me.skills = proxy(payload.me.skills); }
+      },
+      {
+        name: 'skill element',
+        prepare(payload) {},
+        mutate(payload, proxy) { payload.me.skills[0] = proxy(payload.me.skills[0]); }
+      },
+      {
+        name: 'nested descriptor value',
+        prepare(payload) {
+          payload.me.skills[0].advanced_effect_json = { nested: { value: 1 } };
+        },
+        mutate(payload, proxy) {
+          payload.me.skills[0].advanced_effect_json.nested =
+            proxy(payload.me.skills[0].advanced_effect_json.nested);
+        }
+      }
+    ];
+    for (const testCase of cases) {
+      const fixture = currentGetReviveCase();
+      const payload = structuredClone(fixture.payload);
+      testCase.prepare(payload);
+      const traps = { get: 0, getOwnPropertyDescriptor: 0, ownKeys: 0, getPrototypeOf: 0 };
+      const proxy = target => new Proxy(target, {
+        get() { traps.get += 1; throw new Error('replacement Proxy get trap must remain untouched'); },
+        getOwnPropertyDescriptor() {
+          traps.getOwnPropertyDescriptor += 1;
+          throw new Error('replacement Proxy descriptor trap must remain untouched');
+        },
+        ownKeys() {
+          traps.ownKeys += 1;
+          throw new Error('replacement Proxy ownKeys trap must remain untouched');
+        },
+        getPrototypeOf() {
+          traps.getPrototypeOf += 1;
+          throw new Error('replacement Proxy prototype trap must remain untouched');
+        }
+      });
+      const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider({ normalizedStateSnapshot }) {
+          counters.engineInputProvider += 1;
+          testCase.mutate(payload, proxy);
+          return gameClientState.buildGameClientNativeEngineInput({
+            payload,
+            pageUserId: 'u-1',
+            myBattleSide: 'ally',
+            normalizedStateSnapshot
+          });
+        },
+        legalActionsProvider(...args) {
+          counters.legalActionsProvider += 1;
+          const nativeContext = args[2];
+          assert.strictEqual(nativeContext.gameClientState, payload);
+          assert.ok(nativeContext.gameClientSkillInventoryObservation);
+          assert.ok(nativeContext.gameClientNormalizedStateSnapshot);
+          assert.equal(nativeContext.gameClientSkillInventoryObservation.skills[0].name, 'Revive');
+          return fixture.provider(...args);
+        },
+        chooseMove({ legalActions }) {
+          counters.chooseMove += 1;
+          return { chosenAction: legalActions[0] ?? null };
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('the read-only / shadow-only boundary must prevent submission');
+          }
+        }
+      }), error => error?.code === 'GAME_CLIENT_ENGINE_NO_LEGAL_ACTIONS',
+      testCase.name + ' uses only the captured inventory and fails closed before scoring when no legal target is evidenced');
+      assert.deepEqual(traps, {
+        get: 0, getOwnPropertyDescriptor: 0, ownKeys: 0, getPrototypeOf: 0
+      }, testCase.name + ' replacement Proxy must remain untouched');
+      assert.deepEqual(counters, {
+        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+      }, testCase.name + ' Native consumes the immutable snapshot, but unknown target state stops scoring and submission');
+    }
   }
 
   // Event-only R246 extraction must not re-read the display roster after
