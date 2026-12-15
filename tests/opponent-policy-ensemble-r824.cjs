@@ -1041,7 +1041,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: serializedResumeCursor
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
   });
   assert.equal(pageTwo.evaluation.worldCells.length, 1);
   const pageTwoLatency = pageTwo.diagnostics.performance.latencyMs;
@@ -1068,6 +1071,39 @@ try {
   assert.equal(pageTwo.diagnostics.performance.schedule.pendingCellKeys.length, 1);
   assert.ok(pageTwo.diagnostics.performance.schedule.pendingCellKeys[0].includes('policy-aggressive'));
   assert.ok(pageTwo.diagnostics.performance.schedule.nextCursor);
+  assert.equal(pageTwo.diagnostics.performance.cellResultCache.hits, 0);
+  assert.equal(pageTwo.diagnostics.performance.cellResultCache.misses, 2);
+  assert.equal(pageTwo.diagnostics.performance.cellResultCache.stored, 1,
+    'only the completed world-policy cell may enter the reusable result cache');
+
+  // Repeating the same paged attempt must reuse its successful cell but retry
+  // the omitted cell; a failed attempt is never converted into a cache hit.
+  const pageTwoReplay = Ensemble.runOpponentPolicyEnsemble({
+    worlds,
+    opponentPolicies: policies,
+    legalActionsProvider: testLegalActionsProvider,
+    verifiedRootLegalActions: rootActions,
+    verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity,
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 8,
+    maxCandidates: 2,
+    maxCells: 2,
+    resumeCursor: serializedResumeCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
+  });
+  assert.equal(pageTwoReplay.diagnostics.performance.cellResultCache.hits, 1);
+  assert.equal(pageTwoReplay.diagnostics.performance.cellResultCache.misses, 1);
+  assert.equal(pageTwoReplay.diagnostics.performance.cellResultCache.stored, 0);
+  assert.equal(pageTwoReplay.diagnostics.cells.filter(row => row.cacheStatus === 'hit').length, 1);
+  assert.equal(pageTwoReplay.diagnostics.cells.filter(row => row.status === 'omitted').length, 1);
+  assert.equal(pageTwoReplay.diagnostics.performance.schedule.pendingCellKeys.length, 1);
+  assert.ok(pageTwoReplay.diagnostics.performance.schedule.nextCursor);
+  assert.strictEqual(pageTwoReplay.evaluation.worldCells[0], pageTwo.evaluation.worldCells[0]);
 
   omitFixtureCell = false;
   const pageThree = Ensemble.runOpponentPolicyEnsemble({
@@ -1083,7 +1119,10 @@ try {
     horizonPlies: 8,
     maxCandidates: 2,
     maxCells: 2,
-    resumeCursor: pageTwo.diagnostics.performance.schedule.nextCursor
+    resumeCursor: pageTwoReplay.diagnostics.performance.schedule.nextCursor,
+    enableCellResultCache: true,
+    cellResultCacheMaxEntries: 4,
+    cellResultCacheMaxBytes: 1048576
   });
   assert.equal(pageThree.evaluation.worldCells.length, 1);
   assert.equal(pageThree.diagnostics.performance.schedule.retryCellCount, 1);
@@ -1092,7 +1131,7 @@ try {
   assert.equal(pageThree.diagnostics.performance.schedule.exhausted, true);
 
   const pagedCells = [...pageOne.evaluation.worldCells,
-    ...pageTwo.evaluation.worldCells, ...pageThree.evaluation.worldCells];
+    ...pageTwoReplay.evaluation.worldCells, ...pageThree.evaluation.worldCells];
   const pagedKeys = pagedCells.map(cell => JSON.stringify([
     cell.worldId,
     cell.opponentPolicyIdentity.id,
