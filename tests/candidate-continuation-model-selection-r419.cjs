@@ -9,6 +9,9 @@ const path = require('node:path');
 if (typeof global.__nativeRequire !== 'function') {
   global.__nativeRequire = require;
 }
+if (typeof global.nativeRequire !== 'function') {
+  global.nativeRequire = require;
+}
 if (typeof global.__require !== 'function') {
   const repositoryRoot = path.resolve(__dirname, '..');
   global.__require = moduleId => {
