@@ -773,6 +773,38 @@ function expectAvailabilityResultRejected(label, result, getterCount = () => 0) 
     'the nested gate Proxy [[Get]] trap must remain unused');
 }
 
+// A Proxy may revoke itself inside getPrototypeOf after the availability
+// wrapper's first Array.isArray check. The shared own-data reader must
+// normalize its second Array.isArray failure to the fixed availability error.
+{
+  const target = validAvailabilityResult();
+  let revocable;
+  revocable = Proxy.revocable(target, {
+    getPrototypeOf(inner) {
+      const prototype = Reflect.getPrototypeOf(inner);
+      revocable.revoke();
+      return prototype;
+    }
+  });
+  expectAvailabilityResultRejected('availability root revokes during prototype inspection',
+    revocable.proxy);
+}
+{
+  const result = validAvailabilityResult();
+  const targetGate = result.gates.cooldown;
+  let revocable;
+  revocable = Proxy.revocable(targetGate, {
+    getPrototypeOf(inner) {
+      const prototype = Reflect.getPrototypeOf(inner);
+      revocable.revoke();
+      return prototype;
+    }
+  });
+  result.gates.cooldown = revocable.proxy;
+  expectAvailabilityResultRejected('availability nested gate revokes during prototype inspection',
+    result);
+}
+
 {
   const result = validAvailabilityResult();
   const gates = {};
