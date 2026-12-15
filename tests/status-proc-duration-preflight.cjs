@@ -6,6 +6,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 function fighter(id, side) {
   return api.effects.makeCombatant({
     id, side, maxHP: 100000, hp: 100000, shield: 0,
+    tokens: 0, tokensMax: 20,
     attackCore: 100, attackEquipment: 20,
     defenseCore: 50, defenseEquipment: 10,
     critChance: 0, critMultiplier: 1,
@@ -70,4 +71,229 @@ for (const invalidDuration of [2 ** 53, 2 ** 54]) {
   assert.equal(defender.frostfireEffects[0].turnsRemaining, 2);
 }
 
-console.log('Status proc duration preflight passed: unsafe Bleed/Frostfire clocks reject before exchange mutation.');
+// A triggered Stun must validate its actual status destination before the
+// exchange or its paired Oathshield grant mutates either participant. The
+// Stun target is the defender by default; Oathshield may protect another ally.
+function makeStunPreflightFixture(prefix, chance = 1) {
+  const owner = fighter(prefix + '-owner', 'ally');
+  const target = fighter(prefix + '-target', 'enemy');
+  const proc = {
+    name: prefix + '-stun',
+    effect: 'stun',
+    chance,
+    duration: 1,
+    oathshieldRate: 0.10,
+    oathshieldRecipientId: owner.id,
+    oathshieldBalanceProfile: 'capture_era'
+  };
+  return { owner, target, proc };
+}
+function snapshotStunPreflightCombatants(owner, target) {
+  return {
+    owner: {
+      hp: owner.hp, shield: owner.shield, alive: owner.alive,
+      cooldown: owner.oathShieldCooldown,
+      layer: structuredClone(owner.oathShieldLayer)
+    },
+    target: {
+      hp: target.hp, shield: target.shield, alive: target.alive
+    }
+  };
+}
+function assertStunPreflightNoMutation(fixture, expectedReason, label) {
+  const before = snapshotStunPreflightCombatants(fixture.owner, fixture.target);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Slash' },
+    eventKey: label,
+    rng: new api.triggers.RandomStream(55154),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target],
+    resourceTransition: null,
+    riderOutcomes: {}
+  }), error => error instanceof TypeError
+    && error.code === 'STRATEGY_STUN_STATUS_STATE_INVALID'
+    && error.field === 'stunTurns'
+    && error.reason === expectedReason,
+  label + ': invalid Stun destination must fail in preflight');
+  assert.deepEqual(snapshotStunPreflightCombatants(fixture.owner, fixture.target), before,
+    label + ': HP, shield, Oathshield layer and owner cooldown remain unchanged');
+}
+{
+  const fixture = makeStunPreflightFixture('stun-nonwritable-counter');
+  Object.defineProperty(fixture.target, 'stunTurns', {
+    value: 0, enumerable: true, configurable: true, writable: false
+  });
+  assertStunPreflightNoMutation(fixture, 'not_writable', 'non-writable Stun counter');
+}
+{
+  let getterCalls = 0;
+  const fixture = makeStunPreflightFixture('stun-accessor-counter');
+  Object.defineProperty(fixture.target, 'stunTurns', {
+    enumerable: true, configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  assertStunPreflightNoMutation(fixture, 'accessor', 'accessor-backed Stun counter');
+  assert.equal(getterCalls, 0, 'Stun counter validation and formula reads must not invoke its getter');
+}
+{
+  // The same known non-trigger must remain getter-free even when a different
+  // ally has an active Aegis protection link. The Aegis-owned clone path must
+  // receive a descriptor-sanitized attacker and roster, not the originals.
+  const fixture = makeStunPreflightFixture('stun-aegis-known-nontrigger', 0);
+  fixture.proc.recipient = 'attacker';
+  const aegisRecipient = fighter('stun-aegis-recipient', 'ally');
+  api.effects.applyAegisProtection(aegisRecipient, fixture.owner, {
+    sacredOathExtended: false
+  });
+  assert.equal(aegisRecipient.aegisProtections.length, 1);
+  assert.equal(aegisRecipient.aegisProtections[0].protectorId, fixture.owner.id);
+  let getterCalls = 0;
+  Object.defineProperty(fixture.owner, 'stunTurns', {
+    enumerable: true, configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  const before = {
+    owner: {
+      hp: fixture.owner.hp, shield: fixture.owner.shield, alive: fixture.owner.alive,
+      oathShieldCooldown: fixture.owner.oathShieldCooldown,
+      oathShieldLayer: structuredClone(fixture.owner.oathShieldLayer),
+      aegisProtections: structuredClone(fixture.owner.aegisProtections)
+    },
+    target: {
+      hp: fixture.target.hp, shield: fixture.target.shield, alive: fixture.target.alive,
+      aegisProtections: structuredClone(fixture.target.aegisProtections)
+    },
+    aegisRecipient: {
+      hp: aegisRecipient.hp, shield: aegisRecipient.shield, alive: aegisRecipient.alive,
+      aegisProtections: structuredClone(aegisRecipient.aegisProtections)
+    }
+  };
+  const result = api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Slash' },
+    eventKey: 'stun-aegis-known-nontrigger',
+    rng: new api.triggers.RandomStream(55158),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target, aegisRecipient],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
+  assert.equal(getterCalls, 0,
+    'Aegis individual and aggregate preview clones must not invoke the original attacker Stun accessor');
+  assert.deepEqual({
+    owner: {
+      hp: fixture.owner.hp, shield: fixture.owner.shield, alive: fixture.owner.alive,
+      oathShieldCooldown: fixture.owner.oathShieldCooldown,
+      oathShieldLayer: structuredClone(fixture.owner.oathShieldLayer),
+      aegisProtections: structuredClone(fixture.owner.aegisProtections)
+    },
+    target: {
+      hp: fixture.target.hp, shield: fixture.target.shield, alive: fixture.target.alive,
+      aegisProtections: structuredClone(fixture.target.aegisProtections)
+    },
+    aegisRecipient: {
+      hp: aegisRecipient.hp, shield: aegisRecipient.shield, alive: aegisRecipient.alive,
+      aegisProtections: structuredClone(aegisRecipient.aegisProtections)
+    }
+  }, before, 'known non-trigger with Aegis lifecycle does not mutate the participants or protection ledger');
+}
+{
+  // A false trigger is a known no-application outcome. An invalid destination
+  // must not be promoted into an action-wide error when no Stun is applied.
+  let getterCalls = 0;
+  const fixture = makeStunPreflightFixture('stun-known-nontrigger', 0);
+  fixture.proc.recipient = 'attacker';
+  Object.defineProperty(fixture.owner, 'stunTurns', {
+    enumerable: true, configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  const result = api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Slash' },
+    eventKey: 'stun-known-nontrigger',
+    rng: new api.triggers.RandomStream(55155),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
+  assert.equal(fixture.owner.oathShieldCooldown, 0);
+  assert.equal(fixture.owner.oathShieldLayer, null);
+  assert.equal(getterCalls, 0, 'a known non-trigger must not consult the invalid Stun accessor');
+}
+{
+  // The direct Engine must not reinterpret absent defender Stun state as zero.
+  // Its typed input error occurs before any damage or Oathshield mutation.
+  const fixture = makeStunPreflightFixture('stun-missing-defender-state');
+  delete fixture.target.stunTurns;
+  assertStunPreflightNoMutation(fixture, 'missing_own_data',
+    'missing defender Stun formula input');
+}
+{
+  // The deterministic forecast boundary converts the same Engine input gap
+  // into an unresolved candidate blocker instead of a browser/runtime throw.
+  const owner = fighter('stun-forecast-owner', 'ally');
+  const target = fighter('stun-forecast-target', 'enemy');
+  for (const unit of [owner, target]) {
+    unit.petAttackContribution = 0;
+    unit.petDefenseContribution = 0;
+    unit.petDefenseRaw = 0;
+  }
+  delete target.stunTurns;
+  const before = structuredClone([owner, target]);
+  const decision = api.chooseStrategicMove({
+    state: { combatants: [owner, target] },
+    actorId: owner.id,
+    legalActions: [{
+      actorId: owner.id,
+      targetId: target.id,
+      skill: { name: 'Slash' }
+    }],
+    luckSamples: 0
+  });
+  assert.equal(decision.selectionStatus, 'abstain_unresolved_action_outcomes');
+  assert.equal(decision.chosenAction, null);
+  assert.equal(decision.chosenScore, null);
+  assert.equal(decision.rankedActions.length, 1);
+  assert.equal(decision.rankedActions[0].outcomeStatus, 'unresolved');
+  assert.equal(decision.rankedActions[0].outcomeReasonCode, 'stun_status_state_unknown');
+  assert.deepEqual(decision.rankedActions[0].outcomeUnresolvedInputs, ['defender.stunTurns']);
+  assert.equal(decision.rankedActions[0].inputValidation.status, 'unavailable');
+  assert.equal(decision.selectionBlockers[0].reasonCode, 'stun_status_state_unknown');
+  assert.deepEqual([owner, target], before, 'unavailable forecast must not mutate combatants');
+}
+{
+  // The same omitted destination is rejected before damage when the Stun
+  // trigger is confirmed; it must not fail later after Oathshield is granted.
+  const fixture = makeStunPreflightFixture('stun-missing-counter-triggered');
+  delete fixture.target.stunTurns;
+  assertStunPreflightNoMutation(fixture, 'missing_own_data',
+    'missing Stun counter on triggered proc');
+}
+{
+  const fixture = makeStunPreflightFixture('stun-valid-counter');
+  const result = api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Slash' },
+    eventKey: 'stun-valid-counter',
+    rng: new api.triggers.RandomStream(55156),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'stun').applied.turns, 1);
+  assert.equal(result.procs.find(row => row.effect === 'stun').applied.oathshield.activated, true);
+  assert.equal(fixture.target.stunTurns, 1);
+  assert.equal(fixture.owner.oathShieldCooldown, 3);
+  assert.equal(fixture.owner.oathShieldLayer.turnsRemaining, 2);
+}
+
+console.log('Status proc duration preflight passed: invalid Stun destinations reject before mutation; non-triggers never read caller accessors; missing defender Stun state remains typed-unavailable through Strategic Move.');
