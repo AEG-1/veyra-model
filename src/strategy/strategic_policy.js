@@ -2539,8 +2539,8 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
   strategicExactKeys(evaluation.coverage,
     ['expectedCellCount', 'completedCellCount', 'missingCellKeys', 'gridComplete'],
     'multiWorldEvaluation.coverage');
-  if (!Array.isArray(evaluation.worldCells) || evaluation.worldCells.length < 2) {
-    throw new TypeError('multiWorldEvaluation.worldCells must contain at least two evaluated cells');
+  if (!Array.isArray(evaluation.worldCells) || evaluation.worldCells.length < 1) {
+    throw new TypeError('multiWorldEvaluation.worldCells must contain at least one evaluated cell');
   }
   let receiptCoverage = null;
   const receiptContext = isReceiptV3
