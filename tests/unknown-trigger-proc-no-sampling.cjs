@@ -53,6 +53,13 @@ const unknownTriggerCases = [
     effect: 'varkhoryn_crit_curse',
     chance: 0.3,
     reason: 'trigger_eligibility_unknown'
+  },
+  {
+    name: 'Mana Shield actor trigger profile required',
+    effect: 'mana_shield',
+    chance: 1,
+    reason: 'actor_trigger_profile_required_no_sample',
+    payload: { coreAttackUsed: 120, rate: 0.25, flatBonus: 1 }
   }
 ];
 
@@ -70,7 +77,7 @@ function runDirect(procConfig, eventKey, prepare = null) {
 }
 
 // The actual Engine entry point must not call RandomStream.next for any of the
-// four unknown/estimate-only effects, even when an arbitrary numeric chance is
+// unknown/estimate-only/profile-required effects, even when a numeric chance is
 // supplied. Their trigger, amount and recipient all remain unresolved.
 for (const row of unknownTriggerCases) {
   const baseline = runDirect([], 'no-sample:' + row.effect);
@@ -85,7 +92,8 @@ for (const row of unknownTriggerCases) {
     actual = runDirect([{
       name: row.name,
       effect: row.effect,
-      chance: row.chance
+      chance: row.chance,
+      ...(row.payload || {})
     }], 'no-sample:' + row.effect);
   } finally {
     RuntimeRandomStream.prototype.next = originalNext;
@@ -327,7 +335,7 @@ for (const row of knownNoApplicationCases) {
     && error.uncertainty.some(item => item === 'Keraunion estimate-only')
     && error.uncertainty.some(item => item.includes('trigger_eligibility_unknown_no_sample')),
   'strategic move policy must abstain rather than rank an action with an unknown trigger');
-  console.log('Unknown-trigger proc policy passed: Keraunion estimate-only, Palladion, Mirror Aegis and Varkhoryn never sample caller chances, mutate combatants or invent recipients; native transition carries unresolved state and strategic move policy refuses to rank it.');
+  console.log('Unknown-trigger proc policy passed: Keraunion, Palladion, Mirror Aegis, Varkhoryn and profile-required Mana Shield never sample caller chances, mutate combatants or invent recipients; Native carries unresolved state and Strategic Move refuses to rank it.');
 })().catch(error => {
   console.error(error);
   process.exitCode = 1;
