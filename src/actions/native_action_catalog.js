@@ -1126,6 +1126,7 @@ function cloneRuntimeDecisionContext(context) {
     gameClientState: _sourcePayload,
     gameClientSourceResponseIdentity,
     gameClientSkillInventoryObservation,
+    gameClientNormalizedStateSnapshot,
     ...cloneableContext
   } = context || {};
   const cloned = structuredClone(cloneableContext);
@@ -1134,6 +1135,9 @@ function cloneRuntimeDecisionContext(context) {
   }
   if (Object.prototype.hasOwnProperty.call(context || {}, 'gameClientSkillInventoryObservation')) {
     cloned.gameClientSkillInventoryObservation = gameClientSkillInventoryObservation;
+  }
+  if (Object.prototype.hasOwnProperty.call(context || {}, 'gameClientNormalizedStateSnapshot')) {
+    cloned.gameClientNormalizedStateSnapshot = gameClientNormalizedStateSnapshot;
   }
   return cloned;
 }
@@ -2028,13 +2032,7 @@ function createNativeLegalActionProvider({
         gameClientSkillInventoryObservation: exactSourceSkillInventoryObservation,
         ...cloneableRuntimeInventoryContext
       } = context;
-      const decisionStateContext = {
-        ...structuredClone(cloneableRuntimeInventoryContext),
-        ...(Object.prototype.hasOwnProperty.call(context, 'gameClientSourceResponseIdentity')
-          ? { gameClientSourceResponseIdentity: exactSourceResponseIdentity } : {}),
-        ...(Object.prototype.hasOwnProperty.call(context, 'gameClientSkillInventoryObservation')
-          ? { gameClientSkillInventoryObservation: exactSourceSkillInventoryObservation } : {})
-      };
+      const decisionStateContext = cloneRuntimeDecisionContext(context);
       const decisionStateSha256 = hashRuntimeDecisionState(roster, actorId, decisionStateContext);
       const decisionKey = `${rulesetId}:decision:${runtimeInventoryInvocation}:${String(actorId)}:${decisionStateSha256.slice(0, 24)}`;
       const runtimeInventoryContext = cloneRuntimeDecisionContext(context);
