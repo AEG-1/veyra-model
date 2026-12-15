@@ -175,7 +175,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.26.0');
+  assert.equal(belief.provider.version, '1.27.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1512,7 +1512,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.26.0');
+  assert.equal(belief.provider.version, '1.27.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
@@ -1918,6 +1918,60 @@ function makeHistoricalManifestLedger({
   assert.equal(historicalAlternative.historicalLoadoutProfile.attackCoreBase.value, 125);
   assert.ok(historicalAlternative.evidenceRefs.includes(enemy.historicalManifestLoadoutEvidence.evidenceRef));
 
+  const latentBuildState = enemy.latentBuildState;
+  assert.equal(latentBuildState.schema, 'veyra.opponent_latent_build_state.r246.v1');
+  assert.equal(latentBuildState.actorRef, 'enemy:1');
+  assert.equal(latentBuildState.matchId, '7001');
+  assert.equal(latentBuildState.status, 'current_private_build_unobserved_with_historical_context');
+  assert.match(latentBuildState.revision, /^[0-9a-f]{64}$/);
+  assert.ok(latentBuildState.currentDimensions.every(row => row.value === null
+    && row.knownness === 'not_exposed_in_current_source_contract'
+    && row.evidenceClass === 'unknown'
+    && row.sourcePath === null
+    && row.decisionEligible === false),
+  'historical values must not erase the current private-domain unknown baseline');
+  assert.equal(latentBuildState.currentDimensions.find(row => row.path === 'equipment.itemLevel').value, null);
+  assert.equal(latentBuildState.currentDimensions.find(row => row.path === 'skills.inventory').knownness,
+    'not_exposed_in_current_source_contract');
+  assert.equal(latentBuildState.hypotheses.length, 1);
+  const buildHypothesis = latentBuildState.hypotheses[0];
+  assert.equal(buildHypothesis.schema, 'veyra.opponent_latent_build_hypothesis.r246.v1');
+  assert.equal(buildHypothesis.actorRef, 'enemy:1');
+  assert.equal(buildHypothesis.evidenceClass, 'simulator_assumption');
+  assert.equal(buildHypothesis.sourceAuthentication, 'caller_supplied_r439_capture_ledger_unverified');
+  assert.equal(buildHypothesis.temporalScope, 'historical_first_seen_match_manifest_only');
+  assert.equal(buildHypothesis.decisionEligible, false);
+  assert.equal(buildHypothesis.simulatable, false);
+  assert.equal(buildHypothesis.currentProfilePromotion,
+    'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction');
+  assert.equal(buildHypothesis.probability, null);
+  assert.equal(buildHypothesis.probabilityStatus, 'uncalibrated_not_assigned');
+  const historicalBaseStats = buildHypothesis.dimensions.find(row => row.path === 'character.baseStats');
+  const historicalEquipment = buildHypothesis.dimensions.find(row => row.path === 'equipment.combatContribution');
+  const historicalPet = buildHypothesis.dimensions.find(row => row.path === 'pet.combatContribution');
+  assert.equal(historicalBaseStats.fields.attackCoreBase.value, 125);
+  assert.equal(historicalBaseStats.fields.attackCoreBase.knownness, 'historical_numeric_nonzero');
+  assert.equal(historicalBaseStats.fields.criticalChanceBase.value, 0.25);
+  assert.equal(historicalEquipment.fields.defenseEquipmentBase.value, null);
+  assert.equal(historicalEquipment.fields.defenseEquipmentBase.knownness, 'historical_absent');
+  assert.equal(historicalPet.fields.petAttackBase.value, 0);
+  assert.equal(historicalPet.fields.petAttackBase.knownness, 'historical_numeric_zero');
+  assert.equal(buildHypothesis.dimensions.every(group => Object.values(group.fields)
+    .every(field => field.temporalScope === 'historical_first_seen_match_manifest_only'
+      && field.fieldTimestampStatus === 'no_field_specific_observation_timestamp'
+      && typeof field.sourcePath === 'string')),
+  true, 'all hypothesis leaves must retain exact field provenance and historical-only timing');
+  const secondEnemy = belief.opponents.find(row => row.ref === 'enemy:2');
+  const secondEnemyHypothesis = secondEnemy.latentBuildState.hypotheses[0];
+  assert.equal(secondEnemyHypothesis.dimensions.find(row => row.path === 'character.baseStats')
+    .fields.attackCoreBase.value, 80);
+  assert.notEqual(secondEnemy.latentBuildState.revision, latentBuildState.revision,
+    'actor-specific manifest values must not share a latent-build revision');
+
+  assert.equal(baselineEnemy.latentBuildState.status, 'current_private_build_unobserved');
+  assert.equal(baselineEnemy.latentBuildState.hypotheses.length, 0,
+    'no historical hypothesis may be fabricated when no permitted historical evidence is supplied');
+
   const historicalWorld = belief.worlds.find(world =>
     world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
@@ -1927,6 +1981,14 @@ function makeHistoricalManifestLedger({
   assert.deepEqual(worldEnemy.currentPrivateProfile.channels, baselineEnemy.currentPrivateProfile.channels);
   assert.equal(worldEnemy.historicalManifestLoadoutEvidence.fields.attackCoreBase.value, 125);
   assert.equal(worldEnemy.selectedAlternative.historicalLoadoutProfile.petAttackBase.value, 0);
+  assert.deepEqual(worldEnemy.latentBuildState, enemy.latentBuildState,
+    'the source-bound latent build envelope must survive into each enumerated world');
+  assert.equal(worldEnemy.selectedAlternative.latentBuildHypothesis.id, buildHypothesis.id);
+  const worldKnownness = historicalWorld.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.equal(worldKnownness.latentBuildState.revision, latentBuildState.revision);
+  assert.equal(worldKnownness.latentBuildState.hypotheses[0].dimensions
+    .find(row => row.path === 'pet.combatContribution').fields.petAttackBase,
+  'historical_numeric_zero');
   assert.equal(historicalWorld.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
     .historicalManifestLoadout.fields.petAttackBase.knownness, 'historical_numeric_zero');
   assert.notEqual(historicalWorld.worldStateSha256, baseline.worlds[0].worldStateSha256);

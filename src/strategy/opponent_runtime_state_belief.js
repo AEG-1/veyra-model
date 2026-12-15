@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.26.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.26.0';
+const PROVIDER_VERSION = '1.27.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.27.0';
 const OBSERVED_SKILL_EVENT_SCHEMA = 'veyra.observed_skill_event.r246.v1';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
@@ -179,6 +179,18 @@ const PRIVATE_UNOBSERVED_DIMENSIONS = Object.freeze([
   'cooldowns.private'
 ]);
 
+const LATENT_BUILD_STATE_SCHEMA = 'veyra.opponent_latent_build_state.r246.v1';
+const LATENT_BUILD_HYPOTHESIS_SCHEMA = 'veyra.opponent_latent_build_hypothesis.r246.v1';
+const HISTORICAL_BUILD_DIMENSION_FIELD_SPECS = Object.freeze([
+  { path: 'character.baseStats', field: 'attackCoreBase' },
+  { path: 'character.baseStats', field: 'defenseCoreBase' },
+  { path: 'character.baseStats', field: 'criticalChanceBase' },
+  { path: 'equipment.combatContribution', field: 'attackEquipmentBase' },
+  { path: 'equipment.combatContribution', field: 'defenseEquipmentBase' },
+  { path: 'pet.combatContribution', field: 'petAttackBase' },
+  { path: 'pet.combatContribution', field: 'petDefenseBase' }
+]);
+
 const CHANNEL_SPECS = Object.freeze({
   actor: Object.freeze({
     attackCore: { path: ['actorCombatStats', 'attack', 'core', 'effective'], field: 'attack_core_effective' },
@@ -227,6 +239,8 @@ const CONFIG_DESCRIPTOR = Object.freeze({
   supportedNativeRosterShapes: Object.freeze(['1v1', '5v5']),
   rosterReadiness: 'all_observed_roster_actors_must_satisfy_native_required_fields_without_defaults',
   privateUnobservedDimensions: PRIVATE_UNOBSERVED_DIMENSIONS,
+  latentBuildStateSchema: LATENT_BUILD_STATE_SCHEMA,
+  latentBuildHypothesisSchema: LATENT_BUILD_HYPOTHESIS_SCHEMA,
   currentProfileSourceFields: CURRENT_PROFILE_SOURCE_FIELDS,
   eventDecisionChronology: 'unavailable_without_source_authenticated_per_event_cursor_producer',
   directStatFeatureScope: 'exact_same_response_actor_roster_observations_only_no_exchange_or_profile_promotion',
@@ -2670,6 +2684,132 @@ function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection)
   };
 }
 
+
+function makeHistoricalManifestBuildHypothesis(unitRef, evidence) {
+  if (!isRecord(evidence)
+      || evidence.evidenceClass !== 'simulator_assumption'
+      || evidence.sourceAuthentication !== 'caller_supplied_r439_capture_ledger_unverified'
+      || evidence.decisionEligible !== false
+      || evidence.temporalScope !== 'historical_first_seen_match_manifest_only'
+      || evidence.currentProfilePromotion
+        !== 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction'
+      || typeof evidence.revision !== 'string'
+      || !/^[0-9a-f]{64}$/.test(evidence.revision)
+      || typeof evidence.evidenceRef !== 'string'
+      || !isRecord(evidence.fields)) return null;
+
+  const dimensionGroups = [];
+  let numericFieldCount = 0;
+  for (const path of [...new Set(HISTORICAL_BUILD_DIMENSION_FIELD_SPECS.map(row => row.path))]) {
+    const fields = {};
+    for (const spec of HISTORICAL_BUILD_DIMENSION_FIELD_SPECS.filter(row => row.path === path)) {
+      const sourceSpec = HISTORICAL_MANIFEST_LOADOUT_FIELDS.find(row => row.field === spec.field);
+      if (!sourceSpec) return null;
+      const fieldRead = ownField(evidence.fields, spec.field);
+      if (!fieldRead.present || fieldRead.status !== 'present' || !isRecord(fieldRead.value)) return null;
+      const field = fieldRead.value;
+      const valueRead = ownField(field, 'value');
+      const knownnessRead = ownField(field, 'knownness');
+      const sourceFieldRead = ownField(field, 'sourceField');
+      const sourcePathRead = ownField(field, 'sourcePath');
+      const temporalScopeRead = ownField(field, 'temporalScope');
+      const timestampStatusRead = ownField(field, 'fieldTimestampStatus');
+      const expectedPath = 'matches.d.roster[' + unitRef + '].loadout.' + sourceSpec.sourceField;
+      if (!valueRead.present || valueRead.status !== 'present'
+          || !knownnessRead.present || knownnessRead.status !== 'present'
+          || typeof knownnessRead.value !== 'string'
+          || !knownnessRead.value.startsWith('historical_')
+          || !sourceFieldRead.present || sourceFieldRead.status !== 'present'
+          || sourceFieldRead.value !== sourceSpec.sourceField
+          || !sourcePathRead.present || sourcePathRead.status !== 'present'
+          || sourcePathRead.value !== expectedPath
+          || !temporalScopeRead.present || temporalScopeRead.status !== 'present'
+          || temporalScopeRead.value !== 'historical_first_seen_match_manifest_only'
+          || !timestampStatusRead.present || timestampStatusRead.status !== 'present'
+          || timestampStatusRead.value !== 'no_field_specific_observation_timestamp') return null;
+
+      const numeric = knownnessRead.value === 'historical_numeric_zero'
+        || knownnessRead.value === 'historical_numeric_nonzero';
+      if (numeric) {
+        if (typeof valueRead.value !== 'number' || !Number.isFinite(valueRead.value)
+            || (knownnessRead.value === 'historical_numeric_zero' && valueRead.value !== 0)
+            || (knownnessRead.value === 'historical_numeric_nonzero' && valueRead.value === 0)) return null;
+        numericFieldCount += 1;
+      } else if (valueRead.value !== null) {
+        return null;
+      }
+      fields[spec.field] = {
+        value: valueRead.value,
+        knownness: knownnessRead.value,
+        sourceField: sourceFieldRead.value,
+        sourcePath: sourcePathRead.value,
+        temporalScope: temporalScopeRead.value,
+        fieldTimestampStatus: timestampStatusRead.value
+      };
+    }
+    dimensionGroups.push({ path, fields });
+  }
+
+  // A historical bundle is useful only when it contains at least one numeric
+  // field. Missing/invalid/explicit-zero states remain distinct within it.
+  if (numericFieldCount === 0) return null;
+  const hypothesis = {
+    schema: LATENT_BUILD_HYPOTHESIS_SCHEMA,
+    id: 'historical-manifest-build-context-' + evidence.revision.slice(0, 16),
+    actorRef: unitRef,
+    matchId: evidence.matchId,
+    evidenceClass: 'simulator_assumption',
+    sourceAuthentication: evidence.sourceAuthentication,
+    temporalScope: 'historical_first_seen_match_manifest_only',
+    selectionBasis: 'same_match_manifest_observer_anchor_and_exact_side_slot_join_historical_context_only',
+    sourceEventChronologyAuthenticated: false,
+    dimensions: dimensionGroups,
+    coverage: stableValue(evidence.coverage),
+    currentRosterComparison: stableValue(evidence.currentRosterComparison || null),
+    currentProfilePromotion: 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction',
+    decisionEligible: false,
+    simulatable: false,
+    probability: null,
+    probabilityStatus: 'uncalibrated_not_assigned',
+    evidenceRef: evidence.evidenceRef,
+    sourceRevision: evidence.revision
+  };
+  hypothesis.revision = sha256(hypothesis);
+  return hypothesis;
+}
+
+function makeOpponentLatentBuildState({
+  unitRef, matchId, turnNo, lastLogId, unobservedPrivateDimensions, historicalEvidence
+}) {
+  const currentDimensions = unobservedPrivateDimensions.map(row => ({
+    path: row.path,
+    value: null,
+    knownness: row.knownness,
+    evidenceClass: row.evidenceClass,
+    temporalScope: 'current_same_response_private_state',
+    sourcePath: null,
+    decisionEligible: false
+  }));
+  const historicalHypothesis = makeHistoricalManifestBuildHypothesis(unitRef, historicalEvidence);
+  const state = {
+    schema: LATENT_BUILD_STATE_SCHEMA,
+    actorRef: unitRef,
+    matchId: String(matchId),
+    responseCursor: { turnNo, lastLogId },
+    status: historicalHypothesis
+      ? 'current_private_build_unobserved_with_historical_context'
+      : 'current_private_build_unobserved',
+    currentDimensions,
+    hypotheses: historicalHypothesis ? [historicalHypothesis] : [],
+    currentProfilePromotion: 'forbidden_without_same_response_current_source_or_time_ordered_lifecycle_reconstruction',
+    decisionEligible: false,
+    probability: null,
+    probabilityStatus: 'uncalibrated_not_assigned'
+  };
+  state.revision = sha256(state);
+  return state;
+}
+
 function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile, evidence) {
   if (!isRecord(evidence) || evidence.evidenceClass !== 'simulator_assumption'
       || evidence.decisionEligible !== false
@@ -2701,7 +2841,8 @@ function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile
     historicalLoadoutCurrentRosterComparisonRevision: evidence.currentRosterComparison?.revision || null,
     evidenceRefs: [evidence.evidenceRef],
     probability: null,
-    probabilityStatus: 'uncalibrated_not_assigned'
+    probabilityStatus: 'uncalibrated_not_assigned',
+    latentBuildHypothesis: makeHistoricalManifestBuildHypothesis(unitRef, evidence)
   };
 }
 
@@ -3672,6 +3813,24 @@ function buildActorRuntimeState({
     }
   }
   if (currentPrivateProfile.profileEvidenceRevision) evidenceRefs.push('current-roster:' + identity.ref);
+  const unobservedPrivateDimensions = PRIVATE_UNOBSERVED_DIMENSIONS
+    .filter(path => !(skillInventoryObserved && path === 'skills.inventory'))
+    .map(path => ({
+      path,
+      value: null,
+      knownness: 'not_exposed_in_current_source_contract',
+      evidenceClass: 'unknown'
+    }));
+  const latentBuildState = actorRole === 'opponent'
+    ? makeOpponentLatentBuildState({
+      unitRef: identity.ref,
+      matchId,
+      turnNo: observationBatch.turnNo,
+      lastLogId: batchCursor.lastLogId,
+      unobservedPrivateDimensions,
+      historicalEvidence: historicalManifestLoadoutEvidenceWithComparison
+    })
+    : null;
   const profileEvidenceRevision = sha256({
     matchId,
     unitRef: identity.ref,
@@ -3738,14 +3897,8 @@ function buildActorRuntimeState({
     directCombatStatFieldsPresent,
     directCombatStatObservations,
     exchangeStatBreakdownObservations,
-    unobservedPrivateDimensions: PRIVATE_UNOBSERVED_DIMENSIONS
-      .filter(path => !(skillInventoryObserved && path === 'skills.inventory'))
-      .map(path => ({
-        path,
-        value: null,
-        knownness: 'not_exposed_in_current_source_contract',
-        evidenceClass: 'unknown'
-      })),
+    unobservedPrivateDimensions,
+    latentBuildState,
     exchangeObservations: observations,
     decisionTimeExchangeObservations: eligible,
     latentAlternatives,
@@ -3960,6 +4113,23 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
             historicalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(opponent.historicalManifestLoadoutEvidence),
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
+            latentBuildState: opponent.latentBuildState ? {
+              schema: opponent.latentBuildState.schema,
+              status: opponent.latentBuildState.status,
+              revision: opponent.latentBuildState.revision,
+              currentDimensions: privateDimensionKnownness(opponent.latentBuildState.currentDimensions),
+              hypotheses: opponent.latentBuildState.hypotheses.map(hypothesis => ({
+                id: hypothesis.id,
+                evidenceClass: hypothesis.evidenceClass,
+                temporalScope: hypothesis.temporalScope,
+                decisionEligible: hypothesis.decisionEligible,
+                dimensions: hypothesis.dimensions.map(group => ({
+                  path: group.path,
+                  fields: Object.fromEntries(Object.entries(group.fields)
+                    .map(([field, row]) => [field, fieldKnownnessForDigest(row.knownness)]))
+                }))
+              }))
+            } : null,
             directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
             directCombatStats: opponent.directCombatStatObservations.map(item => ({
               field: item.field,
@@ -4083,6 +4253,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           effectMemberObservations: stableValue(opponent.effectMemberObservations),
           engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
+          latentBuildState: stableValue(opponent.latentBuildState),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
           historicalManifestLoadoutEvidence: stableValue(opponent.historicalManifestLoadoutEvidence),
           selectedAlternative: stableValue({
@@ -4109,6 +4280,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             historicalLoadoutCurrentRosterComparisonRevision:
               alternative.historicalLoadoutCurrentRosterComparisonRevision || null,
             currentProfilePromotion: alternative.currentProfilePromotion || null,
+            latentBuildHypothesis: alternative.latentBuildHypothesis || null,
             evidenceRefs: alternative.evidenceRefs
           })
         };
@@ -5279,6 +5451,8 @@ module.exports = {
   FEATURE_SCHEMA,
   ENGINE_PROFILE_FIELDS,
   PRIVATE_UNOBSERVED_DIMENSIONS,
+  LATENT_BUILD_STATE_SCHEMA,
+  LATENT_BUILD_HYPOTHESIS_SCHEMA,
   buildOpponentRuntimeStateBelief,
   projectOpponentRuntimeStateFeatures,
   hashOpponentRuntimeStateValue: sha256
