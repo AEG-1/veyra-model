@@ -119,6 +119,41 @@ for (const accessorField of ['effect', 'chance']) {
     accessorField + ' accessor rejection must happen before combatant mutation');
 }
 
+// Deterministic preview must consume the same descriptor-safe Engine
+// snapshot before it reads any caller-provided proc header. Own accessors on
+// fields that the preview classifies must fail without invoking their getters.
+{
+  const { resolveDeterministicAttackPreview } = global.__require('src/strategy/deterministic_forecast.js');
+  for (const field of ['name', 'chance', 'effect']) {
+    const attacker = fighter('deterministic-accessor-attacker-' + field, 'ally');
+    const defender = fighter('deterministic-accessor-defender-' + field, 'enemy');
+    const before = structuredClone([attacker, defender]);
+    let getterCalls = 0;
+    const proc = {
+      name: 'deterministic accessor probe',
+      effect: 'unregistered_passive_effect',
+      chance: 0.3
+    };
+    Object.defineProperty(proc, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        getterCalls += 1;
+        return field === 'name' ? 'deterministic accessor probe'
+          : field === 'chance' ? 0.3 : 'unregistered_passive_effect';
+      }
+    });
+    assert.throws(() => resolveDeterministicAttackPreview({
+      attacker, defender, skill: { name: 'Slash' }, procConfig: [proc],
+      combatants: [attacker, defender], resourceTransition: null, riderOutcomes: {}
+    }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === field,
+    'deterministic preview must reject accessor-backed ' + field + ' before classification');
+    assert.equal(getterCalls, 0, field + ' getter must not execute in deterministic preview');
+    assert.deepEqual([attacker, defender], before,
+      field + ' accessor rejection must precede all deterministic preview mutation');
+  }
+}
+
 function runDirect(procConfig, eventKey, prepare = null) {
   const attacker = fighter('no-sample-attacker', 'ally');
   const defender = fighter('no-sample-defender', 'enemy');
