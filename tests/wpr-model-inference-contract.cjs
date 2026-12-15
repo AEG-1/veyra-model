@@ -544,8 +544,8 @@ assert.equal(Object.hasOwn(browserStrategicPolicy,
 const wprSource = require('node:fs').readFileSync(
   require.resolve('../src/strategy/wpr_model_inference.js'), 'utf8'
 );
-assert.match(wprSource, /candidate_continuation_receipt_verifier\\.js/);
-assert.doesNotMatch(wprSource, /candidate_continuation_receipt_capability\\.js/,
+assert.match(wprSource, /candidate_continuation_receipt_verifier\.js/);
+assert.doesNotMatch(wprSource, /candidate_continuation_receipt_capability\.js/,
   'browser WPR imports only the verify-only facade, never the producer capability module');
 
 // Traverse the complete value graph exposed by the browser entry point, not
