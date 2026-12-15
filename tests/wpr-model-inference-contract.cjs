@@ -713,6 +713,33 @@ const afterCallerMutationProbability = snapshotEvaluator.evaluate(
 assert.equal(afterCallerMutationProbability, snapshotReferenceProbability,
   'model weights and calibration must be isolated after the evaluator validates its snapshot');
 
+// Snapshot budgets apply to the complete graph, not independently to each
+// container. The legal maximum depth remains usable; the next level is rejected.
+function nestedSnapshot(depth) {
+  let value = { leaf: true };
+  for (let index = 0; index < depth; index += 1) value = { child: value };
+  return value;
+}
+assert.doesNotThrow(() => inference.immutableSnapshot(nestedSnapshot(64)),
+  'the declared maximum JSON nesting depth remains accepted');
+assert.throws(() => inference.immutableSnapshot(nestedSnapshot(65)),
+  error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+  'one level beyond the global nesting limit is rejected before deeper recursion');
+
+// Every individual child array is far below the per-container ceiling. The
+// second case exceeds only the aggregate node budget, proving that nested
+// containers cannot multiply the amount of snapshot work without bound.
+const withinAggregateSnapshotBudget = Array.from(
+  { length: 127 }, () => new Array(1024).fill(0)
+);
+assert.doesNotThrow(() => inference.immutableSnapshot(withinAggregateSnapshotBudget),
+  'a multi-container graph below the aggregate entry limit remains accepted');
+const overAggregateSnapshotBudget = Array.from(
+  { length: 128 }, () => new Array(1024).fill(0)
+);
+assert.throws(() => inference.immutableSnapshot(overAggregateSnapshotBudget),
+  error => error.code === 'WPR_RUNTIME_BOUND_MODEL_INPUT_INVALID',
+  'many individually small containers cannot exceed the aggregate entry budget');
 
 const accessorBoundModel = structuredClone(boundA.boundModel);
 let modelGetterCalls = 0;
