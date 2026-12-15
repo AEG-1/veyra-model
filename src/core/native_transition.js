@@ -718,6 +718,60 @@ function defaultPublicOutcome({ action, result, tokenResult, beforeState, afterS
  * eligible. Tokens are debited/gained only from the explicit tokenTransition
  * record. Non-attack actions require injected capture-backed resolvers.
  */
+function readNativeActionRiderOutcomes(action) {
+  const fail = reason => {
+    const error = new TypeError(
+      'native action riderOutcomes must be an own data property when present'
+    );
+    error.code = 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID';
+    error.reason = reason;
+    throw error;
+  };
+  if (!action || typeof action !== 'object' || Array.isArray(action)) {
+    fail('action_not_record');
+  }
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
+  } catch (_error) {
+    fail('own_descriptor_unavailable');
+  }
+  if (descriptor) {
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      fail('own_accessor');
+    }
+    return descriptor.value == null ? {} : descriptor.value;
+  }
+
+  // A missing field retains the legacy empty-outcome behavior, but an
+  // inherited value is never allowed to supply action effects. Walk only
+  // descriptors: inherited accessors are identified without invoking them.
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(action);
+  } catch (_error) {
+    fail('prototype_unavailable');
+  }
+  let depth = 0;
+  while (prototype !== null) {
+    if (depth >= 64) fail('prototype_chain_too_deep');
+    let inherited;
+    try {
+      inherited = Object.getOwnPropertyDescriptor(prototype, 'riderOutcomes');
+    } catch (_error) {
+      fail('prototype_descriptor_unavailable');
+    }
+    if (inherited) fail('inherited');
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_error) {
+      fail('prototype_unavailable');
+    }
+    depth += 1;
+  }
+  return {};
+}
+
 function createNativeActionTransition({ actionResolvers, publicEventProjector = defaultPublicOutcome } = {}) {
   if (typeof publicEventProjector !== 'function') throw new TypeError('publicEventProjector must be a function');
   // Match the live R245 boundary: capture-backed defaults plus validated
@@ -728,6 +782,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
   return function nativeActionTransition(rosterInput, action, context = {}) {
     if (!Array.isArray(rosterInput)) throw new TypeError('native action transition requires a roster array');
     if (!(context.rng instanceof RandomStream)) throw new TypeError('native action transition requires the search RandomStream');
+    const riderOutcomes = readNativeActionRiderOutcomes(action);
     const detachedRoster = structuredClone(rosterInput);
     // The Native adapter owns the committed action snapshot. Preserve the
     // private Aegis capability only for participants whose current roster
@@ -752,10 +807,6 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
     }
     if (action.skill?.name === 'Aegis Intervention') {
       aegisParticipantIds.add(String(action.actorId));
-      const riderOutcomesDescriptor = Object.getOwnPropertyDescriptor(action, 'riderOutcomes');
-      const riderOutcomes = riderOutcomesDescriptor
-        && Object.prototype.hasOwnProperty.call(riderOutcomesDescriptor, 'value')
-        ? riderOutcomesDescriptor.value : null;
       const aegisDescriptor = riderOutcomes && typeof riderOutcomes === 'object'
         ? Object.getOwnPropertyDescriptor(riderOutcomes, 'aegisProtection') : null;
       const aegisOutcome = aegisDescriptor
@@ -818,7 +869,7 @@ function createNativeActionTransition({ actionResolvers, publicEventProjector = 
         procConfig: action.procConfig || [],
         combatants: roster,
         resourceTransition: action.resourceTransition ?? null,
-        riderOutcomes: action.riderOutcomes ?? {}
+        riderOutcomes
       });
       uncertainty = Array.isArray(result.uncertainty) ? result.uncertainty.slice() : [];
       // Lifecycle-only Aegis uncertainty is event metadata, not a deterministic

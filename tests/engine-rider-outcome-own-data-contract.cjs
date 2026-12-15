@@ -257,4 +257,113 @@ function expectSnapshotRejection(label, riderOutcomes, readCount = () => 0) {
   assert.deepEqual([result.attacker, result.defender], result.before);
 }
 
+
+// The Native transition must validate the enclosing action's riderOutcomes
+// field before cloning or resolving an attack. A nested Engine snapshot cannot
+// protect a caller accessor reached while evaluating action.riderOutcomes.
+{
+  const nativeTransition = api.nativeTransition.createNativeActionTransition();
+  function makeNativeCombatant(id, side) {
+    const unit = fighter(id, side);
+    Object.assign(unit, {
+      petAttackContribution: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      tokens: 0,
+      tokensMax: 100
+    });
+    return unit;
+  }
+  function makeNativeAttackAction(actorId, targetId, prototype = Object.prototype) {
+    return Object.assign(Object.create(prototype), {
+      actorId,
+      targetId,
+      skill: { name: 'Slash', kind: 'atk', family: 'std' },
+      turnBonus: 0,
+      resourceTransition: null,
+      tokenTransition: {
+        cost: 0,
+        gain: 0,
+        max: 100,
+        costPhase: 'before_action',
+        gainPhase: 'after_action',
+        gainOnlyIfActorAlive: true
+      },
+      modifiers: {},
+      procConfig: [],
+      procCatalogComplete: true,
+      eventKey: 'native-rider-outcome-own-data-contract'
+    });
+  }
+  function assertNativeOutcomeRejected(label, action, expectedReason, getterCount, actor, defender) {
+    const roster = [actor, defender];
+    const before = structuredClone(roster);
+    assert.throws(() => nativeTransition(roster, action, {
+      rng: new api.triggers.RandomStream(55814),
+      eventKey: 'native-rider-outcome-own-data-contract'
+    }), error => error.code === 'STRATEGY_NATIVE_ACTION_RIDER_OUTCOMES_INVALID'
+      && error.reason === expectedReason,
+    label + ': Native must reject unsafe action outcome bindings before attack resolution');
+    assert.equal(getterCount(), 0, label + ': Native must inspect descriptors without invoking getters');
+    assert.deepEqual(roster, before, label + ': rejected action outcome bindings must not mutate the caller roster');
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-accessor-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-accessor-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    let getterReads = 0;
+    Object.defineProperty(action, 'riderOutcomes', {
+      enumerable: true,
+      configurable: true,
+      get() {
+        getterReads += 1;
+        actor.shield = 9000;
+        return {};
+      }
+    });
+    assertNativeOutcomeRejected('own action accessor', action, 'own_accessor',
+      () => getterReads, actor, defender);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-inherited-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-inherited-defender', 'enemy');
+    let getterReads = 0;
+    const prototype = {};
+    Object.defineProperty(prototype, 'riderOutcomes', {
+      configurable: true,
+      get() {
+        getterReads += 1;
+        actor.shield = 9000;
+        return {};
+      }
+    });
+    const action = makeNativeAttackAction(actor.id, defender.id, prototype);
+    assertNativeOutcomeRejected('inherited action accessor', action, 'inherited',
+      () => getterReads, actor, defender);
+  }
+
+  {
+    const actor = makeNativeCombatant('native-rider-valid-attacker', 'ally');
+    const defender = makeNativeCombatant('native-rider-valid-defender', 'enemy');
+    const action = makeNativeAttackAction(actor.id, defender.id);
+    Object.defineProperty(action, 'riderOutcomes', {
+      value: Object.freeze({}),
+      enumerable: true,
+      configurable: false,
+      writable: false
+    });
+    const result = nativeTransition([actor, defender], action, {
+      rng: new api.triggers.RandomStream(55815),
+      eventKey: 'native-rider-outcome-own-data-contract'
+    });
+    assert.equal(result.events.length, 1);
+    assert.equal(result.events[0].type, 'action_resolved',
+      'an own-data outcome record continues through the maintained Native attack path');
+    assert.ok(result.afterState[1].hp < defender.hp,
+      'the valid own-data action still resolves its ordinary attack');
+  }
+}
+
 console.log('Engine rider-outcome own-data contract passed: top-level/nested accessors, inherited values, sparse arrays, symbols, cycles and unbounded graphs fail before participant mutation; valid data continues through existing semantic guards.');
