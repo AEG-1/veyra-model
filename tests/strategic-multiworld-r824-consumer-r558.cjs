@@ -662,15 +662,9 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
 
 assert.equal(typeof R419Population.createCandidateContinuationTrainingRows, 'function');
 assert.equal(typeof R419Population.prepareCandidateContinuationWprTrainingCohort, 'function');
-const intakeMatchId = wprExpectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.matchId;
-const intakeSourceMatchIdSha256 = runner.hashJson({
-  schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1',
-  matchId: intakeMatchId
-});
-const intakeSourceMatchClusterId = runner.hashJson({
-  schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
-  sourceMatchIdSha256: intakeSourceMatchIdSha256
-});
+// This R558 fixture is intentionally a synthetic simulator-assumption world:
+// it has no materialized match ID and must be rejected before source-match
+// admission, receipt validation, or feature construction.
 const intakeSplitManifestCore = {
   schema: R419Population.CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA,
   target: R419Population.CANDIDATE_CONTINUATION_TARGET,
@@ -680,25 +674,38 @@ const intakeSplitManifestCore = {
     version: 'v1',
     configSha256: DIGEST('9')
   },
-  trainingClusters: [intakeSourceMatchClusterId],
-  modelSelectionClusters: [DIGEST('a')],
-  calibrationClusters: [DIGEST('b')],
-  finalTestClusters: [DIGEST('c')]
+  trainingClusters: [DIGEST('1')],
+  modelSelectionClusters: [DIGEST('2')],
+  calibrationClusters: [DIGEST('3')],
+  finalTestClusters: [DIGEST('4')]
 };
 const intakeSplitManifest = {
   ...intakeSplitManifestCore,
   sha256: R419Population.candidateContinuationSplitManifestSha256(intakeSplitManifestCore)
 };
+let intakeReceiptValidatorCalls = 0;
+let intakeFeatureProviderCalls = 0;
 assert.throws(() => R419Population.createCandidateContinuationTrainingRows({
   developmentReceiptEntries: [{
     receipt: wprContinuationEntry.outcome.continuationReceipt,
     expectedBindings: wprExpectedBindings
   }],
-  receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt,
+  receiptValidator(receipt, expectedBindings) {
+    intakeReceiptValidatorCalls += 1;
+    return Ensemble.validateSimulatorCreatedContinuationReceipt(receipt, expectedBindings);
+  },
   splitManifest: intakeSplitManifest,
-  ...continuationTrainingContractInput
+  ...continuationTrainingContractInput,
+  featureProvider(observation, context) {
+    intakeFeatureProviderCalls += 1;
+    return continuationTrainingContractInput.featureProvider(observation, context);
+  }
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
-'R419 development receipt intake routes original R824 v3 receipts through the private adapter and rejects synthetic fixtures before row creation');
+'R419 development receipt intake rejects a synthetic R824 fixture world before row creation');
+assert.equal(intakeReceiptValidatorCalls, 0,
+  'synthetic fixture rejection happens before invoking the canonical R824 receipt validator');
+assert.equal(intakeFeatureProviderCalls, 0,
+  'synthetic fixture rejection happens before constructing continuation features');
 assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
