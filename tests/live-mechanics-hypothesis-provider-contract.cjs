@@ -1511,7 +1511,8 @@ for (const configure of [
   assert.deepEqual(activeRecipient.aegisProtections, activeLedgerBefore,
     'hypothesis construction must not mutate the live active ledger');
   assert.equal(activeSet.hiddenStateSet.probabilitiesAssigned, false);
-  assert.equal(Object.hasOwn(activeSet, 'liveSubmissionAuthorized'), false,\n    'an incomplete hypothesis set must not carry a live-submission authority field');
+  assert.equal(Object.hasOwn(activeSet, 'liveSubmissionAuthorized'), false,
+    'an incomplete hypothesis set must not carry a live-submission authority field');
 }
 
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
