@@ -16,11 +16,25 @@ const MINIMUM_MODEL_SELECTION_ROWS = 20;
 const MINIMUM_MODEL_SELECTION_CLUSTERS = 5;
 const MODEL_SELECTION_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection.r419.v2';
 const MODEL_SELECTION_POLICY_SCHEMA = 'veyra.wpr.candidate_continuation_model_selection_policy.r419.v2';
-const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-model-family-and-sequence-ablation-grid';
-const MODEL_SELECTION_POLICY_VERSION = '2.1.0';
+const MODEL_SELECTION_POLICY_ID = 'r419-continuation-wpr-model-family-sequence-and-interaction-grid';
+const MODEL_SELECTION_POLICY_VERSION = '2.2.0';
 const MODEL_SELECTION_METRIC = 'equal_source_match_cluster_weighted_binary_log_loss';
 const MODEL_SELECTION_TIE_BREAK = 'lowest_log_loss_then_candidate_id_lexicographic';
 const MINIMUM_FAMILY_ROWS_PER_PARAMETER = 3;
+const DOMAIN_PAIRWISE_INTERACTION_PAIRS = Object.freeze([
+  Object.freeze(['self_hp_fraction', 'sequence_lag_1_damage_per_self_max_hp']),
+  Object.freeze(['self_hp_fraction', 'sequence_lag_1_heal_per_self_max_hp']),
+  Object.freeze(['self_shield_fraction', 'sequence_lag_1_damage_per_self_max_hp']),
+  Object.freeze(['self_resource_fraction', 'sequence_lag_1_type_attack']),
+  Object.freeze(['self_stun_turns_mean', 'sequence_lag_1_actor_is_opponent']),
+  Object.freeze(['self_stun_turns_mean', 'sequence_lag_1_type_attack']),
+  Object.freeze(['opponent_hp_fraction_mean', 'sequence_lag_1_actor_is_self']),
+  Object.freeze(['opponent_hp_fraction_mean', 'sequence_lag_1_target_is_opponent']),
+  Object.freeze(['opponent_stun_turns_mean', 'sequence_lag_1_actor_is_self']),
+  Object.freeze(['recent_incoming_damage_recency_weighted_norm', 'sequence_lag_1_target_is_self']),
+  Object.freeze(['recent_outgoing_damage_recency_weighted_norm', 'sequence_lag_1_target_is_opponent']),
+  Object.freeze(['legal_attack_action_fraction', 'opponent_hp_fraction_mean'])
+]);
 const MODEL_SELECTION_CANDIDATES = Object.freeze([
   Object.freeze({ id: 'cluster-prevalence-baseline', modelFamily: 'constant_logistic', featureTransform: 'constant_only_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0 }) }),
   Object.freeze({ id: 'state-only-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'state_only_ablation_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
@@ -28,6 +42,8 @@ const MODEL_SELECTION_CANDIDATES = Object.freeze([
   Object.freeze({ id: 'recency-pooled-action-lags-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_plus_recency_pooled_action_lags_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.03, lambda: 0.05 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-default', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.01 }) }),
   Object.freeze({ id: 'sequence-logistic-l2-strong', modelFamily: 'linear_logistic', featureTransform: 'identity_v1', trainerOptions: Object.freeze({ epochs: 1200, learningRate: 0.05, lambda: 0.1 }) }),
+  Object.freeze({ id: 'sequence-interaction-logistic-l2-default', modelFamily: 'interaction_logistic', featureTransform: 'identity_plus_domain_pairwise_interactions_v1', trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.025, lambda: 0.1 }) }),
+  Object.freeze({ id: 'sequence-interaction-logistic-l2-strong', modelFamily: 'interaction_logistic', featureTransform: 'identity_plus_domain_pairwise_interactions_v1', trainerOptions: Object.freeze({ epochs: 1600, learningRate: 0.025, lambda: 0.5 }) }),
   Object.freeze({ id: 'sequence-quadratic-logistic-l2-default', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.1 }) }),
   Object.freeze({ id: 'sequence-quadratic-logistic-l2-strong', modelFamily: 'quadratic_logistic', featureTransform: 'identity_plus_elementwise_squares_v1', trainerOptions: Object.freeze({ epochs: 1400, learningRate: 0.025, lambda: 0.5 }) })
 ]);
@@ -184,14 +200,49 @@ function fitWeightedBinaryLogistic({
 }
 
 
-function minimumModelFamilyRows(featureCount) {
-  if (!Number.isSafeInteger(featureCount) || featureCount < 1) {
-    fail('continuation feature count is invalid for model-family support',
+function minimumModelFamilyRows(featureNames, featureTransform) {
+  if (!Array.isArray(featureNames) || featureNames.length < 1
+      || featureNames.some(name => typeof name !== 'string' || !name.trim())
+      || new Set(featureNames).size !== featureNames.length) {
+    fail('continuation feature schema is invalid for model-family support',
       'WPR_CONTINUATION_MODEL_SELECTION_FEATURES_INVALID');
   }
-  // The quadratic family doubles the input basis. Require at least three
-  // decisive observations per fitted coefficient before comparing it.
-  return Math.max(MINIMUM_MODEL_SELECTION_ROWS, 3 * (featureCount * 2 + 1));
+  const projectedWidth = projectCandidateContinuationVector(
+    Array(featureNames.length).fill(0), featureNames, featureTransform
+  ).length;
+  // Nonlinear candidates must carry at least three decisive observations per
+  // fitted coefficient, using the actual versioned projection width.
+  return Math.max(MINIMUM_MODEL_SELECTION_ROWS,
+    MINIMUM_FAMILY_ROWS_PER_PARAMETER * (projectedWidth + 1));
+}
+
+function activeModelSelectionCandidates({
+  featureNames,
+  trainingDecisiveRowCount,
+  selectionDecisiveRowCount,
+  trainingDecisiveMatchClusterCount,
+  selectionDecisiveMatchClusterCount
+} = {}) {
+  for (const [label, value] of Object.entries({
+    trainingDecisiveRowCount,
+    selectionDecisiveRowCount,
+    trainingDecisiveMatchClusterCount,
+    selectionDecisiveMatchClusterCount
+  })) {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      fail(label + ' must be a nonnegative safe integer',
+        'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INVALID');
+    }
+  }
+  return Object.freeze(MODEL_SELECTION_CANDIDATES.filter(candidate => {
+    if (candidate.modelFamily !== 'interaction_logistic'
+        && candidate.modelFamily !== 'quadratic_logistic') return true;
+    const requiredRows = minimumModelFamilyRows(featureNames, candidate.featureTransform);
+    return trainingDecisiveRowCount >= requiredRows
+      && selectionDecisiveRowCount >= requiredRows
+      && trainingDecisiveMatchClusterCount >= MINIMUM_DECISIVE_MATCH_CLUSTERS
+      && selectionDecisiveMatchClusterCount >= MINIMUM_MODEL_SELECTION_CLUSTERS;
+  }));
 }
 
 function isPublicSequenceFeature(name) {
@@ -306,6 +357,25 @@ function projectCandidateContinuationVector(vector, featureNames, featureTransfo
     }
     return expanded;
   }
+  if (featureTransform === 'identity_plus_domain_pairwise_interactions_v1') {
+    const indexByName = new Map(featureNames.map((name, index) => [name, index]));
+    const interactions = [];
+    for (const [leftName, rightName] of DOMAIN_PAIRWISE_INTERACTION_PAIRS) {
+      const leftIndex = indexByName.get(leftName);
+      const rightIndex = indexByName.get(rightName);
+      if (leftIndex === undefined && rightIndex === undefined) continue;
+      if (leftIndex === undefined || rightIndex === undefined) {
+        fail('domain interaction projection requires both members of every selected state/sequence pair',
+          'WPR_CONTINUATION_MODEL_FEATURES_INVALID');
+      }
+      interactions.push(vector[leftIndex] * vector[rightIndex]);
+    }
+    if (interactions.length === 0 || interactions.some(value => !Number.isFinite(value))) {
+      fail('domain interaction projection is empty or overflowed',
+        'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW');
+    }
+    return vector.concat(interactions);
+  }
   fail('continuation model feature transform is unsupported',
     'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
 }
@@ -316,7 +386,9 @@ function validateModelFamilyTransform(modelFamily, featureTransform, label) {
       && ['identity_v1', 'state_only_ablation_v1', 'sequence_only_ablation_v1',
         'identity_plus_recency_pooled_action_lags_v1'].includes(featureTransform))
     || (modelFamily === 'quadratic_logistic'
-      && featureTransform === 'identity_plus_elementwise_squares_v1');
+      && featureTransform === 'identity_plus_elementwise_squares_v1')
+    || (modelFamily === 'interaction_logistic'
+      && featureTransform === 'identity_plus_domain_pairwise_interactions_v1');
   if (!valid) {
     fail(label + ' has an unsupported model-family/feature-transform pair',
       'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
@@ -515,7 +587,7 @@ function selectCandidateContinuationTrainer({
 
 function validateCandidateContinuationModelSelection(
   selection, split, trainerOptions, modelFamily, featureTransform,
-  trainingDecisiveRowCount, featureNames
+  trainingDecisiveRowCount, trainingDecisiveMatchClusterCount, featureNames
 ) {
   exactKeys(selection, [
     'schema', 'policyIdentity', 'metric', 'candidateSet', 'candidateSetSha256',
@@ -526,12 +598,13 @@ function validateCandidateContinuationModelSelection(
     'selectedFeatureTransform', 'selectedTrainerOptions', 'selectedLogLoss',
     'selectedCoefficientsSha256', 'tieBreak'
   ], 'candidateContinuationModelSelection');
-  const quadraticEligible = trainingDecisiveRowCount >= minimumModelFamilyRows(featureNames.length)
-    && selection.decisiveRowCount >= minimumModelFamilyRows(featureNames.length)
-    && selection.decisiveSourceMatchClusterCount >= MINIMUM_MODEL_SELECTION_CLUSTERS;
-  const expectedCandidates = MODEL_SELECTION_CANDIDATES.filter(candidate =>
-    candidate.modelFamily !== 'quadratic_logistic' || quadraticEligible
-  );
+  const expectedCandidates = activeModelSelectionCandidates({
+    featureNames,
+    trainingDecisiveRowCount,
+    selectionDecisiveRowCount: selection.decisiveRowCount,
+    trainingDecisiveMatchClusterCount,
+    selectionDecisiveMatchClusterCount: selection.decisiveSourceMatchClusterCount
+  });
   const expectedCandidateSet = modelSelectionCandidateSet(expectedCandidates);
   const expectedPolicyIdentity = modelSelectionPolicyIdentity(expectedCandidateSet);
   exactKeys(selection.policyIdentity, ['id', 'version', 'configSha256'],
@@ -772,7 +845,8 @@ function validateCandidateContinuationWprModel(model) {
   validateTrainerOptions(model.trainerOptions);
   validateCandidateContinuationModelSelection(
     model.modelSelection, split, model.trainerOptions, model.modelFamily,
-    model.featureTransform, model.trainingDecisiveRowCount, model.featureNames
+    model.featureTransform, model.trainingDecisiveRowCount,
+    model.trainingDecisiveSourceMatchClusterIds.length, model.featureNames
   );
   validateSelectedCandidateCoefficients(model.modelSelection, model.coefficients);
   const modelCore = { ...model };
@@ -855,13 +929,13 @@ function fitCandidateContinuationWprModel(input = {}) {
   const trainingDecisiveClusterCount = decisiveClusters.length;
   const selectionDecisiveClusterCount = new Set(selectionDecisiveRows
     .map(row => row.sourceMatchClusterId)).size;
-  const quadraticEligible = decisiveRows.length >= minimumModelFamilyRows(featureNames.length)
-    && selectionDecisiveRows.length >= minimumModelFamilyRows(featureNames.length)
-    && trainingDecisiveClusterCount >= MINIMUM_DECISIVE_MATCH_CLUSTERS
-    && selectionDecisiveClusterCount >= MINIMUM_MODEL_SELECTION_CLUSTERS;
-  const activeCandidates = MODEL_SELECTION_CANDIDATES.filter(candidate =>
-    candidate.modelFamily !== 'quadratic_logistic' || quadraticEligible
-  );
+  const activeCandidates = activeModelSelectionCandidates({
+    featureNames,
+    trainingDecisiveRowCount: decisiveRows.length,
+    selectionDecisiveRowCount: selectionDecisiveRows.length,
+    trainingDecisiveMatchClusterCount: trainingDecisiveClusterCount,
+    selectionDecisiveMatchClusterCount: selectionDecisiveClusterCount
+  });
   const candidateFits = activeCandidates.map(candidate => {
     const options = validateTrainerOptions(candidate.trainerOptions);
     const transformedVectors = featureVectors.map(vector =>
@@ -1537,6 +1611,9 @@ module.exports = Object.freeze({
   projectCandidateContinuationVector,
   selectCandidateContinuationTrainer,
   validateSelectedCandidateCoefficients,
+  DOMAIN_PAIRWISE_INTERACTION_PAIRS,
+  minimumModelFamilyRows,
+  activeModelSelectionCandidates,
   fitCandidateContinuationWprModel,
   validateCandidateContinuationWprModel,
   fitSourceMatchWeightedPlatt,

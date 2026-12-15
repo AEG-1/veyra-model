@@ -52,6 +52,16 @@ assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
   [0.5, -0.25], ['self_hp_fraction', 'recent_incoming_damage_momentum_norm'],
   'constant_only_v1'
 ), [0], 'constant baseline ignores features and retains only the fitted intercept');
+const pairwiseFeatureNames = ['self_hp_fraction', 'sequence_lag_1_damage_per_self_max_hp'];
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.4, 0.5], pairwiseFeatureNames,
+  'identity_plus_domain_pairwise_interactions_v1'
+), [0.4, 0.5, 0.2],
+'domain interaction transform appends a deterministic state × newest-action damage product');
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  [0.4], ['self_hp_fraction'], 'identity_plus_domain_pairwise_interactions_v1'
+), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURES_INVALID',
+'a partial state/sequence interaction pair cannot silently disappear');
 assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   [1], ['signal'], 'unversioned_transform'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
@@ -65,6 +75,35 @@ const expectedLagFeatureNames = Array.from(
     'sequence_lag_' + (stepIndex + 1) + '_' + name
   )
 ).flat();
+const interactionMinimumRows = ContinuationModel.minimumModelFamilyRows(
+  providerFeatureNames, 'identity_plus_domain_pairwise_interactions_v1'
+);
+const quadraticMinimumRows = ContinuationModel.minimumModelFamilyRows(
+  providerFeatureNames, 'identity_plus_elementwise_squares_v1'
+);
+assert.equal(interactionMinimumRows,
+  3 * (providerFeatureNames.length + ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS.length + 1));
+assert.ok(interactionMinimumRows < quadraticMinimumRows,
+  'the bounded interaction basis carries a lower, but still parameter-proportional, support floor than the full quadratic basis');
+const modelSelectionBelowInteractionFloor = ContinuationModel.activeModelSelectionCandidates({
+  featureNames: providerFeatureNames,
+  trainingDecisiveRowCount: interactionMinimumRows - 1,
+  selectionDecisiveRowCount: interactionMinimumRows,
+  trainingDecisiveMatchClusterCount: 5,
+  selectionDecisiveMatchClusterCount: 5
+});
+assert.equal(modelSelectionBelowInteractionFloor.some(candidate => candidate.modelFamily === 'interaction_logistic'), false,
+  'interaction model is not fit when either independent partition is below its parameter support floor');
+const modelSelectionAtInteractionFloor = ContinuationModel.activeModelSelectionCandidates({
+  featureNames: providerFeatureNames,
+  trainingDecisiveRowCount: interactionMinimumRows,
+  selectionDecisiveRowCount: interactionMinimumRows,
+  trainingDecisiveMatchClusterCount: 5,
+  selectionDecisiveMatchClusterCount: 5
+});
+assert.equal(modelSelectionAtInteractionFloor.filter(candidate => candidate.modelFamily === 'interaction_logistic').length, 2);
+assert.equal(modelSelectionAtInteractionFloor.some(candidate => candidate.modelFamily === 'quadratic_logistic'), false,
+  'interaction candidate may be compared once its smaller basis is supported, while the larger quadratic family stays gated');
 assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
 assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
   'every declared action lag must be present in the maintained public feature schema');
@@ -367,6 +406,90 @@ assert.ok(familySelection.candidateScores.find(score => score.candidateId === 'q
 'held-out nonlinear model beats the training-only cluster-weighted prevalence baseline');
 assert.notEqual(trainingFamilyClusters[0], selectionFamilyClusters[0],
   'family comparison uses distinct source-match clusters for fitting and selection');
+
+// A separate source-match-held-out mechanism test demonstrates why the
+// bounded state × newest-action interaction family is distinct from additive
+// state/sequence effects. This synthetic XOR/AND fixture tests projection and
+// selection mechanics only; it is not accepted training or calibration evidence.
+const interactionFamilyValues = [0, 1];
+const interactionFeatureNames = ['self_hp_fraction', 'sequence_lag_1_damage_per_self_max_hp'];
+const interactionTrainingRows = [];
+const interactionSelectionRows = [];
+const interactionTrainingClusters = Array.from({ length: 6 }, (_, index) =>
+  (index + 41).toString(16).padStart(64, '0'));
+const interactionSelectionClusters = Array.from({ length: 6 }, (_, index) =>
+  (index + 51).toString(16).padStart(64, '0'));
+function buildInteractionRows(target, split, clusters) {
+  clusters.forEach((clusterId, clusterIndex) => {
+    interactionFamilyValues.forEach(stateValue => {
+      interactionFamilyValues.forEach(sequenceValue => {
+        const terminalOutcome = stateValue * sequenceValue === 1
+          ? 'policy_side_win' : 'opponent_side_win';
+        target.push({
+          receiptSha256: Learning.digest({ split, clusterIndex, stateValue, sequenceValue, terminalOutcome }),
+          sourceMatchClusterId: clusterId,
+          terminalOutcome,
+          features: {
+            self_hp_fraction: stateValue,
+            sequence_lag_1_damage_per_self_max_hp: sequenceValue
+          }
+        });
+      });
+    });
+  });
+}
+buildInteractionRows(interactionTrainingRows, 'interaction-training', interactionTrainingClusters);
+buildInteractionRows(interactionSelectionRows, 'interaction-selection', interactionSelectionClusters);
+const interactionTrainingLabels = interactionTrainingRows.map(row =>
+  row.terminalOutcome === 'policy_side_win' ? 1 : 0);
+const interactionTrainingWeights = interactionTrainingRows.map(() => 1 / interactionFamilyValues.length ** 2);
+const interactionBaselineOptions = { epochs: 1600, learningRate: 0.05, lambda: 0.01 };
+const interactionLinearOptions = { epochs: 1600, learningRate: 0.05, lambda: 0.01 };
+const interactionModelOptions = { epochs: 1600, learningRate: 0.05, lambda: 0.1 };
+const interactionBaselineFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: interactionTrainingRows.map(() => [0]),
+  labels: interactionTrainingLabels,
+  sampleWeights: interactionTrainingWeights,
+  ...interactionBaselineOptions
+});
+const interactionLinearFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: interactionTrainingRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector(
+      interactionFeatureNames.map(name => row.features[name]), interactionFeatureNames, 'identity_v1')),
+  labels: interactionTrainingLabels,
+  sampleWeights: interactionTrainingWeights,
+  ...interactionLinearOptions
+});
+const interactionFit = ContinuationModel.fitWeightedBinaryLogistic({
+  featureVectors: interactionTrainingRows.map(row =>
+    ContinuationModel.projectCandidateContinuationVector(
+      interactionFeatureNames.map(name => row.features[name]), interactionFeatureNames,
+      'identity_plus_domain_pairwise_interactions_v1')),
+  labels: interactionTrainingLabels,
+  sampleWeights: interactionTrainingWeights,
+  ...interactionModelOptions
+});
+const interactionSelection = ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    { candidateId: 'interaction-baseline', modelFamily: 'constant_logistic',
+      featureTransform: 'constant_only_v1', trainerOptions: interactionBaselineOptions,
+      coefficients: interactionBaselineFit.coefficients },
+    { candidateId: 'interaction-linear', modelFamily: 'linear_logistic',
+      featureTransform: 'identity_v1', trainerOptions: interactionLinearOptions,
+      coefficients: interactionLinearFit.coefficients },
+    { candidateId: 'interaction-cross-term', modelFamily: 'interaction_logistic',
+      featureTransform: 'identity_plus_domain_pairwise_interactions_v1', trainerOptions: interactionModelOptions,
+      coefficients: interactionFit.coefficients }
+  ],
+  selectionRows: interactionSelectionRows,
+  featureNames: interactionFeatureNames
+});
+assert.equal(interactionSelection.selectedCandidateId, 'interaction-cross-term');
+assert.ok(interactionSelection.candidateScores.find(score => score.candidateId === 'interaction-cross-term').weightedLogLoss
+  < interactionSelection.candidateScores.find(score => score.candidateId === 'interaction-linear').weightedLogLoss,
+'held-out clusters prefer the interaction model when the synthetic target contains a state × sequence conjunction');
+assert.notEqual(interactionTrainingClusters[0], interactionSelectionClusters[0],
+  'interaction capacity is compared using independent source-match clusters');
 
 const widerFeatureNames = ['signal', 'state_a', 'state_b', 'state_c'];
 const widerSelectionRows = rows.map(row => ({
