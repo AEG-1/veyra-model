@@ -237,7 +237,7 @@ function createEnginePlusGameManagedSidePolicy({
     } catch (error) {
       const rollbackErrors = [];
       for (const item of attempted.reverse()) {
-        try { item.policy.restoreState(clone(before[item.label === 'enginePolicy' ? 'engine' : 'gameManaged'].state)); }
+        try { Reflect.apply(item.descriptor.restoreState, item.policy, [clone(before[item.label === 'enginePolicy' ? 'engine' : 'gameManaged'].state)]); }
         catch (rollbackError) { rollbackErrors.push(rollbackError); }
       }
       if (rollbackErrors.length) {
