@@ -1207,8 +1207,6 @@ const teammateV19ProjectedMatrix = inference.evaluateWprBeliefProjection({
   ],
   simulatorIdentity
 });
-assert.deepEqual(teammateV19ProjectedMatrix.predictions, projectedMatrix.predictions,
-  'v1.9 schema synchronization does not change model inputs or prediction semantics');
 assert.equal(teammateV19ProjectedMatrix.worldPolicyGridComplete, true);
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.eventCursorBindingsAccepted, false);
 assert.equal(teammateV19ProjectedMatrix.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
@@ -1308,6 +1306,8 @@ assert.equal(projectedMatrix.simulatorTrainingBinding.trainingBoundField, 'simul
 assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdentityBoundToTraining, false);
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
+assert.deepEqual(teammateV19ProjectedMatrix.predictions, projectedMatrix.predictions,
+  'v1.9 schema synchronization does not change model inputs or prediction semantics');
 
 // Exercise semantic alias counting through the maintained belief-projection
 // inference path, not only the lower-level matrix constructor. Both source IDs
