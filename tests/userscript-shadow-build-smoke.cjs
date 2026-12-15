@@ -1252,6 +1252,21 @@ async function runScenario({
       'the stopped generation never exposes the obsolete timeout rejection');
     assert.equal(installed.getStatus().shadowRunning, false);
     assert.equal(installed.getStatus().killSwitchEngaged, true);
+  } else if (expectedStatus === 'outcome_unresolved') {
+    const result = installed.getStatus().lastResult;
+    assert.ok(result, 'the installed controller retains the legal Heal candidate diagnostic');
+    assert.equal(installed.getStatus().lastError, null,
+      'unresolved Heal outcome is an abstention result, not an identity/runtime error');
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.selectedAction.status, 'withheld_unresolved_outcome');
+    assert.equal(result.selectedAction.candidateHandle, null);
+    assert.equal(result.hypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(result.requestOutcome.requestSent, false);
+    assert.equal(result.requestOutcome.status, 'disabled');
+    assert.equal(result.turnCycleObservation.strategicDecisionAuthorized, false);
+    assert.equal(result.turnCycleObservation.serverLegalActionsEstablished, false);
+    assert.equal(result.candidateSetStatus, 'complete_for_current_viewer_inventory');
+    assert.ok(result.candidateSetCoverage.legalActionCount > 0);
   } else {
     assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
       'an account or side mismatch is reported as not ready before Engine evaluation');
