@@ -9,6 +9,8 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const { getSkill } = global.__require('src/core/skill_rules.js');
+assert.equal(getSkill('Brand of Guilt').riders.applyNextCasterActionMark, 0.25,
+  'the maintained skill catalog must expose Brand of Guilt\'s source-owned mark rider');
 
 const FIXTURE_EVIDENCE = 'fixture://r824-engine-brand-of-guilt-target-mark';
 const actorId = 'ally-inquisitor-1';
@@ -66,7 +68,7 @@ const scenario = {
       hp: 150000,
       attackCore: 600,
       defenseCore: 10000,
-      resourceName: 'Focus'
+      resourceName: 'Zeal'
     }),
     makeCombatant({
       id: targetId,
