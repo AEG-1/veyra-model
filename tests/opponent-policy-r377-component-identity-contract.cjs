@@ -230,6 +230,12 @@ function compose(enginePolicy, gameManagedPolicy) {
       return Reflect.has(object, property);
     }
   });
+  assert.equal(Reflect.has(proxied, 'snapshotState'), false,
+    'the hostile Proxy fixture must actually hide the inherited snapshot method');
+  assert.equal(Reflect.has(proxied, 'restoreState'), false,
+    'the hostile Proxy fixture must actually hide the inherited restore method');
+  assert.equal(hasTrapCalls, 2);
+  hasTrapCalls = 0;
   const managed = makePolicy('managed');
   assert.throws(() => compose(proxied, managed.policy),
     error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
