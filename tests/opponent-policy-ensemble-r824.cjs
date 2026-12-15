@@ -241,14 +241,14 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         { hp: 10000, maxHP: 20000 },
         { hp: 18000, maxHP: 40000 },
         { hp: 12000, maxHP: 20000 },
-        { hp: 10000, maxHP: 100000 }
+        { hp: 24000, maxHP: 50000 }
       ]
       : [
         null,
         { hp: 12000, maxHP: 20000 },
-        { hp: 16000, maxHP: 40000 },
+        { hp: 18000, maxHP: 40000 },
         { hp: 10000, maxHP: 20000 },
-        { hp: 19000, maxHP: 20000 }
+        { hp: 24000, maxHP: 50000 }
       ];
     for (let position = 1; position <= 5; position += 1) {
       const allyId = position === 1
@@ -257,10 +257,10 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
         ? R380_ENGINE_HEALER_ID : 'r380-engine-enemy-paladin-' + position;
       const ally = makeR380EngineCombatant({
         id: allyId, side: 'ally', className: 'Paladin', position,
-        hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 100000
+        hp: 100000, maxHP: 100000, attackCore: position === 1 ? 1000 : 8000
       });
       const enemyStats = position === 1
-        ? { hp: 140000, maxHP: 140000 }
+        ? { hp: 20000, maxHP: 20000 }
         : enemyHealth[position - 1];
       const enemy = makeR380EngineCombatant({
         id: enemyId,
@@ -465,6 +465,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
       healCost: 5,
       healRate: 0.05,
       healOrder: 'current-public-raw-hp-then-position',
+      clericRotation: ['Heal', 'Heal', 'Power Slash'],
       fixtureEvidence: R380_ENGINE_EVIDENCE
     })
   };
@@ -518,7 +519,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     id: 'r824-r380-engine-lowest-health-support',
     seed: 38024,
     profiles: {
-      'self:1': { rotationSlots: ['Heal', 'Power Slash'], targetType: 'st_low' }
+      'self:1': { rotationSlots: ['Heal', 'Heal', 'Power Slash'], targetType: 'st_low' }
     },
     defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
   });
@@ -528,7 +529,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     seed: 38025,
     profiles: {
       'self:1': {
-        rotationSlots: ['Heal', 'Power Slash'],
+        rotationSlots: ['Heal', 'Heal', 'Power Slash'],
         targetType: 'st_low',
         supportTargetRule: 'first_legal'
       }
@@ -611,39 +612,48 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
 
     for (const trace of comparison.traces) {
       const events = trace.events;
-      const healEvent = events.find(event => event.type === 'native_action'
+      const healEvents = events.filter(event => event.type === 'native_action'
         && event.actorId === R380_ENGINE_HEALER_ID && event.skill === 'Heal');
-      assert.ok(healEvent, 'the Cleric R376/R380 response policy must execute native Heal through R173');
-      const healerBefore = healEvent.stateBeforeSnapshot
-        .find(unit => String(unit.id) === R380_ENGINE_HEALER_ID);
-      const livingSameSide = healEvent.stateBeforeSnapshot.filter(unit =>
-        unit.slotVacant !== true && String(unit.side) === String(healerBefore.side)
-        && unit.alive === true && Number(unit.hp) > 0);
-      const lowestFraction = livingSameSide.slice().sort((left, right) =>
-        Number(left.hp) / Number(left.maxHP) - Number(right.hp) / Number(right.maxHP)
-        || Number(left.position) - Number(right.position)
-        || String(left.id).localeCompare(String(right.id)))[0];
-      const firstLegal = livingSameSide.slice().sort((left, right) =>
-        Number(left.hp) - Number(right.hp)
-        || Number(left.position) - Number(right.position)
-        || String(left.id).localeCompare(String(right.id)))[0];
-      const expectedRecipient = cell.opponentPolicyIdentity.id === r380EnginePolicy.id
-        ? lowestFraction : firstLegal;
-      assert.equal(healEvent.targetId, String(expectedRecipient.id),
-        'the response target must follow its named R380 public-health or R376 first-legal policy');
-      assert.equal(healEvent.targetStateBefore.id, healEvent.targetId);
-      assert.equal(healEvent.targetStateAfter.id, healEvent.targetId);
-      assert.equal(healEvent.targetStateAfter.alive, true);
-      assert.equal(healEvent.tokenTransition.cost, 5);
-      assert.equal(healEvent.tokenTransition.afterCost, healEvent.tokenTransition.before - 5);
-      const expectedHealAmount = Math.round(
-        healEvent.targetStateBefore.maxHP * r380EngineSkillRules.getSkill('Heal').healRate
-      );
-      assert.equal(healEvent.targetStateAfter.hp - healEvent.targetStateBefore.hp, expectedHealAmount);
+      assert.ok(healEvents.length >= 2,
+        'the Cleric R376/R380 response policy must execute two native Heal turns through R173');
+      for (const [healIndex, healEvent] of healEvents.entries()) {
+        const healerBefore = healEvent.stateBeforeSnapshot
+          .find(unit => String(unit.id) === R380_ENGINE_HEALER_ID);
+        const livingSameSide = healEvent.stateBeforeSnapshot.filter(unit =>
+          unit.slotVacant !== true && String(unit.side) === String(healerBefore.side)
+          && unit.alive === true && Number(unit.hp) > 0);
+        const lowestFraction = livingSameSide.slice().sort((left, right) =>
+          Number(left.hp) / Number(left.maxHP) - Number(right.hp) / Number(right.maxHP)
+          || Number(left.position) - Number(right.position)
+          || String(left.id).localeCompare(String(right.id)))[0];
+        const firstLegal = livingSameSide.slice().sort((left, right) =>
+          Number(left.hp) - Number(right.hp)
+          || Number(left.position) - Number(right.position)
+          || String(left.id).localeCompare(String(right.id)))[0];
+        const expectedRecipient = cell.opponentPolicyIdentity.id === r380EnginePolicy.id
+          ? lowestFraction : firstLegal;
+        assert.equal(healEvent.targetId, String(expectedRecipient.id),
+          'each response target must be re-ranked from its current same-side public state');
+        assert.equal(healEvent.targetStateBefore.id, healEvent.targetId);
+        assert.equal(healEvent.targetStateAfter.id, healEvent.targetId);
+        assert.equal(healEvent.targetStateAfter.alive, true);
+        assert.equal(healEvent.tokenTransition.cost, 5);
+        assert.equal(healEvent.tokenTransition.afterCost, healEvent.tokenTransition.before - 5);
+        const expectedHealAmount = Math.round(
+          healEvent.targetStateBefore.maxHP * r380EngineSkillRules.getSkill('Heal').healRate
+        );
+        assert.equal(healEvent.targetStateAfter.hp - healEvent.targetStateBefore.hp, expectedHealAmount);
+        if (healIndex > 0 && scenarioIndex === 0
+            && cell.opponentPolicyIdentity.id === r380EnginePolicy.id) {
+          assert.notEqual(healEvent.targetId, healEvents[healIndex - 1].targetId,
+            'the second R380 Heal must switch after the first target moves above the still-lower public HP fraction');
+        }
+      }
+      const secondHealEvent = healEvents[1];
       const nextClericTurn = events.find((event, index) =>
-        index > events.indexOf(healEvent) && event.actorId === R380_ENGINE_HEALER_ID
+        index > events.indexOf(secondHealEvent) && event.actorId === R380_ENGINE_HEALER_ID
           && ['attack_action', 'native_action'].includes(event.type));
-      assert.ok(nextClericTurn, 'the native Heal response must continue the Cleric rotation');
+      assert.ok(nextClericTurn, 'the two native Heal responses must continue the Cleric rotation');
       assert.equal(nextClericTurn.type, 'attack_action');
       assert.equal(nextClericTurn.skill, 'Power Slash');
       if (String(lowestFraction.id) !== String(firstLegal.id)
