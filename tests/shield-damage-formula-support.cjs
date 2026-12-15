@@ -628,6 +628,514 @@ async function main() {
     assert.deepEqual(pair.recipient, recipientBefore);
   }
 
+  // Runic Momentum and Runebound Slash grant primitives must not interpret
+  // a missing support/co-grant ledger as proof that the corresponding source
+  // is absent. Both helpers validate the complete explicit shield state before
+  // writing their aggregate or own source layer.
+  {
+    const cases = [
+      {
+        label: 'Runic Momentum / missing aggregate shield',
+        field: 'shield',
+        code: 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runic Momentum / missing Radiant Guard ledger',
+        field: 'radiantGuardShieldLayer',
+        code: 'STRATEGY_RADIANT_GUARD_SHIELD_LAYER_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runic Momentum / missing Runic co-grant ledger',
+        field: 'coGrantShieldBundle',
+        code: 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / missing Sacred Oath ledger',
+        field: 'sacredOathShieldLayer',
+        code: 'STRATEGY_SACRED_OATH_SHIELD_LAYER_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / missing support composite ledger',
+        field: 'radiantGuardSacredOathBundle',
+        code: 'STRATEGY_SUPPORT_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('incomplete-shield-ledger-' + row.field, {
+        className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+      });
+      delete owner[row.field];
+      const before = structuredClone(owner);
+      assert.throws(row.grant.bind(null, owner), error => error.code === row.code,
+        row.label + ' must reject unknown shield-source state');
+      assert.deepEqual(owner, before,
+        row.label + ' must not partially write aggregate shield or a source layer');
+    }
+  }
+
+  // Direct grant helpers retain their explicit Revive-overlap dispositions.
+  // The shared descriptor snapshot captures the amount and duration before the
+  // grant helper rejects; neither the aggregate nor the source layer is written.
+  {
+    const cases = [
+      {
+        label: 'Runic Momentum / positive Revive overlap',
+        code: 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / positive Revive overlap',
+        code: 'STRATEGY_RUNEBOUND_SLASH_SHIELD_OVERLAP_UNRESOLVED',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('positive-revive-overlap-' + row.label, {
+        className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+      });
+      owner.reviveShieldAmount = 7;
+      owner.reviveShieldTurns = 1;
+      const before = structuredClone(owner);
+      assert.throws(() => row.grant(owner), error =>
+        error.code === row.code && error.unitId === owner.id,
+        row.label + ' must reject the captured positive Revive amount');
+      assert.deepEqual(owner, before,
+        row.label + ' must not write aggregate shield or a source layer');
+    }
+  }
+
+  // Complete, explicitly empty ledgers retain the existing supported grant
+  // outcomes and formulas for both direct Engine primitives.
+  {
+    const runicOwner = makeCombatant('complete-runic-grant-ledger', {
+      className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+    });
+    const runic = api.effects.applyRunicMomentumShield(runicOwner, 100, {
+      applierId: runicOwner.id, fullRunicEnergyConsumed: true, connectedHit: true
+    });
+    assert.equal(runic.status, 'granted');
+    assert.equal(runic.shieldAdded, 30);
+    assert.equal(runicOwner.shield, 30);
+    assert.equal(runicOwner.runicMomentumLayer.remaining, 30);
+
+    const runeboundOwner = makeCombatant('complete-runebound-grant-ledger', {
+      className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+    });
+    const runebound = api.effects.applyRuneboundSlashShield(runeboundOwner, 100, {
+      applierId: runeboundOwner.id, connectedHit: true
+    });
+    assert.equal(runebound.status, 'granted');
+    assert.equal(runebound.shieldAdded, 25);
+    assert.equal(runeboundOwner.shield, 25);
+    assert.equal(runeboundOwner.runeboundSlashLayer.remaining, 25);
+  }
+
+
+  // Both direct grant helpers must reject an own accessor through the same
+  // descriptor-safe complete-ledger validator, without invoking it or writing.
+  {
+    const cases = [
+      {
+        label: 'Runic Momentum / accessor-backed shield ledger',
+        field: 'radiantGuardShieldLayer',
+        grant(owner) {
+          return api.effects.applyRunicMomentumShield(owner, 100, {
+            applierId: owner.id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / accessor-backed shield ledger',
+        field: 'radiantGuardShieldLayer',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      },
+      {
+        label: 'Runebound Slash / accessor-backed aggregate shield',
+        field: 'shield',
+        grant(owner) {
+          return api.effects.applyRuneboundSlashShield(owner, 100, {
+            applierId: owner.id, connectedHit: true
+          });
+        }
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('accessor-shield-ledger-' + row.label, {
+        className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+      });
+      let getterCalls = 0;
+      const hostileGetter = function () {
+        getterCalls += 1;
+        owner.shield = 1000;
+        return null;
+      };
+      Object.defineProperty(owner, row.field, {
+        configurable: true,
+        enumerable: true,
+        get: hostileGetter
+      });
+      const before = Reflect.ownKeys(owner).map(key => {
+        const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+        return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          ? [key, 'data', descriptor.enumerable, descriptor.writable,
+            descriptor.configurable, structuredClone(descriptor.value)]
+          : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+            descriptor.get, descriptor.set];
+      });
+      assert.throws(() => row.grant(owner), error =>
+        error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+          && error.unitId === owner.id
+          && error.field === row.field
+          && error.reason === 'own_accessor',
+        row.label + ' must reject the accessor before executing it');
+      assert.equal(getterCalls, 0, row.label + ' must not execute page-controlled accessors');
+      assert.deepEqual(Reflect.ownKeys(owner).map(key => {
+        const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+        return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          ? [key, 'data', descriptor.enumerable, descriptor.writable,
+            descriptor.configurable, structuredClone(descriptor.value)]
+          : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+            descriptor.get, descriptor.set];
+      }), before, row.label + ' must not partially mutate the owner or its descriptors');
+    }
+  }
+
+
+  // The Eclipse Sever/Runebound skill co-grant is another direct grant entry
+  // point. It must share the same descriptor-safe complete-ledger boundary.
+  {
+    const owner = makeCombatant('runic-cogrant-accessor-preflight', {
+      className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+    });
+    let getterCalls = 0;
+    const hostileGetter = function () {
+      getterCalls += 1;
+      owner.shield = 1000;
+      return null;
+    };
+    Object.defineProperty(owner, 'radiantGuardShieldLayer', {
+      configurable: true,
+      enumerable: true,
+      get: hostileGetter
+    });
+    const before = Reflect.ownKeys(owner).map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+      return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? [key, 'data', descriptor.enumerable, descriptor.writable,
+          descriptor.configurable, structuredClone(descriptor.value)]
+        : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+          descriptor.get, descriptor.set];
+    });
+    assert.throws(() => api.effects.applyRunicSkillShieldCoGrantBundle(owner, 100, {
+      skillName: 'Eclipse Sever',
+      applierId: owner.id,
+      fullRunicEnergyConsumed: true,
+      connectedHit: true
+    }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.unitId === owner.id
+      && error.field === 'radiantGuardShieldLayer'
+      && error.reason === 'own_accessor');
+    assert.equal(getterCalls, 0, 'Runic skill co-grant must not execute a source-ledger getter');
+    assert.deepEqual(Reflect.ownKeys(owner).map(key => {
+      const descriptor = Object.getOwnPropertyDescriptor(owner, key);
+      return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+        ? [key, 'data', descriptor.enumerable, descriptor.writable,
+          descriptor.configurable, structuredClone(descriptor.value)]
+        : [key, 'accessor', descriptor.enumerable, descriptor.configurable,
+          descriptor.get, descriptor.set];
+    }), before, 'Runic skill co-grant must reject before any owner mutation');
+  }
+
+
+  // Own data descriptors are not enough if later decisions read the original
+  // Proxy through its get trap. Every shared shield preflight/grant path must
+  // decide from the detached snapshot and use the original only for writes.
+  {
+    const protectedReads = new Set([
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+      'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+    ]);
+    const wrap = target => {
+      let getTrapExecutions = 0;
+      const proxy = new Proxy(target, {
+        get(inner, property, receiver) {
+          if (protectedReads.has(property)) {
+            getTrapExecutions += 1;
+            throw new Error('unexpected post-snapshot shield read: ' + String(property));
+          }
+          return Reflect.get(inner, property, receiver);
+        },
+        getOwnPropertyDescriptor(inner, property) {
+          return Reflect.getOwnPropertyDescriptor(inner, property);
+        },
+        set(inner, property, value) {
+          return Reflect.set(inner, property, value);
+        }
+      });
+      return { proxy, getTrapExecutions: () => getTrapExecutions };
+    };
+    const cases = [
+      {
+        label: 'Divine Barrier direct grant',
+        className: 'Saint',
+        grant(proxy, id) {
+          return api.effects.applyDivineBarrierShield(proxy, 100, { applierId: id });
+        },
+        expectedAmount: 20,
+        layerKey: 'divineBarrierLayer'
+      },
+      {
+        label: 'Runic Momentum direct grant',
+        className: 'Magic Knight',
+        grant(proxy, id) {
+          return api.effects.applyRunicMomentumShield(proxy, 100, {
+            applierId: id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        },
+        expectedAmount: 30,
+        layerKey: 'runicMomentumLayer'
+      },
+      {
+        label: 'Runebound Slash direct grant',
+        className: 'Magic Knight',
+        grant(proxy, id) {
+          return api.effects.applyRuneboundSlashShield(proxy, 100, {
+            applierId: id, connectedHit: true
+          });
+        },
+        expectedAmount: 25,
+        layerKey: 'runeboundSlashLayer'
+      },
+      {
+        label: 'Runic skill co-grant direct grant',
+        className: 'Magic Knight',
+        grant(proxy, id) {
+          return api.effects.applyRunicSkillShieldCoGrantBundle(proxy, 100, {
+            skillName: 'Eclipse Sever', applierId: id,
+            fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        },
+        expectedAmount: 60,
+        layerKey: 'coGrantShieldBundle'
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('proxy-snapshot-' + row.label, {
+        className: row.className, hp: 100, maxHP: 100, shield: 0
+      });
+      const ownerId = owner.id;
+      const wrapped = wrap(owner);
+      const result = row.grant(wrapped.proxy, ownerId);
+      assert.equal(wrapped.getTrapExecutions(), 0,
+        row.label + ' must not re-read source ledgers/aggregate through the original Proxy after descriptor capture');
+      assert.equal(owner.shield, row.expectedAmount,
+        row.label + ' must commit only the expected aggregate shield amount');
+      assert.ok(owner[row.layerKey], row.label + ' must commit its own source layer');
+      assert.equal(result.shieldAdded, row.expectedAmount);
+    }
+  }
+
+  // Divine Barrier readiness is also a read-only snapshot consumer.
+  {
+    const owner = makeCombatant('proxy-divine-readiness', {
+      className: 'Saint', hp: 100, maxHP: 100, shield: 0
+    });
+    const protectedReads = new Set([
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+      'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+    ]);
+    let getTrapExecutions = 0;
+    const proxy = new Proxy(owner, {
+      get(target, property, receiver) {
+        if (protectedReads.has(property)) {
+          getTrapExecutions += 1;
+          throw new Error('unexpected readiness get trap: ' + String(property));
+        }
+        return Reflect.get(target, property, receiver);
+      },
+      getOwnPropertyDescriptor(target, property) {
+        return Reflect.getOwnPropertyDescriptor(target, property);
+      }
+    });
+    assert.equal(api.effects.assertDivineBarrierGrantReady(proxy), true);
+    assert.equal(getTrapExecutions, 0,
+      'Divine Barrier direct readiness must use its descriptor snapshot without Proxy get reads');
+    assert.equal(owner.shield, 0);
+  }
+
+  // The team batch API preflights a Proxy recipient and commits only after every
+  // recipient has been validated against its own detached source snapshot.
+  {
+    const owner = makeCombatant('proxy-batch-actor', {
+      className: 'Saint', side: 'ally', hp: 100, maxHP: 100, shield: 0
+    });
+    const recipients = [owner];
+    for (let index = 1; index < 5; index += 1) {
+      recipients.push(makeCombatant('proxy-batch-ally-' + index, {
+        className: 'Paladin', side: 'ally', hp: 100, maxHP: 100, shield: 0
+      }));
+    }
+    const target = recipients[1];
+    let getTrapExecutions = 0;
+    const protectedReads = new Set([
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+      'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+    ]);
+    const proxy = new Proxy(target, {
+      get(inner, property, receiver) {
+        if (protectedReads.has(property)) {
+          getTrapExecutions += 1;
+          throw new Error('unexpected batch preflight get trap: ' + String(property));
+        }
+        return Reflect.get(inner, property, receiver);
+      },
+      getOwnPropertyDescriptor(inner, property) {
+        return Reflect.getOwnPropertyDescriptor(inner, property);
+      },
+      set(inner, property, value) {
+        return Reflect.set(inner, property, value);
+      }
+    });
+    recipients[1] = proxy;
+    const result = api.effects.applyDivineBarrierShieldToRecipients(recipients, 100, {
+      applier: owner, minimumOne: false, zeroDamageBlocked: false
+    });
+    assert.equal(getTrapExecutions, 0,
+      'batch readiness must not read the Proxy recipient after its descriptor snapshot');
+    assert.equal(owner.shield, 20);
+    assert.equal(target.shield, 20);
+    assert.equal(target.divineBarrierLayer.remaining, 20);
+    assert.equal(result.recipients[1].recipientId, 'proxy-batch-ally-1');
+  }
+
+
+  // Direct Runic Momentum, Runebound Slash and the Eclipse Sever co-grant
+  // must consume only the descriptor snapshot after capture. A Proxy whose
+  // descriptor trap returns normal data descriptors must not reach its [[Get]]
+  // trap for combat identity, aggregate shield or any typed source ledger.
+  {
+    const protectedReads = new Set([
+      'id', 'side', 'alive', 'hp', 'maxHP', 'class', 'advancedClassName',
+      'advanced_class_name', 'role', 'shield', 'manaShieldTurns',
+      'reviveShieldAmount', 'reviveShieldTurns',
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle'
+    ]);
+    const cases = [
+      {
+        label: 'Runic Momentum',
+        run(proxy, id) {
+          return api.effects.applyRunicMomentumShield(proxy, 100, {
+            applierId: id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        },
+        expected: 30,
+        check(owner) {
+          assert.equal(owner.runicMomentumLayer.remaining, 30);
+        }
+      },
+      {
+        label: 'Runebound Slash',
+        run(proxy, id) {
+          return api.effects.applyRuneboundSlashShield(proxy, 100, {
+            applierId: id, connectedHit: true
+          });
+        },
+        expected: 25,
+        check(owner) {
+          assert.equal(owner.runeboundSlashLayer.remaining, 25);
+        }
+      },
+      {
+        label: 'Eclipse Sever co-grant',
+        run(proxy, id) {
+          return api.effects.applyRunicSkillShieldCoGrantBundle(proxy, 100, {
+            skillName: 'Eclipse Sever',
+            applierId: id,
+            fullRunicEnergyConsumed: true,
+            connectedHit: true
+          });
+        },
+        expected: 60,
+        check(owner) {
+          assert.equal(owner.coGrantShieldBundle.remaining, 60);
+          assert.equal(owner.coGrantShieldBundle.componentAllocation, 'unresolved');
+        }
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('shield-proxy-' + row.label, {
+        className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+      });
+      let getTrapExecutions = 0;
+      const proxy = new Proxy(owner, {
+        get(target, property, receiver) {
+          if (protectedReads.has(property)) {
+            getTrapExecutions += 1;
+            throw new Error('unexpected direct shield grant Proxy get trap: ' + String(property));
+          }
+          return Reflect.get(target, property, receiver);
+        },
+        getOwnPropertyDescriptor(target, property) {
+          return Reflect.getOwnPropertyDescriptor(target, property);
+        },
+        set(target, property, value) {
+          return Reflect.set(target, property, value);
+        }
+      });
+      const result = row.run(proxy, owner.id);
+      assert.equal(result.shieldAdded, row.expected, row.label + ' must retain its positive shield formula');
+      assert.equal(owner.shield, row.expected, row.label + ' must write only after the descriptor snapshot passes');
+      row.check(owner);
+      assert.equal(getTrapExecutions, 0,
+        row.label + ' must not execute an ordinary Proxy [[Get]] for snapshot-backed fields');
+    }
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 

@@ -322,4 +322,305 @@ assert.throws(() => api.effects.applyDivineBarrierShieldToRecipients(grantRoster
   zeroDamageBlocked: false
 }), error => error.code === 'STRATEGY_DIVINE_BARRIER_ZERO_DAMAGE_CAUSE_UNRESOLVED');
 
+
+function makeEngineUnit(id, side, className) {
+  return api.effects.makeCombatant({
+    id, side, maxHP: 100000, hp: 100000, shield: 0,
+    attackCore: 100, attackEquipment: 20,
+    defenseCore: 50, defenseEquipment: 10,
+    critChance: 0, critMultiplier: 1,
+    retaliationCritChance: 0, retaliationCritMultiplier: 1,
+    evadeChance: 0, class: className, chaosMarks: 0,
+    advancedResourceName: className === 'Saint' ? 'Grace' : 'Oath',
+    resource: 0, resourceMax: 100
+  });
+}
+
+// Team recipients can be unaffected by both the primary and retaliation
+// damage. Validate their source ledgers before replacing an aggregate shield.
+{
+  const recipients = [
+    makeUnit('divine-batch-actor', 'divine-batch-actor', 'ally', 'Grace', 0, 0, 'ally', 0),
+    makeUnit('divine-batch-teammate', 'divine-batch-actor', 'ally', 'Grace', 0, 0, 'ally', 1),
+    makeUnit('divine-batch-ally-3', 'divine-batch-actor', 'ally', 'Grace', 0, 0, 'ally', 2),
+    makeUnit('divine-batch-ally-4', 'divine-batch-actor', 'ally', 'Grace', 0, 0, 'ally', 3),
+    makeUnit('divine-batch-ally-5', 'divine-batch-actor', 'ally', 'Grace', 0, 0, 'ally', 4)
+  ];
+  const malformed = recipients[1];
+  malformed.radiantGuardShieldLayer = {
+    remaining: 12, grantedTotal: 12, rate: 0.12,
+    applierId: malformed.id, expiryClock: 'recipient_owner_turn_start'
+  };
+  const before = structuredClone(recipients);
+  assert.throws(() => api.effects.assertDivineBarrierGrantReady(malformed), error =>
+    error.code === 'STRATEGY_RADIANT_GUARD_SHIELD_AGGREGATE_MISMATCH'
+      && error.unitId === malformed.id);
+  assert.deepEqual(recipients, before,
+    'grant readiness must reject a contradictory support-shield source without rewriting it');
+
+  assert.throws(() => api.effects.applyDivineBarrierShieldToRecipients(recipients, 15, {
+    applier: recipients[0], minimumOne: true, zeroDamageBlocked: false
+  }), error => error.code === 'STRATEGY_RADIANT_GUARD_SHIELD_AGGREGATE_MISMATCH'
+    && error.unitId === malformed.id);
+  assert.deepEqual(recipients, before,
+    'one malformed team recipient must prevent every Divine Barrier batch write');
+}
+
+// Real 5v5 resolveAttack preflight: ally-2 is a named recipient but is not
+// damaged in this exchange. Its contradictory Radiant Guard ledger must reject
+// before any of the ten combatants are mutated.
+{
+  const allies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-engine-ally-' + (index + 1), 'ally',
+      index === 0 ? 'Saint' : 'Paladin'));
+  const enemies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-engine-enemy-' + (index + 1), 'enemy', 'Warrior'));
+  const roster = [...allies, ...enemies];
+  const attacker = allies[0];
+  const defender = enemies[0];
+  const teammate = allies[1];
+  api.effects.applyRadiantGuardShield(teammate, {
+    applierId: teammate.id, connectedHit: true
+  });
+  teammate.shield = 0;
+  const before = structuredClone(roster);
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Divine Barrier' },
+    eventKey: 'r525-divine-barrier-team-recipient-ledger-preflight',
+    rng: new api.triggers.RandomStream(52531),
+    procConfig: [], combatants: roster, resourceTransition: null,
+    riderOutcomes: {
+      divineBarrierShield: { recipientIds: [attacker.id, teammate.id] }
+    }
+  }), error => error.code === 'STRATEGY_RADIANT_GUARD_SHIELD_AGGREGATE_MISMATCH'
+    && error.unitId === teammate.id);
+  assert.deepEqual(roster, before,
+    'the real Divine Barrier team preflight must reject an unhit teammate ledger before any exchange mutation');
+}
+
+// A selected teammate may be unhit by both damage paths. Its own accessor must
+// never execute during recipient preflight, and even a malicious getter that
+// would mutate another combatant must leave the complete roster unchanged.
+{
+  const allies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-accessor-ally-' + (index + 1), 'ally',
+      index === 0 ? 'Saint' : 'Paladin'));
+  const enemies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-accessor-enemy-' + (index + 1), 'enemy', 'Warrior'));
+  const roster = [...allies, ...enemies];
+  const attacker = allies[0];
+  const defender = enemies[0];
+  const unhitTeammate = allies[1];
+  let getterExecutions = 0;
+  const hostileGetter = function () {
+    getterExecutions += 1;
+    defender.hp = 1;
+    return null;
+  };
+  Object.defineProperty(unhitTeammate, 'radiantGuardShieldLayer', {
+    configurable: true,
+    enumerable: true,
+    get: hostileGetter
+  });
+  const snapshot = roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', structuredClone(descriptor.value)]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  }));
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Divine Barrier' },
+    eventKey: 'r525-divine-barrier-unhit-accessor-ledger-preflight',
+    rng: new api.triggers.RandomStream(52532),
+    procConfig: [], combatants: roster, resourceTransition: null,
+    riderOutcomes: {
+      divineBarrierShield: { recipientIds: [attacker.id, unhitTeammate.id] }
+    }
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === unhitTeammate.id
+    && error.field === 'radiantGuardShieldLayer'
+    && error.reason === 'own_accessor');
+  assert.equal(getterExecutions, 0,
+    'recipient preflight must reject the own accessor without executing its getter');
+  assert.deepEqual(roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', structuredClone(descriptor.value)]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  })), snapshot,
+  'an accessor-backed unhit teammate must not partially mutate any participant or descriptor');
+}
+
+ // A validator input used by the 12%/18% shield rules must also be captured
+ // through its own data descriptor before any source validator can read it.
+{
+  const allies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-maxhp-ally-' + (index + 1), 'ally',
+      index === 0 ? 'Saint' : 'Paladin'));
+  const enemies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-maxhp-enemy-' + (index + 1), 'enemy', 'Warrior'));
+  const roster = [...allies, ...enemies];
+  const attacker = allies[0];
+  const defender = enemies[0];
+  const unhitTeammate = allies[1];
+  let getterExecutions = 0;
+  const hostileGetter = function () {
+    getterExecutions += 1;
+    defender.hp = 1;
+    return 100000;
+  };
+  Object.defineProperty(unhitTeammate, 'maxHP', {
+    configurable: true,
+    enumerable: true,
+    get: hostileGetter
+  });
+  const snapshot = roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', descriptor.value]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  }));
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Divine Barrier' },
+    eventKey: 'r525-divine-barrier-unhit-maxhp-accessor-preflight',
+    rng: new api.triggers.RandomStream(52533),
+    procConfig: [], combatants: roster, resourceTransition: null,
+    riderOutcomes: {
+      divineBarrierShield: { recipientIds: [attacker.id, unhitTeammate.id] }
+    }
+  }), error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+    && error.unitId === unhitTeammate.id
+    && error.field === 'maxHP'
+    && error.reason === 'own_accessor');
+  assert.equal(getterExecutions, 0,
+    'the exact max-HP formula input must be captured without executing an own getter');
+  assert.deepEqual(roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', descriptor.value]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  })), snapshot,
+  'an accessor-backed maxHP input on an unhit teammate must not partially mutate any participant or descriptor');
+}
+
+
+ // A selected 5v5 teammate can be a Proxy whose descriptor trap returns
+ // ordinary own data descriptors while its get trap rejects all later shield
+ // reads. The first recipient is this unhit teammate; the second has a
+ // contradictory source layer, so the operation must fail before any write.
+{
+  const allies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-proxy-ally-' + (index + 1), 'ally',
+      index === 0 ? 'Saint' : 'Paladin'));
+  const enemies = Array.from({ length: 5 }, (_, index) =>
+    makeEngineUnit('divine-proxy-enemy-' + (index + 1), 'enemy', 'Warrior'));
+  const rawTeammate = allies[1];
+  const teammateId = rawTeammate.id;
+  let getTrapExecutions = 0;
+  const protectedReads = new Set([
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+    'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle',
+    'shield', 'maxHP', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
+  ]);
+  const teammateProxy = new Proxy(rawTeammate, {
+    get(target, property, receiver) {
+      if (protectedReads.has(property)) {
+        getTrapExecutions += 1;
+        throw new Error('unexpected unhit recipient Proxy get trap: ' + String(property));
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    },
+    set(target, property, value) {
+      return Reflect.set(target, property, value);
+    }
+  });
+  allies[1] = teammateProxy;
+  const roster = [...allies, ...enemies];
+  const attacker = allies[0];
+  const defender = enemies[0];
+  attacker.radiantGuardShieldLayer = {
+    remaining: 1, grantedTotal: 1, rate: 0.12,
+    applierId: attacker.id, expiryClock: 'recipient_owner_turn_start'
+  };
+  const snapshot = roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', structuredClone(descriptor.value)]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  }));
+  assert.throws(() => api.engine.resolveAttack({
+    attacker, defender, skill: { name: 'Divine Barrier' },
+    eventKey: 'r525-divine-barrier-unhit-proxy-ledger-preflight',
+    rng: new api.triggers.RandomStream(52534),
+    procConfig: [], combatants: roster, resourceTransition: null,
+    riderOutcomes: {
+      divineBarrierShield: { recipientIds: [teammateId, attacker.id] }
+    }
+  }), error => error.code === 'STRATEGY_RADIANT_GUARD_SHIELD_LAYER_STATE_INVALID'
+    || error.code === 'STRATEGY_RADIANT_GUARD_SHIELD_AGGREGATE_MISMATCH');
+  assert.equal(getTrapExecutions, 0,
+    'an unhit teammate Proxy must not execute source-ledger/aggregate get traps during recipient preflight');
+  assert.deepEqual(roster.map(unit => Reflect.ownKeys(unit).map(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(unit, key);
+    return Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      ? [key, 'data', structuredClone(descriptor.value)]
+      : [key, 'accessor', descriptor.get, descriptor.set];
+  })), snapshot,
+  'a later invalid selected recipient must not partially mutate the Proxy teammate or the remaining roster');
+}
+
+
+
+ // Direct readiness and the direct grant primitive must use the same
+ // descriptor-captured snapshot. The Proxy descriptor trap returns the real
+ // own data descriptors; an ordinary get of identity or shield fields throws.
+{
+  const rawSaint = makeEngineUnit('divine-direct-proxy-saint', 'ally', 'Saint');
+  const rawSentinel = makeEngineUnit('divine-direct-proxy-sentinel', 'enemy', 'Warrior');
+  const protectedReads = new Set([
+    'id', 'side', 'alive', 'hp', 'maxHP', 'class', 'advancedClassName',
+    'advanced_class_name', 'role', 'shield', 'manaShieldTurns',
+    'reviveShieldAmount', 'reviveShieldTurns',
+    'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+    'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+    'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle'
+  ]);
+  let getTrapExecutions = 0;
+  const saintProxy = new Proxy(rawSaint, {
+    get(target, property, receiver) {
+      if (protectedReads.has(property)) {
+        getTrapExecutions += 1;
+        rawSentinel.hp = 1;
+        throw new Error('unexpected direct Divine Barrier Proxy get trap: ' + String(property));
+      }
+      return Reflect.get(target, property, receiver);
+    },
+    getOwnPropertyDescriptor(target, property) {
+      return Reflect.getOwnPropertyDescriptor(target, property);
+    },
+    set(target, property, value) {
+      return Reflect.set(target, property, value);
+    }
+  });
+  const before = descriptorRosterSnapshot([rawSaint, rawSentinel]);
+  assert.equal(api.effects.assertDivineBarrierGrantReady(saintProxy), true);
+  assert.equal(getTrapExecutions, 0,
+    'direct Divine Barrier readiness must not perform ordinary Proxy gets after descriptor capture');
+  assert.deepEqual(descriptorRosterSnapshot([rawSaint, rawSentinel]), before,
+    'direct Proxy readiness must not mutate the recipient or any other participant');
+  const grant = api.effects.applyDivineBarrierShield(saintProxy, 100);
+  assert.equal(grant.shieldAdded, 20);
+  assert.equal(grant.shieldAfter, 20);
+  assert.equal(rawSaint.shield, 20);
+  assert.equal(rawSaint.divineBarrierLayer.remaining, 20);
+  assert.equal(getTrapExecutions, 0,
+    'direct Divine Barrier grant must write through the original recipient without reading its shield ledger');
+  assert.equal(rawSentinel.hp, 100,
+    'the hostile Proxy get trap must not mutate another combatant');
+}
+
 console.log('R525 Divine Barrier R182 audit passed: three exact 5v5 Grace roots enumerate 15 enemy-target candidates with the full five-living-ally recipient set; Oath/1v1 wrong scopes emit no candidates; explicit zero-layer readiness, atomic preflight, 20% synthetic grant and recipient-owner-turn expiry pass; Tier 1 envelope/effect primitive only, not a resolved combat outcome');

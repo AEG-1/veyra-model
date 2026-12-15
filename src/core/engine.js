@@ -5,7 +5,7 @@ const { effectivePenetration, armorChannels, exchangeBase, deterministicDamage, 
 const { RandomStream, trigger } = __require("src/core/random_triggers.js");
 const { applyDamage, applyAegisInterventionRedirect, applyAegisProtectionToRecipients, prepareAegisProtectionBatch, cloneAegisEngineOwnedCombatants, validateAegisProtectionState, addShield, applyHeal, addPoison, addStun, addBleed, addFrostfire, finalWishBurst, fireballSplash, addRain, meteorCast, reviveUnit, applyCritCurse, applyVarkhorynCurse, activateManaShield, oathshieldOnStun, stripShield, assertShieldDamageResolvable,
   assertNoActiveReviveShieldLayer, assertDivineBarrierGrantReady, applyDivineBarrierShield,
-  applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
+  applyDivineBarrierShieldToRecipients, applyRunicMomentumShield, validateRunicMomentumLayerState, validateCompleteShieldLedgerState, applyLoggedHeal, applyBlessedRecoveryCleanseOutcome,
   applyRuneboundSlashShield, validateRuneboundSlashLayerState, assertRuneboundSlashGrantReady,
   runicSkillCoGrantSpec, applyRunicSkillShieldCoGrantBundle, validateRunicSkillCoGrantBundleState,
   assertSupportShieldGrantReady, applyRadiantGuardShield, applySacredOathShield, applyRadiantGuardSacredOathBundle,
@@ -734,8 +734,19 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   }
   // Validate the optional action-level resource ledger before mutating HP, shields,
   // or effects. A bad captured row must not leave a half-applied action behind.
+  let attackerResourceState = null;
   const resourcePreview = resourceTransition != null
-    ? applyResourceTransition({ ...attacker }, resourceTransition)
+    ? (() => {
+      // Only the resource reducer's operands belong in its preview. Spreading
+      // the full combatant executes unrelated shield-ledger getters before the
+      // Runic/Runebound descriptor-safe preflight later in this entry point.
+      attackerResourceState = readAdvancedResource(attacker);
+      return applyResourceTransition({
+        resource: attackerResourceState.value,
+        resourceMax: attackerResourceState.max,
+        alive: attacker.alive
+      }, resourceTransition);
+    })()
     : null;
   const skillName = skill.name;
   const skillOverrides = snapshotSkillOverrides(skill);
@@ -1095,6 +1106,23 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       sacredOathExtended: sacredOathShield != null
     });
   }
+  // Establish the direct Runic/Runebound descriptor-safe shield boundary before
+  // any later combatant projection spreads the original attacker. A spread
+  // would execute unrelated own shield-ledger accessors before the shared
+  // validator could reject them.
+  const attackerResource = attackerResourceState || readAdvancedResource(attacker);
+  const fullResource = attackerResource.value >= attackerResource.max;
+  const runicResourceName = attacker.advanced_resource_name ?? attacker.advancedResourceName ?? null;
+  const isRunicMomentumAction = resolveCombatClass(attacker) === 'Magic Knight'
+    && runicResourceName === 'Runic Energy' && fullResource;
+  // The ordinary expiry validators below predate the complete grant snapshot
+  // and read source properties directly. For either direct Runic/Runebound
+  // action, validate and detach the full ledger first, then run those existing
+  // source-specific checks against only that detached own-data projection.
+  const completeShieldPreflight = isRunicMomentumAction || sk.name === 'Runebound Slash'
+    ? validateCompleteShieldLedgerState(attacker, { deferReviveOverlap: true })
+    : null;
+  const shieldValidationUnit = completeShieldPreflight?.sourceSnapshot || attacker;
   const attackerCurrent = { ...attacker,
     attackCore: (attacker.attackCore || 0) * activeModifier(attacker, 'attack_core'),
     attackEquipment: (attacker.attackEquipment || 0) * activeModifier(attacker, 'attack_equipment'),
@@ -1132,17 +1160,12 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const aBase = exchangeBase({ family: sk.family || 'std', attacker: attackerWithCurrentPet,
     defender: defenderWithCurrentPet, attackerWins, defenseWins });
 
-  const attackerResource = readAdvancedResource(attacker);
-  const fullResource = attackerResource.value >= attackerResource.max;
-  const runicResourceName = attacker.advanced_resource_name ?? attacker.advancedResourceName ?? null;
-  const isRunicMomentumAction = resolveCombatClass(attacker) === 'Magic Knight'
-    && runicResourceName === 'Runic Energy' && fullResource;
-  const currentRunicLayer = validateRunicMomentumLayerState(attacker);
-  const currentRuneboundLayer = validateRuneboundSlashLayerState(attacker);
-  const currentRunicSkillBundle = validateRunicSkillCoGrantBundleState(attacker);
-  const currentRadiantGuardLayer = validateRadiantGuardShieldLayerState(attacker);
-  const currentSacredOathLayer = validateSacredOathShieldLayerState(attacker);
-  const currentSupportShieldBundle = validateRadiantGuardSacredOathBundleState(attacker);
+  const currentRunicLayer = validateRunicMomentumLayerState(shieldValidationUnit);
+  const currentRuneboundLayer = validateRuneboundSlashLayerState(shieldValidationUnit);
+  const currentRunicSkillBundle = validateRunicSkillCoGrantBundleState(shieldValidationUnit);
+  const currentRadiantGuardLayer = validateRadiantGuardShieldLayerState(shieldValidationUnit);
+  const currentSacredOathLayer = validateSacredOathShieldLayerState(shieldValidationUnit);
+  const currentSupportShieldBundle = validateRadiantGuardSacredOathBundleState(shieldValidationUnit);
   if (currentRadiantGuardLayer && currentRadiantGuardLayer.remaining > 0) {
     const error = new Error('Radiant Guard shield residual reached a new owner action while its expiry clock remains unresolved');
     error.code = 'STRATEGY_RADIANT_GUARD_SHIELD_RESIDUAL_EXPIRY_UNRESOLVED';
@@ -1727,11 +1750,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
       const error = new Error('Runic Momentum shield grant requires the Magic Knight to survive the captured retaliation exchange');
       error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
     }
-    if (typeof attacker.shield !== 'number' || !Number.isFinite(attacker.shield) || attacker.shield !== 0
-        || attacker.oathShieldLayer !== null || attacker.manaShieldLayer !== null
-        || attacker.divineBarrierLayer !== null || attacker.runicMomentumLayer !== null
-        || attacker.runeboundSlashLayer !== null || attacker.coGrantShieldBundle !== null
-        || Number(attacker.reviveShieldAmount || 0) !== 0 || Number(attacker.reviveShieldTurns || 0) !== 0) {
+    const runicPreflightState = completeShieldPreflight?.sourceSnapshot;
+    if (!runicPreflightState
+        || typeof runicPreflightState.shield !== 'number' || !Number.isFinite(runicPreflightState.shield) || runicPreflightState.shield !== 0
+        || runicPreflightState.oathShieldLayer !== null || runicPreflightState.manaShieldLayer !== null
+        || runicPreflightState.divineBarrierLayer !== null || runicPreflightState.runicMomentumLayer !== null
+        || runicPreflightState.runeboundSlashLayer !== null || runicPreflightState.coGrantShieldBundle !== null
+        || completeShieldPreflight.reviveShieldAmount !== 0 || completeShieldPreflight.reviveShieldTurns !== 0) {
       const error = new Error('Runic Momentum shield grant requires zero pre-existing aggregate shield and no active tracked shield source');
       error.code = 'STRATEGY_RUNIC_MOMENTUM_SHIELD_OVERLAP_UNRESOLVED'; error.unitId = attacker.id;
       throw error;
