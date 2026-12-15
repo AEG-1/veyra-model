@@ -978,4 +978,60 @@ for (const blockedField of ['shield', 'divineBarrierLayer']) {
     'a late read-only ' + blockedField + ' must not leave an earlier Divine Barrier recipient partially granted');
 }
 
+// A direct Runic skill co-grant must preflight both coupled write
+// destinations before touching aggregate shield or its source bundle.
+for (const blockedDestination of [
+  { field: 'shield', kind: 'nonwritable' },
+  { field: 'coGrantShieldBundle', kind: 'nonwritable' },
+  { field: 'shield', kind: 'accessor' },
+  { field: 'coGrantShieldBundle', kind: 'accessor' }
+]) {
+  const owner = makeEngineUnit(
+    'runic-cogrant-write-preflight-' + blockedDestination.field + '-' + blockedDestination.kind,
+    'ally', 'Magic Knight'
+  );
+  const original = Object.getOwnPropertyDescriptor(owner, blockedDestination.field);
+  let getterCalls = 0;
+  if (blockedDestination.kind === 'nonwritable') {
+    Object.defineProperty(owner, blockedDestination.field, {
+      value: original.value,
+      enumerable: original.enumerable,
+      configurable: original.configurable,
+      writable: false
+    });
+  } else {
+    Object.defineProperty(owner, blockedDestination.field, {
+      enumerable: original.enumerable,
+      configurable: original.configurable,
+      get() {
+        getterCalls += 1;
+        throw new Error('co-grant destination getter must not execute');
+      }
+    });
+  }
+  const before = descriptorRosterSnapshot([owner]);
+  const expectedReason = blockedDestination.kind === 'nonwritable'
+    ? 'write_target_not_writable'
+    : 'own_accessor';
+  assert.throws(
+    () => api.effects.applyRunicSkillShieldCoGrantBundle(owner, 100, {
+      skillName: 'Eclipse Sever',
+      applierId: owner.id,
+      fullRunicEnergyConsumed: true,
+      connectedHit: true
+    }),
+    error => error.code === 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID'
+      && error.unitId === owner.id
+      && error.field === blockedDestination.field
+      && error.reason === expectedReason,
+    'Runic skill co-grant must reject a blocked ' + blockedDestination.field
+      + ' destination before writing either coupled field'
+  );
+  assert.equal(getterCalls, 0,
+    'Runic skill co-grant must not execute an accessor-backed ' + blockedDestination.field);
+  assert.deepEqual(descriptorRosterSnapshot([owner]), before,
+    'Runic skill co-grant must leave both aggregate and bundle descriptors unchanged when '
+      + blockedDestination.field + ' is ' + blockedDestination.kind);
+}
+
 console.log('R525 Divine Barrier R182 audit passed: three exact 5v5 Grace roots enumerate 15 enemy-target candidates with the full five-living-ally recipient set; Oath/1v1 wrong scopes emit no candidates; explicit zero-layer readiness, atomic preflight, 20% synthetic grant and recipient-owner-turn expiry pass; Tier 1 envelope/effect primitive only, not a resolved combat outcome');

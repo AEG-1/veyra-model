@@ -3925,6 +3925,10 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
     components, componentAllocation: 'unresolved',
     expiryClock: 'unresolved_at_recipient_owner_turn_start'
   };
+  // A composite grant updates two coupled destinations. Validate both
+  // before the aggregate write so a rejected source-layer destination cannot
+  // leave the owner with a shield that has no matching source ledger.
+  assertShieldGrantWriteDestinations(owner, ['shield', 'coGrantShieldBundle']);
   owner.shield = total;
   owner.coGrantShieldBundle = bundle;
   return {
