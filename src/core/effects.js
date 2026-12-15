@@ -3171,17 +3171,16 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
   validateRuneboundSlashLayerState(snapshot, { allowAbsent: false });
   validateRadiantGuardShieldLayerState(snapshot, { allowAbsent: false });
   validateSacredOathShieldLayerState(snapshot, { allowAbsent: false });
-  validateRadiantGuardSacredOathBundleState(snapshot, { allowAbsent: false });
-  validateRunicSkillCoGrantBundleState(snapshot, { allowAbsent: false });
+
   const reviveShieldAmount = snapshot.reviveShieldAmount == null ? 0 : snapshot.reviveShieldAmount;
   const reviveShieldTurns = snapshot.reviveShieldTurns == null ? 0 : snapshot.reviveShieldTurns;
   let ledgerSnapshot = snapshot;
   if (deferReviveOverlap && typeof reviveShieldAmount === 'number'
       && Number.isFinite(reviveShieldAmount) && reviveShieldAmount > SHIELD_EPSILON) {
     // The direct Runic grants have an explicit Revive-overlap disposition.
-    // Keep that source-specific rejection based on the captured scalar instead
-    // of letting generic aggregate reconciliation replace it with another
-    // error before the grant helper can reject the overlap.
+    // Preserve the captured scalar for that helper-level rejection while
+    // validating the other typed layers and bundle structure against a detached
+    // projection that excludes only the deferred Revive overlap.
     ledgerSnapshot = Object.assign(Object.create(null), snapshot);
     Object.defineProperty(ledgerSnapshot, 'reviveShieldAmount', {
       value: 0, enumerable: true, writable: true, configurable: true
@@ -3192,6 +3191,8 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
       });
     }
   }
+  validateRadiantGuardSacredOathBundleState(ledgerSnapshot, { allowAbsent: false });
+  validateRunicSkillCoGrantBundleState(ledgerSnapshot, { allowAbsent: false });
   return {
     ...inspectShieldLedger(ledgerSnapshot),
     reviveShieldAmount,
