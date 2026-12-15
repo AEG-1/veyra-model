@@ -179,8 +179,9 @@ function assertBurnProvenanceDescriptorsSafe(unit, groupId, optionId) {
   const expectedPath = ['burnTurns', 'burnDamagePenaltyActive', 'burnActionPending'];
   for (const field of expectedPath) {
     const ownDescriptor = ownDescriptorForBurnProvenance(unit, field, groupId, optionId);
-    if (ownDescriptor && !Object.prototype.hasOwnProperty.call(ownDescriptor, 'value')) {
-      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed Burn state ${field}`);
+    if (ownDescriptor && (!Object.prototype.hasOwnProperty.call(ownDescriptor, 'value')
+        || !ownDescriptor.enumerable)) {
+      throw new TypeError(`hypothesis ${groupId}/${optionId} cannot inspect accessor-backed or non-enumerable Burn state ${field}`);
     }
     if (!ownDescriptor && inheritedDescriptorForBurnProvenance(unit, field, groupId, optionId)) {
       throw new TypeError(`hypothesis ${groupId}/${optionId} cannot trust inherited Burn state ${field}`);

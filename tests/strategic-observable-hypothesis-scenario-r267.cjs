@@ -880,6 +880,31 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
     });
   }
 
+  for (const [field, value] of [
+    ['burnTurns', 2],
+    ['burnDamagePenaltyActive', true],
+    ['burnActionPending', false]
+  ]) {
+    const probe = structuredClone(baseline);
+    const target = probe.initialState.find(unit => unit.id === 'ally-2');
+    Object.defineProperty(target, field, {
+      configurable: true,
+      enumerable: false,
+      writable: true,
+      value
+    });
+    const beforeDescriptor = Object.getOwnPropertyDescriptor(target, field);
+    const beforeKeys = Reflect.ownKeys(target);
+    assert.throws(
+      () => buildBurnProvenanceProbe(probe, 'non-enumerable-burn-state-' + field),
+      /cannot inspect accessor-backed or non-enumerable Burn state/
+    );
+    assert.deepEqual(Object.getOwnPropertyDescriptor(target, field), beforeDescriptor,
+      field + ' non-enumerable source state must remain unchanged on rejection');
+    assert.deepEqual(Reflect.ownKeys(target), beforeKeys,
+      field + ' non-enumerable source rejection must not alter the caller baseline');
+  }
+
   {
     const probe = structuredClone(baseline);
     const target = probe.initialState.find(unit => unit.id === 'ally-2');
