@@ -242,6 +242,62 @@ function compose(enginePolicy, gameManagedPolicy) {
     'the rejected component must not mutate policy state');
 }
 
+// Prototype inspection failures must fail closed rather than treating an
+// uninspectable hook surface as stateless.
+{
+  let selectionCalls = 0;
+  const target = {
+    id: 'engine',
+    version: 'r377-identity-fixture-v1',
+    configSha256: digest('a'),
+    selectAction() {
+      selectionCalls += 1;
+      return 'candidate:0';
+    }
+  };
+  const proxied = new Proxy(target, {
+    getPrototypeOf() {
+      throw new Error('prototype reflection blocked');
+    }
+  });
+  const managed = makePolicy('managed');
+  assert.throws(() => compose(proxied, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
+      && /prototype chain could not be inspected safely/.test(error.message));
+  assert.equal(selectionCalls, 0);
+}
+
+{
+  let selectionCalls = 0;
+  const prototypeTarget = {};
+  const proxiedPrototype = new Proxy(prototypeTarget, {
+    getOwnPropertyDescriptor(object, property) {
+      if (property === 'snapshotState' || property === 'restoreState') {
+        throw new Error('prototype descriptor reflection blocked');
+      }
+      return Reflect.getOwnPropertyDescriptor(object, property);
+    }
+  });
+  const target = Object.create(proxiedPrototype);
+  Object.defineProperties(target, {
+    id: { value: 'engine', enumerable: true },
+    version: { value: 'r377-identity-fixture-v1', enumerable: true },
+    configSha256: { value: digest('a'), enumerable: true },
+    selectAction: {
+      enumerable: true,
+      value() {
+        selectionCalls += 1;
+        return 'candidate:0';
+      }
+    }
+  });
+  const managed = makePolicy('managed');
+  assert.throws(() => compose(target, managed.policy),
+    error => error.code === 'R377_COMPONENT_POLICY_DESCRIPTOR_INVALID'
+      && /prototype property could not be inspected safely/.test(error.message));
+  assert.equal(selectionCalls, 0);
+}
+
 // A failing restore may mutate the public callback property before throwing.
 // Rollback must still call the captured original restore function, not the
 // replacement installed by the failing callback.
