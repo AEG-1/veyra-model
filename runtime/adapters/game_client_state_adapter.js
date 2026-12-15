@@ -1766,6 +1766,7 @@ module.exports = {
   readIssuedNormalizedR244StateSnapshotCapability,
   readNormalizedR244EffectMemberObservations,
   readNormalizedR244CurrentViewerBinding,
+  readNormalizedR244StatusFieldSnapshot,
   readNormalizedR244SourceResponseIdentity: SourceResponseIdentity.readNormalizedR244SourceResponseIdentity,
   readIssuedNormalizedR244SkillInventoryCapability: SourceResponseIdentity.readNormalizedR244SkillInventoryCapability};
 
