@@ -45,7 +45,7 @@ const SKILL_DESCRIPTOR_FIELD_SPECS = Object.freeze([
   { field: 'available', sourceFields: ['available'], kind: 'boolean' },
   { field: 'allowedModes', sourceFields: ['allowed_modes', 'modes'], kind: 'string_array' }
 ]);
-const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.9.0';
+const FEATURE_SCHEMA = 'veyra.opponent_runtime_state_features.v1.10.0';
 const SOURCE = 'pvp_battle_state.php';
 const ENGINE_PROFILE_FIELDS = Object.freeze([
   'attackCore',
@@ -4755,6 +4755,64 @@ function projectOpponentRuntimeStateFeatures(belief) {
         decisionEligible: false
       });
     }
+
+    // Keep the complete per-actor unknown private-domain vector visible to
+    // downstream world consumers. These rows contain no values and cannot
+    // promote private opponent/teammate state into an observed profile.
+    const unobservedRead = ownField(actor, 'unobservedPrivateDimensions');
+    if (!unobservedRead.present || unobservedRead.status !== 'present'
+        || !Array.isArray(unobservedRead.value)) {
+      throw new TypeError('actor runtime features require the typed unobserved private-dimension vector');
+    }
+    const inventoryRead = ownField(actor, 'actorSkillInventory');
+    const inventoryStatusRead = inventoryRead.present && inventoryRead.status === 'present'
+      ? ownField(inventoryRead.value, 'status') : { present: false, status: 'absent' };
+    const currentSkillInventoryObserved = actorRole === 'controlled_actor'
+      && inventoryStatusRead.present && inventoryStatusRead.status === 'present'
+      && ['observed_empty', 'observed_nonempty'].includes(inventoryStatusRead.value);
+    const expectedPrivateDimensionPaths = PRIVATE_UNOBSERVED_DIMENSIONS
+      .filter(path => !(currentSkillInventoryObserved && path === 'skills.inventory'));
+    const privateDimensionsByPath = new Map();
+    for (const [index, dimension] of unobservedRead.value.entries()) {
+      if (!isRecord(dimension)) {
+        throw new TypeError('unobserved private dimension[' + index + '] must be a record');
+      }
+      const pathRead = ownField(dimension, 'path');
+      const valueRead = ownField(dimension, 'value');
+      const knownnessRead = ownField(dimension, 'knownness');
+      const evidenceClassRead = ownField(dimension, 'evidenceClass');
+      if (!pathRead.present || pathRead.status !== 'present'
+          || typeof pathRead.value !== 'string'
+          || !PRIVATE_UNOBSERVED_DIMENSIONS.includes(pathRead.value)
+          || privateDimensionsByPath.has(pathRead.value)
+          || !valueRead.present || valueRead.status !== 'present' || valueRead.value !== null
+          || !knownnessRead.present || knownnessRead.status !== 'present'
+          || knownnessRead.value !== 'not_exposed_in_current_source_contract'
+          || !evidenceClassRead.present || evidenceClassRead.status !== 'present'
+          || evidenceClassRead.value !== 'unknown') {
+        throw new TypeError('unobserved private dimensions must retain unique allowlisted null/unknown source-contract rows');
+      }
+      privateDimensionsByPath.set(pathRead.value, dimension);
+    }
+    if (privateDimensionsByPath.size !== expectedPrivateDimensionPaths.length
+        || expectedPrivateDimensionPaths.some(path => !privateDimensionsByPath.has(path))) {
+      throw new TypeError('unobserved private dimensions do not match the actor role and authorized inventory coverage');
+    }
+    for (const dimensionPath of expectedPrivateDimensionPaths) {
+      features.push({
+        actorRef: actor.ref,
+        actorRole,
+        field: 'private_unobserved_dimension.' + dimensionPath,
+        dimensionPath,
+        value: null,
+        knownness: 'not_exposed_in_current_source_contract',
+        evidenceClass: 'unknown',
+        temporalScope: 'current_decision_state',
+        sourcePath: null,
+        decisionEligible: false
+      });
+    }
+
     if (actorRole === 'controlled_actor') {
       const inventory = actor.actorSkillInventory || {
         status: 'not_supplied_to_belief_provider',

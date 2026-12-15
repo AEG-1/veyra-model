@@ -315,7 +315,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'the world knownness digest deliberately normalizes numeric zero and nonzero to observed numeric');
 
   const directStatFeatures = projectOpponentRuntimeStateFeatures(directStatBelief);
-  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(directStatFeatures.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   const directFeatureRows = directStatFeatures.features.filter(row =>
     row.field.startsWith('observed_combat_stat.'));
   assert.equal(directFeatureRows.length, 3 * 16,
@@ -411,8 +411,38 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.ok(conditionalLatest.missingEngineFields.includes('petAttackContribution'));
 
   const features = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(features.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   assert.equal(features.provider.sourceSha256, providerRow.sha256);
+
+  const privateDimensionRows = features.features.filter(row =>
+    row.field.startsWith('private_unobserved_dimension.'));
+  const expectedPrivateDimensionCount = [
+    belief.controlledActor, ...belief.teammates, ...belief.opponents
+  ].reduce((total, actor) => total + actor.unobservedPrivateDimensions.length, 0);
+  assert.equal(privateDimensionRows.length, expectedPrivateDimensionCount,
+    'the internal feature vector must expose every actor-scoped unobserved private domain');
+  for (const actor of [belief.controlledActor, ...belief.teammates, ...belief.opponents]) {
+    const actorRows = privateDimensionRows.filter(row => row.actorRef === actor.ref);
+    assert.deepEqual(actorRows.map(row => row.dimensionPath).sort(),
+      actor.unobservedPrivateDimensions.map(row => row.path).sort(),
+      'feature unknowns must preserve each actor-specific private dimension set exactly');
+    assert.ok(actorRows.every(row => row.value === null
+      && row.knownness === 'not_exposed_in_current_source_contract'
+      && row.evidenceClass === 'unknown'
+      && row.temporalScope === 'current_decision_state'
+      && row.sourcePath === null
+      && row.decisionEligible === false),
+    'private dimension features must remain null, unobserved, current-state unknowns and non-decision-eligible');
+  }
+  assert.equal(privateDimensionRows.some(row => row.actorRef === 'ally:1'
+    && row.dimensionPath === 'skills.inventory'), false,
+  'an observed controlled-actor inventory must not also be labelled unknown');
+  assert.ok(privateDimensionRows.some(row => row.actorRef === 'enemy:1'
+    && row.dimensionPath === 'equipment.itemLevel'));
+  assert.ok(privateDimensionRows.some(row => row.actorRef === 'enemy:1'
+    && row.dimensionPath === 'pet.passives'));
+  assert.ok(privateDimensionRows.some(row => row.actorRef === 'enemy:1'
+    && row.dimensionPath === 'skills.ranks'));
   assert.deepEqual(features.decisionCursor, belief.decisionCursor);
   assert.ok(features.features.some(row => row.actorRef === 'ally:1'
     && row.field === 'actor_skill.0.tokenCost'
@@ -423,6 +453,12 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(features.features.some(row => row.field.startsWith('exchange.')
     || row.field.startsWith('exchange_resolution.') || row.field.startsWith('exchange_context.')), false,
   'formula outcomes without source-authenticated event chronology remain historical-only');
+
+  const corruptedPrivateDimensionBelief = structuredClone(belief);
+  corruptedPrivateDimensionBelief.opponents[0].unobservedPrivateDimensions[0].value = 999;
+  assert.throws(() => projectOpponentRuntimeStateFeatures(corruptedPrivateDimensionBelief),
+    /unobserved private dimensions must retain unique allowlisted null\\/unknown source-contract rows/,
+    'caller-provided private-domain values must not be promoted through the feature projector');
   assert.equal(features.wprReady, false);
   assert.equal(features.decisionPointReady, false);
   assert.equal(features.decisionPointIdentity, null);
@@ -918,7 +954,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
     'current_same_response_roster');
 
   const projected = projectOpponentRuntimeStateFeatures(belief);
-  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.9.0');
+  assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.10.0');
   const teammateRows = projected.features.filter(row => row.actorRef === 'ally:2');
   assert.ok(teammateRows.length > 0);
   assert.ok(teammateRows.every(row => row.actorRole === 'teammate'));
