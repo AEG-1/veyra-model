@@ -3084,13 +3084,15 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     { length: point.candidateCount }, () => []
   );
   for (const row of candidateContinuationWprRows) {
-    const match = /^candidate:(\\d+)$/.exec(row.candidateHandle);
-    if (!match || Number(match[1]) >= point.candidateCount) {
+    const candidateIndex = Number(row.candidateHandle.slice('candidate:'.length));
+    if (!row.candidateHandle.startsWith('candidate:')
+        || !Number.isSafeInteger(candidateIndex) || candidateIndex < 0
+        || candidateIndex >= point.candidateCount
+        || row.candidateHandle !== 'candidate:' + candidateIndex) {
       throw new Error('candidate-continuation receipt disposition has an invalid candidate handle');
     }
-    continuationWprRowsByCandidate[Number(match[1])].push(row);
+    continuationWprRowsByCandidate[candidateIndex].push(row);
   }
-
   // Each call overwrites every cell before sorting; no sorted data is retained.
   const medianScratch = new Float64Array(cellCount);
   const medianColumn = (buffer, candidateIndex) => {
