@@ -321,6 +321,68 @@ assert.throws(() => createR173LegalActionSetFromR514({
 'R550 rejects a digest-valid R514 audit whose expected rows diverge from both actual rows and the R511 candidate set');
 
 // Type coercion must not let numeric 1 impersonate the R511 target ID "1".
+
+const typedActorIdentityRoot = makeRoot({
+  scenarioId: 'r550-wrong-typed-actor-id',
+  cluster: 'r550-wrong-typed-actor-id-cluster',
+  seed: 55004,
+  allySkills: ['Judgment Bash'],
+  actorId: '1',
+  enemyId: '2'
+});
+const typedActorIdentityReceipt = offlineProvider.decisionRootReceiptFactory({
+  roster: typedActorIdentityRoot.roster,
+  mode: typedActorIdentityRoot.binding.mode,
+  sideOrder: typedActorIdentityRoot.binding.sideOrder,
+  actorId: '1',
+  phase: 'counterfactual_root_preflight',
+  scenarioId: typedActorIdentityRoot.binding.scenarioId,
+  initialStateCluster: typedActorIdentityRoot.binding.initialStateCluster,
+  seed: typedActorIdentityRoot.binding.seed,
+  offlineActorLoadoutManifests: typedActorIdentityRoot.manifests,
+  initialCycleEligibleActorIds: typedActorIdentityRoot.binding.initialCycleEligibleActorIds
+});
+const typedActorIdentityAudit = offlineProvider.legalSiblingAuditFactory({
+  receipt: typedActorIdentityReceipt,
+  roster: typedActorIdentityRoot.roster,
+  mode: typedActorIdentityRoot.binding.mode,
+  offlineActorLoadoutManifests: typedActorIdentityRoot.manifests
+});
+const typedActorIdentityArgs = {
+  runtimeApi: api,
+  roster: typedActorIdentityRoot.roster,
+  mode: typedActorIdentityRoot.binding.mode,
+  scenarioId: typedActorIdentityRoot.binding.scenarioId,
+  initialStateCluster: typedActorIdentityRoot.binding.initialStateCluster,
+  seed: typedActorIdentityRoot.binding.seed,
+  receipt: typedActorIdentityReceipt,
+  audit: typedActorIdentityAudit,
+  offlineActorLoadoutManifests: typedActorIdentityRoot.manifests
+};
+assert.throws(() => createR173LegalActionSetFromR514({
+  ...typedActorIdentityArgs,
+  actorId: 1
+}), error => error.code === 'R550_ACTOR_IDENTITY_INVALID',
+'R550 does not coerce a numeric caller actor ID into the canonical string actor ID "1"');
+
+const numericRosterIdentity = structuredClone(typedActorIdentityRoot.roster);
+numericRosterIdentity[0].id = 1;
+assert.throws(() => createR173LegalActionSetFromR514({
+  ...typedActorIdentityArgs,
+  roster: numericRosterIdentity,
+  actorId: '1'
+}), error => error.code === 'R550_ROSTER_IDENTITY_INVALID',
+'R550 rejects a numeric roster identity even when its string form collides with actor "1"');
+
+const numericManifestIdentity = structuredClone(typedActorIdentityRoot.manifests);
+numericManifestIdentity[0].actorId = 1;
+assert.throws(() => createR173LegalActionSetFromR514({
+  ...typedActorIdentityArgs,
+  offlineActorLoadoutManifests: numericManifestIdentity,
+  actorId: '1'
+}), error => error.code === 'R550_ACTOR_IDENTITY_INVALID',
+'R550 rejects a numeric manifest actor identity instead of normalizing it to actor "1"');
+
 const typedIdentityRoot = makeRoot({
   scenarioId: 'r550-wrong-typed-target-id',
   cluster: 'r550-wrong-typed-target-id-cluster',
