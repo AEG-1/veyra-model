@@ -407,6 +407,12 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(e1Exchange.exchangeResolution.skillMultiplier.sourcePath,
     'new_logs[id=4].details.formula.resolution.skill_exchange_multiplier');
   assert.equal(e1Exchange.exchangeResolution.criticalTriggered.knownness, 'observed_boolean_false');
+  assert.equal(e1Exchange.exchangeResolution.criticalTriggered.sourceField, 'critical_triggered');
+  assert.equal(e1Exchange.exchangeResolution.criticalTriggered.sourcePath,
+    'new_logs[id=4].details.formula.resolution.critical_triggered');
+  assert.equal(e1Exchange.exchangeResolution.criticalTriggered.subjectRole, 'actor');
+  assert.equal(e1Exchange.exchangeResolution.skillMultiplier.subjectRole, undefined,
+    'unmapped exchange operands must not inherit an inferred actor/target subject');
   assert.equal(e1Exchange.role, 'target');
   assert.equal(e1Exchange.unitRef, 'enemy:1');
   const primaryCritical = e1Exchange.exchangeResolution.criticalChance;
@@ -430,7 +436,11 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(retaliationCriticalMultiplier.sourcePath,
     'new_logs[id=4].details.formula.resolution.retaliation_critical_multiplier');
   assert.equal(retaliationCriticalMultiplier.subjectRole, 'target');
-  assert.equal(e1Exchange.exchange.sourceField, undefined);
+  const retaliationCriticalTriggered = e1Exchange.exchangeResolution.retaliationCriticalTriggered;
+  assert.equal(retaliationCriticalTriggered.sourceField, 'retaliation_critical_triggered');
+  assert.equal(retaliationCriticalTriggered.sourcePath,
+    'new_logs[id=4].details.formula.resolution.retaliation_critical_triggered');
+  assert.equal(retaliationCriticalTriggered.subjectRole, 'target');
   assert.equal(e1Exchange.exchange.attackerScore.sourceField, 'exchange_attacker_score');
   assert.equal(e1Exchange.exchange.attackerScore.sourcePath,
     'new_logs[id=4].details.formula.exchange.exchange_attacker_score');
