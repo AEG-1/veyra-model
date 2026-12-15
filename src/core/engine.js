@@ -1785,11 +1785,11 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
     });
   }
   const previewAttackerAfterExchange = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(attacker)
+    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(attacker))
     : cloneCombatantSnapshot(attacker);
   // Keep one identity-preserving clone graph for the whole pre-proc projection.
   const previewCombatants = hasAegisLifecycle
-    ? cloneAegisEngineOwnedCombatants(allCombatants)
+    ? cloneAegisEngineOwnedCombatants(cloneCombatantSnapshot(allCombatants))
     : cloneCombatantSnapshot(allCombatants);
   const previewIndexById = new Map(previewCombatants.map((unit, index) => [String(unit.id), index]));
   const replacePreviewUnit = (unit, replacement) => {

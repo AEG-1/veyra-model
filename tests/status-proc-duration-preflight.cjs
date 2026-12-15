@@ -138,6 +138,70 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(getterCalls, 0, 'Stun counter validation and formula reads must not invoke its getter');
 }
 {
+  // The same known non-trigger must remain getter-free even when a different
+  // ally has an active Aegis protection link. The Aegis-owned clone path must
+  // receive a descriptor-sanitized attacker and roster, not the originals.
+  const fixture = makeStunPreflightFixture('stun-aegis-known-nontrigger', 0);
+  fixture.proc.recipient = 'attacker';
+  const aegisRecipient = fighter('stun-aegis-recipient', 'ally');
+  api.effects.applyAegisProtection(aegisRecipient, fixture.owner, {
+    sacredOathExtended: false
+  });
+  assert.equal(aegisRecipient.aegisProtections.length, 1);
+  assert.equal(aegisRecipient.aegisProtections[0].protectorId, fixture.owner.id);
+  let getterCalls = 0;
+  Object.defineProperty(fixture.owner, 'stunTurns', {
+    enumerable: true, configurable: true,
+    get() { getterCalls += 1; return 0; }
+  });
+  const before = {
+    owner: {
+      hp: fixture.owner.hp, shield: fixture.owner.shield, alive: fixture.owner.alive,
+      oathShieldCooldown: fixture.owner.oathShieldCooldown,
+      oathShieldLayer: structuredClone(fixture.owner.oathShieldLayer),
+      aegisProtections: structuredClone(fixture.owner.aegisProtections)
+    },
+    target: {
+      hp: fixture.target.hp, shield: fixture.target.shield, alive: fixture.target.alive,
+      aegisProtections: structuredClone(fixture.target.aegisProtections)
+    },
+    aegisRecipient: {
+      hp: aegisRecipient.hp, shield: aegisRecipient.shield, alive: aegisRecipient.alive,
+      aegisProtections: structuredClone(aegisRecipient.aegisProtections)
+    }
+  };
+  const result = api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Slash' },
+    eventKey: 'stun-aegis-known-nontrigger',
+    rng: new api.triggers.RandomStream(55158),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target, aegisRecipient],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
+  assert.equal(getterCalls, 0,
+    'Aegis individual and aggregate preview clones must not invoke the original attacker Stun accessor');
+  assert.deepEqual({
+    owner: {
+      hp: fixture.owner.hp, shield: fixture.owner.shield, alive: fixture.owner.alive,
+      oathShieldCooldown: fixture.owner.oathShieldCooldown,
+      oathShieldLayer: structuredClone(fixture.owner.oathShieldLayer),
+      aegisProtections: structuredClone(fixture.owner.aegisProtections)
+    },
+    target: {
+      hp: fixture.target.hp, shield: fixture.target.shield, alive: fixture.target.alive,
+      aegisProtections: structuredClone(fixture.target.aegisProtections)
+    },
+    aegisRecipient: {
+      hp: aegisRecipient.hp, shield: aegisRecipient.shield, alive: aegisRecipient.alive,
+      aegisProtections: structuredClone(aegisRecipient.aegisProtections)
+    }
+  }, before, 'known non-trigger with Aegis lifecycle does not mutate the participants or protection ledger');
+}
+{
   // A false trigger is a known no-application outcome. An invalid destination
   // must not be promoted into an action-wide error when no Stun is applied.
   let getterCalls = 0;
