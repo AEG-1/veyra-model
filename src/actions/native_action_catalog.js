@@ -1678,12 +1678,6 @@ function snapshotRuntimeSkillInventoryNames(value) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
       'runtimeSkillInventoryProvider.skillNames must be an ordinary dense array');
   }
-  try {
-    keys = Reflect.ownKeys(value);
-  } catch (_error) {
-    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
-      'runtimeSkillInventoryProvider.skillNames keys must be inspectable');
-  }
   const expectedKeys = new Set(['length']);
   for (let index = 0; index < length; index += 1) expectedKeys.add(String(index));
   const unknownKeys = keys.filter(key => typeof key !== 'string' || !expectedKeys.has(key));
@@ -1710,13 +1704,18 @@ function snapshotRuntimeSkillInventoryNames(value) {
     if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
         || descriptor.enumerable !== true
         || typeof descriptor.value !== 'string'
-        || !descriptor.value.trim()
-        || descriptor.value.trim().length > MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH) {
+        || descriptor.value.length > MAX_RUNTIME_SKILL_INVENTORY_NAME_LENGTH) {
       fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
         'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
         { index });
     }
-    names.push(descriptor.value.trim());
+    const name = descriptor.value.trim();
+    if (!name) {
+      fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID',
+        'runtimeSkillInventoryProvider.skillNames elements must be bounded nonempty own-data strings',
+        { index });
+    }
+    names.push(name);
   }
   return names;
 }
@@ -1789,15 +1788,20 @@ function validateRuntimeSkillInventoryReaderResult(result) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INCOMPLETE',
       'runtimeSkillInventoryProvider must explicitly return complete:true');
   }
-  if (typeof values.evidence !== 'string' || !values.evidence.trim()
-      || values.evidence.trim().length > MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH) {
+  if (typeof values.evidence !== 'string'
+      || values.evidence.length > MAX_RUNTIME_SKILL_INVENTORY_EVIDENCE_LENGTH) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
+      'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
+  }
+  const evidence = values.evidence.trim();
+  if (!evidence) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_EVIDENCE_MISSING',
       'runtimeSkillInventoryProvider requires a bounded nonempty primitive source evidence reference');
   }
 
   return {
     complete: true,
-    evidence: values.evidence.trim(),
+    evidence,
     skillNames: snapshotRuntimeSkillInventoryNames(values.skillNames)
   };
 }
