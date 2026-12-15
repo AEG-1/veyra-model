@@ -254,7 +254,8 @@ assert.equal(result.decisions.length, 1);
 assert.equal(result.decisions[0].rootLegalActions.length, 1);
 assert.equal(result.decisions[0].rootLegalActions[0].skill, 'Brand of Guilt');
 assert.equal(result.traces.length, 1);
-assert.equal(result.traces[0].traceComplete, true);
+assert.equal(result.rows[0].branchTraceComplete, true);
+assert.equal(result.traces[0].events.some(event => event.type === 'terminal'), true);
 
 const attackEvents = result.traces[0].events.filter(event => event.type === 'attack_action');
 assert.ok(attackEvents.length >= 3,
