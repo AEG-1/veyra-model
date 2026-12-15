@@ -804,8 +804,8 @@ for (const field of ['lastLogId', 'turnNo']) {
   const resolved = R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
     context, actorId, 'Slash'
   );
-  assert.equal(resolved.skills[0].id, rawDescriptor.id);
-  assert.equal(resolved.skills[0].name, 'Slash');
+  assert.equal(resolved.descriptor.id, rawDescriptor.id);
+  assert.equal(resolved.descriptor.name, 'Slash');
   assert.deepEqual(traps, { get: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0 },
     'R420 uses the detached pre-callback descriptor and never reflects over the replacement Proxy');
 }
