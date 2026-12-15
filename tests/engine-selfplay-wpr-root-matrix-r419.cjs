@@ -1396,7 +1396,8 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   split[1].sourceMatchClusterId = Learning.digest({ forged: true });
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(
     split, contract, { splitManifest, allowSyntheticFixtures: true }
-  ), error => error.code === 'WPR_CONTINUATION_DEVELOPMENT_CLUSTER_COVERAGE_MISMATCH');
+  ), error => error.code === 'WPR_CONTINUATION_SPLIT_CLUSTER_MISMATCH',
+  'source-match cluster metadata cannot be relabelled before row outcome/feature validation');
 
   // The final-test cluster is present only as immutable split metadata. There
   // is no finalTest row array, row count, outcome summary or feature reference
