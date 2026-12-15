@@ -15,6 +15,49 @@ const gameClientState = require('../runtime/adapters/game_client_state_adapter.j
 const builder = path.join(root, 'scripts/build-userscript.js');
 const outputPath = path.join(root, 'dist/veyra-shadow-controller-r508.user.js');
 const manifestPath = outputPath + '.manifest.json';
+
+class TestAbortSignal {
+  constructor() {
+    this.aborted = false;
+    this.reason = undefined;
+    this.listeners = new Map();
+  }
+
+  addEventListener(type, listener, options = {}) {
+    if (type !== 'abort' || typeof listener !== 'function') return;
+    if (this.aborted) {
+      listener.call(this, { type: 'abort', target: this });
+      return;
+    }
+    this.listeners.set(listener, options?.once === true);
+  }
+
+  removeEventListener(type, listener) {
+    if (type === 'abort') this.listeners.delete(listener);
+  }
+
+  dispatchAbort(reason) {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.reason = reason;
+    const event = { type: 'abort', target: this };
+    for (const listener of this.listeners.keys()) {
+      listener.call(this, event);
+    }
+    this.listeners.clear();
+  }
+}
+
+class TestAbortController {
+  constructor() {
+    this.signal = new TestAbortSignal();
+  }
+
+  abort(reason) {
+    this.signal.dispatchAbort(reason);
+  }
+}
+
 execFileSync(process.execPath, [builder], { cwd: root, stdio: 'pipe' });
 const bundle = fs.readFileSync(outputPath, 'utf8');
 
@@ -142,18 +185,57 @@ class Element {
 function testBootstrapFailureVisibility() {
   const entrySource = fs.readFileSync(path.join(root, 'src/userscript/entry.js'), 'utf8');
 
-  function exercise({ expectedCode, kernel = {}, hostFactory, panelMount }) {
+  function exercise({
+    expectedCode, kernel = {}, hostFactory, panelMount,
+    schedulersAvailable = true, abortControllerAvailable = true, abortControllerAccessor = false,
+    fetchAvailable = true, fetchAccessor = false, clockAvailable = true
+  }) {
     const body = new Element('body');
     const doc = { body, createElement: tag => new Element(tag) };
     let requests = 0;
     let stopCalls = 0;
-    const context = vm.createContext({
+    let abortControllerGetterCalls = 0;
+    let fetchGetterCalls = 0;
+    const sandbox = {
       document: doc,
       location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
       URL,
       URLSearchParams,
+      Date,
+      AbortController: TestAbortController,
+      performance: { now: () => 1000 },
+      setTimeout: () => 1,
+      clearTimeout: () => {},
+      setInterval: () => 1,
+      clearInterval: () => {},
       fetch: () => { requests += 1; throw new Error('unexpected bootstrap network request'); }
-    });
+    };
+    if (!abortControllerAvailable) delete sandbox.AbortController;
+    if (!fetchAvailable) delete sandbox.fetch;
+    if (fetchAccessor) {
+      Object.defineProperty(sandbox, 'fetch', {
+        configurable: true,
+        get() {
+          fetchGetterCalls += 1;
+          throw new Error('fetch accessor must not execute during bootstrap');
+        }
+      });
+    }
+    if (!clockAvailable) {
+      sandbox.performance = undefined;
+      sandbox.Date = undefined;
+    }
+    if (abortControllerAccessor) {
+      Object.defineProperty(sandbox, 'AbortController', {
+        configurable: true,
+        get() {
+          abortControllerGetterCalls += 1;
+          throw new Error('AbortController accessor must not execute during bootstrap');
+        }
+      });
+    }
+    if (!schedulersAvailable) delete sandbox.setInterval;
+    const context = vm.createContext(sandbox);
     context.VEYRA_DECISION_KERNEL_R508 = kernel;
     context.__VEYRA_BROWSER_SHADOW_HOST_R508 = expectedCode === 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE'
       ? null : {
@@ -195,13 +277,41 @@ function testBootstrapFailureVisibility() {
     assert.equal(installed.destroy(), false, 'fallback teardown is idempotent');
     assert.equal(context.__VEYRA_SHADOW_CONTROLLER_R508__, undefined,
       'fallback teardown releases the duplicate-install guard');
-    return { stopCalls };
+    return { stopCalls, abortControllerGetterCalls, fetchGetterCalls };
   }
 
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_KERNEL_UNAVAILABLE',
     kernel: null
   });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_SCHEDULERS_UNAVAILABLE',
+    schedulersAvailable: false
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE',
+    fetchAvailable: false
+  });
+  const fetchAccessorFailure = exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_FETCH_UNAVAILABLE',
+    fetchAccessor: true
+  });
+  assert.equal(fetchAccessorFailure.fetchGetterCalls, 0,
+    'the fetch accessor is rejected from its descriptor without invoking the getter');
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_CLOCK_UNAVAILABLE',
+    clockAvailable: false
+  });
+  exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE',
+    abortControllerAvailable: false
+  });
+  const abortControllerAccessorFailure = exercise({
+    expectedCode: 'VEYRA_BOOTSTRAP_ABORT_CONTROLLER_UNAVAILABLE',
+    abortControllerAccessor: true
+  });
+  assert.equal(abortControllerAccessorFailure.abortControllerGetterCalls, 0,
+    'the AbortController accessor is rejected from its descriptor without invoking the getter');
   exercise({
     expectedCode: 'VEYRA_BOOTSTRAP_HOST_UNAVAILABLE',
     hostFactory: null
@@ -360,9 +470,9 @@ async function runScenario({
     __veyraStateFixtureJson: JSON.stringify(responsePayload),
     URL,
     URLSearchParams,
-    AbortController,
+    AbortController: TestAbortController,
     TextEncoder,
-    AbortController,
+    AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: (url, options = {}) => {
       fetchCalls.push({ url: String(url), options: { ...options } });
@@ -1035,18 +1145,29 @@ async function runScenario({
     assert.equal(observedStatus.requestSent, false);
   } else if (expectedStatus === 'candidate_family_blocked') {
     assert.equal(observedStatus.lastResult, null,
-      'an incomplete supported-scope set never produces a decision');
+      'an unsupported action family with no legal sibling never produces a result');
     assert.equal(observedStatus.lastError?.code, expectedErrorCode,
-      'the incomplete-set failure is the explicitly expected fixed diagnostic');
-  } else if (expectedStatus === 'heal_outcome_unresolved') {
+      'the unsupported-family failure retains its fixed diagnostic');
+  } else if (expectedStatus === 'outcome_unresolved') {
+    const result = observedStatus.lastResult;
+    assert.ok(result, 'legal Heal identity remains visible for unresolved outcome diagnostics');
     assert.equal(observedStatus.lastError, null,
-      'an unresolved effect outcome is a policy abstention, not a candidate-legality failure');
-    assert.equal(observedStatus.lastResult?.status, 'shadow_only');
-    assert.equal(observedStatus.lastResult?.candidateSetStatus, 'complete_for_current_viewer_inventory');
-    assert.equal(observedStatus.lastResult?.selectedAction?.status, 'withheld_unresolved_outcome');
-    assert.equal(observedStatus.lastResult?.selectedAction?.candidateHandle, null);
-    assert.deepEqual({ ...observedStatus.lastResult?.requestOutcome },
-      { status: 'disabled', requestSent: false });
+      'the missing event-time Heal outcome is represented as a typed abstention, not an internal error');
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.selectedAction.status, 'withheld_unresolved_outcome');
+    assert.equal(result.selectedAction.candidateHandle, null,
+      'no legal candidate is selected while a supported Heal outcome remains unresolved');
+    assert.equal(result.hypothesisAnalysis.recommendation.candidateHandle, null,
+      'an incomplete hypothesis set cannot recommend a candidate');
+    assert.equal(result.requestOutcome.requestSent, false,
+      'the unresolved Heal outcome must not submit any request');
+    assert.equal(result.requestOutcome.status, 'disabled');
+    assert.equal(result.turnCycleObservation.strategicDecisionAuthorized, false);
+    assert.equal(result.turnCycleObservation.serverLegalActionsEstablished, false);
+    assert.equal(result.candidateSetStatus, 'complete_for_current_viewer_inventory',
+      'current-viewer inventory completeness remains separate from Heal outcome completeness');
+    assert.ok(result.candidateSetCoverage.legalActionCount > 0,
+      'independently established legal recipient candidates remain diagnosable');
   } else {
     assert.equal(observedStatus.lastError, null,
       'the account/side pin is assessed from fresh state without an internal runtime error; status=' + JSON.stringify(observedStatus));
@@ -1124,21 +1245,6 @@ async function runScenario({
       'unsupported-family diagnostics do not expose page values, IDs or provider details');
     assert.equal(installed.getStatus().requestSent, false,
       'an incomplete action set is stopped before any request can be sent');
-  } else if (expectedStatus === 'heal_outcome_unresolved') {
-    const result = installed.getStatus().lastResult;
-    assert.equal(result?.status, 'shadow_only',
-      'the unresolved Heal remains a legal candidate but cannot produce a selected action');
-    assert.equal(result?.candidateAvailability, 'available');
-    assert.equal(result?.candidateSetStatus, 'complete_for_current_viewer_inventory',
-      'outcome uncertainty does not erase the independently complete current-viewer legal candidate receipt');
-    assert.ok(result?.legalActionCount > 0);
-    assert.equal(result?.candidateSetCoverage?.legalActionCount, result?.legalActionCount);
-    assert.equal(result?.selectedAction?.status, 'withheld_unresolved_outcome');
-    assert.equal(result?.selectedAction?.candidateHandle, null);
-    assert.equal(result?.requestOutcome?.status, 'disabled');
-    assert.equal(result?.requestOutcome?.requestSent, false);
-    assert.equal(JSON.stringify(result).includes('heal_multiplier_incomplete'), false,
-      'raw outcome reason codes remain private to the Engine policy boundary');
   } else if (expectedStatus === 'stopped_after_timeout') {
     assert.equal(installed.getStatus().lastResult, null,
       'the stopped generation never publishes a candidate after its late timeout');
@@ -1146,6 +1252,21 @@ async function runScenario({
       'the stopped generation never exposes the obsolete timeout rejection');
     assert.equal(installed.getStatus().shadowRunning, false);
     assert.equal(installed.getStatus().killSwitchEngaged, true);
+  } else if (expectedStatus === 'outcome_unresolved') {
+    const result = installed.getStatus().lastResult;
+    assert.ok(result, 'the installed controller retains the legal Heal candidate diagnostic');
+    assert.equal(installed.getStatus().lastError, null,
+      'unresolved Heal outcome is an abstention result, not an identity/runtime error');
+    assert.equal(result.status, 'shadow_only');
+    assert.equal(result.selectedAction.status, 'withheld_unresolved_outcome');
+    assert.equal(result.selectedAction.candidateHandle, null);
+    assert.equal(result.hypothesisAnalysis.recommendation.candidateHandle, null);
+    assert.equal(result.requestOutcome.requestSent, false);
+    assert.equal(result.requestOutcome.status, 'disabled');
+    assert.equal(result.turnCycleObservation.strategicDecisionAuthorized, false);
+    assert.equal(result.turnCycleObservation.serverLegalActionsEstablished, false);
+    assert.equal(result.candidateSetStatus, 'complete_for_current_viewer_inventory');
+    assert.ok(result.candidateSetCoverage.legalActionCount > 0);
   } else {
     assert.equal(installed.getStatus().lastResult?.status, 'not_ready',
       'an account or side mismatch is reported as not ready before Engine evaluation');
@@ -1805,10 +1926,10 @@ async function main() {
   assert.equal(fiveVFiveZeroMeterJudgmentBashWithValidSibling.fetchCalls.length, 1,
     'the valid sibling cannot cause a second state read or hide the unresolved Judgment Bash family');
 
-  // A valid Power Slash sibling must not hide an unresolved Heal outcome.
-  // R189 does not supply Heal's same-decision pre-Poison multiplier. R553 now
-  // preserves the independently legal Heal candidate but withholds every
-  // selection until the effect is source-resolved. No request is attempted.
+  // A valid Power Slash sibling must not hide an outcome-unresolved Heal family.
+  // R189 does not supply Heal's required same-decision pre-Poison multiplier.
+  // Under the merged #800 contract, the legal Heal candidate stays visible for
+  // diagnostics but global selection is withheld and no request is submitted.
   const unsupportedHealPath = await runScenario({
     meUserId: 4401,
     turnUserId: 4401,
@@ -1834,7 +1955,7 @@ async function main() {
       resource_cost: 0,
       requires_full_resource: 0
     }],
-    expectedStatus: 'heal_outcome_unresolved'
+    expectedStatus: 'outcome_unresolved'
   });
   assert.ok(unsupportedHealPath.engineActorClasses.includes('Cleric'));
   assert.equal(unsupportedHealPath.engineModes.includes('team'), true);

@@ -356,11 +356,28 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
       return { refresh() { return true; }, destroy() {} };
     }
   };
+  class TestAbortController {
+    constructor() {
+      this.signal = {
+        aborted: false,
+        addEventListener() {},
+        removeEventListener() {}
+      };
+    }
+    abort() { this.signal.aborted = true; }
+  }
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController: TestAbortController,
+    fetch: async () => { throw new Error('page-context identity fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: engineApi,
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
@@ -467,11 +484,28 @@ function exerciseUrlConstructorsPinnedAtBootstrap() {
       return { refresh() { return true; }, destroy() {} };
     }
   };
+  class TestAbortController {
+    constructor() {
+      this.signal = {
+        aborted: false,
+        addEventListener() {},
+        removeEventListener() {}
+      };
+    }
+    abort() { this.signal.aborted = true; }
+  }
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController: TestAbortController,
+    fetch: async () => { throw new Error('URL constructor pinning fixture must not issue a GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: {},
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
@@ -546,6 +580,13 @@ function exercisePagehideStopsShadowSession() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
+    fetch: async () => { throw new Error('page lifecycle fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -659,6 +700,13 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
+    AbortController,
+    fetch: async () => { throw new Error('page teardown fixture must not issue a state GET'); },
+    performance: { now: () => 1000 },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    setInterval: () => 1,
+    clearInterval() {},
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
