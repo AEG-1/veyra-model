@@ -329,10 +329,17 @@ const unmarkedControl = runner.preflightCatalogAttackAction(unmarkedFollowupStat
   targetId,
   turnBonus: 1
 });
-assert.ok(inquisitorContinuation.targetDamage > unmarkedControl.targetDamage,
-  'the actual marked follow-up must deal more damage than the same Engine attack from the identical unmarked state');
+const uncappedMarkedDamage = inquisitorContinuation.damageStages.afterExchangeBuff;
+const uncappedUnmarkedDamage = unmarkedControl.damageStages.afterExchangeBuff;
+const targetHpBeforeFollowup = inquisitorContinuation.stateBeforeSnapshot
+  .find(unit => String(unit.id) === targetId).hp;
+assert.ok(uncappedMarkedDamage > uncappedUnmarkedDamage,
+  'the marked follow-up pre-cap damage must exceed the same Engine attack from the identical unmarked state');
+assert.equal(uncappedMarkedDamage,
+  Math.round(uncappedUnmarkedDamage * 1.25),
+  'the pre-cap damage stage must reconcile to the Engine 1.25 target-mark multiplier');
 assert.equal(inquisitorContinuation.targetDamage,
-  Math.round(unmarkedControl.targetDamage * 1.25),
-  'the follow-up damage must reconcile to the Engine 1.25 target-mark multiplier');
+  Math.min(uncappedMarkedDamage, targetHpBeforeFollowup),
+  'the resolved damage event must apply the target HP cap after the marked damage stage');
 
 console.log('R824 Brand of Guilt mark lifecycle: PASS (synthetic 1v1 Engine counterfactual trace)');
