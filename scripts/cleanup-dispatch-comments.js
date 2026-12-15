@@ -4,7 +4,11 @@ const REPOSITORY = 'AEG-1/veyra-model';
 
 // Active canonical work threads only. Closed predecessor/evidence archives
 // (for example #252) remain untouched.
-const RETENTION_ISSUE_NUMBERS = Object.freeze([492, 489, 488, 487, 491, 564, 494, 495, 496]);
+const RETENTION_ISSUE_NUMBERS = Object.freeze([
+  492, 489, 488, 487, 491, 564, 494, 495, 496,
+  815, 816, 817, 818, 821, 823, 824, 825, 829,
+  1088, 1133, 1158, 1205
+]);
 const PIN_MARKERS = ['<!-- veyra-dispatch-keep -->', '<!-- keep -->'];
 
 function positiveInteger(value, fallback, label, maximum) {
