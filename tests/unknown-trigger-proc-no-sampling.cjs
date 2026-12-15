@@ -174,7 +174,7 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(actual.draws, 0, 'an unregistered missing-effect proc must not draw RNG');
   assert.deepEqual(actual.combatants, baseline.combatants,
     'missing-effect Proxy validation must not mutate participants beyond the ordinary attack control');
-  const row = actual.result.events[0].procResults[0];
+  const row = actual.result.procs[0];
   assert.equal(row.status, 'unsupported_proc_effect');
   assert.equal(row.triggered, null);
   assert.equal(row.recipientId, null);
@@ -220,7 +220,7 @@ function makeHasTrapProc(target, attacker, defender, counters) {
   assert.equal(actual.draws, 0, 'deterministic chance-1 Mana Shield must not consume a random draw');
   assert.deepEqual(actual.combatants, baseline.combatants,
     'inherited Mana Shield flatBonus remains unresolved and must not mutate combatants');
-  const row = actual.result.events[0].procResults.find(item => item.effect === 'mana_shield');
+  const row = actual.result.procs.find(item => item.effect === 'mana_shield');
   assert.ok(row);
   assert.equal(row.applied.status, 'unknown_shield_flat_bonus');
 }
