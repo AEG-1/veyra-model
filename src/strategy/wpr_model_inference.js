@@ -1,6 +1,7 @@
 'use strict';
 
 const { sha256Hex, stable } = __require('src/core/sha256.js');
+const ModelInference = __require('src/strategy/model_inference.js');
 
 const WPR_MODEL_OUTCOME_TARGET = 'policy_side_win_conditional_on_non_draw';
 const WPR_MODEL_DRAW_TREATMENT = 'excluded_from_binary_fit_and_binary_metrics';
@@ -24,7 +25,6 @@ const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world
 const MAX_WPR_WORLD_CELLS = 256;
 const MAX_WPR_SNAPSHOT_ENTRIES = 131072;
 const WPR_SNAPSHOT_ERRORS = new WeakSet();
-const VALIDATED_CANDIDATE_CONTINUATION_FORECASTS = new WeakSet();
 
 function fail(message, code = 'WPR_RUNTIME_INFERENCE_INVALID') {
   const error = new Error(message);
@@ -1338,19 +1338,11 @@ function createCandidateContinuationWprEvaluator({
       syntheticOnly: false,
       liveSubmissionAuthorized: false
     });
-    VALIDATED_CANDIDATE_CONTINUATION_FORECASTS.add(forecast);
+    ModelInference.brandValidatedCandidateContinuationForecast(forecast);
     return forecast;
   }
   return evaluateCandidateContinuation;
 }
-function isValidatedCandidateContinuationForecast(value) {
-  return isRecord(value) && VALIDATED_CANDIDATE_CONTINUATION_FORECASTS.has(value)
-    && value.schema === 'veyra.wpr.candidate_continuation_forecast.r419.v1'
-    && value.syntheticOnly === false && value.liveSubmissionAuthorized === false
-    && Number.isFinite(value.probability) && value.probability >= 0 && value.probability <= 1
-    && Number.isFinite(value.rawProbability) && value.rawProbability >= 0 && value.rawProbability <= 1;
-}
-
 function evaluateCandidateContinuationWithReceiptValidator({
   receipt, expectedBindings, receiptValidator
 } = {}) {
