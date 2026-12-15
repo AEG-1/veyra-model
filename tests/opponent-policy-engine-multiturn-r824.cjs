@@ -974,7 +974,7 @@ const multiSkillRotationPolicySet = Ensemble.createR378ObservedGameAiPolicyDescr
   sourceEvidenceClass: 'simulator_assumption',
   sourceTraceCutoff: { exclusiveLogId: 2000, turnNo: 20, timestamp: 6000 },
   side: 'foe',
-  defaultProfile: { rotationSlots: ['Judgment Bash'], targetType: 'st_low' }
+  defaultProfile: { rotationSlots: ['Slash'], targetType: 'st_low' }
 });
 assert.equal(multiSkillRotationPolicySet.inference.enumerationComplete, true);
 assert.equal(multiSkillRotationPolicySet.inference.rotationHypothesisCount, 1);
@@ -998,6 +998,24 @@ const highMultiSkillDescriptor =
 assert.notEqual(lowMultiSkillDescriptor.configSha256, highMultiSkillDescriptor.configSha256);
 assert.equal(lowMultiSkillDescriptor.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
 assert.equal(highMultiSkillDescriptor.version, 'r378-observed-timeout-ai-behavior-hypotheses-v5');
+
+const multiSkillWorlds = worlds.map((world, index) => {
+  const scenario = structuredClone(world.scenario);
+  scenario.scenarioId += '-r378-multiskill';
+  scenario.sourceMatchId += '-r378-multiskill';
+  scenario.initialState = scenario.initialState.map(unit =>
+    String(unit.id) === 'ally-paladin-1'
+      ? { ...unit, hp: 200000, maxHP: 200000, alive: true }
+      : unit
+  );
+  return {
+    ...world,
+    worldId: world.worldId + '-r378-multiskill',
+    scenario,
+    evidenceRef: 'fixture://r824-r378-multiskill-world-' + String(index + 1),
+    evidenceSha256: DIGEST(index === 0 ? '9' : 'a')
+  };
+});
 
 function multiSkillRotationLegalActionsProvider(roster, currentActorId, context = {}) {
   const provided = legalActionsProvider(roster, currentActorId, context);
@@ -1024,13 +1042,13 @@ function multiSkillRotationLegalActionsProvider(roster, currentActorId, context 
   };
 }
 const multiSkillRootProvided = multiSkillRotationLegalActionsProvider(
-  structuredClone(scenarios[0].initialState),
+  structuredClone(multiSkillWorlds[0].scenario.initialState),
   actorId,
   { scenarioId: scenarios[0].scenarioId, phase: 'r378_multi_skill_root_preflight' }
 );
 assert.equal(multiSkillRootProvided.complete, true);
 const multiSkillRootCandidates = runner.validateActionSet(
-  scenarios[0].initialState,
+  multiSkillWorlds[0].scenario.initialState,
   actorId,
   multiSkillRootProvided
 );
@@ -1039,6 +1057,12 @@ assert.deepEqual(
   rootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
   'adding the opposing responder Slash slot must not change any controlled-actor root candidate'
 );
+const multiSkillDecisionPointIdentity = {
+  ...decisionPointIdentity,
+  rootStateSha256: runner.hashJson(multiSkillWorlds[0].scenario.initialState),
+  candidateSetSha256: runner.hashJson(multiSkillRootCandidates),
+  candidateCount: multiSkillRootCandidates.length
+};
 const multiSkillLegalActionProviderIdentity = {
   id: 'r824-test-local-synthetic-multi-skill-legal-actions',
   version: 'v1',
@@ -1126,14 +1150,14 @@ const trackedHighMultiSkillPolicy = trackMultiSkillRotationPolicy(
   highMultiSkillDescriptor, highMultiSkillSelections, highMultiSkillInstancesCreated
 );
 const multiSkillResult = Ensemble.runOpponentPolicyEnsemble({
-  worlds,
+  worlds: multiSkillWorlds,
   opponentPolicies: [trackedLowMultiSkillPolicy, trackedHighMultiSkillPolicy],
   legalActionsProvider: multiSkillRotationLegalActionsProvider,
   verifiedRootLegalActions: rootCandidates,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  verifiedRootCandidateSetSha256: multiSkillDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity: multiSkillLegalActionProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity,
+  decisionPointIdentity: multiSkillDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'material_baseline',
   horizonPlies: 32,
@@ -1237,7 +1261,7 @@ assert.ok(multiSkillResult.evaluation.worldCells.every(cell =>
     || cell.opponentPolicyIdentity.id === highMultiSkillDescriptor.id
 ));
 const multiSkillStandardCells = multiSkillResult.evaluation.worldCells.filter(cell =>
-  cell.worldId === worlds[0].worldId
+  cell.worldId === multiSkillWorlds[0].worldId
 );
 assert.equal(multiSkillStandardCells.length, 2);
 assert.notEqual(
