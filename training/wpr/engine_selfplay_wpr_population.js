@@ -2908,6 +2908,6 @@
       __require("training/pipeline/engine_simulator_root_source.js"),
       __require("src/strategy/engine_simulator_identity.js"),
       __require("training/wpr/candidate_continuation_training_rows.js"),
-      __require("training/wpr/candidate_continuation_feature_provider.js")
+      __require("src/strategy/candidate_continuation_feature_provider.js")
     );
   
