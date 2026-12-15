@@ -241,7 +241,35 @@ function validateTargetShieldDamageState(actor, target, phase) {
   }
 }
 
-function validateOwnerStartLedgers(actor) {
+function validateWitchHuntOwnerFlag(actor) {
+  // Witch Hunt is trusted only from an own data descriptor. Never execute
+    // an accessor or inherit status from a prototype during owner-start preflight.
+    let witchHuntEnabledDescriptor;
+    let witchHuntEnabledFailure = null;
+    try {
+      witchHuntEnabledDescriptor = Object.getOwnPropertyDescriptor(actor, 'witchHuntEnabled');
+    } catch (_reflectionError) {
+      witchHuntEnabledFailure = 'reflection_failure';
+    }
+    if (witchHuntEnabledFailure == null) {
+      if (!witchHuntEnabledDescriptor) witchHuntEnabledFailure = 'missing_own_data';
+      else if (!Object.prototype.hasOwnProperty.call(witchHuntEnabledDescriptor, 'value')) {
+        witchHuntEnabledFailure = 'accessor';
+      } else if (typeof witchHuntEnabledDescriptor.value !== 'boolean') {
+        witchHuntEnabledFailure = 'invalid_value';
+      }
+    }
+    if (witchHuntEnabledFailure != null) {
+      fail('NATIVE_TURN_STATUS_STATE_INVALID',
+        `${actor.id}.witchHuntEnabled must be an own data boolean`, {
+          actorId: String(actor.id), field: 'witchHuntEnabled', reason: witchHuntEnabledFailure
+        });
+    }
+    const hasWitchHunt = witchHuntEnabledDescriptor.value;
+  return hasWitchHunt;
+}
+
+function validateOwnerStartLedgers(actor, hasWitchHuntAtStart = undefined) {
   const pending = [];
 
   if (!Array.isArray(actor.meteorQueue)) {
@@ -312,30 +340,8 @@ function validateOwnerStartLedgers(actor) {
       });
   }
 
-  // Witch Hunt is trusted only from an own data descriptor. Never execute
-  // an accessor or inherit status from a prototype during owner-start preflight.
-  let witchHuntEnabledDescriptor;
-  let witchHuntEnabledFailure = null;
-  try {
-    witchHuntEnabledDescriptor = Object.getOwnPropertyDescriptor(actor, 'witchHuntEnabled');
-  } catch (_reflectionError) {
-    witchHuntEnabledFailure = 'reflection_failure';
-  }
-  if (witchHuntEnabledFailure == null) {
-    if (!witchHuntEnabledDescriptor) witchHuntEnabledFailure = 'missing_own_data';
-    else if (!Object.prototype.hasOwnProperty.call(witchHuntEnabledDescriptor, 'value')) {
-      witchHuntEnabledFailure = 'accessor';
-    } else if (typeof witchHuntEnabledDescriptor.value !== 'boolean') {
-      witchHuntEnabledFailure = 'invalid_value';
-    }
-  }
-  if (witchHuntEnabledFailure != null) {
-    fail('NATIVE_TURN_STATUS_STATE_INVALID',
-      `${actor.id}.witchHuntEnabled must be an own data boolean`, {
-        actorId: String(actor.id), field: 'witchHuntEnabled', reason: witchHuntEnabledFailure
-      });
-  }
-  const hasWitchHunt = witchHuntEnabledDescriptor.value;
+  const hasWitchHunt = typeof hasWitchHuntAtStart === 'boolean'
+    ? hasWitchHuntAtStart : validateWitchHuntOwnerFlag(actor);
 
   if (!Array.isArray(actor.blackSkyRainQueue)) {
     fail('NATIVE_TURN_STATUS_STATE_INVALID', `${actor.id}.blackSkyRainQueue must be an explicit array`, {
@@ -1141,14 +1147,10 @@ function createNativeTurnLifecycle({
         'Native turn status counter must be an own nonnegative integer data property',
         { field: 'stunTurns', reason: 'not_writable' });
     }
-    // Validate owner-start source flags before any shield-overlap branch reads
-    // them; the returned values are immutable inputs to the later phase checks.
-    const {
-      hasChaosRecovery: hasChaosRecoveryAtStart,
-      hasChaosEruption: hasChaosEruptionAtStart,
-      hasWitchHunt: hasWitchHuntAtStart,
-      hasBlackSkyRain: hasBlackSkyRainAtStart
-    } = validateOwnerStartLedgers(actor);
+    // Only Witch Hunt is read before shield-overlap phase checks: those
+    // branches need this Boolean, while the other owner-start ledgers retain
+    // their established validation point after residual-overlap precedence.
+    const hasWitchHuntAtStart = validateWitchHuntOwnerFlag(actor);
     const runeboundLayerAtStart = effects.validateRuneboundSlashLayerState(actor, { allowAbsent: false });
     if (runeboundLayerAtStart && runeboundLayerAtStart.remaining > 0) {
       fail('NATIVE_TURN_RUNEBOUND_SLASH_RESIDUAL_EXPIRY_UNRESOLVED',
@@ -1273,6 +1275,12 @@ function createNativeTurnLifecycle({
           kind: runicSkillBundleAtStart.kind, expiryClock: runicSkillBundleAtStart.expiryClock
         });
     }
+
+    const {
+      hasChaosRecovery: hasChaosRecoveryAtStart,
+      hasChaosEruption: hasChaosEruptionAtStart,
+      hasBlackSkyRain: hasBlackSkyRainAtStart
+    } = validateOwnerStartLedgers(actor, hasWitchHuntAtStart);
 
     validateMeteorResolutionInput(actor, roster);
     const hasMeteorAtStart = actor.meteorQueue.length > 0;
