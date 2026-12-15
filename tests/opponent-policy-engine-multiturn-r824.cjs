@@ -3075,6 +3075,43 @@ assert.equal(shieldLedgerAfter.layers.find(layer => layer.key === 'oathshield').
 // R381 compares a token-conserving opponent with a higher-cost R376
 // rotation control. The target-policy worlds keep the controlled root actor
 // alive and its first responder available long enough to issue later decisions.
+// Give the controlled actor enough synthetic health to survive the
+// first opponent reply and reach its next turn even when a target is eliminated.
+// The own legal-action set is re-preflighted and must remain execution-identical.
+const r381Worlds = worlds.map(world => ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    initialState: structuredClone(world.scenario.initialState)
+  }
+}));
+for (const world of r381Worlds) {
+  const rootActor = world.scenario.initialState.find(unit => String(unit.id) === actorId);
+  rootActor.hp = 1000000;
+  rootActor.maxHP = 1000000;
+}
+const r381RootProvided = legalActionsProvider(
+  structuredClone(r381Worlds[0].scenario.initialState),
+  actorId,
+  { scenarioId: r381Worlds[0].scenario.scenarioId, phase: 'r381_policy_root_preflight' }
+);
+assert.equal(r381RootProvided.complete, true);
+const r381RootCandidates = runner.validateActionSet(
+  r381Worlds[0].scenario.initialState,
+  actorId,
+  r381RootProvided
+);
+assert.deepEqual(
+  r381RootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  rootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+  'R381 must preserve the exact verified own action set after changing only the synthetic opponent-response survival margin'
+);
+const r381RootDecisionPointIdentity = {
+  ...decisionPointIdentity,
+  rootStateSha256: runner.hashJson(r381Worlds[0].scenario.initialState),
+  candidateSetSha256: runner.hashJson(r381RootCandidates),
+  candidateCount: r381RootCandidates.length
+};
 const r381ResponseLegalActionsProvider = (roster, currentActorId, context = {}) => {
   const base = legalActionsProvider(roster, currentActorId, context);
   if (String(currentActorId) === actorId) {
@@ -3093,8 +3130,18 @@ const r381ResponseLegalActionsProvider = (roster, currentActorId, context = {}) 
       reason: 'The bounded R381 fixture exposes only its two declared synthetic response choices.',
       evidence: FIXTURE_EVIDENCE
     }));
+  const unitById = new Map(roster.map(unit => [String(unit.id), unit]));
+  // A fixed deterministic low-health-first ordering keeps the root owner
+  // from being the first tie-break target while a teammate is still exposed.
+  const responseTargetIds = base.coverage.eligibleTargetIds.slice().sort((left, right) => {
+    const leftUnit = unitById.get(String(left));
+    const rightUnit = unitById.get(String(right));
+    return Number(leftUnit.hp) - Number(rightUnit.hp)
+      || Number(leftUnit.position) - Number(rightUnit.position)
+      || String(left).localeCompare(String(right));
+  });
   const actions = [];
-  for (const targetId of base.coverage.eligibleTargetIds) {
+  for (const targetId of responseTargetIds) {
     for (const skillName of responseSkills) {
       const skill = skillRules.getSkill(skillName);
       const action = {
@@ -3155,14 +3202,14 @@ assert.equal(skillRules.getSkill(rootSkill).cost, 0);
 assert.equal(skillRules.getSkill(opponentSkill).cost, 5);
 assert.equal(skillRules.getSkill('Power Slash').cost, 9);
 const r381EngineComparison = Ensemble.runOpponentPolicyEnsemble({
-  worlds,
+  worlds: r381Worlds,
   opponentPolicies: [r381ExpensiveCostControl, r381ConservationPolicy],
   legalActionsProvider: r381ResponseLegalActionsProvider,
-  verifiedRootLegalActions: rootCandidates,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  verifiedRootLegalActions: r381RootCandidates,
+  verifiedRootCandidateSetSha256: r381RootDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity: r381ProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity,
+  decisionPointIdentity: r381RootDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'material_baseline',
   horizonPlies: 32,
