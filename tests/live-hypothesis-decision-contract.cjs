@@ -1336,6 +1336,32 @@ verifyStochasticUnresolvedOutcomeBoundary().then(() => {
     luckSamples: 0
   }), error => error?.code === 'LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID');
   assert.equal(policyGetterCalls, 0);
+
+  // Absence of an Engine simulation policy is also determined by own
+  // descriptors only. Do not invoke a caller Proxy's has trap while checking
+  // whether the R267 scenario carries an optional policy envelope.
+  let scenarioHasCalls = 0;
+  const noPolicyScenario = new Proxy({}, {
+    has(target, key) {
+      if (key === 'simulationPolicies') {
+        scenarioHasCalls += 1;
+        throw new Error('scenario policy lookup must not invoke Proxy [[HasProperty]]');
+      }
+      return Reflect.has(target, key);
+    }
+  });
+  const noAegisRoster = structuredClone(policyRoster);
+  delete noAegisRoster.find(unit => unit.id === 'policy-recipient').aegisProtections;
+  const noPolicyResult = PolicyRuntime.chooseMechanicsMove({
+    state: { combatants: noAegisRoster },
+    actorId: 'policy-attacker',
+    legalActions: [policyAction],
+    hypothesisScenario: noPolicyScenario,
+    luckSamples: 0
+  });
+  assert.equal(noPolicyResult.rankedActions.length, 1);
+  assert.equal(scenarioHasCalls, 0,
+    'optional scenario-policy absence must not invoke caller Proxy has trap');
 }
 
 console.log('Live hypothesis decision contract passed: conditional candidate safety, unresolved-outcome scorer isolation, and stochastic fail-closed boundary.');
