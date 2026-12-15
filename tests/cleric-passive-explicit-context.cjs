@@ -84,7 +84,7 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
 // must not invoke its getter or mutate the Cleric recipient.
 {
  let inheritedGetterCalls = 0;
- const prototype = { mirror: false };
+ const prototype = {};
  Object.defineProperty(prototype, 'incomingDamage', {
   configurable: true,
   get() {
@@ -92,7 +92,7 @@ assert.equal(mirrorGetterRead, false, 'accessor context is rejected without invo
    return 10;
   }
  });
- const options = Object.create(prototype);
+ const options = Object.assign(Object.create(prototype), { mirror: false });
  const defender = makeCombatant('passive-inherited-accessor', 'ally', 'Cleric');
  const before = { hp: defender.hp, alive: defender.alive };
  expectContextError(defender, attacker, options,
