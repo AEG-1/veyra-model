@@ -196,17 +196,17 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
     const enemyHealth = alternateHealthWorld
       ? [
         null,
-        { hp: 60000, maxHP: 100000 },
-        { hp: 80000, maxHP: 200000 },
-        { hp: 50000, maxHP: 100000 },
-        { hp: 120000, maxHP: 600000 }
+        { hp: 10000, maxHP: 20000 },
+        { hp: 18000, maxHP: 40000 },
+        { hp: 12000, maxHP: 20000 },
+        { hp: 10000, maxHP: 100000 }
       ]
       : [
         null,
-        { hp: 60000, maxHP: 100000 },
-        { hp: 80000, maxHP: 200000 },
-        { hp: 50000, maxHP: 100000 },
-        { hp: 95000, maxHP: 100000 }
+        { hp: 12000, maxHP: 20000 },
+        { hp: 16000, maxHP: 40000 },
+        { hp: 10000, maxHP: 20000 },
+        { hp: 19000, maxHP: 20000 }
       ];
     for (let position = 1; position <= 5; position += 1) {
       const allyId = position === 1
@@ -492,7 +492,7 @@ error => error?.code === 'R380_SUPPORT_TARGET_RULE_INVALID',
       decisionPointIdentity: r380EngineDecisionPointIdentity,
       worldInventory: { complete: false },
       continuationPolicy: 'material_baseline',
-      horizonPlies: 32,
+      horizonPlies: 48,
       maxCandidates: 5,
       maxCells: 4,
       maxTotalBranches: 20
