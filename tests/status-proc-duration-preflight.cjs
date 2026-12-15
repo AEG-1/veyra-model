@@ -163,6 +163,35 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(getterCalls, 0, 'a known non-trigger must not consult the invalid Stun accessor');
 }
 {
+  // Legacy/strategy snapshots may omit the optional Stun counter. Preserve
+  // the Engine's existing zero-counter formula semantics for an ordinary
+  // action, but never allow an actual Stun to write that missing destination.
+  const fixture = makeStunPreflightFixture('stun-missing-counter-nontrigger', 0);
+  delete fixture.target.stunTurns;
+  const result = api.engine.resolveAttack({
+    attacker: fixture.owner,
+    defender: fixture.target,
+    skill: { name: 'Slash' },
+    eventKey: 'stun-missing-counter-nontrigger',
+    rng: new api.triggers.RandomStream(55157),
+    procConfig: [fixture.proc],
+    combatants: [fixture.owner, fixture.target],
+    resourceTransition: null,
+    riderOutcomes: {}
+  });
+  assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
+  assert.equal(fixture.owner.oathShieldCooldown, 0);
+  assert.equal(fixture.owner.oathShieldLayer, null);
+}
+{
+  // The same omitted destination is rejected before damage when the Stun
+  // trigger is confirmed; it must not fail later after Oathshield is granted.
+  const fixture = makeStunPreflightFixture('stun-missing-counter-triggered');
+  delete fixture.target.stunTurns;
+  assertStunPreflightNoMutation(fixture, 'missing_own_data',
+    'missing Stun counter on triggered proc');
+}
+{
   const fixture = makeStunPreflightFixture('stun-valid-counter');
   const result = api.engine.resolveAttack({
     attacker: fixture.owner,

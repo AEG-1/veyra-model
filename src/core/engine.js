@@ -777,9 +777,13 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   };
   const attackerStunCounter = inspectStunCounter(attacker);
   const defenderStunCounter = inspectStunCounter(defender);
-  // The defender counter is also an input to retaliation/debuff formulas.
-  // Never substitute zero for a missing or unreadable current-state value.
-  if (!defenderStunCounter.valid) {
+  // Preserve the Engine's existing no-Stun meaning for a snapshot that
+  // omitted the optional counter: formulas see zero, but the destination is
+  // still invalid for a triggered Stun until a writable own counter exists.
+  // An explicitly present accessor/malformed counter remains an unknown
+  // formula input and fails closed before the exchange.
+  if (!defenderStunCounter.valid
+      && defenderStunCounter.reason !== 'missing_own_data') {
     const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
     error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
     error.field = 'stunTurns';
