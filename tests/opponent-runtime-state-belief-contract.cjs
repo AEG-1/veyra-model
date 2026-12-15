@@ -508,8 +508,13 @@ function makeBelief(source, options = {}) {
     'current_same_response_roster');
   assert.equal(enemyOne.currentPrivateProfile.loadoutRevision.knownness,
     'not_exposed_in_current_source_contract');
-  assert.equal(enemyOne.latentAlternatives[0].simulatable, true,
-    'the current same-response profile may be simulated without inventing missing channels');
+  assert.equal(enemyOne.latentAlternatives[0].profileComplete, true,
+    'all seven established current-profile channels are present');
+  assert.equal(enemyOne.engineRosterProjection.engineRosterReady, false,
+    'a complete combat-stat profile does not replace missing Native roster/resource/status inputs');
+  assert.ok(enemyOne.engineRosterProjection.missingRequiredFields.length > 0);
+  assert.equal(enemyOne.latentAlternatives[0].simulatable, false,
+    'the opponent must not be simulated until the complete Native roster contract is met');
 }
 
 {
