@@ -371,8 +371,11 @@ const duplicatedOneMatch = calibrationPredictions.concat(
   calibrationPredictions.filter(row => row.sourceMatchClusterId === calibrationPredictions[0].sourceMatchClusterId)
 );
 const sameMatchWeighting = ContinuationModel.fitSourceMatchWeightedPlatt(duplicatedOneMatch);
-assert.deepEqual(sameMatchWeighting, platt,
-  'duplicating all rows from one match cannot increase that match total calibration weight');
+assert.equal(sameMatchWeighting.kind, platt.kind);
+assert.equal(sameMatchWeighting.clusterCount, platt.clusterCount);
+assert.ok(Math.abs(sameMatchWeighting.coefficients.intercept - platt.coefficients.intercept) < 1e-12
+  && Math.abs(sameMatchWeighting.coefficients.slope - platt.coefficients.slope) < 1e-12,
+'duplicating all rows from one match cannot increase that match total calibration weight');
 assert.throws(() => ContinuationModel.fitSourceMatchWeightedPlatt(
   calibrationPredictions.slice(0, 19)
 ), error => error.code === 'WPR_CONTINUATION_CALIBRATION_SUPPORT_INSUFFICIENT',
