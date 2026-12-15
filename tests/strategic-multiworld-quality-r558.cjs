@@ -698,6 +698,26 @@ assert.equal(twoWorldsOnePolicy.summary.recommendation.reasonCode,
   'INSUFFICIENT_OPPONENT_POLICY_DIVERSITY');
 assert.equal(twoWorldsOnePolicy.summary.recommendation.candidateHandle, null);
 
+// A single world-policy cell remains a useful diagnostic record, but it can
+// never satisfy either diversity dimension or create a recommendation.
+const oneWorldOnePolicy = aggregatePlannerCells(plannerWorldCells.slice(0, 1));
+assert.equal(oneWorldOnePolicy.summary.stateWorldCount, 1);
+assert.equal(oneWorldOnePolicy.summary.opponentPolicyCount, 1);
+assert.equal(oneWorldOnePolicy.rankedCandidates[0].candidateHandle, 'candidate:0');
+assert.equal(oneWorldOnePolicy.chosenCandidateHandle, null);
+assert.deepEqual(oneWorldOnePolicy.summary.worldPolicyDiversity, {
+  minimumStateWorldCount: 2,
+  minimumOpponentPolicyCount: 2,
+  stateWorldDiversitySufficient: false,
+  opponentPolicyDiversitySufficient: false,
+  recommendationWithheldReasonCode: 'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY'
+});
+assert.equal(oneWorldOnePolicy.summary.recommendation.status,
+  'withheld_insufficient_state_policy_diversity');
+assert.equal(oneWorldOnePolicy.summary.recommendation.reasonCode,
+  'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY');
+assert.equal(oneWorldOnePolicy.summary.recommendation.candidateHandle, null);
+
 // Exercise the maintained outer Strategic Move consumer, not only its
 // aggregation helper. The same exact verified candidate set is presented to
 // two incomplete world-policy grids; both must preserve ranked diagnostics but
@@ -735,6 +755,18 @@ assert.equal(oneWorldTwoPoliciesDecision.rankedActions.length, plannerMoveAction
 assert.ok(oneWorldTwoPoliciesDecision.rankedActions.every(row =>
   Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange),
 'withheld recommendations must retain conditional candidate diagnostics');
+
+const oneWorldOnePolicyDecision = chooseFromPlannerCells(plannerWorldCells.slice(0, 1));
+assert.equal(oneWorldOnePolicyDecision.chosenAction, null);
+assert.equal(oneWorldOnePolicyDecision.chosenScore, null);
+assert.equal(oneWorldOnePolicyDecision.chosenDecisionBasis, 'multi_world_recommendation_withheld');
+assert.equal(oneWorldOnePolicyDecision.multiWorldPlanner.chosenCandidateHandle, null);
+assert.equal(oneWorldOnePolicyDecision.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_AND_POLICY_DIVERSITY');
+assert.equal(oneWorldOnePolicyDecision.rankedActions.length, plannerMoveActions.length,
+  'a single cell still supplies diagnostic candidate utilities without enabling selection');
+assert.ok(oneWorldOnePolicyDecision.rankedActions.every(row =>
+  Number.isFinite(row.decisionScore) && row.multiWorld && row.multiWorld.utilityRange));
 
 const twoWorldsOnePolicyDecision = chooseFromPlannerCells(plannerWorldCells.filter((_, index) => index % 2 === 0));
 assert.equal(twoWorldsOnePolicyDecision.chosenAction, null,
