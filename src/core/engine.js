@@ -777,6 +777,15 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   };
   const attackerStunCounter = inspectStunCounter(attacker);
   const defenderStunCounter = inspectStunCounter(defender);
+  // The defender counter is also an input to retaliation/debuff formulas.
+  // Never substitute zero for a missing or unreadable current-state value.
+  if (!defenderStunCounter.valid) {
+    const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
+    error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+    error.field = 'stunTurns';
+    error.reason = defenderStunCounter.reason;
+    throw error;
+  }
   // Snapshot Stun/Oathshield proc inputs as own data properties before the
   // exchange. Accessors and inherited values are not event-time observations.
   const stunProcInputs = new Map();

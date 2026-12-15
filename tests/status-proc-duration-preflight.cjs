@@ -141,7 +141,8 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   // must not be promoted into an action-wide error when no Stun is applied.
   let getterCalls = 0;
   const fixture = makeStunPreflightFixture('stun-known-nontrigger', 0);
-  Object.defineProperty(fixture.target, 'stunTurns', {
+  fixture.proc.recipient = 'attacker';
+  Object.defineProperty(fixture.owner, 'stunTurns', {
     enumerable: true, configurable: true,
     get() { getterCalls += 1; return 0; }
   });
