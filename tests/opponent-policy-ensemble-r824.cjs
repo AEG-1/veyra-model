@@ -89,6 +89,19 @@ function makeR376RestoreSnapshot(policy, targetPosterior) {
   );
 }
 
+// A revoked Proxy fails even before getPrototypeOf/ownKeys: Array.isArray()
+// itself throws. Normalize this entry classification error with the same
+// typed contract before policy construction or target sampling.
+{
+  const revokedPosterior = Proxy.revocable({ st_low: 1 }, {});
+  revokedPosterior.revoke();
+  assert.throws(
+    () => makeR376TargetPosteriorPolicy(revokedPosterior.proxy),
+    error => error?.code === 'R376_TARGET_POSTERIOR_INVALID',
+    'revoked targetPosterior proxies must be normalized before any policy instance can be created'
+  );
+}
+
 const descriptorTrapPolicy = makeR376TargetPosteriorPolicy({ st_low: 1 });
 const descriptorTrapPosterior = new Proxy({ st_low: 1 }, {
   getPrototypeOf(target) { return Reflect.getPrototypeOf(target); },
