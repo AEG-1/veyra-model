@@ -5537,6 +5537,25 @@ async function main() {
         const input = gameClientState.buildGameClientNativeEngineInput({
           payload: statePayload, pageUserId, myBattleSide
         });
+        // The R244 response fixture deliberately omits these combat-stat
+        // channels. Supply the same test-only deterministic mechanics inputs
+        // used by the direct chooser assertion; they are not source evidence.
+        input.roster = input.roster.map(unit => ({
+          ...unit,
+          shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+          resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+          chaosMarks: 0,
+          attackCore: 100,
+          attackEquipment: 0,
+          petAttackContribution: 0,
+          defenseCore: 100,
+          defenseEquipment: 0,
+          petDefenseContribution: 0,
+          petDefenseRaw: 0,
+          critChance: 0,
+          retaliationCritChance: 0,
+          evadeChance: 0
+        }));
         const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
         Object.assign(actor, {
           healMultiplier: 1.25,
