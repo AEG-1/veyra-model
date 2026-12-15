@@ -1686,6 +1686,7 @@ function makeHistoricalManifestLedger({
   const unboundBatch = extractLiveCombatStatObservationsResearch246(unboundSource, { sinceLogId: 3 });
   const unboundBelief = buildOpponentRuntimeStateBelief({
     matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     currentViewerBinding: { unitKey: 'ally-key-1', side: 'ally' },
     observationBatch: unboundBatch,
     providerSourceSha256: providerRow.sha256,
