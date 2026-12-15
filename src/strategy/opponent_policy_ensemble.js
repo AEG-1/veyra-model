@@ -7,6 +7,7 @@ const candidateSetBindingReceiptIssuer =
   ContinuationReceiptCapability.createCandidateSetBindingReceiptIssuer();
 const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
+const SkillRules = __require('src/core/skill_rules.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
 const GameAI = __require('training/opponents/game_ai_behavior_policy_r376.js');
 const Hybrid = __require('training/opponents/engine_hybrid_policy_r377.js');
@@ -572,7 +573,7 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
     version,
     selectionRule: 'minimum_nonnegative_safe_integer_token_cost',
     candidateCostField: 'cost',
-    costAuthority: 'caller_must_validate_against_data_skill_book_json',
+    costAuthority: 'verified_against_src_core_skill_rules_data_skill_book_json',
     tieBreak: 'lowest_current_candidate_index',
     missingOrInvalidCost: 'reject',
     evidenceClass: 'simulator_assumption'
@@ -594,9 +595,11 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
         throw error;
       }
       let handleDescriptor;
+      let skillDescriptor;
       let costDescriptor;
       try {
         handleDescriptor = Object.getOwnPropertyDescriptor(candidate, 'handle');
+        skillDescriptor = Object.getOwnPropertyDescriptor(candidate, 'skill');
         costDescriptor = Object.getOwnPropertyDescriptor(candidate, 'cost');
       } catch (_error) {
         const error = new TypeError('R381 could not inspect candidate ' + index);
@@ -610,6 +613,20 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
         error.code = 'R381_CANDIDATE_SET_INVALID';
         throw error;
       }
+      if (!skillDescriptor || !Object.hasOwn(skillDescriptor, 'value')
+          || typeof skillDescriptor.value !== 'string' || !skillDescriptor.value.trim()) {
+        const error = new TypeError('R381 candidate skill name must be an explicit own-data string');
+        error.code = 'R381_CANDIDATE_SET_INVALID';
+        throw error;
+      }
+      const skillName = skillDescriptor.value;
+      const canonicalCost = SkillRules.skillBook().skills?.[skillName]?.cost;
+      if (!Number.isSafeInteger(canonicalCost) || canonicalCost < 0) {
+        const error = new Error('R381 cannot resolve a fixed canonical token cost for candidate skill ' + skillName);
+        error.code = 'R381_TOKEN_COST_UNKNOWN';
+        error.candidateHandle = expectedHandle;
+        throw error;
+      }
       if (!costDescriptor || !Object.hasOwn(costDescriptor, 'value')) {
         const error = new Error('R381 requires an explicit own-data token cost for every candidate');
         error.code = 'R381_TOKEN_COST_UNKNOWN';
@@ -621,6 +638,14 @@ function createR381TokenConservationPolicyDescriptor(options = {}) {
         const error = new TypeError('R381 candidate token cost must be a nonnegative safe integer');
         error.code = 'R381_TOKEN_COST_INVALID';
         error.candidateHandle = expectedHandle;
+        throw error;
+      }
+      if (cost !== canonicalCost) {
+        const error = new Error('R381 projected cost does not match the canonical skill-book token cost for ' + skillName);
+        error.code = 'R381_TOKEN_COST_MISMATCH';
+        error.candidateHandle = expectedHandle;
+        error.canonicalCost = canonicalCost;
+        error.projectedCost = cost;
         throw error;
       }
       if (selected === null || cost < selected.cost) {

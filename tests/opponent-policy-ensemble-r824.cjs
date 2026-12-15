@@ -197,6 +197,12 @@ r381FractionalCostInput.candidates[0].cost = 1.5;
 assert.throws(() => r381Descriptor.createPolicy().selectAction(r381FractionalCostInput),
   error => error?.code === 'R381_TOKEN_COST_INVALID',
   'R381 must reject a fractional token cost');
+const r381MismatchedCostInput = structuredClone(r381Input);
+r381MismatchedCostInput.candidates[0].cost = 4;
+assert.throws(() => r381Descriptor.createPolicy().selectAction(r381MismatchedCostInput),
+  error => error?.code === 'R381_TOKEN_COST_MISMATCH'
+    && error.canonicalCost === r381JudgmentCost,
+  'R381 must independently verify projected candidate cost against the canonical skill book');
 
 // Re-evaluate from the next public roster after a native Heal. The first
 // recipient starts lowest, receives the maintained Heal rate, and must lose
