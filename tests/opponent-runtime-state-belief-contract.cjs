@@ -163,13 +163,14 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.decisionPointReady, false);
   assert.equal(belief.decisionPointReadinessReason,
     'source_authenticated_exclusive_decision_cursor_producer_unavailable');
-  assert.equal(belief.callerAssertedDecisionContext.status, 'unverified_caller_asserted');
+  assert.equal(belief.callerAssertedDecisionContext.status, 'unbound_current_viewer_context');
   assert.equal(belief.callerAssertedDecisionContext.knownness,
-    'caller_asserted_not_source_authenticated');
+    'current_viewer_identity_not_source_authenticated');
   assert.deepEqual(belief.callerAssertedDecisionContext.decisionCursor,
-    { turnNo: 7, actionIndex: 2, eventOrder: 8 });
-  assert.equal(belief.callerAssertedDecisionContext.decisionPointIdentity.schema,
-    'veyra.strategic_move.decision_point_identity.r558.v1');
+    { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    'caller-supplied cursor claims remain visible but never become source-authenticated');
+  assert.equal(belief.callerAssertedDecisionContext.decisionPointIdentity, null,
+    'a caller-asserted identity is not decision-point evidence without the R244 issuer capability');
   assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.perspective.actorRef, 'ally:1');
   assert.equal(belief.perspective.actorId, 'game-client:ally:1');
