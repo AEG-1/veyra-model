@@ -441,6 +441,14 @@ function makeTargetCandidates(input, chosenSkill, configuration = {}) {
       row.stunTurnsKnown === true && row.stunTurns > 0);
     if (stunnedCandidates.length) candidates = stunnedCandidates;
   }
+  // R383 is the complementary simulator-assumption hypothesis: exclude only
+  // targets known to be stunned, and only when another current legal target
+  // remains. Unknown status is retained as unresolved, never coerced to zero.
+  if (configuration.stunAvoidanceTargetPreference === true) {
+    const alternatives = candidates.filter(row =>
+      !(row.stunTurnsKnown === true && row.stunTurns > 0));
+    if (alternatives.length) candidates = alternatives;
+  }
   // Historical v2.9.0 client-side 5v5 hypothesis only. This is a policy
   // preference filter over the supplied legal candidates, never a legality
   // provider or a claim about the authenticated server rules.
@@ -645,6 +653,16 @@ function createGameAiBehaviorPolicy({
       && typeof configuration.stunAwareTargetPreference !== 'boolean') {
     throw new TypeError('configuration.stunAwareTargetPreference must be boolean when supplied');
   }
+  if (configuration.stunAvoidanceTargetPreference != null
+      && typeof configuration.stunAvoidanceTargetPreference !== 'boolean') {
+    throw new TypeError('configuration.stunAvoidanceTargetPreference must be boolean when supplied');
+  }
+  if (configuration.stunAwareTargetPreference === true
+      && configuration.stunAvoidanceTargetPreference === true) {
+    const error = new TypeError('stun focus and stun avoidance target preferences are mutually exclusive');
+    error.code = 'R376_STUN_TARGET_PREFERENCE_CONFLICT';
+    throw error;
+  }
   const normalizedProfiles = {};
   for (const [key, value] of Object.entries(profiles)) normalizedProfiles[key] = makeActorProfile(value);
   const normalizedDefault = makeActorProfile(defaultProfile);
@@ -729,6 +747,9 @@ function createGameAiBehaviorPolicy({
           : 'active_taunter_preference_within_current_legal_candidates_only',
         stunAwareTargetPreference: configuration.stunAwareTargetPreference === true
           ? 'prefer_known_active_stun_within_current_legal_candidates_only'
+          : 'disabled',
+        stunAvoidanceTargetPreference: configuration.stunAvoidanceTargetPreference === true
+          ? 'exclude_known_active_stun_when_another_current_legal_candidate_remains; retain_unknown_status'
           : 'disabled',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
