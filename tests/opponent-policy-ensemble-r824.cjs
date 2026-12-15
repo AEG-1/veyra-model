@@ -545,12 +545,15 @@ try {
   assert.ok(bindingEnvelope.receipt.cells.every((cell, cellIndex) =>
     cell.candidateSetBindingSha256 === candidateSetBinding.bindingSha256
       && cell.worldId === result.evaluation.worldCells[cellIndex].worldId
+      && cell.cellSha256 === runner.hashJson(result.evaluation.worldCells[cellIndex])
       && cell.candidateRows.length === rootActions.length
       && cell.candidateRows.every((row, index) =>
         row.candidateIndex === index
           && row.candidateHandle === result.evaluation.worldCells[cellIndex].candidateOutcomes[index].candidateHandle
           && row.candidateExecutionIdentitySha256
             === candidateSetBinding.orderedCandidateExecutionIdentitySha256s[index]
+          && row.candidateOutcomeSha256
+            === runner.hashJson(result.evaluation.worldCells[cellIndex].candidateOutcomes[index])
       )
   ), 'the separately versioned binding receipt must map every v3 cell row to the exact ordered root identity');
   assert.strictEqual(Ensemble.validateCandidateSetBindingEnvelope(bindingEnvelope, {
@@ -596,6 +599,45 @@ try {
     }),
     error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
     'the opt-in receipt validator must reject a substituted v3 outcome handle'
+  );
+  const changedOutcomeValueEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        worldCells: result.evaluation.worldCells.map((cell, index) => index === 0 ? {
+          ...cell,
+          candidateOutcomes: cell.candidateOutcomes.map((row, rowIndex) => rowIndex === 0
+            ? { ...row, utility: Math.max(0, Math.min(1, row.utility + 0.125)) } : row)
+        } : cell)
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedOutcomeValueEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the sidecar must bind each verified candidate identity to the exact v3 utility/outcome row, not only its handle'
+  );
+  const changedCellStateEnvelope = {
+    ...bindingEnvelope,
+    output: {
+      ...bindingEnvelope.output,
+      evaluation: {
+        ...result.evaluation,
+        worldCells: result.evaluation.worldCells.map((cell, index) => index === 0
+          ? { ...cell, worldStateSha256: DIGEST('7') } : cell)
+      }
+    }
+  };
+  assert.throws(
+    () => Ensemble.validateCandidateSetBindingEnvelope(changedCellStateEnvelope, {
+      verifiedRootLegalActions: rootActions, decisionPointIdentity
+    }),
+    error => error?.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the sidecar must bind the candidate rows to their exact world-policy cell identity'
   );
   const duplicatedCellBindingEnvelope = {
     ...bindingEnvelope,
