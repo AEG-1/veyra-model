@@ -8,7 +8,11 @@ const workflow = fs.readFileSync(path.join(__dirname, '../.github/workflows/disp
 const source = fs.readFileSync(path.join(__dirname, '../scripts/cleanup-dispatch-comments.js'), 'utf8');
 
 assert.equal(retention.REPOSITORY, 'AEG-1/veyra-model');
-assert.deepEqual(retention.RETENTION_ISSUE_NUMBERS, [492, 489, 488, 487, 491, 564, 494, 495, 496]);
+assert.deepEqual(retention.RETENTION_ISSUE_NUMBERS, [
+  492, 489, 488, 487, 491, 564, 494, 495, 496,
+  815, 816, 817, 818, 821, 823, 824, 825, 829,
+  1088, 1133, 1158, 1205
+]);
 assert.ok(!retention.RETENTION_ISSUE_NUMBERS.includes(252),
   'closed predecessor/evidence issue #252 remains an archive');
 assert.throws(() => retention.requireEnvironment({
