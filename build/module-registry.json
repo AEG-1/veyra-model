@@ -138,8 +138,8 @@
       "id": "runtime/adapters/game_client_action_transport.js",
       "oldId": "runtime/adapters/game_client_action_transport_research245.js",
       "type": "js",
-      "bytes": 115172,
-      "sha256": "2d35746f86cb09a2bb6ee70a0906b8eba58a88115d7766e6d36b4ea749250fea",
+      "bytes": 116220,
+      "sha256": "9f0f63a0fa5f3cdcf90fd9e53851f9fd674853d9d615e99b16841cedc8d79b4d",
       "added": true
     },
     {
@@ -162,8 +162,8 @@
       "id": "runtime/adapters/game_client_state_adapter.js",
       "oldId": "runtime/adapters/game_client_state_adapter_research244.js",
       "type": "js",
-      "bytes": 76422,
-      "sha256": "411b515cf699dbfa88d05c3ef30acc5199957727f0d991dacb89b85bb3de3734",
+      "bytes": 81937,
+      "sha256": "dfde4442836dfe2c385c5595311b861833aef37bc6e884c8ab501b6d9e1172b7",
       "added": true
     },
     {
@@ -194,8 +194,8 @@
       "id": "runtime/adapters/source_response_identity.js",
       "oldId": null,
       "type": "js",
-      "bytes": 1502,
-      "sha256": "5ca60ca2a098329c3c203ef61684d38778ba0224ec33a889dd8436b3b104033f",
+      "bytes": 4393,
+      "sha256": "668285fe555d5aa9ecc55756ec12497f83f16ac8b4dd5591669ebfe4ffcd376b",
       "added": true
     },
     {
@@ -234,31 +234,31 @@
       "id": "src/actions/current_viewer_skill_descriptor_metadata.js",
       "oldId": "src/actions/current_viewer_skill_descriptor_metadata_r422.js",
       "type": "js",
-      "bytes": 28640,
-      "sha256": "4609c0efd958291bb44ec7f4c2f3d9c65021e7e06f5a464affe9fdd7bc690688",
+      "bytes": 27754,
+      "sha256": "901671c659c970d444a4d3281a772137c7ad1942ea66cc479ddbb2b6406fcb7a",
       "added": true
     },
     {
       "id": "src/actions/current_viewer_target_provider.js",
       "oldId": "src/actions/current_viewer_target_provider_r423.js",
       "type": "js",
-      "bytes": 23375,
-      "sha256": "062c22051ecf7eb68b9bf56d29d66beb9a4d05a80e76e0581f971280cadf3566",
+      "bytes": 25161,
+      "sha256": "abe53c6cf59260a1d91ad27983b08da7cc477e01bcb9d1793f0c87e947cead93",
       "added": true
     },
     {
       "id": "src/actions/native_action_catalog.js",
       "oldId": "src/native_action_catalog.js",
       "type": "js",
-      "bytes": 144416,
-      "sha256": "dcf2b1a689afc9d3b828c87b5b16ccf5a1eade12be546d2aa941f4e356baf788"
+      "bytes": 168894,
+      "sha256": "92205844d1d5e3fefbea344725a3865b37f3016d00a9f575e7881e7873498e94"
     },
     {
       "id": "src/actions/native_availability_evidence_adapter.js",
       "oldId": "src/actions/native_availability_evidence_adapter_r385.js",
       "type": "js",
-      "bytes": 27377,
-      "sha256": "05f869bd89e0436055118a9aaea2c2fdfe660b15cc69fa2b221da4f8c4ef203b",
+      "bytes": 28973,
+      "sha256": "fc2b4ffb64f6de32d37c072499ea05db7f5481998fad242f63dcebb64b409625",
       "added": true
     },
     {
@@ -439,8 +439,8 @@
       "id": "src/strategy/opponent_policy_ensemble.js",
       "oldId": null,
       "type": "js",
-      "bytes": 110693,
-      "sha256": "0630616fabcb7a96500fcbcf8f851202d74d2d0c327023b45d3fccc847f69722",
+      "bytes": 104239,
+      "sha256": "159be4b498843a9b8360529c2ac59c08c382e530471564c22dab3492d48eeaea",
       "added": true
     },
     {
@@ -567,8 +567,8 @@
       "id": "training/opponents/game_ai_behavior_policy_r376.js",
       "oldId": "src/game_ai_behavior_policy_r376.js",
       "type": "js",
-      "bytes": 39313,
-      "sha256": "2115353c64714499a658a7a99d4d4b3a2b886af2d844883f47d01799a8f87a39"
+      "bytes": 38947,
+      "sha256": "f05b08446fd9443b887bcf3be604f06f8dd7a4b68c7b8f333768199843ad922a"
     },
     {
       "id": "training/pipeline/engine_learning_pipeline.js",

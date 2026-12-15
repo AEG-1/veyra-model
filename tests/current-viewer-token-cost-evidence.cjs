@@ -733,46 +733,81 @@ for (const field of ['lastLogId', 'turnNo']) {
   assert.equal(codeGetterCalls, 0);
 }
 
-// resolveCurrentViewerSkillDescriptorBinding() reuses the same identity
-// reader when it revalidates the exact same-response current-viewer skills.
+// resolveCurrentViewerSkillDescriptorBinding() consumes the non-mintable
+// normalizer-issued R244 inventory capability. Replacing a raw descriptor
+// after normalization must not make R420 reflect over the callback-owned graph.
 {
-  const binding = descriptorBinding();
-  const stateSkill = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+  const payload = battlePayload('Slash', 5);
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const rawDescriptor = payload.me.skills[0];
+  const binding = R420DescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: [{
+      id: rawDescriptor.id,
+      name: rawDescriptor.name,
+      targetType: rawDescriptor.target || 'enemy',
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: R420DescriptorMetadata.normalizeDescriptorMetadata(rawDescriptor, 0)
+    }]
+  });
+  const traps = { get: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0 };
+  let stateSkill;
+  stateSkill = new Proxy({ ...rawDescriptor }, {
+    get() {
+      traps.get += 1;
+      throw new Error('post-callback descriptor get trap must not run');
+    },
     getOwnPropertyDescriptor(target, key) {
+      traps.getOwnPropertyDescriptor += 1;
       if (key === 'name') return undefined;
       return Reflect.getOwnPropertyDescriptor(target, key);
     },
-    getPrototypeOf() { return stateSkill; }
+    getPrototypeOf() {
+      traps.getPrototypeOf += 1;
+      return stateSkill;
+    }
   });
-  const state = {
-    ok: true,
-    last_log_id: 12,
-    match: { match_id: 7001, turn_no: 4, ended: false },
-    me: { user_id: 'u-1', in_match: true, alive: true, skills: [stateSkill] },
-    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' }
-  };
-  const actorId = 'game-client:ally:1';
+  payload.me.skills[0] = stateSkill;
+  const actorId = bridge.actorId;
   const context = {
+    ...bridge.context,
     currentViewerSkillDescriptorBinding: binding,
     rootConstruction: {
-      matchId: 7001, lastLogId: 12, turnNo: 4,
-      actorBattleKey: 'ally:1', viewerUserId: 'u-1', viewerSide: 'ally'
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
     },
-    gameClientState: state,
+    gameClientState: payload,
     gameClientActorId: actorId,
-    gameClientActorBattleKey: 'ally:1',
+    gameClientActorBattleKey: bridge.actorBattleKey,
     gameClientActorUserId: 'u-1',
     gameClientBattleSide: 'ally',
     gameClientPageUserId: 'u-1'
   };
-  assert.throws(
-    () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
-      context, actorId, 'Slash'
-    ),
-    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
-      && error.field === 'me.skills[0].name'
-      && error.valueType === 'prototype_cycle'
+  const resolved = R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+    context, actorId, 'Slash'
   );
+  assert.equal(resolved.descriptor.id, rawDescriptor.id);
+  assert.equal(resolved.descriptor.name, 'Slash');
+  assert.deepEqual(traps, { get: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0 },
+    'R420 uses the detached pre-callback descriptor and never reflects over the replacement Proxy');
 }
 
 console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
