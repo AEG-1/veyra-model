@@ -1,5 +1,7 @@
 'use strict';
 
+const Effects = __require('src/core/effects.js');
+
 function liveRef(matchId, logId) {
   return `live-response:${String(matchId)}:log:${String(logId)}`;
 }
