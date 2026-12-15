@@ -3094,18 +3094,16 @@ async function main() {
             ...observedProviderContext,
             gameClientState: malformedState
           };
-          assert.throws(() => R420.resolveCurrentViewerSkillDescriptorBinding(
-            malformedContext,
-            observedProviderContext.gameClientActorId,
-            'Slash'
-          ), error => {
-            assert.equal(error.code, 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID');
-            assert.equal(error.path, `me.skills[0].${field}`);
-            assert.equal(error.present, expectedPresent);
-            assert.equal(error.valueType, expectedType);
-            assert.equal(error.message.includes('private'), false);
-            return true;
-          }, `R420 resolve binding rejects ${kind} ${field} before reading it`);
+          let resolvedSnapshotDescriptor;
+          assert.doesNotThrow(() => {
+            resolvedSnapshotDescriptor = R420.resolveCurrentViewerSkillDescriptorBinding(
+              malformedContext,
+              observedProviderContext.gameClientActorId,
+              'Slash'
+            );
+          }, `R420 resolver must ignore a callback-replaced raw graph and use the immutable pre-callback sidecar (${kind} ${field})`);
+          assert.equal(resolvedSnapshotDescriptor.descriptor.name, 'Slash',
+            'the resolved descriptor remains the one captured before callback mutation');
         }
         assert.equal(getterCalls, 0,
           `R420 ${entryPoint} must never invoke the ${kind} ${field} getter`);
@@ -8107,6 +8105,99 @@ async function main() {
     assert.deepEqual(counters, {
       engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
     }, 'the full inventory mismatch must stop before strategy scoring and transport');
+  }
+
+  // Callback Proxy canaries exercise the exact R244 trust boundary. The
+  // outer payload remains the same object/WeakMap identity while the mutable
+  // me.skills graph receives a Proxy at each nested boundary. The inventory
+  // reader must detect the replaced parent descriptor without running any
+  // get/reflection trap on the replacement graph, before scoring or submit.
+  {
+    const cases = [
+      {
+        name: 'root skills array',
+        prepare(payload) {},
+        mutate(payload, proxy) { payload.me.skills = proxy(payload.me.skills); }
+      },
+      {
+        name: 'skill element',
+        prepare(payload) {},
+        mutate(payload, proxy) { payload.me.skills[0] = proxy(payload.me.skills[0]); }
+      },
+      {
+        name: 'nested descriptor value',
+        prepare(payload) {
+          payload.me.skills[0].advanced_effect_json = { nested: { value: 1 } };
+        },
+        mutate(payload, proxy) {
+          payload.me.skills[0].advanced_effect_json.nested =
+            proxy(payload.me.skills[0].advanced_effect_json.nested);
+        }
+      }
+    ];
+    for (const testCase of cases) {
+      const fixture = currentGetReviveCase();
+      const payload = structuredClone(fixture.payload);
+      testCase.prepare(payload);
+      const traps = { get: 0, getOwnPropertyDescriptor: 0, ownKeys: 0, getPrototypeOf: 0 };
+      const proxy = target => new Proxy(target, {
+        get() { traps.get += 1; throw new Error('replacement Proxy get trap must remain untouched'); },
+        getOwnPropertyDescriptor() {
+          traps.getOwnPropertyDescriptor += 1;
+          throw new Error('replacement Proxy descriptor trap must remain untouched');
+        },
+        ownKeys() {
+          traps.ownKeys += 1;
+          throw new Error('replacement Proxy ownKeys trap must remain untouched');
+        },
+        getPrototypeOf() {
+          traps.getPrototypeOf += 1;
+          throw new Error('replacement Proxy prototype trap must remain untouched');
+        }
+      });
+      const counters = { engineInputProvider: 0, legalActionsProvider: 0, chooseMove: 0, submit: 0 };
+      await assert.rejects(() => actionTransport.runGameClientEngineTurn({
+        payload,
+        pageUserId: 'u-1',
+        myBattleSide: 'ally',
+        matchId: 7001,
+        lastLogId: 12,
+        sinceLogId: 12,
+        expectedTurnNo: 4,
+        engineInputProvider() {
+          counters.engineInputProvider += 1;
+          testCase.mutate(payload, proxy);
+          return fixture.bridge;
+        },
+        legalActionsProvider(...args) {
+          counters.legalActionsProvider += 1;
+          assert.strictEqual(args[2].gameClientState, payload,
+            'the raw response root remains the exact same object after callback mutation');
+          assert.ok(args[2].gameClientSkillInventoryObservation,
+            'the Native path receives the pre-callback normalizer-issued inventory capability');
+          assert.ok(args[2].gameClientNormalizedStateSnapshot,
+            'R423 receives the pre-callback immutable normalized roster snapshot');
+          return fixture.provider(...args);
+        },
+        chooseMove({ legalActions }) {
+          counters.chooseMove += 1;
+          return { chosenAction: legalActions[0] ?? null };
+        },
+        transport: {
+          async submit() {
+            counters.submit += 1;
+            throw new Error('the read-only / shadow-only boundary must prevent submission');
+          }
+        }
+      }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+      testCase.name + ' Proxy substitution must be rejected by the R244 capability check');
+      assert.deepEqual(traps, {
+        get: 0, getOwnPropertyDescriptor: 0, ownKeys: 0, getPrototypeOf: 0
+      }, testCase.name + ' must not execute a trap on the replacement Proxy');
+      assert.deepEqual(counters, {
+        engineInputProvider: 1, legalActionsProvider: 1, chooseMove: 0, submit: 0
+      }, testCase.name + ' must stop before strategy scoring and action transport');
+    }
   }
 
   // Event-only R246 extraction must not re-read the display roster after
