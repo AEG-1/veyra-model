@@ -3235,11 +3235,16 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
     'shield', 'manaShieldTurns', 'reviveShieldAmount', 'reviveShieldTurns'
   ];
   for (const field of [...scalarFields, ...ledgerFields]) {
-    let descriptor;
-    try {
-      descriptor = Object.getOwnPropertyDescriptor(unit, field);
-    } catch (_reflectionError) {
-      shieldLedgerInputFailure(unit, field, 'reflection_failure');
+    // Reuse the exact own-data identity descriptor validated above. Re-reading
+    // a caller Proxy's descriptor could swap a primitive ID for an object ID
+    // between preflight and the shared ledger inspection.
+    let descriptor = field === 'id' ? identityDescriptor : null;
+    if (field !== 'id') {
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(unit, field);
+      } catch (_reflectionError) {
+        shieldLedgerInputFailure(unit, field, 'reflection_failure');
+      }
     }
     if (!descriptor) {
       // Required shield ledgers/counters are deliberately left absent so their
