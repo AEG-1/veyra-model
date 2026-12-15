@@ -535,6 +535,29 @@ assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - directPrivat
 assert.equal(exchangeFeatureRowsDeliveredToProvider - directExchangeRowsBefore, 0,
   'direct WPR evaluation strips field-only exchange rows before the feature provider');
 
+const directForgedPrivateEligibility = {
+  ...directPrivacyLeakObservation,
+  features: [
+    ...directPrivacyLeakObservation.features,
+    {
+      field: 'private.attackCore',
+      value: 999,
+      knownness: 'observed_numeric_positive',
+      evidenceClass: 'observed_context',
+      temporalScope: 'current_decision_state',
+      decisionEligible: true
+    }
+  ]
+};
+const directProviderCallsBeforeForgedEligibility = featureProviderInvocationCount;
+assert.throws(
+  () => evaluatorA.evaluate(directForgedPrivateEligibility, preparedContextA),
+  error => error.code === 'WPR_RUNTIME_FEATURE_PROJECTION_INVALID',
+  'direct WPR evaluation rejects a caller Boolean that promotes a private field to decision eligible'
+);
+assert.equal(featureProviderInvocationCount, directProviderCallsBeforeForgedEligibility,
+  'the direct WPR feature provider is not invoked for a forged private eligibility claim');
+
 const sameWorldDifferentPayload = {
 const sameWorldDifferentPayload = {
   ...preparedWorldA,
