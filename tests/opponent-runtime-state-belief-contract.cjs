@@ -153,8 +153,7 @@ function makeActorSkillInventory() {
   };
 }
 
-function makeBelief(source, options = {}) {
-  const { includeSkillInventory = true, ...beliefOptions } = options;
+function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } = {}) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
   const currentViewerBinding = makeR244CurrentViewerBinding(source, { includeSkillInventory });
   return buildOpponentRuntimeStateBelief({
@@ -175,7 +174,7 @@ function makeBelief(source, options = {}) {
   const belief = makeBelief(source);
   assert.equal(belief.schema, BELIEF_SCHEMA);
   assert.equal(belief.provider.id, 'veyra.opponent_runtime_state_belief');
-  assert.equal(belief.provider.version, '1.24.0');
+  assert.equal(belief.provider.version, '1.25.0');
   assert.equal(belief.provider.sourceSha256, providerRow.sha256);
   assert.match(belief.provider.configSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.matchId, '7001');
@@ -1086,6 +1085,148 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
     'historical actor event evidence must be bound by the world-state hash');
   assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
     .effectEvents.length > 0);
+}
+
+{
+  const source = payload({ skillInventory: [] });
+  const eventCases = [
+    [6, 'support', 'enemy-key-1', 'enemy', 'ally-key-1', 'ally'],
+    [7, 'npc_support', 'enemy-key-2', 'enemy', 'ally-key-1', 'ally'],
+    [8, 'heal', 'enemy-key-1', 'enemy', 'ally-key-1', 'ally'],
+    [9, 'revive', 'enemy-key-2', 'enemy', 'ally-key-1', 'ally'],
+    [10, 'splash', 'ally-key-1', 'ally', 'enemy-key-1', 'enemy'],
+    [11, 'npc_skill_damage', 'enemy-key-1', 'enemy', 'enemy-key-2', 'enemy'],
+    [12, 'support', 'unlisted-private-unit-key', 'enemy', 'ally-key-1', 'ally']
+  ];
+  for (const [id, kind, actorKey, actorSide, targetKey, targetSide] of eventCases) {
+    source.new_logs.push({
+      id,
+      datetime: 'synthetic-clock-not-used',
+      content: 'private raw support display string',
+      details: {
+        kind,
+        actor: { key: actorKey, side: actorSide, name: 'private-support-actor-name' },
+        target: { key: targetKey, side: targetSide, name: 'private-support-target-name' },
+        skill: { id: 'private-support-skill-id', name: 'Private Support Skill' },
+        formula: {
+          support_amount: 17,
+          shield_amount: 23,
+          heal_amount: 29,
+          revive_hp: 31,
+          private_outcome_payload: 'raw-formula-must-not-enter-belief'
+        },
+        account_id: 'private-support-account-id'
+      }
+    });
+  }
+  source.last_log_id = 12;
+
+  const baseline = makeBelief(payload({ skillInventory: [] }), { includeSkillInventory: false });
+  const belief = makeBelief(source, { includeSkillInventory: false });
+  const ally = belief.controlledActor;
+  const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
+  const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
+  assert.ok(ally && enemyOne && enemyTwo);
+
+  assert.equal(belief.coverage.observedSupportEventParticipantCount, 13);
+  assert.equal(belief.coverage.decisionEligibleExchangeCount, 0);
+  assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:6'));
+  assert.ok(belief.sourceEvidence.evidenceRefs.includes('live-response:7001:log:12'));
+  assert.notEqual(belief.sourceEvidence.sha256, baseline.sourceEvidence.sha256,
+    'support participant evidence must be bound to the exact source-response digest');
+  assert.match(enemyOne.supportEventEvidenceRevision, /^[0-9a-f]{64}$/);
+  assert.match(ally.supportEventEvidenceRevision, /^[0-9a-f]{64}$/);
+
+  const allyByLog = new Map(ally.supportEventObservations.map(row => [row.logId, row]));
+  const enemyOneByLog = new Map(enemyOne.supportEventObservations.map(row => [row.logId, row]));
+  const enemyTwoByLog = new Map(enemyTwo.supportEventObservations.map(row => [row.logId, row]));
+  for (const [id, kind] of eventCases.slice(0, 6)) {
+    const rows = [allyByLog.get(id), enemyOneByLog.get(id), enemyTwoByLog.get(id)].filter(Boolean);
+    assert.equal(rows.length, 2, 'each supported log row binds exactly its two roster participants');
+    assert.ok(rows.every(row => row.kind === kind));
+  }
+
+  const supportActor = enemyOneByLog.get(6);
+  const supportTarget = allyByLog.get(6);
+  assert.equal(supportActor.participantRole, 'actor');
+  assert.equal(supportActor.actorRef, 'enemy:1');
+  assert.equal(supportActor.counterpartRef, 'ally:1');
+  assert.equal(supportTarget.participantRole, 'target');
+  assert.equal(supportTarget.actorRef, 'ally:1');
+  assert.equal(supportTarget.counterpartRef, 'enemy:1');
+  assert.equal(supportActor.outcomeKnownness, 'raw_support_detail_not_projected');
+  assert.equal(supportActor.supportSemanticsKnownness,
+    'event_kind_not_source_qualified_mechanic_semantics');
+  assert.equal(supportActor.participantAttributionKnownness,
+    'log_actor_and_target_roles_do_not_identify_effect_owner_or_recipient');
+  assert.equal(supportActor.temporalScope,
+    'event_outcome_raw_detail_requires_type_specific_projection');
+  assert.equal(supportActor.ordering, 'response_log_id_order_not_authenticated_action_order');
+  assert.equal(supportActor.decisionEligible, false);
+  assert.equal(supportActor.decisionEligibilityReason,
+    'source_authenticated_per_event_cursor_producer_unavailable');
+  assert.equal(supportActor.currentStatePromotion,
+    'forbidden_without_type_specific_support_lifecycle_reducer');
+
+  const unmatchedCounterpart = allyByLog.get(12);
+  assert.ok(unmatchedCounterpart);
+  assert.equal(unmatchedCounterpart.participantRole, 'target');
+  assert.equal(unmatchedCounterpart.counterpartRef, null);
+  assert.equal(unmatchedCounterpart.counterpartKnownness,
+    'other_log_participant_not_bound_to_same_response_roster');
+  assert.equal(enemyOneByLog.has(12), false,
+    'an unlisted actor must not be synthesized into the roster');
+
+  const exposed = JSON.stringify([
+    ally.supportEventObservations,
+    enemyOne.supportEventObservations,
+    enemyTwo.supportEventObservations
+  ]);
+  for (const secret of [
+    'private-support-actor-name',
+    'private-support-target-name',
+    'private-support-account-id',
+    'private-support-skill-id',
+    'Private Support Skill',
+    'support_amount',
+    'shield_amount',
+    'heal_amount',
+    'revive_hp',
+    'raw-formula-must-not-enter-belief',
+    'private raw support display string'
+  ]) {
+    assert.equal(exposed.includes(secret), false,
+      'support participant evidence must not leak raw detail value: ' + secret);
+  }
+  for (const row of [...ally.supportEventObservations,
+    ...enemyOne.supportEventObservations, ...enemyTwo.supportEventObservations]) {
+    assert.deepEqual(Object.keys(row).sort(), [
+      'actorRef', 'counterpartKnownness', 'counterpartRef', 'currentStatePromotion',
+      'decisionEligibilityReason', 'decisionEligible', 'evidenceRef', 'kind', 'logId',
+      'matchId', 'ordering', 'outcomeKnownness', 'participantAttributionKnownness',
+      'participantRole', 'source', 'sourcePath', 'supportSemanticsKnownness',
+      'temporalScope'
+    ].sort());
+  }
+
+  // Support rows are event-presence only. They cannot change roster HP,
+  // shield, effects, current status, or decision-time exchange inputs.
+  assert.equal(ally.publicState.hp.value, baseline.controlledActor.publicState.hp.value);
+  assert.equal(enemyOne.publicState.shield.value,
+    baseline.opponents.find(unit => unit.ref === 'enemy:1').publicState.shield.value);
+  assert.deepEqual(enemyOne.publicState.effects.value, []);
+  assert.equal(enemyOne.publicState.effects.temporalScope, 'current_same_response_roster');
+  assert.equal(enemyOne.decisionTimeExchangeObservations.length, 0);
+  assert.ok(enemyOne.supportEventObservations.every(row =>
+    row.decisionEligible === false
+      && row.currentStatePromotion === 'forbidden_without_type_specific_support_lifecycle_reducer'));
+
+  const worldOpponent = belief.worlds[0].worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.deepEqual(worldOpponent.supportEventObservations, enemyOne.supportEventObservations);
+  assert.notEqual(belief.worlds[0].worldStateSha256, baseline.worlds[0].worldStateSha256,
+    'support participant event history must participate in world-state identity');
+  assert.ok(belief.worlds[0].knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
+    .supportEvents.length > 0);
 }
 
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
