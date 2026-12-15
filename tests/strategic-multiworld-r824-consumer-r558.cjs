@@ -964,6 +964,8 @@ const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove
     diagnostics: result.diagnostics,
     receiptIssuer: Ensemble
   },
+  // Deliberately forge a "source-backed" forecast for an explicitly synthetic receipt.
+  // The consumer must preserve the receipt's evidence class despite the public brand helper.
   candidateContinuationWprEvaluator: ({ receipt, expectedBindings }) => {
     brandedDiagnosticCalls += 1;
     const candidateIndex = Number(expectedBindings.candidateHandle.slice('candidate:'.length));
@@ -984,7 +986,7 @@ const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove
         configSha256: DIGEST('d'), sourceSha256: DIGEST('e')
       },
       featureProviderIdentitySha256: DIGEST('f'),
-      rolloutConfigurationSha256: DIGEST('1'),
+      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
       simulatorIdentity: expectedBindings.simulatorIdentity,
       policyIdentity: receipt.rolloutConfiguration.continuationPolicyIdentity,
       opponentPolicyIdentity: expectedBindings.opponentPolicyIdentity,
