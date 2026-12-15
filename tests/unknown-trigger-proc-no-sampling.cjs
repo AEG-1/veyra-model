@@ -458,9 +458,17 @@ for (const row of knownNoApplicationCases) {
         && item.includes('trigger_eligibility_unknown_no_sample')),
       row.effect + ' must prevent deterministic one-ply ranking');
     }
-    assert.ok(uncertainty.some(item => item.includes('unregistered_passive_effect')
+    assert.ok(uncertainty.some(item => item.includes('Unregistered caller proc')
       && item.endsWith(':unsupported_proc_effect')),
-    'an arbitrary unregistered proc must prevent deterministic one-ply ranking');
+    'the deterministic uncertainty ledger must preserve the caller-readable proc label and unresolved status');
+    const unregisteredEvent = deterministic.rankedActions[0].deterministic.stateDelta.procEvents.find(proc =>
+      proc.effect === 'unregistered_passive_effect'
+    );
+    assert.ok(unregisteredEvent, 'the deterministic Engine event must retain the stable unregistered effect ID');
+    assert.equal(unregisteredEvent.status, 'unsupported_proc_effect');
+    assert.equal(unregisteredEvent.triggered, null);
+    assert.equal(unregisteredEvent.recipientId, null);
+    assert.equal(unregisteredEvent.applied.reason, 'effect_not_registered_no_sample');
     assert.equal(deterministic.rankedActions[0].decisionScore, null);
     assert.equal(deterministic.rankedActions[0].decisionBasis, 'unresolved_proc_outcome_abstention');
   }
