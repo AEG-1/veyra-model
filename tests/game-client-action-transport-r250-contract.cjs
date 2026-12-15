@@ -4228,7 +4228,7 @@ async function main() {
     const accessorGlobalTransport = actionTransport.createGameClientActionTransport({
       fetchImpl: async (url, options) => {
         globalFallbackCalls += 1;
-        assert.match(url, /pvp_battle\\.php/);
+        assert.match(url, /pvp_battle\.php/);
         assert.equal(options.credentials, 'same-origin');
         return {
           ok: true, status: 200,
@@ -4261,6 +4261,11 @@ async function main() {
     });
     assert.equal(await validGlobalTransport.readCsrf(7001), 'd4e5f6');
     assert.equal(validGlobalFetchCalls, 0);
+
+    // Clear the own-data global so provider rejection exercises the page GET.
+    Object.defineProperty(globalThis, 'PVP_ACTION_CSRF', {
+      value: undefined, configurable: true, enumerable: false, writable: true
+    });
 
     // Provider values are not string-coerced. Both a malformed primitive and
     // a hostile coercible object are ignored in favor of the page GET.
