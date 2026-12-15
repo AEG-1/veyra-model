@@ -80,6 +80,8 @@ const TEST_GROUPS = Object.freeze({
     'tests/phase1-client-action-lifecycle-behavior.cjs',
     'tests/game-client-effects-field-state.cjs',
     'tests/game-client-state-roster-own-data-contract.cjs',
+    'tests/witch-hunt-live-source-noninference-contract.cjs',
+    'tests/witch-hunt-native-owner-flag-descriptor-contract.cjs',
     'tests/live-decision-observation-r248-contract.cjs',
     'tests/headless-runtime-smoke.cjs'
   ]),
