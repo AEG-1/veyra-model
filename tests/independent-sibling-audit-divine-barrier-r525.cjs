@@ -700,6 +700,43 @@ for (const testCase of directShieldIdentityCases) {
   }
 }
 
+// The ID descriptor is a single immutable input to the complete shield
+// snapshot. A changing Proxy descriptor must not be reread after validation.
+{
+  const rawSaint = makeEngineUnit('shield-ledger-proxy-id-snapshot', 'ally', 'Saint');
+  let idDescriptorReads = 0;
+  let coercionCalls = 0;
+  const proxy = new Proxy(rawSaint, {
+    getOwnPropertyDescriptor(target, key) {
+      const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+      if (key !== 'id') return descriptor;
+      idDescriptorReads += 1;
+      if (idDescriptorReads === 1) return descriptor;
+      return {
+        ...descriptor,
+        value: {
+          [Symbol.toPrimitive]() {
+            coercionCalls += 1;
+            rawSaint.hp = 1;
+            return 'forged-late-id';
+          }
+        }
+      };
+    },
+    set(target, key, value) {
+      return Reflect.set(target, key, value);
+    }
+  });
+  const result = api.effects.applyDivineBarrierShield(proxy, 100);
+  assert.equal(result.shieldAdded, 20);
+  assert.equal(idDescriptorReads, 1,
+    'the complete ledger snapshot must reuse its initially validated own ID descriptor');
+  assert.equal(coercionCalls, 0,
+    'a later malicious ID descriptor must never be requested or coerced');
+  assert.equal(rawSaint.hp, 75000);
+  assert.equal(rawSaint.divineBarrierLayer.applierId, rawSaint.id);
+}
+
 // The complete shield-ledger snapshot must detect both absent and inherited
 // Revive fields through descriptors, without executing a hostile Proxy has trap.
 {
