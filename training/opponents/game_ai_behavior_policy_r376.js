@@ -749,7 +749,7 @@ function createGameAiBehaviorPolicy({
           ? 'prefer_known_active_stun_within_current_legal_candidates_only'
           : 'disabled',
         stunAvoidanceTargetPreference: configuration.stunAvoidanceTargetPreference === true
-          ? 'exclude_known_active_stun_when_another_current_legal_candidate_remains; retain_unknown_status'
+          ? 'exclude_known_active_stun_within_current_preference_subset_when_an_alternative_remains; retain_unknown_status'
           : 'disabled',
         retiredClientBacklineGuardHypothesis: configuration.retiredClientBacklineGuardHypothesis === true
           ? 'enabled_policy_preference_only_not_server_legality'
