@@ -1793,11 +1793,11 @@ const typicalWorldDimensions = [
   [300, 50],
   [350, 75]
 ];
-const typicalWorlds = typicalWorldDimensions.map(([attackDelta, resourceDelta], index) => {
+const typicalWorlds = typicalWorldDimensions.map(([enemyAttackEquipment, enemyHpOffset], index) => {
   const scenario = makeScenario(
     'r824-typical-world-' + String(index + 1).padStart(2, '0'),
-    attackDelta,
-    resourceDelta
+    enemyAttackEquipment,
+    enemyHpOffset
   );
   return {
     worldId: 'r824-typical-opponent-world-' + String(index + 1).padStart(2, '0'),
@@ -1847,6 +1847,8 @@ assert.equal(typicalWorkload.omittedCellCount, 0);
 assert.equal(typicalWorkload.candidateCount, 3);
 assert.equal(typicalWorkload.candidateOutcomeCount, 96);
 assert.equal(typicalWorkload.horizonPlies, 16);
+assert.equal(typicalWorkload.remainingUnvisitedCellCount, 0);
+assert.equal(typicalWorkload.branchBudgetDeferredCellCount, 0);
 assert.equal(typicalResult.evaluation.coverage.gridComplete, true);
 assert.equal(typicalResult.evaluation.worldCells.length, 32);
 assert.ok(typicalResult.evaluation.worldCells.every(cell =>
@@ -1876,7 +1878,8 @@ process.stdout.write(
     stateWorlds: typicalWorkload.stateWorldCount,
     opponentPolicies: typicalWorkload.opponentPolicyCount,
     completedCells: typicalWorkload.completedCellCount,
-    queuedCells: typicalWorkload.queuedCellCount,
+    remainingUnvisitedCells: typicalWorkload.remainingUnvisitedCellCount,
+    branchBudgetDeferredCells: typicalWorkload.branchBudgetDeferredCellCount,
     omittedCells: typicalWorkload.omittedCellCount,
     rootCandidates: typicalWorkload.candidateCount,
     candidateOutcomes: typicalWorkload.candidateOutcomeCount,
