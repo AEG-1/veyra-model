@@ -4,7 +4,7 @@ const REPOSITORY = 'AEG-1/veyra-model';
 const PIN_MARKERS = ['<!-- veyra-current-state -->', '<!-- veyra-dispatch-keep -->'];
 const PAGE_SIZE = 100;
 const MAX_PAGES = 100;
-const COMMENT_FETCH_CONCURRENCY = 8;
+const COMMENT_FETCH_CONCURRENCY = 5;
 
 function positiveInteger(value, fallback, label, maximum) {
   const parsed = value == null || value === '' ? fallback : Number(value);
