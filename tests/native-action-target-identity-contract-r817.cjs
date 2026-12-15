@@ -763,11 +763,16 @@ function decisionBoundInventoryContext(fixture, skillNames) {
 {
   const oversized = Array.from({ length: 1025 }, (_, index) => 'Skill' + index);
   let ownKeysCalls = 0;
+  let prototypeCalls = 0;
   let lengthDescriptorCalls = 0;
   const skillNames = new Proxy(oversized, {
     ownKeys(target) {
       ownKeysCalls += 1;
       return Reflect.ownKeys(target);
+    },
+    getPrototypeOf(target) {
+      prototypeCalls += 1;
+      return Reflect.getPrototypeOf(target);
     },
     getOwnPropertyDescriptor(target, key) {
       if (key === 'length') lengthDescriptorCalls += 1;
@@ -779,6 +784,8 @@ function decisionBoundInventoryContext(fixture, skillNames) {
     'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_SKILLS_INVALID');
   assert.equal(lengthDescriptorCalls, 1,
     'the own length descriptor is inspected exactly once');
+  assert.equal(prototypeCalls, 0,
+    'an over-limit inventory must be rejected before prototype reflection');
   assert.equal(ownKeysCalls, 0,
     'an over-limit inventory must be rejected before own-key enumeration');
 }
