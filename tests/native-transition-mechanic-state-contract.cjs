@@ -145,6 +145,25 @@ for (const [label, field, value, state, role] of [
     'burnActionPending', 'source_state_value_mismatch');
 }
 
+// Role-specific checks do not demand fields the current exchange does not
+// consume: an attacking unit's Stun clock is handled by owner-turn preparation,
+// while a defending unit's Chaos counter is not read by this exchange.
+{
+  const attacker = makeCombatant('native-status-role-attacker');
+  delete attacker.stunTurns;
+  attacker.sourceFieldStates.stunTurns = 'absent';
+  assert.equal(NativeTransition.validateNativeCombatant(attacker, 'role-attacker', {
+    role: 'attacker'
+  }), attacker);
+
+  const defender = makeCombatant('native-status-role-defender', 'enemy');
+  delete defender.chaosMarks;
+  defender.sourceFieldStates.chaosMarks = 'absent';
+  assert.equal(NativeTransition.validateNativeCombatant(defender, 'role-defender', {
+    role: 'defender'
+  }), defender);
+}
+
 // The transition revalidates its committed Native roster before debiting the
 // actor or entering resolveAttack. Malformed target Stun must not progress.
 {

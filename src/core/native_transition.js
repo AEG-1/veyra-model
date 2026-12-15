@@ -136,7 +136,13 @@ function nativeSourceFieldState(unit, field, label, role) {
     nativeMechanicStateFailure(label, field, 'source_state_accessor', role);
   }
   const states = descriptor.value;
-  if (!states || typeof states !== 'object' || Array.isArray(states)) {
+  let statesAreArray;
+  try {
+    statesAreArray = Array.isArray(states);
+  } catch (_reflectionError) {
+    nativeMechanicStateFailure(label, field, 'source_state_reflection_failure', role);
+  }
+  if (!states || typeof states !== 'object' || statesAreArray) {
     nativeMechanicStateFailure(label, field, 'source_state_map_invalid', role);
   }
   let stateDescriptor;
@@ -205,10 +211,11 @@ function validateNativeMechanicState(unit, label, role) {
 /**
  * Validate only the channels consumed in this exchange role.
  *
- * A target supplies defense channels and shield/retaliation state; its own
- * attack channels and attacker-owned Chaos counter are not read by this
- * exchange. They remain mandatory when that unit later acts as the attacker.
- * The default `both` role preserves the older strict public contract.
+ * A target supplies defense, Stun/retaliation and Burn state; its own attack
+ * channels and attacker-owned Chaos counter are not read by this exchange.
+ * The attacker supplies its own Burn state and Chaos counter. Stun is checked
+ * when the unit is the defender whose retaliation is being resolved. The
+ * default `both` role validates the union of these role-specific inputs.
  */
 function validateNativeCombatant(unit, label, { role = 'both' } = {}) {
   if (!['attacker', 'defender', 'both'].includes(role)) {
