@@ -1435,6 +1435,7 @@ function createNativeTurnLifecycle({
       shield,
       reviveShieldAmount,
       reviveShieldTurns,
+      sourceRefs,
       ledger,
       radiantGuard: radiantGuardSnapshot,
       supportBundle: supportBundleSnapshot,
