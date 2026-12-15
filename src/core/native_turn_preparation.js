@@ -1142,6 +1142,16 @@ function createNativeTurnLifecycle({
         'Native turn status counter must be an own nonnegative integer data property',
         { field: 'stunTurns', reason: 'not_writable' });
     }
+    // Snapshot all owner-start ledgers before inspecting any shield residual.
+    // In particular, later Sacred Oath/support-bundle overlap checks must use
+    // the captured Witch Hunt Boolean and never re-read caller-owned [[Get]].
+    const {
+      hasChaosRecovery: hasChaosRecoveryAtStart,
+      hasChaosEruption: hasChaosEruptionAtStart,
+      hasWitchHunt: hasWitchHuntAtStart,
+      hasBlackSkyRain: hasBlackSkyRainAtStart
+    } = validateOwnerStartLedgers(actor);
+
     const runeboundLayerAtStart = effects.validateRuneboundSlashLayerState(actor, { allowAbsent: false });
     if (runeboundLayerAtStart && runeboundLayerAtStart.remaining > 0) {
       fail('NATIVE_TURN_RUNEBOUND_SLASH_RESIDUAL_EXPIRY_UNRESOLVED',
@@ -1179,7 +1189,7 @@ function createNativeTurnLifecycle({
         ...(actor.blackSkyRainQueue || []).some(effect => effect && effect.turnsRemaining > 0) ? ['black_sky_rain'] : [],
         ...(actor.chaosMarks >= 9 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
-        ...(actor.witchHuntEnabled === true ? ['witch_hunt'] : []),
+        ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(actor.reviveShieldAmount > 0 || actor.reviveShieldTurns > 0 ? ['revive_shield'] : [])
       ];
       if (pendingCompositeBoundaryPhases.length) {
@@ -1222,7 +1232,7 @@ function createNativeTurnLifecycle({
         ...((actor.blackSkyRainQueue || []).length > 0 ? ['black_sky_rain'] : []),
         ...(actor.chaosMarks > 0 ? ['chaos_eruption'] : []),
         ...(actor.chaosRecoveryTurns > 0 ? ['chaos_recovery'] : []),
-        ...(actor.witchHuntEnabled === true ? ['witch_hunt'] : []),
+        ...(hasWitchHuntAtStart ? ['witch_hunt'] : []),
         ...(Number(actor.reviveShieldAmount || 0) > 0 || Number(actor.reviveShieldTurns || 0) > 0 ? ['revive_shield'] : [])
       ];
       // Research.279: 52 strict isolated self-Sacred-Oath timelines support
@@ -1272,12 +1282,6 @@ function createNativeTurnLifecycle({
     // current multiplier. Black Sky is permitted only on a non-overlap path:
     // capture rain-vs-DOT ordering is mixed, and competing Meteor/Chaos phases
     // have no direct co-occurrence evidence, so those combinations fail closed.
-    const {
-      hasChaosRecovery: hasChaosRecoveryAtStart,
-      hasChaosEruption: hasChaosEruptionAtStart,
-      hasWitchHunt: hasWitchHuntAtStart,
-      hasBlackSkyRain: hasBlackSkyRainAtStart
-    } = validateOwnerStartLedgers(actor);
     validateMeteorResolutionInput(actor, roster);
     const hasMeteorAtStart = actor.meteorQueue.length > 0;
     if (radiantGuardAtStart && radiantGuardAtStart.remaining > 0) {
