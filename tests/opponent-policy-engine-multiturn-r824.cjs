@@ -1189,15 +1189,63 @@ const hybridEngineLastPolicies = [
     )
   })
 ];
+// The earlier R377 self:1 fixture intentionally leaves enemy slots 4 and 5
+// defeated. Build a separate five-actor opponent roster so the structural
+// Engine-last slot is genuinely alive and is reached after self:1..self:4.
+const hybridEngineLastScenarios = [
+  makeScenario('r824-engine-last-world-standard', 0, 0, true),
+  makeScenario('r824-engine-last-world-heavy-gear', 350, 75, true)
+];
+for (const scenario of hybridEngineLastScenarios) {
+  for (const unit of scenario.initialState) {
+    if (unit.side === 'ally' && String(unit.id) === 'ally-paladin-2') {
+      unit.hp = 75000;
+      unit.maxHP = 75000;
+      unit.alive = true;
+    }
+    if (unit.side === 'enemy' && /^enemy-paladin-[45]$/.test(String(unit.id))) {
+      unit.hp = 5000;
+      unit.maxHP = 5000;
+      unit.alive = true;
+      unit.defenseCore = 12500;
+    }
+  }
+}
+const hybridEngineLastRootProvided = legalActionsProvider(
+  structuredClone(hybridEngineLastScenarios[0].initialState),
+  actorId,
+  { scenarioId: hybridEngineLastScenarios[0].scenarioId, phase: 'r377_engine_last_root_preflight' }
+);
+assert.equal(hybridEngineLastRootProvided.complete, true);
+const hybridEngineLastRootCandidates = runner.validateActionSet(
+  hybridEngineLastScenarios[0].initialState,
+  actorId,
+  hybridEngineLastRootProvided
+);
+assert.equal(hybridEngineLastRootCandidates.length, 5,
+  'the Engine-last fixture must expose the same five living opponent roster slots as the full 5v5 policy');
+const hybridEngineLastDecisionPointIdentity = {
+  ...hybridDecisionPointIdentity,
+  rootStateSha256: runner.hashJson(hybridEngineLastScenarios[0].initialState),
+  candidateSetSha256: runner.hashJson(hybridEngineLastRootCandidates),
+  candidateCount: hybridEngineLastRootCandidates.length
+};
+const hybridEngineLastWorlds = hybridEngineLastScenarios.map((scenario, index) => ({
+  worldId: index === 0 ? 'r824-engine-last-standard' : 'r824-engine-last-heavy-gear',
+  scenario,
+  evidenceClass: 'simulator_assumption',
+  evidenceRef: 'fixture://r824-engine-last-world-' + index,
+  evidenceSha256: DIGEST(index === 0 ? 'a' : 'b')
+}));
 const hybridEngineLastResult = Ensemble.runOpponentPolicyEnsemble({
-  worlds: hybridWorlds,
+  worlds: hybridEngineLastWorlds,
   opponentPolicies: hybridEngineLastPolicies,
   legalActionsProvider,
-  verifiedRootLegalActions: hybridRootCandidates,
-  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  verifiedRootLegalActions: hybridEngineLastRootCandidates,
+  verifiedRootCandidateSetSha256: hybridEngineLastDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity: hybridDecisionPointIdentity,
+  decisionPointIdentity: hybridEngineLastDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'material_baseline',
   horizonPlies: 32,
@@ -1208,15 +1256,15 @@ const hybridEngineLastResult = Ensemble.runOpponentPolicyEnsemble({
 assert.equal(hybridEngineLastResult.evaluation.worldCells.length, 4);
 assert.equal(hybridEngineLastResult.evaluation.coverage.gridComplete, true);
 assert.ok(hybridEngineLastResult.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes.length === hybridRootCandidates.length
+  cell.candidateOutcomes.length === hybridEngineLastRootCandidates.length
     && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
-), 'R377 Engine-last policies must preserve the same full forced-root candidate set');
+), 'R377 Engine-last policies must preserve the full five-candidate forced-root set');
 assert.ok(engineLastActorRefs.length > 0
+  && engineLastActorRefs.includes('self:5')
   && engineLastActorRefs.every(actorRef => actorRef === 'self:5'),
-  'R377 Engine-last must route only the designated self:5 actor through the Engine component');
-assert.ok(gameManagedLastActorRefs.length > 0
-  && gameManagedLastActorRefs.every(actorRef => /^self:[1-4]$/.test(actorRef)),
-  'R377 Engine-last must route self:1..self:4 through independent game-managed components');
+  'R377 Engine-last must route only the designated self:5 actor through the Engine component: ' + JSON.stringify(engineLastActorRefs));
+assert.deepEqual([...new Set(gameManagedLastActorRefs)].sort(), ['self:1', 'self:2', 'self:3', 'self:4'],
+  'R377 Engine-last must route every earlier self:1..self:4 actor through the game-managed component: ' + JSON.stringify(gameManagedLastActorRefs));
 assertStatefulTargetPolicyBranchIsolation(
   engineLastComponentSelections,
   'R377 Engine-last controlled actor component'
@@ -1226,10 +1274,10 @@ assertStatefulTargetPolicyBranchIsolation(
   'R377 Engine-last game-managed teammate components'
 );
 const lowEngineLastCell = hybridEngineLastResult.evaluation.worldCells.find(cell =>
-  cell.worldId === 'r824-opponent-state-standard'
+  cell.worldId === 'r824-engine-last-standard'
     && cell.opponentPolicyIdentity.id === 'r824-r377-engine-last-plus-low-health-teammates');
 const highEngineLastCell = hybridEngineLastResult.evaluation.worldCells.find(cell =>
-  cell.worldId === 'r824-opponent-state-standard'
+  cell.worldId === 'r824-engine-last-standard'
     && cell.opponentPolicyIdentity.id === 'r824-r377-engine-last-plus-high-health-teammates');
 assert.ok(lowEngineLastCell && highEngineLastCell);
 assert.notEqual(
