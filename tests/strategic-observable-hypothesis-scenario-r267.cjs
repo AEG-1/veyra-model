@@ -560,6 +560,83 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   console.log('R267 Burn sensitivity passed: bounded first-application owner-turn and cleansed-penalty alternatives run through the maintained Engine lifecycle; longer refresh history remains unmodeled, no probabilities or completeness claim.');
 }
 
+/* Frostfire rates below are historical sensitivity alternatives only. Current loadout is not authenticated. */
+{
+ const profiles = require('../data/unit_frostfire_profiles.json');
+ assert.deepEqual(profiles.provenance.candidateRates, [0.03,0.04,0.05,0.06,0.075,0.08,0.1,0.12,0.13,0.15]);
+ assert.deepEqual(profiles.provenance.durationTurns,[2]);
+ const options = [{"id":"rate-unobserved-baseline","assumption":"Keep the missing Frostfire result unobserved; do not convert absence to zero.","evidenceClass":"observed_context","patches":[]},{"id":"historical-candidate-rate-0p03","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.03; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":3,"totalDamage":3,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p04","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.04; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":4,"totalDamage":4,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p05","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.05; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":5,"totalDamage":5,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p06","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.06; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":6,"totalDamage":6,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p075","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.075; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":7,"totalDamage":7,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p08","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.08; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":8,"totalDamage":8,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p1","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.1; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":10,"totalDamage":10,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p12","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.12; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":12,"totalDamage":12,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p13","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.13; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":13,"totalDamage":13,"turns":2,"turnsRemaining":2}]}]},{"id":"historical-candidate-rate-0p15","assumption":"Tier-1 sensitivity only: for a hypothetical non-Aegis hit of 100 HP damage, test historical candidate rate 0.15; current actor/loadout is not authenticated.","evidenceClass":"simulator_assumption","patches":[{"unitId":"ally-2","path":["frostfireEffects"],"op":"set","value":[{"remainingDamage":15,"totalDamage":15,"turns":2,"turnsRemaining":2}]}]}];
+ const damageInput = 100;
+ const worlds = buildHypothesisCompletionSetR267({
+  hypothesisSetId:'r267-frostfire-historical-rate-sensitivity-not-current-loadout',
+  baselineScenario:structuredClone(baseline),
+  hypothesisGroups:[{id:'frostfire-non-aegis-application-rate',
+   rationale:'The historic profile defines floor(target_damage_dealt * unit_rate) for non-Aegis Frostfire and two owner turns. The candidate rates are cohort alternatives, not authenticated current loadout. Aegis redirected-damage denominators remain excluded.',
+   evidenceRefs:['data/unit_frostfire_profiles.json','docs/PLAN07_EFFECT_PROC_DURATION_CROSSWALK.md','tests/frostfire-state-boundary-r548.cjs','tests/frostfire-profile-current-loadout-gate-r549.cjs','src/core/effects.js#addFrostfire','src/core/effects.js#tickFrostfireWhenDue'],
+   options}]
+ });
+ assert.equal(worlds.coverage.generatedScenarioCount,11);
+ assert.equal(worlds.hiddenStateSet.complete,false);
+ assert.equal(worlds.coverage.probabilitiesAssigned,false);
+ assert.equal(worlds.coverage.truncated,false);
+ const candidates=[{actionId:'slash-a',actorId:'paladin-1',targetId:'enemy-1',skill:{name:'Slash'}},{actionId:'slash-b',actorId:'paladin-1',targetId:'enemy-2',skill:{name:'Slash'}}];
+ const before=JSON.stringify(candidates);
+ const ranking=scoreLiveCandidatesAcrossHypotheses({
+  hypothesisSet:{scenarios:worlds.scenarios.map(w=>({scenarioId:w.scenarioId,hypothesisTrace:w.hypothesisTrace,initialState:w.initialState})),hiddenStateSet:worlds.hiddenStateSet,coverage:{
+    truncated:false,
+    generatedScenarioCount:worlds.scenarios.length,
+    theoreticalScenarioCount:worlds.scenarios.length,
+    optionCoverageComplete:true,
+    mechanicCoverageComplete:false,
+    unmodeledMechanics:[{
+     mechanic:'Frostfire current actor rate',
+     recipientId:'ally-2',
+     disposition:'current_actor_loadout_not_authenticated',
+     rationale:'Historical cohort rates are sensitivity alternatives only; the exact current actor/loadout is not authenticated.',
+     evidenceRefs:['data/unit_frostfire_profiles.json','tests/frostfire-profile-current-loadout-gate-r549.cjs']
+    }]
+   }},
+  actorId:'paladin-1',legalActions:candidates,
+  scoreScenario({legalActions}){return {rankedActions:legalActions.map((action,index)=>({action,decisionScore:1-index}))};}
+ });
+ assert.equal(JSON.stringify(candidates),before);
+ assert.equal(ranking.status,'conditional_live_analysis');
+ assert.equal(ranking.candidateSetUnchangedAcrossWorlds,true);
+ assert.equal(ranking.worldCount,11);
+ assert.equal(ranking.hypothesisSet.scenarioCoverage.complete,true);
+ assert.equal(ranking.hypothesisSet.mechanicCoverage.complete,false);
+ assert.equal(ranking.hypothesisSet.mechanicCoverage.rankingScope,'enumerated_mechanics_only_unmodeled_states_remain');
+ assert.equal(ranking.hypothesisSet.mechanicCoverage.unmodeledMechanics.length,1);
+ assert.equal(ranking.hypothesisSet.mechanicCoverage.unmodeledMechanics[0].disposition,'current_actor_loadout_not_authenticated');
+ assert.equal(ranking.recommendation.status,'conditional_candidate_with_unmodeled_mechanics');
+ assert.equal(ranking.recommendation.candidateHandle,'candidate:0');
+ assert.equal(ranking.recommendation.mechanicCoverageComplete,false);
+ assert.equal(ranking.recommendation.modeledWorldCount,11);
+ assert.equal(Number.isFinite(ranking.recommendation.conditionalModeledScore),true);
+ assert.equal(Object.hasOwn(ranking.recommendation,'worstCaseScore'),false);
+ assert.equal(ranking.rankedCandidates.every(row=>row.worstCaseScore===null),true);
+ assert.equal(ranking.recommendation.liveSubmissionAuthorized,false);
+ assert.equal(ranking.liveSubmissionAuthorized,false);
+ for(const world of worlds.scenarios){
+  const targetState=world.initialState.find(unit=>unit.id==='ally-2');
+  const unit=effects.makeCombatant({id:'ally-2',side:'ally',maxHP:10000,hp:10000,shield:0,resource:0,resourceMax:100,tokens:40,tokensMax:40});
+  if(Object.hasOwn(targetState,'frostfireEffects')) unit.frostfireEffects=structuredClone(targetState.frostfireEffects);
+  const first=effects.tickStartOfOwnerTurn(unit).find(event=>event.tag==='frostfire_tick');
+  if(!world.hypothesisTrace.length){assert.equal(first,undefined);continue;}
+  const rateText=world.hypothesisTrace[0].optionId.replace('historical-candidate-rate-','').replace('p','.');
+  const total=Math.floor(damageInput*Number(rateText));
+  assert.ok(first);
+  assert.equal(first.dealt,Math.round(total/2));
+  assert.equal(unit.frostfireEffects[0].remainingDamage,total-first.dealt);
+  effects.advanceOwnerTurn(unit);
+  const second=effects.tickStartOfOwnerTurn(unit).find(event=>event.tag==='frostfire_tick');
+  assert.ok(second);
+  assert.equal(second.dealt,total-first.dealt);
+  assert.equal(unit.frostfireEffects.length,0);
+ }
+ console.log('R267 Frostfire sensitivity passed: 10 historical rates remain unweighted alternatives; current loadout is not promoted; candidate set is unchanged.');
+}
+
 console.log('R267 hypothesis scenario contract passed');
 
 
