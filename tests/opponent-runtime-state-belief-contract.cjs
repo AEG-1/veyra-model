@@ -457,7 +457,8 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const corruptedPrivateDimensionBelief = structuredClone(belief);
   corruptedPrivateDimensionBelief.opponents[0].unobservedPrivateDimensions[0].value = 999;
   assert.throws(() => projectOpponentRuntimeStateFeatures(corruptedPrivateDimensionBelief),
-    /unobserved private dimensions must retain unique allowlisted null\\/unknown source-contract rows/,
+    error => error instanceof TypeError
+      && error.message === 'unobserved private dimensions must retain unique allowlisted null/unknown source-contract rows',
     'caller-provided private-domain values must not be promoted through the feature projector');
   assert.equal(features.wprReady, false);
   assert.equal(features.decisionPointReady, false);
