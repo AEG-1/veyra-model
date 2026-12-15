@@ -959,8 +959,6 @@ assert.throws(() => LiveHypothesis.buildLiveHypothesisSet({
   }
 }
 
-  }
-}
 
 // Descriptor validation must happen on the original roster, not after
 // structuredClone has erased custom recipient/provenance prototypes. These
