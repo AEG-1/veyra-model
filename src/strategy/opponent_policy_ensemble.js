@@ -2475,9 +2475,14 @@ function runOpponentPolicyEnsemble({
         ? cellComputations * 1000 / elapsedMs : null,
       candidateOutcomesPerSecond: elapsedMs > 0 ? totalCandidateOutcomes * 1000 / elapsedMs: null
     },
-    cellResultCache: {
+
+    resources: runtimeDelta(runtimeBefore,
+    runtimeAfter)
+  };
+  if (enableCellResultCache) {
+    performance.cellResultCache = {
       schema: CELL_RESULT_CACHE_SCHEMA,
-      enabled: enableCellResultCache,
+      enabled: true,
       hits: cellCacheHits,
       misses: cellCacheMisses,
       stored: cellCacheStores,
@@ -2485,14 +2490,12 @@ function runOpponentPolicyEnsemble({
       evictions: cellCacheEvictions,
       entryCount: CELL_RESULT_CACHE.size,
       estimatedBytes: CELL_RESULT_CACHE_BYTES,
-      maxEntries: enableCellResultCache ? cellResultCacheMaxEntries : null,
-      maxBytes: enableCellResultCache ? cellResultCacheMaxBytes : null,
+      maxEntries: cellResultCacheMaxEntries,
+      maxBytes: cellResultCacheMaxBytes,
       hitRate: cellCacheHits + cellCacheMisses > 0
         ? cellCacheHits / (cellCacheHits + cellCacheMisses) : null
-    },
-    resources: runtimeDelta(runtimeBefore,
-    runtimeAfter)
-  };
+    };
+  }
   return {
     evaluation: {
       schema: EVALUATION_SCHEMA,
