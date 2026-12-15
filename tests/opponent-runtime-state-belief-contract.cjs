@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { extractLiveCombatStatObservationsResearch246 } =
   require('../runtime/adapters/live_combat_stat_observation.js');
+const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   BELIEF_SCHEMA,
@@ -43,7 +44,25 @@ function payload({ changed = false } = {}) {
     hp: 90, hp_max: 100, shield: 0, tokens: 5, tokens_max: 40,
     role: 'Ranger', advanced_resource: 7, advanced_resource_max: 100, advanced_resource_name: 'Focus', effects: [] };
   return {
-    ok: true, season_match: { id: 7001 }, match: { turn_no: 7, ended: false }, last_log_id: 5,
+    ok: true,
+    season_match: { id: 7001 },
+    match: { turn_no: 7, ended: false },
+    me: {
+      user_id: 'controlled-user',
+      in_match: true,
+      alive: true,
+      skills: [
+        { id: 'live-skill-1', name: 'Slash', target: 'enemy', cost: 0,
+          resource_cost: 0, requires_full_resource: false, advanced_skill_id: 0 },
+        { id: 'adv:live-skill-2', name: 'Arcane Burst', target: 'enemy', cost: 3,
+          resource_cost: 12, requires_full_resource: true, advanced_skill_id: 22 }
+      ],
+      tokens: 0,
+      advanced_resource: 20,
+      advanced_resource_max: 100
+    },
+    turn: { user_id: 'controlled-user', side: 'ally', key: 'ally-key-1' },
+    last_log_id: 5,
     new_logs: [
       log(4, { ...ally, side: 'ally' }, { ...enemy1, side: 'enemy' }, {
         attack_core_effective: 130, equipment_attack: 30, pet_attack_contribution: 15, pet_attack_raw_total: 20,
@@ -124,17 +143,20 @@ function makeActorSkillInventory() {
 
 function makeBelief(source, options = {}) {
   const batch = extractLiveCombatStatObservationsResearch246(source, { sinceLogId: 3 });
+  const r244NormalizedState = GameClientState.normalizeGameClientBattleState(source, {
+    myBattleSide: 'ally',
+    pageUserId: 'controlled-user'
+  });
+  const r244ViewerBinding = GameClientState.readNormalizedR244CurrentViewerBinding(r244NormalizedState);
+  assert.ok(r244ViewerBinding,
+    'fixture must use the actual normalizer-issued same-response current-viewer capability');
   return buildOpponentRuntimeStateBelief({
     matchId: 7001,
     decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
     decisionPointIdentity: makeDecisionPointIdentity(),
     currentViewerBinding: {
-      unitKey: 'ally-key-1',
-      actorId: 'game-client:ally:1',
-      side: 'ally',
-      currentViewerTurnVerified: true,
-      source: 'r244_same_response_turn_binding',
-      skillInventoryObservation: makeActorSkillInventory()
+      ...r244ViewerBinding,
+      r244NormalizedState
     },
     observationBatch: batch,
     providerSourceSha256: providerRow.sha256,
