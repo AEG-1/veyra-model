@@ -1051,6 +1051,91 @@ async function main() {
     assert.equal(result.recipients[1].recipientId, 'proxy-batch-ally-1');
   }
 
+
+  // Direct Runic Momentum, Runebound Slash and the Eclipse Sever co-grant
+  // must consume only the descriptor snapshot after capture. A Proxy whose
+  // descriptor trap returns normal data descriptors must not reach its [[Get]]
+  // trap for combat identity, aggregate shield or any typed source ledger.
+  {
+    const protectedReads = new Set([
+      'id', 'side', 'alive', 'hp', 'maxHP', 'class', 'advancedClassName',
+      'advanced_class_name', 'role', 'shield', 'manaShieldTurns',
+      'reviveShieldAmount', 'reviveShieldTurns',
+      'oathShieldLayer', 'manaShieldLayer', 'divineBarrierLayer',
+      'runicMomentumLayer', 'runeboundSlashLayer', 'radiantGuardShieldLayer',
+      'sacredOathShieldLayer', 'radiantGuardSacredOathBundle', 'coGrantShieldBundle'
+    ]);
+    const cases = [
+      {
+        label: 'Runic Momentum',
+        run(proxy, id) {
+          return api.effects.applyRunicMomentumShield(proxy, 100, {
+            applierId: id, fullRunicEnergyConsumed: true, connectedHit: true
+          });
+        },
+        expected: 30,
+        check(owner) {
+          assert.equal(owner.runicMomentumLayer.remaining, 30);
+        }
+      },
+      {
+        label: 'Runebound Slash',
+        run(proxy, id) {
+          return api.effects.applyRuneboundSlashShield(proxy, 100, {
+            applierId: id, connectedHit: true
+          });
+        },
+        expected: 25,
+        check(owner) {
+          assert.equal(owner.runeboundSlashLayer.remaining, 25);
+        }
+      },
+      {
+        label: 'Eclipse Sever co-grant',
+        run(proxy, id) {
+          return api.effects.applyRunicSkillShieldCoGrantBundle(proxy, 100, {
+            skillName: 'Eclipse Sever',
+            applierId: id,
+            fullRunicEnergyConsumed: true,
+            connectedHit: true
+          });
+        },
+        expected: 60,
+        check(owner) {
+          assert.equal(owner.coGrantShieldBundle.remaining, 60);
+          assert.equal(owner.coGrantShieldBundle.componentAllocation, 'unresolved');
+        }
+      }
+    ];
+    for (const row of cases) {
+      const owner = makeCombatant('shield-proxy-' + row.label, {
+        className: 'Magic Knight', hp: 100, maxHP: 100, shield: 0
+      });
+      let getTrapExecutions = 0;
+      const proxy = new Proxy(owner, {
+        get(target, property, receiver) {
+          if (protectedReads.has(property)) {
+            getTrapExecutions += 1;
+            throw new Error('unexpected direct shield grant Proxy get trap: ' + String(property));
+          }
+          return Reflect.get(target, property, receiver);
+        },
+        getOwnPropertyDescriptor(target, property) {
+          return Reflect.getOwnPropertyDescriptor(target, property);
+        },
+        set(target, property, value) {
+          return Reflect.set(target, property, value);
+        }
+      });
+      const result = row.run(proxy, owner.id);
+      assert.equal(result.shieldAdded, row.expected, row.label + ' must retain its positive shield formula');
+      assert.equal(owner.shield, row.expected, row.label + ' must write only after the descriptor snapshot passes');
+      row.check(owner);
+      assert.equal(getTrapExecutions, 0,
+        row.label + ' must not execute an ordinary Proxy [[Get]] for snapshot-backed fields');
+    }
+  }
+
   console.log('Shield and damage formula support contract passed: 11 raw-only paths, generic/source-owned ledger, deterministic absorption, overlap fail-closed, and strict damage/Aegis shield-bypass flags verified');
 }
 
