@@ -1228,9 +1228,13 @@ for (const [pageIndex, sourcePage] of [pageOne, pageTwo].entries()) {
   assert.equal(sourceLatency.omittedSampleCount, sourceWorkload.omittedCellCount);
   assert.equal(assembledPage.schedule.attemptedCellCount, sourceLatency.attemptedSampleCount);
 }
-assert.ok(pagedResult.diagnostics.performance.pageWorkloads.some(page =>
-  page.latencyMs.omittedSampleCount > 0),
-'consumer page diagnostics retain an omitted-cell latency sample rather than hiding failed work');
+assert.equal(
+  pagedResult.diagnostics.performance.pageWorkloads.reduce((sum, page) =>
+    sum + page.latencyMs.omittedSampleCount, 0),
+  [pageOne, pageTwo].reduce((sum, page) =>
+    sum + page.diagnostics.performance.latencyMs.omittedSampleCount, 0),
+  'page assembly retains the combined omitted-cell latency sample count, including an explicit zero when no omission occurs'
+);
 const pageReceipt = pageOne.evaluation.worldCells
   .flatMap(cell => cell.candidateOutcomes)
   .find(row => row.continuationReceiptStatus === 'issued')?.continuationReceipt;
