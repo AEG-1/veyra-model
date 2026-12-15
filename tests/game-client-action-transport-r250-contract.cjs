@@ -5428,6 +5428,155 @@ async function main() {
       'the test proves abstention even when an independently legal sibling action is scoreable');
     assert.equal(mixedDecision.selectionBlockers.length, 5);
     assert.equal(unresolvedHealResolverCalls, 0);
+
+    // Evidence alone can be missing even when the numeric multiplier,
+    // completeness flag and pre-Poison stage are present. The Native catalog
+    // must retain the complete legal Heal recipient set, identify only this
+    // missing source-evidence input, preserve Slash legality, and abstain
+    // before any Heal resolution or submit. These values are synthetic test
+    // operands; they are not source observations or a R509 evidence receipt.
+    const evidenceOnlyRoster = bridge.roster.map(unit => ({ ...unit }));
+    const evidenceOnlyActor = evidenceOnlyRoster.find(unit =>
+      String(unit.id) === String(bridge.actorId));
+    assert.ok(evidenceOnlyActor);
+    Object.assign(evidenceOnlyActor, {
+      healMultiplier: 1.25,
+      healMultiplierComplete: true,
+      healMultiplierStage: 'pre_poison',
+      healMultiplierEvidence: '   '
+    });
+    const evidenceOnlyContext = {
+      ...bridge.context,
+      mode: 'team',
+      gameClientState: payload,
+      gameClientBattleSide: 'ally',
+      gameClientActorBattleKey: bridge.actorBattleKey,
+      gameClientActorId: bridge.actorId,
+      gameClientActorUserId: 'u-1',
+      gameClientPageUserId: 'u-1',
+      gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+      gameClientIsSoloBattle: false,
+      rootConstruction: root,
+      currentViewerSkillDescriptorBinding: descriptorBinding
+    };
+    const evidenceOnlyActions = legalProvider(
+      evidenceOnlyRoster, bridge.actorId, evidenceOnlyContext
+    );
+    const evidenceOnlyHeal = evidenceOnlyActions.filter(action => action.skill?.name === 'Heal');
+    const evidenceOnlySlash = evidenceOnlyActions.filter(action => action.skill?.name === 'Slash');
+    assert.equal(evidenceOnlyHeal.length, 5,
+      'missing Heal source evidence must not erase the exhaustive living-ally recipient set');
+    assert.ok(evidenceOnlyHeal.every(action =>
+      action.outcomeStatus === 'unresolved'
+        && action.outcomeReasonCode === 'heal_multiplier_incomplete'
+        && !Object.hasOwn(action, 'healMultiplier')
+        && JSON.stringify(action.outcomeUnresolvedInputs) === JSON.stringify(['healMultiplierSourceEvidence'])
+    ), 'source evidence alone must be the sole unresolved Heal outcome input');
+    assert.equal(evidenceOnlySlash.length, 5,
+      'an evidence-only Heal outcome gap must preserve all independently legal Slash candidates');
+    const evidenceOnlyDisposition = evidenceOnlyActions._nativeDecisionMetadata
+      .skillDispositionReport.find(row => row.skillName === 'Heal');
+    assert.equal(evidenceOnlyDisposition.status, 'legal_candidates_outcome_unresolved');
+    assert.equal(evidenceOnlyDisposition.legalActionCount, 5);
+    assert.equal(evidenceOnlyDisposition.targetCandidateCount, 5);
+    assert.deepEqual(evidenceOnlyDisposition.outcomeUnresolvedInputs, ['healMultiplierSourceEvidence']);
+    assert.deepEqual(evidenceOnlyDisposition.envelopeRejections, []);
+
+    const evidenceOnlyStrategyRoster = evidenceOnlyRoster.map(unit => ({
+      ...unit,
+      shield: Number.isFinite(unit.shield) ? unit.shield : 0,
+      resource: Number.isFinite(unit.resource) ? unit.resource : 0,
+      chaosMarks: 0,
+      attackCore: 100,
+      attackEquipment: 0,
+      petAttackContribution: 0,
+      defenseCore: 100,
+      defenseEquipment: 0,
+      petDefenseContribution: 0,
+      petDefenseRaw: 0,
+      critChance: 0,
+      retaliationCritChance: 0,
+      evadeChance: 0
+    }));
+    let evidenceOnlyResolverCalls = 0;
+    const evidenceOnlyDecision = StrategicPolicyRuntime.chooseMechanicsMove({
+      state: { combatants: evidenceOnlyStrategyRoster },
+      actorId: bridge.actorId,
+      legalActions: evidenceOnlyActions,
+      actionResolvers: {
+        Heal: () => {
+          evidenceOnlyResolverCalls += 1;
+          throw new Error('evidence-only unresolved Heal must not be simulated');
+        }
+      },
+      luckSamples: 0
+    });
+    assert.equal(evidenceOnlyDecision.selectionStatus, 'abstain_unresolved_action_outcomes');
+    assert.equal(evidenceOnlyDecision.chosenAction, null);
+    assert.equal(evidenceOnlyDecision.chosenScore, null);
+    assert.equal(evidenceOnlyDecision.rankedActions.length, evidenceOnlyActions.length);
+    assert.equal(evidenceOnlyDecision.rankedActions.filter(row =>
+      row.action.skill.name === 'Heal'
+    ).every(row => row.decisionScore === null
+      && row.decisionBasis === 'unresolved_action_outcome'), true);
+    assert.equal(evidenceOnlyDecision.rankedActions.filter(row =>
+      row.action.skill.name === 'Slash'
+    ).every(row => Number.isFinite(row.decisionScore)), true);
+    assert.equal(evidenceOnlyResolverCalls, 0);
+
+    let evidenceOnlySubmitCalls = 0;
+    const evidenceOnlyTransport = await actionTransport.runGameClientEngineTurn({
+      payload,
+      pageUserId: 'u-1',
+      myBattleSide: 'ally',
+      matchId: state.match.matchId,
+      lastLogId: state.stream.lastLogId,
+      sinceLogId: state.stream.lastLogId,
+      expectedTurnNo: state.match.turnNo,
+      engineInputProvider: ({ payload: statePayload, pageUserId, myBattleSide }) => {
+        const input = gameClientState.buildGameClientNativeEngineInput({
+          payload: statePayload, pageUserId, myBattleSide
+        });
+        const actor = input.roster.find(unit => String(unit.id) === String(input.actorId));
+        Object.assign(actor, {
+          healMultiplier: 1.25,
+          healMultiplierComplete: true,
+          healMultiplierStage: 'pre_poison',
+          healMultiplierEvidence: '   '
+        });
+        return input;
+      },
+      legalActionsProvider: (roster, actorId, context) => legalProvider(roster, actorId, {
+        ...context,
+        mode: 'team',
+        gameClientState: payload,
+        gameClientBattleSide: 'ally',
+        gameClientActorBattleKey: bridge.actorBattleKey,
+        gameClientActorId: bridge.actorId,
+        gameClientActorUserId: 'u-1',
+        gameClientPageUserId: 'u-1',
+        gameClientNativeIdToBattleKey: bridge.nativeIdToBattleKey,
+        gameClientIsSoloBattle: false,
+        rootConstruction: root,
+        currentViewerSkillDescriptorBinding: descriptorBinding
+      }),
+      chooseMove: input => StrategicPolicyRuntime.chooseMechanicsMove({
+        ...input, luckSamples: 0
+      }),
+      transport: {
+        async submit() {
+          evidenceOnlySubmitCalls += 1;
+          throw new Error('evidence-only unresolved Heal must be withheld before submit()');
+        }
+      }
+    });
+    assert.equal(evidenceOnlyTransport.legalActionCount, 10);
+    assert.equal(evidenceOnlyTransport.candidateSetCoverage?.status,
+      'complete_for_current_viewer_inventory');
+    assert.equal(evidenceOnlyTransport.selectionStatus, 'abstain_unresolved_action_outcomes');
+    assert.equal(evidenceOnlyTransport.chosenAction, null);
+    assert.equal(evidenceOnlyTransport.submission.requestSent, false);
+    assert.equal(evidenceOnlySubmitCalls, 0);
   }
 
   // Exercise the maintained one-turn runner through the complete current-viewer
