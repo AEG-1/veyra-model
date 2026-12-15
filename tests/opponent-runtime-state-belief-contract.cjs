@@ -1226,7 +1226,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   const belief = makeBelief(source);
   const projected = projectOpponentRuntimeStateFeatures(belief);
   assert.equal(projected.schema, 'veyra.opponent_runtime_state_features.v1.11.0');
-  assert.equal(belief.provider.version, '1.30.0');
+  assert.equal(belief.provider.version, '1.31.0');
   assert.equal(belief.decisionPointReady, false);
   assert.equal(projected.decisionPointReady, false);
   assert.equal(projected.wprReady, false);
@@ -1684,7 +1684,7 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
   const enemyOne = belief.opponents.find(unit => unit.ref === 'enemy:1');
   const enemyTwo = belief.opponents.find(unit => unit.ref === 'enemy:2');
   assert.ok(ally && enemyOne && enemyTwo);
-  assert.equal(belief.provider.version, '1.30.0');
+  assert.equal(belief.provider.version, '1.31.0');
   assert.equal(belief.coverage.observedSkillEventParticipantCount, 22);
   for (const actor of [ally, enemyOne, enemyTwo]) {
     assert.ok(actor.observedSkillEvents.length > 0);
