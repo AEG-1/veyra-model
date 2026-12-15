@@ -365,6 +365,13 @@
       "sha256": "8d2efb5350fd5497573d343ede35eadc2f99ec41cff7ba41eac07fc09b8e0d35"
     },
     {
+      "id": "src/strategy/candidate_continuation_feature_provider.js",
+      "oldId": "training/wpr/candidate_continuation_feature_provider.js",
+      "type": "js",
+      "bytes": 33125,
+      "sha256": "adeb61f616cd1a885b80a3a2424c48429a64400712d8b555a52947a007c1a82c"
+    },
+    {
       "id": "src/strategy/deterministic_forecast.js",
       "oldId": "src/deterministic_forecast.js",
       "type": "js",
@@ -466,8 +473,8 @@
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 110113,
-      "sha256": "5ff1c60d2a06664e7594e7fa4e57e39a85d4866b3f3bd228cde743189cefaad7"
+      "bytes": 110578,
+      "sha256": "39a1a96e3cb5ca1316ecf64c3e2358eaca5eb3b74f8b8fc7190b75bdc1063995"
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",
@@ -537,7 +544,7 @@
       "oldId": "training/pipeline/engine_selfplay_runner_research273.js",
       "type": "js",
       "bytes": 76463,
-      "sha256": "10e88baaefff0b67c85abc7db7f96e5d1b44e84126a9a00d2aacf674c1a8850c"
+      "sha256": "60af293a9b0f3828e5de8675ca71a89e86c2f469b1070865a29881d72a238739"
     },
     {
       "id": "training/pipeline/engine_simulator_root_source.js",
@@ -554,32 +561,25 @@
       "sha256": "a999e1597dcf6cecf3962c990749d62c212f263b75a32e0b06595f4a5072d3b1"
     },
     {
-      "id": "training/wpr/candidate_continuation_feature_provider.js",
-      "oldId": null,
-      "type": "js",
-      "bytes": 33177,
-      "sha256": "08911281674b5939afa5e5f2803f0fb6079fbc0ce8552cfcfb2d64568899148f"
-    },
-    {
       "id": "training/wpr/candidate_continuation_training_rows.js",
       "oldId": null,
       "type": "js",
       "bytes": 14832,
-      "sha256": "2d13e8171fc2d4ec41421124061394b9c3c30af733b5f46005d85e015be72174"
+      "sha256": "574c81ac9eaa14516e5229d75ad66e4053d25176ee505c6f41e175675346bec7"
     },
     {
       "id": "training/wpr/candidate_continuation_wpr_model.js",
       "oldId": null,
       "type": "js",
       "bytes": 81951,
-      "sha256": "d8ba5ee7ae8ea0df1ce069f6ded3e84c406959d6c836798c06d46685730f74c2"
+      "sha256": "3c028019a0f9cb1f2c8bafae7e9fe98458d1608326b6cbcd9f73403cd04b5f7d"
     },
     {
       "id": "training/wpr/engine_selfplay_wpr_population.js",
       "oldId": "training/wpr/engine_selfplay_wpr_population_r419.js",
       "type": "js",
       "bytes": 179586,
-      "sha256": "2d077d8bdce0d7365e15e8d9edbf95b2e468ffd283e7f8870904622d8305ee2c"
+      "sha256": "6cabd952d64f6e4ef25b144c48ef29f343b1aaf591d76e1755c1772a0e1967da"
     },
     {
       "id": "training/wpr/policy_win_features.js",
