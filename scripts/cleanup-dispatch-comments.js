@@ -26,9 +26,9 @@ function requireEnvironment(environment = process.env) {
   return {
     token,
     apiUrl: String(environment.GITHUB_API_URL || 'https://api.github.com').replace(/\/$/, ''),
-    keepLatest: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_LATEST, 12,
+    keepLatest: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_LATEST, 6,
       'VEYRA_COMMENT_RETENTION_KEEP_LATEST', 100),
-    keepPerAuthor: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR, 3,
+    keepPerAuthor: positiveInteger(environment.VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR, 2,
       'VEYRA_COMMENT_RETENTION_KEEP_PER_AUTHOR', 100),
     apply: environment.VEYRA_COMMENT_RETENTION === 'apply'
   };
