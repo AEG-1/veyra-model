@@ -1282,6 +1282,71 @@ for (const [field, inheritedValue] of [
   assert.equal(hasCalls, 0, `${field}: own-data ancestry checks must not invoke Proxy has traps`);
 }
 
+
+ // Native Poison/Bleed status values and source states must use the exact R244
+// descriptor snapshot. A second raw-row inspection could otherwise read a
+// changed descriptor and split the value from its knownness.
+{
+  const payload = battlePayload();
+  const enemyRow = payload.teams.enemy.players_by_num['1'];
+  const sourceValues = {
+    poisonTurns: 2,
+    poisoned: true,
+    bleedStacks: 2,
+    bleedTurns: 8
+  };
+  const laterValues = {
+    poisonTurns: 9,
+    poisoned: false,
+    bleedStacks: 1,
+    bleedTurns: 3
+  };
+  Object.assign(enemyRow, sourceValues);
+  const descriptorReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  const getterReads = Object.fromEntries(
+    Object.keys(sourceValues).map(field => [field, 0]));
+  payload.teams.enemy.players_by_num['1'] = new Proxy(enemyRow, {
+    getOwnPropertyDescriptor(target, key) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        descriptorReads[key] += 1;
+        return {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: descriptorReads[key] === 1 ? sourceValues[key] : laterValues[key]
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    },
+    get(target, key, receiver) {
+      if (Object.prototype.hasOwnProperty.call(sourceValues, key)) {
+        getterReads[key] += 1;
+        throw new Error('Native status projection must not read the raw row');
+      }
+      return Reflect.get(target, key, receiver);
+    }
+  });
+  const engineInput = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const nativeEnemy = engineInput.roster.find(unit =>
+    engineInput.nativeIdToBattleKey[unit.id] === 'enemy:1');
+  assert.deepEqual(descriptorReads,
+    { poisonTurns: 1, poisoned: 1, bleedStacks: 1, bleedTurns: 1 },
+    'R244 captures each Native Poison/Bleed status descriptor exactly once');
+  assert.deepEqual(getterReads,
+    { poisonTurns: 0, poisoned: 0, bleedStacks: 0, bleedTurns: 0 },
+    'Native status projection does not invoke raw-row getters');
+  for (const [field, value] of Object.entries(sourceValues)) {
+    assert.equal(nativeEnemy[field], value,
+      field + ' Native value comes from the first descriptor snapshot');
+    assert.equal(nativeEnemy.sourceFieldStates[field], value === true
+      ? 'boolean_true' : 'number_positive',
+    field + ' Native knownness comes from the same descriptor snapshot');
+  }
+}
+
 // Reflection failures while reading either Bleed counter are normalized
 // without inspecting the thrown value or leaving an incomplete roster.
 {
