@@ -791,6 +791,14 @@ function runTopLevelStrategicMoveScaleProbe(name, dimensions, repetitions) {
     assert.deepEqual(result.decisionPointIdentity, decisionPointIdentity,
       'the top-level chooser must retain the exact maintained root and ordered candidate identity');
     assert.equal(result.rankedActions.length, dimensions.candidateCount);
+    assert.ok(result.rankedActions.every(row => {
+      const sourceIndex = Number(row.action.actionId.slice('r558-synthetic-consumer-action-'.length));
+      return Number.isSafeInteger(sourceIndex)
+        && row.multiWorld.candidateIndex === sourceIndex
+        && row.multiWorld.candidateHandle === 'candidate:' + sourceIndex;
+    }), 'top-level report materialization must preserve each exact source-action/candidate identity after score sorting');
+    assert.equal(new Set(result.rankedActions.map(row => row.multiWorld.candidateIndex)).size,
+      dimensions.candidateCount, 'every source candidate must be materialized exactly once');
     assert.equal(result.chosenAction.actionId, legalActions[0].actionId);
     assert.equal(result.rankedActions[0].action.actionId, legalActions[0].actionId);
     assert.equal(result.multiWorldPlanner.completedCellCount, fixture.workload.cellCount);
