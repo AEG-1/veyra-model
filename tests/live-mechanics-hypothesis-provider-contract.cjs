@@ -1474,7 +1474,8 @@ for (const configure of [
   assert.deepEqual(activeRecipient.aegisProtections, activeLedgerBefore,
     'hypothesis construction must not mutate the live active ledger');
   assert.equal(activeSet.hiddenStateSet.probabilitiesAssigned, false);
-  assert.equal(activeSet.liveSubmissionAuthorized, false);
+  assert.equal(Object.hasOwn(activeSet, 'liveSubmissionAuthorized'), false,
+    'an incomplete hypothesis set never carries live-submission authority');
 }
 
 // A source-present active Aegis ledger still leaves the Engine's
