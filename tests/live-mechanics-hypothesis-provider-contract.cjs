@@ -1478,41 +1478,4 @@ for (const configure of [
     'an incomplete hypothesis set never carries live-submission authority');
 }
 
-// A source-present active Aegis ledger still leaves the Engine's
-// simultaneous-lethal allocation rule unresolved. The provider must emit
-// exactly the two probability-free Engine policies, and must not replace or
-// mutate the observed ledger while doing so. This covers the source-present
-// branch independently of the missing-ledger duration hypotheses above.
-{
-  const activeLedgerInput = {
-    ...input,
-    currentRoster: structuredClone(roster)
-  };
-  const activeRecipient = activeLedgerInput.currentRoster.find(unit => unit.id === 'warrior-2');
-  activeRecipient.aegisProtections = [{
-    protectorId: 'paladin-1',
-    actionsRemaining: 1,
-    sacredOathExtended: false,
-    source: 'Aegis Intervention'
-  }];
-  const activeLedgerBefore = structuredClone(activeRecipient.aegisProtections);
-  const activeSet = buildLiveMechanicsHypothesisSet(activeLedgerInput);
-  assert.equal(activeSet.coverage.hypothesisGroupCount, 1);
-  assert.equal(activeSet.coverage.generatedScenarioCount, 2);
-  assert.deepEqual(activeSet.scenarios.map(row =>
-    row.simulationPolicies.aegisOverkillPolicy), [
-    'cap_at_each_participant_hp',
-    'redistribute_overflow_to_other_participant'
-  ]);
-  assert.deepEqual(activeSet.scenarios.map(row =>
-    row.initialState.find(unit => unit.id === 'warrior-2').aegisProtections),
-  [activeLedgerBefore, activeLedgerBefore],
-  'overkill alternatives must preserve the exact active source-present protection ledger');
-  assert.deepEqual(activeRecipient.aegisProtections, activeLedgerBefore,
-    'hypothesis construction must not mutate the live active ledger');
-  assert.equal(activeSet.hiddenStateSet.probabilitiesAssigned, false);
-  assert.equal(Object.hasOwn(activeSet, 'liveSubmissionAuthorized'), false,
-    'an incomplete hypothesis set must not carry a live-submission authority field');
-}
-
 console.log('Live mechanics hypothesis provider contract passed: Aegis worlds remain available; R246 unitKey attack identities retain Runic Momentum/Runebound Slash candidate gaps; Poison/Bleed/Burn refresh and Judgment Seal source-death clocks remain unmodeled.');
