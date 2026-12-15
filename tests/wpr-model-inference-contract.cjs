@@ -535,7 +535,8 @@ const browserStrategicPolicy = global.__require('src/strategy/strategic_policy.j
 assert.equal(browserDecisionKernel.wprModelInference, inference);
 assert.deepEqual(Object.keys(browserReceiptVerifier).sort(), [
   'assertSimulatorCreatedContinuationReceipt',
-  'isSimulatorCreatedContinuationReceipt'
+  'isSimulatorCreatedContinuationReceipt',
+  'validateSimulatorCreatedContinuationReceipt'
 ]);
 assert.equal(Object.hasOwn(browserReceiptVerifier,
   'createCandidateContinuationReceiptIssuer'), false);
