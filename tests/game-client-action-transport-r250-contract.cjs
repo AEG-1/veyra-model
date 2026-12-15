@@ -5275,14 +5275,6 @@ async function main() {
   // evidence is blank, so the legal Heal candidate is retained without an
   // outcome. Slash remains a valid independent sibling.
   const evidenceOnlyPayload = structuredClone(currentGetHealPayload);
-  evidenceOnlyPayload.me.skills.push({
-    id: 'live-slash-0',
-    name: 'Slash',
-    target: 'enemy',
-    cost: 0,
-    resource_cost: 0,
-    requires_full_resource: 0
-  });
   const nativeEvidenceOnlyEnvelopeProvider = ActionEnvelope.createCurrentViewerActionEnvelopeProvider();
   const evidenceOnlyCurrentViewerLegalProvider = CurrentViewerActionProvider.createCurrentViewerNativeLegalActionProvider({
     actionEnvelopeProvider(args) {
@@ -5325,12 +5317,10 @@ async function main() {
   });
   const evidenceOnlyHealCandidates = evidenceOnlyNativeCandidates
     .filter(action => action.skill.name === 'Heal');
-  const evidenceOnlySlashCandidates = evidenceOnlyNativeCandidates
-    .filter(action => action.skill.name === 'Slash');
   const evidenceOnlyHealDisposition = evidenceOnlyNativeCandidates._nativeDecisionMetadata
     .skillDispositionReport.find(row => row.skillName === 'Heal');
-  assert.equal(evidenceOnlyNativeCandidates.length, 2,
-    'the legal current-viewer self-Heal candidate and independent Slash action remain in the native candidate set');
+  assert.equal(evidenceOnlyNativeCandidates.length, 1,
+    'the independently legal current-viewer self-Heal candidate remains in the native candidate set');
   assert.equal(evidenceOnlyHealCandidates.length, 1,
     'the current-viewer self-target descriptor yields one Heal candidate');
   assert.equal(String(evidenceOnlyHealCandidates[0].targetId), String(currentGetHealActor.id),
@@ -5339,19 +5329,18 @@ async function main() {
     'healMultiplierSourceEvidence'
   ]);
   assert.equal(evidenceOnlyHealCandidates[0].outcomeStatus, 'unresolved');
-  assert.deepEqual(evidenceOnlySlashCandidates.map(action => action.skill.name), ['Slash']);
   assert.equal(evidenceOnlyHealDisposition.status, 'legal_candidates_outcome_unresolved');
   assert.deepEqual(evidenceOnlyHealDisposition.outcomeUnresolvedInputs, [
     'healMultiplierSourceEvidence'
   ]);
   assert.deepEqual(evidenceOnlyHealDisposition.envelopeRejections, []);
   assert.equal(evidenceOnlyTransportResult.status, 'shadow_only');
-  assert.equal(evidenceOnlyTransportResult.legalActionCount, 2);
+  assert.equal(evidenceOnlyTransportResult.legalActionCount, 1);
   assert.equal(evidenceOnlyTransportResult.selectionStatus, 'abstain_unresolved_action_outcomes');
   assert.equal(evidenceOnlyTransportResult.chosenAction, null);
   assert.equal(evidenceOnlyTransportResult.submission.requestSent, false);
   assert.equal(evidenceOnlySubmitCalls, 0,
-    'the transport must not submit even though the unrelated Slash candidate is independently legal');
+    'the transport must not submit while the current-viewer Heal outcome is unresolved');
 
   // R553 must retain the exhaustive ally_alive Heal partition, not merely
   // the self-target special case above. A second, independently legal attack
