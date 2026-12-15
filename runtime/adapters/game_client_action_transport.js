@@ -1861,7 +1861,7 @@ async function runGameClientEngineTurn({
         'an incomplete Engine-state abstention must preserve every legal candidate without scores or a choice');
     }
     return {
-      status: 'decision_abstained',
+      status: 'shadow_only',
       matchId: matchIdentity.matchIdString,
       matchIdentity,
       turnNo: turn.turnNo,
@@ -1874,10 +1874,10 @@ async function runGameClientEngineTurn({
       selectionBlockers: decision.selectionBlockers,
       chosenAction: null,
       submission: {
-        status: 'not_attempted',
-        code: decision.selectionStatus === 'abstain_incomplete_mechanic_state'
-          ? 'STRATEGY_MECHANIC_STATE_INCOMPLETE' : 'STRATEGY_ENGINE_INPUT_INCOMPLETE',
-        requestSent: false
+        status: 'disabled',
+        code: PRODUCTION_SUBMISSION_RELEASE_LOCK.code,
+        requestSent: false,
+        releaseLock: PRODUCTION_SUBMISSION_RELEASE_LOCK
       },
       decision
     };

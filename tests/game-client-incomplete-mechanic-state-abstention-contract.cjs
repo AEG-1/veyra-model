@@ -106,14 +106,14 @@ async function main() {
     }
   });
 
-  assert.equal(result.status, 'decision_abstained');
+  assert.equal(result.status, 'shadow_only');
   assert.equal(result.selectionStatus, 'abstain_incomplete_mechanic_state');
   assert.equal(result.chosenAction, null);
   assert.equal(result.legalActionCount, 1);
   assert.equal(result.candidateSetCoverage.status, 'complete_for_current_viewer_inventory');
-  assert.equal(result.submission.status, 'not_attempted');
+  assert.equal(result.submission.status, 'disabled');
   assert.equal(result.submission.requestSent, false);
-  assert.equal(result.submission.code, 'STRATEGY_MECHANIC_STATE_INCOMPLETE');
+  assert.equal(result.submission.code, 'VEYRA_PRODUCTION_SUBMISSION_NOT_QUALIFIED');
   assert.equal(result.selectionBlockers.some(row => row.field === 'chaosMarks'), true);
   assert.equal(result.decision.chosenAction, null);
   assert.equal(result.decision.rankedActions.length, legalActions.length);
