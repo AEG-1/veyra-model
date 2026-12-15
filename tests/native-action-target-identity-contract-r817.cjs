@@ -747,6 +747,17 @@ function decisionBoundInventoryContext(fixture, skillNames) {
   );
 }
 
+// Array.isArray throws on a revoked root Proxy; normalize that failure to
+// the fixed reader-result contract error before any candidate construction.
+{
+  const revoked = Proxy.revocable({
+    complete: true, evidence: 'synthetic revoked reader', skillNames: ['Slash']
+  }, {});
+  revoked.revoke();
+  expectRuntimeInventoryReaderRejected('revoked reader result root',
+    revoked.proxy, 'STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID');
+}
+
 // Reject an over-limit ordinary array from its own length descriptor
 // before asking a Proxy to materialize the full own-key list.
 {
