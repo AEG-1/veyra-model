@@ -734,9 +734,14 @@ function validateTargetSpec(spec, skill, actor, byId, evidence) {
   }
   let normalizedAegisRecipients = null;
   if (skill.name === 'Aegis Intervention') {
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
+        'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
+    }
     const metadataData = readOwnDataTargetRecord(
       metadata, 'Aegis Intervention target metadata', 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID');
-    if (Object.keys(metadataData).sort().join('|') !== 'aegisRecipientIds') {
+    if (Object.keys(metadataData).sort().join('|') !== 'aegisRecipientIds'
+        || !Object.prototype.hasOwnProperty.call(metadataData, 'aegisRecipientIds')) {
       fail('STRATEGY_AEGIS_RECIPIENT_CANDIDATE_METADATA_MISSING',
         'Aegis Intervention target specs require metadata.aegisRecipientIds for each recipient-set alternative');
     }
