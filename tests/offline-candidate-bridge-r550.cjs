@@ -168,8 +168,8 @@ assert.throws(() => buildR550NativeTargetCoverage({
     { targetId: 'ally-cleric-2', targetIds: [], targetCount: 1 }],
   disposition: { targetCoverage: healTargetCoverage },
   rosterIds: healRosterIds
-}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INVALID',
-'Heal candidate recipients must be unique and one target per action');
+}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE',
+'Heal duplicate candidates must not masquerade as a complete unique recipient set');
 
 
 
