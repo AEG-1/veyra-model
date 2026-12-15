@@ -1257,18 +1257,38 @@ assert.ok(rootCandidates.some(action => action.actionId === consumerDecision.cho
 assert.equal(consumerDecision.rankedActions.every(row =>
   row.search.status === 'consumed_precomputed_multi_world_rollout_cells'), true);
 
-// The current R824 producer pages its world × policy inventory. A partial
-// page must not be interpreted as a complete matrix; the consumer assembler
-// retains original WeakMap-branded receipt objects while reconciling pages.
-const pageOne = Ensemble.runOpponentPolicyEnsemble({
+// R824 currently binds raw verified actions, while Strategic Move uses a
+// normalized-action digest. Keep both identities explicit and prove that each
+// independently reproduces the same caller-verified ordered action array.
+const producerDecisionPointIdentity = StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
+  plannerDecisionPointIdentity: decisionPointIdentity,
+  verifiedRootActions: rootCandidates
+});
+assert.equal(producerDecisionPointIdentity.candidateSetSha256, runner.hashJson(rootCandidates));
+assert.notEqual(producerDecisionPointIdentity.candidateSetSha256,
+  decisionPointIdentity.candidateSetSha256,
+  'the fixture exercises the distinct raw and normalized candidate digests');
+assert.deepEqual(
+  Object.keys(producerDecisionPointIdentity).sort(),
+  Object.keys(decisionPointIdentity).sort(),
+  'the digest bridge keeps the established R558 decision-point identity keys'
+);
+assert.throws(() => StrategicPolicy.buildStrategicMoveR824ProducerDecisionPointIdentity({
+  plannerDecisionPointIdentity: decisionPointIdentity,
+  verifiedRootActions: rootCandidates.slice().reverse()
+}), error => error.code === 'STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH',
+'producer-point derivation rejects reordered verified root actions');
+
+// The versioned sidecar is opt-in and outside the unchanged R558 v3 payload.
+const pageOneEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
   worlds,
   opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
   legalActionsProvider,
   verifiedRootLegalActions: rootCandidates,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  verifiedRootCandidateSetSha256: producerDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity,
+  decisionPointIdentity: producerDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'material_baseline',
   horizonPlies: 32,
@@ -1276,6 +1296,49 @@ const pageOne = Ensemble.runOpponentPolicyEnsemble({
   maxCells: 2,
   maxTotalBranches: 256
 });
+const pageOne = pageOneEnvelope.output;
+assert.equal(pageOneEnvelope.schema, Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA);
+assert.deepEqual(Object.keys(pageOne.evaluation).sort(), Object.keys(result.evaluation).sort(),
+  'the opt-in sidecar must not add keys to the public R558 v3 evaluation');
+assert.equal(Ensemble.validateCandidateSetBindingEnvelope(pageOneEnvelope, {
+  verifiedRootLegalActions: rootCandidates,
+  decisionPointIdentity: producerDecisionPointIdentity
+}).candidateCount, rootCandidates.length);
+
+// Direct envelope consumption validates the raw/normalized bridge and
+// withholds selection when the partial grid lacks state-world diversity.
+const directlyConsumedBoundPage = StrategicPolicy.chooseStrategicMove({
+  state: rootState,
+  actorId,
+  legalActions: rootCandidates,
+  luckSamples: 0,
+  multiWorldEvaluation: pageOneEnvelope
+});
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.candidateSetBindingValidation.status, 'validated');
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.candidateSetBindingValidation.envelopeCount, 1);
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.probabilitiesAssigned, false);
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.recommendation.liveSubmissionAuthorized, false);
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
+  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+
+// Tampering with a sidecar receipt or reordering the caller's candidate set
+// must fail before candidate utilities are ranked.
+const tamperedBindingEnvelope = structuredClone(pageOneEnvelope);
+tamperedBindingEnvelope.receipt.cells[0].candidateRows[0].candidateIndex = 1;
+assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(tamperedBindingEnvelope, {
+  verifiedRootLegalActions: rootCandidates,
+  decisionPointIdentity: producerDecisionPointIdentity
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+'candidate-index tampering invalidates the sidecar receipt digest');
+assert.throws(() => Ensemble.validateCandidateSetBindingEnvelope(pageOneEnvelope, {
+  verifiedRootLegalActions: rootCandidates.slice().reverse(),
+  decisionPointIdentity: producerDecisionPointIdentity
+}), error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+'a sidecar cannot be replayed against a reordered caller candidate set');
+
+// The current R824 producer pages its world × policy inventory. A partial
+// page must not be interpreted as a complete matrix; the consumer assembler
+// retains original WeakMap-branded receipt objects while reconciling pages.
 assert.equal(pageOne.evaluation.coverage.gridComplete, false);
 const pageOneSchedule = pageOne.diagnostics.performance.schedule;
 assert.deepEqual(Object.keys(pageOneSchedule).sort(), [
@@ -1309,6 +1372,7 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [incorrectBranchCharge],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [{ ...pageOneEnvelope, output: incorrectBranchCharge }]
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'planner rejects a page whose claimed branch usage does not match attempted candidate branches');
 const incorrectDeferredCount = pageWithScheduleOverrides(pageOne, {
@@ -1318,24 +1382,26 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [incorrectDeferredCount],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [{ ...pageOneEnvelope, output: incorrectDeferredCount }]
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'planner rejects a page whose deferred cells do not reconcile with scheduled cells');
 assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageOne],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [pageOneEnvelope]
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'one incomplete producer page cannot be promoted into a complete planner matrix');
 
-const pageTwo = Ensemble.runOpponentPolicyEnsemble({
+const pageTwoEnvelope = Ensemble.runOpponentPolicyEnsembleWithCandidateSetBinding({
   worlds,
   opponentPolicies: [lowestTargetPolicy, highestTargetPolicy],
   legalActionsProvider,
   verifiedRootLegalActions: rootCandidates,
-  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  verifiedRootCandidateSetSha256: producerDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
   beliefProviderIdentity,
-  decisionPointIdentity,
+  decisionPointIdentity: producerDecisionPointIdentity,
   worldInventory: { complete: false },
   continuationPolicy: 'material_baseline',
   horizonPlies: 32,
@@ -1344,6 +1410,7 @@ const pageTwo = Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 256,
   resumeCursor: pageOne.diagnostics.performance.schedule.nextCursor
 });
+const pageTwo = pageTwoEnvelope.output;
 assert.equal(pageTwo.diagnostics.performance.schedule.exhausted, true);
 assert.equal(pageTwo.diagnostics.performance.schedule.nextCursor, null);
 assert.equal(pageTwo.evaluation.coverage.gridComplete, false,
@@ -1352,6 +1419,7 @@ const pagedResult = StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [pageOneEnvelope, pageTwoEnvelope]
 });
 // Assembly validates paging, coverage and the private same-process capability.
 // Full provenance/root-action validation is deferred to the planner call; there
@@ -1363,6 +1431,9 @@ assert.equal(pagedResult.evaluation.continuationReceiptCoverage.expectedReceiptC
   4 * rootCandidates.length);
 assert.equal(pagedResult.diagnostics.performance.pageCount, 2);
 assert.equal(pagedResult.diagnostics.performance.schedule.exhausted, true);
+assert.equal(pagedResult.candidateSetBindingEnvelopes.length, 2);
+assert.equal(pagedResult.candidateSetBindingEnvelopes.every(envelope =>
+  envelope.schema === Ensemble.CANDIDATE_SET_BINDING_ENVELOPE_SCHEMA), true);
 // The consumer's paged diagnostics must preserve the producer's complete
 // attempted/completed/omitted latency distributions instead of reporting only
 // successful cells or flattening away the failure sample counts.
@@ -1407,6 +1478,11 @@ assert.equal(pagedDecision.multiWorldPlanner.inputEvaluationSchema,
   'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
 assert.equal(pagedDecision.multiWorldPlanner.completedCellCount, 4);
 assert.equal(pagedDecision.multiWorldPlanner.probabilitiesAssigned, false);
+assert.equal(pagedDecision.multiWorldPlanner.candidateSetBindingValidation.status, 'validated');
+assert.equal(pagedDecision.multiWorldPlanner.candidateSetBindingValidation.envelopeCount, 2);
+assert.equal(pagedDecision.multiWorldPlanner.candidateSetBindingValidation.worldPolicyCellCount, 4);
+assert.equal(pagedDecision.multiWorldPlanner.continuationWprDecisionInfluenceAuthorized, false);
+assert.equal(pagedDecision.multiWorldPlanner.recommendation.liveSubmissionAuthorized, false);
 
 const forgedReceiptValidator = {
   isSimulatorCreatedContinuationReceipt: () => true,
@@ -1416,6 +1492,7 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [pageOneEnvelope, pageTwoEnvelope],
   receiptIssuer: forgedReceiptValidator
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_RECEIPT_VALIDATOR_INJECTION_REJECTED',
 'page assembly cannot accept a caller-substituted receipt trust callback');
@@ -1453,12 +1530,14 @@ assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPa
   pages: [pageTwo, pageOne],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [pageTwoEnvelope, pageOneEnvelope]
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'out-of-order R824 pages cannot be assembled');
 assert.throws(() => StrategicPolicy.assembleStrategicMovePolicyWorldEvaluationPages({
   pages: [pageOne, pageOne, pageTwo],
   decisionPointIdentity,
   verifiedRootActions: rootCandidates,
+  candidateSetBindingEnvelopes: [pageOneEnvelope, pageOneEnvelope, pageTwoEnvelope]
 }), error => error.code === 'STRATEGIC_MULTI_WORLD_SCHEDULE_INVALID',
 'duplicate R824 pages cannot duplicate world-policy candidate evidence');
 
