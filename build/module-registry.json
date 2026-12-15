@@ -438,8 +438,8 @@
       "id": "src/strategy/strategic_policy.js",
       "oldId": "src/strategic_policy.js",
       "type": "js",
-      "bytes": 215901,
-      "sha256": "4ceb318783a4d34d092f74659111880b77a80e5df173833a01f0676e3d378f8f"
+      "bytes": 216469,
+      "sha256": "291a308fef6c78d49b818f83adbbd05bf8146c3be4c278a0ae2edd43d7e89adb"
     },
     {
       "id": "src/strategy/strategic_public_history_branch.js",
@@ -466,8 +466,8 @@
       "id": "src/strategy/wpr_model_inference.js",
       "oldId": null,
       "type": "js",
-      "bytes": 109547,
-      "sha256": "c0455f447a21ab0e0abb35b5806d0d44e7b314dd126df4ab3f6b68a21181c07d"
+      "bytes": 109917,
+      "sha256": "c7144826e11b67b51e7950db8b02252f75a1114156835542a82e8feb0425ac10"
     },
     {
       "id": "training/evaluation/engine_selfplay_elo.js",

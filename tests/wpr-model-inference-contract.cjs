@@ -840,6 +840,9 @@ const matrix = inference.evaluateWprConditionalWorldMatrix({
   predictions: predictionRows
 });
 assert.equal(matrix.status, 'complete_conditional_world_matrix');
+assert.equal(matrix.schema, 'veyra.wpr.conditional_world_matrix.r558.v2');
+assert.equal(matrix.stateWorldCount, 2);
+assert.equal(matrix.worldIdCount, 2);
 assert.equal(matrix.expectedCellCount, 4);
 assert.equal(matrix.completedCellCount, 4);
 assert.equal(matrix.probabilitiesAssigned, false);
@@ -868,6 +871,52 @@ assert.deepEqual(matrix.perWorld.map(row => ({
 })));
 assert.equal(matrix.liveSubmissionAuthorized, false);
 assert.ok(matrix.probabilityRange.min >= 0 && matrix.probabilityRange.max <= 1);
+
+// Distinct source IDs can be aliases of the same semantic state/knownness
+// materialization. Preserve both source-ID × policy cells and provenance rows,
+// but report one semantic state world to consumers.
+const aliasWorldId = 'world-observed-high-hp-alias';
+const aliasEvidenceRef = 'fixture://r558/' + aliasWorldId;
+const aliasWorldA = Object.freeze({
+  ...worldA,
+  worldId: aliasWorldId,
+  evidenceRef: aliasEvidenceRef,
+  evidenceSha256: digest({ evidenceRef: aliasEvidenceRef })
+});
+const aliasObservationA = Object.freeze({
+  ...observations.get(worldA.worldId),
+  worldIdentity: aliasWorldA
+});
+const aliasPredictionA = evaluatorA.evaluate(
+  aliasObservationA, makeContext(boundA.domain, opponentA, aliasWorldA)
+);
+const aliasPredictionB = evaluatorB.evaluate(
+  aliasObservationA, makeContext(boundB.domain, opponentB, aliasWorldA)
+);
+const aliasMatrix = inference.evaluateWprConditionalWorldMatrix({
+  decisionPointIdentity,
+  stateWorlds: [worldA, aliasWorldA],
+  opponentPolicies: [opponentA, opponentB],
+  predictions: [
+    predictionRows[0],
+    predictionRows[1],
+    { worldId: aliasWorldId, opponentPolicyIdentity: opponentA, prediction: aliasPredictionA },
+    { worldId: aliasWorldId, opponentPolicyIdentity: opponentB, prediction: aliasPredictionB }
+  ]
+});
+assert.equal(aliasMatrix.stateWorldCount, 1,
+  'identical state and knownness digests count as one semantic WPR world');
+assert.equal(aliasMatrix.worldIdCount, 2,
+  'distinct source IDs remain present for exact WPR prediction/provenance joins');
+assert.equal(aliasMatrix.expectedCellCount, 4);
+assert.equal(aliasMatrix.completedCellCount, 4);
+assert.equal(aliasMatrix.worldKnownness.length, 2);
+assert.equal(aliasMatrix.perWorld.length, 2);
+assert.deepEqual(aliasMatrix.worldKnownness.map(row => row.worldId),
+  [worldA.worldId, aliasWorldId]);
+assert.equal(aliasMatrix.probabilitiesAssigned, false);
+assert.equal(aliasMatrix.worldLikelihoodsAssigned, false);
+assert.equal(aliasMatrix.weightedProbability, null);
 
 // The feature payload itself must be bound to the declared state world
 // and exclusive decision point, not merely accompanied by side metadata.
@@ -1073,6 +1122,7 @@ const projectedMatrix = inference.evaluateWprBeliefProjection({
 assert.equal(projectedMatrix.expectedCellCount, 4);
 assert.equal(projectedMatrix.completedCellCount, 4);
 assert.equal(projectedMatrix.stateWorldCount, 2);
+assert.equal(projectedMatrix.worldIdCount, 2);
 assert.equal(projectedMatrix.opponentPolicyCount, 2);
 assert.equal(projectedMatrix.worldInventory.complete, true);
 assert.equal(projectedMatrix.worldInventory.generatedWorldCount, 2);

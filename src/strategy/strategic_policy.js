@@ -3268,7 +3268,7 @@ function bindStrategicStateWprEvaluation({
   const label = 'stateWprEvaluation';
   strategicExactKeys(stateWprEvaluation, [
     'schema', 'status', 'decisionPointIdentity', 'ownPolicyIdentity',
-    'simulatorIdentity', 'featureProviderIdentity', 'stateWorldCount',
+    'simulatorIdentity', 'featureProviderIdentity', 'stateWorldCount', 'worldIdCount',
     'opponentPolicyCount', 'expectedCellCount', 'completedCellCount',
     'probabilitiesAssigned', 'worldLikelihoodsAssigned', 'weightedProbability',
     'aggregation', 'probabilityRange', 'worldKnownness', 'perWorld', 'predictions',
@@ -3276,7 +3276,7 @@ function bindStrategicStateWprEvaluation({
     'beliefProviderIdentity', 'worldInventory', 'decisionEligibility',
     'simulatorTrainingBinding'
   ], label);
-  if (stateWprEvaluation.schema !== 'veyra.wpr.conditional_world_matrix.r558.v1'
+  if (stateWprEvaluation.schema !== 'veyra.wpr.conditional_world_matrix.r558.v2'
       || stateWprEvaluation.status !== 'complete_conditional_world_matrix') {
     throw new TypeError(label + ' must be a completed R558 conditional WPR world matrix');
   }
@@ -3305,6 +3305,7 @@ function bindStrategicStateWprEvaluation({
   const expectedCellCount = multiWorldResult.summary.expectedCellCount;
   if (stateWprEvaluation.worldPolicyGridComplete !== true
       || stateWprEvaluation.stateWorldCount !== multiWorldResult.summary.stateWorldCount
+      || stateWprEvaluation.worldIdCount !== multiWorldResult.summary.worldIdCount
       || stateWprEvaluation.opponentPolicyCount !== multiWorldResult.summary.opponentPolicyCount
       || stateWprEvaluation.expectedCellCount !== expectedCellCount
       || stateWprEvaluation.completedCellCount !== expectedCellCount
@@ -3373,7 +3374,7 @@ function bindStrategicStateWprEvaluation({
   const inventory = stateWprEvaluation.worldInventory;
   if (typeof inventory.status !== 'string' || !inventory.status.trim()
       || !Number.isSafeInteger(inventory.generatedWorldCount)
-      || inventory.generatedWorldCount !== stateWprEvaluation.stateWorldCount
+      || inventory.generatedWorldCount !== stateWprEvaluation.worldIdCount
       || !Number.isSafeInteger(inventory.theoreticalWorldCount)
       || inventory.theoreticalWorldCount < inventory.generatedWorldCount
       || !Number.isSafeInteger(inventory.omittedWorldCount) || inventory.omittedWorldCount < 0
@@ -3569,6 +3570,7 @@ function bindStrategicStateWprEvaluation({
     probability: null,
     probabilityRange: Object.freeze({ min: minimumProbability, max: maximumProbability }),
     stateWorldCount: stateWprEvaluation.stateWorldCount,
+    worldIdCount: stateWprEvaluation.worldIdCount,
     opponentPolicyCount: stateWprEvaluation.opponentPolicyCount,
     expectedCellCount,
     completedCellCount: seenCells.size,

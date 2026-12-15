@@ -18,7 +18,7 @@ const R558_WORLD_EVIDENCE_CLASSES = Object.freeze([
   'observed_context', 'cross_source_inference', 'historical_inference', 'simulator_assumption'
 ]);
 const WPR_DECISION_CONTEXT_SCHEMA = 'veyra.wpr.decision_time_context.r558.v1';
-const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v1';
+const WPR_CONDITIONAL_WORLD_MATRIX_SCHEMA = 'veyra.wpr.conditional_world_matrix.r558.v2';
 const R558_BELIEF_FEATURE_PROJECTION_SCHEMA = 'veyra.opponent_runtime_state_features.v1.6.0';
 const R558_BELIEF_WORLD_OBSERVATION_SCHEMA = 'veyra.opponent_runtime_state.world_observation.r558.v1';
 const MAX_WPR_WORLD_CELLS = 256;
@@ -1856,6 +1856,12 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
   const worlds = stateWorlds.map((row, index) => validateWorldIdentity(row, 'stateWorlds[' + index + ']'));
   const worldIds = worlds.map(row => row.worldId);
   if (new Set(worldIds).size !== worldIds.length) fail('stateWorlds contains duplicate worldId values');
+  // Keep source-world IDs for prediction and provenance joins, but measure
+  // semantic state diversity by the canonical state/knownness materialization.
+  const stateWorldIdentityKeys = new Set(worlds.map(world => stable({
+    worldStateSha256: world.worldStateSha256,
+    knownnessSha256: world.knownnessSha256
+  })));
   const policies = opponentPolicies.map((row, index) => validateOpponentPolicyIdentity(row, 'opponentPolicies[' + index + ']'));
   const policyKeys = policies.map(row => stable(row));
   if (new Set(policyKeys).size !== policyKeys.length) fail('opponentPolicies contains duplicate frozen identities');
@@ -1985,7 +1991,8 @@ function evaluateWprConditionalWorldMatrix({ decisionPointIdentity, stateWorlds,
     ownPolicyIdentity,
     simulatorIdentity,
     featureProviderIdentity: providerIdentity,
-    stateWorldCount: worlds.length,
+    stateWorldCount: stateWorldIdentityKeys.size,
+    worldIdCount: worlds.length,
     opponentPolicyCount: policies.length,
     expectedCellCount,
     completedCellCount: normalized.length,
