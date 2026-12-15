@@ -3,7 +3,7 @@
 
 // Deterministic-first action preview. Strategic selection is implemented in
 // strategic_policy.js; this module remains the single-action mechanics primitive.
-const { resolveAttack, requiresNonSampledProcResolution } = __require("src/core/engine.js");
+const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
@@ -161,6 +161,9 @@ function resolveDeterministicAttackPreview({
   }
   if (!isFiniteNumber(turnBonus) || turnBonus < 0) throw new RangeError('turnBonus must be a finite nonnegative number');
   if (!Array.isArray(procConfig)) throw new TypeError('procConfig must be an array');
+  // Snapshot proc headers/payloads before classification; deterministic preview
+  // must not invoke caller accessors that Engine would reject later.
+  const safeProcConfig = snapshotStatusProcConfig(procConfig);
   if (combatants != null && !Array.isArray(combatants)) throw new TypeError('combatants must be an array when supplied');
   if (Array.isArray(combatants)) {
     for (let i = 0; i < combatants.length; i += 1) validateUnit(combatants[i], `combatants[${i}]`);
@@ -188,7 +191,7 @@ function resolveDeterministicAttackPreview({
   const deterministicProcs = [];
   const engineResolutionProcs = [];
   const deferredProcs = [];
-  for (const proc of procConfig) {
+  for (const proc of safeProcConfig) {
     if (!proc || typeof proc !== 'object' || typeof proc.name !== 'string') {
       throw new TypeError('each procConfig entry requires a name');
     }
@@ -219,7 +222,7 @@ function resolveDeterministicAttackPreview({
     rng: new RandomStream(0),
     eventKey,
     modifiers,
-    procConfig: [...deterministicProcs, ...engineResolutionProcs],
+    procConfig: snapshotStatusProcConfig([...deterministicProcs, ...engineResolutionProcs]),
     combatants: graph.combatants,
     resourceTransition,
     riderOutcomes
