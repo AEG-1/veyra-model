@@ -266,7 +266,7 @@ function descriptorSnapshot(unit) {
 for (const row of [
   {
     label: 'Runic Momentum',
-    skillName: 'Spellbreaker Cut',
+    skillName: 'Power Slash',
     resource: 100,
     advancedResourceName: 'Runic Energy',
     resourceTransition: { gain: 25, max: 100, consumeAtMax: true, gainOnlyIfAlive: true }
