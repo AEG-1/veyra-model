@@ -79,6 +79,7 @@ function finalWishBurstWithAegis(target, protector, { evaded = false } = {}) {
 
 const STATUS_PROC_INVALID_FIELDS = new WeakMap();
 const STATUS_PROC_CONFIG_SNAPSHOTS = new WeakSet();
+const STATUS_PROC_RECORD_SNAPSHOTS = new WeakSet();
 const STATUS_PROC_HEADER_FIELDS = Object.freeze(['effect', 'name', 'chance', 'recipient']);
 
 // These proc families have a documented amount/formula but no observed trigger
@@ -212,6 +213,13 @@ function snapshotStatusProcConfig(procConfig) {
       error.index = index;
       throw error;
     }
+    // Deterministic preview may filter/reassemble a validated proc list before
+    // Engine resolution. Reuse the immutable record so private validation
+    // metadata (including malformed Stun/Oathshield field markers) survives.
+    if (STATUS_PROC_RECORD_SNAPSHOTS.has(proc)) {
+      snapshots.push(proc);
+      continue;
+    }
     // Read the effect discriminator through its descriptor so even selecting
     // the payload schema cannot execute caller-provided code.
     const effectDescriptor = Object.getOwnPropertyDescriptor(proc, 'effect');
@@ -317,6 +325,11 @@ function snapshotStatusProcConfig(procConfig) {
       STATUS_PROC_INVALID_FIELDS.set(snapshot, Object.freeze(invalidStunFields));
     }
 
+    // Mark the exact immutable record so downstream arrays can be assembled
+    // without losing descriptor-validation metadata.
+    Object.freeze(snapshot);
+    STATUS_PROC_RECORD_SNAPSHOTS.add(snapshot);
+
     // Validate every helper-bound value before the first HP, shield, status or
     // resource mutation. Keep the historical logical-OR and nullish defaults unchanged.
     const reject = (field, message) => {
@@ -406,7 +419,7 @@ function snapshotStatusProcConfig(procConfig) {
         reject('duration', 'Varkhoryn duration must be a positive safe integer');
       }
     }
-    snapshots.push(Object.freeze(snapshot));
+    snapshots.push(snapshot);
   }
   const result = Object.freeze(snapshots);
   STATUS_PROC_CONFIG_SNAPSHOTS.add(result);
