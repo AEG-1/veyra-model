@@ -72,7 +72,7 @@ const initialState = [
     side: 'enemy',
     className: 'Paladin',
     position: 1,
-    hp: 100000,
+    hp: 4000,
     attackCore: 1,
     defenseCore: 1000
   })
