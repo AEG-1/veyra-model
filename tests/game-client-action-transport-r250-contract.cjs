@@ -660,9 +660,9 @@ async function main() {
       'own-data thenable classification must not need to invoke its then method');
   }
 
-  // Source capture records me.skills[].id as a string. Missing or malformed
-  // identities must fail before R244 can report a complete runtime inventory;
-  // do not synthesize the string "0" as a placeholder skill identity.
+  // R244 normalization must reject a missing or malformed me.skills[].id before
+  // it can issue the immutable pre-callback inventory capability. The downstream
+  // inventory provider must not reread raw page state to recover from that failure.
   for (const [label, mutateId] of [
     ['missing', descriptor => { delete descriptor.id; }],
     ['inherited-only', descriptor => {
@@ -699,8 +699,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => error && error.code === 'GAME_CLIENT_SKILL_ID_INVALID',
-    `${label}: malformed source identity must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: raw response without a normalizer-issued pre-callback inventory capability must not be admitted`);
   }
 
   const hasSanitizedDescriptorError = (error, expectedCode, field) => {
@@ -769,8 +769,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), assertFixedInheritedError,
-    `${field}: inherited getter must not run during runtime inventory rejection`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: downstream inventory provider must reject before rereading inherited source fields`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory rejection must not evaluate inherited getters`);
   }
@@ -822,8 +822,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), assertFixedAccessorError,
-    `${field}: own accessor must fail without getter execution during runtime inventory construction`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: downstream inventory provider must reject without a pre-callback capability`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory validation must not invoke the own accessor`);
   }
@@ -870,8 +870,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
-    `${field}: inherited data must not create a complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must not reread raw state without its issued capability`);
   }
 
   for (const field of ['cost', 'resource_cost', 'requires_full_resource', 'advanced_skill_id']) {
@@ -908,8 +908,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSafeSkillFieldSourceError(error, field, false, 'inherited'),
-    `${field}: inherited getter must be rejected before runtime inventory construction`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must not reread inherited source fields without its issued capability`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory construction must not invoke inherited getters`);
   }
@@ -945,8 +945,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSafeSkillFieldSourceError(error, field, true, 'accessor'),
-    `${field}: own accessor must be rejected during runtime inventory construction`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must reject before rereading an accessor-backed source field`);
     assert.equal(getterCalls, 0,
       `${field}: runtime inventory construction must not execute own descriptor getters`);
   }
@@ -1021,8 +1021,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => error && error.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID',
-    `${field}: R422 metadata accessor must not be admitted by the runtime inventory provider`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${field}: inventory provider must not inspect raw metadata without the issued capability`);
     assert.equal(metadataGetterCalls, 0,
       `${field}: runtime inventory validation must never execute metadata accessors`);
   }
@@ -1066,8 +1066,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_NAME_INVALID', 'name'),
-    `${label}: malformed skill name must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: malformed raw state cannot create a runtime inventory without its issued capability`);
   }
 
   for (const [label, mutateTarget] of [
@@ -1102,8 +1102,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
-    `${label}: populated non-string target must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: target source cannot be reread downstream without its issued capability`);
   }
 
   // An inherited target is not a documented absence fallback. Prototype
@@ -1135,8 +1135,8 @@ async function main() {
         gameClientBattleSide: 'ally',
         gameClientPageUserId: 'u-1'
       }
-    }), error => hasSanitizedDescriptorError(error, 'GAME_CLIENT_SKILL_TARGET_INVALID', 'target'),
-    `${label}: inherited target must not be admitted as complete runtime inventory`);
+    }), error => error && error.code === 'GAME_CLIENT_SKILL_INVENTORY_SOURCE_MUTATED',
+    `${label}: inherited target must not be reread downstream without its issued capability`);
   }
 
   for (const [label, mutateTarget] of [
