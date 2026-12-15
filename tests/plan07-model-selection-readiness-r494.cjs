@@ -19,8 +19,10 @@ assert.equal(report.candidatePolicyWprPairImplemented, true);
 assert.equal(report.candidateWprBudgetAccessBound, true);
 assert.equal(report.candidateWprBudgetNormalizedForExecution, true,
   'the runner must pass only the R274 validator normalized immutable budget projection to execution');
-assert.equal(report.candidateWprBudgetPresentInGate0Lock, false,
-  'the current Gate 0 lock deliberately has no additional candidate-vs-baseline tournament budget');
+assert.equal(report.candidateWprBudgetPresentInGate0Lock, true,
+  'the Gate 0 draft source-binds the exact bounded R274 per-cell candidate-WPR budget');
+assert.equal(report.blockers.includes('CANDIDATE_WPR_ADDITIONAL_BUDGET_NOT_FROZEN'), false,
+  'the additional candidate-WPR compute budget is now frozen into the draft lock identity');
 assert.equal(report.candidateWprBudgetPath, 'budgets.candidateWpr');
 assert.equal(report.candidateWprBudgetFormulaBound, true);
 assert.equal(report.candidateWprTrainingOnlyMetricsBound, true);
@@ -71,8 +73,7 @@ assert.equal(Audit.hasTrainerOptions(
 ), false, 'duplicate trainerOptions keys are not accepted as a complete identity');
 for (const blocker of [
   'ONE_ACTION_MODEL_FIT_PER_CELL',
-  'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY',
-  'CANDIDATE_WPR_ADDITIONAL_BUDGET_NOT_FROZEN'
+  'ACTION_MODEL_IS_DIAGNOSTIC_SUBSET_ONLY'
 ]) assert.ok(report.blockers.includes(blocker), `expected blocker ${blocker}`);
 assert.equal(report.blockers.includes('NO_ACTION_MODEL_DERIVED_POLICY_WPR_PAIR'), false);
 assert.equal(report.blockers.includes('WPR_MODELS_ARE_POLICY_BOUND_NOT_INTERCHANGEABLE'), false);
