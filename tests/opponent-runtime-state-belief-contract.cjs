@@ -1851,7 +1851,7 @@ function makeHistoricalManifestLedger({
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
   assert.ok(actualHistoricalWorld);
   const actualWorldEnemy = actualHistoricalWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1');
-  assert.equal(actualWorldEnemy.historicalManifestLoadoutEvidence.currentRosterComparison.fields.attackCoreBase.status,
+  assert.equal(actualWorldEnemy.selectedAlternative.historicalLoadoutCurrentRosterComparison.fields.attackCoreBase.status,
     'numeric_values_differ');
 
   const equalCurrentState = payload();
@@ -1869,7 +1869,7 @@ function makeHistoricalManifestLedger({
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
   assert.ok(equalCurrentWorld);
   const equalCurrentWorldEnemy = equalCurrentWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1');
-  assert.equal(equalCurrentWorldEnemy.historicalManifestLoadoutEvidence.currentRosterComparison
+  assert.equal(equalCurrentWorldEnemy.selectedAlternative.historicalLoadoutCurrentRosterComparison
     .fields.attackCoreBase.status, 'numeric_values_equal');
   assert.notEqual(equalCurrentWorld.worldStateSha256, actualHistoricalWorld.worldStateSha256);
   assert.equal(equalCurrentWorld.knownnessSha256, actualHistoricalWorld.knownnessSha256,
