@@ -1924,6 +1924,12 @@ function makeHistoricalManifestLedger({
   assert.equal(latentBuildState.matchId, '7001');
   assert.equal(latentBuildState.status, 'current_private_build_unobserved_with_historical_context');
   assert.match(latentBuildState.revision, /^[0-9a-f]{64}$/);
+  assert.match(latentBuildState.currentObservedStatRevision, /^[0-9a-f]{64}$/);
+  assert.equal(latentBuildState.currentObservedStatRevisionMeaning,
+    'digest_of_current_same_response_profile_channels_and_direct_combat_stat_observations_not_a_loadout_revision');
+  assert.deepEqual(latentBuildState.currentLoadoutRevision, {
+    value: null, knownness: 'not_exposed_in_current_source_contract'
+  });
   assert.ok(latentBuildState.currentDimensions.every(row => row.value === null
     && row.knownness === 'not_exposed_in_current_source_contract'
     && row.evidenceClass === 'unknown'
@@ -1946,6 +1952,10 @@ function makeHistoricalManifestLedger({
     'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction');
   assert.equal(buildHypothesis.probability, null);
   assert.equal(buildHypothesis.probabilityStatus, 'uncalibrated_not_assigned');
+  assert.equal(buildHypothesis.currentObservedStatRevision,
+    latentBuildState.currentObservedStatRevision);
+  assert.equal(buildHypothesis.currentObservedStatRevisionMeaning,
+    latentBuildState.currentObservedStatRevisionMeaning);
   const historicalBaseStats = buildHypothesis.dimensions.find(row => row.path === 'character.baseStats');
   const historicalEquipment = buildHypothesis.dimensions.find(row => row.path === 'equipment.combatContribution');
   const historicalPet = buildHypothesis.dimensions.find(row => row.path === 'pet.combatContribution');
@@ -1972,6 +1982,23 @@ function makeHistoricalManifestLedger({
   assert.equal(baselineEnemy.latentBuildState.hypotheses.length, 0,
     'no historical hypothesis may be fabricated when no permitted historical evidence is supplied');
 
+  const changedCurrentSource = payload();
+  changedCurrentSource.teams.enemy.players_by_num['1'].attack_core_effective = 155;
+  const changedCurrentBelief = makeBelief(changedCurrentSource, {
+    historicalManifestLoadoutLedger: ledger
+  });
+  const changedCurrentEnemy = changedCurrentBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.notEqual(changedCurrentEnemy.latentBuildState.currentObservedStatRevision,
+    latentBuildState.currentObservedStatRevision,
+    'a changed same-response actor stat snapshot must invalidate the prior latent-build state revision');
+  assert.notEqual(changedCurrentEnemy.latentBuildState.revision, latentBuildState.revision);
+  assert.notEqual(changedCurrentEnemy.latentBuildState.hypotheses[0].revision,
+    buildHypothesis.revision,
+    'historical context comparison must be rebound to the changed current actor-stat snapshot');
+  assert.deepEqual(changedCurrentEnemy.latentBuildState.currentLoadoutRevision, {
+    value: null, knownness: 'not_exposed_in_current_source_contract'
+  }, 'the response digest must not be mislabeled as a true equipment/loadout revision');
+
   const historicalWorld = belief.worlds.find(world =>
     world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
       && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
@@ -1986,6 +2013,10 @@ function makeHistoricalManifestLedger({
   assert.equal(worldEnemy.selectedAlternative.latentBuildHypothesis.id, buildHypothesis.id);
   const worldKnownness = historicalWorld.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1');
   assert.equal(worldKnownness.latentBuildState.revision, latentBuildState.revision);
+  assert.equal(worldKnownness.latentBuildState.currentObservedStatRevision,
+    latentBuildState.currentObservedStatRevision);
+  assert.equal(worldKnownness.latentBuildState.currentLoadoutRevisionKnownness,
+    'not_exposed_in_current_source_contract');
   assert.equal(worldKnownness.latentBuildState.hypotheses[0].dimensions
     .find(row => row.path === 'pet.combatContribution').fields.petAttackBase,
   'historical_numeric_zero');

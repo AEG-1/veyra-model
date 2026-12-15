@@ -2685,7 +2685,7 @@ function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection)
 }
 
 
-function makeHistoricalManifestBuildHypothesis(unitRef, evidence) {
+function makeHistoricalManifestBuildHypothesis(unitRef, evidence, currentObservedStatRevision) {
   if (!isRecord(evidence)
       || evidence.evidenceClass !== 'simulator_assumption'
       || evidence.sourceAuthentication !== 'caller_supplied_r439_capture_ledger_unverified'
@@ -2696,6 +2696,8 @@ function makeHistoricalManifestBuildHypothesis(unitRef, evidence) {
       || typeof evidence.revision !== 'string'
       || !/^[0-9a-f]{64}$/.test(evidence.revision)
       || typeof evidence.evidenceRef !== 'string'
+      || typeof currentObservedStatRevision !== 'string'
+      || !/^[0-9a-f]{64}$/.test(currentObservedStatRevision)
       || !isRecord(evidence.fields)) return null;
 
   const dimensionGroups = [];
@@ -2772,14 +2774,18 @@ function makeHistoricalManifestBuildHypothesis(unitRef, evidence) {
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned',
     evidenceRef: evidence.evidenceRef,
-    sourceRevision: evidence.revision
+    sourceRevision: evidence.revision,
+    currentObservedStatRevision,
+    currentObservedStatRevisionMeaning:
+      'digest_of_current_same_response_profile_channels_and_direct_combat_stat_observations_not_a_loadout_revision'
   };
   hypothesis.revision = sha256(hypothesis);
   return hypothesis;
 }
 
 function makeOpponentLatentBuildState({
-  unitRef, matchId, turnNo, lastLogId, unobservedPrivateDimensions, historicalEvidence
+  unitRef, matchId, turnNo, lastLogId, unobservedPrivateDimensions,
+  historicalEvidence, currentObservedStatRevision
 }) {
   const currentDimensions = unobservedPrivateDimensions.map(row => ({
     path: row.path,
@@ -2790,12 +2796,24 @@ function makeOpponentLatentBuildState({
     sourcePath: null,
     decisionEligible: false
   }));
-  const historicalHypothesis = makeHistoricalManifestBuildHypothesis(unitRef, historicalEvidence);
+  if (typeof currentObservedStatRevision !== 'string'
+      || !/^[0-9a-f]{64}$/.test(currentObservedStatRevision)) {
+    throw new TypeError('currentObservedStatRevision must bind the exact same-response actor stat snapshot');
+  }
+  const historicalHypothesis = makeHistoricalManifestBuildHypothesis(
+    unitRef, historicalEvidence, currentObservedStatRevision);
   const state = {
     schema: LATENT_BUILD_STATE_SCHEMA,
     actorRef: unitRef,
     matchId: String(matchId),
     responseCursor: { turnNo, lastLogId },
+    currentObservedStatRevision,
+    currentObservedStatRevisionMeaning:
+      'digest_of_current_same_response_profile_channels_and_direct_combat_stat_observations_not_a_loadout_revision',
+    currentLoadoutRevision: {
+      value: null,
+      knownness: 'not_exposed_in_current_source_contract'
+    },
     status: historicalHypothesis
       ? 'current_private_build_unobserved_with_historical_context'
       : 'current_private_build_unobserved',
@@ -3821,6 +3839,14 @@ function buildActorRuntimeState({
       knownness: 'not_exposed_in_current_source_contract',
       evidenceClass: 'unknown'
     }));
+  const currentObservedStatRevision = sha256({
+    schema: 'veyra.opponent_current_stat_evidence.r246.v1',
+    actorRef: identity.ref,
+    matchId: String(matchId),
+    responseCursor: { turnNo: observationBatch.turnNo, lastLogId: batchCursor.lastLogId },
+    currentProfileChannels: stableValue(currentPrivateProfile.channels),
+    directCombatStatObservations: stableValue(directCombatStatObservations)
+  });
   const latentBuildState = actorRole === 'opponent'
     ? makeOpponentLatentBuildState({
       unitRef: identity.ref,
@@ -3828,7 +3854,8 @@ function buildActorRuntimeState({
       turnNo: observationBatch.turnNo,
       lastLogId: batchCursor.lastLogId,
       unobservedPrivateDimensions,
-      historicalEvidence: historicalManifestLoadoutEvidenceWithComparison
+      historicalEvidence: historicalManifestLoadoutEvidenceWithComparison,
+      currentObservedStatRevision
     })
     : null;
   const profileEvidenceRevision = sha256({
@@ -4117,6 +4144,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
               schema: opponent.latentBuildState.schema,
               status: opponent.latentBuildState.status,
               revision: opponent.latentBuildState.revision,
+              currentObservedStatRevision: opponent.latentBuildState.currentObservedStatRevision,
+              currentLoadoutRevisionKnownness: opponent.latentBuildState.currentLoadoutRevision.knownness,
               currentDimensions: privateDimensionKnownness(opponent.latentBuildState.currentDimensions),
               hypotheses: opponent.latentBuildState.hypotheses.map(hypothesis => ({
                 id: hypothesis.id,
