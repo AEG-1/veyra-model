@@ -1,7 +1,7 @@
 'use strict';
 const R173 = __require('src/strategy/strategic_counterfactual_runner.js');
-const StrategicPolicy = __require('src/strategy/strategic_policy.js');
-const continuationReceiptIssuer = StrategicPolicy.createCandidateContinuationReceiptIssuer();
+const ContinuationReceiptCapability = __require('src/strategy/candidate_continuation_receipt_capability.js');
+const continuationReceiptIssuer = ContinuationReceiptCapability.createCandidateContinuationReceiptIssuer();
 const TerminalState = __require('src/core/terminal_state.js');
 const StrategicObservation = __require('src/strategy/strategic_observation.js');
 const EngineSimulatorIdentity = __require('src/strategy/engine_simulator_identity.js');
@@ -1707,7 +1707,7 @@ function createCandidateContinuationReceipt({
 }
 
 function validateSimulatorCreatedContinuationReceipt(receipt, expected = {}) {
-  const issuedSha256 = StrategicPolicy.assertSimulatorCreatedContinuationReceipt(receipt);
+  const issuedSha256 = ContinuationReceiptCapability.assertSimulatorCreatedContinuationReceipt(receipt);
   const expectedFields = new Set([
     'candidateHandle',
     'rootActionSha256',
@@ -2524,6 +2524,6 @@ module.exports = Object.freeze({
   runOpponentPolicyEnsemble,
   CONTINUATION_RECEIPT_SCHEMA,
   CONTINUATION_TERMINAL_OUTCOME_SCHEMA,
-  isSimulatorCreatedContinuationReceipt: StrategicPolicy.isSimulatorCreatedContinuationReceipt,
+  isSimulatorCreatedContinuationReceipt: ContinuationReceiptCapability.isSimulatorCreatedContinuationReceipt,
   validateSimulatorCreatedContinuationReceipt
 });
