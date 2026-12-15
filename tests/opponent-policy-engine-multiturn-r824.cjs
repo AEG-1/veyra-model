@@ -394,6 +394,123 @@ const legalActionProviderIdentity = {
   version: 'v1',
   configSha256: runner.hashJson({ id: 'test-local-synthetic-legal-actions', evidence: FIXTURE_EVIDENCE })
 };
+// A paired seat swap holds fighter identities, statistics, initiative,
+// random-policy seed and the exact own root-action set constant. Only literal
+// ally/enemy labels are inverted; perspective follows the same root actor.
+// R173's combat resolution is deterministic/no-luck, so common random numbers
+// apply here to the seeded R376 st_rand continuation policy, not combat RNG.
+const seatSwapBaseScenario = makeScenario('r824-seat-swap-paired-world', 0, 0);
+const seatSwapDescriptor = makeSeededRandomTargetPolicy(82477);
+
+function createSeatSwapRun(perspectiveSide) {
+  const scenario = structuredClone(seatSwapBaseScenario);
+  if (perspectiveSide === 'enemy') {
+    for (const unit of scenario.initialState) {
+      unit.side = unit.side === 'ally' ? 'enemy' : 'ally';
+    }
+  }
+  assert.equal(
+    scenario.initialState.find(unit => String(unit.id) === actorId).side,
+    perspectiveSide,
+    'the same controlled root actor must follow the swapped perspective'
+  );
+  assert.equal(scenario.randomSeed, seatSwapBaseScenario.randomSeed,
+    'paired seat swaps must retain the same scenario seed metadata');
+
+  const policy = seatSwapDescriptor.createPolicy();
+  const policyChoices = [];
+  const opponentPolicy = (actions, context) => {
+    const input = context.actorObservableInput;
+    assert.ok(input && Array.isArray(input.candidates),
+      'R173 must pass the actor-observable response candidates to the opponent policy');
+    const selectedHandle = policy.selectAction(input);
+    const selectedCandidate = input.candidates.find(candidate =>
+      candidate.handle === selectedHandle);
+    assert.ok(selectedCandidate,
+      'the seeded R376 response must choose a candidate from this branch legal set');
+    const selectedIndex = Number(selectedHandle.slice('candidate:'.length));
+    const selectedAction = actions[selectedIndex];
+    assert.ok(selectedAction
+        && String(selectedAction.skill) === String(selectedCandidate.skill),
+      'the selected R376 handle must map to the same indexed provider action');
+    policyChoices.push({
+      ply: input.ply,
+      actorRef: input.observation.perspective.actorRef,
+      candidateTargets: actions.map(action => String(action.targetId)).sort(),
+      selectedTarget: String(selectedAction.targetId)
+    });
+    return selectedAction;
+  };
+  opponentPolicy.snapshotState = () => policy.snapshotState();
+  opponentPolicy.restoreState = snapshot => policy.restoreState(snapshot);
+
+  const result = runner.runCounterfactualActionComparison({
+    scenarios: [scenario],
+    legalActionsProvider,
+    opponentPolicy,
+    opponentPolicyId: seatSwapDescriptor.id,
+    opponentPolicyVersion: seatSwapDescriptor.version,
+    opponentPolicyConfigHash: seatSwapDescriptor.configSha256,
+    legalActionProviderId: legalActionProviderIdentity.id,
+    legalActionProviderConfigHash: legalActionProviderIdentity.configSha256,
+    continuationPolicy: 'material_baseline',
+    informationMode: 'full_information_diagnostic',
+    perspectiveSide,
+    searchPlies: 2,
+    nodeBudget: 16,
+    maxPlies: 32,
+    maxCandidates: 3,
+    maxTotalBranches: 3
+  });
+  return { result, policyChoices };
+}
+
+const allyPerspectiveSeatSwap = createSeatSwapRun('ally');
+const enemyPerspectiveSeatSwap = createSeatSwapRun('enemy');
+assert.deepEqual(
+  allyPerspectiveSeatSwap.result.decisions[0].rootLegalActions,
+  enemyPerspectiveSeatSwap.result.decisions[0].rootLegalActions,
+  'literal side inversion must preserve the exact verified own root-action set'
+);
+assert.deepEqual(
+  allyPerspectiveSeatSwap.result.decisions[0].rootActionSet.actionKeys,
+  enemyPerspectiveSeatSwap.result.decisions[0].rootActionSet.actionKeys,
+  'paired seat swaps must preserve every root action execution key'
+);
+assert.deepEqual(
+  allyPerspectiveSeatSwap.policyChoices,
+  enemyPerspectiveSeatSwap.policyChoices,
+  'the same seeded R376 actor/ply/target decision keys must reuse the same target draws after the seat swap'
+);
+function comparableSeatSwapOutcome(result, perspectiveSide) {
+  const branchRows = new Map(result.rows.map(row => [row.actionKey, row]));
+  return result.decisions[0].rankedActions.map(row => {
+    const branch = branchRows.get(row.actionKey);
+    assert.ok(branch, 'each ranked root action must have one matching terminal branch row');
+    return {
+      actionKey: row.actionKey,
+      terminalUtility: row.terminalUtility,
+      perspectiveWinner: branch.draw === true
+        ? 'draw'
+        : branch.winnerSide === perspectiveSide ? 'self' : 'opponent',
+      draw: branch.draw,
+      outcomeKnown: branch.outcomeKnown,
+      terminalReason: branch.terminalReason,
+      actionCount: row.actionCount,
+      branchTraceComplete: row.branchTraceComplete
+    };
+  });
+}
+assert.deepEqual(
+  comparableSeatSwapOutcome(allyPerspectiveSeatSwap.result, 'ally'),
+  comparableSeatSwapOutcome(enemyPerspectiveSeatSwap.result, 'enemy'),
+  'each forced root candidate must retain the same perspective-relative multi-turn outcome under seat swap'
+);
+assert.equal(allyPerspectiveSeatSwap.result.decisions[0].perspectiveSide, 'ally');
+assert.equal(enemyPerspectiveSeatSwap.result.decisions[0].perspectiveSide, 'enemy');
+assert.equal(allyPerspectiveSeatSwap.result.decisions[0].rankedActions.length, 3);
+assert.equal(enemyPerspectiveSeatSwap.result.decisions[0].rankedActions.length, 3);
+
 const observedTargetCandidates = [
   { key: 'ally-paladin-1', hp: 75000, slot: 1, role: 'Paladin' },
   { key: 'ally-paladin-2', hp: 100, slot: 2, role: 'Paladin' }
@@ -698,6 +815,146 @@ const changedScenarioRandomSeedWorlds = worlds.map((world, index) => index === 0
   }
 }) : world);
 runCacheRevision(changedScenarioRandomSeedWorlds, 'scenario randomization seed');
+
+// R824 resumable schedule contract: a page may reserve only one full root
+// candidate set, and failed/deferred cells must remain in a verifiable cursor.
+// This exercises the maintained scheduler rather than a test-only model.
+const schedulerProviderId = 'r824-scheduler-transient-legal-actions';
+const schedulerProviderIdentity = {
+  id: schedulerProviderId,
+  version: 'v1',
+  configSha256: runner.hashJson({
+    id: schedulerProviderId,
+    behavior: 'one transient failure for first scheduled world cell'
+  })
+};
+let schedulerTransientFailurePending = true;
+const schedulerTransientProvider = (roster, currentActorId, context = {}) => {
+  if (schedulerTransientFailurePending
+      && context.scenarioId === worlds[0].scenario.scenarioId) {
+    schedulerTransientFailurePending = false;
+    const error = new Error('R824 synthetic transient scheduled-cell failure');
+    error.code = 'R824_TEST_TRANSIENT_SCHEDULE_FAILURE';
+    throw error;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const schedulerPageArgs = {
+  worlds,
+  opponentPolicies: [trackedLowestTargetPolicy, trackedHighestTargetPolicy],
+  legalActionsProvider: schedulerTransientProvider,
+  verifiedRootLegalActions: rootCandidates,
+  verifiedRootCandidateSetSha256: decisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity: schedulerProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  // One complete root-candidate set per page. The schedule still selects all
+  // four cells, so the remaining three must be represented as pending work.
+  maxTotalBranches: rootCandidates.length,
+  enableCellResultCache: false
+};
+const runSchedulerPage = (resumeCursor, revisedWorlds = worlds) =>
+  Ensemble.runOpponentPolicyEnsemble({
+    ...schedulerPageArgs,
+    worlds: revisedWorlds,
+    ...(resumeCursor ? { resumeCursor } : {})
+  });
+const firstSchedulerPage = runSchedulerPage(null);
+const firstSchedulerSchedule = firstSchedulerPage.diagnostics.performance.schedule;
+const firstSchedulerExpectedKeys = [
+  [worlds[0], trackedLowestTargetPolicy],
+  [worlds[1], trackedHighestTargetPolicy],
+  [worlds[0], trackedHighestTargetPolicy],
+  [worlds[1], trackedLowestTargetPolicy]
+].map(([world, policy]) => JSON.stringify([
+  world.worldId, policy.id, policy.version, policy.configSha256
+]));
+assert.equal(schedulerTransientFailurePending, false,
+  'the first selected cell must consume the one-shot transient provider failure');
+assert.equal(firstSchedulerPage.diagnostics.cells.length, 1);
+assert.equal(firstSchedulerPage.diagnostics.cells[0].status, 'omitted');
+assert.equal(firstSchedulerPage.diagnostics.cells[0].cellKey, firstSchedulerExpectedKeys[0]);
+assert.equal(firstSchedulerPage.diagnostics.performance.workload.omittedCellCount, 1);
+assert.equal(firstSchedulerPage.diagnostics.performance.workload.completedCellCount, 0);
+assert.equal(firstSchedulerSchedule.branchBudgetUsed, rootCandidates.length);
+assert.equal(firstSchedulerSchedule.branchBudgetDeferredCellCount, 3);
+assert.deepEqual(firstSchedulerSchedule.pendingCellKeys, firstSchedulerExpectedKeys);
+assert.ok(firstSchedulerSchedule.nextCursor,
+  'a failed plus branch-budget-deferred page must return a resume cursor');
+assert.equal(firstSchedulerSchedule.exhausted, false);
+
+// Cursor integrity and schedule identity must be checked before any resumed
+// simulation can run.
+const tamperedSchedulerCursor = {
+  ...firstSchedulerSchedule.nextCursor,
+  checkpointSha256: DIGEST('f')
+};
+assert.throws(
+  () => runSchedulerPage(tamperedSchedulerCursor),
+  error => error?.code === 'R824_SCHEDULE_CURSOR_INVALID',
+  'a cursor whose checkpoint digest no longer matches its position/pending set must be rejected'
+);
+const revisedSchedulerWorlds = worlds.map((world, index) => index === 0 ? ({
+  ...world,
+  scenario: {
+    ...world.scenario,
+    randomSeed: world.scenario.randomSeed + 1
+  }
+}) : world);
+assert.throws(
+  () => runSchedulerPage(firstSchedulerSchedule.nextCursor, revisedSchedulerWorlds),
+  error => error?.code === 'R824_SCHEDULE_CURSOR_INPUT_MISMATCH',
+  'a resume cursor must not cross into a changed source-world scenario/randomization schedule'
+);
+
+// Every subsequent page retains the same schedule identity and one-cell
+// branch cap. It retries the first failed cell before draining deferred cells.
+const resumedSchedulerCompletedKeys = [];
+const resumedSchedulerAttemptCounts = new Map([
+  [firstSchedulerPage.diagnostics.cells[0].cellKey, 1]
+]);
+let schedulerCursor = firstSchedulerSchedule.nextCursor;
+let schedulerResumePageCount = 0;
+while (schedulerCursor) {
+  assert.ok(schedulerResumePageCount < 4,
+    'four scheduled cells must drain in four bounded resume pages');
+  const page = runSchedulerPage(schedulerCursor);
+  const schedule = page.diagnostics.performance.schedule;
+  assert.equal(schedule.attemptedCellCount, 1);
+  assert.equal(schedule.branchBudgetUsed, rootCandidates.length);
+  assert.equal(schedule.retryCellCount, 4 - schedulerResumePageCount);
+  assert.equal(schedule.branchBudgetDeferredCellCount, 3 - schedulerResumePageCount);
+  assert.equal(page.diagnostics.cells.length, 1);
+  assert.equal(page.diagnostics.cells[0].status, 'complete');
+  assert.equal(page.evaluation.worldCells.length, 1);
+  const completedKey = page.diagnostics.cells[0].cellKey;
+  assert.equal(completedKey, firstSchedulerExpectedKeys[schedulerResumePageCount]);
+  assert.ok(!resumedSchedulerCompletedKeys.includes(completedKey),
+    'a completed world-policy cell must not be replayed by a later cursor page');
+  resumedSchedulerCompletedKeys.push(completedKey);
+  resumedSchedulerAttemptCounts.set(
+    completedKey,
+    (resumedSchedulerAttemptCounts.get(completedKey) || 0) + 1
+  );
+  assert.equal(schedule.pendingCellKeys.length, 3 - schedulerResumePageCount);
+  assert.equal(schedule.exhausted, schedule.nextCursor === null);
+  schedulerCursor = schedule.nextCursor;
+  schedulerResumePageCount += 1;
+}
+assert.equal(schedulerResumePageCount, 4);
+assert.deepEqual(resumedSchedulerCompletedKeys, firstSchedulerExpectedKeys);
+assert.deepEqual([...resumedSchedulerAttemptCounts.entries()], [
+  [firstSchedulerExpectedKeys[0], 2],
+  [firstSchedulerExpectedKeys[1], 1],
+  [firstSchedulerExpectedKeys[2], 1],
+  [firstSchedulerExpectedKeys[3], 1]
+], 'the failed first cell is retried once; successful cells are completed once only');
+
 
 const changedCachePolicySet = [
   Ensemble.createR376OpponentPolicyDescriptor({
@@ -1639,10 +1896,280 @@ const stressPolicies = Array.from({ length: 8 }, (_unused, index) =>
     }
   })
 );
+const fallbackRootProviderCalls = {
+  preflight: 0,
+  forcedRootSimulation: 0
+};
+const fallbackLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (context.phase === 'counterfactual_root_preflight') {
+    fallbackRootProviderCalls.preflight += 1;
+  } else if (context.phase === 'simulation' && context.ply === 0) {
+    fallbackRootProviderCalls.forcedRootSimulation += 1;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const fallbackReuseControl = Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider: fallbackLegalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 1,
+  maxTotalBranches: 10000
+});
+assert.equal(fallbackReuseControl.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, false,
+  'root action set reuse must remain disabled by default for context-sensitive providers');
+assert.equal(fallbackReuseControl.diagnostics.performance.workload.completedCellCount, 1);
+assert.equal(fallbackReuseControl.evaluation.worldCells[0].candidateOutcomes.length, 3);
+assert.equal(fallbackRootProviderCalls.preflight, 1);
+assert.equal(fallbackRootProviderCalls.forcedRootSimulation, 3,
+  'default-off control must retain one branch-local root provider validation per forced candidate');
+
+// The optimization is an explicit boolean contract, not a truthy setting.
+// Reject malformed values before any cell or branch work is scheduled.
+assert.throws(() => Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider: fallbackLegalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 1,
+  maxTotalBranches: 10000,
+  reusePrevalidatedRootActionSet: 'true'
+}), error => error instanceof TypeError
+  && error.message.includes('reusePrevalidatedRootActionSet must be a boolean'),
+'non-boolean root reuse settings must fail closed before simulation');
+
+// A caller may opt in only when the post-owner-start prepared roster is
+// identical. Make the explicit Chaos Eruption input provider return different
+// captured damage inputs for preflight and every forced branch. The resulting
+// prepared roster hashes differ, so the branch must use its original
+// branch-local legal-action provider/validator path.
+{
+  const mismatchScenario = structuredClone(scenarios[0]);
+  const mismatchRootActor = mismatchScenario.initialState.find(unit => unit.id === actorId);
+  mismatchRootActor.chaosMarks = 9;
+  mismatchRootActor.chaosRecoveryRate = 0.1;
+
+  const mismatchRootProviderCalls = {
+    preflight: 0,
+    forcedRootSimulation: 0
+  };
+  const mismatchEruptionInputs = [];
+  const mismatchLegalActionsProvider = (roster, currentActorId, context = {}) => {
+    if (context.phase === 'counterfactual_root_preflight') {
+      mismatchRootProviderCalls.preflight += 1;
+    } else if (context.phase === 'simulation' && context.ply === 0) {
+      mismatchRootProviderCalls.forcedRootSimulation += 1;
+    }
+    return legalActionsProvider(roster, currentActorId, context);
+  };
+  const mismatchChaosEruptionInputsProvider = args => {
+    const isRootPreflight = args.branchId.endsWith(':counterfactual:root-preflight');
+    const slashBase = isRootPreflight ? 1 : 2;
+    mismatchEruptionInputs.push({
+      branchId: args.branchId,
+      slashBase
+    });
+    return {
+      slashBase,
+      turnBonus: 1,
+      evasionRolls: {},
+      evidenceRef: 'fixture://r824-prepared-root-state-mismatch',
+      evidenceSha256: DIGEST('a')
+    };
+  };
+  const mismatchResult = runner.runCounterfactualActionComparison({
+    scenarios: [mismatchScenario],
+    legalActionsProvider: mismatchLegalActionsProvider,
+    opponentPolicy: actions => actions[0],
+    opponentPolicyId: 'r824-prepared-root-mismatch-policy',
+    opponentPolicyVersion: '1',
+    opponentPolicyConfigHash: DIGEST('2'),
+    legalActionProviderId: 'r824-prepared-root-mismatch-legal',
+    legalActionProviderConfigHash: DIGEST('3'),
+    continuationPolicy: 'material_baseline',
+    informationMode: 'full_information_diagnostic',
+    perspectiveSide: 'ally',
+    searchPlies: 2,
+    nodeBudget: 50,
+    maxPlies: 32,
+    maxCandidates: 3,
+    maxTotalBranches: 3,
+    chaosEruptionInputsProvider: mismatchChaosEruptionInputsProvider,
+    chaosRecoveryHealMultiplierProvider: () => ({
+      complete: true,
+      stage: 'pre_poison',
+      multiplier: 1,
+      evidenceRef: 'fixture://r824-prepared-root-state-mismatch-recovery',
+      evidenceSha256: DIGEST('b')
+    }),
+    chaosOwnerStartProviderId: 'r824-prepared-root-state-mismatch-chaos',
+    chaosOwnerStartProviderConfigHash: DIGEST('4'),
+    reusePrevalidatedRootActionSet: true
+  });
+
+  assert.equal(mismatchRootProviderCalls.preflight, 1,
+    'the changed-state fixture must perform its independent root preflight');
+  assert.equal(mismatchRootProviderCalls.forcedRootSimulation, 3,
+    'a changed post-owner-start roster must fall back to full branch-local root enumeration for every candidate');
+  assert.equal(mismatchEruptionInputs.filter(row => row.slashBase === 1).length, 1,
+    'the preflight must receive its own captured owner-start inputs');
+  assert.equal(mismatchEruptionInputs.filter(row => row.slashBase === 2).length, 3,
+    'each forced branch must independently prepare and observe its changed roster');
+  assert.equal(mismatchResult.decisions.length, 1);
+  assert.equal(mismatchResult.decisions[0].rootLegalActions.length, 3);
+  assert.equal(mismatchResult.decisions[0].rankedActions.length, 3,
+    'fallback re-enumeration must still retain every root candidate and complete branch');
+}
+
+const stressRootProviderCalls = {
+  preflight: 0,
+  forcedRootSimulation: 0
+};
+const stressLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (context.phase === 'counterfactual_root_preflight') {
+    stressRootProviderCalls.preflight += 1;
+  } else if (context.phase === 'simulation' && context.ply === 0) {
+    stressRootProviderCalls.forcedRootSimulation += 1;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+
+// A separately constructed typical 5v5 decision workload complements the
+// larger stress grid. These eight worlds span attack-equipment and
+// resource-state variation; none is selected by truncating the stress grid.
+const typicalWorldDimensions = [
+  [0, 0],
+  [50, 25],
+  [100, 50],
+  [150, 75],
+  [200, 0],
+  [250, 25],
+  [300, 50],
+  [350, 75]
+];
+const typicalWorlds = typicalWorldDimensions.map(([enemyAttackEquipment, enemyHpOffset], index) => {
+  const scenario = makeScenario(
+    'r824-typical-world-' + String(index + 1).padStart(2, '0'),
+    enemyAttackEquipment,
+    enemyHpOffset
+  );
+  return {
+    worldId: 'r824-typical-opponent-world-' + String(index + 1).padStart(2, '0'),
+    scenario,
+    evidenceClass: 'simulator_assumption',
+    evidenceRef: 'fixture://r824-typical-world-' + index,
+    evidenceSha256: DIGEST(String(index + 1))
+  };
+});
+const typicalPolicyTargetTypes = ['st_low', 'st_high', 'st_rand', 'st_low'];
+const typicalPolicies = typicalPolicyTargetTypes.map((targetType, index) =>
+  Ensemble.createR376OpponentPolicyDescriptor({
+    id: 'r824-r376-typical-policy-' + String(index + 1).padStart(2, '0'),
+    version: 'r376-synthetic-typical-fixture-v1',
+    seed: 83100 + index,
+    defaultProfile: {
+      rotationSlots: ['Judgment Bash'],
+      targetType
+    }
+  })
+);
+const typicalResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: typicalWorlds,
+  opponentPolicies: typicalPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 16,
+  maxCandidates: 3,
+  maxCells: 32,
+  maxTotalBranches: 1000,
+  enableCellResultCache: false
+});
+const typicalWorkload = typicalResult.diagnostics.performance.workload;
+const typicalPerformance = typicalResult.diagnostics.performance;
+assert.equal(typicalWorkload.stateWorldCount, 8);
+assert.equal(typicalWorkload.opponentPolicyCount, 4);
+assert.equal(typicalWorkload.expectedCellCount, 32);
+assert.equal(typicalWorkload.scheduledCellCount, 32);
+assert.equal(typicalWorkload.completedCellCount, 32);
+assert.equal(typicalWorkload.omittedCellCount, 0);
+assert.equal(typicalWorkload.candidateCount, 3);
+assert.equal(typicalWorkload.candidateOutcomeCount, 96);
+assert.equal(typicalWorkload.horizonPlies, 16);
+assert.equal(typicalWorkload.remainingUnvisitedCellCount, 0);
+assert.equal(typicalWorkload.branchBudgetDeferredCellCount, 0);
+assert.equal(typicalResult.evaluation.coverage.gridComplete, true);
+assert.equal(typicalResult.evaluation.worldCells.length, 32);
+assert.ok(typicalResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === hybridRootCandidates.length
+    && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
+), 'typical workload must preserve every verified root candidate to a terminal outcome in every world-policy cell');
+assert.equal(
+  typicalResult.evaluation.continuationReceiptCoverage.issuedReceiptCount
+    + typicalResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+  96,
+  'every completed typical candidate branch must have an issued or explicitly unavailable receipt'
+);
+assert.ok([
+  typicalPerformance.latencyMs.p50,
+  typicalPerformance.latencyMs.p95,
+  typicalPerformance.latencyMs.p99
+].every(value => Number.isFinite(value) && value >= 0));
+assert.ok(Number.isFinite(typicalPerformance.throughput.cellsPerSecond)
+  && typicalPerformance.throughput.cellsPerSecond > 0);
+assert.ok(Number.isFinite(typicalPerformance.resources.cpuUserMs)
+  && Number.isFinite(typicalPerformance.resources.cpuSystemMs)
+  && Number.isFinite(typicalPerformance.resources.rssDeltaBytes));
+process.stdout.write(
+  'R824 synthetic 5v5 typical profile (capacity evidence only): '
+  + JSON.stringify({
+    qualification: 'not_qualified_synthetic_only',
+    stateWorlds: typicalWorkload.stateWorldCount,
+    opponentPolicies: typicalWorkload.opponentPolicyCount,
+    completedCells: typicalWorkload.completedCellCount,
+    remainingUnvisitedCells: typicalWorkload.remainingUnvisitedCellCount,
+    branchBudgetDeferredCells: typicalWorkload.branchBudgetDeferredCellCount,
+    omittedCells: typicalWorkload.omittedCellCount,
+    rootCandidates: typicalWorkload.candidateCount,
+    candidateOutcomes: typicalWorkload.candidateOutcomeCount,
+    horizonPlies: typicalWorkload.horizonPlies,
+    continuationReceiptsIssued: typicalResult.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+    continuationReceiptsUnavailable: typicalResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount,
+    latencyMs: typicalPerformance.latencyMs,
+    throughput: typicalPerformance.throughput,
+    resources: typicalPerformance.resources,
+    simulatorIdentity: typicalResult.diagnostics.simulatorIdentity,
+    rolloutConfigurationSha256: typicalResult.diagnostics.rolloutConfigurationSha256,
+    worldProbabilitiesAssigned: false,
+    liveSubmissionAuthorized: false
+  }) + '\n'
+);
+
 const stressResult = Ensemble.runOpponentPolicyEnsemble({
   worlds: stressWorlds,
   opponentPolicies: stressPolicies,
-  legalActionsProvider,
+  legalActionsProvider: stressLegalActionsProvider,
   verifiedRootLegalActions: hybridRootCandidates,
   verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
@@ -1656,7 +2183,8 @@ const stressResult = Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 10000,
   enableCellResultCache: true,
   cellResultCacheMaxEntries: 256,
-  cellResultCacheMaxBytes: 67108864
+  cellResultCacheMaxBytes: 67108864,
+  reusePrevalidatedRootActionSet: true
 });
 const stressWorkload = stressResult.diagnostics.performance.workload;
 const stressPerformance = stressResult.diagnostics.performance;
@@ -1704,11 +2232,20 @@ assert.equal(stressResult.diagnostics.performance.cellResultCache.hits, 0);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.misses, 256);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.stored, 256);
 assert.equal(stressResult.diagnostics.performance.cellResultCache.entryCount, 256);
+assert.equal(stressResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, true,
+  'the benchmark must opt into reuse only for its state-only synthetic provider');
+assert.equal(stressRootProviderCalls.preflight, 256,
+  'each world-policy cell must retain one independently prepared root preflight');
+assert.equal(stressRootProviderCalls.forcedRootSimulation, 0,
+  'an exact prepared-root state must reuse its prevalidated candidate set in every forced branch');
+const reusedForcedRootProviderCalls = stressWorkload.completedCellCount * stressWorkload.candidateCount;
+assert.equal(reusedForcedRootProviderCalls, 768,
+  'the 256-cell × 3-candidate stress grid should avoid one redundant root provider/validator call per branch');
 
 const warmStressResult = Ensemble.runOpponentPolicyEnsemble({
   worlds: stressWorlds,
   opponentPolicies: stressPolicies,
-  legalActionsProvider,
+  legalActionsProvider: stressLegalActionsProvider,
   verifiedRootLegalActions: hybridRootCandidates,
   verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
   legalActionProviderIdentity,
@@ -1722,7 +2259,8 @@ const warmStressResult = Ensemble.runOpponentPolicyEnsemble({
   maxTotalBranches: 10000,
   enableCellResultCache: true,
   cellResultCacheMaxEntries: 256,
-  cellResultCacheMaxBytes: 67108864
+  cellResultCacheMaxBytes: 67108864,
+  reusePrevalidatedRootActionSet: true
 });
 const warmStressCache = warmStressResult.diagnostics.performance.cellResultCache;
 const warmStressPerformance = warmStressResult.diagnostics.performance;
@@ -1747,6 +2285,212 @@ assert.ok(Number.isFinite(warmStressPerformance.latencyMs.total)
   && warmStressPerformance.latencyMs.total >= 0);
 assert.ok(Number.isFinite(warmStressPerformance.resources.rssDeltaBytes));
 
+// Same-host default-off cold control. This deliberately runs after the
+// opt-in cold grid and warm replay, so report the order and do not treat the
+// comparison as a production SLA or a balanced benchmark suite.
+const defaultOffRootProviderCalls = {
+  preflight: 0,
+  forcedRootSimulation: 0
+};
+const defaultOffLegalActionsProvider = (roster, currentActorId, context = {}) => {
+  if (context.phase === 'counterfactual_root_preflight') {
+    defaultOffRootProviderCalls.preflight += 1;
+  } else if (context.phase === 'simulation' && context.ply === 0) {
+    defaultOffRootProviderCalls.forcedRootSimulation += 1;
+  }
+  return legalActionsProvider(roster, currentActorId, context);
+};
+const defaultOffStressResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: stressWorlds,
+  opponentPolicies: stressPolicies,
+  legalActionsProvider: defaultOffLegalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 3,
+  maxCells: 256,
+  maxTotalBranches: 10000,
+  enableCellResultCache: true,
+  cellResultCacheMaxEntries: 256,
+  cellResultCacheMaxBytes: 67108864
+});
+const defaultOffStressPerformance = defaultOffStressResult.diagnostics.performance;
+assert.equal(defaultOffStressResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet, false);
+assert.equal(defaultOffStressResult.diagnostics.performance.workload.completedCellCount, 256);
+assert.equal(defaultOffStressResult.evaluation.worldCells.length, 256);
+assert.equal(defaultOffStressResult.evaluation.continuationReceiptCoverage.issuedReceiptCount
+  + defaultOffStressResult.evaluation.continuationReceiptCoverage.unavailableReceiptCount, 768);
+assert.equal(defaultOffStressResult.diagnostics.performance.cellResultCache.misses, 256);
+assert.equal(defaultOffStressResult.diagnostics.performance.cellResultCache.stored, 256);
+assert.equal(defaultOffRootProviderCalls.preflight, 256);
+assert.equal(defaultOffRootProviderCalls.forcedRootSimulation, 768,
+  'the full default-off control must preserve one branch-local root provider/validator call per candidate');
+
+// Compare cold, non-cached execution in the same process with the same
+// worlds, policies, candidate set, provider and horizon. Alternate mode order
+// so a single warm/cold ordering effect cannot consistently favor one mode.
+function comparableR824Receipt(receipt) {
+  if (!receipt) return null;
+  const comparable = structuredClone(receipt);
+  // These fields intentionally bind the execution mode, rather than gameplay
+  // semantics. Everything else in the receipt remains under equality review.
+  delete comparable.rolloutConfiguration;
+  delete comparable.rolloutConfigurationSha256;
+  delete comparable.receiptSha256;
+  return comparable;
+}
+function comparableR824Cells(result) {
+  return result.evaluation.worldCells.map(cell => ({
+    worldId: cell.worldId,
+    worldStateSha256: cell.worldStateSha256,
+    knownnessSha256: cell.knownnessSha256,
+    candidateOutcomes: cell.candidateOutcomes.map(outcome => ({
+      ...outcome,
+      continuationReceipt: comparableR824Receipt(outcome.continuationReceipt)
+    }))
+  }));
+}
+assert.deepEqual(
+  comparableR824Cells(defaultOffStressResult),
+  comparableR824Cells(stressResult),
+  'cached cold default-off and opt-in runs must preserve every semantic outcome and receipt field'
+);
+
+function runR824PairedColdMeasurement(reusePrevalidatedRootActionSet) {
+  const rootProviderCalls = { preflight: 0, forcedRootSimulation: 0 };
+  const measuredLegalActionsProvider = (roster, currentActorId, context = {}) => {
+    if (context.phase === 'counterfactual_root_preflight') rootProviderCalls.preflight += 1;
+    else if (context.phase === 'simulation' && context.ply === 0) rootProviderCalls.forcedRootSimulation += 1;
+    return legalActionsProvider(roster, currentActorId, context);
+  };
+  const memoryBefore = process.memoryUsage();
+  const cpuBefore = process.cpuUsage();
+  const wallStartedAt = process.hrtime.bigint();
+  const result = Ensemble.runOpponentPolicyEnsemble({
+    worlds: stressWorlds,
+    opponentPolicies: stressPolicies,
+    legalActionsProvider: measuredLegalActionsProvider,
+    verifiedRootLegalActions: hybridRootCandidates,
+    verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+    legalActionProviderIdentity,
+    beliefProviderIdentity,
+    decisionPointIdentity: hybridDecisionPointIdentity,
+    worldInventory: { complete: false },
+    continuationPolicy: 'material_baseline',
+    horizonPlies: 32,
+    maxCandidates: 3,
+    maxCells: 256,
+    maxTotalBranches: 10000,
+    enableCellResultCache: false,
+    reusePrevalidatedRootActionSet
+  });
+  const wallElapsedMs = Number(process.hrtime.bigint() - wallStartedAt) / 1e6;
+  const cpuElapsed = process.cpuUsage(cpuBefore);
+  const memoryAfter = process.memoryUsage();
+  const performance = result.diagnostics.performance;
+  const workload = performance.workload;
+  assert.equal(workload.expectedCellCount, 256);
+  assert.equal(workload.completedCellCount, 256);
+  // The no-cache path omits cachedCellCount rather than emitting zero.
+  assert.equal(workload.cachedCellCount ?? 0, 0,
+    'cache-disabled execution has no cache hits, even though cache counters are omitted from the public diagnostic shape');
+  assert.equal(workload.computedCellCount ?? workload.completedCellCount, 256,
+    'with no cache and all cells complete, every completed cell was computed');
+  assert.equal(workload.candidateOutcomeCount, 768);
+  assert.equal(result.evaluation.continuationReceiptCoverage.issuedReceiptCount, 768);
+  assert.equal(rootProviderCalls.preflight, 256);
+  assert.equal(rootProviderCalls.forcedRootSimulation,
+    reusePrevalidatedRootActionSet ? 0 : 768);
+  return {
+    result,
+    measurement: {
+      mode: reusePrevalidatedRootActionSet ? 'opt_in' : 'default_off',
+      cacheEnabled: false,
+      wallElapsedMs,
+      runnerElapsedMs: performance.latencyMs.total,
+      harnessAndSetupOverheadMs: wallElapsedMs - performance.latencyMs.total,
+      cellLatencyMs: {
+        p50: performance.latencyMs.p50,
+        p95: performance.latencyMs.p95,
+        p99: performance.latencyMs.p99
+      },
+      throughputCellsPerSecond: performance.throughput.cellsPerSecond,
+      runnerCpuMs: {
+        user: performance.resources.cpuUserMs,
+        system: performance.resources.cpuSystemMs
+      },
+      processCpuMs: {
+        user: cpuElapsed.user / 1000,
+        system: cpuElapsed.system / 1000
+      },
+      processMemoryDeltaBytes: {
+        rss: memoryAfter.rss - memoryBefore.rss,
+        heapUsed: memoryAfter.heapUsed - memoryBefore.heapUsed
+      },
+      runnerRssDeltaBytes: performance.resources.rssDeltaBytes,
+      rootProviderCalls
+    }
+  };
+}
+const pairedR824Measurements = [];
+for (const order of [
+  [false, true],
+  [true, false],
+  [false, true]
+]) {
+  const runs = order.map(runR824PairedColdMeasurement);
+  const defaultOff = runs.find(run => !run.result.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet);
+  const optIn = runs.find(run => run.result.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet);
+  assert.ok(defaultOff && optIn);
+  assert.deepEqual(
+    comparableR824Cells(defaultOff.result),
+    comparableR824Cells(optIn.result),
+    'paired default-off and opt-in rollouts must preserve every semantic outcome and receipt field'
+  );
+  pairedR824Measurements.push({
+    order: order.map(enabled => enabled ? 'opt_in' : 'default_off'),
+    defaultOff: defaultOff.measurement,
+    optIn: optIn.measurement,
+    optInToDefaultOffWallRatio:
+      optIn.measurement.wallElapsedMs / defaultOff.measurement.wallElapsedMs,
+    optInToDefaultOffRunnerRatio:
+      optIn.measurement.runnerElapsedMs / defaultOff.measurement.runnerElapsedMs
+  });
+}
+
+function profileR824Operation(operation, iterations = 400) {
+  const samplesUs = [];
+  let sink = null;
+  for (let index = 0; index < iterations; index += 1) {
+    const startedAt = process.hrtime.bigint();
+    sink = operation();
+    samplesUs.push(Number(process.hrtime.bigint() - startedAt) / 1000);
+  }
+  const sorted = samplesUs.slice().sort((a, b) => a - b);
+  const percentile = q => sorted[Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1)];
+  return {
+    iterations,
+    totalMs: samplesUs.reduce((sum, value) => sum + value, 0) / 1000,
+    meanUs: samplesUs.reduce((sum, value) => sum + value, 0) / samplesUs.length,
+    p50Us: percentile(0.50),
+    p95Us: percentile(0.95),
+    p99Us: percentile(0.99),
+    sinkDigestOrCount: typeof sink === 'string' ? sink : Array.isArray(sink) ? sink.length : null
+  };
+}
+const rootDigestProfileRoster = stressWorlds[0].scenario.initialState;
+const rootActionCloneProfile = profileR824Operation(
+  () => structuredClone(hybridRootCandidates)
+);
+const preparedRosterHashProfile = profileR824Operation(
+  () => runner.hashJson(rootDigestProfileRoster)
+);
+
 process.stdout.write(
   'R824 synthetic 5v5 stress profile (capacity evidence only): '
   + JSON.stringify({
@@ -1764,6 +2508,16 @@ process.stdout.write(
     latencyMs: stressPerformance.latencyMs,
     throughput: stressPerformance.throughput,
     resources: stressPerformance.resources,
+    rootActionProviderCalls: {
+      preflight: stressRootProviderCalls.preflight,
+      forcedRootSimulation: stressRootProviderCalls.forcedRootSimulation,
+      reuseOptIn: stressResult.diagnostics.rolloutConfiguration.reusePrevalidatedRootActionSet,
+      avoidedForcedRootSimulationCalls: reusedForcedRootProviderCalls,
+      defaultOffControl: {
+        preflight: fallbackRootProviderCalls.preflight,
+        forcedRootSimulation: fallbackRootProviderCalls.forcedRootSimulation
+      }
+    },
     warmCache: {
       ...warmStressCache,
       latencyMs: warmStressPerformance.latencyMs,
@@ -1771,6 +2525,35 @@ process.stdout.write(
       resources: warmStressPerformance.resources,
       speedupRatio: warmStressPerformance.latencyMs.total > 0
         ? stressPerformance.latencyMs.total / warmStressPerformance.latencyMs.total : null
+    },
+    sameHostDefaultOffColdControl: {
+      measurementOrder: 'after_opt_in_cold_and_warm_replay',
+      latencyMs: defaultOffStressPerformance.latencyMs,
+      throughput: defaultOffStressPerformance.throughput,
+      resources: defaultOffStressPerformance.resources,
+      rootActionProviderCalls: defaultOffRootProviderCalls,
+      cellResultCache: defaultOffStressResult.diagnostics.performance.cellResultCache
+    },
+    sameHostColdComparison: {
+      optimizedVsDefaultOffElapsedRatio: stressPerformance.latencyMs.total
+        / defaultOffStressPerformance.latencyMs.total,
+      optimizedVsDefaultOffThroughputRatio: stressPerformance.throughput.cellsPerSecond
+        / defaultOffStressPerformance.throughput.cellsPerSecond,
+      comparisonLimit: 'synthetic_single_host_sequential_control; not a balanced production benchmark'
+    },
+    pairedColdNoCacheMeasurements: {
+      workload: '32 state worlds × 8 response policies × 3 root candidates × 32 plies',
+      repeats: pairedR824Measurements.length,
+      measurements: pairedR824Measurements,
+      semanticEquality: 'all candidate outcomes and continuation receipt payloads equal after excluding only mode-bound rollout config/digest fields',
+      qualification: 'not_qualified_synthetic_only'
+    },
+    addedOperationMicroprofile: {
+      sourceSemantics: 'hashJson uses stable JSON serialization plus SHA-256; clone is structuredClone',
+      preparedRosterHash: preparedRosterHashProfile,
+      perBranchRootActionSetClone: rootActionCloneProfile,
+      additionalPreparedStateRehashesAfterSchedulerDigestReuse: 0,
+      qualification: 'synthetic operation microprofile; not a production workload SLA'
     },
     simulatorIdentity: stressResult.diagnostics.simulatorIdentity,
     rolloutConfigurationSha256: stressResult.diagnostics.rolloutConfigurationSha256,
