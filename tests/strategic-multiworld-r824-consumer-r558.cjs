@@ -1306,7 +1306,7 @@ assert.equal(Ensemble.validateCandidateSetBindingEnvelope(pageOneEnvelope, {
 }).candidateCount, rootCandidates.length);
 
 // Direct envelope consumption validates the raw/normalized bridge and
-// withholds selection when the partial grid lacks state-world diversity.
+// reports the partial grid without converting it into complete-world evidence.
 const directlyConsumedBoundPage = StrategicPolicy.chooseStrategicMove({
   state: rootState,
   actorId,
@@ -1318,8 +1318,11 @@ assert.equal(directlyConsumedBoundPage.multiWorldPlanner.candidateSetBindingVali
 assert.equal(directlyConsumedBoundPage.multiWorldPlanner.candidateSetBindingValidation.envelopeCount, 1);
 assert.equal(directlyConsumedBoundPage.multiWorldPlanner.probabilitiesAssigned, false);
 assert.equal(directlyConsumedBoundPage.multiWorldPlanner.recommendation.liveSubmissionAuthorized, false);
-assert.equal(directlyConsumedBoundPage.multiWorldPlanner.worldPolicyDiversity.recommendationWithheldReasonCode,
-  'INSUFFICIENT_STATE_WORLD_DIVERSITY');
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.gridComplete, false);
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.completedCellCount, 2,
+  'the two-cell sidecar page remains explicitly partial');
+assert.equal(directlyConsumedBoundPage.multiWorldPlanner.recommendation.qualification,
+  'research_consumer_unqualified_until_independent_source_legality_calibration_and_competitive_validation');
 
 // Tampering with a sidecar receipt or reordering the caller's candidate set
 // must fail before candidate utilities are ranked.
