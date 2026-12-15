@@ -750,6 +750,33 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   eventKey = 'match:turn:action', modifiers = {}, procConfig = [], combatants = null, resourceTransition = null, riderOutcomes = {} }) {
   if (!attacker || !defender || !skill) throw new TypeError('attacker, defender and skill are required');
   procConfig = snapshotStatusProcConfig(procConfig);
+  // Read the current Stun counter through its own data descriptor. The
+  // exchange formulas need a safe snapshot, but a triggered Stun also needs a
+  // writable destination before any live damage or Oathshield grant commits.
+  // Keep invalidness separate so a known non-trigger does not become a failed
+  // proc or abort an otherwise unaffected action.
+  const inspectStunCounter = unit => {
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(unit, 'stunTurns');
+    } catch (_reflectionError) {
+      return { turns: 0, valid: false, reason: 'reflection_failure' };
+    }
+    if (!descriptor) return { turns: 0, valid: false, reason: 'missing_own_data' };
+    if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+      return { turns: 0, valid: false, reason: 'accessor' };
+    }
+    const turns = descriptor.value;
+    if (!Number.isSafeInteger(turns) || turns < 0) {
+      return { turns: 0, valid: false, reason: 'invalid_value' };
+    }
+    if (descriptor.writable !== true) {
+      return { turns, valid: false, reason: 'not_writable' };
+    }
+    return { turns, valid: true, reason: null };
+  };
+  const attackerStunCounter = inspectStunCounter(attacker);
+  const defenderStunCounter = inspectStunCounter(defender);
   // Snapshot Stun/Oathshield proc inputs as own data properties before the
   // exchange. Accessors and inherited values are not event-time observations.
   const stunProcInputs = new Map();
@@ -1318,7 +1345,8 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const classBar = barFactor({ unit: attacker, skill: sk, fullResource });
   const powerSlashMultiplier = sk.name === 'Power Slash'
     ? (sk.powerSlashMultiplier || 12) : (sk.powerSlashMultiplier || 1);
-  const unroundedRetalBase = (defender.stunTurns > 0 || (resolveCombatClass(attacker) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
+  const defenderStunTurns = defenderStunCounter.turns;
+  const unroundedRetalBase = (defenderStunTurns > 0 || (resolveCombatClass(attacker) === 'Archer' && fullResource)) ? 0 : aBase.retalBase;
   // Captured attack formulas expose exchange_self_damage_base as an integer
   // before armor/global/owner-taken multipliers. Preserve that stage boundary:
   // rounding only after those multipliers creates one-point residuals (for
@@ -1328,7 +1356,7 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
   const poisonedTarget = isPoisonActive(defender);
   const debuffCount = Number.isFinite(defender.debuffCount) ? defender.debuffCount :
     (poisonedTarget ? 1 : 0) + (Number(defender.bleedStacks || 0) > 0 ? 1 : 0)
-    + (Number(defender.stunTurns || 0) > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
+    + (defenderStunTurns > 0 ? 1 : 0) + (Array.isArray(defender.debuffs) ? defender.debuffs.length : 0)
     + (Array.isArray(defender.effects) ? defender.effects.filter(x => x && (x.debuff === true || x.kind === 'debuff')).length : 0);
   const hasBuff = defender.hasBuff === true || Number(defender.shield || 0) > 0
     || (Array.isArray(defender.buffs) && defender.buffs.length > 0)
@@ -1840,12 +1868,26 @@ function resolveAttack({ attacker, defender, skill, turnBonus = 1, rng = new Ran
 
   const effectiveStunOathshieldProcs = new Set();
   for (const [proc, input] of stunProcInputs) {
-    if (input.oathshieldRate == null || input.recipientId == null
-        || stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
-    const procTargetAlive = proc.recipient === 'attacker'
+    // Validate the Stun destination only when the event is known to have
+    // triggered, was not evaded and its target survives the exchange. This
+    // prevents partial live commits without turning a missing/false trigger
+    // into a zero-effect or action-wide failure.
+    if (stunProcTriggerOutcomes.get(proc)?.triggered !== true || evaded) continue;
+    const targetsAttacker = proc.recipient === 'attacker';
+    const procTargetAlive = targetsAttacker
       ? attackerSurvivesPreProc : defenderSurvivesPreProc;
+    if (!procTargetAlive) continue;
+    const stunCounter = targetsAttacker ? attackerStunCounter : defenderStunCounter;
+    if (!stunCounter.valid) {
+      const error = new TypeError('Stun status requires an own writable data counter with a safe-integer owner-turn clock');
+      error.code = 'STRATEGY_STUN_STATUS_STATE_INVALID';
+      error.field = 'stunTurns';
+      error.reason = stunCounter.reason;
+      throw error;
+    }
+    if (input.oathshieldRate == null || input.recipientId == null) continue;
     const recipient = previewById.get(input.recipientId);
-    if (procTargetAlive && recipient && recipient.side === attacker.side) {
+    if (recipient && recipient.side === attacker.side) {
       effectiveStunOathshieldProcs.add(proc);
     }
   }
