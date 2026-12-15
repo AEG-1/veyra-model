@@ -1527,6 +1527,10 @@ function isWprNonDecisionTemporalScope(scope) {
     || scope.startsWith('current_profile_')
     || scope.startsWith('conditional_')
     || scope.startsWith('event_transition_')
+    // These source-declared event rows need a lifecycle or type-specific
+    // reducer before they can represent decision-time state.
+    || scope.startsWith('event_application_')
+    || scope.startsWith('event_outcome_')
   );
 }
 

@@ -439,13 +439,16 @@ let exchangeFeatureRowsDeliveredToProvider = 0;
 let decisionIneligibleFeatureRowsDeliveredToProvider = 0;
 let nonPublicOrConditionalFeatureRowsDeliveredToProvider = 0;
 let featureProviderInvocationCount = 0;
+let rawEventTemporalScopeRowsDeliveredToProvider = 0;
 function isNonPublicOrConditionalTestFeature(row) {
   return ['private.', 'private_', 'skill_inventory.', 'actor_skill.',
     'observed_combat_stat.', 'latent_profile.', 'current_status.'].some(prefix => row.field.startsWith(prefix))
     || row.temporalScope?.startsWith('current_same_response_') === true
     || row.temporalScope?.startsWith('current_profile_') === true
     || row.temporalScope?.startsWith('conditional_') === true
-    || row.temporalScope?.startsWith('event_transition_') === true;
+    || row.temporalScope?.startsWith('event_transition_') === true
+    || row.temporalScope?.startsWith('event_application_') === true
+    || row.temporalScope?.startsWith('event_outcome_') === true;
 }
 function featureProvider(observation) {
   featureProviderInvocationCount += 1;
@@ -456,6 +459,10 @@ function featureProvider(observation) {
       row.decisionEligible === false).length;
     nonPublicOrConditionalFeatureRowsDeliveredToProvider += observation.features.filter(
       isNonPublicOrConditionalTestFeature
+    ).length;
+    rawEventTemporalScopeRowsDeliveredToProvider += observation.features.filter(row =>
+      row.temporalScope?.startsWith('event_application_') === true
+      || row.temporalScope?.startsWith('event_outcome_') === true
     ).length;
     return Object.fromEntries(observation.features.map(row => [row.field, row.value]));
   }
@@ -520,10 +527,25 @@ const directPrivacyLeakObservation = {
       value: 123,
       knownness: 'observed_value',
       evidenceClass: 'observed_context'
+    },
+    {
+      field: 'event.effect.duration_full_turns',
+      value: 3,
+      knownness: 'observed_numeric_positive',
+      evidenceClass: 'observed_context',
+      temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+    },
+    {
+      field: 'event.support.raw_outcome',
+      value: 'heal',
+      knownness: 'observed_text',
+      evidenceClass: 'observed_context',
+      temporalScope: 'event_outcome_raw_detail_requires_type_specific_projection'
     }
   ]
 };
 const directPrivateRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
+const directEventScopeRowsBefore = rawEventTemporalScopeRowsDeliveredToProvider;
 const directExchangeRowsBefore = exchangeFeatureRowsDeliveredToProvider;
 const directSanitizedPrediction = evaluatorA.evaluate(
   directPrivacyLeakObservation, preparedContextA
@@ -534,6 +556,8 @@ assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - directPrivat
   'direct WPR evaluation strips unflagged private rows before the feature provider');
 assert.equal(exchangeFeatureRowsDeliveredToProvider - directExchangeRowsBefore, 0,
   'direct WPR evaluation strips field-only exchange rows before the feature provider');
+assert.equal(rawEventTemporalScopeRowsDeliveredToProvider - directEventScopeRowsBefore, 0,
+  'direct WPR evaluation strips raw application/refresh and support outcome rows before the feature provider');
 
 const directForgedPrivateEligibility = {
   ...directPrivacyLeakObservation,
@@ -1447,10 +1471,25 @@ v110PrivateDimensionProjection.worldObservations[0].features.push(
     knownness: 'observed_numeric_positive',
     evidenceClass: 'observed_context',
     temporalScope: 'current_profile_snapshot_extension'
+  },
+  {
+    field: 'unreduced_event_application.duration',
+    value: 3,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'event_application_or_refresh_requires_lifecycle_reducer'
+  },
+  {
+    field: 'untyped_event_outcome.amount',
+    value: 42,
+    knownness: 'observed_numeric_positive',
+    evidenceClass: 'observed_context',
+    temporalScope: 'event_outcome_raw_detail_requires_type_specific_projection'
   }
 );
 const v110IneligibleRowsBefore = decisionIneligibleFeatureRowsDeliveredToProvider;
 const v110NonPublicRowsBefore = nonPublicOrConditionalFeatureRowsDeliveredToProvider;
+const v110EventScopeRowsBefore = rawEventTemporalScopeRowsDeliveredToProvider;
 const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
   featureProjection: v110PrivateDimensionProjection,
   modelBundles: [
@@ -1462,12 +1501,14 @@ const v110ProjectedMatrix = inference.evaluateWprBeliefProjection({
   simulatorIdentity
 });
 assert.equal(v110ProjectedMatrix.worldPolicyGridComplete, true);
-assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 20,
-  'R558 must account for private, actor-descriptor and future same-response/profile namespace rows as excluded inputs');
+assert.equal(v110ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 22,
+  'R558 must also exclude raw event application/outcome rows that require a lifecycle or type-specific reducer');
 assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v110IneligibleRowsBefore, 0,
   'v1.10 private unknown and actor descriptor rows must not reach the trained feature provider');
 assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v110NonPublicRowsBefore, 0,
-  'no v1.10 private_ row may reach the trained feature provider');
+  'no private, current-response, profile, conditional or unresolved event-scope row may reach the trained feature provider');
+assert.equal(rawEventTemporalScopeRowsDeliveredToProvider - v110EventScopeRowsBefore, 0,
+  'R558 must not deliver raw event application/refresh or outcome rows to the trained feature provider');
 
 const v110DecisionNotReady = structuredClone(v110PrivateDimensionProjection);
 v110DecisionNotReady.decisionPointReady = false;
@@ -1586,8 +1627,8 @@ const v111ProjectedMatrix = inference.evaluateWprBeliefProjection({
   simulatorIdentity
 });
 assert.equal(v111ProjectedMatrix.worldPolicyGridComplete, true);
-assert.equal(v111ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 26,
-  'R558 must count all six current-status rows as excluded alongside the v1.10 private/actor-skill and future-scope rows');
+assert.equal(v111ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsExcluded, 28,
+  'R558 must count current-status, private/actor-skill, future namespace and unresolved event-scope rows as excluded');
 assert.equal(decisionIneligibleFeatureRowsDeliveredToProvider - v111IneligibleRowsBefore, 0,
   'same-response current_status rows must never reach the trained feature provider');
 assert.equal(nonPublicOrConditionalFeatureRowsDeliveredToProvider - v111NonPublicRowsBefore, 0,
