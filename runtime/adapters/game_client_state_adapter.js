@@ -19,6 +19,10 @@ const NATIVE_ENGINE_SOURCE_FIELDS = Object.freeze([
   'advanced_resource', 'advanced_resource_max',
   'advanced_resource_name', 'advanced_class_name', 'role'
 ]);
+const NATIVE_STATUS_SOURCE_FIELDS = Object.freeze([
+  'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns'
+]);
 
 // Only rows created by this R244 normalizer can carry trusted source-field
 // provenance. A WeakMap keeps the observation sidecar inaccessible to a page
@@ -78,7 +82,7 @@ function readNormalizedR244StatusFieldSnapshot(unit, field) {
     ? snapshots[field] : null;
   if (!snapshot) {
     fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_STATUS_SNAPSHOT_MISSING',
-      'same-response Revive source field is missing its normalizer-owned snapshot', {
+      'same-response Native status field is missing its normalizer-owned snapshot', {
         field, valueType: 'uninspectable'
       });
   }
@@ -835,12 +839,16 @@ function normalizeClientUnitMap(rawMap, side) {
     ], rowPath);
     const source = snapshot.values;
     const reads = snapshot.reads;
-    // Revive's previous shield amount and recipient-owner-turn clock are
-    // optional same-response observations. Keep them out of the ordinary
-    // roster snapshot so accessor/inherited/malformed optional state is
-    // quarantined to Revive rather than blocking independent sibling actions.
-    const reviveShieldAmountSource = inspectOwnStatusSourceField(raw, 'reviveShieldAmount', rowPath);
-    const reviveShieldTurnsSource = inspectOwnStatusSourceField(raw, 'reviveShieldTurns', rowPath);
+    // Optional status/lifecycle members remain outside the public roster
+    // projection, but every Native status input is captured exactly once here.
+    // The WeakMap sidecar below preserves each descriptor-derived value and
+    // knownness for the Native consumer without a second raw-row read.
+    const nativeStatusSourceFields = Object.fromEntries(
+      NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+        field, inspectOwnStatusSourceField(raw, field, rowPath)
+      ]));
+    const reviveShieldAmountSource = nativeStatusSourceFields.reviveShieldAmount;
+    const reviveShieldTurnsSource = nativeStatusSourceFields.reviveShieldTurns;
     const advancedClassName = clientStateText(
       source.advanced_class_name, rowPath + '.advanced_class_name'
     );
@@ -964,10 +972,10 @@ function normalizeClientUnitMap(rawMap, side) {
     };
     R244_NORMALIZED_SOURCE_STATES.set(normalizedUnit, sourceFieldStates);
     R244_NORMALIZED_NATIVE_ENGINE_SOURCE_STATES.set(normalizedUnit, nativeEngineSourceFieldStates);
-    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze({
-      reviveShieldAmount: Object.freeze({ ...reviveShieldAmountSource }),
-      reviveShieldTurns: Object.freeze({ ...reviveShieldTurnsSource })
-    }));
+    R244_NORMALIZED_STATUS_FIELD_SNAPSHOTS.set(normalizedUnit, Object.freeze(
+      Object.fromEntries(NATIVE_STATUS_SOURCE_FIELDS.map(field => [
+        field, Object.freeze({ ...nativeStatusSourceFields[field] })
+      ]))));
     units.push(normalizedUnit);
   }
   return units;
@@ -1489,7 +1497,6 @@ function buildGameClientNativeEngineInput({
       'native Engine roster bridge requires the same-response living current viewer actor');
   }
 
-  const rawTeams = objectAt(payload.teams, 'teams');
   const roster = [];
   const nativeIdToBattleKey = Object.create(null);
   const nativeIdByBattleKey = new Map();
@@ -1508,8 +1515,6 @@ function buildGameClientNativeEngineInput({
 
   for (const side of ['ally', 'enemy']) {
     const normalizedRows = normalized.teams[side];
-    const rawSide = objectAt(rawTeams[side], 'teams.' + side);
-    const rawPlayers = objectAt(rawSide.players_by_num, 'teams.' + side + '.players_by_num');
     if (!Array.isArray(normalizedRows)) {
       fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_ROSTER_INVALID', 'normalized ' + side + ' roster must be an array');
     }
@@ -1520,19 +1525,16 @@ function buildGameClientNativeEngineInput({
           'same-response battle keys must be unique across both teams');
       }
       const slot = nonEmpty(unit.slot, side + ' roster slot');
-      const rowPath = 'teams.' + side + '.players_by_num.' + slot;
-      const rawRow = objectAt(rawPlayers[slot], rowPath);
-      const statusSourcePath = 'teams.' + side + '.players_by_num.' + slot;
       const nativeId = 'game-client:' + side + ':' + encodeURIComponent(slot);
       if (Object.prototype.hasOwnProperty.call(nativeIdToBattleKey, nativeId)) {
         fail('GAME_CLIENT_NATIVE_ENGINE_INPUT_NATIVE_ID_DUPLICATE',
           'generated Engine-local IDs must be unique across the complete roster');
       }
 
-      const poisonTurnsSource = inspectOwnStatusSourceField(rawRow, 'poisonTurns', statusSourcePath);
-      const poisonedSource = inspectOwnStatusSourceField(rawRow, 'poisoned', statusSourcePath);
-      const bleedStacksSource = inspectOwnStatusSourceField(rawRow, 'bleedStacks', statusSourcePath);
-      const bleedTurnsSource = inspectOwnStatusSourceField(rawRow, 'bleedTurns', statusSourcePath);
+      const poisonTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'poisonTurns');
+      const poisonedSource = readNormalizedR244StatusFieldSnapshot(unit, 'poisoned');
+      const bleedStacksSource = readNormalizedR244StatusFieldSnapshot(unit, 'bleedStacks');
+      const bleedTurnsSource = readNormalizedR244StatusFieldSnapshot(unit, 'bleedTurns');
       // Reuse the exact descriptor/value snapshots captured during R244
       // normalization. Do not reflect either optional Revive field a second
       // time: a changing Proxy descriptor could otherwise split the private
