@@ -67,6 +67,22 @@ assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   'identity_plus_domain_pairwise_interactions_v1'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW',
 'non-finite pairwise products are rejected rather than entering model fitting');
+const publicStateActionFeatureNames = [
+  'self_public_effect_stack_mean_norm',
+  'sequence_lag_1_actor_is_opponent',
+  'opponent_frostfire_positive_remaining_over_max_hp_mean_norm',
+  'sequence_lag_1_target_is_opponent'
+];
+assert.deepEqual(ContinuationModel.projectCandidateContinuationVector(
+  [0.3, 0.5, 0.4, 0.25], publicStateActionFeatureNames,
+  ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2
+), [0.3, 0.5, 0.4, 0.25, 0.15, 0.1],
+'v2 adds deterministic public status/Frostfire × newest-action products while leaving the base vector unchanged');
+assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
+  [Number.MAX_VALUE, Number.MAX_VALUE], publicStateActionFeatureNames.slice(0, 2),
+  ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2
+), error => error.code === 'WPR_CONTINUATION_MODEL_NUMERIC_OVERFLOW',
+'v2 rejects non-finite public status/action interaction products');
 assert.throws(() => ContinuationModel.projectCandidateContinuationVector(
   [1], ['signal'], 'unversioned_transform'
 ), error => error.code === 'WPR_CONTINUATION_MODEL_FEATURE_TRANSFORM_INVALID');
@@ -96,6 +112,9 @@ const v6PublicStateFeatureNames = [
 ];
 assert.ok(v6PublicStateFeatureNames.every(name => providerFeatureNames.includes(name)),
   'the v6 public effect/Frostfire feature schema must be included in the maintained continuation model inputs');
+assert.ok(ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2.every(([left, right]) =>
+  providerFeatureNames.includes(left) && providerFeatureNames.includes(right)),
+'the v2 interaction basis must use only fields in the exact maintained public feature schema');
 const expectedLagFeatureNames = Array.from(
   { length: ContinuationFeatures.SEQUENCE_ACTION_STEPS },
   (_, stepIndex) => ContinuationFeatures.SEQUENCE_ACTION_FEATURES.map(name =>
@@ -104,6 +123,9 @@ const expectedLagFeatureNames = Array.from(
 ).flat();
 const interactionMinimumRows = ContinuationModel.minimumModelFamilyRows(
   providerFeatureNames, ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM
+);
+const publicStateActionInteractionMinimumRows = ContinuationModel.minimumModelFamilyRows(
+  providerFeatureNames, ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2
 );
 const quadraticMinimumRows = ContinuationModel.minimumModelFamilyRows(
   providerFeatureNames, 'identity_plus_elementwise_squares_v1'
@@ -149,6 +171,14 @@ const expectedInteractionPolicyCore = {
     pairs: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS,
     pairsSha256: Learning.digest(canonicalPolicyValue(
       ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS))
+  },
+  publicStateActionInteractionBasis: {
+    schema: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_BASIS_SCHEMA_V2,
+    featureTransform: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
+    projection: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PROJECTION,
+    pairs: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2,
+    pairsSha256: Learning.digest(canonicalPolicyValue(
+      ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2))
   }
 };
 assert.equal(interactionPolicyIdentity.configSha256,
@@ -156,7 +186,10 @@ assert.equal(interactionPolicyIdentity.configSha256,
   'model-selection policy digest binds the exact ordered interaction basis and nonlinear-family support rules');
 assert.equal(interactionMinimumRows,
   3 * (providerFeatureNames.length + ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS.length + 1));
-assert.ok(interactionMinimumRows < quadraticMinimumRows,
+assert.equal(publicStateActionInteractionMinimumRows,
+  3 * (providerFeatureNames.length + ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2.length + 1));
+assert.ok(interactionMinimumRows < publicStateActionInteractionMinimumRows
+  && publicStateActionInteractionMinimumRows < quadraticMinimumRows,
   'the bounded interaction basis carries a lower, but still parameter-proportional, support floor than the full quadratic basis');
 const modelSelectionBelowInteractionFloor = ContinuationModel.activeModelSelectionCandidates({
   featureNames: providerFeatureNames,
@@ -174,9 +207,36 @@ const modelSelectionAtInteractionFloor = ContinuationModel.activeModelSelectionC
   trainingDecisiveMatchClusterCount: 5,
   selectionDecisiveMatchClusterCount: 5
 });
-assert.equal(modelSelectionAtInteractionFloor.filter(candidate => candidate.modelFamily === 'interaction_logistic').length, 2);
+assert.equal(modelSelectionAtInteractionFloor.filter(candidate =>
+  candidate.featureTransform === ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1).length, 2);
+assert.equal(modelSelectionAtInteractionFloor.some(candidate =>
+  candidate.featureTransform === ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2), false,
+'v2 interaction candidates remain unavailable until their larger parameter support floor is met');
 assert.equal(modelSelectionAtInteractionFloor.some(candidate => candidate.modelFamily === 'quadratic_logistic'), false,
-  'interaction candidate may be compared once its smaller basis is supported, while the larger quadratic family stays gated');
+  'the v1 interaction candidate may be compared at its own support floor while larger bases stay gated');
+const modelSelectionBelowPublicStateActionFloor = ContinuationModel.activeModelSelectionCandidates({
+  featureNames: providerFeatureNames,
+  trainingDecisiveRowCount: publicStateActionInteractionMinimumRows - 1,
+  selectionDecisiveRowCount: publicStateActionInteractionMinimumRows,
+  trainingDecisiveMatchClusterCount: 5,
+  selectionDecisiveMatchClusterCount: 5
+});
+assert.equal(modelSelectionBelowPublicStateActionFloor.filter(candidate =>
+  candidate.featureTransform === ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2).length, 0,
+'v2 nonlinear candidates require the larger basis-specific row floor in both independent partitions');
+const modelSelectionAtPublicStateActionFloor = ContinuationModel.activeModelSelectionCandidates({
+  featureNames: providerFeatureNames,
+  trainingDecisiveRowCount: publicStateActionInteractionMinimumRows,
+  selectionDecisiveRowCount: publicStateActionInteractionMinimumRows,
+  trainingDecisiveMatchClusterCount: 5,
+  selectionDecisiveMatchClusterCount: 5
+});
+assert.equal(modelSelectionAtPublicStateActionFloor.filter(candidate =>
+  candidate.featureTransform === ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V1).length, 2);
+assert.equal(modelSelectionAtPublicStateActionFloor.filter(candidate =>
+  candidate.featureTransform === ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2).length, 2);
+assert.equal(modelSelectionAtPublicStateActionFloor.some(candidate => candidate.modelFamily === 'quadratic_logistic'), false,
+'v2 status/action interactions are compared only after their parameter-proportional support threshold');
 
 // The direct model selector independently enforces the interaction basis
 // floor, even when a caller bypasses the higher-level candidate-set helper.
@@ -211,6 +271,37 @@ assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
   featureNames: providerFeatureNames
 }), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
 'selector itself rejects an under-supported pairwise interaction basis');
+const undersupportedPublicStateActionRows = Array.from(
+  { length: publicStateActionInteractionMinimumRows - 1 },
+  (_, index) => ({
+    receiptSha256: Learning.digest({ split: 'undersupported-public-state-action-selection', index }),
+    sourceMatchClusterId: (index % 6 + 71).toString(16).padStart(64, '0'),
+    terminalOutcome: index % 2 === 0 ? 'policy_side_win' : 'opponent_side_win',
+    features: Object.fromEntries(providerFeatureNames.map(name => [name, 0]))
+  })
+);
+assert.throws(() => ContinuationModel.selectCandidateContinuationTrainer({
+  candidateFits: [
+    {
+      candidateId: 'public-state-action-support-baseline',
+      modelFamily: 'constant_logistic',
+      featureTransform: 'constant_only_v1',
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0 },
+      coefficients: [0, 0]
+    },
+    {
+      candidateId: 'public-state-action-support-candidate',
+      modelFamily: 'interaction_logistic',
+      featureTransform: ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2,
+      trainerOptions: { epochs: 100, learningRate: 0.05, lambda: 0.1 },
+      coefficients: Array(providerFeatureNames.length
+        + ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2.length + 1).fill(0)
+    }
+  ],
+  selectionRows: undersupportedPublicStateActionRows,
+  featureNames: providerFeatureNames
+}), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_SUPPORT_INSUFFICIENT',
+'selector itself rejects an under-supported v2 status/action basis');
 assert.equal(new Set(expectedLagFeatureNames).size, expectedLagFeatureNames.length);
 assert.ok(expectedLagFeatureNames.every(name => providerFeatureNames.includes(name)),
   'every declared action lag must be present in the maintained public feature schema');
@@ -229,7 +320,21 @@ assert.equal(interactionProjection.length,
 assert.deepEqual(interactionProjection.slice(0, providerFeatureNames.length), interactionInput,
   'identity-plus-interaction projection retains every base feature in canonical provider order');
 assert.deepEqual(interactionProjection.slice(providerFeatureNames.length), expectedInteractionTerms,
-  'interaction coefficients follow the frozen state/sequence pair order exactly');
+  'interaction coefficients follow the frozen v1 state/sequence pair order exactly');
+const publicStateActionProjection = ContinuationModel.projectCandidateContinuationVector(
+  interactionInput, providerFeatureNames,
+  ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_FEATURE_TRANSFORM_V2
+);
+const expectedPublicStateActionTerms = ContinuationModel.DOMAIN_PAIRWISE_INTERACTION_PAIRS_V2.map(
+  ([leftName, rightName]) => interactionInput[featureIndex.get(leftName)]
+    * interactionInput[featureIndex.get(rightName)]
+);
+assert.equal(publicStateActionProjection.length,
+  providerFeatureNames.length + expectedPublicStateActionTerms.length);
+assert.deepEqual(publicStateActionProjection.slice(0, providerFeatureNames.length), interactionInput);
+assert.deepEqual(publicStateActionProjection.slice(providerFeatureNames.length),
+  expectedPublicStateActionTerms,
+'v2 interaction coefficients follow the exact frozen public status/action pair order');
 
 const recencyInput = providerFeatureNames.map(() => 0);
 const v6StateFeatureValues = new Map(v6PublicStateFeatureNames.map((name, index) => [
@@ -574,6 +679,38 @@ assert.equal(ContinuationModel.validateCandidateContinuationModelSelection(
   5,
   validationFeatureNames
 ), undefined);
+// Model artifacts created under the previous v2.4 policy retain their
+// original v1 candidate inventory and policy digest validation path.
+const legacyModelSelectionArtifact = structuredClone(validationModelSelectionArtifact);
+legacyModelSelectionArtifact.policyIdentity = ContinuationModel.modelSelectionPolicyIdentity(
+  legacyModelSelectionArtifact.candidateSet,
+  ContinuationModel.LEGACY_MODEL_SELECTION_POLICY_VERSION
+);
+assert.equal(legacyModelSelectionArtifact.policyIdentity.version, '2.4.0');
+assert.equal(ContinuationModel.validateCandidateContinuationModelSelection(
+  legacyModelSelectionArtifact,
+  { modelSelectionClusters: validationSelection.sourceMatchClusterIds },
+  validationSelection.selectedTrainerOptions,
+  validationSelection.selectedModelFamily,
+  validationSelection.selectedFeatureTransform,
+  20,
+  5,
+  validationFeatureNames
+), undefined,
+'v2.4 model-selection artifacts remain verifiable with the exact frozen v1 basis');
+const unsupportedModelSelectionArtifact = structuredClone(validationModelSelectionArtifact);
+unsupportedModelSelectionArtifact.policyIdentity.version = '2.3.0';
+assert.throws(() => ContinuationModel.validateCandidateContinuationModelSelection(
+  unsupportedModelSelectionArtifact,
+  { modelSelectionClusters: validationSelection.sourceMatchClusterIds },
+  validationSelection.selectedTrainerOptions,
+  validationSelection.selectedModelFamily,
+  validationSelection.selectedFeatureTransform,
+  20,
+  5,
+  validationFeatureNames
+), error => error.code === 'WPR_CONTINUATION_MODEL_SELECTION_POLICY_INVALID',
+'unknown model-selection policy versions fail closed');
 const malformedUncertaintyArtifact = structuredClone(validationModelSelectionArtifact);
 malformedUncertaintyArtifact.candidateScores[0].betweenClusterLogLossStandardError = Infinity;
 assert.throws(() => ContinuationModel.validateCandidateContinuationModelSelection(
