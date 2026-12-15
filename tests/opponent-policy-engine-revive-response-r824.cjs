@@ -24,6 +24,7 @@ function makeCombatant({
   className,
   position,
   hp,
+  maxHP = hp,
   attackCore,
   attackEquipment = 0,
   defenseCore = 5
@@ -34,7 +35,7 @@ function makeCombatant({
     class: className,
     position,
     hp,
-    maxHP: hp,
+    maxHP,
     shield: 0,
     tokens: 100,
     tokensMax: 100,
@@ -62,36 +63,42 @@ function makeCombatant({
 }
 
 function makeScenario(scenarioId, reviverAttackEquipment) {
-  const root = makeCombatant({
-    id: ROOT_ID,
-    side: 'ally',
-    className: 'Paladin',
-    position: 1,
-    hp: 100000,
-    attackCore: 50000
-  });
-  const reviver = makeCombatant({
-    id: REVIVER_ID,
-    side: 'enemy',
-    className: 'Cleric',
-    position: 1,
-    hp: 60000,
-    attackCore: 100,
-    attackEquipment: reviverAttackEquipment
-  });
-  const fallen = makeCombatant({
-    id: FALLEN_ID,
-    side: 'enemy',
-    className: 'Paladin',
-    position: 2,
-    hp: 100000,
-    attackCore: 100
-  });
-  fallen.alive = false;
-  fallen.hp = 0;
-  fallen.shield = 0;
-  fallen.reviveShieldAmount = 0;
-  fallen.reviveShieldTurns = 0;
+  const initialState = [];
+  const initiativeOrder = [];
+  for (let position = 1; position <= 5; position += 1) {
+    const allyId = position === 1
+      ? ROOT_ID : 'r824-revive-ally-paladin-' + position;
+    const enemyId = position === 1
+      ? REVIVER_ID : position === 5
+        ? FALLEN_ID : 'r824-revive-enemy-paladin-' + position;
+    const ally = makeCombatant({
+      id: allyId,
+      side: 'ally',
+      className: 'Paladin',
+      position,
+      hp: 100000,
+      attackCore: position === 1 ? 50000 : 30000
+    });
+    const enemy = makeCombatant({
+      id: enemyId,
+      side: 'enemy',
+      className: position === 1 ? 'Cleric' : 'Paladin',
+      position,
+      hp: position === 5 ? 0 : 60000,
+      maxHP: 100000,
+      attackCore: position === 1 ? 1000 : 1500,
+      attackEquipment: position === 1 ? reviverAttackEquipment : 0
+    });
+    if (position === 5) {
+      enemy.alive = false;
+      enemy.hp = 0;
+      enemy.shield = 0;
+      enemy.reviveShieldAmount = 0;
+      enemy.reviveShieldTurns = 0;
+    }
+    initialState.push(ally, enemy);
+    initiativeOrder.push(allyId, enemyId);
+  }
 
   return {
     scenarioId,
@@ -101,10 +108,10 @@ function makeScenario(scenarioId, reviverAttackEquipment) {
     scenarioStartedAtMs: 110,
     randomSeed: 82470 + reviverAttackEquipment,
     initialActorId: ROOT_ID,
-    initiativeOrder: [ROOT_ID, REVIVER_ID, FALLEN_ID],
+    initiativeOrder,
     initialStateCluster: 'r824-opponent-native-revive-response',
     syntheticOnly: true,
-    initialState: [root, reviver, fallen]
+    initialState
   };
 }
 
@@ -294,18 +301,25 @@ const rootProvided = legalActionsProvider(
 );
 assert.equal(rootProvided.complete, true);
 assert.equal(rootProvided.coverage.fixtureQualification, 'synthetic_test_only');
-assert.equal(rootProvided.actions.length, 1);
-assert.equal(rootProvided.actions[0].skill, 'Slash');
-assert.equal(rootProvided.actions[0].targetId, REVIVER_ID);
+assert.equal(rootProvided.actions.length, 4);
+assert.ok(rootProvided.actions.every(action => action.skill === 'Slash'));
+assert.deepEqual(
+  rootProvided.actions.map(action => String(action.targetId)).sort(),
+  [
+    REVIVER_ID,
+    'r824-revive-enemy-paladin-2',
+    'r824-revive-enemy-paladin-3',
+    'r824-revive-enemy-paladin-4'
+  ].sort()
+);
 const rootCandidates = runner.validateActionSet(
   scenarios[0].initialState,
   ROOT_ID,
   rootProvided
 );
-assert.equal(rootCandidates.length, 1);
-assert.equal(rootCandidates[0].skill, 'Slash');
-assert.equal(rootCandidates[0].targetId, REVIVER_ID);
-assert.equal(rootCandidates[0].tokenTransition, undefined);
+assert.equal(rootCandidates.length, 4);
+assert.ok(rootCandidates.every(action => action.skill === 'Slash'
+  && action.tokenTransition === undefined));
 
 const decisionPointIdentity = {
   schema: Ensemble.DECISION_POINT_SCHEMA,
@@ -391,9 +405,9 @@ try {
     worldInventory: { complete: false },
     continuationPolicy: 'material_baseline',
     horizonPlies: 32,
-    maxCandidates: 1,
+    maxCandidates: 4,
     maxCells: 4,
-    maxTotalBranches: 4
+    maxTotalBranches: 16
   });
 } finally {
   runner.runCounterfactualActionComparison = originalRunCounterfactualActionComparison;
@@ -408,11 +422,13 @@ assert.deepEqual(evaluation.evaluation.coverage, {
 assert.equal(evaluation.evaluation.worldCells.length, 4);
 assert.equal(capturedRuns.length, 4);
 assert.ok(evaluation.evaluation.worldCells.every(cell =>
-  cell.candidateOutcomes.length === 1
-    && cell.candidateOutcomes[0].complete === true
-    && cell.candidateOutcomes[0].terminal === true
-    && cell.candidateOutcomes[0].candidateHandle === 'candidate:0'
-), 'all world-policy cells must complete the same verified controlled-actor candidate');
+  cell.candidateOutcomes.length === 4
+    && cell.candidateOutcomes.every((row, index) =>
+      row.complete === true
+        && row.terminal === true
+        && row.candidateHandle === 'candidate:' + String(index)
+    )
+), 'all world-policy cells must complete the same four verified controlled-actor candidates');
 
 const runsByCell = new Map(capturedRuns.map(run =>
   [run.scenarioId + '|' + run.policyId, run]
@@ -426,95 +442,103 @@ for (const cell of evaluation.evaluation.worldCells) {
   assert.ok(run, 'every R824 world-policy cell must retain its exact underlying R173 comparison');
   const comparison = run.comparison;
   assert.equal(comparison.metadata.syntheticOnly, true);
-  assert.equal(comparison.traces.length, 1);
-  const trace = comparison.traces[0];
-  const events = trace.events;
+  assert.equal(comparison.traces.length, 4);
+  assert.equal(comparison.decisions.length, 1);
+  assert.deepEqual(
+    comparison.decisions[0].rootLegalActions.map(action => runner.counterfactualActionExecutionKey(action)),
+    rootCandidates.map(action => runner.counterfactualActionExecutionKey(action)),
+    'the same full controlled-actor root candidate set must be preserved in every world-policy cell'
+  );
 
-  const rootEvent = events.find(event =>
-    event.type === 'attack_action'
-      && event.actorId === ROOT_ID
-      && event.skill === 'Slash');
-  assert.ok(rootEvent, 'the fixed controlled-actor root candidate must execute through R173');
-  assert.equal(rootEvent.targetId, REVIVER_ID);
+  for (const trace of comparison.traces) {
+    const events = trace.events;
+    const rootEvent = events.find(event =>
+      event.type === 'attack_action'
+        && event.actorId === ROOT_ID
+        && event.skill === 'Slash');
+    assert.ok(rootEvent, 'the fixed controlled-actor root candidate must execute through R173');
+    assert.ok(rootCandidates.some(action => String(action.targetId) === rootEvent.targetId),
+      'each forced root branch must use one member of the verified candidate set');
 
-  const reviveEvent = events.find(event =>
-    event.type === 'native_action'
-      && event.actorId === REVIVER_ID
-      && event.skill === 'Revive');
-  const clericAttack = events.find(event =>
-    event.type === 'attack_action'
-      && event.actorId === REVIVER_ID
-      && event.skill === 'Judgment Bash');
+    const reviveEvent = events.find(event =>
+      event.type === 'native_action'
+        && event.actorId === REVIVER_ID
+        && event.skill === 'Revive');
+    const clericAttack = events.find(event =>
+      event.type === 'attack_action'
+        && event.actorId === REVIVER_ID
+        && event.skill === 'Judgment Bash');
 
-  if (cell.opponentPolicyIdentity.id === revivePolicy.id) {
-    assert.ok(reviveEvent,
-      'the R376 Revive rotation must select the declared native support candidate when a dead same-side target exists');
-    assert.equal(reviveEvent.targetId, FALLEN_ID);
-    assert.equal(reviveEvent.reviveTransition.targetId, FALLEN_ID);
-    assert.equal(reviveEvent.reviveTransition.expiryClock, 'recipient_owner_turn');
-    assert.ok(reviveEvent.reviveTransition.hpAfter > 0);
-    assert.equal(reviveEvent.reviveTransition.hpAfter, Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
-    assert.equal(reviveEvent.reviveTransition.reviveShieldAmount,
-      Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
-    const revivedAfter = reviveEvent.stateAfterSnapshot.find(unit =>
-      String(unit.id) === FALLEN_ID);
-    assert.equal(revivedAfter.alive, true);
-    assert.equal(revivedAfter.hp, reviveEvent.reviveTransition.hpAfter);
-    assert.equal(revivedAfter.reviveShieldAmount, reviveEvent.reviveTransition.reviveShieldAmount);
-    assert.equal(revivedAfter.reviveShieldTurns, 1);
-    assert.ok(reviveEvent.tokenTransition);
-    assert.equal(reviveEvent.tokenTransition.cost, 10);
-    assert.equal(reviveEvent.tokenTransition.afterCost,
-      reviveEvent.tokenTransition.before - 10);
+    if (cell.opponentPolicyIdentity.id === revivePolicy.id) {
+      assert.ok(reviveEvent,
+        'the R376 Revive rotation must select the declared native support candidate when a dead same-side target exists');
+      assert.equal(reviveEvent.targetId, FALLEN_ID);
+      assert.equal(reviveEvent.reviveTransition.targetId, FALLEN_ID);
+      assert.equal(reviveEvent.reviveTransition.expiryClock, 'recipient_owner_turn');
+      assert.ok(reviveEvent.reviveTransition.hpAfter > 0);
+      assert.equal(reviveEvent.reviveTransition.hpAfter, Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
+      assert.equal(reviveEvent.reviveTransition.reviveShieldAmount,
+        Math.round(reviveEvent.reviveTransition.maxHP * 0.10));
+      const revivedAfter = reviveEvent.stateAfterSnapshot.find(unit =>
+        String(unit.id) === FALLEN_ID);
+      assert.equal(revivedAfter.alive, true);
+      assert.equal(revivedAfter.hp, reviveEvent.reviveTransition.hpAfter);
+      assert.equal(revivedAfter.reviveShieldAmount, reviveEvent.reviveTransition.reviveShieldAmount);
+      assert.equal(revivedAfter.reviveShieldTurns, 1);
+      assert.ok(reviveEvent.tokenTransition);
+      assert.equal(reviveEvent.tokenTransition.cost, 10);
+      assert.equal(reviveEvent.tokenTransition.afterCost,
+        reviveEvent.tokenTransition.before - 10);
 
-    const revivedActorAction = events.find((event, index) =>
-      index > events.indexOf(reviveEvent)
-        && event.type === 'attack_action'
-        && event.actorId === FALLEN_ID);
-    assert.ok(revivedActorAction,
-      'the scheduler must grant the revived occupied actor its immediate eligible action after the native Revive response');
-  } else {
-    assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
-    assert.ok(clericAttack,
-      'the comparison R376 policy must select its declared Judgment Bash attack slot');
-    assert.equal(clericAttack.targetId, ROOT_ID);
-    assert.equal(reviveEvent, undefined,
-      'the attack-only rotation must not invoke Revive when its declared slot is Judgment Bash');
-    const fallenAfterResponse = clericAttack.stateAfterSnapshot.find(unit =>
-      String(unit.id) === FALLEN_ID);
-    assert.equal(fallenAfterResponse.alive, false);
-    assert.equal(fallenAfterResponse.hp, 0);
-  }
+      const revivedActorAction = events.find((event, index) =>
+        index > events.indexOf(reviveEvent)
+          && event.type === 'attack_action'
+          && event.actorId === FALLEN_ID);
+      assert.ok(revivedActorAction,
+        'the cycle-frozen 5v5 scheduler must grant the revived occupied actor its immediate eligible action');
+    } else {
+      assert.equal(cell.opponentPolicyIdentity.id, attackPolicy.id);
+      assert.ok(clericAttack,
+        'the comparison R376 policy must select its declared Judgment Bash attack slot');
+      assert.equal(clericAttack.targetId, ROOT_ID);
+      assert.equal(reviveEvent, undefined,
+        'the attack-only rotation must not invoke Revive when its declared slot is Judgment Bash');
+      const fallenAfterResponse = clericAttack.stateAfterSnapshot.find(unit =>
+        String(unit.id) === FALLEN_ID);
+      assert.equal(fallenAfterResponse.alive, false);
+      assert.equal(fallenAfterResponse.hp, 0);
+    }
 
-  const terminal = events.filter(event => event.type === 'terminal').at(-1);
+    const terminal = events.filter(event => event.type === 'terminal').at(-1);
   assert.ok(terminal, 'the native Revive response rollout must reconcile a terminal Engine result');
   assert.equal(terminal.winnerSide, 'ally');
 
-  const row = cell.candidateOutcomes[0];
-  assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
-  assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(row.continuationReceipt, {
-    rootDecisionPointSha256: runner.hashJson(row.continuationReceipt.rootDecisionPointIdentity),
-    sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
-    opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
-    simulatorIdentity: row.continuationReceipt.simulatorIdentity,
-    rolloutConfigurationSha256: row.continuationReceipt.rolloutConfigurationSha256,
-    trajectorySha256: row.continuationReceipt.trajectorySha256,
-    terminalStateSha256: row.continuationReceipt.terminalStateSha256,
-    continuationStateSha256: row.continuationReceipt.continuation.stateSha256,
-    continuationObservationSha256: row.continuationReceipt.continuation.observationSha256,
-    continuationCursor: row.continuationReceipt.continuation.cursor,
-    featureCutoff: 'pre_action_exclusive',
-    postDecisionOutcomeIncluded: false
-  }), row.continuationReceipt);
+  for (const row of cell.candidateOutcomes) {
+    assert.ok(Ensemble.isSimulatorCreatedContinuationReceipt(row.continuationReceipt));
+    assert.strictEqual(Ensemble.validateSimulatorCreatedContinuationReceipt(row.continuationReceipt, {
+      rootDecisionPointSha256: runner.hashJson(row.continuationReceipt.rootDecisionPointIdentity),
+      sourceWorldIdentity: row.continuationReceipt.sourceWorldIdentity,
+      opponentPolicyIdentity: row.continuationReceipt.opponentPolicyIdentity,
+      simulatorIdentity: row.continuationReceipt.simulatorIdentity,
+      rolloutConfigurationSha256: row.continuationReceipt.rolloutConfigurationSha256,
+      trajectorySha256: row.continuationReceipt.trajectorySha256,
+      terminalStateSha256: row.continuationReceipt.terminalStateSha256,
+      continuationStateSha256: row.continuationReceipt.continuation.stateSha256,
+      continuationObservationSha256: row.continuationReceipt.continuation.observationSha256,
+      continuationCursor: row.continuationReceipt.continuation.cursor,
+      featureCutoff: 'pre_action_exclusive',
+      postDecisionOutcomeIncluded: false
+    }), row.continuationReceipt);
+  }
 }
 
 const receipts = evaluation.evaluation.worldCells.flatMap(cell =>
   cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean)
 );
-assert.equal(receipts.length, 4);
-assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 4);
+assert.equal(receipts.length, 16);
+assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 16);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
 console.log(
-  'R824 native Revive response integration passed: the same verified root candidate runs across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, and the scheduler resumes that occupied actor; synthetic-only.'
+  'R824 native Revive response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Revive policy executes the native support transition, restores and shields its dead ally, and the cycle-frozen 5v5 scheduler grants that occupied actor its immediate action; synthetic-only.'
 );
