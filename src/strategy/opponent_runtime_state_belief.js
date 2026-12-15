@@ -5000,6 +5000,12 @@ function projectOpponentRuntimeStateFeatures(belief) {
   {
     const inventory = controlledActorInventoryValidation.inventory;
     const currentSkillInventoryObserved = controlledActorInventoryValidation.currentSkillInventoryObserved;
+    const responseLastLogId = belief.sourceEvidence?.responseCursor?.lastLogId;
+    const controlledActorSide = belief.controlledActor.side;
+    if (!Number.isSafeInteger(responseLastLogId) || responseLastLogId < 0
+        || !['ally', 'enemy'].includes(controlledActorSide)) {
+      throw new TypeError('controlled actor skill inventory must retain exact source-issued R244 response binding');
+    }
     // Only the exact immutable object issued by the R244-backed normalizer may
     // turn skills.inventory into observed state. A copied record or a status
     // string supplied by a caller is not sufficient source evidence.
@@ -5026,8 +5032,8 @@ function projectOpponentRuntimeStateFeatures(belief) {
             || inventory.turnNo !== belief.decisionCursor.turnNo
             || inventory.observedAtLogId !== responseLastLogId
             || typeof inventory.actorRef !== 'string'
-            || !inventory.actorRef.startsWith(actor.side + ':')
-            || inventory.actorRef.length <= actor.side.length + 1
+            || !inventory.actorRef.startsWith(controlledActorSide + ':')
+            || inventory.actorRef.length <= controlledActorSide.length + 1
             || inventory.decisionEligible !== false
             || inventory.serverActionAcceptance !== 'not_established_by_skill_descriptor'
             || typeof inventory.inventoryRevision !== 'string'
