@@ -2350,6 +2350,12 @@
         'featureProviderIdentitySha256', 'featureNames', 'features'
       ];
       const matchClusters = new Map(), rootMatches = new Map(), rootCandidates = new Map();
+      // A world ID is stable only within its exact root decision point. Keep
+      // both the source label and semantic state identity distinct: labels are
+      // used for receipt joins, while state+knownness prevents aliases from
+      // multiplying one scenario in the development cohort.
+      const worldIdentityByRootAndId = new Map();
+      const worldIdByRootAndSemanticState = new Map();
       const receipts = new Set(), cells = new Map();
       const outcomes = { policySideWin: 0, opponentSideWin: 0, draw: 0 };
       const decisiveClusters = new Set();
@@ -2499,6 +2505,28 @@
         }
         for (const field of ['id', 'version', 'matchId']) nonempty(material[field], label + '.scenarioMaterializationIdentity.' + field);
         for (const field of ['configSha256', 'sourceSha256', 'scenarioSha256']) sha(material[field], label + '.scenarioMaterializationIdentity.' + field);
+
+        const rootWorldIdKey = row.rootDecisionPointSha256 + '|' + world.worldId;
+        const worldIdentitySha256 = canonicalSha(world);
+        if (worldIdentityByRootAndId.has(rootWorldIdKey)
+            && worldIdentityByRootAndId.get(rootWorldIdKey) !== worldIdentitySha256) {
+          fail(label + ' reuses a world ID for a different state/evidence/materialization within the same root decision point',
+            'WPR_CONTINUATION_WORLD_IDENTITY_MISMATCH');
+        }
+        worldIdentityByRootAndId.set(rootWorldIdKey, worldIdentitySha256);
+
+        const semanticWorldSha256 = canonicalSha({
+          worldStateSha256: world.worldStateSha256,
+          knownnessSha256: world.knownnessSha256
+        });
+        const rootSemanticWorldKey = row.rootDecisionPointSha256 + '|' + semanticWorldSha256;
+        if (worldIdByRootAndSemanticState.has(rootSemanticWorldKey)
+            && worldIdByRootAndSemanticState.get(rootSemanticWorldKey) !== world.worldId) {
+          fail(label + ' aliases one semantic state/knownness world under multiple world IDs within the same root decision point',
+            'WPR_CONTINUATION_WORLD_ALIAS_DUPLICATE');
+        }
+        worldIdByRootAndSemanticState.set(rootSemanticWorldKey, world.worldId);
+
         const priorMatch = rootMatches.get(row.rootDecisionPointSha256);
         if (priorMatch && priorMatch !== matchSha) fail(label + ' splits one root across source matches',
           'WPR_CONTINUATION_ROOT_MATCH_MISMATCH');

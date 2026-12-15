@@ -1366,6 +1366,54 @@ test('R419 continuation target keeps all candidate branches in one source-match 
   assert.deepEqual(result.sourceMatchClusterIds, developmentClusterIds);
   assert.deepEqual(result.splitManifest.finalTestClusters, [finalTestClusterId]);
 
+  function appendWorldVariant(variant, { changeWorldId = false, changeSemanticState = false } = {}) {
+    return developmentRows.concat(developmentRows.slice(0, 2).map((row, index) => {
+      const originalWorld = row.sourceWorldIdentity;
+      const worldId = changeWorldId ? originalWorld.worldId + '-alias' : originalWorld.worldId;
+      const worldStateSha256 = changeSemanticState
+        ? Learning.digest({ variant, worldId, index, state: 'different' })
+        : originalWorld.worldStateSha256;
+      const knownnessSha256 = changeSemanticState
+        ? Learning.digest({ variant, worldId, index, knownness: 'different' })
+        : originalWorld.knownnessSha256;
+      const scenarioMaterializationIdentity = {
+        ...originalWorld.scenarioMaterializationIdentity,
+        worldId,
+        inputWorldStateSha256: worldStateSha256,
+        scenarioSha256: Learning.digest({ variant, worldId, worldStateSha256, index })
+      };
+      return {
+        ...row,
+        receiptSha256: Learning.digest({ original: row.receiptSha256, variant, index }),
+        sourceWorldIdentity: {
+          ...originalWorld,
+          worldId,
+          worldStateSha256,
+          knownnessSha256,
+          evidenceRef: 'fixture://wpr/' + variant,
+          evidenceSha256: Learning.digest({ variant, worldId, index }),
+          scenarioMaterializationIdentity
+        }
+      };
+    }));
+  }
+
+  const reusedWorldIdRows = appendWorldVariant('same-id-different-payload', {
+    changeSemanticState: true
+  });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    reusedWorldIdRows, contract, { splitManifest, allowSyntheticFixtures: true }
+  ), error => error.code === 'WPR_CONTINUATION_WORLD_IDENTITY_MISMATCH',
+  'one world ID cannot name different state/evidence/materializations for the same root decision point');
+
+  const aliasedWorldRows = appendWorldVariant('same-semantic-world-under-two-ids', {
+    changeWorldId: true
+  });
+  assert.throws(() => R419.validateCandidateContinuationTrainingRows(
+    aliasedWorldRows, contract, { splitManifest, allowSyntheticFixtures: true }
+  ), error => error.code === 'WPR_CONTINUATION_WORLD_ALIAS_DUPLICATE',
+  'two source IDs cannot double-count the same state+knownness world for one root decision point');
+
   const missingVerifiedRootDigest = structuredClone(developmentRows);
   delete missingVerifiedRootDigest[0].verifiedRootActionSha256;
   assert.throws(() => R419.validateCandidateContinuationTrainingRows(
