@@ -5,8 +5,8 @@ const gameClientState = __require("runtime/adapters/game_client_state_adapter.js
 const LiveCombatStatObservationR246 = __require("runtime/adapters/live_combat_stat_observation.js");
 
 const PROVIDER_ID = 'veyra.opponent_runtime_state_belief';
-const PROVIDER_VERSION = '1.31.0';
-const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.29.0';
+const PROVIDER_VERSION = '1.32.0';
+const BELIEF_SCHEMA = 'veyra.opponent_runtime_state_belief.v1.30.0';
 const OBSERVED_SKILL_EVENT_SCHEMA = 'veyra.observed_skill_event.r246.v2';
 const EXCHANGE_COMBAT_STAT_BREAKDOWN_SCHEMA = 'veyra.exchange_combat_stat_breakdown.r246.v1';
 const SKILL_DESCRIPTOR_METADATA_SCHEMA = 'veyra.current_viewer_skill_descriptor_metadata.r422.v1';
@@ -135,6 +135,18 @@ const DIRECT_COMBAT_STAT_FIELDS = Object.freeze([
   'pet_attack', 'pet_attack_raw_total', 'pet_attack_contribution',
   'pet_defense', 'pet_defense_raw_total', 'pet_defense_contribution'
 ]);
+
+// The R173 Engine consumes primary critical operands from the attacker and
+// retaliation critical operands from the defender. Preserve only that explicit
+// resolver-role mapping; every other formula operand remains role-unresolved.
+const EXCHANGE_RESOLUTION_SUBJECT_ROLES = Object.freeze({
+  criticalChance: 'actor',
+  criticalTriggered: 'actor',
+  criticalMultiplier: 'actor',
+  retaliationCriticalChance: 'target',
+  retaliationCriticalTriggered: 'target',
+  retaliationCriticalMultiplier: 'target'
+});
 
 const CURRENT_PROFILE_SOURCE_FIELDS = Object.freeze({
   attackCore: Object.freeze(['attack_core_effective']),
@@ -1997,23 +2009,32 @@ function profileChannelsForObservation(observation, role) {
   return { channels, profileValues };
 }
 
-function projectTypedExchangeFields(source) {
+function projectTypedExchangeFields(source, sourcePathBase, sourceFieldMap, subjectRoles = null) {
   const projected = {};
-  if (!isRecord(source)) return projected;
+  if (!isRecord(source) || typeof sourcePathBase !== 'string' || !isRecord(sourceFieldMap)) {
+    return projected;
+  }
   for (const [field, value] of Object.entries(source)) {
-    if (typeof value === 'number' && Number.isFinite(value)) {
-      projected[field] = {
-        value,
-        knownness: value === 0 ? 'observed_numeric_zero' : 'observed_numeric',
-        temporalScope: 'this_exchange_only'
-      };
-    } else if (typeof value === 'boolean') {
-      projected[field] = {
-        value,
-        knownness: value ? 'observed_boolean_true' : 'observed_boolean_false',
-        temporalScope: 'this_exchange_only'
-      };
+    if (typeof value !== 'number' && typeof value !== 'boolean') continue;
+    if (typeof value === 'number' && !Number.isFinite(value)) continue;
+    const sourceField = ownField(sourceFieldMap, field);
+    if (!sourceField.present || sourceField.status !== 'present'
+        || typeof sourceField.value !== 'string' || !sourceField.value.trim()) continue;
+    const item = {
+      value,
+      knownness: typeof value === 'boolean'
+        ? (value ? 'observed_boolean_true' : 'observed_boolean_false')
+        : value === 0 ? 'observed_numeric_zero' : 'observed_numeric',
+      temporalScope: 'this_exchange_only',
+      sourceField: sourceField.value,
+      sourcePath: sourcePathBase + '.' + sourceField.value
+    };
+    const subjectRole = subjectRoles ? ownField(subjectRoles, field) : { present: false };
+    if (subjectRole.present && subjectRole.status === 'present'
+        && ['actor', 'target'].includes(subjectRole.value)) {
+      item.subjectRole = subjectRole.value;
     }
+    projected[field] = item;
   }
   return projected;
 }
@@ -2110,8 +2131,15 @@ function makeExchangeObservation(observation, role, unitRef) {
     sourcePath: 'new_logs[id=' + logId + '].details.formula',
     channels: profile.channels,
     combatStatBreakdown,
-    resolution: projectTypedExchangeFields(observation.resolution),
-    exchange: projectTypedExchangeFields(observation.exchange),
+    resolution: projectTypedExchangeFields(
+      observation.resolution,
+      'new_logs[id=' + logId + '].details.formula.resolution',
+      LiveCombatStatObservationR246.RESOLUTION_FIELDS,
+      EXCHANGE_RESOLUTION_SUBJECT_ROLES),
+    exchange: projectTypedExchangeFields(
+      observation.exchange,
+      'new_logs[id=' + logId + '].details.formula.exchange',
+      LiveCombatStatObservationR246.EXCHANGE_FIELDS),
     skillName: skillName.present && skillName.status === 'present'
       && typeof skillName.value === 'string' ? skillName.value : null
   };
