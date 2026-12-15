@@ -6,6 +6,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 function fighter(id, side) {
   return api.effects.makeCombatant({
     id, side, maxHP: 100000, hp: 100000, shield: 0,
+    tokens: 0, tokensMax: 20,
     attackCore: 100, attackEquipment: 20,
     defenseCore: 50, defenseEquipment: 10,
     critChance: 0, critMultiplier: 1,
