@@ -733,7 +733,17 @@ function snapshotTargetProviderResult(value, skillName) {
     code,
     skillName + ' target provider result ' + path + ' ' + detail
   );
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!value || typeof value !== 'object') {
+    fail('STRATEGY_TARGET_SET_INCOMPLETE',
+      skillName + ' targetProvider must return an own-data result record');
+  }
+  let rootIsArray;
+  try {
+    rootIsArray = Array.isArray(value);
+  } catch (_reflectionError) {
+    fail(code, skillName + ' target provider result root could not be inspected');
+  }
+  if (rootIsArray) {
     fail('STRATEGY_TARGET_SET_INCOMPLETE',
       skillName + ' targetProvider must return an own-data result record');
   }
@@ -743,8 +753,11 @@ function snapshotTargetProviderResult(value, skillName) {
   const maxNodes = 4096;
   const maxDepth = 32;
   const maxArrayLength = 10000;
+  const maxRecordProperties = 4096;
+  const maxTotalProperties = 16384;
   const maxStringLength = 8192;
   const maxTotalStringLength = 1024 * 1024;
+  let totalProperties = 0;
   let totalStringLength = 0;
 
   function snapshotText(text, path) {
@@ -797,20 +810,30 @@ function snapshotTargetProviderResult(value, skillName) {
     active.add(node);
 
     let prototype;
-    let descriptors;
     let keys;
     try {
       prototype = Object.getPrototypeOf(node);
-      descriptors = Object.getOwnPropertyDescriptors(node);
-      keys = Reflect.ownKeys(descriptors);
+      // Bound key enumeration before allocating a descriptor map for the
+      // entire provider-owned object. Reflect.ownKeys returns only present
+      // keys; sparse arrays are rejected below by comparing against length.
+      keys = Reflect.ownKeys(node);
     } catch (_reflectionError) {
-      failResult(path, 'descriptors could not be inspected');
+      failResult(path, 'own keys or prototype could not be inspected');
+    }
+    totalProperties += keys.length;
+    if (totalProperties > maxTotalProperties) {
+      failResult(path, 'exceeds the aggregate property-count budget');
     }
 
     let result;
     if (Array.isArray(node)) {
       if (prototype !== Array.prototype) failResult(path, 'array must use the ordinary Array prototype');
-      const lengthDescriptor = descriptors.length;
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(node, 'length');
+      } catch (_reflectionError) {
+        failResult(path, 'array length descriptor could not be inspected');
+      }
       if (!lengthDescriptor
           || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
           || !Number.isSafeInteger(lengthDescriptor.value)
@@ -829,7 +852,12 @@ function snapshotTargetProviderResult(value, skillName) {
         }
       }
       for (let index = 0; index < length; index += 1) {
-        const descriptor = descriptors[String(index)];
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(node, String(index));
+        } catch (_reflectionError) {
+          failResult(path + '[' + index + ']', 'array element descriptor could not be inspected');
+        }
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
           const identityCode = identityErrorCode(path + '[' + index + ']');
@@ -846,11 +874,19 @@ function snapshotTargetProviderResult(value, skillName) {
       if (prototype !== Object.prototype && prototype !== null) {
         failResult(path, 'record must use the ordinary Object or null prototype');
       }
+      if (keys.length > maxRecordProperties) {
+        failResult(path, 'record exceeds the per-record property-count limit');
+      }
       result = Object.create(null);
       for (const key of keys) {
         if (typeof key !== 'string') failResult(path, 'record may not contain symbol-keyed fields');
         const boundedKey = snapshotText(key, path + '.<property>');
-        const descriptor = descriptors[key];
+        let descriptor;
+        try {
+          descriptor = Object.getOwnPropertyDescriptor(node, key);
+        } catch (_reflectionError) {
+          failResult(path + '.' + boundedKey, 'property descriptor could not be inspected');
+        }
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
           // The provider-result graph is an outer boundary around target
@@ -873,6 +909,7 @@ function snapshotTargetProviderResult(value, skillName) {
         });
       }
     }
+
     active.delete(node);
     return result;
   }
