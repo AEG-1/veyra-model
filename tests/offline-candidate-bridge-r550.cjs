@@ -2,8 +2,10 @@
 
 const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
+const { buildFiveSlotCombatModel, vacantSlotId } = require('../src/core/roster_slots.js');
 const {
   adaptR501ActionForR173,
+  buildR550NativeTargetCoverage,
   createR173LegalActionsProvider,
   createR173LegalActionSetFromR514,
   hashOfflineSelfPlayValueR500,
@@ -694,5 +696,118 @@ assert.equal(unresolvedHeal.reasonCode, 'target_set_input_unknown');
 assert.equal(unresolvedHeal.targetSetProbe, true);
 assert.equal(unresolvedHeal.targetCandidateCountKnown, false);
 assert.equal(clericCandidates.coverage.candidateAudit.schedulerBoundary.matchSchedulerCursorParityEstablished, false);
+
+// Sanctified Breach is a party-target action. Its exact domain is all
+// living occupied allies including the caster, but only after the full 5+5
+// fixed slot roster (including canonical vacant-slot sentinels) is proven.
+const sanctifiedRealRoster = [];
+for (const side of ['ally', 'enemy']) {
+  for (let position = 1; position <= 5; position += 1) {
+    if (side === 'ally' && position === 5) continue;
+    const defeatedAlly = side === 'ally' && position === 2;
+    sanctifiedRealRoster.push({
+      id: side + '-cleric-' + position,
+      side,
+      class: 'Cleric',
+      position,
+      alive: !defeatedAlly,
+      hp: defeatedAlly ? 0 : 100,
+      maxHP: 100
+    });
+  }
+}
+const sanctifiedSlotModel = buildFiveSlotCombatModel(sanctifiedRealRoster);
+const sanctifiedRoster = sanctifiedSlotModel.roster;
+const sanctifiedActor = sanctifiedRoster.find(unit => unit.id === 'ally-cleric-1');
+const sanctifiedRosterIds = sanctifiedRoster.map(unit => unit.id);
+const sanctifiedAction = { targetId: null, targetIds: [], targetCount: 3 };
+const sanctifiedCoverage = buildR550NativeTargetCoverage({
+  skillName: 'Sanctified Breach',
+  skillActions: [sanctifiedAction],
+  disposition: null,
+  actor: sanctifiedActor,
+  roster: sanctifiedRoster,
+  rosterIds: sanctifiedRosterIds,
+  mode: '5v5'
+});
+assert.deepEqual(sanctifiedCoverage.eligibleUnitIds,
+  ['ally-cleric-1', 'ally-cleric-3', 'ally-cleric-4']);
+assert.equal(sanctifiedCoverage.evaluatedUnitIds.length, 10);
+assert.equal(sanctifiedCoverage.excludedUnits.length, 7);
+assert.equal(sanctifiedCoverage.excludedUnits.find(row =>
+  row.unitId === vacantSlotId('ally', 5))?.reason, 'vacant_slot',
+  'a canonical vacant ally slot occupies one of the five team positions but is never a party recipient');
+assert.equal(sanctifiedCoverage.excludedUnits.find(row =>
+  row.unitId === 'ally-cleric-2')?.reason, 'not_living_same_side_recipient');
+assert.equal(sanctifiedCoverage.excludedUnits.filter(row =>
+  row.reason === 'wrong_side').length, 5);
+assert.deepEqual(
+  [...sanctifiedCoverage.eligibleUnitIds,
+    ...sanctifiedCoverage.excludedUnits.map(row => row.unitId)].sort(),
+  sanctifiedRosterIds.slice().sort(),
+  'Sanctified Breach recipients and exclusions must partition all ten fixed slots exactly once'
+);
+
+const imbalancedSanctifiedRoster = structuredClone(sanctifiedRoster);
+const vacantAlly = imbalancedSanctifiedRoster.find(unit => unit.slotVacant === true);
+vacantAlly.side = 'enemy';
+vacantAlly.id = vacantSlotId('enemy', vacantAlly.position);
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Sanctified Breach',
+  skillActions: [sanctifiedAction],
+  actor: sanctifiedActor,
+  roster: imbalancedSanctifiedRoster,
+  rosterIds: imbalancedSanctifiedRoster.map(unit => unit.id),
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE',
+'four ally slots and six enemy rows may not masquerade as a fixed 5v5 partition');
+
+const malformedSideRoster = structuredClone(sanctifiedRoster);
+malformedSideRoster.find(unit => unit.id === 'enemy-cleric-5').side = 'opponent';
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Sanctified Breach',
+  skillActions: [sanctifiedAction],
+  actor: sanctifiedActor,
+  roster: malformedSideRoster,
+  rosterIds: malformedSideRoster.map(unit => unit.id),
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE',
+'non-canonical roster side labels must fail closed');
+
+const duplicateSlotRoster = structuredClone(sanctifiedRoster);
+duplicateSlotRoster.find(unit => unit.id === 'ally-cleric-4').position = 3;
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Sanctified Breach',
+  skillActions: [sanctifiedAction],
+  actor: sanctifiedActor,
+  roster: duplicateSlotRoster,
+  rosterIds: duplicateSlotRoster.map(unit => unit.id),
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE',
+'duplicate slot positions and missing canonical positions must fail closed');
+
+const malformedVacantSlotRoster = structuredClone(sanctifiedRoster);
+const malformedVacantSlot = malformedVacantSlotRoster.find(unit => unit.slotVacant === true);
+malformedVacantSlot.alive = true;
+malformedVacantSlot.hp = 10;
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Sanctified Breach',
+  skillActions: [sanctifiedAction],
+  actor: sanctifiedActor,
+  roster: malformedVacantSlotRoster,
+  rosterIds: malformedVacantSlotRoster.map(unit => unit.id),
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE',
+'vacant positions must retain the canonical zero-HP, defeated-slot sentinel');
+
+assert.throws(() => buildR550NativeTargetCoverage({
+  skillName: 'Sanctified Breach',
+  skillActions: [{ ...sanctifiedAction, targetCount: 2 }],
+  actor: sanctifiedActor,
+  roster: sanctifiedRoster,
+  rosterIds: sanctifiedRosterIds,
+  mode: '5v5'
+}), error => error.code === 'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE',
+'the party action targetCount must exactly match all three living occupied allies');
 
 console.log('R550 candidate bridge passed: exact candidates, R511/R514 identity binding and full native-target partitions validated; Tier-1 only');

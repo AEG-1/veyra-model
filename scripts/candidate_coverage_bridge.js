@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { VACANT_SLOT_PREFIX, vacantSlotId } = require('../src/core/roster_slots.js');
 
 function stableOfflineSelfPlayValueR500(value) {
   if (Array.isArray(value)) return `[${value.map(stableOfflineSelfPlayValueR500).join(',')}]`;
@@ -190,6 +191,60 @@ function assertR550SingleTargetCandidates(skillName, skillActions, eligibleUnitI
       'R550_NATIVE_TARGET_CANDIDATES_INCOMPLETE');
   }
 }
+function validateR550SanctifiedBreachRosterSlots(roster, rosterIds, mode) {
+  const invalid = message => fail(
+    'Sanctified Breach requires a complete canonical five-slot-per-side roster: ' + message,
+    'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE'
+  );
+  if (mode !== '5v5' || !Array.isArray(roster) || roster.length !== 10
+      || !Array.isArray(rosterIds) || rosterIds.length !== 10) {
+    invalid('mode and roster length do not describe 5v5');
+  }
+
+  const slots = { ally: new Map(), enemy: new Map() };
+  const ids = new Set();
+  for (let index = 0; index < roster.length; index += 1) {
+    const unit = roster[index];
+    if (!isRecord(unit) || !['ally', 'enemy'].includes(unit.side)) {
+      invalid('roster[' + index + '] has a non-canonical side label');
+    }
+    if (typeof unit.id !== 'string' || !unit.id.trim() || ids.has(unit.id)) {
+      invalid('roster[' + index + '] has a missing, non-string or duplicate slot identity');
+    }
+    if (rosterIds[index] !== unit.id) {
+      invalid('roster identity order differs from the complete slot roster');
+    }
+    if (!Number.isSafeInteger(unit.position) || unit.position < 1 || unit.position > 5) {
+      invalid('roster[' + index + '] must bind one integer position from 1 through 5');
+    }
+    if (unit.slotVacant !== undefined && typeof unit.slotVacant !== 'boolean') {
+      invalid('roster[' + index + '] has a malformed vacancy marker');
+    }
+    const sideSlots = slots[unit.side];
+    if (sideSlots.has(unit.position)) {
+      invalid(unit.side + ' has more than one occupant for slot ' + unit.position);
+    }
+    if (unit.slotVacant === true) {
+      if (unit.id !== vacantSlotId(unit.side, unit.position)
+          || unit.alive !== false || unit.hp !== 0) {
+        invalid('vacant slots must retain the canonical ID, defeated flag and zero-HP sentinel');
+      }
+    } else if (unit.id.startsWith(VACANT_SLOT_PREFIX + ':')) {
+      invalid('an occupied combatant may not use the reserved vacant-slot identity namespace');
+    }
+    ids.add(unit.id);
+    sideSlots.set(unit.position, unit);
+  }
+
+  for (const side of ['ally', 'enemy']) {
+    const sideSlots = slots[side];
+    if (sideSlots.size !== 5) invalid(side + ' must contain exactly five occupied-or-vacant slot records');
+    for (let position = 1; position <= 5; position += 1) {
+      if (!sideSlots.has(position)) invalid(side + ' is missing canonical slot ' + position);
+    }
+  }
+}
+
 function buildR550NativeTargetCoverage({ skillName, skillActions, disposition, actor, roster, rosterIds, mode }) {
   if (skillName === 'Heal') {
     const normalized = normalizeR550TargetCoveragePartition(
@@ -205,6 +260,9 @@ function buildR550NativeTargetCoverage({ skillName, skillActions, disposition, a
   const actorId = actor?.id;
   if (typeof actorId !== 'string' || !actorId.trim()) {
     fail(skillName + ' requires a canonical string actor ID', 'R550_NATIVE_TARGET_COVERAGE_INVALID');
+  }
+  if (skillName === 'Sanctified Breach') {
+    validateR550SanctifiedBreachRosterSlots(roster, rosterIds, mode);
   }
   const sameSideMembers = roster.filter(unit =>
     unit.side === actor.side && unit.slotVacant !== true
@@ -228,10 +286,6 @@ function buildR550NativeTargetCoverage({ skillName, skillActions, disposition, a
         : unit.id === actorId ? 'actor_cannot_be_a_revive_recipient' : 'not_defeated';
     evidence = 'R511 decision-bound full-roster state; eligible recipients are defeated non-caster same-side units';
   } else if (skillName === 'Sanctified Breach') {
-    if (mode !== '5v5' || roster.length !== 10) {
-      fail('Sanctified Breach target coverage is supported only for the exact 5v5 roster',
-        'R550_NATIVE_TARGET_DOMAIN_INCOMPLETE');
-    }
     eligibleUnits = sameSideMembers.filter(unit => unit.alive === true && unit.hp > 0);
     if (!eligibleUnits.some(unit => unit.id === actorId)
         || eligibleUnits.length < 1 || eligibleUnits.length > 5) {
@@ -908,6 +962,7 @@ function createR173LegalActionsProvider({ runtimeApi, offlineProvider, scenarioB
 
 module.exports = Object.freeze({
   adaptR501ActionForR173,
+  buildR550NativeTargetCoverage,
   createR173LegalActionSetFromR514,
   createR173LegalActionsProvider,
   hashOfflineSelfPlayValueR500,
