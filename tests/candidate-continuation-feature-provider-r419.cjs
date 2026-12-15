@@ -453,6 +453,45 @@ privateChanged.units[1].actorPrivate.equipment.secret = 'changed';
 privateChanged.units[1].actorPrivate.pet.secret = 'changed';
 assert.deepEqual(bundle.featureProvider(privateChanged, contextFor(privateChanged)), features);
 
+// R246 v1.11 current-status rows and same-response roster summaries are not
+// R419 continuation features. The continuation provider consumes its fixed
+// R173 public/history schema only; a same-response feature-row extension,
+// including a forged decision-time scope, must not become a trained feature.
+const currentStatusEnriched = structuredClone(observation);
+const currentStatusFieldNames = [
+  'poisonTurns', 'bleedStacks', 'bleedTurns',
+  'reviveShieldAmount', 'reviveShieldTurns'
+];
+currentStatusEnriched.features = currentStatusFieldNames.map((field, index) => ({
+  field: 'current_status.' + field,
+  value: 900 + index,
+  knownness: 'observed_numeric_positive',
+  evidenceClass: 'observed_context',
+  temporalScope: 'current_same_response_roster',
+  decisionEligible: false
+}));
+currentStatusEnriched.features.push({
+  field: 'current_status.stunTurns',
+  value: 999,
+  knownness: 'observed_numeric_positive',
+  evidenceClass: 'observed_context',
+  temporalScope: 'current_decision_state',
+  decisionEligible: true
+});
+currentStatusEnriched.current_same_response_roster = [{
+  actorRef: 'enemy:1',
+  status: { stunTurns: 999, poisonTurns: 999 }
+}];
+const currentStatusFeatures = bundle.featureProvider(
+  currentStatusEnriched, contextFor(currentStatusEnriched)
+);
+assert.deepEqual(currentStatusFeatures, features,
+  'R246 v1.11 current-status and same-response roster rows must not alter R419 trained features');
+assert.deepEqual(Object.keys(currentStatusFeatures), bundle.featureNames,
+  'R419 output must remain the exact registered feature schema');
+assert.equal(Object.keys(currentStatusFeatures).some(name => name.startsWith('current_status.')), false,
+  'same-response status namespace must never be promoted into an R419 feature');
+
 // Sequence and public-state changes have a measurable feature effect.
 const laterHistory = structuredClone(observation);
 laterHistory.publicHistory.push({
