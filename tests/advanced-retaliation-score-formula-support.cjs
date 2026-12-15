@@ -86,7 +86,7 @@ const nonAttackBatch = R246.extractLiveCombatStatObservationsResearch246(nonAtta
 assert.equal(nonAttackBatch.attackObservations.length, 0);
 assert.equal(nonAttackBatch.logRows.length, 1);
 assert.equal(nonAttackBatch.logRows[0].hasFormula, true);
-assert.deepEqual(nonAttackBatch.logRows[0].rawDetails.formula, formula);
+assert.deepEqual(nonAttackBatch.logRows[0].rawDetailsSnapshot.formula, formula);
 assert.deepEqual(nonAttackPayload, nonAttackBefore,
   'non-attack extraction must not mutate the source payload');
 
