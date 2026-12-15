@@ -140,21 +140,22 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.decisionPointReady, false);
   assert.equal(belief.decisionPointReadinessReason,
     'source_authenticated_exclusive_decision_cursor_producer_unavailable');
-  assert.equal(belief.callerAssertedDecisionContext.status, 'unbound_current_viewer_context');
+  assert.equal(belief.callerAssertedDecisionContext.status, 'unverified_caller_asserted');
   assert.equal(belief.callerAssertedDecisionContext.knownness,
-    'current_viewer_identity_not_source_authenticated');
+    'caller_asserted_not_source_authenticated');
   assert.deepEqual(belief.callerAssertedDecisionContext.decisionCursor,
     { turnNo: 7, actionIndex: 2, eventOrder: 8 },
-    'caller-supplied cursor claims remain visible but never become source-authenticated');
-  assert.equal(belief.callerAssertedDecisionContext.decisionPointIdentity, null,
-    'a caller-asserted identity is not decision-point evidence without the R244 issuer capability');
+    'caller-supplied R558 cursor claims remain visible but never become source-authenticated');
+  assert.equal(belief.callerAssertedDecisionContext.decisionPointIdentity.schema,
+    'veyra.strategic_move.decision_point_identity.r558.v1',
+    'R244 actor authentication does not authenticate the exclusive R558 event cursor or candidate set');
   assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.perspective.actorRef, 'ally:1');
-  assert.equal(belief.perspective.actorId, null,
-    'caller-asserted actor identifiers are not promoted without an R244-issued current-viewer capability');
-  assert.equal(belief.perspective.binding, 'unverified_caller_asserted_context_only');
-  assert.equal(belief.perspective.bindingVerified, false);
-  assert.equal(belief.perspective.decisionEligible, false);
+  assert.equal(belief.perspective.actorId, 'game-client:ally:1');
+  assert.equal(belief.perspective.binding,
+    'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping');
+  assert.equal(belief.perspective.bindingVerified, true);
+  assert.equal(belief.perspective.decisionEligible, true);
   assert.equal(belief.coverage.opponentCount, 2);
   assert.equal(belief.coverage.responseBatchContiguous, true);
   assert.equal(belief.coverage.observedExchangeCount, 4);
