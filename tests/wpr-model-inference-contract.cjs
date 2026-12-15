@@ -1179,9 +1179,75 @@ const beliefProjection = {
   })
 };
 
-// v1.5 is retired: only the current #823 v1.6 projection contract is
-// consumable. This synthetic receipt exercises schema admission only; it does
-// not assert that the live producer has an authenticated decision cursor.
+// The v1.9 teammate projection schema is accepted only when the complete
+// R558 decision-point and world-observation contract is also present. This is
+// a synthetic adapter-boundary test, not evidence that the live producer has
+// authenticated a decision cursor or is currently WPR-ready.
+const teammateV19BeliefProjection = {
+  ...beliefProjection,
+  schema: 'veyra.opponent_runtime_state_features.v1.9.0'
+};
+const teammateV19ProjectedMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: teammateV19BeliefProjection,
+  modelBundles: [
+    {
+      id: 'teammate-v1.9-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'teammate-v1.9-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.deepEqual(teammateV19ProjectedMatrix.predictions, projectedMatrix.predictions,
+  'v1.9 schema synchronization does not change model inputs or prediction semantics');
+assert.equal(teammateV19ProjectedMatrix.worldPolicyGridComplete, true);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.eventCursorBindingsAccepted, false);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.exchangeScopedFeatureRowsIncludedInPredictions, false);
+assert.equal(teammateV19ProjectedMatrix.decisionEligibility.decisionIneligibleFeatureRowsIncludedInPredictions, false);
+assert.equal(teammateV19ProjectedMatrix.qualification,
+  'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
+
+// v1.9 does not bypass the source-authenticated decision-time readiness gates.
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: { ...teammateV19BeliefProjection, wprReady: false },
+  modelBundles: [
+    { id: 'not-ready-v1.9-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'not-ready-v1.9-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'v1.9 schema acceptance must not make an unready producer projection consumable');
+
+// Unknown intermediate/forward schemas stay closed until explicitly reviewed.
+const unsupportedBeliefProjection = {
+  ...beliefProjection,
+  schema: 'veyra.opponent_runtime_state_features.v1.8.0'
+};
+assert.throws(() => inference.evaluateWprBeliefProjection({
+  featureProjection: unsupportedBeliefProjection,
+  modelBundles: [
+    { id: 'unsupported-v1.8-a', boundModel: boundA.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 },
+    { id: 'unsupported-v1.8-b', boundModel: boundB.boundModel, featureProvider,
+      featureProviderIdentity: providerIdentity, featureProviderIdentitySha256: providerIdentitySha256 }
+  ],
+  simulatorIdentity
+}), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
+'WPR inference rejects unsupported #823 projection schema versions');
+
+// v1.5 is retired. This synthetic receipt exercises schema admission only;
+// it does not assert that the live producer has an authenticated cursor.
 const legacyBeliefProjection = {
   ...beliefProjection,
   schema: 'veyra.opponent_runtime_state_features.v1.5.0'
