@@ -581,11 +581,18 @@ try {
     receipt: structuredClone(bindingEnvelope.receipt)
   };
   assert.throws(
+    () => ContinuationReceiptCapability.assertSimulatorCreatedCandidateSetBindingReceipt(
+      copiedCandidateSetBindingEnvelope.receipt
+    ),
+    error => error.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
+    'a copied candidate-set receipt has no producer-issued same-process capability'
+  );
+  assert.throws(
     () => Ensemble.validateCandidateSetBindingEnvelope(copiedCandidateSetBindingEnvelope, {
       verifiedRootLegalActions: rootActions, decisionPointIdentity
     }),
-    error => error.code === 'R824_CANDIDATE_SET_BINDING_NOT_SIMULATOR_CREATED',
-    'a copied candidate-set receipt does not inherit the producer issuance capability'
+    error => error.code === 'R824_CANDIDATE_SET_BINDING_MISMATCH',
+    'the producer validator must normalize a copied-sidecar capability failure to its public binding error'
   );
   const reorderedCellBindingEnvelope = {
     ...bindingEnvelope,
