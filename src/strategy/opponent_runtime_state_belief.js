@@ -57,6 +57,16 @@ const ENGINE_PROFILE_FIELDS = Object.freeze([
   'petDefenseRaw'
 ]);
 const AUXILIARY_PROFILE_FIELDS = Object.freeze(['petAttackRaw']);
+
+const HISTORICAL_MANIFEST_LOADOUT_FIELDS = Object.freeze([
+  { field: 'attackCoreBase', group: 'attack', property: 'base', sourceField: 'atkBase' },
+  { field: 'attackEquipmentBase', group: 'attack', property: 'equipment', sourceField: 'eqAtk' },
+  { field: 'petAttackBase', group: 'attack', property: 'pet', sourceField: 'petAtk' },
+  { field: 'defenseCoreBase', group: 'defense', property: 'base', sourceField: 'defBase' },
+  { field: 'defenseEquipmentBase', group: 'defense', property: 'equipment', sourceField: 'eqDef' },
+  { field: 'petDefenseBase', group: 'defense', property: 'pet', sourceField: 'petDef' },
+  { field: 'criticalChanceBase', group: 'criticalChance', property: 'value', sourceField: 'critChance' }
+]);
 const CURRENT_STATUS_FIELDS = Object.freeze([
   'poisonTurns', 'poisoned', 'bleedStacks', 'bleedTurns',
   'reviveShieldAmount', 'reviveShieldTurns'
@@ -246,6 +256,505 @@ function readPath(root, path) {
     current = next.value;
   }
   return { present: true, value: current, status: 'present' };
+}
+
+function ownDescriptorValue(record, key) {
+  if (record === null || typeof record !== 'object') return { present: false, status: 'malformed_parent' };
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(record, key);
+  } catch (_error) {
+    return { present: true, status: 'reflection_error' };
+  }
+  if (!descriptor) return { present: false, status: 'absent' };
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
+    return { present: true, status: 'accessor' };
+  }
+  return { present: true, value: descriptor.value, status: 'present' };
+}
+
+function ownArrayLength(array) {
+  if (!Array.isArray(array)) return { present: false, status: 'malformed_array' };
+  const length = ownDescriptorValue(array, 'length');
+  if (!length.present || length.status !== 'present'
+      || !Number.isSafeInteger(length.value) || length.value < 0 || length.value > 64) {
+    return { present: true, status: length.status === 'present' ? 'invalid_length' : length.status };
+  }
+  return length;
+}
+
+function ownArrayItem(array, index) {
+  if (!Array.isArray(array) || !Number.isSafeInteger(index) || index < 0 || index >= 64) {
+    return { present: false, status: 'malformed_array_or_index' };
+  }
+  return ownDescriptorValue(array, String(index));
+}
+
+function historicalLoadoutFieldKnownness(state) {
+  if (state === 'numeric_zero') return 'historical_numeric_zero';
+  if (state === 'numeric_nonzero') return 'historical_numeric_nonzero';
+  if (typeof state === 'string' && state) return 'historical_' + state;
+  return 'historical_source_state_not_observed';
+}
+
+function normalizeHistoricalManifestLoadoutFields(evidence, unitKey) {
+  const valuesRead = ownField(evidence, 'values');
+  const coverageRead = ownField(evidence, 'coverage');
+  if (!coverageRead.present || coverageRead.status !== 'present' || !isRecord(coverageRead.value)) {
+    throw new TypeError('historical manifest loadout evidence requires typed coverage metadata');
+  }
+  const coverage = coverageRead.value;
+  const statesRead = ownField(coverage, 'fieldStates');
+  if (!statesRead.present || statesRead.status !== 'present' || !isRecord(statesRead.value)) {
+    throw new TypeError('historical manifest loadout coverage requires per-field states');
+  }
+  const values = valuesRead.present && valuesRead.status === 'present' && isRecord(valuesRead.value)
+    ? valuesRead.value : null;
+  const fields = {};
+  for (const spec of HISTORICAL_MANIFEST_LOADOUT_FIELDS) {
+    const groupState = ownField(statesRead.value, spec.group);
+    const stateRead = spec.group === 'criticalChance'
+      ? groupState
+      : groupState.present && groupState.status === 'present'
+        ? ownField(groupState.value, spec.property)
+        : groupState;
+    const stateObject = stateRead.present && stateRead.status === 'present' && isRecord(stateRead.value)
+      ? stateRead.value : null;
+    const stateValue = stateObject ? ownField(stateObject, 'state') : { present: false, status: 'state_object_not_observed' };
+    const sourceField = stateObject ? ownField(stateObject, 'sourceField') : { present: false };
+    const sourcePath = stateObject ? ownField(stateObject, 'sourcePath') : { present: false };
+    const expectedPath = 'matches.d.roster[' + unitKey + '].loadout.' + spec.sourceField;
+    if (!stateValue.present || stateValue.status !== 'present' || typeof stateValue.value !== 'string'
+        || !sourceField.present || sourceField.status !== 'present' || sourceField.value !== spec.sourceField
+        || !sourcePath.present || sourcePath.status !== 'present' || sourcePath.value !== expectedPath) {
+      throw new TypeError('historical manifest loadout field state does not match its declared actor source path');
+    }
+    let valueRead = { present: false, status: 'values_not_observed' };
+    if (values) {
+      if (spec.group === 'criticalChance') valueRead = ownField(values, 'criticalChance');
+      else {
+        const groupRead = ownField(values, spec.group);
+        valueRead = groupRead.present && groupRead.status === 'present' && isRecord(groupRead.value)
+          ? ownField(groupRead.value, spec.property)
+          : { present: false, status: groupRead.status };
+      }
+    }
+    let value = null;
+    let knownness = historicalLoadoutFieldKnownness(stateValue.value);
+    if (stateValue.value === 'numeric_zero' || stateValue.value === 'numeric_nonzero') {
+      if (!valueRead.present || valueRead.status !== 'present'
+          || typeof valueRead.value !== 'number' || !Number.isFinite(valueRead.value)
+          || (stateValue.value === 'numeric_zero' && valueRead.value !== 0)
+          || (stateValue.value === 'numeric_nonzero' && valueRead.value === 0)) {
+        throw new TypeError('historical manifest loadout numeric value contradicts its own field-state descriptor');
+      }
+      value = valueRead.value;
+    } else if (valueRead.present && valueRead.status === 'present') {
+      throw new TypeError('historical manifest loadout projects a value for a non-numeric field state');
+    }
+    fields[spec.field] = {
+      value,
+      knownness,
+      sourceField: spec.sourceField,
+      sourcePath: expectedPath,
+      temporalScope: 'historical_first_seen_match_manifest_only',
+      fieldTimestampStatus: 'no_field_specific_observation_timestamp'
+    };
+  }
+  return fields;
+}
+
+function assertHistoricalManifestLedgerPlainDataGraph(ledger) {
+  const discoveredObjects = [];
+  const visited = new WeakSet();
+  const active = new WeakSet();
+  let nodeCount = 0;
+
+  function fail(message, path, reason) {
+    const error = new TypeError(message);
+    error.code = 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE';
+    error.field = path;
+    error.reason = reason;
+    throw error;
+  }
+
+  function inspect(value, path, depth) {
+    if (value === null || value === undefined
+        || typeof value === 'string' || typeof value === 'boolean') return;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) fail(
+        'historical manifest ledger must contain finite numeric data', path, 'non_finite_number');
+      return;
+    }
+    if (typeof value !== 'object') {
+      fail('historical manifest ledger must contain structured plain data', path, 'unsupported_value_type');
+    }
+    if (active.has(value)) fail(
+      'historical manifest ledger must not contain cyclic data', path, 'cycle');
+    if (visited.has(value)) return;
+
+    // Retain each reference before any reflective operation. A nested Proxy
+    // may detach itself from its parent during ownKeys/descriptor traps; the
+    // independent clone check below must still see that original reference.
+    discoveredObjects.push(value);
+    visited.add(value);
+    active.add(value);
+    nodeCount += 1;
+    if (nodeCount > 131072 || depth > 64) {
+      fail('historical manifest ledger exceeds the bounded plain-data inspection size',
+        path, 'plain_data_size_limit');
+    }
+
+    let prototype;
+    let keys;
+    try {
+      prototype = Object.getPrototypeOf(value);
+      keys = Reflect.ownKeys(value);
+    } catch (_reflectionError) {
+      fail('historical manifest ledger must expose an inspectable plain-data shape',
+        path, 'reflection_failure');
+    }
+    const isArray = Array.isArray(value);
+    if ((isArray && prototype !== Array.prototype)
+        || (!isArray && prototype !== Object.prototype && prototype !== null)) {
+      fail('historical manifest ledger must use plain objects and ordinary arrays',
+        path, 'non_plain_prototype');
+    }
+    if (keys.some(key => typeof key !== 'string')) {
+      fail('historical manifest ledger must not contain symbol properties',
+        path, 'symbol_property');
+    }
+
+    let arrayLength = null;
+    if (isArray) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      } catch (_reflectionError) {
+        fail('historical manifest ledger array length could not be inspected',
+          path, 'array_length_reflection_failure');
+      }
+      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0 || lengthDescriptor.value > 32768
+          || keys.length !== lengthDescriptor.value + 1) {
+        fail('historical manifest ledger arrays must be bounded dense arrays without extra properties',
+          path, 'invalid_array_shape');
+      }
+      arrayLength = lengthDescriptor.value;
+    }
+
+    for (const key of keys) {
+      if (isArray && key === 'length') continue;
+      if (isArray && !/^(0|[1-9][0-9]*)$/.test(key)) {
+        fail('historical manifest ledger arrays must not contain non-index properties',
+          path, 'non_index_array_property');
+      }
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch (_reflectionError) {
+        fail('historical manifest ledger property descriptor could not be inspected',
+          path + '.' + key, 'descriptor_reflection_failure');
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.enumerable !== true) {
+        fail('historical manifest ledger must contain own enumerable data properties only',
+          path + '.' + key, 'accessor_or_non_enumerable_property');
+      }
+      if (isArray) {
+        const index = Number(key);
+        if (!Number.isSafeInteger(index) || index < 0 || index >= arrayLength) {
+          fail('historical manifest ledger arrays must contain only dense in-range indexes',
+            path + '.' + key, 'invalid_array_index');
+        }
+      }
+      inspect(descriptor.value, path + '.' + key, depth + 1);
+    }
+    active.delete(value);
+  }
+
+  inspect(ledger, 'historicalManifestLoadoutLedger', 0);
+  try {
+    if (typeof structuredClone !== 'function') {
+      fail('historical manifest ledger requires a native structured-clone trust boundary',
+        'historicalManifestLoadoutLedger', 'structured_clone_unavailable');
+    }
+
+    // A single root clone cheaply rejects every Proxy that remained reachable
+    // after descriptor inspection. Accessors and unsupported graph shapes
+    // have already been rejected without invoking user getters.
+    structuredClone(ledger);
+
+    // A nested Proxy may have unlinked itself during the first traversal, so
+    // compare retained references with the now-plain reachable graph and
+    // independently clone-check only detached references. This avoids an
+    // O(n²) clone of every subtree on a large but valid R439 history ledger.
+    const reachableAfterInspection = new WeakSet();
+    function markReachable(value) {
+      if (value === null || typeof value !== 'object' || reachableAfterInspection.has(value)) return;
+      reachableAfterInspection.add(value);
+      if (Array.isArray(value)) {
+        for (let index = 0; index < value.length; index += 1) {
+          markReachable(Object.getOwnPropertyDescriptor(value, String(index)).value);
+        }
+        return;
+      }
+      for (const key of Object.keys(value)) {
+        markReachable(Object.getOwnPropertyDescriptor(value, key).value);
+      }
+    }
+    markReachable(ledger);
+    for (const discovered of discoveredObjects) {
+      if (!reachableAfterInspection.has(discovered)) structuredClone(discovered);
+    }
+  } catch (error) {
+    if (error && error.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE') throw error;
+    fail('historical manifest ledger must not contain Proxy-backed data',
+      'historicalManifestLoadoutLedger', 'proxy_target_rejected');
+  }
+}
+
+function normalizeHistoricalManifestLoadoutLedger(ledger, {
+  matchId, currentViewerIdentity, currentViewerSide, rosterUnits, currentViewerBindingVerified
+} = {}) {
+  if (ledger === null || ledger === undefined) {
+    return {
+      status: 'not_supplied',
+      matchId: String(matchId),
+      observerRef: currentViewerIdentity.ref,
+      matchedActorCount: 0,
+      actors: {}
+    };
+  }
+  if (currentViewerBindingVerified !== true) {
+    return {
+      status: 'unbound_current_viewer_context',
+      matchId: String(matchId),
+      observerRef: null,
+      matchedActorCount: 0,
+      actors: {}
+    };
+  }
+  if (!isRecord(ledger)) throw new TypeError('historicalManifestLoadoutLedger must be an R439 capture ledger object');
+  assertHistoricalManifestLedgerPlainDataGraph(ledger);
+  const schema = ownField(ledger, 'schema');
+  const ledgerMatchId = ownField(ledger, 'matchId');
+  const rosterRead = ownField(ledger, 'roster');
+  if (!schema.present || schema.status !== 'present' || schema.value !== 'veyra.capture_turn_cycle_ledger.r439.v1'
+      || !ledgerMatchId.present || ledgerMatchId.status !== 'present'
+      || !(typeof ledgerMatchId.value === 'string'
+        || (typeof ledgerMatchId.value === 'number' && Number.isSafeInteger(ledgerMatchId.value)))
+      || String(ledgerMatchId.value) !== String(matchId)
+      || !rosterRead.present || rosterRead.status !== 'present' || !Array.isArray(rosterRead.value)) {
+    throw new TypeError('historical manifest ledger must be the same-match R439 capture turn-cycle ledger');
+  }
+  const length = ownArrayLength(rosterRead.value);
+  if (!length.present || length.status !== 'present') {
+    throw new TypeError('historical manifest ledger roster must be a bounded own-data array');
+  }
+  const rows = [];
+  const seen = new Set();
+  for (let index = 0; index < length.value; index += 1) {
+    const item = ownArrayItem(rosterRead.value, index);
+    if (!item.present || item.status !== 'present' || !isRecord(item.value)) {
+      throw new TypeError('historical manifest ledger roster cannot contain holes, accessors or malformed rows');
+    }
+    const row = item.value;
+    const unitKey = ownField(row, 'unitKey');
+    const side = ownField(row, 'side');
+    const slot = ownField(row, 'slot');
+    const history = ownField(row, 'manifestLoadoutEvidence');
+    if (!unitKey.present || unitKey.status !== 'present'
+        || typeof unitKey.value !== 'string' || !unitKey.value.trim()
+        || !side.present || side.status !== 'present' || !['ally', 'enemy'].includes(side.value)
+        || !slot.present || slot.status !== 'present'
+        || !(['string', 'number'].includes(typeof slot.value)) || String(slot.value).trim() === '') {
+      throw new TypeError('historical manifest ledger roster row requires structural unitKey, side and slot');
+    }
+    if (seen.has(unitKey.value)) throw new TypeError('historical manifest ledger roster contains duplicate structural actor keys');
+    seen.add(unitKey.value);
+    rows.push({ unitKey: unitKey.value, side: side.value, slot: String(slot.value), history });
+  }
+  const evidenceRows = rows.filter(row => row.history.present && row.history.status === 'present');
+  if (evidenceRows.length === 0) {
+    return {
+      status: 'no_manifest_loadout_evidence',
+      matchId: String(matchId),
+      observerRef: currentViewerIdentity.ref,
+      matchedActorCount: 0,
+      actors: {}
+    };
+  }
+  const firstEvidence = evidenceRows[0].history.value;
+  if (!isRecord(firstEvidence)) throw new TypeError('historical manifest loadout evidence must be an object');
+  const provenance = ownField(firstEvidence, 'provenance');
+  if (!provenance.present || provenance.status !== 'present' || !isRecord(provenance.value)) {
+    throw new TypeError('historical manifest loadout evidence requires provenance');
+  }
+  const observer = ownField(provenance.value, 'observerContext');
+  if (!observer.present || observer.status !== 'present' || !isRecord(observer.value)) {
+    return {
+      status: 'observer_anchor_unresolved',
+      matchId: String(matchId),
+      observerRef: currentViewerIdentity.ref,
+      matchedActorCount: 0,
+      actors: {}
+    };
+  }
+  const observerSide = ownField(observer.value, 'side');
+  const observerUnitKey = ownField(observer.value, 'unitKey');
+  const observerStatus = ownField(observer.value, 'perspectiveStatus');
+  const observerSemantics = ownField(observer.value, 'sideLabelsSemantics');
+  const observerCoherence = ownField(observer.value, 'sideKeyCoherence');
+  if (!observerSide.present || observerSide.status !== 'present'
+      || !['ally', 'enemy'].includes(observerSide.value)
+      || !observerUnitKey.present || observerUnitKey.status !== 'present'
+      || typeof observerUnitKey.value !== 'string' || !observerUnitKey.value.trim()
+      || !observerStatus.present || observerStatus.status !== 'present'
+      || !observerSemantics.present || observerSemantics.status !== 'present'
+      || !observerCoherence.present || observerCoherence.status !== 'present') {
+    return {
+      status: 'observer_anchor_unresolved',
+      matchId: String(matchId),
+      observerRef: currentViewerIdentity.ref,
+      matchedActorCount: 0,
+      actors: {}
+    };
+  }
+  if (observerStatus.value !== 'manifest_observer_mapping_present'
+      || observerSemantics.value !== 'manifest_mySide_identifies_observer_side_for_this_capture_context'
+      || observerCoherence.value !== 'observer_side_matches_structural_key_prefix'
+      || observerSide.value !== currentViewerSide
+      || observerUnitKey.value !== currentViewerIdentity.ref) {
+    return {
+      status: 'observer_anchor_mismatch',
+      matchId: String(matchId),
+      observerRef: currentViewerIdentity.ref,
+      matchedActorCount: 0,
+      actors: {}
+    };
+  }
+  const actorByRef = new Map(rosterUnits.map(row => [row.identity.ref, row.identity]));
+  const actors = {};
+  for (const row of evidenceRows) {
+    const provenanceRead = ownField(row.history.value, 'provenance');
+    const valuesSchema = ownField(row.history.value, 'schema');
+    const eligibleRead = ownField(row.history.value, 'decisionEligible');
+    const temporal = ownField(row.history.value, 'temporalScope');
+    const promotion = ownField(row.history.value, 'currentStatePromotion');
+    if (!provenanceRead.present || provenanceRead.status !== 'present' || !isRecord(provenanceRead.value)
+        || !valuesSchema.present || valuesSchema.status !== 'present'
+        || valuesSchema.value !== 'veyra.historical_actor_manifest_loadout.r247.v1'
+        || !eligibleRead.present || eligibleRead.status !== 'present' || eligibleRead.value !== false
+        || !temporal.present || temporal.status !== 'present'
+        || temporal.value !== 'historical_first_seen_match_manifest_only'
+        || !promotion.present || promotion.status !== 'present'
+        || promotion.value !== 'not_permitted_without_time_ordered_lifecycle_reconstruction') {
+      throw new TypeError('historical manifest loadout evidence must retain its R247 historical-only contract');
+    }
+    const rowMatch = ownField(provenanceRead.value, 'matchId');
+    const source = ownField(provenanceRead.value, 'sourcePath');
+    const timestamp = ownField(provenanceRead.value, 'manifestFirstSeenAtMs');
+    const timestampStatus = ownField(provenanceRead.value, 'fieldTimestampStatus');
+    const rowObserver = ownField(provenanceRead.value, 'observerContext');
+    if (!rowMatch.present || rowMatch.status !== 'present' || String(rowMatch.value) !== String(matchId)
+        || !source.present || source.status !== 'present' || source.value !== 'matches.d.roster[unitKey].loadout'
+        || !timestamp.present || timestamp.status !== 'present'
+        || !(timestamp.value === null || (typeof timestamp.value === 'number' && Number.isFinite(timestamp.value)))
+        || !timestampStatus.present || timestampStatus.status !== 'present'
+        || timestampStatus.value !== 'no_field_specific_observation_timestamp'
+        || !rowObserver.present || rowObserver.status !== 'present' || !isRecord(rowObserver.value)) {
+      throw new TypeError('historical manifest loadout provenance does not match the exact R247 match/source contract');
+    }
+    const rowObserverSide = ownField(rowObserver.value, 'side');
+    const rowObserverKey = ownField(rowObserver.value, 'unitKey');
+    const rowObserverStatus = ownField(rowObserver.value, 'perspectiveStatus');
+    const rowObserverSemantics = ownField(rowObserver.value, 'sideLabelsSemantics');
+    const rowObserverCoherence = ownField(rowObserver.value, 'sideKeyCoherence');
+    if (!rowObserverSide.present || rowObserverSide.status !== 'present' || rowObserverSide.value !== observerSide.value
+        || !rowObserverKey.present || rowObserverKey.status !== 'present' || rowObserverKey.value !== observerUnitKey.value
+        || !rowObserverStatus.present || rowObserverStatus.status !== 'present' || rowObserverStatus.value !== observerStatus.value
+        || !rowObserverSemantics.present || rowObserverSemantics.status !== 'present' || rowObserverSemantics.value !== observerSemantics.value
+        || !rowObserverCoherence.present || rowObserverCoherence.status !== 'present' || rowObserverCoherence.value !== observerCoherence.value) {
+      throw new TypeError('historical manifest roster rows disagree about the manifest observer anchor');
+    }
+    const identity = actorByRef.get(row.unitKey);
+    if (!identity || identity.ref !== row.unitKey || identity.side !== row.side
+        || String(identity.slot) !== row.slot
+        || row.unitKey !== row.side + ':' + row.slot) continue;
+    const fields = normalizeHistoricalManifestLoadoutFields(row.history.value, row.unitKey);
+    const loadoutCoverage = ownField(row.history.value, 'coverage');
+    if (!loadoutCoverage.present || loadoutCoverage.status !== 'present' || !isRecord(loadoutCoverage.value)) {
+      throw new TypeError('historical manifest loadout requires R247 coverage counts');
+    }
+    const coverage = {};
+    for (const field of ['observedFieldCount', 'validNumericFieldCount', 'presentFieldCount',
+      'invalidFieldCount', 'expectedFieldCount']) {
+      const read = ownField(loadoutCoverage.value, field);
+      if (!read.present || read.status !== 'present'
+          || !Number.isSafeInteger(read.value) || read.value < 0 || read.value > 7) {
+        throw new TypeError('historical manifest loadout coverage counters must be bounded nonnegative integers');
+      }
+      coverage[field] = read.value;
+    }
+    const complete = ownField(loadoutCoverage.value, 'complete');
+    const containerState = ownField(loadoutCoverage.value, 'containerState');
+    const coverageTimestampStatus = ownField(loadoutCoverage.value, 'timestampStatus');
+    const numericFieldCount = Object.values(fields).filter(field =>
+      field.knownness === 'historical_numeric_zero' || field.knownness === 'historical_numeric_nonzero').length;
+    if (!complete.present || complete.status !== 'present' || typeof complete.value !== 'boolean'
+        || !containerState.present || containerState.status !== 'present' || typeof containerState.value !== 'string'
+        || !coverageTimestampStatus.present || coverageTimestampStatus.status !== 'present'
+        || coverageTimestampStatus.value !== 'no_field_specific_observation_timestamp'
+        || coverage.expectedFieldCount !== 7
+        || coverage.observedFieldCount !== coverage.validNumericFieldCount
+        || coverage.validNumericFieldCount !== numericFieldCount
+        || coverage.presentFieldCount !== coverage.validNumericFieldCount + coverage.invalidFieldCount
+        || complete.value !== (numericFieldCount === 7)) {
+      throw new TypeError('historical manifest loadout coverage counters contradict typed field knownness');
+    }
+    coverage.containerState = containerState.value;
+    coverage.complete = complete.value;
+    coverage.timestampStatus = coverageTimestampStatus.value;
+    const evidence = {
+      schema: 'veyra.historical_manifest_loadout_context.r247-r430.v1',
+      actorRef: identity.ref,
+      matchId: String(matchId),
+      evidenceClass: 'simulator_assumption',
+      temporalScope: 'historical_first_seen_match_manifest_only',
+      sourceAuthentication: 'caller_supplied_r439_capture_ledger_unverified',
+      currentProfilePromotion: 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction',
+      decisionEligible: false,
+      observerAnchor: {
+        actorRef: currentViewerIdentity.ref,
+        side: observerSide.value,
+        sourceStructuralKey: observerUnitKey.value,
+        binding: 'manifest_observer_anchor_matches_normalizer_owned_r244_current_viewer'
+      },
+      provenance: {
+        sourcePath: source.value,
+        manifestFirstSeenAtMs: timestamp.value,
+        fieldTimestampStatus: timestampStatus.value,
+        structuralJoin: 'same_match_manifest_observer_side_and_exact_r246_side_slot_reference'
+      },
+      coverage,
+      fields
+    };
+    evidence.revision = sha256(evidence);
+    evidence.evidenceRef = 'historical-manifest:' + String(matchId) + ':' + identity.ref + ':' + evidence.revision;
+    actors[identity.ref] = evidence;
+  }
+  return {
+    status: Object.keys(actors).length > 0
+      ? 'joined_by_manifest_observer_and_exact_structural_actor_identity'
+      : 'no_actor_rows_matched_r246_structural_roster',
+    matchId: String(matchId),
+    observerRef: currentViewerIdentity.ref,
+    matchedActorCount: Object.keys(actors).length,
+    actors,
+    evidenceRevision: sha256(Object.values(actors))
+  };
 }
 
 function classifyValue(value) {
@@ -1114,6 +1623,32 @@ function observedSkillEventKnownnessForDigest(rows) {
   }));
 }
 
+function historicalManifestLoadoutKnownnessForDigest(evidence) {
+  if (!isRecord(evidence)) return { status: 'not_observed_in_historical_manifest_context' };
+  return {
+    schema: evidence.schema,
+    evidenceClass: evidence.evidenceClass,
+    temporalScope: evidence.temporalScope,
+    sourceAuthentication: evidence.sourceAuthentication,
+    decisionEligible: evidence.decisionEligible,
+    coverage: evidence.coverage ? {
+      observedFieldCount: evidence.coverage.observedFieldCount,
+      validNumericFieldCount: evidence.coverage.validNumericFieldCount,
+      presentFieldCount: evidence.coverage.presentFieldCount,
+      invalidFieldCount: evidence.coverage.invalidFieldCount,
+      expectedFieldCount: evidence.coverage.expectedFieldCount,
+      complete: evidence.coverage.complete,
+      timestampStatus: evidence.coverage.timestampStatus
+    } : null,
+    fields: Object.fromEntries(Object.entries(evidence.fields || {}).map(([field, item]) => [field, {
+      knownness: item.knownness,
+      valueKnownness: item.value === null ? 'explicit_unknown_null' : 'historical_numeric_value',
+      sourceField: item.sourceField,
+      sourcePath: item.sourcePath
+    }]))
+  };
+}
+
 function validateObservationBatch(batch, matchId) {
   if (!isRecord(batch) || batch.schemaVersion !== '1.3.0'
       || batch.source !== SOURCE
@@ -1857,6 +2392,39 @@ function makeUnknownAlternative(unitRef, currentProfile, engineRosterProjection)
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned',
     evidenceRefs: currentProfile.profileEvidenceRevision ? ['current-roster:' + unitRef] : []
+  };
+}
+
+function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile, evidence) {
+  if (!isRecord(evidence) || evidence.evidenceClass !== 'simulator_assumption'
+      || evidence.decisionEligible !== false
+      || evidence.temporalScope !== 'historical_first_seen_match_manifest_only'
+      || evidence.currentProfilePromotion
+        !== 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction'
+      || !isRecord(evidence.fields) || typeof evidence.revision !== 'string'
+      || typeof evidence.evidenceRef !== 'string') return null;
+  return {
+    id: 'historical-first-seen-manifest-loadout-context',
+    unitRef,
+    kind: 'historical_manifest_loadout_context',
+    evidenceClass: 'simulator_assumption',
+    temporalScope: 'historical_first_seen_match_manifest_only',
+    assumption: 'The exact structural actor and manifest observer anchor match, but these first-seen base-component values have no field-specific timestamp or intervening lifecycle reconstruction. They may describe an earlier build only; they do not replace current same-response profile values.',
+    selectionBasis: 'same_match_manifest_observer_anchor_and_exact_side_slot_join_historical_context_only',
+    sourceEventChronologyAuthenticated: false,
+    decisionEligible: false,
+    currentProfilePromotion: 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction',
+    profileValues: { ...(currentPrivateProfile.profileValues || {}) },
+    missingEngineFields: currentPrivateProfile.missingEngineFields.slice(),
+    profileComplete: false,
+    engineRosterReady: false,
+    simulatable: false,
+    historicalLoadoutProfile: stableValue(evidence.fields),
+    historicalLoadoutCoverage: stableValue(evidence.coverage),
+    historicalLoadoutEvidenceRevision: evidence.revision,
+    evidenceRefs: [evidence.evidenceRef],
+    probability: null,
+    probabilityStatus: 'uncalibrated_not_assigned'
   };
 }
 
@@ -2690,7 +3258,8 @@ function buildActorRuntimeState({
   batchCursor,
   rosterByKey,
   effectMemberObservationSnapshot,
-  actorSkillInventory = null
+  actorSkillInventory = null,
+  historicalManifestLoadoutEvidence = null
 }) {
   const effectMemberObservations = normalizeCurrentEffectMemberObservations(
     effectMemberObservationSnapshot, identity, matchId, observationBatch);
@@ -2772,12 +3341,19 @@ function buildActorRuntimeState({
     publicState, currentPrivateProfile, statusObservations
   });
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
+  const historicalManifestLoadoutAlternative = actorRole === 'opponent'
+    ? makeHistoricalManifestLoadoutAlternative(identity.ref, currentPrivateProfile, historicalManifestLoadoutEvidence)
+    : null;
+  if (historicalManifestLoadoutAlternative) latentAlternatives.push(historicalManifestLoadoutAlternative);
   const evidenceRefs = observations.map(row => row.evidenceRef);
   evidenceRefs.push(...resourceTransitionObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...effectEventObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...supportEventObservations.map(row => row.evidenceRef));
   evidenceRefs.push(...observedSkillEvents.map(row => row.evidenceRef));
   if (effectMemberObservations.evidenceRef) evidenceRefs.push(effectMemberObservations.evidenceRef);
+  if (historicalManifestLoadoutEvidence?.evidenceRef) {
+    evidenceRefs.push(historicalManifestLoadoutEvidence.evidenceRef);
+  }
   if (actorRole === 'opponent') {
     const conditionalAlternative = makeConditionalLatestExchangeProfileAlternative({
       unitRef: identity.ref, side: identity.side, slot: identity.slot, matchId, batchCursor,
@@ -2848,6 +3424,8 @@ function buildActorRuntimeState({
     supportEventEvidenceRevision,
     observedSkillEvents,
     observedSkillEventEvidenceRevision,
+    historicalManifestLoadoutEvidence,
+    historicalManifestLoadoutEvidenceRevision: historicalManifestLoadoutEvidence?.revision || null,
     statusEvidenceRevision,
     engineRosterProjection,
     currentPrivateProfile: {
@@ -2953,9 +3531,12 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         (actor.supportEventObservations || []).map(row => row.evidenceRef));
       const observedSkillEventEvidenceRefs = actorStates.flatMap(actor =>
         (actor.observedSkillEvents || []).map(row => row.evidenceRef));
+      const historicalLoadoutEvidenceRefs = actorStates
+        .map(actor => actor.historicalManifestLoadoutEvidence?.evidenceRef)
+        .filter(ref => typeof ref === 'string' && ref.length > 0);
       const evidenceRefs = [...teammates.flatMap(teammate => teammate.evidenceRefs),
         ...effectEvidenceRefs, ...resourceEvidenceRefs, ...effectEventEvidenceRefs,
-        ...supportEventEvidenceRefs, ...observedSkillEventEvidenceRefs];
+        ...supportEventEvidenceRefs, ...observedSkillEventEvidenceRefs, ...historicalLoadoutEvidenceRefs];
       let simulatable = Boolean(worldContext.controlledActorEngineRosterProjection.engineRosterReady);
       if (teammates.some(teammate => !teammate.engineRosterProjection.engineRosterReady)
           || !worldContext.rosterShape.supportedNativeShape) simulatable = false;
@@ -2988,6 +3569,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         currentProfile: Object.fromEntries(Object.entries(teammate.currentPrivateProfile.channels)
           .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
         currentProfileLoadoutRevision: teammate.currentPrivateProfile.loadoutRevision.knownness,
+        historicalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(teammate.historicalManifestLoadoutEvidence),
         status: Object.fromEntries(teammate.statusObservations.map(row => [row.field, rowKnownnessForDigest(row)])),
         resourceTransitions: resourceTransitionKnownnessForDigest(teammate.resourceTransitionObservations),
         effectEvents: effectEventKnownnessForDigest(teammate.effectEventObservations),
@@ -3045,6 +3627,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           })),
         controlledActorExchangeStatBreakdown: exchangeStatBreakdownKnownnessForDigest(
           worldContext.controlledActorRuntimeState.exchangeStatBreakdownObservations),
+        controlledActorHistoricalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(
+          worldContext.controlledActorRuntimeState.historicalManifestLoadoutEvidence),
         controlledActorSkills: {
           status: controlledActorSkillInventory.knownness,
           skills: controlledActorSkillInventory.skills.map(skill => ({
@@ -3074,6 +3658,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             currentProfile: Object.fromEntries(Object.entries(opponent.currentPrivateProfile.channels)
               .map(([field, channel]) => [field, fieldKnownnessForDigest(channel.knownness)])),
             currentProfileLoadoutRevision: opponent.currentPrivateProfile.loadoutRevision.knownness,
+            historicalManifestLoadout: historicalManifestLoadoutKnownnessForDigest(opponent.historicalManifestLoadoutEvidence),
             unobservedPrivateDimensions: privateDimensionKnownness(opponent.unobservedPrivateDimensions),
             directCombatStatFieldsPresent: [...opponent.directCombatStatFieldsPresent].sort(),
             directCombatStats: opponent.directCombatStatObservations.map(item => ({
@@ -3104,7 +3689,17 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
                   : Object.prototype.hasOwnProperty.call(selectedAlternative.profileValues, field)
                     ? 'known_current_profile_value' : 'unknown'
               ])),
-              conditionalExchangeFields: Object.keys(selectedAlternative.exchangeFieldEvidence || {}).sort()
+              conditionalExchangeFields: Object.keys(selectedAlternative.exchangeFieldEvidence || {}).sort(),
+              historicalLoadoutFields: historicalManifestLoadoutKnownnessForDigest(
+                selectedAlternative.historicalLoadoutProfile
+                  ? {
+                    schema: 'veyra.historical_manifest_loadout_context.r247-r430.v1',
+                    evidenceClass: selectedAlternative.evidenceClass,
+                    temporalScope: selectedAlternative.temporalScope,
+                    sourceAuthentication: 'caller_supplied_r439_capture_ledger_unverified',
+                    decisionEligible: selectedAlternative.decisionEligible,
+                    fields: selectedAlternative.historicalLoadoutProfile
+                  } : null)
             },
             skillInventory: 'not_observed_private_opponent_inventory'
           };
@@ -3139,7 +3734,9 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           worldContext.controlledActorRuntimeState.effectMemberObservations),
         engineRosterProjection: stableValue(worldContext.controlledActorEngineRosterProjection),
         unobservedPrivateDimensions: stableValue(
-          worldContext.controlledActorUnobservedPrivateDimensions)
+          worldContext.controlledActorUnobservedPrivateDimensions),
+        historicalManifestLoadoutEvidence: stableValue(
+          worldContext.controlledActorRuntimeState.historicalManifestLoadoutEvidence)
       };
       const teammateObservations = teammates.map(teammate => ({
         unitRef: teammate.ref,
@@ -3161,7 +3758,8 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
         effectMemberObservations: stableValue(teammate.effectMemberObservations),
         engineRosterProjection: stableValue(teammate.engineRosterProjection),
         unobservedPrivateDimensions: stableValue(teammate.unobservedPrivateDimensions),
-        actorSkillInventory: stableValue(teammate.actorSkillInventory)
+        actorSkillInventory: stableValue(teammate.actorSkillInventory),
+        historicalManifestLoadoutEvidence: stableValue(teammate.historicalManifestLoadoutEvidence)
       }));
       const opponentObservations = opponents.map((opponent, opponentIndex) => {
         const alternative = selected[opponentIndex];
@@ -3186,6 +3784,7 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
           engineRosterProjection: stableValue(opponent.engineRosterProjection),
           unobservedPrivateDimensions: stableValue(opponent.unobservedPrivateDimensions),
           actorSkillInventory: stableValue(opponent.actorSkillInventory),
+          historicalManifestLoadoutEvidence: stableValue(opponent.historicalManifestLoadoutEvidence),
           selectedAlternative: stableValue({
             id: alternative.id,
             kind: alternative.kind,
@@ -3203,6 +3802,10 @@ function productAlternatives(opponents, maxWorlds, worldContext) {
             compositeAcrossExchanges: alternative.compositeAcrossExchanges === true,
             selectedLogIds: alternative.selectedLogIds || [],
             exchangeFieldEvidence: alternative.exchangeFieldEvidence || null,
+            historicalLoadoutProfile: alternative.historicalLoadoutProfile || null,
+            historicalLoadoutCoverage: alternative.historicalLoadoutCoverage || null,
+            historicalLoadoutEvidenceRevision: alternative.historicalLoadoutEvidenceRevision || null,
+            currentProfilePromotion: alternative.currentProfilePromotion || null,
             evidenceRefs: alternative.evidenceRefs
           })
         };
@@ -3326,6 +3929,7 @@ function buildOpponentRuntimeStateBelief({
   decisionCursor,
   currentViewerBinding,
   observationBatch,
+  historicalManifestLoadoutLedger = null,
   decisionPointIdentity = null,
   eventCursorBindings = null,
   providerSourceSha256,
@@ -3477,6 +4081,24 @@ function buildOpponentRuntimeStateBelief({
       throw new TypeError('normalizer-owned R244 actorId must match the R246 roster slot');
     }
   }
+  const historicalManifestLoadoutJoin = normalizeHistoricalManifestLoadoutLedger(
+    historicalManifestLoadoutLedger,
+    {
+      matchId,
+      currentViewerIdentity: viewer.identity,
+      currentViewerSide: viewerSide,
+      rosterUnits,
+      currentViewerBindingVerified
+    });
+  const historicalManifestLoadoutForActor = identity =>
+    historicalManifestLoadoutJoin.actors[identity.ref] || null;
+  const historicalManifestLoadoutJoinSummary = {
+    status: historicalManifestLoadoutJoin.status,
+    matchId: historicalManifestLoadoutJoin.matchId,
+    observerRef: historicalManifestLoadoutJoin.observerRef,
+    matchedActorCount: historicalManifestLoadoutJoin.matchedActorCount,
+    evidenceRevision: historicalManifestLoadoutJoin.evidenceRevision || null
+  };
   const actorSkillInventoryObservation = currentViewerBindingVerified
     ? gameClientState.readNormalizedR244SkillInventoryObservation(r244NormalizedState) : null;
   const effectMemberObservationSnapshot = currentViewerBindingVerified
@@ -3499,7 +4121,8 @@ function buildOpponentRuntimeStateBelief({
     batchCursor,
     rosterByKey,
     effectMemberObservationSnapshot,
-    actorSkillInventory
+    actorSkillInventory,
+    historicalManifestLoadoutEvidence: historicalManifestLoadoutForActor(viewer.identity)
   });
   controlledActor.currentViewerBindingVerified = currentViewerBindingVerified;
   const teammates = rosterUnits
@@ -3513,7 +4136,8 @@ function buildOpponentRuntimeStateBelief({
       observationBatch,
       batchCursor,
       rosterByKey,
-      effectMemberObservationSnapshot
+      effectMemberObservationSnapshot,
+      historicalManifestLoadoutEvidence: historicalManifestLoadoutForActor(identity)
     }));
   const opponents = rosterUnits
     .filter(row => row.identity.side !== viewerSide)
@@ -3526,7 +4150,8 @@ function buildOpponentRuntimeStateBelief({
       observationBatch,
       batchCursor,
       rosterByKey,
-      effectMemberObservationSnapshot
+      effectMemberObservationSnapshot,
+      historicalManifestLoadoutEvidence: historicalManifestLoadoutForActor(identity)
     }));
 
   const providerIdentity = {
@@ -3544,11 +4169,14 @@ function buildOpponentRuntimeStateBelief({
     decisionCursor: observedDecisionCursor,
     decisionCursorKnownness,
     responseCursor: batchCursor,
+    historicalManifestLoadoutJoin: historicalManifestLoadoutJoinSummary,
     controlledActor: currentViewerBindingVerified ? {
       ref: controlledActor.ref,
       actorId: expectedNativeActorId,
       currentViewerBindingVerified,
       profileEvidenceRevision: controlledActor.currentPrivateProfile.profileEvidenceRevision,
+      historicalManifestLoadoutEvidence: controlledActor.historicalManifestLoadoutEvidence,
+      historicalManifestLoadoutEvidenceRevision: controlledActor.historicalManifestLoadoutEvidenceRevision,
       directCombatStatObservations: controlledActor.directCombatStatObservations,
       statusObservations: controlledActor.statusObservations,
       effectMemberObservations: controlledActor.effectMemberObservations,
@@ -3603,7 +4231,8 @@ function buildOpponentRuntimeStateBelief({
         supportEventEvidenceRevision: runtimeStateByRef.get(identity.ref)?.supportEventEvidenceRevision || null,
         supportEventObservations: runtimeStateByRef.get(identity.ref)?.supportEventObservations || [],
         observedSkillEventEvidenceRevision: runtimeStateByRef.get(identity.ref)?.observedSkillEventEvidenceRevision || null,
-        observedSkillEvents: runtimeStateByRef.get(identity.ref)?.observedSkillEvents || []
+        observedSkillEvents: runtimeStateByRef.get(identity.ref)?.observedSkillEvents || [],
+        historicalManifestLoadoutEvidence: runtimeStateByRef.get(identity.ref)?.historicalManifestLoadoutEvidence || null
       };
     }),
     teammates: currentViewerBindingVerified ? teammates.map(unit => ({
@@ -3619,6 +4248,8 @@ function buildOpponentRuntimeStateBelief({
       supportEventObservations: unit.supportEventObservations,
       observedSkillEventEvidenceRevision: unit.observedSkillEventEvidenceRevision,
       observedSkillEvents: unit.observedSkillEvents,
+      historicalManifestLoadoutEvidence: unit.historicalManifestLoadoutEvidence,
+      historicalManifestLoadoutEvidenceRevision: unit.historicalManifestLoadoutEvidenceRevision,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -3641,6 +4272,8 @@ function buildOpponentRuntimeStateBelief({
       supportEventObservations: unit.supportEventObservations,
       observedSkillEventEvidenceRevision: unit.observedSkillEventEvidenceRevision,
       observedSkillEvents: unit.observedSkillEvents,
+      historicalManifestLoadoutEvidence: unit.historicalManifestLoadoutEvidence,
+      historicalManifestLoadoutEvidenceRevision: unit.historicalManifestLoadoutEvidenceRevision,
       effectMemberObservations: unit.effectMemberObservations,
       engineRosterProjection: unit.engineRosterProjection,
       exchangeObservations: unit.exchangeObservations.map(row => ({
@@ -3709,7 +4342,10 @@ function buildOpponentRuntimeStateBelief({
     };
   const evidenceRefs = [...new Set([
     ...[controlledActor, ...teammates, ...opponents].flatMap(unit => unit.evidenceRefs),
-    ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : [])
+    ...(actorSkillInventory.evidenceRef ? [actorSkillInventory.evidenceRef] : []),
+    ...[controlledActor, ...teammates, ...opponents]
+      .map(unit => unit.historicalManifestLoadoutEvidence?.evidenceRef)
+      .filter(ref => typeof ref === 'string' && ref.length > 0)
   ])].sort();
 
   return {
@@ -3761,6 +4397,7 @@ function buildOpponentRuntimeStateBelief({
           decisionCursor: callerAssertedDecisionCursor,
           decisionPointIdentity: normalizedCallerDecisionPointIdentity
         },
+    historicalManifestLoadoutJoin: historicalManifestLoadoutJoinSummary,
     sourceEvidence: {
       source: SOURCE,
       responseRef: 'live-response:' + String(matchId) + ':logs:'
@@ -3799,6 +4436,10 @@ function buildOpponentRuntimeStateBelief({
         .reduce((sum, unit) => sum + unit.supportEventObservations.length, 0),
       observedSkillEventParticipantCount: [controlledActor, ...teammates, ...opponents]
         .reduce((sum, unit) => sum + unit.observedSkillEvents.length, 0),
+      historicalManifestLoadoutActorCount: [controlledActor, ...teammates, ...opponents]
+        .filter(unit => isRecord(unit.historicalManifestLoadoutEvidence)).length,
+      historicalManifestLoadoutOpponentCount: opponents
+        .filter(unit => isRecord(unit.historicalManifestLoadoutEvidence)).length,
       unobservedPrivateDimensionsPerOpponent: currentViewerBindingVerified ? PRIVATE_UNOBSERVED_DIMENSIONS.length : 0,
       worldCount: worldCoverage.worlds.length,
       theoreticalWorldCount: worldCoverage.theoreticalCount,

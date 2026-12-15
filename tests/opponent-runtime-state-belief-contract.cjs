@@ -9,6 +9,7 @@ const path = require('node:path');
 const { extractLiveCombatStatObservationsResearch246 } =
   require('../runtime/adapters/live_combat_stat_observation.js');
 const GameClientState = require('../runtime/adapters/game_client_state_adapter.js');
+const CaptureTurnCycleObserver = require('../research/capture/capture_turn_cycle_observer.js');
 const StrategicObservation = require('../src/strategy/strategic_observation.js');
 const {
   BELIEF_SCHEMA,
@@ -1435,6 +1436,370 @@ assert.equal(StrategicObservation.projectOpponentRuntimeStateFeatures, projectOp
     JSON.stringify(row).includes('Observed Status Skill')), false);
   assert.equal(featureProjection.features.some(row =>
     JSON.stringify(row).includes('Observed Resource Skill')), false);
+}
+
+// Historical R247/R430 loadouts may inform a separate prior-context channel
+// only when the R439 manifest observer and exact structural actor join match
+// the normalizer-owned R244 current viewer and R246 roster.
+function makeHistoricalManifestEvidence(unitKey, side, slot, loadout, {
+  matchId = '7001',
+  observer = {
+    side: 'ally',
+    unitKey: 'ally:1',
+    perspectiveStatus: 'manifest_observer_mapping_present',
+    sideLabelsSemantics: 'manifest_mySide_identifies_observer_side_for_this_capture_context',
+    sideKeyCoherence: 'observer_side_matches_structural_key_prefix'
+  },
+  absentFields = []
+} = {}) {
+  const specs = [
+    { field: 'attackCoreBase', group: 'attack', property: 'base', sourceField: 'atkBase' },
+    { field: 'attackEquipmentBase', group: 'attack', property: 'equipment', sourceField: 'eqAtk' },
+    { field: 'petAttackBase', group: 'attack', property: 'pet', sourceField: 'petAtk' },
+    { field: 'defenseCoreBase', group: 'defense', property: 'base', sourceField: 'defBase' },
+    { field: 'defenseEquipmentBase', group: 'defense', property: 'equipment', sourceField: 'eqDef' },
+    { field: 'petDefenseBase', group: 'defense', property: 'pet', sourceField: 'petDef' },
+    { field: 'criticalChanceBase', group: 'criticalChance', property: 'value', sourceField: 'critChance' }
+  ];
+  const values = { attack: {}, defense: {} };
+  const fieldStates = { attack: {}, defense: {}, criticalChance: null };
+  let valid = 0;
+  for (const spec of specs) {
+    const absent = absentFields.includes(spec.field);
+    const value = spec.field === 'attackCoreBase' ? loadout.attack.base
+      : spec.field === 'attackEquipmentBase' ? loadout.attack.equipment
+        : spec.field === 'petAttackBase' ? loadout.attack.pet
+          : spec.field === 'defenseCoreBase' ? loadout.defense.base
+            : spec.field === 'defenseEquipmentBase' ? loadout.defense.equipment
+              : spec.field === 'petDefenseBase' ? loadout.defense.pet
+                : loadout.criticalChance;
+    const state = absent ? 'absent' : value === 0 ? 'numeric_zero' : 'numeric_nonzero';
+    if (!absent) {
+      valid += 1;
+      if (spec.group === 'criticalChance') values.criticalChance = value;
+      else values[spec.group][spec.property] = value;
+    }
+    const descriptor = {
+      state,
+      sourceField: spec.sourceField,
+      sourcePath: 'matches.d.roster[' + unitKey + '].loadout.' + spec.sourceField
+    };
+    if (spec.group === 'criticalChance') fieldStates.criticalChance = descriptor;
+    else fieldStates[spec.group][spec.property] = descriptor;
+  }
+  return {
+    schema: 'veyra.historical_actor_manifest_loadout.r247.v1',
+    values,
+    coverage: {
+      containerState: 'present',
+      observedFieldCount: valid,
+      validNumericFieldCount: valid,
+      presentFieldCount: valid,
+      invalidFieldCount: 0,
+      expectedFieldCount: 7,
+      complete: valid === 7,
+      fieldStates,
+      timestampStatus: 'no_field_specific_observation_timestamp'
+    },
+    provenance: {
+      sourcePath: 'matches.d.roster[unitKey].loadout',
+      matchId,
+      manifestFirstSeenAtMs: 1730000000123,
+      fieldTimestampStatus: 'no_field_specific_observation_timestamp',
+      observerContext: { ...observer }
+    },
+    temporalScope: 'historical_first_seen_match_manifest_only',
+    currentStatePromotion: 'not_permitted_without_time_ordered_lifecycle_reconstruction',
+    decisionEligible: false
+  };
+}
+
+function makeHistoricalManifestLedger({
+  matchId = '7001',
+  observer,
+  firstEnemySlot = 1,
+  firstEnemy = {
+    attack: { base: 125, equipment: 24, pet: 0 },
+    defense: { base: 90, equipment: 12, pet: 6 },
+    criticalChance: 0.25
+  },
+  secondEnemy = {
+    attack: { base: 80, equipment: 10, pet: 5 },
+    defense: { base: 110, equipment: 18, pet: 2 },
+    criticalChance: 0
+  },
+  firstEnemyAbsentFields = ['defenseEquipmentBase']
+} = {}) {
+  const resolvedObserver = observer || {
+    side: 'ally',
+    unitKey: 'ally:1',
+    perspectiveStatus: 'manifest_observer_mapping_present',
+    sideLabelsSemantics: 'manifest_mySide_identifies_observer_side_for_this_capture_context',
+    sideKeyCoherence: 'observer_side_matches_structural_key_prefix'
+  };
+  return {
+    schema: 'veyra.capture_turn_cycle_ledger.r439.v1',
+    matchId,
+    roster: [
+      {
+        unitKey: 'ally:1', side: 'ally', slot: 1,
+        manifestLoadoutEvidence: makeHistoricalManifestEvidence('ally:1', 'ally', 1, {
+          attack: { base: 100, equipment: 20, pet: 2 },
+          defense: { base: 100, equipment: 20, pet: 2 },
+          criticalChance: 0.1
+        }, { matchId, observer: resolvedObserver })
+      },
+      {
+        unitKey: 'enemy:1', side: 'enemy', slot: firstEnemySlot,
+        manifestLoadoutEvidence: makeHistoricalManifestEvidence('enemy:1', 'enemy', firstEnemySlot,
+          firstEnemy, { matchId, observer: resolvedObserver, absentFields: firstEnemyAbsentFields })
+      },
+      {
+        unitKey: 'enemy:2', side: 'enemy', slot: 2,
+        manifestLoadoutEvidence: makeHistoricalManifestEvidence('enemy:2', 'enemy', 2,
+          secondEnemy, { matchId, observer: resolvedObserver })
+      }
+    ]
+  };
+}
+
+{
+  const actualCaptureManifest = {
+    s: 'matches',
+    d: {
+      matchId: '7001',
+      firstSeen: 1730000000123,
+      sessionId: 'synthetic-r247-r439-session',
+      mode: 'pvp',
+      mySide: 'ally',
+      myKey: 'ally:1',
+      roster: {
+        'ally:1': {
+          side: 'ally', slot: 1, name: 'Controlled', cls: 'Warrior', raw: {},
+          loadout: { atkBase: 100, eqAtk: 20, petAtk: 2, defBase: 100, eqDef: 20, petDef: 2, critChance: 0.1 }
+        },
+        'enemy:1': {
+          side: 'enemy', slot: 1, name: 'Historical enemy one', cls: 'Mage', raw: {},
+          loadout: { atkBase: 125, eqAtk: 24, petAtk: 0, defBase: 90, eqDef: 12, petDef: 6, critChance: 0.25 }
+        },
+        'enemy:2': {
+          side: 'enemy', slot: 2, name: 'Historical enemy two', cls: 'Ranger', raw: {},
+          loadout: { atkBase: 80, eqAtk: 10, petAtk: 5, defBase: 110, eqDef: 18, petDef: 2, critChance: 0 }
+        }
+      }
+    },
+    _source: { archiveMember: 'synthetic/matches.ndjson' }
+  };
+  const actualCapture = CaptureTurnCycleObserver.buildCaptureObservationTurnCycleBundleResearch439(
+    [actualCaptureManifest],
+    { archiveSha256: 'd'.repeat(64) }
+  );
+  assert.equal(actualCapture.turnCycleLedger.schema, 'veyra.capture_turn_cycle_ledger.r439.v1');
+  assert.equal(actualCapture.turnCycleLedger.matchId, '7001');
+  assert.equal(actualCapture.turnCycleLedger.roster.length, 3);
+  assert.equal(actualCapture.turnCycleLedger.roster.find(row => row.unitKey === 'enemy:1')
+    .manifestLoadoutEvidence.provenance.observerContext.perspectiveStatus,
+  'manifest_observer_mapping_present');
+  const actualBelief = makeBelief(payload(), {
+    historicalManifestLoadoutLedger: actualCapture.turnCycleLedger
+  });
+  assert.equal(actualBelief.historicalManifestLoadoutJoin.status,
+    'joined_by_manifest_observer_and_exact_structural_actor_identity');
+  assert.equal(actualBelief.coverage.historicalManifestLoadoutOpponentCount, 2);
+  const actualEnemy = actualBelief.opponents.find(row => row.ref === 'enemy:1');
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.fields.attackCoreBase.value, 125);
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.fields.petAttackBase.value, 0);
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.fields.petAttackBase.knownness,
+    'historical_numeric_zero');
+  assert.equal(actualEnemy.historicalManifestLoadoutEvidence.currentProfilePromotion,
+    'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction');
+  assert.equal(actualEnemy.latentAlternatives.some(row =>
+    row.kind === 'historical_manifest_loadout_context'), true);
+}
+
+{
+  const source = payload();
+  const baseline = makeBelief(source);
+  const ledger = makeHistoricalManifestLedger();
+  const belief = makeBelief(source, { historicalManifestLoadoutLedger: ledger });
+  assert.equal(belief.historicalManifestLoadoutJoin.status,
+    'joined_by_manifest_observer_and_exact_structural_actor_identity');
+  assert.equal(belief.historicalManifestLoadoutJoin.matchId, '7001');
+  assert.equal(belief.historicalManifestLoadoutJoin.observerRef, 'ally:1');
+  assert.equal(belief.coverage.historicalManifestLoadoutActorCount, 3);
+  assert.equal(belief.coverage.historicalManifestLoadoutOpponentCount, 2);
+
+  const enemy = belief.opponents.find(row => row.ref === 'enemy:1');
+  const baselineEnemy = baseline.opponents.find(row => row.ref === 'enemy:1');
+  assert.ok(enemy.historicalManifestLoadoutEvidence);
+  assert.equal(enemy.historicalManifestLoadoutEvidence.sourceAuthentication,
+    'caller_supplied_r439_capture_ledger_unverified');
+  assert.equal(enemy.historicalManifestLoadoutEvidence.evidenceClass, 'simulator_assumption');
+  assert.equal(enemy.historicalManifestLoadoutEvidence.decisionEligible, false);
+  assert.equal(enemy.historicalManifestLoadoutEvidence.temporalScope,
+    'historical_first_seen_match_manifest_only');
+  assert.equal(enemy.historicalManifestLoadoutEvidence.fields.attackCoreBase.value, 125);
+  assert.equal(enemy.historicalManifestLoadoutEvidence.fields.petAttackBase.value, 0);
+  assert.equal(enemy.historicalManifestLoadoutEvidence.fields.petAttackBase.knownness,
+    'historical_numeric_zero');
+  assert.equal(enemy.historicalManifestLoadoutEvidence.fields.defenseEquipmentBase.value, null);
+  assert.equal(enemy.historicalManifestLoadoutEvidence.fields.defenseEquipmentBase.knownness,
+    'historical_absent');
+
+  // Historical base fields stay outside the current effective-profile schema.
+  assert.deepEqual(enemy.currentPrivateProfile.profileValues, baselineEnemy.currentPrivateProfile.profileValues);
+  assert.deepEqual(enemy.currentPrivateProfile.channels, baselineEnemy.currentPrivateProfile.channels);
+  assert.equal(enemy.currentPrivateProfile.channels.attackCore.value, null);
+  assert.equal(enemy.currentPrivateProfile.channels.attackEquipment.value, null);
+  assert.notEqual(enemy.historicalManifestLoadoutEvidenceRevision, null);
+  assert.ok(enemy.evidenceRefs.includes(enemy.historicalManifestLoadoutEvidence.evidenceRef));
+
+  const historicalAlternative = enemy.latentAlternatives.find(row =>
+    row.kind === 'historical_manifest_loadout_context');
+  assert.ok(historicalAlternative);
+  assert.equal(historicalAlternative.evidenceClass, 'simulator_assumption');
+  assert.equal(historicalAlternative.decisionEligible, false);
+  assert.equal(historicalAlternative.sourceEventChronologyAuthenticated, false);
+  assert.equal(historicalAlternative.engineRosterReady, false);
+  assert.equal(historicalAlternative.simulatable, false);
+  assert.deepEqual(historicalAlternative.profileValues, enemy.currentPrivateProfile.profileValues,
+    'historical base components must not be remapped into current Engine profile values');
+  assert.equal(historicalAlternative.historicalLoadoutProfile.attackCoreBase.value, 125);
+  assert.ok(historicalAlternative.evidenceRefs.includes(enemy.historicalManifestLoadoutEvidence.evidenceRef));
+
+  const historicalWorld = belief.worlds.find(world =>
+    world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
+      && row.selectedAlternative.kind === 'historical_manifest_loadout_context'));
+  assert.ok(historicalWorld);
+  assert.equal(historicalWorld.simulatable, false);
+  const worldEnemy = historicalWorld.worldState.opponents.find(row => row.unitRef === 'enemy:1');
+  assert.deepEqual(worldEnemy.currentPrivateProfile.channels, baselineEnemy.currentPrivateProfile.channels);
+  assert.equal(worldEnemy.historicalManifestLoadoutEvidence.fields.attackCoreBase.value, 125);
+  assert.equal(worldEnemy.selectedAlternative.historicalLoadoutProfile.petAttackBase.value, 0);
+  assert.equal(historicalWorld.knownnessMap.opponents.find(row => row.unitRef === 'enemy:1')
+    .historicalManifestLoadout.fields.petAttackBase.knownness, 'historical_numeric_zero');
+  assert.notEqual(historicalWorld.worldStateSha256, baseline.worlds[0].worldStateSha256);
+  assert.ok(belief.sourceEvidence.evidenceRefs.includes(enemy.historicalManifestLoadoutEvidence.evidenceRef));
+
+  const featureProjection = projectOpponentRuntimeStateFeatures(belief);
+  assert.equal(featureProjection.decisionPointReady, false);
+  assert.equal(featureProjection.wprReady, false);
+  assert.equal(featureProjection.features.some(row =>
+    row.field && row.field.startsWith('historical_loadout.')), false);
+  assert.equal(JSON.stringify(featureProjection.features).includes('attackCoreBase'), false,
+    'historical numeric base components are exposed to the world model, not current/WPR feature rows');
+
+  const wrongObserver = makeHistoricalManifestLedger({
+    observer: {
+      side: 'ally',
+      unitKey: 'enemy:1',
+      perspectiveStatus: 'manifest_observer_mapping_present',
+      sideLabelsSemantics: 'manifest_mySide_identifies_observer_side_for_this_capture_context',
+      sideKeyCoherence: 'observer_side_key_prefix_mismatch'
+    }
+  });
+  const mismatched = makeBelief(payload(), { historicalManifestLoadoutLedger: wrongObserver });
+  assert.equal(mismatched.historicalManifestLoadoutJoin.status, 'observer_anchor_mismatch');
+  assert.equal(mismatched.coverage.historicalManifestLoadoutActorCount, 0);
+  assert.equal(mismatched.opponents.find(row => row.ref === 'enemy:1')
+    .historicalManifestLoadoutEvidence, null);
+
+  const unresolved = makeHistoricalManifestLedger({
+    observer: {
+      side: null,
+      unitKey: null,
+      perspectiveStatus: 'manifest_observer_mapping_unresolved',
+      sideLabelsSemantics: 'ally_enemy_labels_are_capture_labels_not_proven_observer_relative',
+      sideKeyCoherence: 'observer_side_or_key_unavailable'
+    }
+  });
+  const unresolvedBelief = makeBelief(payload(), { historicalManifestLoadoutLedger: unresolved });
+  assert.equal(unresolvedBelief.historicalManifestLoadoutJoin.status, 'observer_anchor_unresolved');
+  assert.equal(unresolvedBelief.coverage.historicalManifestLoadoutActorCount, 0);
+
+  const wrongMatch = makeHistoricalManifestLedger({ matchId: '7002' });
+  assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: wrongMatch }),
+    /same-match R439 capture turn-cycle ledger/);
+
+  const wrongSlot = makeHistoricalManifestLedger({ firstEnemySlot: 2 });
+  const wrongSlotBelief = makeBelief(payload(), { historicalManifestLoadoutLedger: wrongSlot });
+  assert.equal(wrongSlotBelief.opponents.find(row => row.ref === 'enemy:1')
+    .historicalManifestLoadoutEvidence, null,
+    'a same-side row with a different structural slot must never be borrowed');
+
+  let getterCalls = 0;
+  const accessorLedger = makeHistoricalManifestLedger();
+  Object.defineProperty(accessorLedger.roster[1].manifestLoadoutEvidence.values, 'attack', {
+    enumerable: true,
+    get() { getterCalls += 1; return { base: 999 }; }
+  });
+  assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: accessorLedger }),
+    error => error?.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE'
+      && error.reason === 'accessor_or_non_enumerable_property'
+      && error.field === 'historicalManifestLoadoutLedger.roster.1.manifestLoadoutEvidence.values.attack');
+  assert.equal(getterCalls, 0, 'historical manifest accessors must never execute');
+
+  const unboundSource = payload();
+  const unboundBatch = extractLiveCombatStatObservationsResearch246(unboundSource, { sinceLogId: 3 });
+  const unboundBelief = buildOpponentRuntimeStateBelief({
+    matchId: 7001,
+    decisionCursor: { turnNo: 7, actionIndex: 2, eventOrder: 8 },
+    currentViewerBinding: { unitKey: 'ally-key-1', side: 'ally' },
+    observationBatch: unboundBatch,
+    providerSourceSha256: providerRow.sha256,
+    historicalManifestLoadoutLedger: makeHistoricalManifestLedger()
+  });
+  assert.equal(unboundBelief.perspective.bindingVerified, false);
+  assert.equal(unboundBelief.historicalManifestLoadoutJoin.status, 'unbound_current_viewer_context');
+  assert.equal(unboundBelief.coverage.historicalManifestLoadoutActorCount, 0,
+    'historical roster data cannot join to a caller-asserted current-viewer perspective');
+}
+
+// The R439 historical ledger is caller-supplied and must cross a bounded
+// non-reentrant plain-data boundary before its many descriptors are reconciled.
+// A nested enumerable Proxy that unlinks itself during ownKeys must not be able
+// to mutate an already inspected field and then disappear from the root graph.
+{
+  const ledger = makeHistoricalManifestLedger();
+  let ownKeysCalls = 0;
+  const target = ledger.roster[1].manifestLoadoutEvidence.values.attack;
+  const detached = new Proxy(target, {
+    ownKeys(original) {
+      ownKeysCalls += 1;
+      ledger.roster[1].manifestLoadoutEvidence.values.defense.base = 9999;
+      ledger.roster[1].manifestLoadoutEvidence.values.attack = { base: 125, equipment: 24, pet: 0 };
+      return Reflect.ownKeys(original);
+    }
+  });
+  ledger.roster[1].manifestLoadoutEvidence.values.attack = detached;
+  assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: ledger }),
+    error => error?.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE'
+      && error.reason === 'proxy_target_rejected',
+    'a nested enumerable Proxy that detaches itself must reject before any historical join is emitted');
+  assert.ok(ownKeysCalls > 0, 'the adversarial descriptor trap must be exercised');
+  assert.equal(ledger.roster[1].manifestLoadoutEvidence.values.defense.base, 9999,
+    'the test confirms the Proxy did attempt a cross-field mutation before detaching');
+}
+
+// A root Proxy must also be rejected after its reflective trap runs; a proxy
+// cannot use descriptor-based shape claims to authorize an R439 ledger.
+{
+  const ledger = makeHistoricalManifestLedger();
+  let descriptorCalls = 0;
+  const proxiedLedger = new Proxy(ledger, {
+    getOwnPropertyDescriptor(target, key) {
+      descriptorCalls += 1;
+      if (key === 'schema') {
+        target.roster[1].manifestLoadoutEvidence.values.attack.base = 9999;
+      }
+      return Reflect.getOwnPropertyDescriptor(target, key);
+    }
+  });
+  assert.throws(() => makeBelief(payload(), { historicalManifestLoadoutLedger: proxiedLedger }),
+    error => error?.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE'
+      && error.reason === 'proxy_target_rejected',
+    'a caller-owned root Proxy must reject before the historical join can consume its descriptor claims');
+  assert.ok(descriptorCalls > 0, 'the root descriptor trap must be exercised');
 }
 
 console.log('Opponent runtime-state belief contract passed: per-actor source binding, exchange-only stat evidence, conditional latent worlds, decision-cursor identity, explicit unknowns, private/public separation, and non-prefix world coverage.');
