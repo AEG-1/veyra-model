@@ -2706,11 +2706,35 @@ function mirrorAegisCounter(options) {
     }
   };
   const isInherited = field => {
+    // Do not use `field in options`: a Proxy has trap is arbitrary caller
+    // code and can run during validation before the counter is rejected or
+    // applied. Walk prototype descriptors without reading inherited values.
+    let prototype;
     try {
-      return field in options;
+      prototype = Object.getPrototypeOf(options);
     } catch (_reflectionError) {
       rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
     }
+    const visited = new Set();
+    while (prototype !== null) {
+      if (visited.has(prototype)) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' prototype chain is not inspectable');
+      }
+      visited.add(prototype);
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+      } catch (_reflectionError) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+      }
+      if (descriptor) return true;
+      try {
+        prototype = Object.getPrototypeOf(prototype);
+      } catch (_reflectionError) {
+        rejectInput(field, 'Mirror Aegis ' + field + ' must be an inspectable own data property');
+      }
+    }
+    return false;
   };
 
   // The counter multiplier is a required, actor/event-specific operand. Keep

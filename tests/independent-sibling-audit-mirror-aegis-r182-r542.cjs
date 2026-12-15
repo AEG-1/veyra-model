@@ -334,6 +334,54 @@ assert.throws(
 assert.deepEqual(mirrorAegisHpShield(inheritedTarget), inheritedTargetBefore,
  'an inherited target must not be consumed or mutated');
 
+// Missing/inherited detection must not execute a caller Proxy's has trap. Own
+// descriptors still produce the same counter arithmetic and commit exactly
+// once when every required operand is directly observed.
+{
+ const target = damageTarget({ id: 'proxy-has-trap-zero-target', hp: 100, maxHP: 100 });
+ let hasTrapCalls = 0;
+ const options = new Proxy({
+  balancedDamageBase: 2,
+  counterMultiplier: 10,
+  outgoingMultiplier: 1,
+  targetDamageTakenMultiplier: 1,
+  globalDamageMultiplier: 0.5,
+  target
+ }, {
+  has(_inner, key) {
+   hasTrapCalls += 1;
+   throw new Error('Mirror Aegis option validation must not invoke Proxy has');
+  }
+ });
+ const result = api.effects.mirrorAegisCounter(options);
+ assert.equal(result.input, 10);
+ assert.equal(target.hp, 90);
+ assert.equal(hasTrapCalls, 0,
+  'Mirror Aegis inherited-field detection must not invoke Proxy has');
+}
+
+// A failing prototype reflection is normalized before any counter mutation.
+{
+ const target = damageTarget({ id: 'proxy-prototype-trap-target', hp: 100, maxHP: 100 });
+ const before = mirrorAegisHpShield(target);
+ const options = new Proxy({
+  balancedDamageBase: 2,
+  counterMultiplier: 10,
+  target
+ }, {
+  getPrototypeOf() {
+   throw new Error('uninspectable Mirror Aegis option prototype');
+  }
+ });
+ assert.throws(
+  () => api.effects.mirrorAegisCounter(options),
+  error => error.code === 'STRATEGY_MIRROR_AEGIS_INPUT_INVALID'
+   && error.field === 'outgoingMultiplier'
+ );
+ assert.deepEqual(mirrorAegisHpShield(target), before,
+  'prototype reflection failure must reject before HP/shield mutation');
+}
+
 const zeroTarget = damageTarget({ id: 'explicit-zero-target', hp: 100, maxHP: 100 });
 const zeroBefore = structuredClone(zeroTarget);
 const zeroFactor = api.effects.mirrorAegisCounter({
