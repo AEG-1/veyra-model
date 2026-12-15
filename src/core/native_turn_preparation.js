@@ -1158,6 +1158,7 @@ function createNativeTurnLifecycle({
           });
         }
         for (const key of keys) {
+          const childField = depth === 0 ? key : field + '.' + key;
           if (typeof key !== 'string') {
             snapshotFailure('Support-shield owner-start state must not contain symbol properties', {
               field, reason: 'symbol_property'
@@ -1168,23 +1169,23 @@ function createNativeTurnLifecycle({
             descriptor = Object.getOwnPropertyDescriptor(value, key);
           } catch (_reflectionError) {
             snapshotFailure('Support-shield owner-start state must expose own data descriptors', {
-              field: field + '.' + key, reason: 'plain_data_descriptor_reflection_failure'
+              field: childField, reason: 'plain_data_descriptor_reflection_failure'
             });
           }
           if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
             snapshotFailure('Support-shield owner-start state must not contain accessors', {
-              field: field + '.' + key, reason: 'accessor'
+              field: childField, reason: 'accessor'
             });
           }
           if (descriptor.value && typeof descriptor.value === 'object') {
             if (descriptor.enumerable !== true) {
-              hiddenObjectRoots.push({ value: descriptor.value, field: field + '.' + key });
+              hiddenObjectRoots.push({ value: descriptor.value, field: childField });
             }
-            inspect(descriptor.value, field + '.' + key, depth + 1);
+            inspect(descriptor.value, childField, depth + 1);
           } else if (descriptor.value !== null && descriptor.value !== undefined
               && !['string', 'boolean', 'number', 'bigint'].includes(typeof descriptor.value)) {
             snapshotFailure('Support-shield owner-start state must contain only structured-cloneable data', {
-              field: field + '.' + key, reason: 'unsupported_value_type'
+              field: childField, reason: 'unsupported_value_type'
             });
           }
         }
