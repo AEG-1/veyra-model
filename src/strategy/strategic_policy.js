@@ -3755,6 +3755,7 @@ function projectUnresolvedActionHypothesis(action) {
       || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
         .includes(hypothesis.status)
       || hypothesis.probabilitiesAssigned !== false
+      || Object.keys(hypothesis).some(key => /(?:probab|weight|likelihood|confidence)/i.test(key))
       || !Array.isArray(hypothesis.unresolvedInputs)
       || hypothesis.unresolvedInputs.length !== action.outcomeUnresolvedInputs.length
       || hypothesis.unresolvedInputs.some(value => typeof value !== 'string')
@@ -3765,7 +3766,7 @@ function projectUnresolvedActionHypothesis(action) {
     throw new TypeError('unresolved action hypothesis must be a bounded, probability-free two-option contract');
   }
   const optionIds = new Set();
-  const options = hypothesis.options.map((option, index) => {
+  const options = hypothesis.options.map(option => {
     if (!option || typeof option !== 'object' || Array.isArray(option)
         || typeof option.id !== 'string' || !option.id.trim() || optionIds.has(option.id)) {
       throw new TypeError('unresolved action hypothesis options require unique non-empty IDs');
