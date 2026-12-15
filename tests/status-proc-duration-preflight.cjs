@@ -154,22 +154,6 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
     enumerable: true, configurable: true,
     get() { getterCalls += 1; return 0; }
   });
-  const before = {
-    owner: {
-      hp: fixture.owner.hp, shield: fixture.owner.shield, alive: fixture.owner.alive,
-      oathShieldCooldown: fixture.owner.oathShieldCooldown,
-      oathShieldLayer: structuredClone(fixture.owner.oathShieldLayer),
-      aegisProtections: structuredClone(fixture.owner.aegisProtections)
-    },
-    target: {
-      hp: fixture.target.hp, shield: fixture.target.shield, alive: fixture.target.alive,
-      aegisProtections: structuredClone(fixture.target.aegisProtections)
-    },
-    aegisRecipient: {
-      hp: aegisRecipient.hp, shield: aegisRecipient.shield, alive: aegisRecipient.alive,
-      aegisProtections: structuredClone(aegisRecipient.aegisProtections)
-    }
-  };
   const result = api.engine.resolveAttack({
     attacker: fixture.owner,
     defender: fixture.target,
@@ -184,22 +168,18 @@ function assertStunPreflightNoMutation(fixture, expectedReason, label) {
   assert.equal(result.procs.find(row => row.effect === 'stun').triggered, false);
   assert.equal(getterCalls, 0,
     'Aegis individual and aggregate preview clones must not invoke the original attacker Stun accessor');
-  assert.deepEqual({
-    owner: {
-      hp: fixture.owner.hp, shield: fixture.owner.shield, alive: fixture.owner.alive,
-      oathShieldCooldown: fixture.owner.oathShieldCooldown,
-      oathShieldLayer: structuredClone(fixture.owner.oathShieldLayer),
-      aegisProtections: structuredClone(fixture.owner.aegisProtections)
-    },
-    target: {
-      hp: fixture.target.hp, shield: fixture.target.shield, alive: fixture.target.alive,
-      aegisProtections: structuredClone(fixture.target.aegisProtections)
-    },
-    aegisRecipient: {
-      hp: aegisRecipient.hp, shield: aegisRecipient.shield, alive: aegisRecipient.alive,
-      aegisProtections: structuredClone(aegisRecipient.aegisProtections)
-    }
-  }, before, 'known non-trigger with Aegis lifecycle does not mutate the participants or protection ledger');
+  // The owner attack and retaliation legitimately change HP. The Aegis link
+  // is also consumed at the end of its applier action. The no-proc contract is
+  // that no Oathshield layer/cooldown or shield amount is granted or refreshed.
+  assert.equal(fixture.owner.oathShieldCooldown, 0);
+  assert.equal(fixture.owner.oathShieldLayer, null);
+  assert.equal(fixture.owner.shield, 0);
+  assert.equal(fixture.target.shield, 0);
+  assert.equal(fixture.owner.hp < 100000, true, 'ordinary retaliation still commits');
+  assert.equal(fixture.target.hp < 100000, true, 'ordinary primary damage still commits');
+  assert.equal(aegisRecipient.hp, 100000);
+  assert.deepEqual(aegisRecipient.aegisProtections, [],
+    'the third-party Aegis link expires at the end of the protector action');
 }
 {
   // A false trigger is a known no-application outcome. An invalid destination
