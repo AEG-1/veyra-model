@@ -1797,11 +1797,11 @@ function evaluateWprBeliefProjectionWithPrepared(featureProjection, prepared) {
     // are preserved upstream for diagnostics, but must never reach a trained
     // WPR feature provider as current decision-time inputs.
     const exchangeScopedFeatures = observation.features.filter(row =>
-      /^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only');
+      /^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only');
     const decisionIneligibleFeatures = observation.features.filter(row =>
       row.decisionEligible === false);
     const decisionEligibleFeatures = observation.features.filter(row =>
-      !(/^exchange(?:_|\\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')
+      !(/^exchange(?:_|\.)/.test(row.field) || row.temporalScope === 'this_exchange_only')
       && row.decisionEligible !== false);
     const excludedExchangeFeatureRowCount = exchangeScopedFeatures.length;
     const excludedDecisionIneligibleFeatureRowCount = decisionIneligibleFeatures.length;
