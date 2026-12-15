@@ -181,7 +181,9 @@ function assertShieldResidualPreflightUsesCapturedWitchHunt({
 
   assert.throws(() => prepare(proxyOwner, target), error => {
     assert.equal(error.code, expectedCode);
-    assert.deepEqual(error.pendingPhases, ['witch_hunt']);
+    const phaseField = shieldKind === 'support_bundle'
+      ? 'pendingPhases' : 'pendingOwnerStartPhases';
+    assert.deepEqual(error[phaseField], ['witch_hunt']);
     return true;
   });
   assert.equal(getCalls.count, 0,
