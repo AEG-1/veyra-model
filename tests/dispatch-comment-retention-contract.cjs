@@ -35,7 +35,7 @@ const comments = [
   { id: 7, user: { login: 'worker-a' }, created_at: '2026-10-03T00:00:00.000Z', body: 'second newest from a' },
   { id: 8, user: { login: 'worker-a' }, created_at: '2026-08-01T00:00:00.000Z', body: 'old comment linked from issue body' },
   { id: 9, user: { login: 'worker-z' }, created_at: 'not-a-date', body: 'invalid timestamp; retain safely' },
-  { id: 10, user: { login: 'worker-a' }, created_at: '2026-10-04T00:00:00.000Z', body: 'third newest from a' },
+  { id: 10, user: { login: 'worker-a' }, created_at: '2026-10-02T00:00:00.000Z', body: 'third newest from a' },
   { id: 11, user: { login: 'worker-b' }, created_at: '2026-09-01T00:00:00.000Z', body: 'third newest from b' },
   { id: 12, user: { login: 'worker-a' }, created_at: '2026-09-30T00:00:00.000Z', body: 'unlinked fourth comment' }
 ];
@@ -95,12 +95,12 @@ const markedTaskHistory = singleAuthorHistory.map((row, index) => ({
   body: index === 0 ? '<!-- veyra-dispatch-keep --> old status update' : row.body
 }));
 const taskThreadRetention = retention.selectRetentionSet(markedTaskHistory, {
-  keepLatest: 12, keepPerAuthor: 3
+  keepLatest: 6, keepPerAuthor: 2
 });
 assert.ok(taskThreadRetention.deleteCandidates.some(row => row.id === 100),
   'a legacy keep marker on a task-thread comment does not defeat retention');
 const dispatchRetention = retention.selectRetentionSet(markedTaskHistory, {
-  keepLatest: 12, keepPerAuthor: 3, pinMarkers: retention.PIN_MARKERS
+  keepLatest: 6, keepPerAuthor: 2, pinMarkers: retention.PIN_MARKERS
 });
 assert.ok(dispatchRetention.keep.has(100),
   'the marked #492 dispatch snapshot remains eligible for explicit preservation');
@@ -114,7 +114,7 @@ const authorFairnessHistory = Array.from({ length: 10 }, (_, index) => ({
   body: 'comment ' + index
 }));
 const authorFairness = retention.selectRetentionSet(authorFairnessHistory, {
-  keepLatest: 12, keepPerAuthor: 3
+  keepLatest: 6, keepPerAuthor: 2
 });
 assert.equal(authorFairness.keep.size, 10);
 assert.equal(authorFairness.deleteCandidates.length, 0);
