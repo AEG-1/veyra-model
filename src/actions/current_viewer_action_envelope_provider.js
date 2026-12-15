@@ -520,6 +520,90 @@ function buildHealEnvelope(args, binding, canonical) {
   };
 }
 
+function conditionalOutcomeRosterScope(roster, actor) {
+  if (!Array.isArray(roster) || !actor || typeof actor !== 'object') return null;
+  const ids = [];
+  const sideCounts = new Map();
+  let actorRows = 0;
+  for (const unit of roster) {
+    if (!unit || typeof unit !== 'object' || Array.isArray(unit)
+        || typeof unit.id !== 'string' || !unit.id.trim()
+        || typeof unit.side !== 'string' || !unit.side.trim()) return null;
+    ids.push(unit.id);
+    sideCounts.set(unit.side, (sideCounts.get(unit.side) || 0) + 1);
+    if (unit === actor) actorRows += 1;
+  }
+  if (new Set(ids).size !== ids.length || actorRows !== 1
+      || !ids.includes(String(actor.id)) || !sideCounts.has(String(actor.side))) return null;
+  if (roster.length === 2 && sideCounts.size === 2
+      && [...sideCounts.values()].every(count => count === 1)) {
+    return { mode: 'solo' };
+  }
+  if (roster.length === 10 && sideCounts.size === 2
+      && sideCounts.get('ally') === 5 && sideCounts.get('enemy') === 5
+      && ['ally', 'enemy'].includes(String(actor.side))) {
+    return { mode: 'team' };
+  }
+  return null;
+}
+
+function isLivingSameSideOutcomeRecipient(roster, actor, recipientId) {
+  if (typeof recipientId !== 'string' || !recipientId.trim()) return false;
+  const matches = roster.filter(unit => String(unit.id) === recipientId);
+  if (matches.length !== 1) return false;
+  const recipient = matches[0];
+  return String(recipient.side) === String(actor.side)
+    && recipient.alive === true
+    && typeof recipient.hp === 'number' && Number.isFinite(recipient.hp) && recipient.hp > 0
+    && recipient.slotVacant !== true;
+}
+
+function validAppliedHealRows(roster, actor, rows, scope) {
+  if (!Array.isArray(rows) || rows.length > 5) return false;
+  const ids = [];
+  for (const row of rows) {
+    if (!row || typeof row !== 'object' || Array.isArray(row)
+        || Object.keys(row).sort().join('|') !== 'appliedAmount|recipientId'
+        || typeof row.recipientId !== 'string' || !row.recipientId.trim()
+        || typeof row.appliedAmount !== 'number' || !Number.isFinite(row.appliedAmount)
+        || row.appliedAmount <= 0
+        || !isLivingSameSideOutcomeRecipient(roster, actor, row.recipientId)) return false;
+    ids.push(row.recipientId);
+  }
+  if (new Set(ids).size !== ids.length) return false;
+  return scope.mode !== 'solo'
+    || (rows.length <= 1 && (rows.length === 0 || ids[0] === String(actor.id)));
+}
+
+function validBlessedRecoveryOutcome(roster, actor, outcome) {
+  const scope = conditionalOutcomeRosterScope(roster, actor);
+  if (!scope || !outcome || typeof outcome !== 'object' || Array.isArray(outcome)
+      || Object.keys(outcome).sort().join('|') !== 'cleanse|evidence|recipientHeals'
+      || typeof outcome.evidence !== 'string' || !outcome.evidence.trim()
+      || !validAppliedHealRows(roster, actor, outcome.recipientHeals, scope)) return false;
+  const cleanse = outcome.cleanse;
+  if (cleanse === null) return true;
+  if (scope.mode !== 'team' || !cleanse || typeof cleanse !== 'object' || Array.isArray(cleanse)
+      || Object.keys(cleanse).sort().join('|') !== 'effectName|recipientId'
+      || typeof cleanse.recipientId !== 'string' || !cleanse.recipientId.trim()
+      || !['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName)
+      || cleanse.recipientId === String(actor.id)
+      || !isLivingSameSideOutcomeRecipient(roster, actor, cleanse.recipientId)) return false;
+  return true;
+}
+
+function validHeavenMercyOutcome(roster, actor, outcome) {
+  const scope = conditionalOutcomeRosterScope(roster, actor);
+  return !!scope && !!outcome && typeof outcome === 'object' && !Array.isArray(outcome)
+    && Object.keys(outcome).sort().join('|') === 'casterHealApplied|recipientHeals'
+    && typeof outcome.casterHealApplied === 'number' && Number.isFinite(outcome.casterHealApplied)
+    && outcome.casterHealApplied > 0
+    && validAppliedHealRows(roster, actor, outcome.recipientHeals, scope)
+    && (scope.mode !== 'solo'
+      || (outcome.recipientHeals.length === 1
+        && outcome.recipientHeals[0].recipientId === String(actor.id)));
+}
+
 function buildAttackEnvelope(args, binding, canonical) {
   const { actor, skill, roster, targetSpec, context = {} } = args;
   const inputs = exactActorLedger(actor, context);
@@ -549,21 +633,7 @@ function buildAttackEnvelope(args, binding, canonical) {
   }
   if (skill.name === 'Blessed Recovery') {
     const outcome = targetSpec?.targetMetadata?.blessedRecovery;
-    const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? Object.keys(outcome).sort() : [];
-    const healRows = Array.isArray(outcome?.recipientHeals) ? outcome.recipientHeals : null;
-    const healRowsValid = !!healRows && healRows.length <= 5
-      && new Set(healRows.map(row => String(row?.recipientId ?? ''))).size === healRows.length
-      && healRows.every(row => row && typeof row === 'object' && !Array.isArray(row)
-        && Object.keys(row).sort().join('|') === 'appliedAmount|recipientId'
-        && typeof row.recipientId === 'string' && !!row.recipientId.trim()
-        && Number.isFinite(row.appliedAmount) && row.appliedAmount > 0);
-    const cleanse = outcome?.cleanse;
-    const cleanseValid = cleanse === null || (cleanse && typeof cleanse === 'object' && !Array.isArray(cleanse)
-      && Object.keys(cleanse).sort().join('|') === 'effectName|recipientId'
-      && typeof cleanse.recipientId === 'string' && !!cleanse.recipientId.trim()
-      && ['Poison', 'Frostfire', 'Elemental Dominion', 'Death Mark'].includes(cleanse.effectName));
-    if (keys.join('|') !== 'cleanse|evidence|recipientHeals' || !cleanseValid || !healRowsValid
-        || typeof outcome.evidence !== 'string' || !outcome.evidence.trim()) {
+    if (!validBlessedRecoveryOutcome(roster, actor, outcome)) {
       outcomeInputs.push('eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome');
       outcomeReasonCode = 'blessed_recovery_outcome_unresolved';
       outcomeEvidence = 'R445 has no same-decision source-bound cleanse identity and applied recipient-heal amounts for Blessed Recovery; no cleanse or heal amount is synthesized.';
@@ -573,10 +643,7 @@ function buildAttackEnvelope(args, binding, canonical) {
   }
   if (skill.name === 'Heaven Mercy') {
     const outcome = targetSpec?.targetMetadata?.heavenMercy;
-    const keys = outcome && typeof outcome === 'object' && !Array.isArray(outcome) ? Object.keys(outcome).sort() : [];
-    if (keys.join('|') !== 'casterHealApplied|recipientHeals'
-        || !Number.isFinite(outcome.casterHealApplied) || outcome.casterHealApplied <= 0
-        || !Array.isArray(outcome.recipientHeals)) {
+    if (!validHeavenMercyOutcome(roster, actor, outcome)) {
       outcomeInputs.push('completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming');
       outcomeReasonCode = 'heaven_mercy_outcome_unresolved';
       outcomeEvidence = 'R445 has no same-decision source-bound caster/recipient applied-heal amounts or Heal application timing for Heaven Mercy; no HP outcome is synthesized.';
