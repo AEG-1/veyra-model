@@ -134,7 +134,7 @@ function makeExcludedSkill(skillName) {
   return {
     skillName,
     status: 'excluded',
-    reasonCode: 'r824_revive_fixture_inventory_exclusion',
+    reasonCode: 'r824_heal_fixture_inventory_exclusion',
     reason: 'This synthetic actor fixture exposes only its declared attack slots.',
     evidence: FIXTURE_EVIDENCE
   };
@@ -144,7 +144,7 @@ function makeExcludedNativeAction(skillName) {
   return {
     skillName,
     status: 'excluded',
-    reasonCode: 'r824_revive_fixture_native_action_exclusion',
+    reasonCode: 'r824_heal_fixture_native_action_exclusion',
     reason: 'This synthetic actor fixture does not expose this native support action.',
     evidence: FIXTURE_EVIDENCE
   };
@@ -430,7 +430,7 @@ assert.ok(evaluation.evaluation.worldCells.every(cell =>
         && row.terminal === true
         && row.candidateHandle === 'candidate:' + String(index)
     )
-), 'all world-policy cells must complete the same four verified controlled-actor candidates');
+), 'all world-policy cells must complete the same five verified controlled-actor candidates');
 
 const runsByCell = new Map(capturedRuns.map(run =>
   [run.scenarioId + '|' + run.policyId, run]
@@ -541,9 +541,6 @@ assert.equal(receipts.length, 20);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.issuedReceiptCount, 20);
 assert.equal(evaluation.evaluation.continuationReceiptCoverage.complete, true);
 
-undefined
-  'R824 native Heal response integration passed: the same four verified root candidates run across 2 worlds × 2 R376 policies; the Heal policy executes the native support transition, restores and shields its dead ally, and the cycle-frozen 5v5 scheduler returns that occupied actor at its natural next-cycle slot after the Healr repeats; synthetic-only.'
-);
 console.log(
   'R824 native Heal response integration passed: the same five verified root candidates run across 2 worlds × 2 R376 policies; the Heal rotation uses complete same-side recipient coverage and a complete pre_poison multiplier, executes the native 5% max-HP Heal, and advances to Power Slash on the Cleric\'s next natural turn; the attack-only control does not Heal; synthetic-only.'
 );
