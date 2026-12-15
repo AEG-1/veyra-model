@@ -2828,14 +2828,18 @@ function makeOpponentLatentBuildState({
   return state;
 }
 
-function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile, evidence) {
+function makeHistoricalManifestLoadoutAlternative(
+  unitRef, currentPrivateProfile, evidence, currentObservedStatRevision
+) {
   if (!isRecord(evidence) || evidence.evidenceClass !== 'simulator_assumption'
       || evidence.decisionEligible !== false
       || evidence.temporalScope !== 'historical_first_seen_match_manifest_only'
       || evidence.currentProfilePromotion
         !== 'forbidden_without_field_time_and_same_actor_lifecycle_reconstruction'
       || !isRecord(evidence.fields) || typeof evidence.revision !== 'string'
-      || typeof evidence.evidenceRef !== 'string') return null;
+      || typeof evidence.evidenceRef !== 'string'
+      || typeof currentObservedStatRevision !== 'string'
+      || !/^[0-9a-f]{64}$/.test(currentObservedStatRevision)) return null;
   return {
     id: 'historical-first-seen-manifest-loadout-context',
     unitRef,
@@ -2860,7 +2864,8 @@ function makeHistoricalManifestLoadoutAlternative(unitRef, currentPrivateProfile
     evidenceRefs: [evidence.evidenceRef],
     probability: null,
     probabilityStatus: 'uncalibrated_not_assigned',
-    latentBuildHypothesis: makeHistoricalManifestBuildHypothesis(unitRef, evidence)
+    latentBuildHypothesis: makeHistoricalManifestBuildHypothesis(
+      unitRef, evidence, currentObservedStatRevision)
   };
 }
 
@@ -3721,6 +3726,14 @@ function buildActorRuntimeState({
   const directCombatStatFieldsPresent = currentStatFieldPresence(unit);
   const directCombatStatObservations = makeDirectCombatStatObservations(
     unit, identity, matchId, observationBatch);
+  const currentObservedStatRevision = sha256({
+    schema: 'veyra.opponent_current_stat_evidence.r246.v1',
+    actorRef: identity.ref,
+    matchId: String(matchId),
+    responseCursor: { turnNo: observationBatch.turnNo, lastLogId: batchCursor.lastLogId },
+    currentProfileChannels: stableValue(currentPrivateProfile.channels),
+    directCombatStatObservations: stableValue(directCombatStatObservations)
+  });
   const historicalManifestLoadoutComparison = isRecord(historicalManifestLoadoutEvidence)
     ? makeHistoricalManifestCurrentRosterComparison(
       historicalManifestLoadoutEvidence, directCombatStatObservations, identity, matchId, observationBatch)
@@ -3800,7 +3813,8 @@ function buildActorRuntimeState({
   const latentAlternatives = [makeUnknownAlternative(identity.ref, currentPrivateProfile, engineRosterProjection)];
   const historicalManifestLoadoutAlternative = actorRole === 'opponent'
     ? makeHistoricalManifestLoadoutAlternative(
-      identity.ref, currentPrivateProfile, historicalManifestLoadoutEvidenceWithComparison)
+      identity.ref, currentPrivateProfile, historicalManifestLoadoutEvidenceWithComparison,
+      currentObservedStatRevision)
     : null;
   if (historicalManifestLoadoutAlternative) latentAlternatives.push(historicalManifestLoadoutAlternative);
   const evidenceRefs = observations.map(row => row.evidenceRef);
@@ -3839,14 +3853,6 @@ function buildActorRuntimeState({
       knownness: 'not_exposed_in_current_source_contract',
       evidenceClass: 'unknown'
     }));
-  const currentObservedStatRevision = sha256({
-    schema: 'veyra.opponent_current_stat_evidence.r246.v1',
-    actorRef: identity.ref,
-    matchId: String(matchId),
-    responseCursor: { turnNo: observationBatch.turnNo, lastLogId: batchCursor.lastLogId },
-    currentProfileChannels: stableValue(currentPrivateProfile.channels),
-    directCombatStatObservations: stableValue(directCombatStatObservations)
-  });
   const latentBuildState = actorRole === 'opponent'
     ? makeOpponentLatentBuildState({
       unitRef: identity.ref,

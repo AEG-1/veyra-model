@@ -1842,6 +1842,9 @@ function makeHistoricalManifestLedger({
     'numeric_values_differ');
   assert.equal(actualHistoricalAlternative.decisionEligible, false);
   assert.equal(actualHistoricalAlternative.simulatable, false);
+  assert.equal(actualHistoricalAlternative.latentBuildHypothesis.currentObservedStatRevision,
+    actualEnemy.latentBuildState.currentObservedStatRevision,
+    'selected historical hypothesis and latent-state envelope must bind the same actor stat snapshot');
 
   const actualHistoricalWorld = actualBelief.worlds.find(world =>
     world.worldState.opponents.some(row => row.unitRef === 'enemy:1'
