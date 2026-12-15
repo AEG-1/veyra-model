@@ -751,6 +751,82 @@ function createR382StunFocusPolicyDescriptor(options = {}) {
   });
 }
 
+const R383_STUN_AVOIDANCE_POLICY_VERSION = 'r383-stun-avoidance-v1';
+
+function createR383StunAvoidancePolicyDescriptor(options = {}) {
+  if (!isRecord(options)) throw new TypeError('R383 descriptor options must be an object');
+  const allowedKeys = new Set(['id', 'seed', 'profiles', 'defaultProfile', 'configuration']);
+  if (Object.keys(options).some(key => !allowedKeys.has(key))) {
+    throw new TypeError('R383 descriptor contains unsupported options');
+  }
+  const id = requiredText(options.id, 'R383 descriptor id');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(id)) {
+    throw new TypeError('R383 descriptor id must be a short stable identifier');
+  }
+  const profiles = options.profiles ?? {};
+  const defaultProfile = options.defaultProfile ?? {
+    rotationSlots: ['Slash'],
+    targetType: 'st_low'
+  };
+  const configuration = options.configuration ?? {};
+  if (!isRecord(profiles) || !isRecord(defaultProfile) || !isRecord(configuration)) {
+    throw new TypeError('R383 profiles, defaultProfile and configuration must be objects');
+  }
+  if (configuration.stunAvoidanceTargetPreference != null
+      && configuration.stunAvoidanceTargetPreference !== true) {
+    const error = new TypeError('R383 fixes stunAvoidanceTargetPreference to true');
+    error.code = 'R383_STUN_AVOIDANCE_CONFIGURATION_INVALID';
+    throw error;
+  }
+  if (configuration.stunAwareTargetPreference === true) {
+    const error = new TypeError('R383 stun avoidance cannot be combined with R382 stun focus');
+    error.code = 'R383_STUN_TARGET_PREFERENCE_CONFLICT';
+    throw error;
+  }
+  const frozenOptions = {
+    id,
+    version: R383_STUN_AVOIDANCE_POLICY_VERSION,
+    seed: options.seed ?? 38301,
+    profiles: clone(profiles),
+    defaultProfile: clone(defaultProfile),
+    configuration: {
+      ...clone(configuration),
+      stunAvoidanceTargetPreference: true
+    }
+  };
+  const baseDescriptor = createR376OpponentPolicyDescriptor(frozenOptions);
+  const createPolicy = () => {
+    const base = baseDescriptor.createPolicy();
+    return Object.freeze({
+      id: base.id,
+      version: base.version,
+      configSha256: base.configSha256,
+      selectAction(input) {
+        return base.selectAction(input);
+      },
+      snapshotState: () => base.snapshotState(),
+      restoreState: snapshot => base.restoreState(snapshot),
+      describe: () => ({
+        ...base.describe(),
+        policyFamily: 'r383_public_stun_avoidance',
+        targetRule: 'exclude_known_active_stun_when_an_alternative_current_legal_candidate_exists_then_apply_configured_r376_target_type',
+        targetStatusField: 'actor_observable_public.stunTurns',
+        unknownStatus: 'retained_as_unresolved_candidate_not_assumed_inactive',
+        targetDomain: 'current_engine_projected_legal_attack_candidates_only',
+        worldProbabilitiesAssigned: false,
+        qualification: 'explicit_simulator_assumption_policy_not_observed_behavior'
+      })
+    });
+  };
+  const first = createPolicy();
+  return Object.freeze({
+    id: first.id,
+    version: first.version,
+    configSha256: first.configSha256,
+    createPolicy
+  });
+}
+
 const R378_OBSERVED_POLICY_SCHEMA = 'veyra.r378.observed_timeout_ai_behavior_policy_set.v3';
 const R378_POLICY_VERSION = 'r378-observed-timeout-ai-behavior-hypotheses-v5';
 const R378_CONTROLLER_EVIDENCE = 'explicit_same_actor_same_turn_timeout_message';
@@ -3009,6 +3085,7 @@ module.exports = Object.freeze({
   createR380SupportTriagePolicyDescriptor,
   createR381TokenConservationPolicyDescriptor,
   createR382StunFocusPolicyDescriptor,
+  createR383StunAvoidancePolicyDescriptor,
   createR378ObservedGameAiPolicyDescriptors,
   createR377OpponentPolicyDescriptor,
   runOpponentPolicyEnsemble,
