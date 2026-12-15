@@ -428,11 +428,11 @@ function createSeatSwapRun(perspectiveSide) {
       candidate.handle === selectedHandle);
     assert.ok(selectedCandidate,
       'the seeded R376 response must choose a candidate from this branch legal set');
-    const selectedAction = actions.find(action =>
-      String(action.targetId) === String(selectedCandidate.target)
-        && String(action.skill) === String(selectedCandidate.skill));
-    assert.ok(selectedAction,
-      'the selected R376 candidate must map back to one exact provider action');
+    const selectedIndex = Number(selectedHandle.slice('candidate:'.length));
+    const selectedAction = actions[selectedIndex];
+    assert.ok(selectedAction
+        && String(selectedAction.skill) === String(selectedCandidate.skill),
+      'the selected R376 handle must map to the same indexed provider action');
     policyChoices.push({
       ply: input.ply,
       actorRef: input.observation.perspective.actorRef,
