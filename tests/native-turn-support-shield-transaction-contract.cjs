@@ -279,6 +279,60 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'Proxy rejection must not consume the owner-start phase');
 }
 
+// An enumerable nested Proxy may unlink itself while its ownKeys trap runs.
+// Retaining only the root (or only non-enumerable values) would let the later
+// root structuredClone miss this Proxy after it replaces its parent field.
+// The independent clone check must still reject it before expiry simulation.
+{
+  const actor = makeActor('r526-rg-nested-proxy-self-detach');
+  effects.applyRadiantGuardShield(actor, { connectedHit: true });
+  const sourceLayer = actor.radiantGuardShieldLayer;
+  const initialShield = actor.shield;
+  const initialHp = actor.hp;
+  const initialDotMarker = actor.dotOwnerStartTicksApplied;
+  const initialPoisonTurns = actor.poisonTurns;
+  const initialResource = actor.resource;
+  const unresolvedClock = 'unresolved_at_recipient_owner_turn_start';
+  let ownKeysCalls = 0;
+  const proxyLayer = new Proxy(sourceLayer, {
+    ownKeys(target) {
+      ownKeysCalls += 1;
+      // Mutate a supported source-layer field and replace the enumerable
+      // parent reference with an ordinary object before root clone-check.
+      target.expiryClock = unresolvedClock;
+      actor.radiantGuardShieldLayer = structuredClone(target);
+      return Reflect.ownKeys(target);
+    }
+  });
+  actor.radiantGuardShieldLayer = proxyLayer;
+
+  assert.throws(() => prepare(actor), error => {
+    assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
+    assert.equal(error.field, 'actor');
+    assert.equal(error.reason, 'proxy_target_rejected');
+    return true;
+  });
+
+  assert.equal(ownKeysCalls, 1,
+    'the nested enumerable Proxy must detach itself during the graph ownKeys pass');
+  assert.notEqual(actor.radiantGuardShieldLayer, proxyLayer,
+    'the hostile ownKeys trap must have replaced the parent field with a plain object');
+  assert.equal(actor.radiantGuardShieldLayer.expiryClock, unresolvedClock,
+    'the caller mutation remains visible but the Engine must reject before consuming the unresolved clock');
+  assert.equal(sourceLayer.expiryClock, unresolvedClock,
+    'the nested Proxy trap must have mutated the original source-layer object');
+  assert.equal(actor.shield, initialShield,
+    'nested Proxy rejection must not commit a stale aggregate-shield value');
+  assert.equal(actor.hp, initialHp,
+    'nested Proxy rejection must not apply owner-start HP damage');
+  assert.equal(actor.poisonTurns, initialPoisonTurns,
+    'nested Proxy rejection must not tick owner-start Poison');
+  assert.equal(actor.resource, initialResource,
+    'nested Proxy rejection must not grant owner-start resource');
+  assert.equal(actor.dotOwnerStartTicksApplied, initialDotMarker,
+    'nested Proxy rejection must not consume the owner-start phase');
+}
+
 // A Proxy that would mutate the ledger from a commit-time defineProperty trap
 // is rejected by the same pre-transaction trust boundary. Its commit trap must
 // never execute, and the source ledger/aggregate remain untouched.

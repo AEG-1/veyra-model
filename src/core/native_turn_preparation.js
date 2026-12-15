@@ -1119,7 +1119,11 @@ function createNativeTurnLifecycle({
 
     function assertNonReentrantPlainDataGraph(root, label) {
       const visited = new WeakSet();
-      const hiddenObjectRoots = [];
+      // Keep every encountered reference before invoking any descriptor or
+      // ownKeys trap. A nested Proxy may detach itself from the root during
+      // inspection; independently clone-checking every retained reference
+      // still rejects that Proxy after it becomes unreachable from root.
+      const discoveredObjects = [];
       let nodeCount = 0;
 
       function inspect(value, field, depth) {
@@ -1133,6 +1137,7 @@ function createNativeTurnLifecycle({
         }
         if (visited.has(value)) return;
         visited.add(value);
+        discoveredObjects.push({ value, field });
         nodeCount += 1;
         if (nodeCount > 4096 || depth > 32) {
           snapshotFailure('Support-shield owner-start state exceeds the bounded plain-data inspection size', {
@@ -1178,9 +1183,6 @@ function createNativeTurnLifecycle({
             });
           }
           if (descriptor.value && typeof descriptor.value === 'object') {
-            if (descriptor.enumerable !== true) {
-              hiddenObjectRoots.push({ value: descriptor.value, field: childField });
-            }
             inspect(descriptor.value, childField, depth + 1);
           } else if (descriptor.value !== null && descriptor.value !== undefined
               && !['string', 'boolean', 'number', 'bigint'].includes(typeof descriptor.value)) {
@@ -1193,12 +1195,14 @@ function createNativeTurnLifecycle({
 
       // First inspect descriptors without executing accessors. Proxy traps may
       // still run during this discovery pass, but no Engine write or expiry has
-      // happened yet. The native structured-clone check below rejects every
-      // Proxy target before this transaction can simulate or commit anything.
+      // happened yet. A nested Proxy can unlink itself from the root in ownKeys
+      // or descriptor traps, so cloning only root (or only non-enumerable values)
+      // is insufficient. Clone-check every retained reference independently
+      // after traversal, including enumerable children that detached themselves.
       inspect(root, label, 0);
       try {
         structuredClone(root);
-        for (const hidden of hiddenObjectRoots) structuredClone(hidden.value);
+        for (const discovered of discoveredObjects) structuredClone(discovered.value);
       } catch (_cloneError) {
         snapshotFailure('Support-shield owner-start transaction requires privately supplied non-Proxy plain-data targets', {
           field: label, reason: 'proxy_target_rejected'
