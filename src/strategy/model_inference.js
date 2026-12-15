@@ -12,6 +12,7 @@ function brandValidatedCandidateContinuationForecast(forecast) {
       || !Object.isFrozen(forecast)
       || forecast.schema !== 'veyra.wpr.candidate_continuation_forecast.r419.v1'
       || forecast.syntheticOnly !== false || forecast.liveSubmissionAuthorized !== false
+      || forecast.decisionInfluenceAuthorized !== false
       || typeof forecast.candidateHandle !== 'string'
       || typeof forecast.worldId !== 'string'
       || !Number.isFinite(forecast.probability) || forecast.probability < 0 || forecast.probability > 1
