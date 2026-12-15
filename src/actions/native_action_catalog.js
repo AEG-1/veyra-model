@@ -793,7 +793,7 @@ function snapshotTargetProviderResult(value, skillName) {
   function identityArrayErrorCode(path) {
     // Element-descriptor failures are reported at parent[index]; normalize
     // that suffix back to the semantic identity-array field.
-    const arrayPath = path.replace(/\\[\\d+\\]$/, '');
+    const arrayPath = path.replace(/\[\d+\]$/, '');
     if (arrayPath.endsWith('.targetIds')) return 'STRATEGY_TARGET_SPEC_ID_INVALID';
     if (arrayPath.endsWith('.coverage.evaluatedUnitIds')
         || arrayPath.endsWith('.coverage.eligibleUnitIds')
@@ -888,7 +888,7 @@ function snapshotTargetProviderResult(value, skillName) {
         try {
           descriptor = Object.getOwnPropertyDescriptor(node, String(index));
         } catch (_reflectionError) {
-          failResult(path + '[' + index + ']', 'array element descriptor could not be inspected');
+          failArray(path + '[' + index + ']', 'array element descriptor could not be inspected');
         }
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
