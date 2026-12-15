@@ -119,7 +119,7 @@ function applyBleedStatePairPatch(unit, patch, groupId, optionId) {
   const stacks = descriptors.bleedStacks.value;
   const turns = descriptors.bleedTurns.value;
   if (!Number.isSafeInteger(stacks) || stacks < 0 || stacks > 3
-      || !Number.isSafeInteger(turns) || turns < 0 || turns > 20
+      || !Number.isSafeInteger(turns) || turns < 0
       || !((stacks === 0 && turns === 0) || (stacks > 0 && turns > 0))) {
     throw new TypeError(`hypothesis ${groupId}/${optionId} has an incoherent Bleed state pair`);
   }
