@@ -233,7 +233,10 @@ assertShieldResidualPreflightUsesCapturedWitchHunt({
 function assertUnrelatedLedgerPrecedence({ id, shieldKind }) {
   const owner = makeOwner(id);
   owner.class = 'Paladin';
-  owner.witchHuntEnabled = false;
+  // Exercise the shield-overlap rejection before the unrelated malformed
+  // rain queue. The isolated Sacred Oath control deliberately leaves Witch
+  // Hunt false so its supported Poison path reaches the later ledger check.
+  owner.witchHuntEnabled = shieldKind === 'support_bundle';
   const grant = shieldKind === 'support_bundle'
     ? effects.applyRadiantGuardSacredOathBundle(owner, {
       applierId: owner.id, connectedHit: true
@@ -264,7 +267,7 @@ function assertUnrelatedLedgerPrecedence({ id, shieldKind }) {
   assert.throws(() => prepare(owner, target), error => {
     if (shieldKind === 'support_bundle') {
       assert.equal(error.code, 'NATIVE_TURN_SUPPORT_SHIELD_BUNDLE_OWNER_START_PHASE_UNRESOLVED');
-      assert.deepEqual(error.pendingPhases, ['poison']);
+      assert.deepEqual(error.pendingPhases, ['witch_hunt']);
     } else {
       // Isolated Poison remains the supported Sacred Oath path; only after
       // that branch does the original unrelated Rain validator reject.
