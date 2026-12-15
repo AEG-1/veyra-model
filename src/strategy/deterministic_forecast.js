@@ -151,7 +151,8 @@ function resolveDeterministicAttackPreview({
   combatants = null,
   resourceTransition = null,
   riderOutcomes = {},
-  eventKey = 'deterministic-preview'
+  eventKey = 'deterministic-preview',
+  aegisOverkillPolicy = null
 }) {
   validateUnit(attacker, 'attacker');
   validateUnit(defender, 'defender');
@@ -225,7 +226,8 @@ function resolveDeterministicAttackPreview({
     procConfig: snapshotStatusProcConfig([...deterministicProcs, ...engineResolutionProcs]),
     combatants: graph.combatants,
     resourceTransition,
-    riderOutcomes
+    riderOutcomes,
+    aegisOverkillPolicy
   });
 
   const forcedCrit = Boolean((sk.riders || {}).forceCrit);
