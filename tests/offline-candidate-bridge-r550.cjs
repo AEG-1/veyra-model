@@ -753,6 +753,31 @@ assert.deepEqual(healSelfManifestResult.coverage.nativeActionTargetCoverage
 assert.equal(healSelfManifestResult.coverage.trainingEligible, false);
 assert.equal(healSelfManifestResult.coverage.winProbabilityEligible, false);
 
+// Public mode scopes are enforced consistently before candidate generation.
+// A 1v1-only manifest cannot leak into a 5v5 root.
+const wrongModeManifestRoot = makeClericTeamRoot();
+wrongModeManifestRoot.binding.offlineTargetTypeManifest = offlineProvider.targetTypeManifestFactory({
+  evidenceTier: 'TIER1_SYNTHETIC_ASSUMPTION',
+  skills: {
+    Heal: {
+      targetType: 'ally_alive',
+      className: 'Cleric',
+      modes: ['1v1'],
+      evidence: 'Tier-1 negative fixture: target-type permission is scoped to solo only',
+      sourceRef: 'tests/offline-candidate-bridge-r550.cjs#heal-wrong-mode'
+    }
+  }
+});
+const wrongModeManifestResult = makeProvider(wrongModeManifestRoot)(
+  wrongModeManifestRoot.roster, 'ally-cleric-1', {
+    scenarioId: wrongModeManifestRoot.binding.scenarioId,
+    phase: 'counterfactual_root_preflight'
+  }
+);
+assert.equal(wrongModeManifestResult.actions.filter(action => action.skill.name === 'Heal').length, 0);
+assert.equal(wrongModeManifestResult.coverage.trainingEligible, false);
+assert.equal(wrongModeManifestResult.coverage.winProbabilityEligible, false);
+
 // Tampering with the manifest digest must fail closed before candidate use.
 const invalidHealManifestRoot = makeClericTeamRoot();
 invalidHealManifestRoot.binding.offlineTargetTypeManifest = {
