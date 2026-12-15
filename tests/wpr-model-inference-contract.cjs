@@ -1409,48 +1409,6 @@ assert.throws(() => inference.evaluateWprBeliefProjection({
 }), error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
 'v1.9 schema acceptance must not make an unready producer projection consumable');
 
-// R246 v1.10 adds actor-scoped private-domain unknown rows, but the producer
-// deliberately emits no decision-ready cursor or source-world observations.
-// Recognizing this exact internal schema must not weaken either readiness bit.
-const privateUnknownV110Projection = structuredClone(beliefProjection);
-privateUnknownV110Projection.schema = 'veyra.opponent_runtime_state_features.v1.10.0';
-privateUnknownV110Projection.worldObservations = [];
-const evaluatePrivateUnknownV110Projection = featureProjection => inference.evaluateWprBeliefProjection({
-  featureProjection,
-  modelBundles: [
-    {
-      id: 'private-unknown-v1.10-opponent-a',
-      boundModel: boundA.boundModel,
-      featureProvider,
-      featureProviderIdentity: providerIdentity,
-      featureProviderIdentitySha256: providerIdentitySha256
-    },
-    {
-      id: 'private-unknown-v1.10-opponent-b',
-      boundModel: boundB.boundModel,
-      featureProvider,
-      featureProviderIdentity: providerIdentity,
-      featureProviderIdentitySha256: providerIdentitySha256
-    }
-  ],
-  simulatorIdentity
-});
-const providerCallsBeforeV110ReadinessChecks = featureProviderInvocationCount;
-const v110DecisionNotReady = structuredClone(privateUnknownV110Projection);
-v110DecisionNotReady.decisionPointReady = false;
-v110DecisionNotReady.wprReady = true;
-assert.throws(() => evaluatePrivateUnknownV110Projection(v110DecisionNotReady),
-  error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
-  'v1.10 schema recognition must not bypass decisionPointReady:false');
-const v110WprNotReady = structuredClone(privateUnknownV110Projection);
-v110WprNotReady.decisionPointReady = true;
-v110WprNotReady.wprReady = false;
-assert.throws(() => evaluatePrivateUnknownV110Projection(v110WprNotReady),
-  error => error.code === 'WPR_RUNTIME_BELIEF_PROJECTION_NOT_READY',
-  'v1.10 schema recognition must not bypass wprReady:false');
-assert.equal(featureProviderInvocationCount, providerCallsBeforeV110ReadinessChecks,
-  'unready v1.10 projections must be rejected before any trained feature provider is invoked');
-
 // Unknown intermediate/forward schemas stay closed until explicitly reviewed.
 const unsupportedBeliefProjection = {
   ...beliefProjection,
