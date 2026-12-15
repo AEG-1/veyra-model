@@ -518,6 +518,11 @@ assert.throws(
   error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED',
   'population-bound WPR factory rejects caller-supplied receipt validator injection'
 );
+assert.throws(
+  () => inference.createPopulationBoundWprEvaluator({ receiptValidator: () => ({}) }),
+  error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_VALIDATOR_INJECTION_REJECTED',
+  'population-bound WPR factory also rejects legacy receiptValidator injection'
+);
 // Root-state WPR remains available and unchanged; only the unsupported
 // candidate-conditioned continuation API is fail-closed.
 assert.equal(evaluatorA.evaluate(
