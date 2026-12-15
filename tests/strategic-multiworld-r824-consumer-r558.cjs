@@ -662,13 +662,43 @@ assert.throws(() => WprInference.validateCandidateContinuationReceipt({
 
 assert.equal(typeof R419Population.createCandidateContinuationTrainingRows, 'function');
 assert.equal(typeof R419Population.prepareCandidateContinuationWprTrainingCohort, 'function');
+const intakeMatchId = wprExpectedBindings.sourceWorldIdentity.scenarioMaterializationIdentity.matchId;
+const intakeSourceMatchIdSha256 = runner.hashJson({
+  schema: 'veyra.wpr.candidate_continuation_source_match_id.r419.v1',
+  matchId: intakeMatchId
+});
+const intakeSourceMatchClusterId = runner.hashJson({
+  schema: 'veyra.wpr.candidate_continuation_source_match_cluster.r419.v1',
+  sourceMatchIdSha256: intakeSourceMatchIdSha256
+});
+const intakeSplitManifestCore = {
+  schema: R419Population.CANDIDATE_CONTINUATION_SPLIT_MANIFEST_SCHEMA,
+  target: R419Population.CANDIDATE_CONTINUATION_TARGET,
+  populationContractSha256: candidateContinuationPopulationContract.sha256,
+  splitPolicyIdentity: {
+    id: 'r419-development-intake-contract-test',
+    version: 'v1',
+    configSha256: DIGEST('9')
+  },
+  trainingClusters: [intakeSourceMatchClusterId],
+  modelSelectionClusters: [DIGEST('a')],
+  calibrationClusters: [DIGEST('b')],
+  finalTestClusters: [DIGEST('c')]
+};
+const intakeSplitManifest = {
+  ...intakeSplitManifestCore,
+  sha256: R419Population.candidateContinuationSplitManifestSha256(intakeSplitManifestCore)
+};
 assert.throws(() => R419Population.createCandidateContinuationTrainingRows({
-  receiptEntries: [{ receipt: wprContinuationEntry.outcome.continuationReceipt,
-    expectedBindings: wprExpectedBindings }],
+  developmentReceiptEntries: [{
+    receipt: wprContinuationEntry.outcome.continuationReceipt,
+    expectedBindings: wprExpectedBindings
+  }],
   receiptValidator: Ensemble.validateSimulatorCreatedContinuationReceipt,
+  splitManifest: intakeSplitManifest,
   ...continuationTrainingContractInput
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_SYNTHETIC_EVIDENCE_REJECTED',
-'R419 training population intake routes original R824 v3 receipts through the private adapter and rejects synthetic fixtures before row creation');
+'R419 development receipt intake routes original R824 v3 receipts through the private adapter and rejects synthetic fixtures before row creation');
 assert.throws(() => ContinuationRows.createCandidateContinuationTrainingRow({
   receipt: wprContinuationEntry.outcome.continuationReceipt,
   expectedBindings: wprExpectedBindings,
