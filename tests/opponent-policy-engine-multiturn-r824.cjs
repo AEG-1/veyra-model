@@ -1163,6 +1163,89 @@ assert.ok(hybridReceipts.every(receipt =>
     && receipt.terminalOutcome.terminalStateSha256 === receipt.terminalStateSha256
 ));
 
+// R377 accepts any structural Engine-owned slot, not just the first slot.
+// Exercise self:5 so all four earlier same-side actors route through their
+// own game-managed component and both component snapshots must restore per
+// forced-root branch.
+const hybridEngineLastPolicies = [
+  Ensemble.createR377OpponentPolicyDescriptor({
+    id: 'r824-r377-engine-last-plus-low-health-teammates',
+    version: 'r377-synthetic-5v5-engine-last-v1',
+    engineActorRef: 'self:5',
+    rosterSize: 5,
+    enginePolicyFactory: engineLastActorPolicyFactory,
+    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(
+      r377LowGameManaged, 'self:5', gameManagedLastActorRefs, gameManagedLastComponentSelections
+    )
+  }),
+  Ensemble.createR377OpponentPolicyDescriptor({
+    id: 'r824-r377-engine-last-plus-high-health-teammates',
+    version: 'r377-synthetic-5v5-engine-last-v1',
+    engineActorRef: 'self:5',
+    rosterSize: 5,
+    enginePolicyFactory: engineLastActorPolicyFactory,
+    gameManagedPolicyFactory: trackedGameManagedPolicyFactory(
+      r377HighGameManaged, 'self:5', gameManagedLastActorRefs, gameManagedLastComponentSelections
+    )
+  })
+];
+const hybridEngineLastResult = Ensemble.runOpponentPolicyEnsemble({
+  worlds: hybridWorlds,
+  opponentPolicies: hybridEngineLastPolicies,
+  legalActionsProvider,
+  verifiedRootLegalActions: hybridRootCandidates,
+  verifiedRootCandidateSetSha256: hybridDecisionPointIdentity.candidateSetSha256,
+  legalActionProviderIdentity,
+  beliefProviderIdentity,
+  decisionPointIdentity: hybridDecisionPointIdentity,
+  worldInventory: { complete: false },
+  continuationPolicy: 'material_baseline',
+  horizonPlies: 32,
+  maxCandidates: 32,
+  maxCells: 4,
+  maxTotalBranches: 256
+});
+assert.equal(hybridEngineLastResult.evaluation.worldCells.length, 4);
+assert.equal(hybridEngineLastResult.evaluation.coverage.gridComplete, true);
+assert.ok(hybridEngineLastResult.evaluation.worldCells.every(cell =>
+  cell.candidateOutcomes.length === hybridRootCandidates.length
+    && cell.candidateOutcomes.every(row => row.complete === true && row.terminal === true)
+), 'R377 Engine-last policies must preserve the same full forced-root candidate set');
+assert.ok(engineLastActorRefs.length > 0
+  && engineLastActorRefs.every(actorRef => actorRef === 'self:5'),
+  'R377 Engine-last must route only the designated self:5 actor through the Engine component');
+assert.ok(gameManagedLastActorRefs.length > 0
+  && gameManagedLastActorRefs.every(actorRef => /^self:[1-4]$/.test(actorRef)),
+  'R377 Engine-last must route self:1..self:4 through independent game-managed components');
+assertStatefulTargetPolicyBranchIsolation(
+  engineLastComponentSelections,
+  'R377 Engine-last controlled actor component'
+);
+assertStatefulTargetPolicyBranchIsolation(
+  gameManagedLastComponentSelections,
+  'R377 Engine-last game-managed teammate components'
+);
+const lowEngineLastCell = hybridEngineLastResult.evaluation.worldCells.find(cell =>
+  cell.worldId === 'r824-opponent-state-standard'
+    && cell.opponentPolicyIdentity.id === 'r824-r377-engine-last-plus-low-health-teammates');
+const highEngineLastCell = hybridEngineLastResult.evaluation.worldCells.find(cell =>
+  cell.worldId === 'r824-opponent-state-standard'
+    && cell.opponentPolicyIdentity.id === 'r824-r377-engine-last-plus-high-health-teammates');
+assert.ok(lowEngineLastCell && highEngineLastCell);
+assert.notEqual(
+  lowEngineLastCell.candidateOutcomes[0].trajectorySha256,
+  highEngineLastCell.candidateOutcomes[0].trajectorySha256,
+  'R377 Engine-last teammate profiles must produce different multi-turn Engine trajectories for the same forced root action'
+);
+const engineLastReceipts = hybridEngineLastResult.evaluation.worldCells.flatMap(cell =>
+  cell.candidateOutcomes.map(row => row.continuationReceipt).filter(Boolean));
+assert.ok(engineLastReceipts.length > 0);
+assert.ok(engineLastReceipts.every(receipt =>
+  Ensemble.isSimulatorCreatedContinuationReceipt(receipt)
+    && receipt.opponentPolicyIdentity.id.startsWith('r824-r377-engine-last-')
+    && receipt.terminalOutcome.terminalStateSha256 === receipt.terminalStateSha256
+));
+
 const stressScenarios = Array.from({ length: 32 }, (_unused, index) =>
   makeScenario(
     'r824-stress-world-' + String(index + 1).padStart(2, '0'),
