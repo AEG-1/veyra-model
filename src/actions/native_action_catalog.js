@@ -1712,7 +1712,18 @@ function snapshotRuntimeSkillInventoryNames(value) {
 }
 
 function validateRuntimeSkillInventoryReaderResult(result) {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) {
+  if (!result || typeof result !== 'object') {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider must return a synchronous own-data record');
+  }
+  let isArray;
+  try {
+    isArray = Array.isArray(result);
+  } catch (_error) {
+    fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
+      'runtimeSkillInventoryProvider result must be an inspectable own-data record');
+  }
+  if (isArray) {
     fail('STRATEGY_RUNTIME_SKILL_INVENTORY_READER_INVALID',
       'runtimeSkillInventoryProvider must return a synchronous own-data record');
   }
