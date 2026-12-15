@@ -1407,35 +1407,28 @@ function predictCandidateContinuationWpr({ model, calibration, features } = {}) 
   });
 }
 
-function createCandidateContinuationWprEvaluator({
-  model,
-  calibration,
-  featureProvider,
-  featureProviderIdentity,
-  featureProviderIdentitySha256,
-  receiptValidator,
-  id = null
-} = {}) {
-  // The evaluator lives beside the training model, not in the browser-safe
-  // inference module. It joins the training-only artifact to the Node-side
-  // same-process R824 validator only when the caller explicitly constructs it.
-  const R824 = __require('src/strategy/opponent_policy_ensemble.js');
+function createCandidateContinuationWprEvaluator(input = {}) {
+  exactKeys(input, [
+    'model', 'calibration', 'featureProvider', 'featureProviderIdentity',
+    'featureProviderIdentitySha256', 'id'
+  ], 'candidateContinuation.runtimeEvaluatorInput');
+  const {
+    model,
+    calibration,
+    featureProvider,
+    featureProviderIdentity,
+    featureProviderIdentitySha256,
+    id = null
+  } = input;
+  // WPR inference owns the same-process R824 receipt capability. Reusing its
+  // maintained validator avoids a caller-supplied validator callback and keeps
+  // the training evaluator from loading the Node-only opponent-policy producer.
   const WprInference = __require('src/strategy/wpr_model_inference.js');
   const CandidateContinuationFeatures = __require('src/strategy/candidate_continuation_feature_provider.js');
-  if (receiptValidator !== R824.validateSimulatorCreatedContinuationReceipt) {
-    const error = new TypeError('candidate-continuation scoring requires the canonical same-process R824 receipt validator');
-    error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID';
-    throw error;
-  }
   const immutableModel = WprInference.immutableSnapshot(model);
   const immutableCalibration = WprInference.immutableSnapshot(calibration);
   validateCandidateContinuationWprModel(immutableModel);
   validateCandidateContinuationWprCalibration(immutableCalibration, immutableModel);
-  if (typeof receiptValidator !== 'function') {
-    const error = new TypeError('candidate-continuation scoring requires the exact loaded R824 simulator receipt validator');
-    error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_UNAVAILABLE';
-    throw error;
-  }
   if (featureProvider !== CandidateContinuationFeatures.buildCandidateContinuationFeatures) {
     const error = new TypeError('candidate-continuation scoring requires the exact registered R419 feature-provider implementation');
     error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_FEATURE_PROVIDER_MISMATCH';
@@ -1461,12 +1454,6 @@ function createCandidateContinuationWprEvaluator({
   return function evaluateCandidateContinuation(input = {}) {
     if (!isRecord(input) || Object.keys(input).sort().join('|') !== 'expectedBindings|receipt') {
       throw new TypeError('candidate-continuation evaluator input must contain exact receipt and expectedBindings fields');
-    }
-    const authenticReceipt = receiptValidator(input.receipt, input.expectedBindings);
-    if (authenticReceipt !== input.receipt) {
-      const error = new TypeError('R824 validator did not preserve original same-process receipt identity');
-      error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID';
-      throw error;
     }
     const validated = WprInference.validateCandidateContinuationReceipt({
       receipt: input.receipt,
