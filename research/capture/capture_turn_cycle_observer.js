@@ -75,9 +75,14 @@ function manifestLoadoutEvidence(member, manifest) {
   ]);
   const observerPerspectiveStatus = allowedPerspectiveStatuses.has(context.perspectiveStatus)
     ? context.perspectiveStatus : 'manifest_observer_mapping_unresolved';
-  const observerKeySide = observerKey ? observerKey.split(':')[0] : null;
+  const observerKeySeparator = observerKey == null ? -1 : observerKey.indexOf(':');
+  const observerKeySide = observerKeySeparator > 0
+    ? observerKey.slice(0, observerKeySeparator) : null;
+  const observerKeySuffix = observerKeySeparator > 0
+    ? observerKey.slice(observerKeySeparator + 1) : '';
+  const hasStructuralObserverKey = observerKeySide !== null && observerKeySuffix.trim() !== '';
   const observerSideKeyCoherence = observerSide && observerKey
-    ? observerKeySide === observerSide
+    ? hasStructuralObserverKey && observerKeySide === observerSide
       ? 'observer_side_matches_structural_key_prefix'
       : 'observer_side_key_prefix_mismatch'
     : 'observer_side_or_key_unavailable';
