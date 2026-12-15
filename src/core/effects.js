@@ -3644,28 +3644,34 @@ function runicSkillCoGrantSpec(skillName) {
 }
 
 function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
-  skillName, applierId = owner?.id, fullRunicEnergyConsumed = false, connectedHit = false
+  skillName, applierId, fullRunicEnergyConsumed = false, connectedHit = false
 } = {}) {
+  if (!owner || typeof owner !== 'object' || Array.isArray(owner)) {
+    const error = new Error('Runic skill co-grant requires a living Magic Knight, a supported skill, full Runic Energy consumption, a connected non-evaded hit and self attribution');
+    error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_OUTCOME_UNRESOLVED'; throw error;
+  }
+  const shieldLedger = validateCompleteShieldLedgerState(owner);
+  const snapshot = shieldLedger.sourceSnapshot;
   const spec = runicSkillCoGrantSpec(skillName);
-  if (!spec || !owner || typeof owner !== 'object' || resolveCombatClass(owner) !== 'Magic Knight'
-      || owner.alive !== true || !(owner.hp > 0) || !Number.isFinite(owner.hp)
-      || applierId == null || String(applierId) !== String(owner.id)
+  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  if (!spec || resolveCombatClass(snapshot) !== 'Magic Knight'
+      || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
+      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)
       || fullRunicEnergyConsumed !== true || connectedHit !== true
       || !(targetDamageDealt >= 0) || !Number.isFinite(targetDamageDealt)) {
     const error = new Error('Runic skill co-grant requires a living Magic Knight, a supported skill, full Runic Energy consumption, a connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_OUTCOME_UNRESOLVED'; throw error;
   }
-  if (!Object.prototype.hasOwnProperty.call(owner, 'coGrantShieldBundle')) {
-    const error = new Error(`${owner.id}.coGrantShieldBundle must be explicitly null or a complete composite shield ledger`);
-    error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED'; error.unitId = owner.id; throw error;
+  if (!Object.prototype.hasOwnProperty.call(snapshot, 'coGrantShieldBundle')) {
+    const error = new Error(`${snapshot.id}.coGrantShieldBundle must be explicitly null or a complete composite shield ledger`);
+    error.code = 'STRATEGY_SHIELD_COGRANT_BUNDLE_STATE_REQUIRED'; error.unitId = snapshot.id; throw error;
   }
-  const existing = validateCompleteShieldLedgerState(owner);
-  const sourceSnapshot = existing.sourceSnapshot;
-  if (sourceSnapshot.shield !== 0 || existing.trackedTotal > SHIELD_EPSILON
-      || existing.genericRemaining > SHIELD_EPSILON || sourceSnapshot.coGrantShieldBundle !== null) {
+  if (snapshot.shield !== 0 || shieldLedger.trackedTotal > SHIELD_EPSILON
+      || shieldLedger.genericRemaining > SHIELD_EPSILON || snapshot.coGrantShieldBundle !== null
+      || shieldLedger.reviveShieldAmount > SHIELD_EPSILON) {
     const error = new Error('Runic skill co-grant requires zero pre-existing aggregate shield and no other active shield source');
-    error.code = 'STRATEGY_SHIELD_COGRANT_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = owner.id;
-    error.layers = existing.activeLayers.map(layer => layer.key); throw error;
+    error.code = 'STRATEGY_SHIELD_COGRANT_PREEXISTING_SHIELD_UNRESOLVED'; error.unitId = snapshot.id;
+    error.layers = shieldLedger.activeLayers.map(layer => layer.key); throw error;
   }
   const runicAmount = Math.max(1, jsRound(targetDamageDealt * 0.30));
   const skillAmount = Math.max(1, jsRound(targetDamageDealt * spec.skillRate));
@@ -3674,19 +3680,19 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
     { source: 'runic_momentum', rate: 0.30, granted: runicAmount },
     { source: spec.skillSource, rate: spec.skillRate, granted: skillAmount }
   ];
-  owner.shield = total;
-  owner.coGrantShieldBundle = {
-    kind: spec.kind, remaining: total, grantedTotal: total, applierId: String(applierId),
+  const bundle = {
+    kind: spec.kind, remaining: total, grantedTotal: total, applierId: String(resolvedApplierId),
     components, componentAllocation: 'unresolved',
     expiryClock: 'unresolved_at_recipient_owner_turn_start'
   };
-  inspectShieldLedger(owner);
+  owner.shield = total;
+  owner.coGrantShieldBundle = bundle;
   return {
     status: 'granted_as_composite_bundle', skillName, targetDamageDealt,
-    shieldAdded: total, shieldAfter: owner.shield, rateTotal: 0.30 + spec.skillRate,
+    shieldAdded: total, shieldAfter: total, rateTotal: 0.30 + spec.skillRate,
     minimumOnePerComponent: true, componentAllocation: 'unresolved',
     expiryClock: 'unresolved_at_recipient_owner_turn_start',
-    bundle: { ...owner.coGrantShieldBundle, components: components.map(component => ({ ...component })) }
+    bundle: { ...bundle, components: components.map(component => ({ ...component })) }
   };
 }
 
