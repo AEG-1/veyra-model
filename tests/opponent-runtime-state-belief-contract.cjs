@@ -199,6 +199,10 @@ function makeBelief(source, options = {}) {
   assert.match(belief.decisionCursorSha256, /^[0-9a-f]{64}$/);
   assert.equal(belief.perspective.actorRef, 'ally:1');
   assert.equal(belief.perspective.actorId, 'game-client:ally:1');
+  assert.equal(belief.perspective.binding,
+    'r244_same_response_turn_owner_and_r244_native_engine_slot_mapping');
+  assert.equal(belief.perspective.bindingVerified, true);
+  assert.equal(belief.perspective.decisionEligible, true);
   assert.equal(belief.coverage.opponentCount, 2);
   assert.equal(belief.coverage.responseBatchContiguous, true);
   assert.equal(belief.coverage.observedExchangeCount, 4);
@@ -210,7 +214,7 @@ function makeBelief(source, options = {}) {
   assert.equal(belief.controlledActor.actorSkillInventory.status, 'observed_nonempty');
   assert.equal(belief.controlledActor.actorSkillInventory.skills.length, 2);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.value, 0);
-  assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric_zero');
+  assert.equal(belief.controlledActor.actorSkillInventory.skills[0].tokenCost.knownness, 'observed_numeric');
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].resourceCost.value, 12);
   assert.equal(belief.controlledActor.actorSkillInventory.skills[1].requiresFullResource.value, true);
   assert.equal(belief.worldCoverage.theoreticalCount, 4);

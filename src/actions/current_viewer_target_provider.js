@@ -1,5 +1,7 @@
-
 'use strict';
+
+const gameClientStateAdapter = __require('runtime/adapters/game_client_state_adapter.js');
+const SourceResponseIdentity = __require('runtime/adapters/source_response_identity.js');
 
 const SCHEMA = 'veyra.current_viewer_r244_target_provider.r423.v1';
 
@@ -145,18 +147,22 @@ function createReviveRecipientStateProjection({
 }
 
 function createCurrentViewerR244TargetProviderR423({
-  normalizeGameClientBattleState,
   readNormalizedSourceFieldState,
-  resolveCurrentViewerSkillDescriptorBinding
+  resolveCurrentViewerSkillDescriptorBinding,
+  readNormalizedStateSnapshotCapability =
+    gameClientStateAdapter.readIssuedNormalizedR244StateSnapshotCapability,
+  readNormalizedSkillInventoryCapability =
+    SourceResponseIdentity.readNormalizedR244SkillInventoryCapability
 } = {}) {
-  if (typeof normalizeGameClientBattleState !== 'function') {
-    throw new TypeError('normalizeGameClientBattleState is required');
-  }
   if (typeof readNormalizedSourceFieldState !== 'function') {
     throw new TypeError('readNormalizedSourceFieldState is required');
   }
   if (typeof resolveCurrentViewerSkillDescriptorBinding !== 'function') {
     throw new TypeError('resolveCurrentViewerSkillDescriptorBinding is required');
+  }
+  if (typeof readNormalizedStateSnapshotCapability !== 'function'
+      || typeof readNormalizedSkillInventoryCapability !== 'function') {
+    throw new TypeError('R244 issued snapshot capability readers are required');
   }
 
   return function currentViewerR244TargetProviderR423({ roster, actor, skill, context = {} } = {}) {
@@ -170,13 +176,32 @@ function createCurrentViewerR244TargetProviderR423({
       });
     }
     const side = context.gameClientBattleSide;
-    const normalized = normalizeGameClientBattleState(context.gameClientState, {
-      myBattleSide: side,
-      pageUserId: context.gameClientPageUserId,
-      allyLayout: context.gameClientAllyLayout,
-      enemyLayout: context.gameClientEnemyLayout,
-      isSoloBattle: context.gameClientIsSoloBattle
-    });
+    const normalized = context.gameClientNormalizedStateSnapshot;
+    const stateCapability = readNormalizedStateSnapshotCapability(normalized);
+    const inventoryObservation = context.gameClientSkillInventoryObservation;
+    const inventoryCapability = readNormalizedSkillInventoryCapability(inventoryObservation);
+    if (!normalized || !stateCapability || !inventoryCapability
+        || stateCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
+        || inventoryCapability.sourceResponseIdentity !== context.gameClientSourceResponseIdentity
+        || stateCapability.currentViewerBinding !== inventoryCapability.currentViewerBinding
+) {
+      throw Object.assign(new Error('R423 requires the exact pre-callback immutable R244 state and skill inventory capabilities'), {
+        code: 'R423_SOURCE_SNAPSHOT_CAPABILITY_INVALID'
+      });
+    }
+    const currentViewerBinding = stateCapability.currentViewerBinding;
+    if (!currentViewerBinding
+        || currentViewerBinding.currentViewerTurnVerified !== true
+        || currentViewerBinding.matchId !== normalized.match.matchId
+        || currentViewerBinding.turnNo !== normalized.match.turnNo
+        || currentViewerBinding.lastLogId !== normalized.stream.lastLogId
+        || currentViewerBinding.unitKey !== normalized.turn.key
+        || currentViewerBinding.side !== normalized.turn.side
+        || normalized.decision.canSubmitServerRequest !== true) {
+      throw Object.assign(new Error('R423 immutable R244 snapshot does not bind the living current actor turn'), {
+        code: 'R423_TARGET_DECISION_BINDING_MISMATCH'
+      });
+    }
     const actorId = String(actor.id);
     const nativeIdToBattleKey = context.gameClientNativeIdToBattleKey;
     if (!nativeIdToBattleKey || typeof nativeIdToBattleKey !== 'object'
