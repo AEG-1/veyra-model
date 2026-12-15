@@ -1473,6 +1473,9 @@ test('R419 continuation target keeps all candidate branches in one source-match 
     'fit and calibration reject held-out artifacts without reading their row properties');
   const heldOutRowSentinel = new Proxy({}, {
     get(_target, property) {
+      // Array.concat probes this protocol symbol before inserting the row;
+      // it is not a row-data read and must not trip the held-out sentinel.
+      if (property === Symbol.isConcatSpreadable) return false;
       if (property === 'sourceMatchIdSha256') return finalTestMatchIdSha256;
       if (property === 'sourceMatchClusterId') return finalTestClusterId;
       heldOutTouches += 1;
