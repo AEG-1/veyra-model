@@ -3,7 +3,7 @@
 
 // Deterministic-first action preview. Strategic selection is implemented in
 // strategic_policy.js; this module remains the single-action mechanics primitive.
-const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig } = __require("src/core/engine.js");
+const { resolveAttack, requiresNonSampledProcResolution, snapshotStatusProcConfig, cloneCombatantSnapshot } = __require("src/core/engine.js");
 const { RandomStream } = __require("src/core/random_triggers.js");
 const { getSkill } = __require("src/core/skill_rules.js");
 const { activeModifier, activeAdditiveModifier, resolveCombatClass } = __require("src/core/effects.js");
@@ -64,7 +64,9 @@ function cloneRosterGraph({ attacker, defender, combatants }) {
   if (!originals.includes(defender)) originals.push(defender);
 
   // Map by object identity, not ID: repeated IDs must not silently merge units.
-  const copies = originals.map(unit => structuredClone(unit));
+  // The shared Engine helper preserves missing Stun state and omits accessors
+  // from detached copies without invoking caller-controlled getters.
+  const copies = cloneCombatantSnapshot(originals);
   const byOriginal = new Map(originals.map((unit, index) => [unit, copies[index]]));
   const attackerCopy = byOriginal.get(attacker);
   const defenderCopy = byOriginal.get(defender);
@@ -214,21 +216,56 @@ function resolveDeterministicAttackPreview({
     }
   }
 
-  const result = resolveAttack({
-    attacker: graph.attacker,
-    defender: graph.defender,
-    skill: sk,
-    turnBonus,
-    rng: new RandomStream(0),
-    eventKey,
-    modifiers,
-    procConfig: snapshotStatusProcConfig([...deterministicProcs, ...engineResolutionProcs]),
-    combatants: graph.combatants,
-    resourceTransition,
-    riderOutcomes
-  });
-
   const forcedCrit = Boolean((sk.riders || {}).forceCrit);
+  let result;
+  try {
+    result = resolveAttack({
+      attacker: graph.attacker,
+      defender: graph.defender,
+      skill: sk,
+      turnBonus,
+      rng: new RandomStream(0),
+      eventKey,
+      modifiers,
+      procConfig: snapshotStatusProcConfig([...deterministicProcs, ...engineResolutionProcs]),
+      combatants: graph.combatants,
+      resourceTransition,
+      riderOutcomes
+    });
+  } catch (error) {
+    if (error?.code !== 'STRATEGY_STUN_STATUS_STATE_INVALID') throw error;
+    const unitRole = error.unitRole === 'attacker' ? 'attacker' : 'defender';
+    return {
+      task: 'deterministic_attack_preview',
+      modelVersion: 'deterministic_attack_preview_v1',
+      status: 'unavailable',
+      reasonCode: 'stun_status_state_unknown',
+      unresolvedInputs: [unitRole + '.stunTurns'],
+      inputValidation: {
+        status: 'unavailable',
+        code: error.code,
+        field: error.field || 'stunTurns',
+        reason: error.reason || 'unknown',
+        unitRole
+      },
+      scope: graph.combatants ? 'caller_supplied_roster' : 'attacker_defender_pair_only',
+      deterministic: {
+        status: 'unavailable',
+        rankingEligible: false,
+        criticalRandomnessDisabled: !forcedCrit,
+        forcedCriticalIsSkillDeterministic: forcedCrit,
+        retaliationCriticalRandomnessDisabled: true,
+        evasionRandomnessDisabled: true,
+        appliedProcNames: deterministicProcs.map(proc => proc.name),
+        engineResolutionProcNames: engineResolutionProcs.map(proc => proc.name),
+        deferredProcs
+      },
+      luckInputs: { ...effectiveLuck, deferredProcs },
+      selectedAction: { attackerId: attacker.id, defenderId: defender.id, skill: sk.name, turnBonus },
+      result: null,
+      afterState: null
+    };
+  }
   return {
     task: 'deterministic_attack_preview',
     modelVersion: 'deterministic_attack_preview_v1',
@@ -267,6 +304,24 @@ function evaluateDeterministicAttackOptions({ attacker, targets, skills, combata
       const preview = resolveDeterministicAttackPreview({
         attacker, defender: target, skill, combatants, turnBonus, modifiers, procConfig, resourceTransition, riderOutcomes
       });
+      if (preview.status === 'unavailable') {
+        options.push({
+          skill: preview.selectedAction.skill,
+          targetId: target.id,
+          targetSide: target.side,
+          status: 'unavailable',
+          reasonCode: preview.reasonCode,
+          unresolvedInputs: preview.unresolvedInputs.slice(),
+          deterministicTargetDamage: null,
+          deterministicRetaliationDamage: null,
+          targetHPAfter: null,
+          attackerHPAfter: null,
+          targetShieldAfter: null,
+          attackerShieldAfter: null,
+          preview
+        });
+        continue;
+      }
       options.push({
         skill: preview.selectedAction.skill,
         targetId: target.id,
