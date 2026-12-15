@@ -733,30 +733,26 @@ for (const field of ['lastLogId', 'turnNo']) {
   assert.equal(codeGetterCalls, 0);
 }
 
-// R420 must independently enforce the exact same-response me.user_id
-// account identity as R244. Text-normalized identity metadata cannot let a
-// number/string lookalike pass merely because turn.user_id matches USER_ID.
+// R420 must refuse a same-text account identity when the underlying R244
+// raw own-data viewer binding cannot be issued for mixed JavaScript types.
 for (const fixture of [
   { label: 'string me.user_id vs numeric page ID', meUserId: '4401', pageUserId: 4401 },
   { label: 'numeric me.user_id vs string page ID', meUserId: 4401, pageUserId: '4401' }
 ]) {
-  const state = battlePayload('Slash', 5);
-  state.me.user_id = fixture.meUserId;
-  state.turn.user_id = fixture.pageUserId;
-  state.teams.ally.players_by_num['1'].user_id = fixture.pageUserId;
-
-  const normalized = gameClientState.normalizeGameClientBattleState(state, {
-    pageUserId: fixture.pageUserId,
-    myBattleSide: 'ally'
-  });
-  assert.equal(normalized.decision.isViewerTurn, false,
-    fixture.label + ': R244 must reject the mixed-type same-text account identity');
-  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(normalized), null,
-    fixture.label + ': the normalizer must not issue a current-viewer capability');
-  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(normalized), null,
-    fixture.label + ': the normalizer must not issue a private inventory capability');
-
-  const context = {
+  const r244MixedIdentityState = battlePayload('Slash', 5);
+  r244MixedIdentityState.me.user_id = fixture.meUserId;
+  r244MixedIdentityState.turn.user_id = fixture.pageUserId;
+  r244MixedIdentityState.teams.ally.players_by_num['1'].user_id = fixture.pageUserId;
+  const r244MixedIdentityNormalized = gameClientState.normalizeGameClientBattleState(
+    r244MixedIdentityState,
+    { pageUserId: fixture.pageUserId, myBattleSide: 'ally' }
+  );
+  assert.equal(r244MixedIdentityNormalized.decision.isViewerTurn, false, fixture.label);
+  assert.equal(gameClientState.readNormalizedR244CurrentViewerBinding(r244MixedIdentityNormalized), null,
+    fixture.label + ': R244 must not issue the private current-viewer identity capability');
+  assert.equal(gameClientState.readNormalizedR244SkillInventoryObservation(r244MixedIdentityNormalized), null,
+    fixture.label + ': R244 must not issue the private skill-inventory capability');
+  const r420MixedIdentityContext = {
     currentViewerSkillDescriptorBinding: descriptorBinding({
       viewerUserId: String(fixture.meUserId),
       pageUserId: String(fixture.pageUserId),
@@ -764,11 +760,9 @@ for (const fixture of [
     }),
     rootConstruction: {
       matchId: 7001, lastLogId: 12, turnNo: 4,
-      actorBattleKey: 'ally:1',
-      viewerUserId: String(fixture.meUserId),
-      viewerSide: 'ally'
+      actorBattleKey: 'ally:1', viewerUserId: String(fixture.meUserId), viewerSide: 'ally'
     },
-    gameClientState: state,
+    gameClientState: r244MixedIdentityState,
     gameClientActorId: 'game-client:ally:1',
     gameClientActorBattleKey: 'ally:1',
     gameClientActorUserId: String(fixture.meUserId),
@@ -777,54 +771,88 @@ for (const fixture of [
   };
   assert.throws(
     () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
-      context, 'game-client:ally:1', 'Slash'
+      r420MixedIdentityContext, 'game-client:ally:1', 'Slash'
     ),
-    error => ['R420_DESCRIPTOR_BINDING_DECISION_NOT_CURRENT_ACTOR',
-      'R420_DESCRIPTOR_BINDING_CONTEXT_MISSING'].includes(error?.code),
-    fixture.label + ': R420 must not return a descriptor for a text-identical mixed-type account'
+    error => error?.code === 'R420_DESCRIPTOR_BINDING_CONTEXT_MISSING',
+    fixture.label + ': R420 must require the normalizer-issued strict viewer capability'
   );
 }
 
-// resolveCurrentViewerSkillDescriptorBinding() reuses the same identity
-// reader when it revalidates the exact same-response current-viewer skills.
+// resolveCurrentViewerSkillDescriptorBinding() consumes the non-mintable
+// normalizer-issued R244 inventory capability. Replacing a raw descriptor
+// after normalization must not make R420 reflect over the callback-owned graph.
 {
-  const binding = descriptorBinding();
-  const stateSkill = new Proxy({ id: 'live-skill-1', name: 'Slash' }, {
+  const payload = battlePayload('Slash', 5);
+  const bridge = gameClientState.buildGameClientNativeEngineInput({
+    payload, pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const normalized = gameClientState.normalizeGameClientBattleState(payload, {
+    pageUserId: 'u-1', myBattleSide: 'ally'
+  });
+  const rawDescriptor = payload.me.skills[0];
+  const binding = R420DescriptorMetadata.createCurrentViewerSkillDescriptorBinding({
+    matchId: normalized.match.matchId,
+    lastLogId: normalized.stream.lastLogId,
+    turnNo: normalized.match.turnNo,
+    actorBattleKey: normalized.turn.key,
+    viewerUserId: normalized.me.userId,
+    viewerSide: normalized.turn.side,
+    pageUserId: 'u-1',
+    pageUserIdType: normalized.decision.pageUserIdType,
+    skills: [{
+      id: rawDescriptor.id,
+      name: rawDescriptor.name,
+      targetType: rawDescriptor.target || 'enemy',
+      tokenCost: null,
+      resourceCost: null,
+      requiresFullResource: false,
+      descriptorMetadata: R420DescriptorMetadata.normalizeDescriptorMetadata(rawDescriptor, 0)
+    }]
+  });
+  const traps = { get: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0 };
+  let stateSkill;
+  stateSkill = new Proxy({ ...rawDescriptor }, {
+    get() {
+      traps.get += 1;
+      throw new Error('post-callback descriptor get trap must not run');
+    },
     getOwnPropertyDescriptor(target, key) {
+      traps.getOwnPropertyDescriptor += 1;
       if (key === 'name') return undefined;
       return Reflect.getOwnPropertyDescriptor(target, key);
     },
-    getPrototypeOf() { return stateSkill; }
+    getPrototypeOf() {
+      traps.getPrototypeOf += 1;
+      return stateSkill;
+    }
   });
-  const state = {
-    ok: true,
-    last_log_id: 12,
-    match: { match_id: 7001, turn_no: 4, ended: false },
-    me: { user_id: 'u-1', in_match: true, alive: true, skills: [stateSkill] },
-    turn: { user_id: 'u-1', side: 'ally', key: 'ally:1' }
-  };
-  const actorId = 'game-client:ally:1';
+  payload.me.skills[0] = stateSkill;
+  const actorId = bridge.actorId;
   const context = {
+    ...bridge.context,
     currentViewerSkillDescriptorBinding: binding,
     rootConstruction: {
-      matchId: 7001, lastLogId: 12, turnNo: 4,
-      actorBattleKey: 'ally:1', viewerUserId: 'u-1', viewerSide: 'ally'
+      matchId: normalized.match.matchId,
+      lastLogId: normalized.stream.lastLogId,
+      turnNo: normalized.match.turnNo,
+      actorBattleKey: normalized.turn.key,
+      viewerUserId: normalized.me.userId,
+      viewerSide: normalized.turn.side
     },
-    gameClientState: state,
+    gameClientState: payload,
     gameClientActorId: actorId,
-    gameClientActorBattleKey: 'ally:1',
+    gameClientActorBattleKey: bridge.actorBattleKey,
     gameClientActorUserId: 'u-1',
     gameClientBattleSide: 'ally',
     gameClientPageUserId: 'u-1'
   };
-  assert.throws(
-    () => R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
-      context, actorId, 'Slash'
-    ),
-    error => error?.code === 'R420_SKILL_DESCRIPTOR_ACCESSOR_INVALID'
-      && error.field === 'me.skills[0].name'
-      && error.valueType === 'prototype_cycle'
+  const resolved = R420DescriptorMetadata.resolveCurrentViewerSkillDescriptorBinding(
+    context, actorId, 'Slash'
   );
+  assert.equal(resolved.descriptor.id, rawDescriptor.id);
+  assert.equal(resolved.descriptor.name, 'Slash');
+  assert.deepEqual(traps, { get: 0, getOwnPropertyDescriptor: 0, getPrototypeOf: 0 },
+    'R420 uses the detached pre-callback descriptor and never reflects over the replacement Proxy');
 }
 
 console.log('Current-viewer token-cost source contract passed: JSON-number own costs must match canonical skill-book values before R385 can admit a skill.');
