@@ -367,6 +367,12 @@ assert.ok(lowCalibrated < highCalibrated,
   'held-out Platt calibration preserves the selected model ranking');
 assert.ok(Number.isFinite(lowCalibrated) && lowCalibrated >= 0 && lowCalibrated <= 1);
 assert.ok(Number.isFinite(highCalibrated) && highCalibrated >= 0 && highCalibrated <= 1);
+const saturatedLow = ContinuationModel.applyCandidateContinuationWprCalibration(0, platt);
+const saturatedHigh = ContinuationModel.applyCandidateContinuationWprCalibration(1, platt);
+assert.ok(Number.isFinite(saturatedLow) && saturatedLow >= 0 && saturatedLow <= 1);
+assert.ok(Number.isFinite(saturatedHigh) && saturatedHigh >= 0 && saturatedHigh <= 1);
+assert.ok(saturatedLow < saturatedHigh,
+  'probability clipping keeps saturated raw predictions on the same calibrated monotone scale');
 const duplicatedOneMatch = calibrationPredictions.concat(
   calibrationPredictions.filter(row => row.sourceMatchClusterId === calibrationPredictions[0].sourceMatchClusterId)
 );
