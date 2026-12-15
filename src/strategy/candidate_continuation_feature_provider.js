@@ -39,11 +39,11 @@ const SIDE_FEATURES = Object.freeze([
   'hp_fraction_mean', 'hp_fraction_min', 'hp_known_fraction',
   'shield_fraction_mean', 'shield_known_fraction',
   'resource_fraction_mean', 'resource_known_fraction',
-  'public_effect_count_mean_norm', 'public_effect_observed_unit_fraction',
+  'public_effect_nonempty_count_mean_norm', 'public_effect_nonempty_unit_fraction_lower_bound',
   'public_effect_stack_mean_norm', 'public_effect_stack_known_fraction',
   'public_effect_turns_mean_norm', 'public_effect_turns_known_fraction',
-  'frostfire_remaining_over_max_hp_mean_norm', 'frostfire_positive_unit_fraction',
-  'frostfire_ratio_known_fraction',
+  'frostfire_positive_remaining_over_max_hp_mean_norm', 'frostfire_positive_unit_fraction_lower_bound',
+  'frostfire_positive_ratio_observed_unit_fraction_lower_bound',
   ...COUNTERS.flatMap(([name]) => [name + '_mean', name + '_known_fraction'])
 ]);
 
@@ -121,8 +121,8 @@ const FEATURE_CONFIG = Object.freeze({
     health: 'current_hp_divided_by_positive_max_hp',
     shield: 'current_shield_divided_by_positive_max_hp',
     resource: 'current_resource_divided_by_positive_resource_max',
-    publicEffects: 'generic nonempty public effect rows only; empty or missing arrays do not prove absence; stack and turn summaries use explicitly numeric per-row values clipped at ten',
-    frostfire: 'positive public remaining damage divided by positive max HP and clipped to one; zero or missing values do not prove absence',
+    publicEffects: 'nonempty-unit count mean is conditional on nonempty projections; nonempty-unit fraction is a lower bound because missing or empty projections may be unknown; stack and turn summaries use explicitly numeric per-row values clipped at ten',
+    frostfire: 'mean is over positive projected remaining damage with valid positive max HP; positive-unit and ratio-observed fractions are lower bounds because missing or zero projections do not prove absence',
     counters: 'mean_known_nonnegative_counter_clipped_to_five_then_divided_by_five',
     damageAndHeal: 'sum_of_last_eight_public_event_amounts_divided_by_actor_max_hp',
     sequenceDynamics: 'ordered_last_eight_action_events_with_linear_recency_weights_and_newer_minus_older_half_delta',
@@ -282,15 +282,15 @@ function summarizePublicEffects(units) {
   }
 
   return {
-    public_effect_count_mean_norm: mean(observedEffectCounts),
-    public_effect_observed_unit_fraction: units.length ? observedEffectUnitCount / units.length : 0,
+    public_effect_nonempty_count_mean_norm: mean(observedEffectCounts),
+    public_effect_nonempty_unit_fraction_lower_bound: units.length ? observedEffectUnitCount / units.length : 0,
     public_effect_stack_mean_norm: mean(effectStackValues),
     public_effect_stack_known_fraction: effectRowCount ? effectStackKnownCount / effectRowCount : 0,
     public_effect_turns_mean_norm: mean(effectTurnValues),
     public_effect_turns_known_fraction: effectRowCount ? effectTurnKnownCount / effectRowCount : 0,
-    frostfire_remaining_over_max_hp_mean_norm: mean(frostfireRatios),
-    frostfire_positive_unit_fraction: units.length ? frostfirePositiveUnitCount / units.length : 0,
-    frostfire_ratio_known_fraction: units.length ? frostfireRatios.length / units.length : 0
+    frostfire_positive_remaining_over_max_hp_mean_norm: mean(frostfireRatios),
+    frostfire_positive_unit_fraction_lower_bound: units.length ? frostfirePositiveUnitCount / units.length : 0,
+    frostfire_positive_ratio_observed_unit_fraction_lower_bound: units.length ? frostfireRatios.length / units.length : 0
   };
 }
 
