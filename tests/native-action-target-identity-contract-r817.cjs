@@ -915,23 +915,19 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
 {
   const fixture = baseRoster();
   let getTrapCalls = 0;
-  let ownKeysCalls = 0;
-  const result = new Proxy({
-    complete: true, evidence: 'synthetic proxy descriptor snapshot', skillNames: ['Slash']
-  }, {
+  let skillNameOwnKeysCalls = 0;
+  const skillNames = new Proxy(['Slash'], {
     ownKeys(target) {
-      ownKeysCalls += 1;
+      skillNameOwnKeysCalls += 1;
       return Reflect.ownKeys(target);
-    },
+    }
+  });
+  const result = new Proxy({
+    complete: true, evidence: 'synthetic proxy descriptor snapshot', skillNames
+  }, {
     get() {
       getTrapCalls += 1;
       throw new Error('unexpected reader [[Get]]');
-    },
-    getOwnPropertyDescriptor(target, key) {
-      return Reflect.getOwnPropertyDescriptor(target, key);
-    },
-    ownKeys(target) {
-      return Reflect.ownKeys(target);
     },
     getPrototypeOf(target) {
       return Reflect.getPrototypeOf(target);
@@ -941,8 +937,8 @@ function expectRuntimeInventoryReaderRejected(label, result, expectedCode, gette
   assert.equal(actions.length, 1);
   assert.equal(getTrapCalls, 0,
     'reader result validation must not execute Proxy [[Get]] traps');
-  assert.equal(ownKeysCalls, 1,
-    'reader result keys are captured exactly once');
+  assert.equal(skillNameOwnKeysCalls, 1,
+    'skillNames own keys are captured exactly once');
 }
 
 // A fully reconciled inventory retains existing behavior across the provider,
