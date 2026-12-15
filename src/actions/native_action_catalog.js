@@ -56,6 +56,24 @@ for (const ruleSet of NON_ULTIMATE_RESOURCE_RULE_SETS) {
 
 const ADVANCED_RESOURCE_NAME_KEYS = Object.freeze(['advancedResourceName', 'advanced_resource_name']);
 
+const CONDITIONAL_ATTACK_OUTCOME_CONTRACTS = Object.freeze({
+  'Spellbreaker Cut': Object.freeze({
+    hypothesisId: 'spellbreaker_cut_buff_removal',
+    reasonCode: 'spellbreaker_cut_outcome_unresolved',
+    inputs: Object.freeze(['eventTimeSpellbreakerCutBonusAppliedOutcome'])
+  }),
+  'Blessed Recovery': Object.freeze({
+    hypothesisId: 'blessed_recovery_cleanse_and_heal',
+    reasonCode: 'blessed_recovery_outcome_unresolved',
+    inputs: Object.freeze(['eventTimeBlessedRecoveryCleanseAndAppliedHealOutcome'])
+  }),
+  'Heaven Mercy': Object.freeze({
+    hypothesisId: 'heaven_mercy_caster_and_recipient_heals',
+    reasonCode: 'heaven_mercy_outcome_unresolved',
+    inputs: Object.freeze(['completeRecipientHealAmounts', 'healMultiplierAndApplicationTiming'])
+  })
+});
+
 
 function hasCapturedNoAdvancedResourceReadinessRule(skillName, skill) {
   const rule = NO_ADVANCED_RESOURCE_READINESS_SKILLS[skillName];
@@ -2170,6 +2188,7 @@ function createNativeLegalActionProvider({
       const envelopeRejections = [];
       const envelopeCallbackBindings = [];
       let unresolvedActionEnvelope = false;
+      let actionOutcomeState = null;
       for (const spec of validatedSpecs) {
         const targetSignature = JSON.stringify([spec.targetId, spec.targetIds, spec.targetCount ?? null,
           skillName === 'Aegis Intervention' ? spec.targetMetadata?.aegisRecipientIds || null : null]);
@@ -2265,26 +2284,113 @@ function createNativeLegalActionProvider({
               && envelope.healMultiplier > 0)) unresolvedInputs.push('healMultiplier');
           if (envelope.healMultiplierComplete !== true) unresolvedInputs.push('healMultiplierComplete');
           if (envelope.healMultiplierStage !== 'pre_poison') unresolvedInputs.push('healMultiplierStage');
-          if (unresolvedInputs.length) {
-            const rejection = {
-              targetId: spec.targetId == null ? null : String(spec.targetId),
-              targetIds: spec.targetIds.map(String),
-              targetCount: spec.targetCount ?? null,
+
+          if (envelope.outcomeStatus === 'unresolved') {
+            const outcomeInputs = envelope.outcomeUnresolvedInputs;
+            const allowedOutcomeInputs = new Set([
+              'eventTimeHealMultiplier',
+              'healMultiplierCompleteness',
+              'healMultiplierSourceEvidence',
+              'healMultiplierStagePrePoison'
+            ]);
+            if (envelope.outcomeReasonCode !== 'heal_multiplier_incomplete'
+                || !Array.isArray(outcomeInputs) || outcomeInputs.length === 0
+                || outcomeInputs.some(value => typeof value !== 'string' || !allowedOutcomeInputs.has(value))
+                || new Set(outcomeInputs).size !== outcomeInputs.length
+                || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()
+                || unresolvedInputs.length === 0) {
+              fail('STRATEGY_HEAL_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
+                'Heal outcome-unresolved metadata must identify the exact missing pre-Poison multiplier inputs');
+            }
+            const normalizedInputs = outcomeInputs.slice().sort();
+            const outcomeRecord = {
+              status: 'unresolved',
               reasonCode: 'heal_multiplier_incomplete',
-              unresolvedInputs,
-              evidence: typeof envelope.evidence?.healMultiplier === 'string' && envelope.evidence.healMultiplier.trim()
-                ? envelope.evidence.healMultiplier
-                : 'actionEnvelopeProvider did not supply the complete event-time state-derived pre_poison Heal multiplier'
+              unresolvedInputs: normalizedInputs,
+              evidence: envelope.outcomeEvidence
             };
-            envelopeRejections.push(rejection);
-            unresolvedActionEnvelope = true;
-            // Heal is target-partitioned across every living same-side unit.
-            // A partial Heal set would silently make a subset of allies the
-            // only selectable recipients, so quarantine the entire Heal skill
-            // while preserving independently generated sibling actions.
-            break;
+            if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(outcomeRecord)) {
+              fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
+                'every target in one Heal action set must carry the same actor-bound outcome completeness state');
+            }
+            actionOutcomeState = outcomeRecord;
+          } else {
+            if (envelope.outcomeStatus != null || envelope.outcomeReasonCode != null
+                || envelope.outcomeUnresolvedInputs != null || envelope.outcomeEvidence != null) {
+              fail('STRATEGY_HEAL_OUTCOME_STATUS_INVALID',
+                'Heal outcome metadata must use the exact unresolved status schema or be absent for a fully resolved envelope');
+            }
+            const completeOutcomeState = { status: 'complete' };
+            if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(completeOutcomeState)) {
+              fail('STRATEGY_HEAL_OUTCOME_SCOPE_INCONSISTENT',
+                'every target in one Heal action set must carry the same actor-bound outcome completeness state');
+            }
+            actionOutcomeState = completeOutcomeState;
+            if (unresolvedInputs.length) {
+              const rejection = {
+                targetId: spec.targetId == null ? null : String(spec.targetId),
+                targetIds: spec.targetIds.map(String),
+                targetCount: spec.targetCount ?? null,
+                reasonCode: 'heal_multiplier_incomplete',
+                unresolvedInputs,
+                evidence: typeof envelope.evidence?.healMultiplier === 'string' && envelope.evidence.healMultiplier.trim()
+                  ? envelope.evidence.healMultiplier
+                  : 'actionEnvelopeProvider did not supply the complete event-time state-derived pre_poison Heal multiplier'
+              };
+              envelopeRejections.push(rejection);
+              unresolvedActionEnvelope = true;
+              // Legacy/custom envelope providers that do not separate outcome
+              // and legality retain the former fail-closed behavior.
+              break;
+            }
           }
         }
+
+        const hasOutcomeMetadata = ['outcomeStatus', 'outcomeReasonCode', 'outcomeUnresolvedInputs', 'outcomeEvidence']
+          .some(field => Object.prototype.hasOwnProperty.call(envelope, field));
+        if (skillName !== 'Heal' && hasOutcomeMetadata) {
+          const contract = CONDITIONAL_ATTACK_OUTCOME_CONTRACTS[skillName];
+          const unresolvedInputs = envelope.outcomeUnresolvedInputs;
+          if (!contract || envelope.outcomeStatus !== 'unresolved'
+              || envelope.outcomeReasonCode !== contract.reasonCode
+              || !Array.isArray(unresolvedInputs)
+              || unresolvedInputs.length !== contract.inputs.length
+              || contract.inputs.some(value => !unresolvedInputs.includes(value))
+              || unresolvedInputs.some(value => !contract.inputs.includes(value))
+              || new Set(unresolvedInputs).size !== unresolvedInputs.length
+              || typeof envelope.outcomeEvidence !== 'string' || !envelope.outcomeEvidence.trim()) {
+            fail('STRATEGY_ACTION_OUTCOME_UNRESOLVED_SCHEMA_INVALID',
+              skillName + ' conditional rider outcome must match its exact unresolved-input contract');
+          }
+          const hypotheses = envelope.outcomeHypotheses;
+          if (!hypotheses || hypotheses.schema !== 'veyra.r445.conditional_attack_outcome_hypotheses.v1'
+              || hypotheses.hypothesisId !== contract.hypothesisId
+              || !['bounded_symbolic_not_scored', 'symbolic_numeric_outcome_unbounded', 'numeric_outcome_unbounded']
+                .includes(hypotheses.status)
+              || hypotheses.probabilitiesAssigned !== false
+              || !Array.isArray(hypotheses.options) || hypotheses.options.length !== 2
+              || hypotheses.options.some(option => !option || typeof option.id !== 'string' || !option.id.trim()
+                || Object.prototype.hasOwnProperty.call(option, 'probability'))
+              || !Array.isArray(hypotheses.unresolvedInputs)
+              || JSON.stringify(hypotheses.unresolvedInputs.slice().sort())
+                !== JSON.stringify(contract.inputs.slice().sort())) {
+            fail('STRATEGY_ACTION_OUTCOME_HYPOTHESIS_SCHEMA_INVALID',
+              skillName + ' requires two explicit, probability-free outcome alternatives bound to its missing inputs');
+          }
+          const outcomeRecord = {
+            status: 'unresolved',
+            reasonCode: contract.reasonCode,
+            unresolvedInputs: unresolvedInputs.slice().sort(),
+            evidence: envelope.outcomeEvidence,
+            hypotheses: structuredClone(hypotheses)
+          };
+          if (actionOutcomeState && JSON.stringify(actionOutcomeState) !== JSON.stringify(outcomeRecord)) {
+            fail('STRATEGY_ACTION_OUTCOME_SCOPE_INCONSISTENT',
+              'every target in one ' + skillName + ' action set must carry the same outcome-completeness state');
+          }
+          actionOutcomeState = outcomeRecord;
+        }
+
         if (skillName === 'Sanctified Breach') {
           if (envelope.expiryClock !== 'recipient_owner_turn') {
             fail('STRATEGY_SANCTIFIED_BREACH_EXPIRY_CLOCK_UNDECLARED', 'Sanctified Breach requires recipient_owner_turn expiryClock');
@@ -2294,7 +2400,7 @@ function createNativeLegalActionProvider({
           }
         }
 
-        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig']);
+        const reserved = new Set(['actorId', 'targetId', 'targetIds', 'skill', 'targetCount', 'turnBonus', 'resourceTransition', 'tokenTransition', 'procConfig', 'outcomeHypotheses']);
         const extra = {};
         for (const [key, value] of Object.entries(envelope)) if (!reserved.has(key)) extra[key] = structuredClone(value);
         const action = {
@@ -2328,6 +2434,7 @@ function createNativeLegalActionProvider({
             tokenCost: { source: 'data/skill_book.json', authority: 'canonical_fixed_game_rule',
               historicalCaptureDiagnostics: skill.costEvidence ? { observations: skill.costEvidence.observations ?? null, baseCost: skill.costEvidence.baseCost ?? null, effectiveCost: skill.costEvidence.effectiveCost ?? null } : null,
               readiness: structuredClone(tokenReadiness) },
+            ...(actionOutcomeState?.status === 'unresolved' ? { outcome: structuredClone(actionOutcomeState) } : {}),
             ...(runtimeInventory.evidence ? { runtimeSkillInventory: structuredClone(runtimeInventory.evidence) } : {}),
             ...(runtimeInventory.sourceBinding ? {
               runtimeSkillInventoryDecisionBinding: structuredClone(runtimeInventory.sourceBinding)
@@ -2347,10 +2454,10 @@ function createNativeLegalActionProvider({
         legal.push(action);
       }
       if (unresolvedActionEnvelope) {
-        // A previously emitted Heal candidate may have had a complete envelope,
-        // but the skill's exhaustive target set is not fully usable until every
-        // eligible recipient has a complete multiplier. Remove only this skill's
-        // candidates; all other independently validated actions remain intact.
+        // A previously emitted candidate may have had a complete envelope, but an
+        // explicit unresolved legality envelope invalidates that skill's complete
+        // candidate set. Remove only this skill's candidates; independently
+        // validated sibling actions remain intact.
         legal.splice(actionStartIndex);
         const unresolvedInputs = [...new Set(envelopeRejections
           .filter(row => ['heal_multiplier_incomplete', 'action_envelope_input_unknown'].includes(row.reasonCode))
@@ -2381,19 +2488,41 @@ function createNativeLegalActionProvider({
         continue;
       }
       const generatedCount = legal.length - actionStartIndex;
+      const unresolvedOutcome = actionOutcomeState?.status === 'unresolved'
+        ? actionOutcomeState : null;
+      if (unresolvedOutcome && generatedCount !== validatedSpecs.length) {
+        fail('STRATEGY_ACTION_OUTCOME_CANDIDATE_SET_PARTIAL',
+          'an outcome-unresolved action set must retain every independently validated eligible target');
+      }
+      const outcomeUnresolved = unresolvedOutcome !== null;
       const disposition = {
         skillName, kind: skill.kind,
-        status: generatedCount === 0 ? 'excluded'
-          : generatedCount === validatedSpecs.length ? 'legal_candidates' : 'partial_candidates',
-        reasonCode: generatedCount === 0
-          ? (validatedSpecs.length === 0 ? 'no_target_candidates' : 'no_affordable_action_envelopes')
-          : generatedCount === validatedSpecs.length ? null : 'partial_action_candidate_set',
-        reason: generatedCount === 0
-          ? (validatedSpecs.length === 0 ? 'the exhaustive target provider returned no candidates' : 'no target candidate passed the action envelope')
-          : generatedCount === validatedSpecs.length ? 'all declared target candidates produced native legal actions'
-            : 'only a strict subset of declared target candidates produced native legal actions',
+        status: outcomeUnresolved && generatedCount === validatedSpecs.length ? 'legal_candidates_outcome_unresolved'
+          : generatedCount === 0 ? 'excluded'
+            : generatedCount === validatedSpecs.length ? 'legal_candidates' : 'partial_candidates',
+        reasonCode: outcomeUnresolved ? unresolvedOutcome.reasonCode
+          : generatedCount === 0
+            ? (validatedSpecs.length === 0 ? 'no_target_candidates' : 'no_affordable_action_envelopes')
+            : generatedCount === validatedSpecs.length ? null : 'partial_action_candidate_set',
+        reason: outcomeUnresolved
+          ? 'every declared target has an independently validated legal ' + skillName + ' candidate; a conditional outcome remains unresolved'
+          : generatedCount === 0
+            ? (validatedSpecs.length === 0 ? 'the exhaustive target provider returned no candidates' : 'no target candidate passed the action envelope')
+            : generatedCount === validatedSpecs.length ? 'all declared target candidates produced native legal actions'
+              : 'only a strict subset of declared target candidates produced native legal actions',
         legalActionCount: generatedCount,
         targetCandidateCount: validatedSpecs.length,
+        ...(outcomeUnresolved ? {
+          outcomeStatus: 'unresolved',
+          outcomeReasonCode: unresolvedOutcome.reasonCode,
+          outcomeUnresolvedInputs: unresolvedOutcome.unresolvedInputs.slice(),
+          outcomeEvidence: unresolvedOutcome.evidence,
+          outcomeHypotheses: structuredClone(unresolvedOutcome.hypotheses),
+          evidence: {
+            targetSetEvidence: targetSet.evidence,
+            policy: 'retain_all_legal_candidates_but_withhold_outcome_ranking_until_conditional_rider_evidence_is_source_backed'
+          }
+        } : {}),
         targetSetEvidence: targetSet.evidence,
         targetCoverage: structuredClone(targetCoverage),
         ...reviveRecipientStateDiagnosticFields(reviveRecipientStateProjection),
@@ -2502,7 +2631,13 @@ function createNativeLegalActionProvider({
           ...(action.targetId != null ? { targetId: String(action.targetId) } : {}),
           ...(targetIds ? { targetIds } : {}),
           ...(typeof action.mode === 'string' ? { mode: action.mode } : {}),
-          ...(typeof action.variant === 'string' ? { variant: action.variant } : {})
+          ...(typeof action.variant === 'string' ? { variant: action.variant } : {}),
+          ...(action.outcomeStatus === 'unresolved' ? {
+            outcomeStatus: 'unresolved',
+            outcomeReasonCode: typeof action.outcomeReasonCode === 'string' ? action.outcomeReasonCode : null,
+            outcomeUnresolvedInputs: Array.isArray(action.outcomeUnresolvedInputs)
+              ? action.outcomeUnresolvedInputs.slice() : []
+          } : {})
         };
         if (Number.isFinite(action.resourceCost)) projected.resourceCost = action.resourceCost;
         return projected;
