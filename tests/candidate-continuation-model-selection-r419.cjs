@@ -395,19 +395,8 @@ assert.throws(() => ContinuationModel.createCandidateContinuationWprEvaluator({
 }), error => error.code === 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_VALIDATOR_IDENTITY_INVALID',
 'candidate-continuation runtime refuses a caller-created validator even when it is callable');
 
-const callerAuthoredForecast = Object.freeze({
-  schema: 'veyra.wpr.candidate_continuation_forecast.r419.v1',
-  target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
-  syntheticOnly: false,
-  liveSubmissionAuthorized: false,
-  decisionInfluenceAuthorized: false,
-  candidateHandle: 'candidate:0',
-  worldId: 'caller-selected-world',
-  probability: 0.73,
-  rawProbability: 0.81,
-  modelSha256: 'a'.repeat(64),
-  calibrationSha256: 'b'.repeat(64)
-});
+// A caller-authored source-backed-looking forecast has no public way to obtain
+// a trusted capability. The consumer must not execute injected code to inspect it.
 assert.equal(typeof ContinuationModel.brandValidatedCandidateContinuationForecast, 'undefined',
   'no public helper may mint the forecast capability');
 assert.equal(typeof ContinuationModel.isValidatedCandidateContinuationForecast, 'undefined',
