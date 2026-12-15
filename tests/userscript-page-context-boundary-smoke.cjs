@@ -360,6 +360,7 @@ function exerciseBootstrapIdentityOwnDataBoundary() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: engineApi,
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi
@@ -544,6 +545,7 @@ function exercisePagehideStopsShadowSession() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -594,6 +596,7 @@ function exerciseLifecycleMethodAccessorBoundary() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: {
       createVeyraBrowserShadowHost() {
@@ -655,6 +658,7 @@ function exerciseDestroyBeforePagehideRemovesListener() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: browserHostApi,
     __VEYRA_STATUS_PANEL_R508: panelApi,
@@ -701,6 +705,7 @@ function exerciseRemoveLifecycleMethodAccessorBoundary() {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
+    URLSearchParams,
     VEYRA_DECISION_KERNEL_R508: { buildGameClientNativeEngineInput() {} },
     __VEYRA_BROWSER_SHADOW_HOST_R508: {
       createVeyraBrowserShadowHost() {
