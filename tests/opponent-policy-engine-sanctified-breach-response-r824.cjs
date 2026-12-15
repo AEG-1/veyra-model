@@ -10,6 +10,7 @@ const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
 const skillRules = global.__require('src/core/skill_rules.js');
+const advancedResource = global.__require('src/core/advanced_resource.js');
 
 const DIGEST = value => String(value).repeat(64);
 const ROOT_ID = 'r824-party-ap-root-paladin';
@@ -190,9 +191,16 @@ function legalActionsProvider(roster, currentActorId, context = {}) {
       || Number(unit.partyArmorPenBuff) > 0
       || unit.partyArmorPenSkipNextOwnerEnd === true
       || unit.partyArmorPenApplierId != null);
+  const actorResource = advancedResource.readAdvancedResource(actor);
+  // R173 validates every supplied native candidate on every scheduled turn,
+  // not only the slot currently selected by R376. Once the first Breach gains
+  // +25 Grace, stop advertising this bounded resolver on the next turn.
+  const breachResourceReady = ['Grace', 'Zeal'].includes(actor.advancedResourceName)
+    && actorResource.value === 0 && actorResource.max === 100;
   const breachAvailable = declaredNativeActionNames.includes('Sanctified Breach')
     && livingSameSideRecipients.length >= 1
     && livingSameSideRecipients.length <= 5
+    && breachResourceReady
     && !refreshActive;
   const nativeActionNames = breachAvailable ? ['Sanctified Breach'] : [];
   const excludedNativeActions = declaredNativeActionNames
@@ -318,6 +326,18 @@ assert.deepEqual(
   expectedRecipientIds,
   'party support coverage includes every living same-side recipient including the caster'
 );
+assert.deepEqual(advancedResource.readAdvancedResource(
+  scenarios[0].initialState.find(unit => String(unit.id) === CLERIC_ID)
+), { value: 0, max: 100, sourceKey: 'resource' });
+
+const graceSpentRoster = structuredClone(scenarios[0].initialState);
+const graceSpentCleric = graceSpentRoster.find(unit => String(unit.id) === CLERIC_ID);
+graceSpentCleric.resource = 25;
+const graceSpentProbe = legalActionsProvider(graceSpentRoster, CLERIC_ID, {
+  scenarioId: scenarios[0].scenarioId, phase: 'r824_party_ap_grace_spent_preflight', ply: 1
+});
+assert.equal(graceSpentProbe.actions.some(action => action.skill === 'Sanctified Breach'), false,
+  'once the Cleric has the native +25 Grace result, its later action set must not advertise the bounded 0/100-only Breach resolver');
 
 const missingBreachCoverage = structuredClone(clericBreachProbe);
 missingBreachCoverage.coverage.nativeActionTargetCoverage = [];
