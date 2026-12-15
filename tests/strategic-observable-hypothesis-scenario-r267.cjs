@@ -1272,6 +1272,52 @@ assert.equal(baseline.initialState.find(row => row.id === 'ally-2').aegisProtect
   }
 }
 
+
+// Burn tuple and Frostfire effect keys are special state and may never be
+// reached through a nested generic extension path. Reject before cloning or
+// mutating any world, and preserve the caller's entire baseline.
+function assertNestedSpecialStatePathRejected(field, path, value, expectedMessage) {
+  const scenario = structuredClone(baseline);
+  const target = scenario.initialState.find(unit => unit.id === 'ally-2');
+  target.extensionState = {};
+  const before = structuredClone(scenario.initialState);
+  const result = buildHypothesisCompletionSetR267({
+    hypothesisSetId: 'r267-' + field + '-nested-path-bypass-canary',
+    baselineScenario: scenario,
+    hypothesisGroups: [{
+      id: field + '-atomic-path-canary',
+      rationale: 'Special mechanic state cannot be patched through a nested generic path.',
+      evidenceRefs: ['src/strategy/strategic_observable_counterfactual.js#applyHypothesisStatePatch'],
+      options: [
+        {
+          id: 'unpatched-baseline',
+          assumption: 'Retain the original state.',
+          evidenceClass: 'observed_context',
+          patches: []
+        },
+        {
+          id: 'nested-special-state',
+          assumption: 'Attempt an invalid nested write to a special mechanic field.',
+          evidenceClass: 'simulator_assumption',
+          patches: [{ unitId: 'ally-2', path, op: 'set', value }]
+        }
+      ]
+    }]
+  });
+  assert.equal(result.scenarios.length, 1, field + ' nested-path candidate must be rejected');
+  assert.equal(result.coverage.rejectedCombinations.length, 1);
+  assert.match(result.coverage.rejectedCombinations[0].reason, new RegExp(expectedMessage));
+  assert.deepEqual(scenario.initialState, before, field + ' nested path must not mutate the caller baseline');
+  assert.deepEqual(target.extensionState, {}, field + ' nested path must not mutate a generic extension object');
+}
+assertNestedSpecialStatePathRejected(
+  'frostfire', ['extensionState', 'frostfireEffects'],
+  [{ remainingDamage: 5, totalDamage: 5, turns: 2, turnsRemaining: 2 }],
+  'may only set the complete top-level Frostfire effect record');
+assertNestedSpecialStatePathRejected(
+  'burn', ['extensionState', 'burnTurns'], 1,
+  'may only set the Burn clock and both penalty latches together');
+
 /* Frostfire rates below are historical sensitivity alternatives only. Current loadout is not authenticated. */
 {
  const profiles = require('../data/unit_frostfire_profiles.json');
