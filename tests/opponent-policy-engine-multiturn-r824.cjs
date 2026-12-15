@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const api = require('../dist/veyra-headless-runtime-r508.cjs');
 const Ensemble = require('../src/strategy/opponent_policy_ensemble.js');
 const runner = global.__require('src/strategy/strategic_counterfactual_runner.js');
+const skillRules = global.__require('src/core/skill_rules.js');
 const EngineSimulatorIdentity = global.__require('src/strategy/engine_simulator_identity.js');
 
 const DIGEST = value => String(value).repeat(64);
@@ -1728,7 +1729,35 @@ assert.equal(tauntShieldPairBaselineResponse.targetId, tauntShieldPairResponseEv
   'both runs must apply the same opponent response to the same teammate');
 assert.ok(tauntShieldPairEvents.indexOf(tauntShieldPairResponseEvent) > tauntShieldPairEvents.indexOf(tauntShieldPairRootEvent),
   'the shielded opponent response must follow the exact Taunt root action');
+const tauntShieldPairTraceEvents = tauntShieldPairTrace.traces[0].events;
+const tauntShieldPairRootEventIndex = tauntShieldPairTraceEvents.indexOf(tauntShieldPairRootEvent);
+assert.ok(tauntShieldPairRootEventIndex >= 0,
+  'the forced Taunt root must be present in the ordered Engine trace');
+const tauntRootOwnerTurnEndIndex = tauntShieldPairTraceEvents.findIndex((event, index) =>
+  index > tauntShieldPairRootEventIndex
+    && event.type === 'owner_turn_end'
+    && event.actorId === 'ally-paladin-1');
+assert.ok(tauntRootOwnerTurnEndIndex > tauntShieldPairRootEventIndex,
+  'the Taunt caster owner-turn-end event after the root must be recorded');
+const tauntRootOwnerTurnEndEvent = tauntShieldPairTraceEvents[tauntRootOwnerTurnEndIndex];
+const shieldRecipientAtRootOwnerEnd = tauntRootOwnerTurnEndEvent.stateAfterSnapshot.find(unit =>
+  String(unit.id) === 'ally-paladin-2');
+assert.equal(shieldRecipientAtRootOwnerEnd?.alive, true);
+assert.ok(shieldRecipientAtRootOwnerEnd.hp > 0);
+assert.equal(shieldRecipientAtRootOwnerEnd.shield, 5,
+  'the teammate Oathshield must remain intact at the Taunt caster owner-turn end');
+assert.equal(shieldRecipientAtRootOwnerEnd.oathShieldLayer.remaining, 5);
+assert.equal(shieldRecipientAtRootOwnerEnd.oathShieldLayer.turnsRemaining, 2,
+  'the teammate recipient clock must not advance when the Taunt caster ends their turn');
+const tauntShieldPairResponseIndex = tauntShieldPairTraceEvents.indexOf(tauntShieldPairResponseEvent);
+assert.ok(tauntShieldPairResponseIndex > tauntRootOwnerTurnEndIndex,
+  'the opponent response must follow the Taunt root owner-turn-end event');
 const shieldedResponseDamage = tauntShieldPairResponseEvent.targetDamageTransaction;
+const judgmentBashRules = skillRules.getSkill('Judgment Bash');
+assert.equal(judgmentBashRules.pierce, false,
+  'Judgment Bash must use the maintained non-piercing, shield-respecting skill rule');
+assert.ok(shieldedResponseDamage.input > 0,
+  'the same opponent response must connect with positive pre-shield damage');
 const unshieldedResponseDamage = tauntShieldPairBaselineResponse.targetDamageTransaction;
 const shieldedResponseBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
   String(unit.id) === 'ally-paladin-2');
@@ -1757,14 +1786,18 @@ assert.equal(unshieldedResponseDamage.blocked, 0,
   'the paired baseline must have no active shield source');
 assert.equal(shieldedResponseDamage.input, unshieldedResponseDamage.input,
   'both response branches must receive the same incoming damage before shield absorption');
+assert.ok(shieldedResponseBefore?.alive === true && shieldedResponseBefore.hp > 0,
+  'the response target must be alive before shield resolution');
+assert.equal(shieldedResponseBefore.shield, 5,
+  'the response target must carry the five-point aggregate shield before resolution');
+assert.equal(shieldedResponseBefore.oathShieldLayer.remaining, 5,
+  'the response target must carry the five-point Oathshield layer before resolution');
 assert.equal(shieldedResponseDamage.blocked, 5,
   'the R173 opponent attack must consume exactly the five-point Oathshield layer');
 assert.ok(shieldedResponseDamage.postShieldDamage > 0,
   'the same opponent response must continue through the shield into HP damage');
 assert.equal(shieldedResponseDamage.dealt, unshieldedResponseDamage.dealt - 5,
   'the source-owned shield must reduce same-response HP damage by exactly its absorbed amount');
-const shieldedResponseBefore = tauntShieldPairResponseEvent.stateBeforeSnapshot.find(unit =>
-  String(unit.id) === 'ally-paladin-2');
 const shieldedResponseAfter = tauntShieldPairResponseEvent.stateAfterSnapshot.find(unit =>
   String(unit.id) === 'ally-paladin-2');
 assert.equal(shieldedResponseBefore.hp, 75000);
