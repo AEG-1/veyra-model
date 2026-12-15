@@ -959,8 +959,8 @@ const robustWinnerIndex = rootCandidates.findIndex(action =>
   action.actionId === consumerDecisionWithoutContinuationWpr.chosenAction.actionId
 );
 assert.notEqual(robustWinnerIndex, -1);
-let brandedDiagnosticCalls = 0;
-const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove({
+let untrustedEvaluatorCalls = 0;
+const untrustedCallbackDecision = StrategicPolicy.chooseStrategicMove({
   state: rootState,
   actorId,
   legalActions: rootCandidates,
@@ -970,64 +970,32 @@ const brandedDevelopmentDiagnosticDecision = StrategicPolicy.chooseStrategicMove
     diagnostics: result.diagnostics,
     receiptIssuer: Ensemble
   },
-  // Deliberately forge a "source-backed" forecast for an explicitly synthetic receipt.
-  // The consumer must preserve the receipt's evidence class despite the public brand helper.
-  candidateContinuationWprEvaluator: ({ receipt, expectedBindings }) => {
-    brandedDiagnosticCalls += 1;
+  candidateContinuationWprEvaluator: () => {
+    untrustedEvaluatorCalls += 1;
+    throw new Error('untrusted evaluator callbacks must not execute inside the strategy consumer');
+  }
     const candidateIndex = Number(expectedBindings.candidateHandle.slice('candidate:'.length));
     const probability = candidateIndex === robustWinnerIndex ? 0.01 : 0.99;
-    const forgedForecast = Object.freeze({
-      schema: 'veyra.wpr.candidate_continuation_forecast.r419.v1',
-      evaluatorId: 'synthetic-test-only-calibrated-diagnostic',
-      target: 'policy_side_win_conditional_on_non_draw_at_candidate_continuation',
-      probability,
-      rawProbability: probability,
-      calibrationKind: 'cluster_weighted_platt',
-      modelSha256: DIGEST('a'),
-      calibrationSha256: DIGEST('b'),
-      populationContractSha256: DIGEST('c'),
-      featureProviderIdentity: {
-        schema: 'veyra.engine_selfplay.rollout_feature_provider_identity.research273.v1',
-        id: 'synthetic-test-provider', version: 'v5',
-        configSha256: DIGEST('d'), sourceSha256: DIGEST('e')
-      },
-      featureProviderIdentitySha256: DIGEST('f'),
-      rolloutConfigurationSha256: receipt.rolloutConfigurationSha256,
-      simulatorIdentity: expectedBindings.simulatorIdentity,
-      policyIdentity: receipt.rolloutConfiguration.continuationPolicyIdentity,
-      opponentPolicyIdentity: expectedBindings.opponentPolicyIdentity,
-      worldId: expectedBindings.sourceWorldIdentity.worldId,
-      knownnessSha256: expectedBindings.sourceWorldIdentity.knownnessSha256,
-      candidateHandle: expectedBindings.candidateHandle,
-      rootActionSha256: expectedBindings.rootActionSha256,
-      verifiedRootActionSha256: expectedBindings.verifiedRootActionSha256,
-      rootDecisionPointIdentity: expectedBindings.rootDecisionPointIdentity,
-      sourceWorldIdentity: expectedBindings.sourceWorldIdentity,
-      continuationPolicyIdentity: receipt.rolloutConfiguration.continuationPolicyIdentity,
-      continuationDecisionPointIdentity: receipt.continuation.decisionPointIdentity,
-      continuationCursor: receipt.continuation.cursor,
-      continuationObservationSha256: receipt.continuation.observationSha256,
-      syntheticOnly: false,
-      liveSubmissionAuthorized: false,
-      decisionInfluenceAuthorized: false,
-      qualification: 'development_calibration_only_not_qualified'
-    });
-    return forgedForecast;
+  candidateContinuationWprEvaluator: () => {
+    untrustedEvaluatorCalls += 1;
+    throw new Error('untrusted evaluator callbacks must not execute inside the strategy consumer');
   }
 });
-assert.equal(brandedDiagnosticCalls, result.evaluation.continuationReceiptCoverage.issuedReceiptCount);
-assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.continuationWprDecisionInfluenceAuthorized, false);
-assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.continuationWprUse,
-  'unvalidated_evaluator_output_discarded_no_decision_influence');
-assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.candidateContinuationWpr.status,
-  'unvalidated_evaluator_output');
-assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.candidateContinuationWpr.calibratedDiagnosticCount, 0);
-assert.equal(brandedDevelopmentDiagnosticDecision.multiWorldPlanner.candidateContinuationWpr.unvalidatedEvaluatorOutputCount,
-  brandedDiagnosticCalls, 'every branded attempt to promote a synthetic receipt is discarded');
-assert.equal(brandedDevelopmentDiagnosticDecision.chosenAction.actionId,
+assert.equal(untrustedEvaluatorCalls, 0,
+  'the strategy consumer must not execute a caller-injected continuation evaluator');
+assert.equal(untrustedCallbackDecision.multiWorldPlanner.continuationWprDecisionInfluenceAuthorized, false);
+assert.equal(untrustedCallbackDecision.multiWorldPlanner.continuationWprUse,
+  'untrusted_evaluator_callback_ignored_no_decision_influence');
+assert.equal(untrustedCallbackDecision.multiWorldPlanner.candidateContinuationWpr.status,
+  'untrusted_evaluator_not_invoked');
+assert.equal(untrustedCallbackDecision.multiWorldPlanner.candidateContinuationWpr.calibratedDiagnosticCount, 0);
+assert.equal(untrustedCallbackDecision.multiWorldPlanner.candidateContinuationWpr.untrustedEvaluatorCallbackCount,
+  result.evaluation.continuationReceiptCoverage.issuedReceiptCount,
+  'each issued receipt is explicitly marked as not evaluated by the caller callback');
+assert.equal(untrustedCallbackDecision.chosenAction.actionId,
   consumerDecisionWithoutContinuationWpr.chosenAction.actionId);
 assert.deepEqual(
-  brandedDevelopmentDiagnosticDecision.rankedActions.map(row => ({
+  untrustedCallbackDecision.rankedActions.map(row => ({
     actionId: row.action.actionId,
     decisionScore: row.decisionScore,
     utility: row.multiWorld.worstCaseUtility,
@@ -1043,22 +1011,22 @@ assert.deepEqual(
   })),
   'development-calibrated candidate WPR must not break robust ties or alter action order before independent confirmation'
 );
-for (const row of brandedDevelopmentDiagnosticDecision.rankedActions) {
+for (const row of untrustedCallbackDecision.rankedActions) {
   const continuationWpr = row.multiWorld.candidateContinuationWpr;
   assert.equal(continuationWpr.decisionInfluenceAuthorized, false);
   assert.equal(continuationWpr.calibratedDiagnosticCount, 0);
   assert.ok([
-    'unvalidated_evaluator_output',
+    'untrusted_evaluator_not_invoked',
     'no_authentic_receipts_available'
   ].includes(continuationWpr.status),
-  'a candidate with no issued receipts may remain unavailable; issued forecasts must be quarantined');
+  'issued receipts are never passed to caller code; candidates without receipts remain unavailable');
   assert.ok(continuationWpr.dispositions.every(disposition =>
-    disposition.status === 'unvalidated_evaluator_output'
+    disposition.status === 'untrusted_evaluator_not_invoked'
       || disposition.status === 'receipt_unavailable'));
-  if (continuationWpr.status === 'unvalidated_evaluator_output') {
-    assert.ok(continuationWpr.unvalidatedEvaluatorOutputCount > 0);
+  if (continuationWpr.status === 'untrusted_evaluator_not_invoked') {
+    assert.ok(continuationWpr.untrustedEvaluatorCallbackCount > 0);
   } else {
-    assert.equal(continuationWpr.unvalidatedEvaluatorOutputCount, 0);
+    assert.equal(continuationWpr.untrustedEvaluatorCallbackCount, 0);
     assert.equal(continuationWpr.evaluatedReceiptCount, 0);
   }
 }
