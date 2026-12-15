@@ -1782,7 +1782,7 @@ assert.equal(
   'metadata substitution intentionally retains the execution key'
 );
 expectConsumerRejects(result.evaluation, result.diagnostics, metadataSubstitutionRootActions,
-  ['R824_CONTINUATION_RECEIPT_BINDING_MISMATCH']);
+  ['STRATEGIC_MULTI_WORLD_DECISION_POINT_MISMATCH']);
 
 const alteredVerifiedRootActions = rootCandidates.map((action, index) =>
   index === receiptCandidateIndex
