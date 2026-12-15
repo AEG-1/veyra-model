@@ -834,7 +834,12 @@ function snapshotTargetProviderResult(value, skillName) {
         const descriptor = descriptors[key];
         if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
             || descriptor.enumerable !== true) {
-          const identityCode = identityErrorCode(path + '.' + key);
+          // The provider-result graph is an outer boundary around target
+          // specs. Keep the existing target-spec identity error contract even
+          // when an accessor is rejected before validateTargetSpec runs.
+          const identityCode = key === 'targetId' || key === 'targetIds'
+            ? 'STRATEGY_TARGET_SPEC_ID_INVALID'
+            : identityErrorCode(path + '.' + key);
           if (identityCode) {
             fail(identityCode,
               path + '.' + key + ' must be an own enumerable primitive identity data property');
