@@ -427,51 +427,59 @@ for (const comparison of capturedComparisons) {
       const ownerEnds = events.filter(event =>
         event.type === 'owner_turn_end' && event.actorId === enemyId
       );
-      assert.equal(ownerEnds.length, expectedPoisonTickCount - 1,
-        enemyId + ' owner-turn diagnostic: ' + JSON.stringify({
-          rootTargetId: rootEvent.targetId,
-          poisonOwnerStarts: poisonOwnerStarts.map(event => ({
-            skip: event.skip,
-            skipReason: event.skipReason,
-            ownerTurnFinalized: event.ownerTurnFinalized,
-            tick: event.statusEvents.find(status => status.source === 'poison' && status.tag === 'poison_tick'),
-            poisonTurnsAfter: event.stateAfterSnapshot.find(unit => String(unit.id) === enemyId)?.poisonTurns
-          })),
-          ownerEnds: ownerEnds.map(event => ({
-            before: event.ownerTurnEnd.dotDurationBefore,
-            after: event.ownerTurnEnd.dotDurationAfter
-          })),
-          actions: events.filter(event => event.type === 'attack_action' && event.actorId === enemyId)
-            .map(event => ({
-              skill: event.skill,
-              hpBefore: event.stateBeforeSnapshot.find(unit => String(unit.id) === enemyId)?.hp,
-              hpAfter: event.stateAfterSnapshot.find(unit => String(unit.id) === enemyId)?.hp
-            }))
-        }));
-      const expectedOwnerEndTransitions = expectedPoisonTickCount === 2
-        ? [[3, 2]]
-        : [[3, 2], [2, 1]];
+      assert.equal(ownerEnds.length, 2,
+        enemyId + ' must decrement Poison once at each of its two completed owner turns');
       assert.deepEqual(
         ownerEnds.map(event => [
           event.ownerTurnEnd.dotDurationBefore.poisonTurns,
           event.ownerTurnEnd.dotDurationAfter.poisonTurns
         ]),
-        expectedOwnerEndTransitions,
+        [[3, 2], [2, 1]],
         enemyId + ' Poison duration must decrement only at that recipient owner-turn end'
       );
 
-      const lethalOwnerStart = poisonOwnerStarts[poisonOwnerStarts.length - 1];
-      const lethalTick = lethalOwnerStart.statusEvents.find(status =>
-        status.source === 'poison' && status.tag === 'poison_tick'
-      );
-      assert.equal(lethalOwnerStart.skip, true);
-      assert.equal(lethalOwnerStart.skipReason, 'killed_by_owner_turn_dot');
-      assert.equal(lethalOwnerStart.ownerTurnFinalized, false);
-      assert.equal(lethalTick.killed, true);
-      assert.equal(lethalTick.hpAfter, 0);
-      const lethalState = lethalOwnerStart.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
-      assert.equal(lethalState.alive, false);
-      assert.equal(lethalState.hp, 0);
+      if (rootDamagedThisRecipient) {
+        // The forced root hit leaves this recipient close to death. Its second
+        // Poison tick is nonlethal; the response action then kills its caster
+        // through the Engine's same-event retaliation transaction.
+        const lastPoisonStart = poisonOwnerStarts[poisonOwnerStarts.length - 1];
+        const lastPoisonTick = lastPoisonStart.statusEvents.find(status =>
+          status.source === 'poison' && status.tag === 'poison_tick'
+        );
+        assert.equal(lastPoisonStart.skip, false);
+        assert.equal(lastPoisonTick.killed, false);
+        assert.ok(lastPoisonTick.hpAfter > 0);
+        const actorActions = events.filter(event =>
+          event.type === 'attack_action' && event.actorId === enemyId
+        );
+        assert.equal(actorActions.length, 2);
+        const finalResponse = actorActions[actorActions.length - 1];
+        assert.ok(finalResponse.retaliationDamage > 0,
+          enemyId + ' final response must carry positive Engine retaliation damage');
+        const actorAfterResponse = finalResponse.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
+        assert.equal(actorAfterResponse.alive, false);
+        assert.equal(actorAfterResponse.hp, 0);
+        const finalOwnerEnd = ownerEnds[ownerEnds.length - 1];
+        const actorAfterOwnerEnd = finalOwnerEnd.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
+        assert.equal(actorAfterOwnerEnd.alive, false);
+        assert.equal(actorAfterOwnerEnd.hp, 0);
+      } else {
+        // Recipients not struck by the forced root survive both response
+        // turns and die to the third owner-start Poison tick, which skips
+        // their action and does not run an owner-end finalizer.
+        const lethalOwnerStart = poisonOwnerStarts[poisonOwnerStarts.length - 1];
+        const lethalTick = lethalOwnerStart.statusEvents.find(status =>
+          status.source === 'poison' && status.tag === 'poison_tick'
+        );
+        assert.equal(lethalOwnerStart.skip, true);
+        assert.equal(lethalOwnerStart.skipReason, 'killed_by_owner_turn_dot');
+        assert.equal(lethalOwnerStart.ownerTurnFinalized, false);
+        assert.equal(lethalTick.killed, true);
+        assert.equal(lethalTick.hpAfter, 0);
+        const lethalState = lethalOwnerStart.stateAfterSnapshot.find(unit => String(unit.id) === enemyId);
+        assert.equal(lethalState.alive, false);
+        assert.equal(lethalState.hp, 0);
+      }
     }
 
     const firstEnemyResponse = events.find(event =>
@@ -516,5 +524,5 @@ assert.equal(
   receipts.length
 );
 console.log(
-  'R824 Poison Bloom Engine integration passed: 2 opponent-state worlds × 2 R376 response policies × 5 unchanged own candidates; all five enemies receive three owner-start Poison ticks, two recipient owner-end decrements, and lethal third-tick reconciliation; synthetic-only.'
+  'R824 Poison Bloom Engine integration passed: 2 opponent-state worlds × 2 R376 response policies × 5 unchanged own candidates; every enemy receives the three-turn Poison source and two recipient owner-end decrements, with the root-damaged target dying to same-event retaliation and the other four dying on their third Poison tick; synthetic-only.'
 );
