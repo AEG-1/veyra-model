@@ -163,6 +163,55 @@ for (const accessorField of ['effect', 'chance']) {
     assert.deepEqual([attacker, defender], before,
       field + ' accessor rejection must precede all deterministic preview mutation');
   }
+
+  // Exercise the same boundary through the public one-ply decision consumer.
+  // normalizeAction must preserve the proc reference until the preview's
+  // descriptor-safe snapshot rejects it; no policy score or action may escape.
+  {
+    const policy = global.__require('src/strategy/strategic_policy.js');
+    const actor = fighter('one-ply-accessor-actor-' + field, 'ally');
+    const target = fighter('one-ply-accessor-target-' + field, 'enemy');
+    const before = structuredClone([actor, target]);
+    const action = {
+      actionId: 'one-ply-accessor-proc-' + field,
+      actorId: actor.id,
+      targetId: target.id,
+      targetIds: [],
+      skill: { name: 'Slash', kind: 'atk', cost: 0, ultimate: false },
+      turnBonus: 1,
+      tokenTransition: {
+        cost: 0, gain: 0, max: 10,
+        costPhase: 'before_action', gainPhase: 'after_action',
+        gainOnlyIfActorAlive: false
+      },
+      resourceTransition: null,
+      procCatalogComplete: true,
+      procConfig: [proc],
+      riderOutcomes: {}
+    };
+    let policyDraws = 0;
+    const policyOriginalNext = NativeRandomStream.prototype.next;
+    NativeRandomStream.prototype.next = function countedOnePlyAccessorNext() {
+      policyDraws += 1;
+      return policyOriginalNext.call(this);
+    };
+    try {
+      assert.throws(() => policy.chooseStrategicMove({
+        state: { combatants: [actor, target] },
+        actorId: actor.id,
+        legalActions: [action],
+        luckSamples: 0,
+        randomSeed: 81020
+      }), error => error.code === 'STRATEGY_PROC_CONFIG_INVALID' && error.field === field,
+      'one-ply Strategic Move must reject accessor-backed ' + field + ' at preview preflight');
+    } finally {
+      NativeRandomStream.prototype.next = policyOriginalNext;
+    }
+    assert.equal(getterCalls, 0, field + ' getter must not execute in one-ply Strategic Move');
+    assert.equal(policyDraws, 0, field + ' rejection must precede one-ply RNG draws');
+    assert.deepEqual([actor, target], before,
+      field + ' rejection must leave the one-ply source roster unchanged');
+  }
 }
 
 // Stun/Oathshield retains its dedicated input error while the preview shares
