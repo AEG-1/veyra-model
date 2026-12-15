@@ -190,14 +190,23 @@ function createEnginePlusGameManagedSidePolicy({
 
   const engineDescriptor = policyDescriptor(enginePolicy, 'enginePolicy');
   const gameManagedDescriptor = policyDescriptor(gameManagedPolicy, 'gameManagedPolicy');
+  // Callback references are process-local guards, not serialized policy
+  // identity. Keep the historical four-field component identity so R377
+  // config digests remain byte-for-byte stable.
+  const componentIdentity = descriptor => Object.freeze({
+    id: descriptor.id,
+    version: descriptor.version,
+    configSha256: descriptor.configSha256,
+    stateful: descriptor.stateful
+  });
   const identity = Object.freeze({
     schema: 'veyra.engine_plus_game_managed_side_policy_r377_v1',
     id,
     version,
     engineActorRef,
     rosterSize,
-    enginePolicy: engineDescriptor,
-    gameManagedPolicy: gameManagedDescriptor
+    enginePolicy: componentIdentity(engineDescriptor),
+    gameManagedPolicy: componentIdentity(gameManagedDescriptor)
   });
   const configSha256 = hashIdentity(identity);
 
