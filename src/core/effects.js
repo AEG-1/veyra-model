@@ -3027,7 +3027,13 @@ function shieldLedgerInputFailure(unit, field, reason) {
   try {
     const descriptor = Object.getOwnPropertyDescriptor(unit, 'id');
     if (descriptor && Object.prototype.hasOwnProperty.call(descriptor, 'value')) {
-      unitId = descriptor.value == null ? null : String(descriptor.value);
+      const value = descriptor.value;
+      // Diagnostics must never coerce a caller-owned object identity. Primitive
+      // values are safe to stringify; invalid object identities remain opaque.
+      if (value == null) unitId = null;
+      else if (typeof value === 'string' || typeof value === 'number'
+          || typeof value === 'bigint' || typeof value === 'symbol'
+          || typeof value === 'boolean') unitId = String(value);
     }
   } catch (_reflectionError) {}
   const error = new TypeError('Shield ledger input must use own data properties');
@@ -3036,6 +3042,59 @@ function shieldLedgerInputFailure(unit, field, reason) {
   error.field = field;
   error.reason = reason;
   throw error;
+}
+
+function shieldGrantIdentityFailure(field) {
+  const error = new TypeError('Shield grant identities must be nonempty string or finite numeric own-data values');
+  error.code = 'STRATEGY_SHIELD_LEDGER_INPUT_INVALID';
+  error.unitId = null;
+  error.field = field;
+  error.reason = 'invalid_identity';
+  throw error;
+}
+
+function normalizeShieldGrantIdentity(value, field) {
+  if (!((typeof value === 'string' && value.trim() !== '' && value !== 'undefined')
+      || (typeof value === 'number' && Number.isFinite(value)))) {
+    shieldGrantIdentityFailure(field);
+  }
+  return String(value);
+}
+
+function resolveShieldGrantIdentity(snapshotId, suppliedApplierId) {
+  const recipientId = normalizeShieldGrantIdentity(snapshotId, 'id');
+  const resolvedApplierId = suppliedApplierId === undefined ? snapshotId : suppliedApplierId;
+  const applierId = normalizeShieldGrantIdentity(resolvedApplierId, 'applierId');
+  return { recipientId, applierId, isSelf: recipientId === applierId };
+}
+
+function hasInheritedShieldLedgerField(unit, field) {
+  let prototype;
+  try {
+    prototype = Object.getPrototypeOf(unit);
+  } catch (_reflectionError) {
+    shieldLedgerInputFailure(unit, field, 'reflection_failure');
+  }
+  const visited = new Set();
+  while (prototype !== null) {
+    if (visited.has(prototype)) {
+      shieldLedgerInputFailure(unit, field, 'reflection_failure');
+    }
+    visited.add(prototype);
+    let descriptor;
+    try {
+      descriptor = Object.getOwnPropertyDescriptor(prototype, field);
+    } catch (_reflectionError) {
+      shieldLedgerInputFailure(unit, field, 'reflection_failure');
+    }
+    if (descriptor) return true;
+    try {
+      prototype = Object.getPrototypeOf(prototype);
+    } catch (_reflectionError) {
+      shieldLedgerInputFailure(unit, field, 'reflection_failure');
+    }
+  }
+  return false;
 }
 
 function snapshotShieldLedgerRecord(value, fieldPath) {
@@ -3172,10 +3231,7 @@ function validateCompleteShieldLedgerState(unit, { deferReviveOverlap = false } 
       // existing validators emit the established source-specific missing-state
       // error. Inherited optional Revive fields are not treated as zero.
       if (['reviveShieldAmount', 'reviveShieldTurns', 'id'].includes(field)) {
-        let inherited = false;
-        try { inherited = field in unit; } catch (_reflectionError) {
-          shieldLedgerInputFailure(unit, field, 'reflection_failure');
-        }
+        const inherited = hasInheritedShieldLedgerField(unit, field);
         if (inherited && field !== 'id') {
           shieldLedgerInputFailure(unit, field, 'inherited');
         }
@@ -3280,11 +3336,11 @@ function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = 
   }
   const shieldLedger = validateCompleteShieldLedgerState(recipient);
   const snapshot = shieldLedger.sourceSnapshot;
-  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Saint' || snapshot.alive !== true
       || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
       || !(targetDamageDealt > 0) || !Number.isFinite(targetDamageDealt)
-      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)) {
+      || !identity.isSelf) {
     throw new TypeError('Divine Barrier requires a living Saint recipient, positive target HP damage, and the recipient as applier');
   }
   const amount = jsRound(targetDamageDealt * 0.20);
@@ -3299,7 +3355,7 @@ function applyDivineBarrierShield(recipient, targetDamageDealt, { applierId } = 
   const layer = {
     remaining: amount,
     grantedTotal: amount,
-    applierId: String(resolvedApplierId),
+    applierId: identity.applierId,
     recipientOwnerTurnsRemaining: 1,
     expiryClock: 'recipient_owner_turn_start'
   };
@@ -3359,11 +3415,8 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   }
 
   const snapshots = recipientStates.map(state => state.sourceSnapshot);
-  const recipientIds = snapshots.map(snapshot => {
-    const id = snapshot.id;
-    return typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id))
-      ? String(id) : '';
-  });
+  const recipientIds = snapshots.map(snapshot => normalizeShieldGrantIdentity(snapshot.id, 'id'));
+  const applierId = normalizeShieldGrantIdentity(applierSnapshot.id, 'applierId');
   if (recipientIds.some(id => !id || id === 'undefined') || new Set(recipientIds).size !== recipients.length) {
     const error = new Error('Divine Barrier recipient set must contain unique, identified combatants');
     error.code = 'STRATEGY_DIVINE_BARRIER_RECIPIENT_SET_INVALID'; throw error;
@@ -3390,12 +3443,12 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
   const plans = recipients.map((recipient, index) => ({
     recipient,
     snapshot: snapshots[index],
-    ownerTurns: String(snapshots[index].id) === String(applierSnapshot.id) ? 1 : 2,
+    ownerTurns: recipientIds[index] === applierId ? 1 : 2,
     layer: {
       remaining: amount,
       grantedTotal: amount,
-      applierId: String(applierSnapshot.id),
-      recipientOwnerTurnsRemaining: String(snapshots[index].id) === String(applierSnapshot.id) ? 1 : 2,
+      applierId,
+      recipientOwnerTurnsRemaining: recipientIds[index] === applierId ? 1 : 2,
       expiryClock: 'recipient_owner_turn_start'
     }
   }));
@@ -3407,8 +3460,8 @@ function applyDivineBarrierShieldToRecipients(recipients, targetDamageDealt, {
     recipient.divineBarrierLayer = layer;
   }
   return { shieldAdded: amount, targetDamageDealt, rate: 0.20, minimumOne, zeroDamageBlocked,
-    recipients: plans.map(({ snapshot, layer }) => ({
-      recipientId: String(snapshot.id), shieldAfter: amount, layer: { ...layer }
+    recipients: plans.map(({ layer }, index) => ({
+      recipientId: recipientIds[index], shieldAfter: amount, layer: { ...layer }
     })) };
 }
 
@@ -3507,11 +3560,10 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
   }
   const shieldLedger = validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
   const snapshot = shieldLedger.sourceSnapshot;
-  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Magic Knight'
       || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
-      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)
-      || fullRunicEnergyConsumed !== true || connectedHit !== true) {
+      || !identity.isSelf || fullRunicEnergyConsumed !== true || connectedHit !== true) {
     const error = new Error('Runic Momentum requires a living Magic Knight, explicit full Runic Energy consumption, a connected non-evaded hit, and self attribution');
     error.code = 'STRATEGY_RUNIC_MOMENTUM_OUTCOME_UNRESOLVED'; throw error;
   }
@@ -3534,7 +3586,7 @@ function applyRunicMomentumShield(owner, targetDamageDealt, {
     throw error;
   }
   const amount = runicMomentumShieldAmount(targetDamageDealt);
-  const layer = { remaining: amount, grantedTotal: amount, applierId: String(resolvedApplierId),
+  const layer = { remaining: amount, grantedTotal: amount, applierId: identity.applierId,
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
   assertShieldGrantWriteDestinations(owner, ['shield', 'runicMomentumLayer']);
   owner.shield = amount;
@@ -3631,17 +3683,16 @@ function applyRuneboundSlashShield(owner, targetDamageDealt, {
   }
   const shieldLedger = validateCompleteShieldLedgerState(owner, { deferReviveOverlap: true });
   const snapshot = shieldLedger.sourceSnapshot;
-  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (resolveCombatClass(snapshot) !== 'Magic Knight'
       || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
-      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)
-      || connectedHit !== true) {
+      || !identity.isSelf || connectedHit !== true) {
     const error = new Error('Runebound Slash requires a living Magic Knight, connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNEBOUND_SLASH_OUTCOME_UNRESOLVED'; throw error;
   }
   assertRuneboundSlashGrantReady(owner, shieldLedger);
   const amount = runeboundSlashShieldAmount(targetDamageDealt);
-  const layer = { remaining: amount, grantedTotal: amount, applierId: String(resolvedApplierId),
+  const layer = { remaining: amount, grantedTotal: amount, applierId: identity.applierId,
     expiryClock: 'unresolved_at_recipient_owner_turn_start' };
   assertShieldGrantWriteDestinations(owner, ['shield', 'runeboundSlashLayer']);
   owner.shield = amount;
@@ -3678,11 +3729,10 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
   const existing = validateCompleteShieldLedgerState(owner);
   const snapshot = existing.sourceSnapshot;
   const spec = runicSkillCoGrantSpec(skillName);
-  const resolvedApplierId = applierId === undefined ? snapshot.id : applierId;
+  const identity = resolveShieldGrantIdentity(snapshot.id, applierId);
   if (!spec || resolveCombatClass(snapshot) !== 'Magic Knight'
       || snapshot.alive !== true || !(snapshot.hp > 0) || !Number.isFinite(snapshot.hp)
-      || resolvedApplierId == null || String(resolvedApplierId) !== String(snapshot.id)
-      || fullRunicEnergyConsumed !== true || connectedHit !== true
+      || !identity.isSelf || fullRunicEnergyConsumed !== true || connectedHit !== true
       || !(targetDamageDealt >= 0) || !Number.isFinite(targetDamageDealt)) {
     const error = new Error('Runic skill co-grant requires a living Magic Knight, a supported skill, full Runic Energy consumption, a connected non-evaded hit and self attribution');
     error.code = 'STRATEGY_RUNIC_SKILL_COGRANT_OUTCOME_UNRESOLVED'; throw error;
@@ -3705,7 +3755,7 @@ function applyRunicSkillShieldCoGrantBundle(owner, targetDamageDealt, {
     { source: spec.skillSource, rate: spec.skillRate, granted: skillAmount }
   ];
   const bundle = {
-    kind: spec.kind, remaining: total, grantedTotal: total, applierId: String(resolvedApplierId),
+    kind: spec.kind, remaining: total, grantedTotal: total, applierId: identity.applierId,
     components, componentAllocation: 'unresolved',
     expiryClock: 'unresolved_at_recipient_owner_turn_start'
   };
