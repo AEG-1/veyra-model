@@ -242,6 +242,65 @@ function validateHypothesisPatch(patch) {
     'live hypothesis patches permit only aegisProtections, missing poisonTurns, or a paired missing Bleed state');
 }
 
+const ALLOWED_AEGIS_OVERKILL_POLICIES = new Set([
+  'cap_at_each_participant_hp',
+  'redistribute_overflow_to_other_participant'
+]);
+
+// Only the Aegis allocation sensitivity knob is accepted here. Keep this
+// allowlist narrower than a generic Engine-options bag, and read both wrapper
+// and nested values through own data descriptors before scenario cloning.
+function snapshotSimulationPolicies(source, label) {
+  let descriptor;
+  try {
+    descriptor = Object.getOwnPropertyDescriptor(source, 'simulationPolicies');
+  } catch (_) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies must be safely inspectable');
+  }
+  if (!descriptor) {
+    try {
+      if (inheritedDescriptorExists(source, 'simulationPolicies')) {
+        fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+          label + '.simulationPolicies must be an own data property');
+      }
+    } catch (_) {
+      fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+        label + '.simulationPolicies prototype must be safely inspectable');
+    }
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(descriptor, 'value')
+      || descriptor.enumerable !== true) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies must be an enumerable own data property');
+  }
+  const policies = descriptor.value;
+  if (!policies || typeof policies !== 'object' || Array.isArray(policies)) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies must be a plain object');
+  }
+  let prototype, keys, policyDescriptor;
+  try {
+    prototype = Object.getPrototypeOf(policies);
+    keys = Reflect.ownKeys(policies);
+    policyDescriptor = Object.getOwnPropertyDescriptor(policies, 'aegisOverkillPolicy');
+  } catch (_) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies fields must be safely inspectable');
+  }
+  if ((prototype !== Object.prototype && prototype !== null)
+      || keys.length !== 1 || keys[0] !== 'aegisOverkillPolicy'
+      || !policyDescriptor
+      || !Object.prototype.hasOwnProperty.call(policyDescriptor, 'value')
+      || policyDescriptor.enumerable !== true
+      || !ALLOWED_AEGIS_OVERKILL_POLICIES.has(policyDescriptor.value)) {
+    fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_INVALID',
+      label + '.simulationPolicies may contain only a supported own-data aegisOverkillPolicy');
+  }
+  return Object.freeze({ aegisOverkillPolicy: policyDescriptor.value });
+}
+
 function buildLiveHypothesisSet({
   matchId,
   turnNo,
@@ -317,11 +376,15 @@ function buildLiveHypothesisSet({
           || !Array.isArray(option.patches)) {
         throw new TypeError('live hypothesis option identity, assumption, evidence class and patches are required');
       }
+      const simulationPolicies = snapshotSimulationPolicies(option,
+        'hypothesisGroups[' + groupIndex + '].options[' + optionIndex + ']');
       for (const patch of option.patches) {
         record(patch, 'hypothesis patch');
         validateHypothesisPatch({ ...patch, roster: baselineState });
       }
-      return clone(option);
+      const normalizedOption = clone(option);
+      if (simulationPolicies) normalizedOption.simulationPolicies = simulationPolicies;
+      return normalizedOption;
     });
     return { id: group.id, rationale: group.rationale, evidenceRefs: group.evidenceRefs.slice(), options };
   });
@@ -372,6 +435,19 @@ function buildLiveHypothesisSet({
       evidenceClass: row.option.evidenceClass,
       evidenceRefs: row.option.evidenceRefs || row.group.evidenceRefs
     }));
+    const scenarioSimulationPolicies = {};
+    for (const row of selected) {
+      const policies = row.option.simulationPolicies;
+      if (!policies) continue;
+      for (const [key, value] of Object.entries(policies)) {
+        if (Object.prototype.hasOwnProperty.call(scenarioSimulationPolicies, key)
+            && scenarioSimulationPolicies[key] !== value) {
+          fail('LIVE_HYPOTHESIS_SIMULATION_POLICY_CONFLICT',
+            'selected hypothesis options request conflicting Engine simulation policies');
+        }
+        scenarioSimulationPolicies[key] = value;
+      }
+    }
     scenarios.push({
       scenarioId: 'live:' + String(matchId) + ':' + String(turnNo) + ':' + trace
         .map(row => row.groupId + '=' + row.optionId).join('+'),
@@ -385,7 +461,9 @@ function buildLiveHypothesisSet({
       initialState,
       syntheticOnly: false,
       hypothesisOnly: true,
-      hypothesisTrace: trace
+      hypothesisTrace: trace,
+      ...(Object.keys(scenarioSimulationPolicies).length
+        ? { simulationPolicies: Object.freeze(scenarioSimulationPolicies) } : {})
     });
   }
   function visit(index) {
@@ -520,14 +598,18 @@ function scoreLiveCandidatesAcrossHypotheses({
       worldBestHandles.push(null);
       continue;
     }
+    const scenarioSimulationPolicies = snapshotSimulationPolicies(scenario,
+      'scenario[' + worldIndex + ']') || Object.freeze({});
     const result = scoreScenario({
       initialState: clone(scenario.initialState),
       legalActions: clone(scoreableActions),
       scenario: Object.freeze({
         scenarioId: String(scenario.scenarioId),
         hypothesisTrace: clone(scenario.hypothesisTrace || []),
-        hypothesisOnly: true
+        hypothesisOnly: true,
+        simulationPolicies: scenarioSimulationPolicies
       }),
+      simulationPolicies: scenarioSimulationPolicies,
       worldIndex
     });
     if (result && typeof result.then === 'function') {
