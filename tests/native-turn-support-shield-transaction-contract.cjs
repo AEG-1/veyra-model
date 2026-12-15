@@ -216,57 +216,61 @@ function assertUnresolvedOwnerStartDoesNotMutate(actor, expectedCode, label) {
     'aggregate destination failure must not clear the source-owned layer');
 }
 
-// A later descriptor trap re-enters after the preflight has already
-// snapshotted the aggregate shield and nested remaining operand. The final
-// reverse-order sweep must observe the changed own-data operands and reject
-// before the owner-start phase or either expiry destination is committed.
+// A later nested descriptor trap re-enters during the second revalidation
+// sweep, after both the aggregate shield and the earlier nested remaining
+// operand have already been checked in that sweep. The third full sweep must
+// observe the mutation and reject before simulation or any commit write.
 {
   const actor = makeActor('r526-rg-reentrant-nested-operand');
   effects.applyRadiantGuardShield(actor, { connectedHit: true });
-  const layer = actor.radiantGuardShieldLayer;
+  const originalLayer = actor.radiantGuardShieldLayer;
+  const changedRemaining = Math.max(1, Math.floor(originalLayer.remaining / 2));
+  const originalShield = actor.shield;
   const originalHp = actor.hp;
   const originalDotMarker = actor.dotOwnerStartTicksApplied;
-  const originalShield = actor.shield;
-  const originalRemaining = layer.remaining;
-  const changedRemaining = Math.max(1, Math.floor(originalRemaining / 2));
-  let descriptorCalls = 0;
+  let expiryClockDescriptorCalls = 0;
   let reentered = false;
-  const proxyActor = new Proxy(actor, {
+  const proxiedLayer = new Proxy(originalLayer, {
     getOwnPropertyDescriptor(target, property) {
-      if (property === 'reviveShieldTurns') {
-        descriptorCalls += 1;
-        // First lookup belongs to snapshot capture; the second is the late
-        // lookup in the first revalidation sweep, after shield and remaining
-        // have already been checked in that sweep.
-        if (descriptorCalls === 2) {
+      if (property === 'expiryClock') {
+        expiryClockDescriptorCalls += 1;
+        // Capture is call 1, first full revalidation is call 2, and call 3
+        // happens late in the second full revalidation after "remaining"
+        // and actor.shield have already been checked in that pass.
+        if (expiryClockDescriptorCalls === 3) {
           reentered = true;
-          layer.remaining = changedRemaining;
-          target.shield = changedRemaining;
+          target.remaining = changedRemaining;
+          actor.shield = changedRemaining;
         }
       }
       return Reflect.getOwnPropertyDescriptor(target, property);
     }
   });
+  actor.radiantGuardShieldLayer = proxiedLayer;
 
-  assert.throws(() => prepare(proxyActor), error => {
+  assert.throws(() => prepare(actor), error => {
     assert.equal(error.code, 'NATIVE_TURN_SHIELD_EXPIRY_PREFLIGHT_FAILED');
-    assert.ok(String(error.field).includes('shield')
-      || String(error.field).includes('remaining'));
-    assert.equal(error.reason, 'destination_changed_after_preflight');
+    assert.ok(
+      error.field === 'shield'
+        || error.field === 'radiantGuardShieldLayer.remaining',
+      'the third sweep must report the earlier own-data operand changed by re-entry'
+    );
+    assert.equal(error.reason, 'destination_changed_after_capture');
     return true;
   });
-  assert.equal(reentered, true, 'the adversarial later descriptor lookup must execute');
-  assert.equal(proxyActor.radiantGuardShieldLayer, layer,
-    'rejected re-entrant expiry must preserve the original layer object');
-  assert.equal(layer.remaining, changedRemaining,
-    'the preflight rejection must not overwrite the re-entrant nested operand');
-  assert.equal(proxyActor.shield, changedRemaining,
-    'the preflight rejection must not commit an aggregate expiry after re-entry');
-  assert.equal(proxyActor.hp, originalHp,
+  assert.equal(reentered, true, 'the second-sweep nested descriptor trap must execute');
+  assert.equal(expiryClockDescriptorCalls, 3,
+    'the third sweep must reject before asking the later nested descriptor again');
+  assert.equal(actor.radiantGuardShieldLayer, proxiedLayer,
+    're-entrant rejection must preserve the source layer object');
+  assert.equal(proxiedLayer.remaining, changedRemaining,
+    'preflight rejection must not overwrite the descriptor trap mutation');
+  assert.equal(actor.shield, changedRemaining,
+    'preflight rejection must not commit an aggregate expiry after re-entry');
+  assert.equal(actor.hp, originalHp,
     're-entrant preflight rejection must not apply owner-start damage');
-  assert.equal(proxyActor.dotOwnerStartTicksApplied, originalDotMarker,
+  assert.equal(actor.dotOwnerStartTicksApplied, originalDotMarker,
     're-entrant preflight rejection must not consume the owner-start phase');
-  assert.notEqual(originalRemaining, changedRemaining);
   assert.notEqual(originalShield, changedRemaining);
 }
 
