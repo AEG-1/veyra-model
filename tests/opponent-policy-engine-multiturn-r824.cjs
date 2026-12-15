@@ -1804,7 +1804,7 @@ const typicalWorlds = typicalWorldDimensions.map(([enemyAttackEquipment, enemyHp
     scenario,
     evidenceClass: 'simulator_assumption',
     evidenceRef: 'fixture://r824-typical-world-' + index,
-    evidenceSha256: DIGEST('typical-world-' + index)
+    evidenceSha256: DIGEST(String(index + 1))
   };
 });
 const typicalPolicyTargetTypes = ['st_low', 'st_high', 'st_rand', 'st_low'];
