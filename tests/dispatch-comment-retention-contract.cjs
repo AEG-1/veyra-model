@@ -60,15 +60,19 @@ async function testOpenIssuePagination() {
         body: 'active issue ' + (index + 1),
         ...(index === 0 ? { pull_request: { url: 'https://api.github.com/pulls/1' } } : {})
       }))
-      : [{ number: 101, state: 'open', body: 'last active issue' }];
+      : [
+        { number: 1, state: 'open', body: 'duplicate caused by page drift' },
+        { number: 101, state: 'open', body: 'last active issue' }
+      ];
     return { ok: true, status: 200, json: async () => rows };
   };
   try {
     const listed = await retention.listOpenIssues('https://api.github.com', 'test-token');
-    assert.equal(listed.length, 101);
+    assert.equal(listed.length, 101, 'duplicate rows across pages are removed');
     assert.equal(listed.filter(issue => issue.isPullRequest).length, 1);
-    assert.match(requestedUrls[0], /\/issues\?state=open&per_page=100&page=1$/);
-    assert.match(requestedUrls[1], /\/issues\?state=open&per_page=100&page=2$/);
+    assert.equal(listed.filter(issue => issue.number === 1).length, 1);
+    assert.match(requestedUrls[0], /\/issues\?state=open&sort=created&direction=asc&per_page=100&page=1$/);
+    assert.match(requestedUrls[1], /\/issues\?state=open&sort=created&direction=asc&per_page=100&page=2$/);
   } finally {
     global.fetch = originalFetch;
   }
