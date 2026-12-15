@@ -3004,8 +3004,12 @@ function evaluateStrategicMoveAcrossPolicyWorlds({
     cells.push({ worldId, policy, candidateUtilities, cellKey });
   }
 
-  if (worldById.size < 2 || policies.size < 2) {
-    throw new Error('multi-world Strategic Move evaluation requires at least two state worlds and two opponent policies');
+  // An incomplete but well-formed grid can still provide conditional
+  // candidate diagnostics. Selection is withheld later unless both diversity
+  // dimensions reach two; do not turn that abstention condition into an input
+  // error before the utility/rank ranges can be reported.
+  if (worldById.size < 1 || policies.size < 1) {
+    throw new Error('multi-world Strategic Move evaluation requires at least one state world and one opponent policy');
   }
   const expectedCellCount = worldById.size * policies.size;
   const missingCellKeys = [];
