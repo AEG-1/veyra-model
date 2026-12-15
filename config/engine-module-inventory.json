@@ -27,17 +27,17 @@
       "type": "json"
     },
     {
-      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
-      "oldId": null,
-      "type": "json"
-    },
-    {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v2.json",
       "oldId": null,
       "type": "json"
     },
     {
       "id": "data/plan07_simulator_root_seed_manifest_r557_v3.json",
+      "oldId": null,
+      "type": "json"
+    },
+    {
+      "id": "data/plan07_simulator_root_seed_manifest_r557.json",
       "oldId": null,
       "type": "json"
     },
