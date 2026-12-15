@@ -98,7 +98,7 @@ function currentViewerFixture({
       ...result,
       targets: result.targets.map(spec => ({
         ...spec,
-        targetMetadata: structuredClone(outcomeTargetMetadata)
+        metadata: structuredClone(outcomeTargetMetadata)
       }))
     };
   };
