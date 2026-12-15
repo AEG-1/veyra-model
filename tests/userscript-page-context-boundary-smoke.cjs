@@ -244,7 +244,7 @@ const invalidContexts = [
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController: TestAbortController,
+    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('sentinel conflict must not issue a request'); },
     setInterval: () => 1, clearInterval: () => {},
@@ -269,7 +269,7 @@ function exerciseInjectedGlobalAccessor(globalName, expectedCode) {
   const context = vm.createContext({
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController: TestAbortController,
+    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async (...args) => {
       fetchCalls.push(args);
@@ -328,7 +328,7 @@ function exerciseUrlApiAccessorRejectedAtBootstrap(globalName) {
   const sandbox = {
     document: documentRef,
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
-    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController: TestAbortController,
+    URL, URLSearchParams, TextEncoder, AbortController: TestAbortController,
     performance: { now: () => 1000 },
     fetch: async () => { throw new Error('URL API accessor must fail before any request'); },
     setInterval: () => 1, clearInterval: () => {},
@@ -938,7 +938,7 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     location: { href: 'https://demonicscans.org/pvp_battle.php?match_id=7001' },
     URL,
     URLSearchParams,
-    AbortController: PinnedAbortController: TestAbortController,
+    AbortController: PinnedAbortController,
     performance: performanceObject,
     __VEYRA_ORIGINAL_PERFORMANCE: performanceObject,
     VEYRA_DECISION_KERNEL_R508: {},
@@ -1123,10 +1123,10 @@ function exerciseRuntimeApisPinnedAtBootstrap() {
     'the page-replaced fetch accessor is never invoked after bootstrap');
   assert.equal(hostOptions.nowImpl(), 4321,
     'the clock uses the exact performance.now function captured before page replacement');
-  assert.strictEqual(hostOptions.AbortControllerImpl, PinnedAbortController: TestAbortController,
+  assert.strictEqual(hostOptions.AbortControllerImpl, PinnedAbortController,
     'the host receives the exact AbortController constructor captured at bootstrap');
   const pinnedAbortController = new hostOptions.AbortControllerImpl();
-  assert(pinnedAbortController instanceof PinnedAbortController: TestAbortController,
+  assert(pinnedAbortController instanceof PinnedAbortController,
     'the captured AbortController constructor remains callable after global replacement');
   assert.equal(abortControllerConstructions, 1);
   assert.equal(context.__VEYRA_TEST_REPLACED_ABORT_CONTROLLER_GETS, undefined,
