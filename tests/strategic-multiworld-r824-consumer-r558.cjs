@@ -336,11 +336,11 @@ const wprExpectedBindings = {
   verifiedRootActionSha256: runner.hashJson(wprRootAction),
   rootActionExecutionKey: runner.counterfactualActionExecutionKey(wprRootAction),
   rootCandidateSetIdentity: {
-    candidateSetSha256: decisionPointIdentity.candidateSetSha256,
-    candidateCount: decisionPointIdentity.candidateCount
+    candidateSetSha256: producerDecisionPointIdentity.candidateSetSha256,
+    candidateCount: producerDecisionPointIdentity.candidateCount
   },
-  rootDecisionPointIdentity: decisionPointIdentity,
-  rootDecisionPointSha256: runner.hashJson(decisionPointIdentity),
+  rootDecisionPointIdentity: producerDecisionPointIdentity,
+  rootDecisionPointSha256: runner.hashJson(producerDecisionPointIdentity),
   sourceWorldIdentity: {
     worldId: wprWorldProvenance.worldId,
     worldStateSha256: wprWorldProvenance.worldStateSha256,
