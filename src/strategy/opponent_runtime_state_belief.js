@@ -364,6 +364,134 @@ function normalizeHistoricalManifestLoadoutFields(evidence, unitKey) {
   return fields;
 }
 
+function assertHistoricalManifestLedgerPlainDataGraph(ledger) {
+  const discoveredObjects = [];
+  const visited = new WeakSet();
+  const active = new WeakSet();
+  let nodeCount = 0;
+
+  function fail(message, path, reason) {
+    const error = new TypeError(message);
+    error.code = 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE';
+    error.field = path;
+    error.reason = reason;
+    throw error;
+  }
+
+  function inspect(value, path, depth) {
+    if (value === null || value === undefined
+        || typeof value === 'string' || typeof value === 'boolean') return;
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) fail(
+        'historical manifest ledger must contain finite numeric data', path, 'non_finite_number');
+      return;
+    }
+    if (typeof value !== 'object') {
+      fail('historical manifest ledger must contain structured plain data', path, 'unsupported_value_type');
+    }
+    if (active.has(value)) fail(
+      'historical manifest ledger must not contain cyclic data', path, 'cycle');
+    if (visited.has(value)) return;
+
+    // Retain each reference before any reflective operation. A nested Proxy
+    // may detach itself from its parent during ownKeys/descriptor traps; the
+    // independent clone check below must still see that original reference.
+    discoveredObjects.push(value);
+    visited.add(value);
+    active.add(value);
+    nodeCount += 1;
+    if (nodeCount > 4096 || depth > 32) {
+      fail('historical manifest ledger exceeds the bounded plain-data inspection size',
+        path, 'plain_data_size_limit');
+    }
+
+    let prototype;
+    let keys;
+    try {
+      prototype = Object.getPrototypeOf(value);
+      keys = Reflect.ownKeys(value);
+    } catch (_reflectionError) {
+      fail('historical manifest ledger must expose an inspectable plain-data shape',
+        path, 'reflection_failure');
+    }
+    const isArray = Array.isArray(value);
+    if ((isArray && prototype !== Array.prototype)
+        || (!isArray && prototype !== Object.prototype && prototype !== null)) {
+      fail('historical manifest ledger must use plain objects and ordinary arrays',
+        path, 'non_plain_prototype');
+    }
+    if (keys.some(key => typeof key !== 'string')) {
+      fail('historical manifest ledger must not contain symbol properties',
+        path, 'symbol_property');
+    }
+
+    let arrayLength = null;
+    if (isArray) {
+      let lengthDescriptor;
+      try {
+        lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+      } catch (_reflectionError) {
+        fail('historical manifest ledger array length could not be inspected',
+          path, 'array_length_reflection_failure');
+      }
+      if (!lengthDescriptor || !Object.prototype.hasOwnProperty.call(lengthDescriptor, 'value')
+          || !Number.isSafeInteger(lengthDescriptor.value)
+          || lengthDescriptor.value < 0 || lengthDescriptor.value > 1024
+          || keys.length !== lengthDescriptor.value + 1) {
+        fail('historical manifest ledger arrays must be bounded dense arrays without extra properties',
+          path, 'invalid_array_shape');
+      }
+      arrayLength = lengthDescriptor.value;
+    }
+
+    for (const key of keys) {
+      if (isArray && key === 'length') continue;
+      if (isArray && !/^(0|[1-9][0-9]*)$/.test(key)) {
+        fail('historical manifest ledger arrays must not contain non-index properties',
+          path, 'non_index_array_property');
+      }
+      let descriptor;
+      try {
+        descriptor = Object.getOwnPropertyDescriptor(value, key);
+      } catch (_reflectionError) {
+        fail('historical manifest ledger property descriptor could not be inspected',
+          path + '.' + key, 'descriptor_reflection_failure');
+      }
+      if (!descriptor || !Object.prototype.hasOwnProperty.call(descriptor, 'value')
+          || descriptor.enumerable !== true) {
+        fail('historical manifest ledger must contain own enumerable data properties only',
+          path + '.' + key, 'accessor_or_non_enumerable_property');
+      }
+      if (isArray) {
+        const index = Number(key);
+        if (!Number.isSafeInteger(index) || index < 0 || index >= arrayLength) {
+          fail('historical manifest ledger arrays must contain only dense in-range indexes',
+            path + '.' + key, 'invalid_array_index');
+        }
+      }
+      inspect(descriptor.value, path + '.' + key, depth + 1);
+    }
+    active.delete(value);
+  }
+
+  // The root R439 ledger includes the source fields used by this join and its
+  // nested roster/evidence graph. Retaining every discovered reference before
+  // invoking traps prevents a nested Proxy from unlinking itself to evade the
+  // post-traversal trust check.
+  inspect(ledger, 'historicalManifestLoadoutLedger', 0);
+  try {
+    if (typeof structuredClone !== 'function') {
+      fail('historical manifest ledger requires a native structured-clone trust boundary',
+        'historicalManifestLoadoutLedger', 'structured_clone_unavailable');
+    }
+    for (const discovered of discoveredObjects) structuredClone(discovered);
+  } catch (error) {
+    if (error && error.code === 'R246_HISTORICAL_MANIFEST_LEDGER_UNSAFE') throw error;
+    fail('historical manifest ledger must not contain Proxy-backed data',
+      'historicalManifestLoadoutLedger', 'proxy_target_rejected');
+  }
+}
+
 function normalizeHistoricalManifestLoadoutLedger(ledger, {
   matchId, currentViewerIdentity, currentViewerSide, rosterUnits, currentViewerBindingVerified
 } = {}) {
@@ -386,6 +514,7 @@ function normalizeHistoricalManifestLoadoutLedger(ledger, {
     };
   }
   if (!isRecord(ledger)) throw new TypeError('historicalManifestLoadoutLedger must be an R439 capture ledger object');
+  assertHistoricalManifestLedgerPlainDataGraph(ledger);
   const schema = ownField(ledger, 'schema');
   const ledgerMatchId = ownField(ledger, 'matchId');
   const rosterRead = ownField(ledger, 'roster');
