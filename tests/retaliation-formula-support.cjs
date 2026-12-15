@@ -65,6 +65,103 @@ assert.equal(negative.status, 'unknown_retaliation_inputs');
 assert.equal(negative.damage, 0);
 assert.equal(negativeTarget.hp, 1000);
 
+// The required same-event operands and optional modifiers must be own data
+// properties. Inherited or accessor-backed values are not authenticated inputs
+// and must be rejected without invoking getters or mutating the target.
+function assertUnknownWithoutMutation(options, label) {
+  const recipient = target('invalid-options-' + label);
+  const before = structuredClone(recipient);
+  const result = api.effects.kaelanHealRetaliation(recipient, options);
+  assert.equal(result.status, 'unknown_retaliation_inputs', label);
+  assert.equal(result.damage, 0, label);
+  assert.deepEqual(recipient, before, label + ' must not mutate the recipient');
+}
+assertUnknownWithoutMutation(null, 'null options');
+assertUnknownWithoutMutation([], 'array options');
+assertUnknownWithoutMutation({ retaliationBase: 200 }, 'missing retaliationRate');
+
+const inheritedRequired = Object.create({
+  retaliationBase: 200,
+  retaliationRate: 0.25
+});
+assertUnknownWithoutMutation(inheritedRequired, 'inherited required operands');
+
+const inheritedOptional = Object.create({ globalDamageMultiplier: 0.8 });
+inheritedOptional.retaliationBase = 200;
+inheritedOptional.retaliationRate = 0.25;
+assertUnknownWithoutMutation(inheritedOptional, 'inherited optional modifier');
+
+for (const field of [
+  'retaliationBase', 'retaliationRate',
+  'globalDamageMultiplier', 'targetDamageTakenMultiplier'
+]) {
+  const options = {
+    retaliationBase: 200,
+    retaliationRate: 0.25,
+    globalDamageMultiplier: 0.5,
+    targetDamageTakenMultiplier: 1
+  };
+  let getterCalls = 0;
+  Object.defineProperty(options, field, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      getterCalls += 1;
+      return field === 'retaliationBase' ? 200
+        : field === 'retaliationRate' ? 0.25
+          : field === 'globalDamageMultiplier' ? 0.5 : 1;
+    }
+  });
+  assertUnknownWithoutMutation(options, 'accessor ' + field);
+  assert.equal(getterCalls, 0, field + ' accessor must not execute');
+}
+
+{
+  const proxy = new Proxy({
+    retaliationBase: 200,
+    retaliationRate: 0.25
+  }, {
+    getOwnPropertyDescriptor() {
+      throw new Error('option descriptor unavailable');
+    }
+  });
+  assertUnknownWithoutMutation(proxy, 'uninspectable options proxy');
+}
+
+for (const [field, value] of [
+  ['retaliationBase', true], ['retaliationBase', '200'],
+  ['retaliationRate', null], ['retaliationRate', -0.1],
+  ['globalDamageMultiplier', NaN], ['globalDamageMultiplier', Infinity],
+  ['targetDamageTakenMultiplier', false], ['targetDamageTakenMultiplier', -1]
+]) {
+  assertUnknownWithoutMutation({
+    retaliationBase: 200,
+    retaliationRate: 0.25,
+    [field]: value
+  }, 'invalid ' + field + ' value ' + String(value));
+}
+
+// Missing and explicitly undefined optional modifiers keep the documented
+// 0.5 / 1 defaults, while overflow fails closed before any damage is applied.
+{
+  const recipient = target('explicit-undefined-modifier-defaults');
+  const result = api.effects.kaelanHealRetaliation(recipient, {
+    retaliationBase: 200,
+    retaliationRate: 0.1,
+    globalDamageMultiplier: undefined,
+    targetDamageTakenMultiplier: undefined
+  });
+  assert.equal(result.input, 10);
+  assert.equal(result.formula.globalDamageMultiplier, 0.5);
+  assert.equal(result.formula.targetDamageTakenMultiplier, 1);
+}
+assertUnknownWithoutMutation({
+  retaliationBase: Number.MAX_VALUE,
+  retaliationRate: Number.MAX_VALUE,
+  globalDamageMultiplier: 0.5,
+  targetDamageTakenMultiplier: 1
+}, 'overflowing formula');
+
 function makePayload(formula, kind = 'attack') {
   return {
     ok: true,
