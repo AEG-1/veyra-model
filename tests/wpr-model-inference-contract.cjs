@@ -1150,6 +1150,74 @@ assert.equal(projectedMatrix.simulatorTrainingBinding.exactSimulatorSourceIdenti
 assert.equal(projectedMatrix.qualification,
   'not_qualified_without_independent_source_bound_wpr_evaluation_and_integrated_match_quality_validation');
 
+// Exercise semantic alias counting through the maintained belief-projection
+// inference path, not only the lower-level matrix constructor. Both source IDs
+// intentionally reference one identical state/knownness materialization. The
+// WPR producer must preserve both ID × policy cells and their provenance rows.
+const aliasedBeliefProjection = structuredClone(beliefProjection);
+const aliasedSourceObservation = aliasedBeliefProjection.worldObservations[0];
+const projectedAliasWorldId = 'r558-projection-alias-world-a';
+const projectedAliasEvidenceRef = 'fixture://r558/projection-alias-world-a';
+const projectedAliasWorldIdentity = Object.freeze({
+  ...aliasedSourceObservation.worldIdentity,
+  worldId: projectedAliasWorldId,
+  evidenceRef: projectedAliasEvidenceRef,
+  evidenceSha256: digest({ evidenceRef: projectedAliasEvidenceRef })
+});
+aliasedBeliefProjection.worldObservations[1] = {
+  ...structuredClone(aliasedSourceObservation),
+  worldIdentity: projectedAliasWorldIdentity
+};
+const aliasedProjectedMatrix = inference.evaluateWprBeliefProjection({
+  featureProjection: aliasedBeliefProjection,
+  modelBundles: [
+    {
+      id: 'projected-alias-opponent-a',
+      boundModel: boundA.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    },
+    {
+      id: 'projected-alias-opponent-b',
+      boundModel: boundB.boundModel,
+      featureProvider,
+      featureProviderIdentity: providerIdentity,
+      featureProviderIdentitySha256: providerIdentitySha256
+    }
+  ],
+  simulatorIdentity
+});
+assert.equal(aliasedProjectedMatrix.schema, 'veyra.wpr.conditional_world_matrix.r558.v2');
+assert.equal(aliasedProjectedMatrix.stateWorldCount, 1,
+  'the projection path counts identical state/knownness materializations once');
+assert.equal(aliasedProjectedMatrix.worldIdCount, 2,
+  'the projection path retains the distinct source IDs');
+assert.equal(aliasedProjectedMatrix.opponentPolicyCount, 2);
+assert.equal(aliasedProjectedMatrix.expectedCellCount, 4);
+assert.equal(aliasedProjectedMatrix.completedCellCount, 4);
+assert.equal(aliasedProjectedMatrix.worldPolicyGridComplete, true);
+assert.equal(aliasedProjectedMatrix.worldInventory.generatedWorldCount, 2,
+  'world inventory is measured by source IDs, not semantic materializations');
+assert.equal(aliasedProjectedMatrix.worldInventory.complete, true);
+assert.deepEqual(aliasedProjectedMatrix.worldKnownness.map(row => row.worldId), [
+  aliasedSourceObservation.worldIdentity.worldId,
+  projectedAliasWorldId
+]);
+assert.equal(aliasedProjectedMatrix.worldKnownness[0].worldStateSha256,
+  aliasedProjectedMatrix.worldKnownness[1].worldStateSha256);
+assert.equal(aliasedProjectedMatrix.worldKnownness[0].knownnessSha256,
+  aliasedProjectedMatrix.worldKnownness[1].knownnessSha256);
+assert.equal(aliasedProjectedMatrix.perWorld.length, 2);
+assert.equal(aliasedProjectedMatrix.predictions.length, 4);
+assert.equal(aliasedProjectedMatrix.predictions.every(row =>
+  row.worldStateSha256 === aliasedProjectedMatrix.worldKnownness.find(world =>
+    world.worldId === row.worldId).worldStateSha256), true);
+assert.equal(aliasedProjectedMatrix.probabilitiesAssigned, false);
+assert.equal(aliasedProjectedMatrix.worldLikelihoodsAssigned, false);
+assert.equal(aliasedProjectedMatrix.weightedProbability, null);
+assert.equal(aliasedProjectedMatrix.liveSubmissionAuthorized, false);
+
 // Full-grid R419 v2 inference is separately trained and calibrated under the
 // exact R173 semantic simulator identity. Every opponent-policy model must use
 // the same training-identity version and exact runtime simulator descriptor.
