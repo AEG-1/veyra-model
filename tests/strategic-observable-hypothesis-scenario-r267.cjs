@@ -1789,26 +1789,14 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
     performance: {},
     cells: []
   };
-  const v3Evaluated = StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
+  assert.throws(() => StrategicPolicy.evaluateStrategicMoveAcrossPolicyWorlds({
     evaluation: v3Evaluation,
     producerDiagnostics: v3ProducerDiagnostics,
     decisionPointIdentity: decisionPoint,
     verifiedRootActions: legalActions
-  });
-  assert.equal(v3Evaluated.summary.inputEvaluationSchema,
-    'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
-  assert.deepEqual(v3Evaluated.summary.continuationReceiptCoverage, {
-    expectedReceiptCount: 8,
-    issuedReceiptCount: 0,
-    unavailableReceiptCount: 8,
-    omittedCellReceiptCount: 0,
-    notScheduledReceiptCount: 0,
-    complete: false
-  });
-  assert.equal(v3Evaluated.summary.probabilitiesAssigned, false);
-  assert.equal(v3Evaluated.chosenCandidateHandle, 'candidate:0',
-    'v3 may rank completed terminal rollouts without pretending an unavailable continuation receipt exists');
-  const plannedV3 = StrategicPolicy.chooseStrategicMove({
+  }), error => error.code === 'R824_CANDIDATE_SET_BINDING_REQUIRED',
+  'a manually assembled synthetic R558 v3 grid cannot rank without the producer-issued candidate-row/cell binding sidecar');
+  assert.throws(() => StrategicPolicy.chooseStrategicMove({
     state: rootState,
     actorId: 'r558-actor',
     legalActions,
@@ -1817,11 +1805,8 @@ console.log('Live hypothesis scorer integration passed: same legal actions, Pois
       evaluation: v3Evaluation,
       diagnostics: v3ProducerDiagnostics,
     }
-  });
-  assert.equal(plannedV3.multiWorldPlanner.inputEvaluationSchema,
-    'veyra.strategic_move.multi_world_policy_evaluation.r558.v3');
-  assert.equal(plannedV3.chosenAction.actionId, 'r558-candidate-a',
-    'the v3 consumer returns the same verified caller candidate selected by the robust grid');
+  }), error => error.code === 'R824_CANDIDATE_SET_BINDING_REQUIRED',
+  'the public planner also rejects unbound synthetic v3 output before candidate ranking');
 
 
   // The real strategic planner consumes the same exact root state, actor and
