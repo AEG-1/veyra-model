@@ -9,6 +9,48 @@ const { createSameOriginStateFetch, createVeyraBrowserShadowHost } =
   require('../ui/src/browser-shadow-host.mjs');
 const actionTransport = require('../runtime/adapters/game_client_action_transport.js');
 
+class TestAbortSignal {
+  constructor() {
+    this.aborted = false;
+    this.reason = undefined;
+    this.listeners = new Map();
+  }
+
+  addEventListener(type, listener, options = {}) {
+    if (type !== 'abort' || typeof listener !== 'function') return;
+    if (this.aborted) {
+      listener.call(this, { type: 'abort', target: this });
+      return;
+    }
+    this.listeners.set(listener, options?.once === true);
+  }
+
+  removeEventListener(type, listener) {
+    if (type === 'abort') this.listeners.delete(listener);
+  }
+
+  dispatchAbort(reason) {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.reason = reason;
+    const event = { type: 'abort', target: this };
+    for (const listener of this.listeners.keys()) {
+      listener.call(this, event);
+    }
+    this.listeners.clear();
+  }
+}
+
+class TestAbortController {
+  constructor() {
+    this.signal = new TestAbortSignal();
+  }
+
+  abort(reason) {
+    this.signal.dispatchAbort(reason);
+  }
+}
+
 function deferred() {
   let resolve;
   const promise = new Promise(done => { resolve = done; });
@@ -298,7 +340,7 @@ async function main() {
 
   const bundle = fs.readFileSync(require('node:path').join(__dirname,'../dist/veyra-player-decision-kernel-r508.js'),'utf8');
   const browserContext = vm.createContext({
-    TextEncoder, URL, URLSearchParams, structuredClone, AbortController,
+    TextEncoder, URL, URLSearchParams, structuredClone, AbortController: TestAbortController,
     setTimeout, clearTimeout
   });
   vm.runInContext(bundle,browserContext,{timeout:15000});
@@ -330,7 +372,7 @@ async function main() {
   // maintained R245 consumers: request-deadline transport and own-turn poller.
   // Stopping the explicit read-only session must abort the in-flight state GET.
   let pinnedAbortControllerConstructions = 0;
-  class PinnedAbortController extends AbortController {
+  class PinnedAbortController extends TestAbortController {
     constructor() {
       super();
       pinnedAbortControllerConstructions += 1;
