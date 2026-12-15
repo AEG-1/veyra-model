@@ -716,7 +716,7 @@ assert.equal(afterCallerMutationProbability, snapshotReferenceProbability,
 // Snapshot budgets apply to the complete graph, not independently to each
 // container. The legal maximum depth remains usable; the next level is rejected.
 function nestedSnapshot(depth) {
-  let value = { leaf: true };
+  let value = {};
   for (let index = 0; index < depth; index += 1) value = { child: value };
   return value;
 }
