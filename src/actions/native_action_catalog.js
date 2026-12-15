@@ -745,15 +745,16 @@ function snapshotTargetProviderResult(value, skillName) {
   const maxArrayLength = 10000;
 
   function identityErrorCode(path) {
-    if (/\\.targetId$|\\.targetIds\\[\\d+\\]$/.test(path)) {
+    if (path.endsWith('.targetId')
+        || (path.includes('.targetIds[') && path.endsWith(']'))) {
       return 'STRATEGY_TARGET_SPEC_ID_INVALID';
     }
-    if (/\\.coverage\\.(evaluatedUnitIds|eligibleUnitIds)\\[\\d+\\]$/
-        .test(path)
-        || /\\.coverage\\.excludedUnits\\[\\d+\\]\\.unitId$/.test(path)) {
+    if ((path.includes('.coverage.evaluatedUnitIds[')
+          || path.includes('.coverage.eligibleUnitIds[')) && path.endsWith(']')
+        || (path.includes('.coverage.excludedUnits[') && path.endsWith('.unitId'))) {
       return 'STRATEGY_TARGET_COVERAGE_ID_INVALID';
     }
-    if (/\\.metadata\\.aegisRecipientIds\\[\\d+\\]$/.test(path)) {
+    if (path.includes('.metadata.aegisRecipientIds[') && path.endsWith(']')) {
       return 'STRATEGY_AEGIS_RECIPIENT_CANDIDATE_INVALID';
     }
     return null;
