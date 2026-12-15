@@ -391,6 +391,7 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(afterFeature.value, 23,
     'same-actor runtime feature values update when the exact same-response field changes');
 
+  const beliefForExchange = belief;
   const e1Exchange = e1.exchangeObservations.at(-1);
   const e2Exchange = e2.exchangeObservations.at(-1);
   assert.equal(e1Exchange.temporalScope, 'this_exchange_only');
@@ -444,6 +445,27 @@ function makeBelief(source, { includeSkillInventory = true, ...beliefOptions } =
   assert.equal(e1Exchange.exchangeContext.attackerScore.sourceField, 'exchange_attacker_score');
   assert.equal(e1Exchange.exchangeContext.attackerScore.sourcePath,
     'new_logs[id=4].details.formula.exchange.exchange_attacker_score');
+
+  // Exchange operands remain outside the materialized decision-world state,
+  // but their exact source/value digest still participates in the world
+  // identity and provenance envelope.
+  const criticalChangedSource = payload();
+  criticalChangedSource.new_logs[0].details.formula.critical_chance = 0.35;
+  const criticalChangedBelief = makeBelief(criticalChangedSource);
+  const criticalChangedExchange = criticalChangedBelief.opponents
+    .find(actor => actor.ref === 'enemy:1').exchangeObservations
+    .find(row => row.logId === 4 && row.role === 'target');
+  assert.notEqual(criticalChangedExchange.evidenceSha256, e1Exchange.evidenceSha256,
+    'changing a raw critical operand must change its exact exchange evidence digest');
+  assert.notEqual(criticalChangedBelief.sourceEvidence.sha256, beliefForExchange.sourceEvidence.sha256,
+    'exchange operand values must participate in the response evidence digest');
+  assert.notEqual(criticalChangedBelief.worldIdentity, undefined);
+  assert.notEqual(criticalChangedBelief.worlds[0].worldIdentity.worldId,
+    beliefForExchange.worlds[0].worldIdentity.worldId,
+    'the world identity must bind changed exchange evidence without promoting it into state');
+  assert.equal(criticalChangedBelief.worlds[0].worldStateSha256,
+    beliefForExchange.worlds[0].worldStateSha256,
+    'historical exchange operands stay out of the decision-time world-state materialization');
   assert.equal(e2Exchange.channels.attackCore.value, 170);
   assert.equal(e2Exchange.channels.attackEquipment.value, 55);
   assert.equal(e2Exchange.channels.petAttackContribution.value, 25);
