@@ -82,7 +82,7 @@ const v6PublicStateFeatureNames = [
   'self_public_effect_turns_mean_norm',
   'self_public_effect_turns_known_fraction',
   'self_frostfire_positive_remaining_over_max_hp_mean_norm',
-  'self_frostfire_positive_unit_fraction_lower_bound',
+  'self_frostfire_positive_unit_fraction_lower_bound_lower_bound',
   'self_frostfire_positive_ratio_observed_unit_fraction_lower_bound',
   'opponent_public_effect_nonempty_count_mean_norm',
   'opponent_public_effect_nonempty_unit_fraction_lower_bound',
@@ -91,7 +91,7 @@ const v6PublicStateFeatureNames = [
   'opponent_public_effect_turns_mean_norm',
   'opponent_public_effect_turns_known_fraction',
   'opponent_frostfire_positive_remaining_over_max_hp_mean_norm',
-  'opponent_frostfire_positive_unit_fraction_lower_bound',
+  'opponent_frostfire_positive_unit_fraction_lower_bound_lower_bound',
   'opponent_frostfire_positive_ratio_observed_unit_fraction_lower_bound'
 ];
 assert.ok(v6PublicStateFeatureNames.every(name => providerFeatureNames.includes(name)),
