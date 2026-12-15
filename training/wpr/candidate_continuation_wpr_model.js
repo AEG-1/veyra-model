@@ -1462,10 +1462,15 @@ function createCandidateContinuationWprEvaluator({
     if (!isRecord(input) || Object.keys(input).sort().join('|') !== 'expectedBindings|receipt') {
       throw new TypeError('candidate-continuation evaluator input must contain exact receipt and expectedBindings fields');
     }
+    const authenticReceipt = receiptValidator(input.receipt, input.expectedBindings);
+    if (authenticReceipt !== input.receipt) {
+      const error = new TypeError('R824 validator did not preserve original same-process receipt identity');
+      error.code = 'WPR_RUNTIME_CANDIDATE_CONTINUATION_RECEIPT_IDENTITY_INVALID';
+      throw error;
+    }
     const validated = WprInference.validateCandidateContinuationReceipt({
       receipt: input.receipt,
-      expectedBindings: input.expectedBindings,
-      receiptValidator
+      expectedBindings: input.expectedBindings
     });
     if (validated.receiptSchema !== 'veyra.strategic_move.candidate_continuation_receipt.r824.v3'
         || validated.syntheticOnly) {
